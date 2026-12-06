@@ -43,6 +43,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import { apiFetch } from '../api/client';
 import { fetchProjectsForSwitcher } from '../components/entity/switcherApi';
+import { applyProjectOrder, PROJECTS_REORDERED_EVENT } from './workspaceProjectOrder';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
 import {
   BRAND_TITLE,
@@ -287,12 +288,32 @@ export function AppShell({
   });
 
   useEffect(() => {
-    const handleProjectCreated = (): void => {
+    const handleProjectChanged = (): void => {
       void queryClient.invalidateQueries({ queryKey: qk.projects() });
     };
-    window.addEventListener('kb:project-created', handleProjectCreated);
+    const handleProjectsReordered = (e: Event): void => {
+      const detail = (
+        e as CustomEvent<{ project_keys?: unknown } | null | undefined>
+      ).detail;
+      const rawKeys = detail?.project_keys;
+      if (!Array.isArray(rawKeys)) {
+        return;
+      }
+      const keys = rawKeys.filter((k): k is string => typeof k === 'string');
+      if (keys.length === 0) {
+        return;
+      }
+      queryClient.setQueryData<
+        (BreadcrumbProjectItem & { id?: string | undefined; capabilities?: string[] | undefined })[]
+      >(qk.projects(), (prev) => (Array.isArray(prev) ? applyProjectOrder(prev, keys) : prev));
+    };
+    window.addEventListener('kb:project-created', handleProjectChanged);
+    window.addEventListener('kb:project-updated', handleProjectChanged);
+    window.addEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
     return () => {
-      window.removeEventListener('kb:project-created', handleProjectCreated);
+      window.removeEventListener('kb:project-created', handleProjectChanged);
+      window.removeEventListener('kb:project-updated', handleProjectChanged);
+      window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
     };
   }, [queryClient]);
 

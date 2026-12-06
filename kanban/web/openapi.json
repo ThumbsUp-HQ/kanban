@@ -7494,6 +7494,34 @@
         "title": "EnterpriseUxCapabilities",
         "type": "object"
       },
+      "ExcludedModelInfo": {
+        "additionalProperties": false,
+        "description": "Diagnostic record for a probed model excluded by task eligibility rules.",
+        "properties": {
+          "id": {
+            "description": "Discovered model identifier",
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "Human-readable exclusion explanation",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Machine-readable exclusion reason code",
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason_code",
+          "message"
+        ],
+        "title": "ExcludedModelInfo",
+        "type": "object"
+      },
       "FieldError": {
         "description": "Validation failure on an individual request field without echoing raw user input.",
         "properties": {
@@ -10188,6 +10216,17 @@
             "title": "Snippet",
             "type": "string"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "state": {
             "anyOf": [
               {
@@ -10256,6 +10295,17 @@
               }
             ]
           },
+          "include_closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Closed"
+          },
           "limit": {
             "default": 20,
             "maximum": 50.0,
@@ -10287,6 +10337,31 @@
             "default": "",
             "title": "Query",
             "type": "string"
+          },
+          "state_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "started",
+                    "unstarted",
+                    "backlog",
+                    "completed",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "open",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Groups"
           },
           "workspace": {
             "anyOf": [
@@ -11503,9 +11578,31 @@
             "title": "Install Path",
             "type": "string"
           },
+          "key_id": {
+            "description": "Deterministic fingerprint of the Ed25519 signing public key",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "public_key_ed25519": {
+            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
+            "title": "Public Key Ed25519",
+            "type": "string"
+          },
           "sha256": {
             "description": "SHA-256 fingerprint of canonical markdown content",
             "title": "Sha256",
+            "type": "string"
+          },
+          "signature_ed25519": {
+            "description": "Base64url-encoded 64-byte Ed25519 signature over canonical skill frame",
+            "title": "Signature Ed25519",
+            "type": "string"
+          },
+          "signing_alg": {
+            "const": "Ed25519",
+            "default": "Ed25519",
+            "description": "Asymmetric signature algorithm over canonical skill frame",
+            "title": "Signing Alg",
             "type": "string"
           },
           "slug": {
@@ -11537,7 +11634,10 @@
           "url",
           "sha256",
           "bytes",
-          "estimated_tokens"
+          "estimated_tokens",
+          "key_id",
+          "public_key_ed25519",
+          "signature_ed25519"
         ],
         "title": "LlmsSkillDescriptor",
         "type": "object"
@@ -11546,6 +11646,11 @@
         "additionalProperties": false,
         "description": "Public catalog response listing recommended skills and onboarding prompt.",
         "properties": {
+          "key_id": {
+            "description": "Deterministic fingerprint of the Ed25519 signing public key",
+            "title": "Key Id",
+            "type": "string"
+          },
           "llms_full_url": {
             "default": "/llms-full.txt",
             "description": "URL to bundled /llms-full.txt",
@@ -11563,6 +11668,18 @@
             "title": "Onboarding Prompt",
             "type": "string"
           },
+          "public_key_ed25519": {
+            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
+            "title": "Public Key Ed25519",
+            "type": "string"
+          },
+          "signing_alg": {
+            "const": "Ed25519",
+            "default": "Ed25519",
+            "description": "Asymmetric signature algorithm for all skill assets",
+            "title": "Signing Alg",
+            "type": "string"
+          },
           "skills": {
             "description": "List of recommended skill descriptors",
             "items": {
@@ -11573,6 +11690,8 @@
           }
         },
         "required": [
+          "key_id",
+          "public_key_ed25519",
           "onboarding_prompt",
           "skills"
         ],
@@ -12584,6 +12703,128 @@
           "pool_slug"
         ],
         "title": "MintEnrollmentTokenRequest",
+        "type": "object"
+      },
+      "ModelCapabilityInfo": {
+        "additionalProperties": false,
+        "description": "Normalized model capability and context limits discovered during probing.",
+        "properties": {
+          "backend_flavor": {
+            "default": "unknown",
+            "description": "Detected upstream server flavor",
+            "title": "Backend Flavor",
+            "type": "string"
+          },
+          "cpu_spill_detected": {
+            "default": false,
+            "description": "Whether active VRAM slot spills into CPU RAM",
+            "title": "Cpu Spill Detected",
+            "type": "boolean"
+          },
+          "effective_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Resolved effective context window",
+            "title": "Effective Ctx Tokens"
+          },
+          "is_embedding": {
+            "default": false,
+            "description": "Whether model is embedding-only",
+            "title": "Is Embedding",
+            "type": "boolean"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum output token limit",
+            "title": "Max Output Tokens"
+          },
+          "native_max_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model native context limit",
+            "title": "Native Max Ctx Tokens"
+          },
+          "slot_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active loaded slot context size",
+            "title": "Slot Ctx Tokens"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Context resolution source",
+            "title": "Source"
+          },
+          "supports_thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether native reasoning/thinking output is supported",
+            "title": "Supports Thinking"
+          },
+          "supports_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether tool calling is supported",
+            "title": "Supports Tools"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether vision/image input is supported",
+            "title": "Supports Vision"
+          }
+        },
+        "title": "ModelCapabilityInfo",
         "type": "object"
       },
       "ModuleCreate": {
@@ -16220,6 +16461,39 @@
         "title": "ProjectMemberResponse",
         "type": "object"
       },
+      "ProjectOrderPutRequest": {
+        "additionalProperties": false,
+        "description": "Payload for PUT /api/v1/users/me/project-order (KAN-623).",
+        "properties": {
+          "project_keys": {
+            "description": "Ordered list of project identifier keys (validated against IDENTIFIER_PATTERN, deduplicated preserving order, capped at 500)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Project Keys",
+            "type": "array"
+          }
+        },
+        "title": "ProjectOrderPutRequest",
+        "type": "object"
+      },
+      "ProjectOrderResponse": {
+        "additionalProperties": false,
+        "description": "Response for PUT /api/v1/users/me/project-order (KAN-623).",
+        "properties": {
+          "project_keys": {
+            "description": "Normalized ordered project identifier keys persisted for the caller",
+            "items": {
+              "type": "string"
+            },
+            "title": "Project Keys",
+            "type": "array"
+          }
+        },
+        "title": "ProjectOrderResponse",
+        "type": "object"
+      },
       "ProjectPatch": {
         "additionalProperties": false,
         "description": "Body of ``PATCH /api/v1/projects/{project_ref}`` (omitted keys are unchanged).",
@@ -17020,6 +17294,18 @@
         "additionalProperties": false,
         "description": "Structured diagnostic result of server-side model probing or connection test.",
         "properties": {
+          "backend_flavor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)",
+            "title": "Backend Flavor"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -17031,6 +17317,14 @@
             ],
             "description": "Diagnostic error code if failed",
             "title": "Error Code"
+          },
+          "excluded_models": {
+            "description": "Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)",
+            "items": {
+              "$ref": "#/components/schemas/ExcludedModelInfo"
+            },
+            "title": "Excluded Models",
+            "type": "array"
           },
           "latency_ms": {
             "description": "Round-trip latency in milliseconds",
@@ -17050,14 +17344,22 @@
             "description": "Human-readable status or error message",
             "title": "Message"
           },
+          "model_capabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelCapabilityInfo"
+            },
+            "description": "Capability and context metadata per discovered model ID",
+            "title": "Model Capabilities",
+            "type": "object"
+          },
           "model_count": {
-            "description": "Count of discovered models",
+            "description": "Count of discovered eligible models",
             "minimum": 0.0,
             "title": "Model Count",
             "type": "integer"
           },
           "models": {
-            "description": "List of discovered model identifiers",
+            "description": "List of discovered eligible model identifiers",
             "items": {
               "type": "string"
             },
@@ -17068,6 +17370,18 @@
             "description": "Whether connection and probe succeeded",
             "title": "Ok",
             "type": "boolean"
+          },
+          "server_max_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum context window probed across discovered models on this server",
+            "title": "Server Max Ctx Tokens"
           }
         },
         "required": [
@@ -17190,6 +17504,1823 @@
           "display_name"
         ],
         "title": "ProvisionPrincipalRequest",
+        "type": "object"
+      },
+      "PublicShareAdminListResponse": {
+        "additionalProperties": false,
+        "description": "List response for project public shares returned to authorized admins.",
+        "properties": {
+          "active_count": {
+            "title": "Active Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareAdminResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_active_shares": {
+            "default": 25,
+            "title": "Max Active Shares",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "active_count"
+        ],
+        "title": "PublicShareAdminListResponse",
+        "type": "object"
+      },
+      "PublicShareAdminResponse": {
+        "additionalProperties": false,
+        "description": "Administrative representation of a project public share preset.",
+        "properties": {
+          "acknowledged_at": {
+            "format": "date-time",
+            "title": "Acknowledged At",
+            "type": "string"
+          },
+          "acknowledged_by_id": {
+            "format": "uuid",
+            "title": "Acknowledged By Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_id": {
+            "format": "uuid",
+            "title": "Created By Id",
+            "type": "string"
+          },
+          "default_view": {
+            "enum": [
+              "list",
+              "board",
+              "table",
+              "calendar",
+              "timeline",
+              "cycles",
+              "modules",
+              "project_docs",
+              "project_stickies",
+              "analytics",
+              "saved_views"
+            ],
+            "title": "Default View",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_revoked": {
+            "title": "Is Revoked",
+            "type": "boolean"
+          },
+          "metadata_policy": {
+            "$ref": "#/components/schemas/PublicShareMetadataPolicy"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By Id"
+          },
+          "share_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Relative public share path (populated ONLY for active shares).",
+            "title": "Share Path"
+          },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unsealed public share URL (populated ONLY for active shares).",
+            "title": "Share Url"
+          },
+          "shared_views": {
+            "items": {
+              "enum": [
+                "list",
+                "board",
+                "table",
+                "calendar",
+                "timeline",
+                "cycles",
+                "modules",
+                "project_docs",
+                "project_stickies",
+                "analytics",
+                "saved_views"
+              ],
+              "type": "string"
+            },
+            "title": "Shared Views",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "shared_views",
+          "default_view",
+          "metadata_policy",
+          "is_revoked",
+          "created_by_id",
+          "acknowledged_at",
+          "acknowledged_by_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PublicShareAdminResponse",
+        "type": "object"
+      },
+      "PublicShareAgingWipIssue": {
+        "additionalProperties": false,
+        "description": "Allowlisted aging WIP item without internal issue UUID.",
+        "properties": {
+          "age_in_current_state_hours": {
+            "title": "Age In Current State Hours",
+            "type": "number"
+          },
+          "first_started_at": {
+            "title": "First Started At",
+            "type": "string"
+          },
+          "issue_key": {
+            "title": "Issue Key",
+            "type": "string"
+          },
+          "state_color_hex": {
+            "title": "State Color Hex",
+            "type": "string"
+          },
+          "state_entered_at": {
+            "title": "State Entered At",
+            "type": "string"
+          },
+          "state_name": {
+            "title": "State Name",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_wip_hours": {
+            "title": "Total Wip Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "issue_key",
+          "title",
+          "state_name",
+          "state_color_hex",
+          "age_in_current_state_hours",
+          "total_wip_hours",
+          "state_entered_at",
+          "first_started_at"
+        ],
+        "title": "PublicShareAgingWipIssue",
+        "type": "object"
+      },
+      "PublicShareAgingWipMetrics": {
+        "additionalProperties": false,
+        "description": "Allowlisted aging WIP metrics.",
+        "properties": {
+          "active_issues": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareAgingWipIssue"
+            },
+            "title": "Active Issues",
+            "type": "array"
+          },
+          "column_thresholds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ColumnAgingThresholds"
+            },
+            "title": "Column Thresholds",
+            "type": "object"
+          },
+          "total_active_wip": {
+            "title": "Total Active Wip",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_issues",
+          "column_thresholds",
+          "total_active_wip"
+        ],
+        "title": "PublicShareAgingWipMetrics",
+        "type": "object"
+      },
+      "PublicShareAnalyticsResponse": {
+        "additionalProperties": false,
+        "description": "Allowlisted flow telemetry response for public analytics view.",
+        "properties": {
+          "aging_wip": {
+            "$ref": "#/components/schemas/PublicShareAgingWipMetrics"
+          },
+          "cfd": {
+            "$ref": "#/components/schemas/CfdSeries"
+          },
+          "cycle_lead_time": {
+            "$ref": "#/components/schemas/PublicShareCycleLeadMetrics"
+          },
+          "monte_carlo": {
+            "$ref": "#/components/schemas/MonteCarloForecast"
+          },
+          "project_key": {
+            "title": "Project Key",
+            "type": "string"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_key",
+          "window_days",
+          "cfd",
+          "cycle_lead_time",
+          "aging_wip",
+          "monte_carlo"
+        ],
+        "title": "PublicShareAnalyticsResponse",
+        "type": "object"
+      },
+      "PublicShareAssignee": {
+        "additionalProperties": false,
+        "description": "Allowlisted assignee summary without principal UUIDs, emails, or OAuth subjects.",
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "member",
+              "external"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "kind"
+        ],
+        "title": "PublicShareAssignee",
+        "type": "object"
+      },
+      "PublicShareComment": {
+        "additionalProperties": false,
+        "description": "Allowlisted public issue comment.",
+        "properties": {
+          "author_display_name": {
+            "title": "Author Display Name",
+            "type": "string"
+          },
+          "body_markdown": {
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "parent_comment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Comment Id"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareReactionCount"
+            },
+            "title": "Reactions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "author_display_name",
+          "body_markdown",
+          "created_at"
+        ],
+        "title": "PublicShareComment",
+        "type": "object"
+      },
+      "PublicShareCommentListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted comments for a public shared issue.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareComment"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareCommentListResponse",
+        "type": "object"
+      },
+      "PublicShareCreateRequest": {
+        "additionalProperties": false,
+        "description": "Workspace-Admin AAL2 payload to create a new public project share preset.",
+        "properties": {
+          "acknowledged_public_exposure": {
+            "const": true,
+            "description": "Explicit administrator acknowledgement of unauthenticated public access.",
+            "title": "Acknowledged Public Exposure",
+            "type": "boolean"
+          },
+          "default_view": {
+            "description": "Initial landing view; must be included in shared_views.",
+            "enum": [
+              "list",
+              "board",
+              "table",
+              "calendar",
+              "timeline",
+              "cycles",
+              "modules",
+              "project_docs",
+              "project_stickies",
+              "analytics",
+              "saved_views"
+            ],
+            "title": "Default View",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional internal admin note (never exposed on public endpoints).",
+            "title": "Description"
+          },
+          "metadata_policy": {
+            "$ref": "#/components/schemas/PublicShareMetadataPolicy",
+            "description": "Metadata disclosure policy toggles."
+          },
+          "name": {
+            "description": "Unique active share preset label (1-80 chars).",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "shared_views": {
+            "description": "Non-empty list of project views enabled for this share preset.",
+            "items": {
+              "enum": [
+                "list",
+                "board",
+                "table",
+                "calendar",
+                "timeline",
+                "cycles",
+                "modules",
+                "project_docs",
+                "project_stickies",
+                "analytics",
+                "saved_views"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Shared Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "shared_views",
+          "default_view",
+          "acknowledged_public_exposure"
+        ],
+        "title": "PublicShareCreateRequest",
+        "type": "object"
+      },
+      "PublicShareCustomFieldValue": {
+        "additionalProperties": false,
+        "description": "Static editable custom field value exposed when show_fields=True.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_format": {
+            "title": "Output Format",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "output_format",
+          "value"
+        ],
+        "title": "PublicShareCustomFieldValue",
+        "type": "object"
+      },
+      "PublicShareCycle": {
+        "additionalProperties": false,
+        "description": "Allowlisted cycle summary for public share view.",
+        "properties": {
+          "completed_count": {
+            "default": 0,
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_count": {
+            "default": 0,
+            "title": "Issue Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "PublicShareCycle",
+        "type": "object"
+      },
+      "PublicShareCycleLeadMetrics": {
+        "additionalProperties": false,
+        "description": "Allowlisted cycle/lead time metrics.",
+        "properties": {
+          "cycle_time_percentiles": {
+            "$ref": "#/components/schemas/PercentileValues"
+          },
+          "lead_time_percentiles": {
+            "$ref": "#/components/schemas/PercentileValues"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareCycleLeadPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "total_completed_in_window": {
+            "title": "Total Completed In Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "points",
+          "cycle_time_percentiles",
+          "lead_time_percentiles",
+          "total_completed_in_window"
+        ],
+        "title": "PublicShareCycleLeadMetrics",
+        "type": "object"
+      },
+      "PublicShareCycleLeadPoint": {
+        "additionalProperties": false,
+        "description": "Allowlisted cycle/lead time scatterplot point without internal UUIDs.",
+        "properties": {
+          "completed_at": {
+            "title": "Completed At",
+            "type": "string"
+          },
+          "cycle_time_days": {
+            "title": "Cycle Time Days",
+            "type": "number"
+          },
+          "issue_key": {
+            "title": "Issue Key",
+            "type": "string"
+          },
+          "lead_time_days": {
+            "title": "Lead Time Days",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_key",
+          "title",
+          "completed_at",
+          "cycle_time_days",
+          "lead_time_days"
+        ],
+        "title": "PublicShareCycleLeadPoint",
+        "type": "object"
+      },
+      "PublicShareCycleListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted project cycles.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareCycle"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareCycleListResponse",
+        "type": "object"
+      },
+      "PublicShareDoc": {
+        "additionalProperties": false,
+        "description": "Allowlisted project document with its non-deleted pages.",
+        "properties": {
+          "body_markdown": {
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PublicSharePage"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body_markdown",
+          "updated_at"
+        ],
+        "title": "PublicShareDoc",
+        "type": "object"
+      },
+      "PublicShareDocListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted project docs.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareDoc"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareDocListResponse",
+        "type": "object"
+      },
+      "PublicShareHistoryItem": {
+        "additionalProperties": false,
+        "description": "Allowlisted, scrubbed issue history event.",
+        "properties": {
+          "actor_display_name": {
+            "title": "Actor Display Name",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "summary_fields": {
+            "additionalProperties": true,
+            "title": "Summary Fields",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "actor_display_name",
+          "recorded_at"
+        ],
+        "title": "PublicShareHistoryItem",
+        "type": "object"
+      },
+      "PublicShareHistoryListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted history events for a public shared issue.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareHistoryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareHistoryListResponse",
+        "type": "object"
+      },
+      "PublicShareIssueListResponse": {
+        "additionalProperties": false,
+        "description": "Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareIssueSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "PublicShareIssueListResponse",
+        "type": "object"
+      },
+      "PublicShareIssueSummary": {
+        "additionalProperties": false,
+        "description": "Allowlisted issue representation for public list/board/table/calendar/timeline views.",
+        "properties": {
+          "assignees": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareAssignee"
+            },
+            "title": "Assignees",
+            "type": "array"
+          },
+          "board_rank": {
+            "title": "Board Rank",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "custom_fields": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareCustomFieldValue"
+            },
+            "title": "Custom Fields",
+            "type": "array"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "cycle_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Name"
+          },
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareLabel"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "module_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Module Ids",
+            "type": "array"
+          },
+          "module_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Module Names",
+            "type": "array"
+          },
+          "parent_issue_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Issue Key"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/PublicSharePriority"
+          },
+          "sequence_id": {
+            "title": "Sequence Id",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicShareWorkflowState"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "sequence_id",
+          "summary",
+          "state",
+          "priority",
+          "board_rank",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PublicShareIssueSummary",
+        "type": "object"
+      },
+      "PublicShareLabel": {
+        "additionalProperties": false,
+        "description": "Allowlisted label metadata exposed on a public share.",
+        "properties": {
+          "color_hex": {
+            "title": "Color Hex",
+            "type": "string"
+          },
+          "exclusive_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclusive Group"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "color_hex"
+        ],
+        "title": "PublicShareLabel",
+        "type": "object"
+      },
+      "PublicShareManifestResponse": {
+        "additionalProperties": false,
+        "description": "Bootstrap manifest returned by GET /api/v1/public/shares/{token}.",
+        "properties": {
+          "default_view": {
+            "enum": [
+              "list",
+              "board",
+              "table",
+              "calendar",
+              "timeline",
+              "cycles",
+              "modules",
+              "project_docs",
+              "project_stickies",
+              "analytics",
+              "saved_views"
+            ],
+            "title": "Default View",
+            "type": "string"
+          },
+          "metadata_policy": {
+            "$ref": "#/components/schemas/PublicShareMetadataPolicy"
+          },
+          "project": {
+            "$ref": "#/components/schemas/PublicShareProjectMeta"
+          },
+          "share_name": {
+            "title": "Share Name",
+            "type": "string"
+          },
+          "shared_views": {
+            "items": {
+              "enum": [
+                "list",
+                "board",
+                "table",
+                "calendar",
+                "timeline",
+                "cycles",
+                "modules",
+                "project_docs",
+                "project_stickies",
+                "analytics",
+                "saved_views"
+              ],
+              "type": "string"
+            },
+            "title": "Shared Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "share_name",
+          "default_view",
+          "shared_views",
+          "metadata_policy"
+        ],
+        "title": "PublicShareManifestResponse",
+        "type": "object"
+      },
+      "PublicShareMetadataPolicy": {
+        "additionalProperties": false,
+        "description": "Granular metadata disclosure toggles for a public project share link.",
+        "properties": {
+          "show_assignees": {
+            "default": false,
+            "description": "Expose display names of assignees and actors (never emails or UUIDs).",
+            "title": "Show Assignees",
+            "type": "boolean"
+          },
+          "show_attachments": {
+            "default": false,
+            "description": "Allow serving active project attachments and retain inline attachment URIs.",
+            "title": "Show Attachments",
+            "type": "boolean"
+          },
+          "show_comments": {
+            "default": false,
+            "description": "Expose read-only issue comments endpoint.",
+            "title": "Show Comments",
+            "type": "boolean"
+          },
+          "show_descriptions": {
+            "default": true,
+            "description": "Expose canonical Markdown descriptions on project, issues, and modules.",
+            "title": "Show Descriptions",
+            "type": "boolean"
+          },
+          "show_fields": {
+            "default": true,
+            "description": "Expose static editable custom field values (never scripted fields).",
+            "title": "Show Fields",
+            "type": "boolean"
+          },
+          "show_history": {
+            "default": false,
+            "description": "Expose allowlisted issue history events (never gates or system events).",
+            "title": "Show History",
+            "type": "boolean"
+          },
+          "show_reactions": {
+            "default": false,
+            "description": "Expose aggregate emoji reaction counts on comments (requires show_comments).",
+            "title": "Show Reactions",
+            "type": "boolean"
+          }
+        },
+        "title": "PublicShareMetadataPolicy",
+        "type": "object"
+      },
+      "PublicShareMetadataPolicyPatch": {
+        "additionalProperties": false,
+        "description": "Partial update payload for public share metadata disclosure toggles.",
+        "properties": {
+          "show_assignees": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Assignees"
+          },
+          "show_attachments": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Attachments"
+          },
+          "show_comments": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Comments"
+          },
+          "show_descriptions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Descriptions"
+          },
+          "show_fields": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Fields"
+          },
+          "show_history": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show History"
+          },
+          "show_reactions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Reactions"
+          }
+        },
+        "title": "PublicShareMetadataPolicyPatch",
+        "type": "object"
+      },
+      "PublicShareModule": {
+        "additionalProperties": false,
+        "description": "Allowlisted module summary for public share view.",
+        "properties": {
+          "completed_count": {
+            "default": 0,
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_count": {
+            "default": 0,
+            "title": "Issue Count",
+            "type": "integer"
+          },
+          "lead_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Display Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "PublicShareModule",
+        "type": "object"
+      },
+      "PublicShareModuleListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted project modules.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareModule"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareModuleListResponse",
+        "type": "object"
+      },
+      "PublicSharePage": {
+        "additionalProperties": false,
+        "description": "Allowlisted page inside a public project doc.",
+        "properties": {
+          "body_markdown": {
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "parent_page_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Page Id"
+          },
+          "sort_rank": {
+            "title": "Sort Rank",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body_markdown",
+          "sort_rank",
+          "updated_at"
+        ],
+        "title": "PublicSharePage",
+        "type": "object"
+      },
+      "PublicSharePriority": {
+        "additionalProperties": false,
+        "description": "Allowlisted priority metadata exposed on a public share.",
+        "properties": {
+          "color_hex": {
+            "title": "Color Hex",
+            "type": "string"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "label",
+          "color_hex",
+          "sort_order",
+          "is_default"
+        ],
+        "title": "PublicSharePriority",
+        "type": "object"
+      },
+      "PublicShareProjectMeta": {
+        "additionalProperties": false,
+        "description": "Allowlisted project metadata exposed in the public bootstrap manifest.",
+        "properties": {
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
+          },
+          "icon_emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Emoji"
+          },
+          "icon_type": {
+            "enum": [
+              "letters",
+              "emoji",
+              "image"
+            ],
+            "title": "Icon Type",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "identifier": {
+            "title": "Identifier",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareLabel"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priorities": {
+            "items": {
+              "$ref": "#/components/schemas/PublicSharePriority"
+            },
+            "title": "Priorities",
+            "type": "array"
+          },
+          "workflow_states": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareWorkflowState"
+            },
+            "title": "Workflow States",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identifier",
+          "name",
+          "icon_type",
+          "workflow_states",
+          "priorities",
+          "labels"
+        ],
+        "title": "PublicShareProjectMeta",
+        "type": "object"
+      },
+      "PublicShareReactionCount": {
+        "additionalProperties": false,
+        "description": "Aggregated reaction count without disclosing individual reacting principals.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "emoji": {
+            "title": "Emoji",
+            "type": "string"
+          }
+        },
+        "required": [
+          "emoji",
+          "count"
+        ],
+        "title": "PublicShareReactionCount",
+        "type": "object"
+      },
+      "PublicShareRevokeAllResponse": {
+        "additionalProperties": false,
+        "description": "Summary returned after bulk revoking active public shares on a project.",
+        "properties": {
+          "revoked_count": {
+            "title": "Revoked Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked_count"
+        ],
+        "title": "PublicShareRevokeAllResponse",
+        "type": "object"
+      },
+      "PublicShareSavedView": {
+        "additionalProperties": false,
+        "description": "Allowlisted non-private saved view definition.",
+        "properties": {
+          "display_props": {
+            "additionalProperties": true,
+            "title": "Display Props",
+            "type": "object"
+          },
+          "filters": {
+            "additionalProperties": true,
+            "title": "Filters",
+            "type": "object"
+          },
+          "group_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group By"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "layout": {
+            "title": "Layout",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sort_rank": {
+            "title": "Sort Rank",
+            "type": "string"
+          },
+          "sub_group_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Group By"
+          },
+          "summary_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Markdown"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "layout",
+          "sort_rank"
+        ],
+        "title": "PublicShareSavedView",
+        "type": "object"
+      },
+      "PublicShareSavedViewListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted project saved views.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareSavedView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareSavedViewListResponse",
+        "type": "object"
+      },
+      "PublicShareSticky": {
+        "additionalProperties": false,
+        "description": "Allowlisted project sticky note.",
+        "properties": {
+          "body_markdown": {
+            "title": "Body Markdown",
+            "type": "string"
+          },
+          "color_token": {
+            "title": "Color Token",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "sort_rank": {
+            "title": "Sort Rank",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body_markdown",
+          "color_token",
+          "sort_rank",
+          "updated_at"
+        ],
+        "title": "PublicShareSticky",
+        "type": "object"
+      },
+      "PublicShareStickyListResponse": {
+        "additionalProperties": false,
+        "description": "List of allowlisted project stickies.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareSticky"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicShareStickyListResponse",
+        "type": "object"
+      },
+      "PublicShareUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Workspace-Admin AAL2 payload to update an active public project share preset.",
+        "properties": {
+          "default_view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "list",
+                  "board",
+                  "table",
+                  "calendar",
+                  "timeline",
+                  "cycles",
+                  "modules",
+                  "project_docs",
+                  "project_stickies",
+                  "analytics",
+                  "saved_views"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default View"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "metadata_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicShareMetadataPolicyPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "shared_views": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "list",
+                    "board",
+                    "table",
+                    "calendar",
+                    "timeline",
+                    "cycles",
+                    "modules",
+                    "project_docs",
+                    "project_stickies",
+                    "analytics",
+                    "saved_views"
+                  ],
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Views"
+          }
+        },
+        "title": "PublicShareUpdateRequest",
+        "type": "object"
+      },
+      "PublicShareWorkflowState": {
+        "additionalProperties": false,
+        "description": "Allowlisted workflow state metadata exposed on a public share.",
+        "properties": {
+          "color_hex": {
+            "title": "Color Hex",
+            "type": "string"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "state_group": {
+            "title": "State Group",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state_group",
+          "color_hex",
+          "sort_order",
+          "is_default"
+        ],
+        "title": "PublicShareWorkflowState",
         "type": "object"
       },
       "PutIssueWorkpadRequest": {
@@ -25802,9 +27933,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2552",
-    "x-build-commit": "100f541c0506",
-    "x-openapi-bundle-hash": "a07a84ea0c0292c0f4b6243fea6e76ce650e44561e00b6d0e9cd04dd3afc1400"
+    "version": "0.2.2654",
+    "x-build-commit": "d12101086185",
+    "x-openapi-bundle-hash": "c9375fe9f592d0222a2e1163c69871e123bad42d300afa2590f2725cf7093e81"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -45796,6 +47927,506 @@
         ]
       }
     },
+    "/api/v1/projects/{project_ref}/public-shares": {
+      "get": {
+        "description": "List public share presets (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN at AAL1).",
+        "operationId": "list_public_shares_api_v1_projects__project_ref__public_shares_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include permanently revoked shares",
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include permanently revoked shares",
+              "title": "Include Revoked",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List project public share presets",
+        "tags": [
+          "project-public-shares"
+        ]
+      },
+      "post": {
+        "description": "Create a hardened public share link (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).",
+        "operationId": "create_public_share_api_v1_projects__project_ref__public_shares_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicShareCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Create a public project share preset",
+        "tags": [
+          "project-public-shares"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/public-shares/revoke-all": {
+      "post": {
+        "description": "Permanently revoke every active public share on a project (PROJECT_ADMIN+ at AAL1).",
+        "operationId": "revoke_all_public_shares_api_v1_projects__project_ref__public_shares_revoke_all_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareRevokeAllResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Revoke all active public shares on a project",
+        "tags": [
+          "project-public-shares"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}": {
+      "get": {
+        "description": "Retrieve one public share preset (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN).",
+        "operationId": "get_public_share_api_v1_projects__project_ref__public_shares__share_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Share Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Get a project public share preset",
+        "tags": [
+          "project-public-shares"
+        ]
+      },
+      "patch": {
+        "description": "Update an active public share preset (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).",
+        "operationId": "update_public_share_api_v1_projects__project_ref__public_shares__share_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Share Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicShareUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Update an active project public share preset",
+        "tags": [
+          "project-public-shares"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}/revoke": {
+      "post": {
+        "description": "Permanently revoke a public share preset (PROJECT_ADMIN+ at AAL1).",
+        "operationId": "revoke_public_share_api_v1_projects__project_ref__public_shares__share_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Share Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Permanently revoke a project public share",
+        "tags": [
+          "project-public-shares"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/public-shares/{share_id}/rotate": {
+      "post": {
+        "description": "Rotate token on an active public share (WORKSPACE_ADMIN or SERVER_ADMIN + AAL2 required).",
+        "operationId": "rotate_public_share_api_v1_projects__project_ref__public_shares__share_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Share Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Rotate the bearer token on an active public share",
+        "tags": [
+          "project-public-shares"
+        ]
+      }
+    },
     "/api/v1/projects/{project_ref}/reports/generate": {
       "post": {
         "description": "Generate multi-format document report export for project issues.",
@@ -47746,6 +50377,985 @@
         ]
       }
     },
+    "/api/v1/public/shares/{token}": {
+      "get": {
+        "description": "Return unauthenticated bootstrap manifest intersected with live project feature toggles.",
+        "operationId": "get_public_share_manifest_api_v1_public_shares__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareManifestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Get public project share bootstrap manifest",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/analytics": {
+      "get": {
+        "description": "Compute allowlisted flow telemetry (returns 404 if analytics view is disabled).",
+        "operationId": "get_public_share_analytics_api_v1_public_shares__token__analytics_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 90,
+              "maximum": 366,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "horizon_days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 366,
+              "minimum": 1,
+              "title": "Horizon Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_items",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Target Items",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trials",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 50000,
+              "minimum": 10,
+              "title": "Trials",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "seed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seed"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareAnalyticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Compute flow analytics on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/attachments/{attachment_id}": {
+      "get": {
+        "description": "Serve active project attachment with strict sandbox CSP when show_attachments=True.",
+        "operationId": "get_public_share_attachment_api_v1_public_shares__token__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests - rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Retrieve an active project attachment via public share",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/cycles": {
+      "get": {
+        "description": "List allowlisted project cycles (returns 404 if cycles view is disabled).",
+        "operationId": "list_public_share_cycles_api_v1_public_shares__token__cycles_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareCycleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List cycles on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/docs": {
+      "get": {
+        "description": "List allowlisted project docs (returns 404 if project_docs view is disabled).",
+        "operationId": "list_public_share_docs_api_v1_public_shares__token__docs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareDocListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List docs and pages on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/icon": {
+      "get": {
+        "description": "Serve sanitized project icon bytes under public share containment.",
+        "operationId": "get_public_share_icon_api_v1_public_shares__token__icon_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Retrieve shared project icon image bytes",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/issues": {
+      "get": {
+        "description": "List allowlisted active issues under FORCE RLS containment.",
+        "operationId": "list_public_share_issues_api_v1_public_shares__token__issues_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cycle_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "module_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareIssueListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List public shared project issues",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/issues/{issue_key}": {
+      "get": {
+        "description": "Retrieve one allowlisted issue by key under FORCE RLS containment.",
+        "operationId": "get_public_share_issue_api_v1_public_shares__token__issues__issue_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_key",
+            "required": true,
+            "schema": {
+              "title": "Issue Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareIssueSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Get one public shared project issue",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/issues/{issue_key}/comments": {
+      "get": {
+        "description": "List allowlisted comments (returns 404 if show_comments=False).",
+        "operationId": "list_public_share_issue_comments_api_v1_public_shares__token__issues__issue_key__comments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_key",
+            "required": true,
+            "schema": {
+              "title": "Issue Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareCommentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List comments on a public shared issue",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/issues/{issue_key}/history": {
+      "get": {
+        "description": "List positive-allowlisted scrubbed issue history (returns 404 if show_history=False).",
+        "operationId": "list_public_share_issue_history_api_v1_public_shares__token__issues__issue_key__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_key",
+            "required": true,
+            "schema": {
+              "title": "Issue Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareHistoryListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List allowlisted history events on a public shared issue",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/modules": {
+      "get": {
+        "description": "List allowlisted project modules (returns 404 if modules view is disabled).",
+        "operationId": "list_public_share_modules_api_v1_public_shares__token__modules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareModuleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List modules on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/stickies": {
+      "get": {
+        "description": "List allowlisted project stickies (returns 404 if project_stickies view is disabled).",
+        "operationId": "list_public_share_stickies_api_v1_public_shares__token__stickies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareStickyListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List stickies on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{token}/views": {
+      "get": {
+        "description": "List allowlisted non-private saved views (returns 404 if saved_views is disabled).",
+        "operationId": "list_public_share_views_api_v1_public_shares__token__views_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareSavedViewListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List non-private saved views on a public shared project",
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
     "/api/v1/repo-bindings/{binding_id}": {
       "delete": {
         "description": "Delete repository binding and prune bare mirror from filesystem.",
@@ -49592,6 +53202,67 @@
           }
         ],
         "summary": "Update Current User Preferences",
+        "tags": [
+          "user-settings"
+        ]
+      }
+    },
+    "/api/v1/users/me/project-order": {
+      "put": {
+        "description": "Persist per-user project display order in user_preferences.project_order_json under FORCE RLS (available to any authenticated workspace user at standard AAL1).",
+        "operationId": "put_user_project_order_api_v1_users_me_project_order_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectOrderPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectOrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Update Current User Project Order",
         "tags": [
           "user-settings"
         ]
