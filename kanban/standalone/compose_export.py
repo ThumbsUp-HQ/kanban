@@ -192,14 +192,13 @@ def _get_compose_template() -> str:
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
     command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
       - egress_llm_net
     depends_on:
       - kanban-api
-    env_file:
-      - .env.production
 
   script-sandbox:
     image: kanban:sandbox

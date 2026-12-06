@@ -91,10 +91,21 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
     assert "agent_placeholder" not in compose_content
     agent_env = services["agent-runtime"].get("environment", {})
-    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
-    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
-    assert "POSTGRES_PASSWORD" not in agent_env
-    assert ".env.production" in services["agent-runtime"].get("env_file", [])
+    assert agent_env == {
+        "KANBAN_API_BASE_URL": "http://kanban-api:8000",
+        "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
+        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
+    }
+    assert "env_file" not in services["agent-runtime"]
+    for forbidden_secret in (
+        "POSTGRES_PASSWORD",
+        "KANBAN_APP_PASSWORD",
+        "KANBAN_MIGRATOR_PASSWORD",
+        "VALKEY_PASSWORD",
+        "KB_AUTH_PEPPER_B64",
+        "KB_SESSION_HMAC_KEY_B64",
+    ):
+        assert forbidden_secret not in agent_env
 
     assert "script-sandbox" in services
     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
