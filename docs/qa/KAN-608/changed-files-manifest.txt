@@ -11,8 +11,10 @@ febde95258cf5110362c98aa5dca8c619763861276e244aebb3c1830356f534c  mcp/surfaces/a
 f04ee5692e5fb18c386ccf76b129836fc3d36d5098dcc74d071e6e468cf85805  mcp/tests/agent/test_search_tickets.py
 04a21bfc637a70a41c66dc1d52a3fdd6b6f5d97d442d20aa2387787a4f0fa2a0  mcp/tests/test_lod_help.py
 8f95857a7fa548aa03abd5ec78267debb061e4414665885757454abd9e8edc8b  mcp/tests/test_protocol.py
+1295ed400586dafb6e831838e6a9249689d316aa77216e2f181e9840fec0e339  docs/qa/KAN-608/api-specialist-review.md
 9d9bb3deaee165f0f74bc822f6a80f76ec7aaebbc49a9783f0b9d7ebcd918d6b  docs/qa/KAN-608/build-check.txt
 f61a0978270884c486a660c530e0cbd4f2bb47759d461299a37a4ead11d5d144  docs/qa/KAN-608/git-diff.patch
 fb1acb176b2072edab43034a3e0a4a43d2749ff4ab68b4c587e7086fc783c669  docs/qa/KAN-608/message-to-reality-checker.md
 920cce20b9923a4decb6e4a5b81334d40d7ef9f9908b6229037cf307a64ab250  docs/qa/KAN-608/sample-board-scan.yaml
+4b2454dbe2f973b031abb7041f44a29828cd0defaea3f8c3b046bcf15ec1dc81  docs/qa/KAN-608/ui-specialist-review.md
 87f6eda12a8918543ae2d2746bc8c1dcfcda71d1d9ae999e58d93a23402c4235  docs/qa/KAN-608/unit-test-results.txt
