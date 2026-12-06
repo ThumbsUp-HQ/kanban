@@ -1,0 +1,9 @@
+f683f64986f4e64849215c1a107ffe4afbdb4c82d9b36f6fd9d5a470727aa75c  agent/cli_commands/validate_transition.py
+4da857e27f43a01879aa348f60f8e9c7d057331a6cb112cfedb0f814b237b21d  agent/schemas/kb-validate-transition-report-v1.json
+c06f86e3e1c4f5d1f0f0bd242c8202121947f2148906cb6f232bf6ea0d88cd03  agent/tests/cli/test_validate_transition_forensics.py
+d97af723c9e5de288790f5a9b60fc25543aa018ea22f10267eec3259b957172e  docs/qa/KAN-628/git-diff.patch
+85098783c8f66830711d46eb18617ab424bcaf3f7f4cc44baa2b842625090f76  docs/qa/KAN-628/unit-test-results.txt
+2d8ae19f83fb14c1cd8863006fcffb4caa6f095aa439ae047d69ff8ff5af6f5d  docs/qa/KAN-628/build-or-typecheck.txt
+ca1aa7af01a1758ac7ed5900dd245c7fa9b93aae245eb3224154d22d5fbf3ae7  docs/qa/KAN-628/api-specialist-review.md
+9ffb69b2e2cab368799f0d8015ba36dfc16be3ca2349189b8f21c0985462f9dc  docs/qa/KAN-628/ui-specialist-review.md
+4c982c2c44f89ce4f372a0c6c1e982e09b1c1581e1ff7f2e26197e126bd0c322  docs/qa/KAN-628/message-to-reality-checker.md

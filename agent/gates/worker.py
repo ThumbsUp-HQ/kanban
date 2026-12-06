@@ -25,7 +25,6 @@ from agent.context.verdict import (
     parse_verdict_output,
 )
 from agent.providers.errors import ProviderTimeout
-from kanban.issues.proof import PASSING_PROOF_GRADES
 from kanban.security.scrubber import scrub_text
 from kanban.workflows.gate_types import GateDecision, resolve_effective_gate_timeout_ms
 
@@ -56,6 +55,7 @@ _RC_AGENT_SLUGS: Final[frozenset[str]] = frozenset(
         "agency-reality-checker-done-gate",
     }
 )
+PASSING_PROOF_GRADES: Final[frozenset[str]] = frozenset({"A+", "A", "A-"})
 _VALID_VERDICT_GRADES: Final[frozenset[str]] = frozenset(get_args(VerdictGrade))
 _MAX_VERDICT_LABELS: Final[int] = 10
 
