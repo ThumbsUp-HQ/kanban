@@ -88,8 +88,8 @@ def forensics_git_repo(tmp_path: Path) -> Path:
         "# Forensics Repo\nLine 2\nSecret: ghp_1234567890abcdef1234567890abcdef1234\n",
         encoding="utf-8",
     )
-    # File exceeding MAX_TOOL_OUTPUT_BYTES (32768) for truncation verification
-    big_lines = [f"line {i:04d} " + ("x" * 100) for i in range(400)]
+    # File exceeding MAX_TOOL_OUTPUT_BYTES (65536) for truncation verification
+    big_lines = [f"line {i:04d} " + ("x" * 200) for i in range(800)]
     (repo_dir / "large.txt").write_text("\n".join(big_lines) + "\n", encoding="utf-8")
     (repo_dir / ".env").write_text("SECRET_KEY=supersecret\n", encoding="utf-8")
     assets = repo_dir / "assets"
@@ -907,8 +907,24 @@ async def test_provider_builders_and_verify_delivery_full_branches(
             "call_id": "read-turn-cap-3",
             "turn_index": 3,
             "tool_name": "repo_read_file",
-            "args_redacted": {"path": "large.txt", "start_line": 151, "end_line": 400},
+            "args_redacted": {"path": "large.txt", "start_line": 151, "end_line": 500},
             "output_preview": "wrong-3",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-3b",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 201, "end_line": 600},
+            "output_preview": "wrong-3b",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-3c",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 251, "end_line": 650},
+            "output_preview": "wrong-3c",
             "status": "ok",
         },
         {
@@ -922,7 +938,7 @@ async def test_provider_builders_and_verify_delivery_full_branches(
     ]
     assert MAX_TURN_TOOL_OUTPUT_BYTES > 0
     verified_2, mismatches_2 = await _verify_tool_delivery(large_calls, repo_ctx)
-    assert verified_2 == 8
+    assert verified_2 == 10
     assert len(mismatches_2) >= 5
 
 

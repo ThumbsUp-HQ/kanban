@@ -383,5 +383,5 @@ async def test_harness_multi_turn_loop(
     assert harness.last_tool_traces[0].status == "ok"
     assert len(bodies) == 3
     assert bodies[2]["generationConfig"]["responseMimeType"] == "application/json"
-    assert bodies[1]["generationConfig"]["thinkingConfig"]["thinking_budget"] == 0
+    assert "thinkingConfig" not in bodies[1]["generationConfig"]
     assert any("functionResponse" in p for c in bodies[1]["contents"] for p in c["parts"])

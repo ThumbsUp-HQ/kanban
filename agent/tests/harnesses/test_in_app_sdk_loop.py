@@ -621,7 +621,8 @@ async def test_deadline_reserve_handles_provider_timeout_inside_and_before_reser
     )
     assert len(prov_zero.requests) == 1
     assert prov_zero.requests[0].tools == ()
-    assert parsed_z.decision == "approve"
+    assert parsed_z.decision == "reject"
+    assert parsed_z.grade == "F"
 
 
 @pytest.mark.asyncio

@@ -123,7 +123,7 @@ async def test_cryptographic_delivery_proof_image_preview_and_wire_capture(
     tmp_path: Path,
 ) -> None:
     """Verify post-cap post-spotlight SHA-256, non-overwritten image preview, and wire turns."""
-    big_content = ("A" * 200 + "\n") * 250  # > MAX_TOOL_OUTPUT_BYTES (32_768)
+    big_content = ("A" * 200 + "\n") * 400  # > MAX_TOOL_OUTPUT_BYTES (65_536)
     bare_path, head_sha = _create_bare_repo(
         tmp_path,
         {
@@ -157,7 +157,7 @@ async def test_cryptographic_delivery_proof_image_preview_and_wire_capture(
                             ChatToolCall(
                                 id="call-big",
                                 name="repo_read_file",
-                                arguments={"path": "src/big.py", "start_line": 1, "end_line": 250},
+                                arguments={"path": "src/big.py", "start_line": 1, "end_line": 400},
                             ),
                             ChatToolCall(
                                 id="call-delim",
@@ -213,6 +213,7 @@ async def test_cryptographic_delivery_proof_image_preview_and_wire_capture(
                     "schema": "kb-transition-verdict/v1",
                     "decision": "approve",
                     "grade": "A",
+                    "cited_files": ["src/big.py"],
                     "reason_markdown": "Forensics verified.",
                     "nonce": ctx.verdict_nonce,
                 }
@@ -325,10 +326,18 @@ async def test_cryptographic_delivery_proof_image_preview_and_wire_capture(
 @pytest.mark.asyncio
 async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> None:
     """Per-turn output budget cap records truncation_reason='turn_output_budget_reached'."""
-    medium_text = ("B" * 100 + "\n") * 250  # ~25 KB each -> 3rd call exceeds 64 KB turn budget
+    medium_text = (
+        "B" * 100 + "\n"
+    ) * 590  # ~64 KB each -> 5th call capped to ~7 KB < 16 KB preview cap
     bare_path, head_sha = _create_bare_repo(
         tmp_path,
-        {"a.txt": medium_text, "b.txt": medium_text, "c.txt": medium_text},
+        {
+            "a.txt": medium_text,
+            "b.txt": medium_text,
+            "c.txt": medium_text,
+            "d.txt": medium_text,
+            "e.txt": medium_text,
+        },
     )
     ctx = build_transition_context(
         {"id": "exec-tb", "project_key": "KAN"},
@@ -354,22 +363,32 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
                             ChatToolCall(
                                 id="r1",
                                 name="repo_read_file",
-                                arguments={"path": "a.txt", "start_line": 1, "end_line": 250},
+                                arguments={"path": "a.txt", "start_line": 1, "end_line": 590},
                             ),
                             ChatToolCall(
                                 id="r2",
                                 name="repo_read_file",
-                                arguments={"path": "b.txt", "start_line": 1, "end_line": 250},
+                                arguments={"path": "b.txt", "start_line": 1, "end_line": 590},
                             ),
                             ChatToolCall(
                                 id="r3",
                                 name="repo_read_file",
-                                arguments={"path": "c.txt", "start_line": 1, "end_line": 250},
+                                arguments={"path": "c.txt", "start_line": 1, "end_line": 590},
                             ),
                             ChatToolCall(
                                 id="r4",
                                 name="repo_read_file",
-                                arguments={"path": "c.txt", "start_line": 1, "end_line": 250},
+                                arguments={"path": "d.txt", "start_line": 1, "end_line": 590},
+                            ),
+                            ChatToolCall(
+                                id="r5",
+                                name="repo_read_file",
+                                arguments={"path": "e.txt", "start_line": 1, "end_line": 590},
+                            ),
+                            ChatToolCall(
+                                id="r6",
+                                name="repo_read_file",
+                                arguments={"path": "e.txt", "start_line": 1, "end_line": 590},
                             ),
                             ChatToolCall(
                                 id="r_miss",
@@ -426,14 +445,14 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
     prov = _ThreeMediumReads()
     harness = InAppSdkHarness(provider=prov)
     await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only"})
-    assert MAX_TURN_TOOL_OUTPUT_BYTES == 65_536
-    assert harness.last_tool_traces[2].truncated is True
-    assert harness.last_tool_traces[2].truncation_reason == "turn_output_budget_reached"
-    assert harness.last_tool_traces[3].truncated is True
-    assert harness.last_tool_traces[3].truncation_reason == "turn_output_budget_reached"
-    assert harness.last_tool_traces[4].status == "error"
-    assert harness.last_tool_traces[5].status == "error"
-    assert harness.last_tool_traces[5].image_delivery_status == "error"
+    assert MAX_TURN_TOOL_OUTPUT_BYTES == 262_144
+    assert harness.last_tool_traces[4].truncated is True
+    assert harness.last_tool_traces[4].truncation_reason == "turn_output_budget_reached"
+    assert harness.last_tool_traces[5].truncated is True
+    assert harness.last_tool_traces[5].truncation_reason == "turn_output_budget_reached"
+    assert harness.last_tool_traces[6].status == "error"
+    assert harness.last_tool_traces[7].status == "error"
+    assert harness.last_tool_traces[7].image_delivery_status == "error"
 
     tc = ctx.transcript_collector
     assert tc is not None
@@ -443,35 +462,35 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
     expected_budget_text = (
         "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]"
     )
-    r4_t = by_id["r4"]
-    assert r4_t["truncated"] is True
-    assert r4_t["truncation_reason"] == "turn_output_budget_reached"
-    assert r4_t["output_preview"] == expected_budget_text
-    assert r4_t["delivered_bytes"] == len(expected_budget_text.encode("utf-8"))
+    r6_t = by_id["r6"]
+    assert r6_t["truncated"] is True
+    assert r6_t["truncation_reason"] == "turn_output_budget_reached"
+    assert r6_t["output_preview"] == expected_budget_text
+    assert r6_t["delivered_bytes"] == len(expected_budget_text.encode("utf-8"))
     assert (
-        r4_t["delivered_sha256"] == hashlib.sha256(expected_budget_text.encode("utf-8")).hexdigest()
+        r6_t["delivered_sha256"] == hashlib.sha256(expected_budget_text.encode("utf-8")).hexdigest()
     )
-    assert r4_t["raw_output_bytes"] > r4_t["delivered_bytes"]
-    assert r4_t["delivered_sha256"] != r4_t["raw_sha256"]
+    assert r6_t["raw_output_bytes"] > r6_t["delivered_bytes"]
+    assert r6_t["delivered_sha256"] != r6_t["raw_sha256"]
 
-    sent_r4_msg = next(
-        m for m in prov.reqs[1].messages if m.role == "tool" and m.tool_call_id == "r4"
+    sent_r6_msg = next(
+        m for m in prov.reqs[1].messages if m.role == "tool" and m.tool_call_id == "r6"
     )
-    sent_r4_inner = sent_r4_msg.content.split(f"\n{ctx.delimiter}\n", 1)[1].rsplit(
+    sent_r6_inner = sent_r6_msg.content.split(f"\n{ctx.delimiter}\n", 1)[1].rsplit(
         f"\n{ctx.delimiter}", 1
     )[0]
-    assert sent_r4_inner == expected_budget_text
-    assert r4_t["delivered_bytes"] == len(sent_r4_inner.encode("utf-8"))
-    assert r4_t["delivered_sha256"] == hashlib.sha256(sent_r4_inner.encode("utf-8")).hexdigest()
+    assert sent_r6_inner == expected_budget_text
+    assert r6_t["delivered_bytes"] == len(sent_r6_inner.encode("utf-8"))
+    assert r6_t["delivered_sha256"] == hashlib.sha256(sent_r6_inner.encode("utf-8")).hexdigest()
 
-    r3_t = by_id["r3"]
-    assert r3_t["truncated"] is True
-    assert r3_t["truncation_reason"] == "turn_output_budget_reached"
-    assert r3_t["output_preview"].endswith("\n[TRUNCATED - narrow your path or pattern]")
-    assert r3_t["delivered_bytes"] == len(r3_t["output_preview"].encode("utf-8"))
+    r5_t = by_id["r5"]
+    assert r5_t["truncated"] is True
+    assert r5_t["truncation_reason"] == "turn_output_budget_reached"
+    assert r5_t["output_preview"].endswith("\n[TRUNCATED - narrow your path or pattern]")
+    assert r5_t["delivered_bytes"] == len(r5_t["output_preview"].encode("utf-8"))
     assert (
-        r3_t["delivered_sha256"]
-        == hashlib.sha256(r3_t["output_preview"].encode("utf-8")).hexdigest()
+        r5_t["delivered_sha256"]
+        == hashlib.sha256(r5_t["output_preview"].encode("utf-8")).hexdigest()
     )
 
     # Missing-image repo_view_image preserves status=='error', image_delivery_status=='error', and REPO_FILE_NOT_FOUND
@@ -696,11 +715,13 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
     post_filtered_sub = await tk.repo_grep("ONLY_IN_SECRET_NPMRC", path="pkg")
     assert post_filtered_sub == "[0 matches for pattern 'ONLY_IN_SECRET_NPMRC' in pkg]"
 
-    # Invalid line range raises REPO_LINE_RANGE_INVALID with exact retry bounds
+    # Invalid line range (start < 1 or end < start) raises REPO_LINE_RANGE_INVALID; wide spans clamp
     with pytest.raises(RepoToolPolicyError) as exc_rng:
-        await tk.repo_read_file("src/ok.py", start_line=1, end_line=500)
+        await tk.repo_read_file("src/ok.py", start_line=10, end_line=5)
     assert exc_rng.value.code == CODE_REPO_LINE_RANGE_INVALID
-    assert "max span 400 lines" in exc_rng.value.message
+    assert "must satisfy 1 <= start <= end" in exc_rng.value.message
+    clamped = await tk.repo_read_file("src/ok.py", start_line=1, end_line=1500)
+    assert "Showing lines 1-1 of 1" in clamped
 
     # Binary file hint mentions repo_view_image
     with pytest.raises(RepoToolPolicyError) as exc_bin:

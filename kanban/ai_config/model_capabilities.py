@@ -34,6 +34,7 @@ __all__ = [
     "parse_gemini_model_entry",
     "parse_modelfile_num_ctx",
     "parse_ollama_ps_metadata",
+    "parse_ollama_show_capabilities",
     "parse_ollama_show_metadata",
     "parse_openai_model_entry",
     "try_parse_json_dict",
@@ -133,6 +134,8 @@ class ParsedModelMetadata:
     info_params_num_ctx: int | None = None
     modelfile_num_ctx: int | None = None
     supports_tools: bool | None = None
+    supports_vision: bool | None = None
+    supports_thinking: bool | None = None
     is_embedding: bool = False
     cpu_spill_detected: bool = False
 
@@ -177,25 +180,57 @@ def parse_modelfile_num_ctx(parameters: object, modelfile: object = None) -> int
     return None
 
 
-def _parse_capabilities_field(raw_caps: object) -> tuple[bool | None, bool]:
-    """Parse capabilities list or dict into (supports_tools, is_embedding)."""
+def _parse_capabilities_extended(
+    raw_caps: object,
+) -> tuple[bool | None, bool, bool | None, bool | None]:
+    """Parse capabilities list or dict into (tools, is_embedding, vision, thinking)."""
     if isinstance(raw_caps, dict):
         tools_val = raw_caps.get("tools")
         supports_tools = bool(tools_val) if isinstance(tools_val, bool) else None
         embed_val = raw_caps.get("embedding") or raw_caps.get("embeddings")
         comp_val = raw_caps.get("completion")
         is_embedding = bool(embed_val) and not bool(comp_val)
-        return supports_tools, is_embedding
+        vision_val = raw_caps.get("vision")
+        supports_vision = bool(vision_val) if isinstance(vision_val, bool) else None
+        thinking_val = raw_caps.get("thinking")
+        supports_thinking = bool(thinking_val) if isinstance(thinking_val, bool) else None
+        return supports_tools, is_embedding, supports_vision, supports_thinking
     if isinstance(raw_caps, (list, tuple)):
         lowered = [str(c).strip().lower() for c in raw_caps if isinstance(c, str) and c.strip()]
         if not lowered:
-            return None, False
+            return None, False, None, None
         supports_tools = ("tools" in lowered) or ("tool_use" in lowered)
         has_embed = ("embedding" in lowered) or ("embeddings" in lowered)
         has_chat = ("completion" in lowered) or ("chat" in lowered) or ("tools" in lowered)
         is_embedding = has_embed and not has_chat
-        return supports_tools, is_embedding
-    return None, False
+        supports_vision = "vision" in lowered
+        supports_thinking = "thinking" in lowered
+        return supports_tools, is_embedding, supports_vision, supports_thinking
+    return None, False, None, None
+
+
+def _parse_capabilities_field(raw_caps: object) -> tuple[bool | None, bool]:
+    """Parse capabilities list or dict into (supports_tools, is_embedding)."""
+    tools, is_embed, _vis, _think = _parse_capabilities_extended(raw_caps)
+    return tools, is_embed
+
+
+def parse_ollama_show_capabilities(show_data: object) -> dict[str, bool | None]:
+    """Extract normalized capability flags (tools, embedding, vision, thinking) from /api/show."""
+    if not isinstance(show_data, dict):
+        return {
+            "supports_tools": None,
+            "is_embedding": False,
+            "supports_vision": None,
+            "supports_thinking": None,
+        }
+    tools, is_embed, vision, thinking = _parse_capabilities_extended(show_data.get("capabilities"))
+    return {
+        "supports_tools": tools,
+        "is_embedding": is_embed,
+        "supports_vision": vision,
+        "supports_thinking": thinking,
+    }
 
 
 def parse_ollama_show_metadata(
@@ -210,7 +245,9 @@ def parse_ollama_show_metadata(
     modelfile_num_ctx = parse_modelfile_num_ctx(
         show_data.get("parameters"), show_data.get("modelfile")
     )
-    supports_tools, caps_embed = _parse_capabilities_field(show_data.get("capabilities"))
+    supports_tools, caps_embed, _vis, _think = _parse_capabilities_extended(
+        show_data.get("capabilities")
+    )
     is_embedding = caps_embed or is_embedding_model_name(model_name)
     return native_max_ctx, modelfile_num_ctx, supports_tools, is_embedding
 
@@ -384,7 +421,9 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
         caps_raw = meta_obj.get("capabilities")
         if caps_raw is None:
             caps_raw = ollama_dict.get("capabilities")
-        supports_tools, caps_embed = _parse_capabilities_field(caps_raw)
+        supports_tools, caps_embed, supports_vision, supports_thinking = (
+            _parse_capabilities_extended(caps_raw)
+        )
         return ParsedModelMetadata(
             model_id=resolved_id,
             backend_flavor="openwebui_ollama",
@@ -392,6 +431,8 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
             info_params_num_ctx=info_params_num_ctx,
             modelfile_num_ctx=modelfile_num_ctx,
             supports_tools=supports_tools,
+            supports_vision=supports_vision,
+            supports_thinking=supports_thinking,
             is_embedding=is_embed or caps_embed,
         )
 
@@ -413,7 +454,9 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
     if loaded_ctx is not None or lm_max_ctx is not None or lm_type in ("llm", "vlm", "embeddings"):
         if lm_type == "embeddings":
             is_embed = True
-        supports_tools, caps_embed = _parse_capabilities_field(entry.get("capabilities"))
+        supports_tools, caps_embed, supports_vision, supports_thinking = (
+            _parse_capabilities_extended(entry.get("capabilities"))
+        )
         if isinstance(entry.get("tool_use"), bool):
             supports_tools = bool(entry["tool_use"])
         return ParsedModelMetadata(
@@ -423,6 +466,8 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
             slot_ctx_tokens=loaded_ctx,
             max_output_tokens=_pos_int(entry.get("max_output_tokens")),
             supports_tools=supports_tools,
+            supports_vision=supports_vision,
+            supports_thinking=supports_thinking,
             is_embedding=is_embed or caps_embed,
         )
 
@@ -453,7 +498,9 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
         max_input or _pos_int(entry.get("context_length")) or _pos_int(entry.get("context_window"))
     )
     flavor = "litellm" if (max_input is not None or model_info_obj) else "openai_compat"
-    supports_tools, caps_embed = _parse_capabilities_field(entry.get("capabilities"))
+    supports_tools, caps_embed, supports_vision, supports_thinking = _parse_capabilities_extended(
+        entry.get("capabilities")
+    )
     if isinstance(model_info_obj.get("supports_function_calling"), bool):
         supports_tools = bool(model_info_obj["supports_function_calling"])
     return ParsedModelMetadata(
@@ -462,6 +509,8 @@ def parse_openai_model_entry(entry: object, *, model_id: str = "") -> ParsedMode
         native_max_ctx_tokens=generic_ctx,
         max_output_tokens=max_out,
         supports_tools=supports_tools,
+        supports_vision=supports_vision,
+        supports_thinking=supports_thinking,
         is_embedding=is_embed or caps_embed,
     )
 

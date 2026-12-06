@@ -164,10 +164,10 @@ async def test_multiturn_approve_with_grade(repo: tuple[Path, str]) -> None:
         assert req.tools
     final = prov.requests[-1]
     assert final.tools == ()
-    assert final.think is False
+    assert final.think is None
     assert final.response_model is StrictRcVerdictSchema
     assert issubclass(final.response_model, StrictVerdictSchema)
-    assert NONCE in final.messages[-1].content
+    assert NONCE not in final.messages[-1].content
     # Reality checker persona in system prompt.
     assert "Reality Checker" in prov.requests[0].messages[0].content
     assert load_reality_checker_guidance()
@@ -207,7 +207,7 @@ async def test_max_turns_exceeded(repo: tuple[Path, str]) -> None:
     final = prov.requests[-1]
     assert final.tools == ()
     assert final.response_model is not None
-    assert final.think is False
+    assert final.think is None
     assert len(prov.requests) == 4
     assert len(ctx.ephemeral_token) == 0
 
@@ -286,7 +286,7 @@ async def test_cumulative_output_cap(
     texts = tool_texts(prov)
     assert len(texts) == 6
     total = sum(t.count("x") for t in texts)
-    assert total <= 65_536 + 100
+    assert total <= 262_144 + 100
     assert all(t.count("x") <= 65_536 for t in texts)
     assert "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in texts[-1]
 

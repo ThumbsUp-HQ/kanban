@@ -233,14 +233,17 @@ async def test_repo_toolkit_binary_and_boundary_checks(
         await toolkit.repo_read_file("nonexistent.py")
     assert exc_info.value.code == "REPO_FILE_NOT_FOUND"
 
-    # Line range boundaries
+    # Line range boundaries (start < 1 or end < start raise; >800 lines clamps gracefully)
+    with pytest.raises(RepoToolPolicyError) as exc_info:
+        await toolkit.repo_read_file("src/main.py", start_line=0, end_line=10)
+    assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
+
     with pytest.raises(RepoToolPolicyError) as exc_info:
         await toolkit.repo_read_file("src/main.py", start_line=10, end_line=5)
     assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
 
-    with pytest.raises(RepoToolPolicyError) as exc_info:
-        await toolkit.repo_read_file("src/main.py", start_line=1, end_line=500)
-    assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
+    clamped_out = await toolkit.repo_read_file("src/main.py", start_line=1, end_line=1500)
+    assert "Showing lines 1-2 of 2" in clamped_out
 
     # Grep pattern length boundary
     with pytest.raises(RepoToolPolicyError) as exc_info:
@@ -426,7 +429,7 @@ async def test_repo_read_file_line_total_header_and_pagination(tmp_path: Path) -
     assert page1_lines[-2] == " 200 | line 200"
     assert page1_lines[-1] == (
         "[... 204 more lines below (lines 201-404) - "
-        'call repo_read_file(path="docs/long.txt", start_line=201, end_line=400) '
+        'call repo_read_file(path="docs/long.txt", start_line=201, end_line=404) '
         "or repo_grep to inspect]"
     )
 

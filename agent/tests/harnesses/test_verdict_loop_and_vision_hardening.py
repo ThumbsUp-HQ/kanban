@@ -683,7 +683,7 @@ async def test_duplicate_call_short_circuit_compression_retry_and_circuit_breake
     orig_read = BareGitRepoToolkit.repo_read_file
 
     async def _spy_read(
-        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 200
+        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 800
     ) -> str:
         read_calls.append((path, start_line, end_line))
         return await orig_read(self, path=path, start_line=start_line, end_line=end_line)
@@ -742,7 +742,7 @@ async def test_duplicate_call_short_circuit_compression_retry_and_circuit_breake
                     ChatToolCall(
                         id=f"c{t}-read-dup",
                         name="repo_read_file",
-                        arguments={"path": "src/app.py", "start_line": 1, "end_line": 200},
+                        arguments={"path": "src/app.py", "start_line": 1, "end_line": 800},
                     ),
                     ChatToolCall(
                         id=f"c{t}-img-dup",
@@ -800,7 +800,7 @@ async def _verify_retry_after_compression(
     orig_read = BareGitRepoToolkit.repo_read_file
 
     async def _spy_read(
-        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 200
+        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 800
     ) -> str:
         read_calls.append((path, start_line, end_line))
         return await orig_read(self, path=path, start_line=start_line, end_line=end_line)
@@ -906,7 +906,7 @@ async def _verify_retry_after_turn_budget(
     orig_read = BareGitRepoToolkit.repo_read_file
 
     async def _spy_read(
-        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 200
+        self: BareGitRepoToolkit, path: str, start_line: int = 1, end_line: int = 800
     ) -> str:
         read_calls.append((path, start_line, end_line))
         return await orig_read(self, path=path, start_line=start_line, end_line=end_line)

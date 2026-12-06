@@ -41,7 +41,7 @@ class _RepoReadFileArgs(BaseModel):
     model_config = _STRICT
     path: _Str
     start_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] = 1
-    end_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] = 200
+    end_line: Annotated[StrictInt, Field(ge=1, le=10_000_000)] = 800
 
 
 class _RepoGrepArgs(BaseModel):
@@ -113,7 +113,8 @@ REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
     ),
     _def(
         "repo_read_file",
-        "Read a 1-indexed line range of a text file at the pinned commit. " + _PATH_NOTE,
+        "Read a 1-indexed line range of a text file at the pinned commit "
+        "(default 1..800, max 800 lines per call). " + _PATH_NOTE,
     ),
     _def(
         "repo_grep",

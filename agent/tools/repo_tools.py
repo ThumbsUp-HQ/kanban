@@ -55,12 +55,12 @@ MAX_OUTPUT_BYTES: Final[int] = 65_536  # 64 KiB
 DEFAULT_GIT_TIMEOUT_S: Final[float] = 5.0
 MAX_TREE_DEPTH: Final[int] = 6
 MAX_TREE_ENTRIES: Final[int] = 1000
-MAX_FILE_READ_LINES_SPAN: Final[int] = 400
+MAX_FILE_READ_LINES_SPAN: Final[int] = 800
 MAX_GREP_PATTERN_LEN: Final[int] = 200
 MAX_LOG_COMMITS: Final[int] = 50
 MAX_DIFF_BASE_REF_LEN: Final[int] = 120
 MAX_BLOB_READ_BYTES: Final[int] = 1_048_576  # 1 MiB
-MAX_IMAGE_READ_BYTES: Final[int] = 2_097_152  # 2 MiB
+MAX_IMAGE_READ_BYTES: Final[int] = 5 * 1024 * 1024  # 5 MiB
 MAX_IMAGE_DIMENSION: Final[int] = 8192
 MAX_IMAGE_PIXELS: Final[int] = 16_777_216
 
@@ -525,7 +525,7 @@ class BareGitRepoToolkit:
             sha256=digest,
         )
 
-    async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
+    async def repo_read_file(self, path: str, start_line: int = 1, end_line: int = 800) -> str:
         """Read a slice of lines from a commit-pinned file in the repository."""
         norm_path = normalize_repo_relpath(path)
         if not norm_path:
@@ -538,14 +538,11 @@ class BareGitRepoToolkit:
 
         start = int(start_line)
         end = int(end_line)
-        if start < 1 or end < start or (end - start) >= MAX_FILE_READ_LINES_SPAN:
-            msg = (
-                f"Invalid line range (start={start}, end={end}): "
-                f"must satisfy 1 <= start <= end and (end - start) < {MAX_FILE_READ_LINES_SPAN} "
-                f"(max span {MAX_FILE_READ_LINES_SPAN} lines, e.g. start_line=1, "
-                f"end_line={MAX_FILE_READ_LINES_SPAN})"
-            )
+        if start < 1 or end < start:
+            msg = f"Invalid line range (start={start}, end={end}): must satisfy 1 <= start <= end"
             raise RepoToolPolicyError(CODE_REPO_LINE_RANGE_INVALID, msg)
+        if (end - start + 1) > MAX_FILE_READ_LINES_SPAN:
+            end = start + MAX_FILE_READ_LINES_SPAN - 1
 
         rc_ls, out_ls, _err_ls = await self._exec_git(
             "ls-tree", "--end-of-options", self.head_commit, "--", norm_path
@@ -598,7 +595,7 @@ class BareGitRepoToolkit:
         ]
         if actual_end < total_lines:
             next_start = actual_end + 1
-            next_end = min(total_lines, actual_end + 200)
+            next_end = min(total_lines, actual_end + MAX_FILE_READ_LINES_SPAN)
             footer = (
                 f"[... {total_lines - actual_end} more lines below "
                 f"(lines {next_start}-{total_lines}) - "

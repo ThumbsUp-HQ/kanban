@@ -1374,3 +1374,185 @@ def test_model_capabilities_parsers_and_edge_cases() -> None:
     list_resp.headers = {"content-type": "application/json"}
     list_resp.json.return_value = [1, 2, 3]
     assert try_parse_json_dict(list_resp) is None
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_ollama_show_capabilities_and_errors(
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Verify Ollama /api/show extracts vision/thinking and tolerates errors."""
+    await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+
+    async def ollama_get(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url.endswith("/api/tags"):
+            return _fake_httpx_resp(
+                200,
+                json_data={
+                    "models": [
+                        {"name": "gemma4:31b"},
+                        {"name": "qwen-err:latest"},
+                        {"name": "nomic-embed-text:latest"},
+                    ]
+                },
+            )
+        if url.endswith("/api/ps"):
+            return _fake_httpx_resp(
+                200,
+                json_data={"models": [{"name": "gemma4:31b", "context_length": 65_536}]},
+            )
+        return _fake_httpx_resp(404)
+
+    async def ollama_post(
+        _url: str, json: dict[str, object] | None = None, **_kwargs: object
+    ) -> mock.MagicMock:
+        name = (json or {}).get("model")
+        if name == "gemma4:31b":
+            return _fake_httpx_resp(
+                200,
+                json_data={
+                    "model_info": {"gemma4.context_length": 131_072},
+                    "capabilities": ["completion", "vision", "tools", "thinking"],
+                },
+            )
+        err_msg = "show failed"
+        raise httpx.ConnectError(err_msg)
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=ollama_get),
+        mock.patch.object(httpx.AsyncClient, "post", side_effect=ollama_post),
+    ):
+        oll_res = await service.probe_provider(
+            provider_kind="ollama", base_url="http://127.0.0.1:11434"
+        )
+    assert oll_res["ok"] is True
+    assert "gemma4:31b" in oll_res["models"]
+    assert oll_res["model_capabilities"]["gemma4:31b"]["supports_vision"] is True
+    assert oll_res["model_capabilities"]["gemma4:31b"]["supports_thinking"] is True
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_openwebui_show_capabilities_and_errors(
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Verify OpenWebUI /ollama/api/show fallback populates vision/thinking safely."""
+    await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+
+    async def owui_get(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url.endswith("/models"):
+            return _fake_httpx_resp(
+                200,
+                json_data={
+                    "data": [
+                        {"id": "gemma4:31b", "owned_by": "ollama", "ollama": {"size": 1}},
+                        {"id": "broken-show:7b", "owned_by": "ollama", "ollama": {"size": 1}},
+                    ]
+                },
+            )
+        if url.endswith("/ollama/api/ps"):
+            err_msg = "ps boom"
+            raise RuntimeError(err_msg)
+        return _fake_httpx_resp(404)
+
+    async def owui_post(
+        _url: str, json: dict[str, object] | None = None, **_kwargs: object
+    ) -> mock.MagicMock:
+        if (json or {}).get("model") == "gemma4:31b":
+            return _fake_httpx_resp(
+                200,
+                json_data={
+                    "model_info": {"gemma4.context_length": 131_072},
+                    "capabilities": ["completion", "vision", "tools", "thinking"],
+                },
+            )
+        err_msg = "show boom"
+        raise RuntimeError(err_msg)
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=owui_get),
+        mock.patch.object(httpx.AsyncClient, "post", side_effect=owui_post),
+    ):
+        ow_res = await service.probe_provider(
+            provider_kind="openai", base_url="http://127.0.0.1:3000/api"
+        )
+    assert ow_res["ok"] is True
+    assert ow_res["model_capabilities"]["gemma4:31b"]["supports_vision"] is True
+    assert ow_res["model_capabilities"]["gemma4:31b"]["supports_thinking"] is True
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_openai_error_paths_and_daily_budget(
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Cover OpenAI 401/non-JSON/llamacpp-/props failures and daily budget + missing KEK paths."""
+    ws_id, _user = await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+    service_no_kek = AIProviderConfigService(db_session, None)
+
+    with pytest.raises(RuntimeError, match="No KEK provider"):
+        await service_no_kek.create_config(
+            ws_id,
+            provider_kind="openai",
+            display_name="No KEK",
+            base_url="https://api.openai.com/v1",
+            model_allowlist=["gpt-4o"],
+            api_key="sk-x",
+        )
+
+    async def get_401(_url: str, **_kwargs: object) -> mock.MagicMock:
+        return _fake_httpx_resp(401, text="unauthorized")
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_401),
+    ):
+        r401 = await service.probe_provider(provider_kind="openai", api_key="bad")
+    assert r401["error_code"] == "UPSTREAM_AUTH_FAILED"
+
+    async def get_html(_url: str, **_kwargs: object) -> mock.MagicMock:
+        return _fake_httpx_resp(
+            200, text="<html>login</html>", headers={"content-type": "text/html"}
+        )
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_html),
+    ):
+        r_html = await service.probe_provider(provider_kind="openai", api_key="k")
+    assert r_html["error_code"] == "PROBE_ERROR"
+
+    async def get_llama_err(url: str, **_kwargs: object) -> mock.MagicMock:
+        if url.endswith("/models"):
+            return _fake_httpx_resp(
+                200, json_data={"data": [{"id": "m.gguf", "meta": {"n_ctx_train": 65536}}]}
+            )
+        err_msg = "props error"
+        raise RuntimeError(err_msg)
+
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch.object(httpx.AsyncClient, "get", side_effect=get_llama_err),
+    ):
+        r_llama = await service.probe_provider(
+            provider_kind="openai", base_url="http://127.0.0.1:8080/v1"
+        )
+    assert r_llama["ok"] is True
+
+    cfg = await service.create_config(
+        ws_id,
+        provider_kind="openai",
+        display_name="Daily Test",
+        base_url="https://api.openai.com/v1",
+        model_allowlist=["gpt-4o"],
+        api_key="sk-daily-test",
+    )
+    ledger = await service.set_budget(ws_id, cfg.id, "daily", 10_000)
+    assert ledger.period_kind == "daily"
+    proj_ledgers = await service.get_budgets(cfg.id, project_id=uuid.uuid4())
+    assert proj_ledgers == []

@@ -43,10 +43,10 @@ async def test_1005_dirs_truncate_at_1000(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 def test_budgets_and_cap() -> None:
     """Constants raised; 20 KiB output passes uncapped."""
-    assert in_app_sdk.MAX_TOOL_OUTPUT_BYTES == 32_768
-    assert in_app_sdk.MAX_TURN_TOOL_OUTPUT_BYTES == 65_536
-    assert in_app_sdk.MAX_TURNS_LIMIT == 7
-    assert in_app_sdk.MAX_TOOL_CALLS_LIMIT == 64
+    assert in_app_sdk.MAX_TOOL_OUTPUT_BYTES == 65_536
+    assert in_app_sdk.MAX_TURN_TOOL_OUTPUT_BYTES == 262_144
+    assert in_app_sdk.MAX_TURNS_LIMIT == 12
+    assert in_app_sdk.MAX_TOOL_CALLS_LIMIT == 80
     assert in_app_sdk.MAX_IMAGES_PER_RUN == 16
     assert "[TRUNCATED" not in _cap_text("x" * 20_480)
 

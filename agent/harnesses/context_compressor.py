@@ -20,8 +20,8 @@ __all__ = [
     "compute_context_budgets",
 ]
 
-MAX_IMAGES_PER_TURN: Final[int] = 8
-_TOKENS_PER_IMAGE_ESTIMATE: Final[int] = 258
+MAX_IMAGES_PER_TURN: Final[int] = 16
+_TOKENS_PER_IMAGE_ESTIMATE: Final[int] = 512
 _WATERMARK_RATIO: Final[float] = 0.78
 _CTX_TIER_HIGH: Final[int] = 96_000
 _CTX_TIER_MID: Final[int] = 32_000
@@ -121,7 +121,7 @@ class CompressionStats:
 
 
 def _estimate_messages_tokens(messages: list[ChatMessage], *, overhead: int = 0) -> tuple[int, int]:
-    """Estimate prompt token count as ceil(utf8_bytes / 3.0) + 258 * images + overhead."""
+    """Estimate prompt token count as ceil(utf8_bytes / 3.0) + 512 * images + overhead."""
     total_utf8_bytes = sum(len(m.content.encode("utf-8")) for m in messages)
     active_images = sum(len(m.images) for m in messages)
     est = (
@@ -241,7 +241,7 @@ def _find_tool_turns(messages: list[ChatMessage]) -> list[tuple[int, int]]:
             j = i + 1
             while j < n and messages[j].role == "tool":
                 j += 1
-            if j < n and messages[j].role == "user" and messages[j].images:
+            while j < n and messages[j].role == "user" and messages[j].images:
                 j += 1
             turns.append((i, j))
             i = j

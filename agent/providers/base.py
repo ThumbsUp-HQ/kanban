@@ -107,12 +107,12 @@ __all__ = [
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
-MAX_IMAGE_BASE64_CHARS: Final[int] = 2_800_000
-MAX_CHAT_IMAGES: Final[int] = 8
+MAX_IMAGE_BASE64_CHARS: Final[int] = 7_000_000
+MAX_CHAT_IMAGES: Final[int] = 16
 MAX_TOOL_CALLS_PER_TURN: Final[int] = 16
 MAX_WIRE_TOOL_CALLS_PER_TURN: Final[int] = 128
 MAX_PROBE_TOOL_CALLS: Final[int] = 8
-_MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 12_000_000
+_MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 24_000_000
 _MAX_BATCH_INPUTS: int = 64
 _MAX_INPUT_CHARS: int = 8192
 
@@ -190,6 +190,7 @@ class StructuredRequest[TModel: BaseModel](BaseModel):
     num_ctx: StrictInt | None = Field(
         default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
     )
+    think: bool | None = None
     ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
     metadata: dict[str, str] = Field(default_factory=dict)
 
@@ -634,6 +635,8 @@ class ModelContextProfile(BaseModel):
     effective_max_output_tokens: int
     send_explicit_num_ctx: bool = False
     supports_tools: bool | None = None
+    supports_vision: bool | None = None
+    supports_thinking: bool | None = None
     is_embedding: bool = False
     cpu_spill_detected: bool = False
     source: str = "default"

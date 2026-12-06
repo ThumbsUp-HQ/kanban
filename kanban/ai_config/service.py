@@ -26,6 +26,7 @@ from kanban.ai_config.model_capabilities import (
     normalize_openai_models_urls,
     parse_gemini_model_entry,
     parse_ollama_ps_metadata,
+    parse_ollama_show_capabilities,
     parse_ollama_show_metadata,
     parse_openai_model_entry,
     try_parse_json_dict,
@@ -723,6 +724,8 @@ class AIProviderConfigService:
                 "effective_ctx_tokens": eff_ctx,
                 "max_output_tokens": meta.max_output_tokens,
                 "supports_tools": meta.supports_tools,
+                "supports_vision": meta.supports_vision,
+                "supports_thinking": meta.supports_thinking,
                 "is_embedding": meta.is_embedding,
                 "cpu_spill_detected": meta.cpu_spill_detected,
                 "source": source,
@@ -826,6 +829,8 @@ class AIProviderConfigService:
             native_max: int | None = None
             modelfile_ctx: int | None = None
             supports_tools: bool | None = None
+            supports_vision: bool | None = None
+            supports_thinking: bool | None = None
             is_embed = False
             async with sem:
                 try:
@@ -844,6 +849,9 @@ class AIProviderConfigService:
                                 supports_tools,
                                 is_embed,
                             ) = parse_ollama_show_metadata(show_data, model_name=name)
+                            show_caps = parse_ollama_show_capabilities(show_data)
+                            supports_vision = show_caps["supports_vision"]
+                            supports_thinking = show_caps["supports_thinking"]
                 except Exception:
                     logger.debug("Ollama /api/show probe failed for %s", name, exc_info=True)
             if not is_embed:
@@ -873,6 +881,8 @@ class AIProviderConfigService:
                 slot_ctx_tokens=slot_ctx,
                 modelfile_num_ctx=modelfile_ctx,
                 supports_tools=supports_tools,
+                supports_vision=supports_vision,
+                supports_thinking=supports_thinking,
                 is_embedding=is_embed,
                 cpu_spill_detected=cpu_spill,
             )
@@ -1007,36 +1017,58 @@ class AIProviderConfigService:
 
         sem = asyncio.Semaphore(4)
 
+        async def _merge_owui_show(
+            meta: ParsedModelMetadata,
+        ) -> tuple[int | None, int | None, bool | None, bool | None, bool | None, bool]:
+            native_max = meta.native_max_ctx_tokens
+            mf_ctx = meta.modelfile_num_ctx
+            s_tools = meta.supports_tools
+            s_vision = meta.supports_vision
+            s_thinking = meta.supports_thinking
+            is_embed = meta.is_embedding
+            async with sem:
+                try:
+                    show_resp = await client.post(
+                        f"{root_url}/ollama/api/show",
+                        json={"model": meta.model_id},
+                        headers=headers,
+                        extensions=extensions,
+                    )
+                    show_data = (
+                        try_parse_json_dict(show_resp)
+                        if show_resp.status_code == _HTTP_OK
+                        else None
+                    )
+                    if show_data is not None:
+                        s_native, s_mf, show_tools, show_embed = parse_ollama_show_metadata(
+                            show_data, model_name=meta.model_id
+                        )
+                        show_caps = parse_ollama_show_capabilities(show_data)
+                        native_max = native_max or s_native
+                        mf_ctx = mf_ctx or s_mf
+                        s_tools = show_tools if s_tools is None else s_tools
+                        s_vision = show_caps["supports_vision"] if s_vision is None else s_vision
+                        s_thinking = (
+                            show_caps["supports_thinking"] if s_thinking is None else s_thinking
+                        )
+                        is_embed = is_embed or show_embed
+                except Exception:
+                    logger.debug("OpenWebUI /ollama/api/show probe failed", exc_info=True)
+            return native_max, mf_ctx, s_tools, s_vision, s_thinking, is_embed
+
         async def _enrich_entry(
             meta: ParsedModelMetadata,
         ) -> tuple[str, ParsedModelMetadata, int | None, str | None, bool]:
             if meta.backend_flavor == "openwebui_ollama":
                 slot_ctx, cpu_spill = parse_ollama_ps_metadata(owui_ps_data, meta.model_id)
-                native_max = meta.native_max_ctx_tokens
-                mf_ctx = meta.modelfile_num_ctx
-                s_tools = meta.supports_tools
-                is_embed = meta.is_embedding
-                async with sem:
-                    try:
-                        show_resp = await client.post(
-                            f"{root_url}/ollama/api/show",
-                            json={"model": meta.model_id},
-                            headers=headers,
-                            extensions=extensions,
-                        )
-                        if show_resp.status_code == _HTTP_OK:
-                            show_data = try_parse_json_dict(show_resp)
-                            if show_data is not None:
-                                s_native, s_mf, show_tools, show_embed = parse_ollama_show_metadata(
-                                    show_data, model_name=meta.model_id
-                                )
-                                native_max = native_max or s_native
-                                mf_ctx = mf_ctx or s_mf
-                                if s_tools is None:
-                                    s_tools = show_tools
-                                is_embed = is_embed or show_embed
-                    except Exception:
-                        logger.debug("OpenWebUI /ollama/api/show probe failed", exc_info=True)
+                (
+                    native_max,
+                    mf_ctx,
+                    s_tools,
+                    s_vision,
+                    s_thinking,
+                    is_embed,
+                ) = await _merge_owui_show(meta)
 
                 enriched = ParsedModelMetadata(
                     model_id=meta.model_id,
@@ -1047,6 +1079,8 @@ class AIProviderConfigService:
                     info_params_num_ctx=meta.info_params_num_ctx,
                     modelfile_num_ctx=mf_ctx,
                     supports_tools=s_tools,
+                    supports_vision=s_vision,
+                    supports_thinking=s_thinking,
                     is_embedding=is_embed,
                     cpu_spill_detected=cpu_spill,
                 )

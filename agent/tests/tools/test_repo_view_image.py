@@ -396,14 +396,16 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
     assert MAX_IMAGES_PER_TURN == 4
     assert MAX_IMAGES_PER_RUN == 16
 
-    # Verify turn 2 received ONE user message with 4 attached images and untrusted visual preamble
+    # Verify turn 2 received 4 1:1 user messages with 1 attached image each and outside-delimiter framing
     req2 = provider.requests[1]
     assert req2.num_ctx == 65_536
     user_img_msgs_t2 = [m for m in req2.messages if m.role == "user" and m.images]
-    assert len(user_img_msgs_t2) == 1
-    assert len(user_img_msgs_t2[0].images) == 4
-    assert f"<{ctx.delimiter}>" in user_img_msgs_t2[0].content
-    assert "UNTRUSTED_VISUAL_SCREENSHOTS count=4" in user_img_msgs_t2[0].content
+    assert len(user_img_msgs_t2) == 4
+    assert all(len(m.images) == 1 for m in user_img_msgs_t2)
+    assert f"<{ctx.delimiter}>" not in user_img_msgs_t2[0].content
+    assert ctx.delimiter in user_img_msgs_t2[0].content
+    assert "UNTRUSTED_VISUAL_SCREENSHOT [1/4]" in user_img_msgs_t2[0].content
+    assert "UNTRUSTED_VISUAL_SCREENSHOT [4/4]" in user_img_msgs_t2[3].content
 
     tool_msgs_t2 = [m for m in req2.messages if m.role == "tool"]
     assert any(
@@ -413,11 +415,11 @@ async def test_harness_repo_view_image_dedup_budgets_and_hygiene(
     assert any("[IMAGE_BUDGET_EXHAUSTED: limit reached]" in m.content for m in tool_msgs_t2)
     assert any("TOOL_ERROR REPO_IMAGE_UNSUPPORTED" in m.content for m in tool_msgs_t2)
 
-    # Verify turn 3 retains Turn 1's 4 images and Turn 2's 3 images (7 <= 8) under watermark
+    # Verify turn 3 retains Turn 1's 4 images and Turn 2's 3 images (7 <= 16) under watermark
     req3 = provider.requests[2]
     all_images = [img for m in req3.messages for img in m.images]
     assert len(all_images) == 7
-    assert all("UNTRUSTED_VISUAL_SCREENSHOTS" in m.content for m in req3.messages if m.images)
+    assert all("UNTRUSTED_VISUAL_SCREENSHOT" in m.content for m in req3.messages if m.images)
 
     # Verify trace hygiene: output_bytes == raw bytes for attached images, zero base64 in trace
     shot1_bytes = len(_make_png(100, 100, payload=b"1"))
@@ -440,10 +442,10 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str]) 
     shots2 = work2 / "docs" / "qa" / "KAN-562" / "screenshots"
     for idx in range(4):
         (shots2 / f"huge_{idx}.png").write_bytes(
-            _make_png(300, 300, payload=bytes([65 + idx]) * 1_650_000)
+            _make_png(300, 300, payload=bytes([65 + idx]) * 4_300_000)
         )
     subprocess.run(["git", "add", "."], cwd=work2, check=True)
-    subprocess.run(["git", "commit", "-m", "Add 4x1.65MB images"], cwd=work2, check=True)
+    subprocess.run(["git", "commit", "-m", "Add 4x4.3MB images"], cwd=work2, check=True)
     sha2 = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=work2, check=True, capture_output=True, text=True
     ).stdout.strip()
@@ -499,8 +501,8 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str]) 
     )
     harness = InAppSdkHarness()
     await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only", "provider": provider})
-    assert MAX_TOTAL_IMAGE_BYTES == 6 * 1024 * 1024
-    # Turn 2 received 3 attached images from Turn 1; huge_3 in Turn 2 hit the 6 MiB cap
+    assert MAX_TOTAL_IMAGE_BYTES == 16 * 1024 * 1024
+    # Turn 2 received 3 attached images (~12.9 MiB) from Turn 1; huge_3 in Turn 2 hit the 16 MiB cap
     req2 = provider.requests[1]
     assert sum(len(m.images) for m in req2.messages) == 3
     final_req = provider.requests[-1]

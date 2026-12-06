@@ -152,8 +152,8 @@ def test_request_num_ctx_and_image_caps() -> None:
             ),
         )
 
-    # Reject total base64 > 12_000_000
-    big_b64 = base64.b64encode(b"x" * 1_650_000).decode("ascii")  # ~2.2M chars each
+    # Reject total base64 > 24_000_000 (each <= 7_000_000, total ~28_000_008)
+    big_b64 = base64.b64encode(b"x" * 3_500_000).decode("ascii")  # ~4.67M chars each
     big_img = ChatImage(mime_type="image/png", data_base64=big_b64)
     with pytest.raises(ValidationError):
         ChatTurnRequest(
