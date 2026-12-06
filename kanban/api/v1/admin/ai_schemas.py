@@ -293,6 +293,12 @@ class ModelCapabilityInfo(BaseModel):
     supports_tools: bool | None = Field(
         default=None, description="Whether tool calling is supported"
     )
+    supports_vision: bool | None = Field(
+        default=None, description="Whether vision/image input is supported"
+    )
+    supports_thinking: bool | None = Field(
+        default=None, description="Whether native reasoning/thinking output is supported"
+    )
     is_embedding: bool = Field(default=False, description="Whether model is embedding-only")
     cpu_spill_detected: bool = Field(
         default=False, description="Whether active VRAM slot spills into CPU RAM"

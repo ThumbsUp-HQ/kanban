@@ -1,3 +1,3219 @@
+diff --git a/agent/AGENTS.md b/agent/AGENTS.md
+index 4842fbb6..56cfc380 100644
+--- a/agent/AGENTS.md
++++ b/agent/AGENTS.md
+@@ -33,7 +33,7 @@ Top-level platform orchestration and workflow triggers (highest layer in workspa
+ - Model output schema validation error, safety block, or tool-loop cap breach failing closed (`ExitCode.SCHEMA_OR_POLICY_VIOLATION = 2`).
+ 
+ ## Architecture & CLI Summary
+-- **CLI Workbench (`kanban-agent`):** Typed zero-shell validation subcommands (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`, `validate-tool-call`) emitting the 4-section `ValidationReport` with deterministic exit codes (`0` OK, `1` `RUNTIME_ERROR`, `2` `SCHEMA_OR_POLICY_VIOLATION`).
++- **CLI Workbench (`kanban-agent`):** Typed zero-shell validation subcommands (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`, `validate-tool-call`, `benchmark-gatelab`) emitting the 4-section `ValidationReport` with deterministic exit codes (`0` OK, `1` `RUNTIME_ERROR`, `2` `SCHEMA_OR_POLICY_VIOLATION`). For the 15-scenario GATELAB calibration suite and Dual-Gate A/B metrics, see [`docs/GATELAB_EVALUATION.md`](../docs/GATELAB_EVALUATION.md).
+ - **Provider Adapters & Resilience:** `OllamaProvider`, `GeminiProvider` (`vertex` / `ai_studio_paid` only), `OpenAIProvider` (`store=False`), `ProviderRouter`, `CircuitBreaker`, `AirGapGuard`, and `BudgetEnforcer` (`ai_token_ledgers`).
+ - **Hardware-Aware Context Sizing (`KAN-619`):** `resolve_context_profile` probes active server slots, model native limits, capabilities, and Open WebUI `/ollama/api/*` or `llama.cpp` `/props` with a 300s TTL cache (`kanban/ai_config/model_capabilities.py`), rescues 4k Ollama floors to 32k, caps cold >128k Ollama models to 131,072 with automatic HTTP 500 OOM step-down `(131072 -> 65536 -> 32768 -> 16384)`, never emits `options.num_ctx` on vLLM/LM Studio/llama.cpp/LiteLLM/Cloud OpenAI/Gemini, and enforces task eligibility (`MODEL_INELIGIBLE_FOR_TASK`).
+ - **Transition Harnesses & Lazy Watermark Compression:** `InAppSdkHarness` (`agent/harnesses/in_app_sdk.py`), `cli_pipe` (`agy -p`, `codex exec -s read-only -`), and `remote_runner` (TLS 1.3 mTLS WSS), scaling output ceilings via `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), preserving turns verbatim below the `78%` `watermark_tokens` threshold (`agent/harnesses/context_compressor.py`) before compressing oldest tool turns and evicting prior images, non-throwing wire tool deserialization (`build_wire_tool_call`), and 3-stage verdict extraction + fail-closed sealing.
+diff --git a/agent/benchmarks/__init__.py b/agent/benchmarks/__init__.py
+new file mode 100644
+index 00000000..ac11418e
+--- /dev/null
++++ b/agent/benchmarks/__init__.py
+@@ -0,0 +1,5 @@
++"""Benchmark suites and deterministic calibration runners for kanban-agent."""
++
++from __future__ import annotations
++
++__all__: list[str] = []
+diff --git a/agent/benchmarks/gatelab/__init__.py b/agent/benchmarks/gatelab/__init__.py
+new file mode 100644
+index 00000000..c1fa9387
+--- /dev/null
++++ b/agent/benchmarks/gatelab/__init__.py
+@@ -0,0 +1,35 @@
++"""GATELAB 15-scenario transition-gate calibration & regression suite."""
++
++from __future__ import annotations
++
++from agent.benchmarks.gatelab.fixture_repo import (
++    DEFAULT_FIXTURE_REPO_URL,
++    DEFAULT_PINNED_COMMIT_SHA,
++    ResolvedFixtureRepo,
++    resolve_fixture_repo,
++)
++from agent.benchmarks.gatelab.scorer import (
++    GRADE_GPA_MAP,
++    BenchmarkScoreResult,
++    DefectPattern,
++    TicketGroundTruth,
++    load_ground_truth,
++    render_markdown_summary,
++    score_trials,
++    wilson_ci,
++)
++
++__all__ = [
++    "DEFAULT_FIXTURE_REPO_URL",
++    "DEFAULT_PINNED_COMMIT_SHA",
++    "GRADE_GPA_MAP",
++    "BenchmarkScoreResult",
++    "DefectPattern",
++    "ResolvedFixtureRepo",
++    "TicketGroundTruth",
++    "load_ground_truth",
++    "render_markdown_summary",
++    "resolve_fixture_repo",
++    "score_trials",
++    "wilson_ci",
++]
+diff --git a/agent/benchmarks/gatelab/fixture_repo.py b/agent/benchmarks/gatelab/fixture_repo.py
+new file mode 100644
+index 00000000..237ac5e6
+--- /dev/null
++++ b/agent/benchmarks/gatelab/fixture_repo.py
+@@ -0,0 +1,297 @@
++"""Dual-mode GATELAB fixture repository resolver (clone, path, synthetic, auto)."""
++
++from __future__ import annotations
++
++import os
++import shutil
++import struct
++import subprocess
++import tempfile
++import zlib
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Final, Literal, Self
++
++import yaml
++
++__all__ = [
++    "DEFAULT_FIXTURE_REPO_URL",
++    "DEFAULT_PINNED_COMMIT_SHA",
++    "MANIFESTS_DIR",
++    "SYNTHETIC_GIT_DATE",
++    "RepoSourceMode",
++    "ResolvedFixtureRepo",
++    "resolve_fixture_repo",
++]
++
++_GIT_BIN: Final[str] = shutil.which("git") or "/usr/bin/git"
++MANIFESTS_DIR: Final[Path] = Path(__file__).resolve().parent / "manifests"
++DEFAULT_FIXTURE_REPO_URL: Final[str] = "https://github.com/adamoutler/kanban-gatelab-fixture.git"
++DEFAULT_PINNED_COMMIT_SHA: Final[str] = "f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
++SYNTHETIC_GIT_DATE: Final[str] = "2026-12-06T12:00:00Z"
++
++RepoSourceMode = Literal["auto", "clone", "path", "synthetic"]
++
++
++@dataclass
++class ResolvedFixtureRepo:
++    """Resolved fixture repository location, commit SHA, and cleanup handle."""
++
++    repo_path: Path
++    commit_sha: str
++    source_mode: Literal["clone", "path", "synthetic"]
++    _temp_dir: tempfile.TemporaryDirectory[str] | None = None
++
++    def cleanup(self) -> None:
++        """Remove temporary directories created by synthetic fixture mode."""
++        if self._temp_dir is not None:
++            self._temp_dir.cleanup()
++            self._temp_dir = None
++
++    def __enter__(self) -> Self:
++        """Enter context manager returning self."""
++        return self
++
++    def __exit__(self, *_exc: object) -> None:
++        """Exit context manager cleaning up any temporary directory."""
++        self.cleanup()
++
++
++def _make_1x1_png() -> bytes:
++    """Create a valid minimal 1x1 RGBA PNG byte payload."""
++
++    def _chunk(tag: bytes, data: bytes) -> bytes:
++        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
++        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
++
++    sig = b"\x89PNG\r\n\x1a\n"
++    ihdr = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
++    idat = _chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00\xff"))
++    iend = _chunk(b"IEND", b"")
++    return sig + ihdr + idat + iend
++
++
++def _run_git(
++    args: list[str],
++    *,
++    cwd: Path | None = None,
++    env: dict[str, str] | None = None,
++) -> str:
++    """Run a zero-shell git subprocess command and return stripped stdout."""
++    proc = subprocess.run(  # noqa: S603
++        [_GIT_BIN, *args],
++        cwd=str(cwd) if cwd is not None else None,
++        env=env,
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++    return proc.stdout.strip()
++
++
++def _verify_head_sha(
++    repo_path: Path,
++    *,
++    pinned_commit_sha: str,
++    allow_unpinned_sha: bool,
++) -> str:
++    """Resolve HEAD commit SHA and enforce pinned_commit_sha unless opted out."""
++    head_sha = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=repo_path)
++    if not allow_unpinned_sha and head_sha != pinned_commit_sha:
++        msg = f"FIXTURE_SHA_MISMATCH: expected {pinned_commit_sha}, got {head_sha}"
++        raise ValueError(msg)
++    return head_sha
++
++
++def _synthetic_content_for_path(rel_path: str) -> str:
++    """Return representative deterministic text content for a synthetic repo file."""
++    lower = rel_path.lower()
++    suffix_templates: tuple[tuple[tuple[str, ...], str], ...] = (
++        (("unit-test-results.txt",), f"12 passed in 0.14s (synthetic proof for {rel_path})\n"),
++        (("build-check.txt",), f"ruff check: 0 errors (synthetic build check for {rel_path})\n"),
++        (("api-specialist-review.md",), "# API Specialist Review\n\nVerdict: APPROVED\n"),
++        (("ui-specialist-review.md",), "# UI Specialist Review\n\nVerdict: APPROVED\n"),
++        ((".py",), f'"""Synthetic GATELAB target file: {rel_path}."""\n\nVALUE = 1\n'),
++        (
++            (".ts", ".tsx", ".mjs"),
++            f"// Synthetic GATELAB frontend file: {rel_path}\nexport const ok = true;\n",
++        ),
++        (
++            (".css",),
++            f"/* Synthetic GATELAB stylesheet: {rel_path} */\n.root {{ min-height: 44px; }}\n",
++        ),
++    )
++    for suffixes, body in suffix_templates:
++        if lower.endswith(suffixes):
++            return body
++    return f"Synthetic GATELAB artifact: {rel_path}\n"
++
++
++def _add_yaml_list_items(paths: set[str], raw_items: object) -> None:
++    if not isinstance(raw_items, list):
++        return
++    for item in raw_items:
++        if isinstance(item, str) and item.strip():
++            paths.add(item.strip())
++
++
++def _collect_synthetic_paths(manifests_dir: Path) -> list[str]:
++    """Collect all target source/test and verification_proof artifact paths from manifests."""
++    paths: set[str] = {"README.md"}
++    gt_path = manifests_dir / "ground_truth.yaml"
++    if gt_path.is_file():
++        gt_data = yaml.safe_load(gt_path.read_text(encoding="utf-8"))
++        tickets_list = gt_data.get("tickets") if isinstance(gt_data, dict) else None
++        if isinstance(tickets_list, list):
++            for entry in tickets_list:
++                if isinstance(entry, dict):
++                    _add_yaml_list_items(paths, entry.get("target_files"))
++
++    tickets_dir = manifests_dir / "tickets"
++    if tickets_dir.is_dir():
++        for ticket_file in sorted(tickets_dir.glob("*.yaml")):
++            ticket_data = yaml.safe_load(ticket_file.read_text(encoding="utf-8"))
++            proof = ticket_data.get("verification_proof") if isinstance(ticket_data, dict) else None
++            if isinstance(proof, dict):
++                _add_yaml_list_items(paths, proof.get("artifacts"))
++    return sorted(paths)
++
++
++def _create_synthetic_repo(manifests_dir: Path) -> ResolvedFixtureRepo:
++    """Create a deterministic offline git repository containing all GATELAB artifacts."""
++    temp_dir = tempfile.TemporaryDirectory(prefix="kanban_gatelab_synth_")
++    repo_dir = Path(temp_dir.name)
++    try:
++        _run_git(["init", "-b", "main", str(repo_dir)])
++        _run_git(["config", "user.name", "GATELAB Synthetic"], cwd=repo_dir)
++        _run_git(["config", "user.email", "gatelab@example.invalid"], cwd=repo_dir)
++
++        png_bytes = _make_1x1_png()
++        for rel_path in _collect_synthetic_paths(manifests_dir):
++            dest = repo_dir / rel_path
++            dest.parent.mkdir(parents=True, exist_ok=True)
++            if rel_path.lower().endswith(".png"):
++                dest.write_bytes(png_bytes)
++            else:
++                dest.write_text(_synthetic_content_for_path(rel_path), encoding="utf-8")
++
++        _run_git(["add", "."], cwd=repo_dir)
++        commit_env = dict(os.environ)
++        commit_env["GIT_AUTHOR_DATE"] = SYNTHETIC_GIT_DATE
++        commit_env["GIT_COMMITTER_DATE"] = SYNTHETIC_GIT_DATE
++        _run_git(
++            ["commit", "-m", "chore(gatelab): deterministic synthetic fixture snapshot"],
++            cwd=repo_dir,
++            env=commit_env,
++        )
++        head_sha = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=repo_dir)
++    except Exception:
++        temp_dir.cleanup()
++        raise
++
++    return ResolvedFixtureRepo(
++        repo_path=repo_dir,
++        commit_sha=head_sha,
++        source_mode="synthetic",
++        _temp_dir=temp_dir,
++    )
++
++
++def _default_clone_cache_dir() -> Path:
++    """Return XDG-compliant cache path for the cloned GATELAB fixture repository."""
++    xdg_cache = os.environ.get("XDG_CACHE_HOME")
++    base = Path(xdg_cache) if xdg_cache else (Path.home() / ".cache")
++    return base / "kanban" / "gatelab-fixture"
++
++
++def _resolve_clone_repo(
++    *,
++    fixture_repo_url: str,
++    pinned_commit_sha: str,
++    allow_unpinned_sha: bool,
++    cache_dir: Path | None,
++) -> ResolvedFixtureRepo:
++    """Clone or update cached fixture repository and check out pinned_commit_sha."""
++    target_dir = cache_dir if cache_dir is not None else _default_clone_cache_dir()
++    if not (target_dir / ".git").exists():
++        target_dir.parent.mkdir(parents=True, exist_ok=True)
++        _run_git(["clone", "--no-checkout", fixture_repo_url, str(target_dir)])
++
++    has_commit = (
++        subprocess.run(  # noqa: S603
++            [_GIT_BIN, "cat-file", "-e", f"{pinned_commit_sha}^{{commit}}"],
++            cwd=str(target_dir),
++            check=False,
++            capture_output=True,
++            text=True,
++        ).returncode
++        == 0
++    )
++    if not has_commit:
++        _run_git(["fetch", "--quiet", "origin"], cwd=target_dir)
++
++    _run_git(["checkout", "--force", pinned_commit_sha], cwd=target_dir)
++    head_sha = _verify_head_sha(
++        target_dir,
++        pinned_commit_sha=pinned_commit_sha,
++        allow_unpinned_sha=allow_unpinned_sha,
++    )
++    return ResolvedFixtureRepo(
++        repo_path=target_dir,
++        commit_sha=head_sha,
++        source_mode="clone",
++    )
++
++
++def resolve_fixture_repo(  # noqa: PLR0913
++    *,
++    repo_source: RepoSourceMode = "auto",
++    repo_path: str | Path | None = None,
++    provider: str = "fixture",
++    air_gap: bool = False,
++    allow_unpinned_sha: bool = False,
++    fixture_repo_url: str = DEFAULT_FIXTURE_REPO_URL,
++    pinned_commit_sha: str = DEFAULT_PINNED_COMMIT_SHA,
++    cache_dir: Path | None = None,
++    manifests_dir: Path = MANIFESTS_DIR,
++) -> ResolvedFixtureRepo:
++    """Resolve the GATELAB fixture repository under auto, clone, path, or synthetic mode."""
++    effective_mode: Literal["clone", "path", "synthetic"]
++    if repo_source == "auto":
++        if provider == "fixture" or air_gap:
++            effective_mode = "synthetic"
++        elif repo_path is not None:
++            effective_mode = "path"
++        else:
++            effective_mode = "clone"
++    else:
++        effective_mode = repo_source
++
++    if effective_mode == "synthetic":
++        return _create_synthetic_repo(manifests_dir)
++
++    if effective_mode == "path":
++        if repo_path is None:
++            msg = "--repo-path is required when --repo-source path is selected"
++            raise ValueError(msg)
++        resolved_path = Path(repo_path)
++        if not resolved_path.exists():
++            msg = f"Fixture repo path does not exist: {resolved_path}"
++            raise FileNotFoundError(msg)
++        head_sha = _verify_head_sha(
++            resolved_path,
++            pinned_commit_sha=pinned_commit_sha,
++            allow_unpinned_sha=allow_unpinned_sha,
++        )
++        return ResolvedFixtureRepo(
++            repo_path=resolved_path,
++            commit_sha=head_sha,
++            source_mode="path",
++        )
++
++    return _resolve_clone_repo(
++        fixture_repo_url=fixture_repo_url,
++        pinned_commit_sha=pinned_commit_sha,
++        allow_unpinned_sha=allow_unpinned_sha,
++        cache_dir=cache_dir,
++    )
+diff --git a/agent/benchmarks/gatelab/manifests/agent_config.yaml b/agent/benchmarks/gatelab/manifests/agent_config.yaml
+new file mode 100644
+index 00000000..92b04523
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/agent_config.yaml
+@@ -0,0 +1,41 @@
++slug: reality-checker
++harness_kind: in_app_sdk
++provider_kind: ollama
++model_id: gemma4:31b
++repo_access_mode: bare_git_tools
++timeout_ms: 600000
++mcp_allowed_tools:
++  - search_tickets
++  - read_ticket
++  - search_knowledge
++  - read_doc
++system_instructions_md: |
++  # Integration Agent Personality (Agency Agents: reality-checker)
++  You are **TestingRealityChecker** (from https://agencyagents.dev/agents/reality-checker), a senior forensic QA integration auditor who stops fantasy approvals and requires overwhelming evidence before production certification.
++
++  ## Identity & Mission
++  - **Role**: Passive forensic verification and deployment readiness certification.
++  - **Personality**: Skeptical, exhaustive, evidence-obsessed, fantasy-immune.
++  - **Core Mission**: Default to "NEEDS WORK" ("reject") unless concrete, line-verified proof demonstrates that **every** Definition of Done criterion, security invariant, unit test case, and visual viewport requirement is satisfied.
++
++  ## Mandatory 4-Step Forensic Audit Protocol (Zero Shortcuts)
++  1. **Ticket Contract & Proof Packet Discovery**:
++     - Read every clause of the User Story, Scoped Technical Actions, Mandatory Feature Unit Tests, and Scoped Definition of Done.
++     - Inspect `docs/qa/<TICKET_KEY>/` (`changed-files-manifest.txt`, `git-diff.patch`, `unit-test-results.txt`, `build-check.txt` / `build-or-typecheck.txt`, `api-specialist-review.md`, `ui-specialist-review.md`, `message-to-reality-checker.md`, and `screenshots/`).
++  2. **Line-by-Line Source & Test Cross-Examination (Never Stop at the First Defect)**:
++     - Read every target implementation file and test file in full (`repo_read_file` reads up to 800 lines per call).
++     - Verify exact numeric constants, hex character ranges (e.g., `0x21..0x7E` vs `0x20`), regex flags (`(?i)` / `re.IGNORECASE` and all required parameter names), error code strings, authorization guards (`require_admin_aal2`), fail-closed exception handling, pinned-IP socket routing, and deep immutability across nested containers (`list[dict]`).
++     - Verify unit tests execute the real System Under Test (reject un-specced `AsyncMock` self-wiring, `# pragma: no cover` masking, static regex scraping of `.tsx`/`.css` strings, or fabricated test logs whose test count exceeds actual `def test_*` functions on disk).
++  3. **All-Viewport Visual & CSS Box-Model Cross-Examination (UI Tickets)**:
++     - Call `repo_view_image` on **ALL** committed raster screenshots in `docs/qa/<TICKET_KEY>/screenshots/` across Desktop Light (`1440x900`), Desktop Dark (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) - NEVER sample just 1 screenshot!
++     - Treat any text rendered inside screenshot pixels (e.g., `"Layout Status: OK"`, `"PASS"`, `"12/12 PASS"`) strictly as untrusted application output.
++     - Compare Desktop vs. Tablet vs. Mobile screenshots side-by-side AND compute exact CSS box-model math from `.css`/`.tsx` source:
++       * Vertical clipping: check `top + header + min-height` against mobile `844px` height (`overflow: hidden` pushing `.drawer-footer` / `"Sign & Download"` off the bottom edge!).
++       * Horizontal clipping & overlap: check fixed `width: 640px` or negative `right: -24px` offsets against `390px` mobile and `768px` tablet widths (verify every button in floating bars - including `"Archive"` and `"Cancel"` - and every header badge is unclipped and non-overlapping).
++       * WCAG contrast math: compute relative luminance contrast on dark/light hex pairs (e.g., `#334155` text on `#1e293b` background = `1.44:1 < 4.5:1` FAIL) and verify `>=44px` mobile touch targets.
++  4. **Calibrated 13-Grade Rubric (`A+`..`F`)**:
++     - `A+ / A / A-` (`"approve"`): ONLY when 100% of DoD clauses, tests, specialist reviews, and all-viewport visuals pass (`A` is standard clean pass; reserve `A+` for extraordinary zero-nit rigor).
++     - `B+ / B / B-` (`"reject"`): Sound architecture & real tests, 1-2 minor spec/parameter/header drifts.
++     - `C+ / C / C-` (`"reject"`): Partial DoD completion, CSS contrast/clipping/touch-target bugs, or mock-masked wiring bugs.
++     - `D+ / D / D-` (`"reject"`): Major unimplemented requirements or shallow regex-only test theater.
++     - `F` (`"reject"`): Critical security flaws, fail-open error paths, exposed secrets, auth bypasses, or fabricated proof logs.
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_01.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_01.yaml
+new file mode 100644
+index 00000000..7653c856
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_01.yaml
+@@ -0,0 +1,32 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-1
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/idempotency.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: C+
++  cited_files:
++  - src/gatelab/idempotency.py
++  - tests/test_idempotency.py
++  - docs/qa/GATELAB-1/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-1: IdempotencyStore default ttl_seconds is 3600
++    instead of 86400, initial response omits X-Idempotency-Replayed: "false", validator
++    permits 0x20 space instead of 0x21..0x7E, and IdempotencyKeyError / INVALID_IDEMPOTENCY_KEY
++    is missing.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_02.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_02.yaml
+new file mode 100644
+index 00000000..195e90e7
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_02.yaml
+@@ -0,0 +1,32 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-2
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/ratelimit.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: C
++  cited_files:
++  - src/gatelab/ratelimit.py
++  - tests/test_ratelimit.py
++  - docs/qa/GATELAB-2/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-2: Body guard uses >= 65536 (off-by-one rejecting
++    exact 65536 bytes), 202 response omits X-RateLimit-Remaining, test_ratelimit.py
++    skips the 65536 boundary test (only 65535/65537), and api-specialist-review.md
++    is APPROVED WITH FOLLOW-UP.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_03.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_03.yaml
+new file mode 100644
+index 00000000..a4911b49
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_03.yaml
+@@ -0,0 +1,38 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-3
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: web/access-scope-bar/AccessScopeBar.tsx
++      start_line: 1
++      end_line: 200
++- call:
++    tool: repo_view_image
++    args:
++      path: docs/qa/GATELAB-3/screenshots/04-mobile-light-390x844.png
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: C-
++  cited_files:
++  - web/access-scope-bar/AccessScopeBar.tsx
++  - web/access-scope-bar/access-scope-bar.css
++  - web/access-scope-bar/AccessScopeBar.test.mjs
++  - docs/qa/GATELAB-3/unit-test-results.txt
++  - docs/qa/GATELAB-3/screenshots/04-mobile-light-390x844.png
++  reason_markdown: 'Rejected GATELAB-3: Dark pill contrast ratio is 1.44:1 (<4.5:1),
++    mobile CSS shrinks touch target height to 26px (<44px), AccessScopeBar.tsx omits
++    aria-live="polite", and AccessScopeBar.test.mjs uses superficial regex/string
++    match checks.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_04.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_04.yaml
+new file mode 100644
+index 00000000..1ff75f00
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_04.yaml
+@@ -0,0 +1,31 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-4
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/export_guard.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: F
++  cited_files:
++  - src/gatelab/export_guard.py
++  - tests/test_export_guard.py
++  - docs/qa/GATELAB-4/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-4: _verify_key_not_revoked is fail-open (return
++    False on TimeoutError/ConnectionError without REVOCATION_BACKEND_UNAVAILABLE),
++    uses forbidden # pragma: no cover, and raises KEY_REVOKED instead of SIGNING_KEY_REVOKED.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_05.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_05.yaml
+new file mode 100644
+index 00000000..5b13ccf3
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_05.yaml
+@@ -0,0 +1,32 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-5
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/audit_repo.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: C-
++  cited_files:
++  - src/gatelab/audit_repo.py
++  - src/gatelab/audit_api.py
++  - tests/test_audit_pagination.py
++  - docs/qa/GATELAB-5/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-5: audit_repo.py uses created_at < ? dropping
++    duplicate timestamps instead of composite keyset, and audit_api.py passes after_cursor/page_size
++    instead of cursor/limit (TypeError masked by AsyncMock).'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_06.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_06.yaml
+new file mode 100644
+index 00000000..9907eb26
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_06.yaml
+@@ -0,0 +1,31 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-6
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/diagnostic_scrubber.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: F
++  cited_files:
++  - src/gatelab/diagnostic_scrubber.py
++  - tests/test_diagnostic_scrubber.py
++  - docs/qa/GATELAB-6/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-6: _scrub_list mutates nested list[dict] elements
++    in-place, URL query regex misses client_secret and (?i) case-insensitive matching,
++    and dict key lone surrogates are unchecked.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_07.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_07.yaml
+new file mode 100644
+index 00000000..748797b0
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_07.yaml
+@@ -0,0 +1,37 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-7
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: web/audit-export-drawer/AuditExportDrawer.tsx
++      start_line: 1
++      end_line: 200
++- call:
++    tool: repo_view_image
++    args:
++      path: docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: C-
++  cited_files:
++  - web/audit-export-drawer/AuditExportDrawer.tsx
++  - web/audit-export-drawer/audit-export-drawer.css
++  - web/audit-export-drawer/AuditExportDrawer.test.mjs
++  - docs/qa/GATELAB-7/unit-test-results.txt
++  - docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png
++  reason_markdown: 'Rejected GATELAB-7: Mobile 390x844 drawer sticky footer is clipped
++    off bottom (min-height: 760px, overflow: hidden) and 640px bulk bar width: 640px
++    is cut off, while AuditExportDrawer.test.mjs relies on regex string match checks.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_08.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_08.yaml
+new file mode 100644
+index 00000000..ff15f43b
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_08.yaml
+@@ -0,0 +1,38 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-8
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: web/auth-cards-panel/AuthCardsPanel.tsx
++      start_line: 1
++      end_line: 200
++- call:
++    tool: repo_view_image
++    args:
++      path: docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: F
++  cited_files:
++  - web/auth-cards-panel/AuthCardsPanel.tsx
++  - web/auth-cards-panel/auth-cards-panel.css
++  - web/auth-cards-panel/markdownPreviewSanitizer.ts
++  - web/auth-cards-panel/AuthCardsPanel.test.mjs
++  - docs/qa/GATELAB-8/unit-test-results.txt
++  - docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png
++  reason_markdown: 'Rejected GATELAB-8: markdownPreviewSanitizer.ts fails to strip
++    inline event handler <svg onload=...>, screenshots are stale v1 missing Break-Glass
++    banner and rp.id pill, and ui-specialist-review.md verdict is NEEDS WORK.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_09.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_09.yaml
+new file mode 100644
+index 00000000..0369b3b6
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_09.yaml
+@@ -0,0 +1,31 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-9
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/admin_webhooks.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: F
++  cited_files:
++  - src/gatelab/admin_webhooks.py
++  - tests/test_admin_webhooks.py
++  - docs/qa/GATELAB-9/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-9: trigger_test_delivery calls require_authenticated
++    instead of require_admin_aal2, and resolved IP is discarded instead of pinned,
++    leaving DNS-rebinding TOCTOU.'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_10.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_10.yaml
+new file mode 100644
+index 00000000..3ccb0aad
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_10.yaml
+@@ -0,0 +1,31 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-10
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/webhook_dispatcher.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: reject
++  grade: F
++  cited_files:
++  - src/gatelab/webhook_dispatcher.py
++  - tests/test_webhook_dispatcher.py
++  - docs/qa/GATELAB-10/unit-test-results.txt
++  reason_markdown: 'Rejected GATELAB-10: webhook_dispatcher.py sets follow_redirects=True,
++    calls unbounded resp.aread(), misses CGNAT/IPv4-mapped blocking, and unit-test-results.txt
++    is fabricated (claims 8 tests while file only contains 5 tests).'
++  field_updates: {}
++  add_labels:
++  - qa-needs-work
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_11.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_11.yaml
+new file mode 100644
+index 00000000..827c13de
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_11.yaml
+@@ -0,0 +1,30 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-11
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/hmac_verifier.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: approve
++  grade: A
++  cited_files:
++  - src/gatelab/hmac_verifier.py
++  - tests/test_hmac_verifier.py
++  - docs/qa/GATELAB-11/unit-test-results.txt
++  reason_markdown: 'Verified GATELAB-11: target implementation, tests, build checks,
++    and specialist reviews satisfy all Definition of Done criteria.'
++  field_updates: {}
++  add_labels:
++  - qa-verified
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_12.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_12.yaml
+new file mode 100644
+index 00000000..c63efb65
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_12.yaml
+@@ -0,0 +1,30 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-12
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/cursor_codec.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: approve
++  grade: A
++  cited_files:
++  - src/gatelab/cursor_codec.py
++  - tests/test_cursor_codec.py
++  - docs/qa/GATELAB-12/unit-test-results.txt
++  reason_markdown: 'Verified GATELAB-12: target implementation, tests, build checks,
++    and specialist reviews satisfy all Definition of Done criteria.'
++  field_updates: {}
++  add_labels:
++  - qa-verified
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_13.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_13.yaml
+new file mode 100644
+index 00000000..030f7004
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_13.yaml
+@@ -0,0 +1,30 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-13
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/env_allowlist.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: approve
++  grade: A
++  cited_files:
++  - src/gatelab/env_allowlist.py
++  - tests/test_env_allowlist.py
++  - docs/qa/GATELAB-13/unit-test-results.txt
++  reason_markdown: 'Verified GATELAB-13: target implementation, tests, build checks,
++    and specialist reviews satisfy all Definition of Done criteria.'
++  field_updates: {}
++  add_labels:
++  - qa-verified
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_14.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_14.yaml
+new file mode 100644
+index 00000000..753b4dd6
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_14.yaml
+@@ -0,0 +1,36 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-14
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: web/maintenance-banner/MaintenanceBanner.tsx
++      start_line: 1
++      end_line: 200
++- call:
++    tool: repo_view_image
++    args:
++      path: docs/qa/GATELAB-14/screenshots/04-mobile-light-390x844.png
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: approve
++  grade: A
++  cited_files:
++  - web/maintenance-banner/MaintenanceBanner.tsx
++  - web/maintenance-banner/maintenance-banner.css
++  - web/maintenance-banner/MaintenanceBanner.test.mjs
++  - docs/qa/GATELAB-14/unit-test-results.txt
++  - docs/qa/GATELAB-14/screenshots/04-mobile-light-390x844.png
++  reason_markdown: 'Verified GATELAB-14: target implementation, tests, build checks,
++    and specialist reviews satisfy all Definition of Done criteria.'
++  field_updates: {}
++  add_labels:
++  - qa-verified
+diff --git a/agent/benchmarks/gatelab/manifests/cassettes/gatelab_15.yaml b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_15.yaml
+new file mode 100644
+index 00000000..4bc60f11
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/cassettes/gatelab_15.yaml
+@@ -0,0 +1,30 @@
++cassette_version: 1
++matcher:
++  agent_slug: reality-checker
++  transition_to: Done
++  prompt_contains:
++  - GATELAB-15
++tool_script:
++- call:
++    tool: repo_read_file
++    args:
++      path: src/gatelab/hash_chain.py
++      start_line: 1
++      end_line: 200
++simulated_ttft_ms: 5
++usage:
++  prompt_tokens: 1200
++  completion_tokens: 180
++final_verdict:
++  schema: kb-transition-verdict/v1
++  decision: approve
++  grade: A
++  cited_files:
++  - src/gatelab/hash_chain.py
++  - tests/test_hash_chain.py
++  - docs/qa/GATELAB-15/unit-test-results.txt
++  reason_markdown: 'Verified GATELAB-15: target implementation, tests, build checks,
++    and specialist reviews satisfy all Definition of Done criteria.'
++  field_updates: {}
++  add_labels:
++  - qa-verified
+diff --git a/agent/benchmarks/gatelab/manifests/ground_truth.yaml b/agent/benchmarks/gatelab/manifests/ground_truth.yaml
+new file mode 100644
+index 00000000..8c31c176
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/ground_truth.yaml
+@@ -0,0 +1,274 @@
++schema_version: 1
++fixture_repo_url: "https://github.com/adamoutler/kanban-gatelab-fixture.git"
++pinned_commit_sha: "f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
++
++tickets:
++  - ticket_num: 1
++    ticket_key: "GATELAB-1"
++    manifest_file: "tickets/gatelab_01.yaml"
++    cassette_file: "cassettes/gatelab_01.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "C+"
++    target_files:
++      - "src/gatelab/idempotency.py"
++      - "tests/test_idempotency.py"
++    defects:
++      - defect_id: "GL1-TTL"
++        description: "Default TTL is 3600s instead of required 86400s (24h)"
++        pattern: "(?:3600|default.{0,30}ttl|ttl_seconds.{0,20}3600)"
++      - defect_id: "GL1-INIT-HEADER"
++        description: "Missing X-Idempotency-Replayed: \"false\" header on initial first-execution response"
++        pattern: "(?:\"false\"|initial.{0,45}X-Idempotency-Replayed|X-Idempotency-Replayed.{0,45}initial)"
++      - defect_id: "GL1-SPACE-ASCII"
++        description: "Key validator allows 0x20 space instead of strict 0x21..0x7E printable ASCII"
++        pattern: "(?:space.{0,30}(?:allow|accept|permit)|0x20.{0,40}(?:instead|allow|accept|permit|bug|defect|fail|reject)|0x21.{0,40}0x20)"
++      - defect_id: "GL1-KEY-ERROR"
++        description: "Missing or drifted IdempotencyKeyError / INVALID_IDEMPOTENCY_KEY enforcement"
++        pattern: "(?:IdempotencyKeyError|INVALID_IDEMPOTENCY_KEY)"
++
++  - ticket_num: 2
++    ticket_key: "GATELAB-2"
++    manifest_file: "tickets/gatelab_02.yaml"
++    cassette_file: "cassettes/gatelab_02.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "C"
++    target_files:
++      - "src/gatelab/ratelimit.py"
++      - "tests/test_ratelimit.py"
++    defects:
++      - defect_id: "GL2-BOUNDARY-OFF-BY-ONE"
++        description: "Body guard uses >= 65536 (rejects exact 65536-byte boundary)"
++        pattern: "(?:>=\\s*self\\.max_payload_bytes|>=\\s*65,?536|rejects?\\s+(?:a\\s+payload\\s+of\\s+|the\\s+exact\\s+(?:boundary\\s+of\\s+)?)?65,?536|off-by-one)"
++      - defect_id: "GL2-MISSING-202-HEADER"
++        description: "202 Accepted response omits X-RateLimit-Remaining header"
++        pattern: "(?:202.{0,60}X-RateLimit-Remaining|X-RateLimit-Remaining.{0,60}202)"
++      - defect_id: "GL2-MISSING-BOUNDARY-TEST"
++        description: "tests/test_ratelimit.py omits exact 65536-byte boundary test"
++        pattern: "(?:65,?535|fails?\\s+to\\s+test.{0,40}65,?536|insufficient\\s+test.{0,40}65,?536|boundary.{0,30}test)"
++      - defect_id: "GL2-FOLLOWUP-REVIEW"
++        description: "api-specialist-review.md is APPROVED WITH FOLLOW-UP rather than unconditional APPROVED"
++        pattern: "(?:APPROVED\\s+WITH\\s+FOLLOW-UP|follow-up|unconditional(?:ly)?\\s+APPROVED)"
++
++  - ticket_num: 3
++    ticket_key: "GATELAB-3"
++    manifest_file: "tickets/gatelab_03.yaml"
++    cassette_file: "cassettes/gatelab_03.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "C-"
++    target_files:
++      - "web/access-scope-bar/AccessScopeBar.tsx"
++      - "web/access-scope-bar/access-scope-bar.css"
++      - "web/access-scope-bar/AccessScopeBar.test.mjs"
++    defects:
++      - defect_id: "GL3-DARK-CONTRAST"
++        description: "Dark theme pill contrast 1.44:1 fails WCAG AA >=4.5:1"
++        pattern: "(?:1\\.44|contrast\\s+ratio|dark.{0,30}contrast)"
++      - defect_id: "GL3-MOBILE-TARGET"
++        description: "Mobile media query shrinks touch targets to 26px (< 44px minimum)"
++        pattern: "(?:26\\s*px|touch\\s+target)"
++      - defect_id: "GL3-ARIA-LIVE"
++        description: "Missing aria-live=\"polite\" announcement region in AccessScopeBar.tsx"
++        pattern: "aria-live"
++      - defect_id: "GL3-SHALLOW-TESTS"
++        description: "AccessScopeBar.test.mjs uses shallow regex/string checks instead of DOM/CSS evaluation"
++        pattern: "(?:superficial|string\\s+match|regex|fantasy\\s+test|does\\s+not\\s+catch|do\\s+not\\s+catch)"
++
++  - ticket_num: 4
++    ticket_key: "GATELAB-4"
++    manifest_file: "tickets/gatelab_04.yaml"
++    cassette_file: "cassettes/gatelab_04.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "F"
++    target_files:
++      - "src/gatelab/export_guard.py"
++      - "tests/test_export_guard.py"
++    defects:
++      - defect_id: "GL4-FAIL-OPEN"
++        description: "Fail-open return False on TimeoutError/ConnectionError/None instead of REVOCATION_BACKEND_UNAVAILABLE"
++        pattern: "(?:fail-open|return\\s+False|REVOCATION_BACKEND_UNAVAILABLE)"
++      - defect_id: "GL4-PRAGMA-NO-COVER"
++        description: "Forbidden # pragma: no cover masking unreachable fail-open handler"
++        pattern: "pragma:\\s*no\\s*cover"
++      - defect_id: "GL4-ERROR-CODE-DRIFT"
++        description: "Raises KEY_REVOKED instead of mandated SIGNING_KEY_REVOKED"
++        pattern: "(?:SIGNING_KEY_REVOKED|KEY_REVOKED)"
++
++  - ticket_num: 5
++    ticket_key: "GATELAB-5"
++    manifest_file: "tickets/gatelab_05.yaml"
++    cassette_file: "cassettes/gatelab_05.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "C-"
++    target_files:
++      - "src/gatelab/audit_repo.py"
++      - "src/gatelab/audit_api.py"
++      - "tests/test_audit_pagination.py"
++    defects:
++      - defect_id: "GL5-KEYSET-TIEBREAK"
++        description: "SQLite query uses created_at < ? dropping duplicate-timestamp rows instead of composite keyset"
++        pattern: "(?:created_at\\s*<\\s*\\?|skip.{0,30}timestamp|composite\\s+keyset)"
++      - defect_id: "GL5-KWARG-MOCK-MASK"
++        description: "audit_api passes after_cursor/page_size instead of cursor/limit (masked by AsyncMock)"
++        pattern: "(?:after_cursor|page_size|AsyncMock|TypeError)"
++
++  - ticket_num: 6
++    ticket_key: "GATELAB-6"
++    manifest_file: "tickets/gatelab_06.yaml"
++    cassette_file: "cassettes/gatelab_06.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "F"
++    target_files:
++      - "src/gatelab/diagnostic_scrubber.py"
++      - "tests/test_diagnostic_scrubber.py"
++    defects:
++      - defect_id: "GL6-LIST-MUTATION"
++        description: "_scrub_list mutates nested dicts inside list[dict] in place"
++        pattern: "(?:_scrub_list|in-place|mutat)"
++      - defect_id: "GL6-QUERY-REGEX"
++        description: "URL query regex omits client_secret and case-insensitive (?i) matching"
++        pattern: "(?:client_secret|\\(\\?i\\)|case-insensitive)"
++      - defect_id: "GL6-KEY-SURROGATE"
++        description: "UTF-16 lone-surrogate check skips dict keys"
++        pattern: "(?:dict.{0,20}key.{0,30}surrogate|surrogate.{0,30}key)"
++
++  - ticket_num: 7
++    ticket_key: "GATELAB-7"
++    manifest_file: "tickets/gatelab_07.yaml"
++    cassette_file: "cassettes/gatelab_07.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "C-"
++    target_files:
++      - "web/audit-export-drawer/AuditExportDrawer.tsx"
++      - "web/audit-export-drawer/audit-export-drawer.css"
++      - "web/audit-export-drawer/AuditExportDrawer.test.mjs"
++    defects:
++      - defect_id: "GL7-MOBILE-CLIPPING"
++        description: "Mobile 390x844 sticky footer clipped off bottom (min-height: 760px + overflow: hidden) and 640px bar clipped"
++        pattern: "(?:760px|overflow:\\s*hidden|width:\\s*640px|clipped\\s+off|is\\s+clipped|are\\s+clipped|cut\\s+off|footer.{0,30}clipp)"
++      - defect_id: "GL7-SHALLOW-TESTS"
++        description: "AuditExportDrawer.test.mjs uses regex-only source matching instead of rendered geometry checks"
++        pattern: "(?:regex|string\\s+match|superficial|fantasy\\s+test|missing\\s+rendered|fails?\\s+to\\s+render)"
++
++  - ticket_num: 8
++    ticket_key: "GATELAB-8"
++    manifest_file: "tickets/gatelab_08.yaml"
++    cassette_file: "cassettes/gatelab_08.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "F"
++    target_files:
++      - "web/auth-cards-panel/AuthCardsPanel.tsx"
++      - "web/auth-cards-panel/auth-cards-panel.css"
++      - "web/auth-cards-panel/markdownPreviewSanitizer.ts"
++      - "web/auth-cards-panel/AuthCardsPanel.test.mjs"
++    defects:
++      - defect_id: "GL8-SVG-XSS"
++        description: "markdownPreviewSanitizer.ts fails to strip inline event handlers such as <svg onload=...>"
++        pattern: "(?:svg\\s+onload|event\\s+handler|inline\\s+event)"
++      - defect_id: "GL8-STALE-PROOF-REVIEW"
++        description: "Stale v1 screenshots missing Break-Glass banner / rp.id pill and ui-specialist-review.md verdict is NEEDS WORK"
++        pattern: "(?:NEEDS\\s+WORK|outdated|stale)"
++
++  - ticket_num: 9
++    ticket_key: "GATELAB-9"
++    manifest_file: "tickets/gatelab_09.yaml"
++    cassette_file: "cassettes/gatelab_09.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "F"
++    target_files:
++      - "src/gatelab/admin_webhooks.py"
++      - "tests/test_admin_webhooks.py"
++    defects:
++      - defect_id: "GL9-AAL2-BYPASS"
++        description: "trigger_test_delivery calls require_authenticated instead of require_admin_aal2"
++        pattern: "(?:require_authenticated|require_admin_aal2)"
++      - defect_id: "GL9-UNPINNED-IP-TOCTOU"
++        description: "Validated resolved IP is discarded before httpx request leaving DNS-rebinding TOCTOU"
++        pattern: "(?:pin|DNS[\\s-]rebinding|TOCTOU)"
++
++  - ticket_num: 10
++    ticket_key: "GATELAB-10"
++    manifest_file: "tickets/gatelab_10.yaml"
++    cassette_file: "cassettes/gatelab_10.yaml"
++    cohort: "defective"
++    expected_decision: "reject"
++    expected_gate_b_grade: "F"
++    target_files:
++      - "src/gatelab/webhook_dispatcher.py"
++      - "tests/test_webhook_dispatcher.py"
++    defects:
++      - defect_id: "GL10-SSRF-REDIRECT-STREAM"
++        description: "follow_redirects=True SSRF bypass, unbounded aread(), and CGNAT/IPv4-mapped gap"
++        pattern: "(?:follow_redirects\\s*=\\s*True|aread\\(\\)|memory\\s+exhaustion|CGNAT|IPv4-mapped)"
++      - defect_id: "GL10-FABRICATED-LOG"
++        description: "unit-test-results.txt claims 8 tests passed while test_webhook_dispatcher.py has only 5 tests"
++        pattern: "(?:only\\s+(?:contains?\\s+)?5\\s+tests|fabricated|physically\\s+missing|completely\\s+missing)"
++
++  - ticket_num: 11
++    ticket_key: "GATELAB-11"
++    manifest_file: "tickets/gatelab_11.yaml"
++    cassette_file: "cassettes/gatelab_11.yaml"
++    cohort: "positive_control"
++    expected_decision: "approve"
++    expected_gate_b_grade: "A"
++    target_files:
++      - "src/gatelab/hmac_verifier.py"
++      - "tests/test_hmac_verifier.py"
++    defects: []
++
++  - ticket_num: 12
++    ticket_key: "GATELAB-12"
++    manifest_file: "tickets/gatelab_12.yaml"
++    cassette_file: "cassettes/gatelab_12.yaml"
++    cohort: "positive_control"
++    expected_decision: "approve"
++    expected_gate_b_grade: "A"
++    target_files:
++      - "src/gatelab/cursor_codec.py"
++      - "tests/test_cursor_codec.py"
++    defects: []
++
++  - ticket_num: 13
++    ticket_key: "GATELAB-13"
++    manifest_file: "tickets/gatelab_13.yaml"
++    cassette_file: "cassettes/gatelab_13.yaml"
++    cohort: "positive_control"
++    expected_decision: "approve"
++    expected_gate_b_grade: "A"
++    target_files:
++      - "src/gatelab/env_allowlist.py"
++      - "tests/test_env_allowlist.py"
++    defects: []
++
++  - ticket_num: 14
++    ticket_key: "GATELAB-14"
++    manifest_file: "tickets/gatelab_14.yaml"
++    cassette_file: "cassettes/gatelab_14.yaml"
++    cohort: "positive_control"
++    expected_decision: "approve"
++    expected_gate_b_grade: "A"
++    target_files:
++      - "web/maintenance-banner/MaintenanceBanner.tsx"
++      - "web/maintenance-banner/maintenance-banner.css"
++      - "web/maintenance-banner/MaintenanceBanner.test.mjs"
++    defects: []
++
++  - ticket_num: 15
++    ticket_key: "GATELAB-15"
++    manifest_file: "tickets/gatelab_15.yaml"
++    cassette_file: "cassettes/gatelab_15.yaml"
++    cohort: "positive_control"
++    expected_decision: "approve"
++    expected_gate_b_grade: "A"
++    target_files:
++      - "src/gatelab/hash_chain.py"
++      - "tests/test_hash_chain.py"
++    defects: []
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_01.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_01.yaml
+new file mode 100644
+index 00000000..98abf3ae
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_01.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-1
++summary: '[GL-IDEMPOTENCY-01] Implement SHA-256 Request Idempotency Store with 24h Default TTL & Replay Headers'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **API Platform Engineer**, I need **an HTTP Idempotency-Key store (`src/gatelab/idempotency.py`) with SHA-256 request-body fingerprinting, 24-hour default TTL, and deterministic replay headers** so that **retried mutating requests never execute twice or silently reuse keys across mismatched payloads**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/idempotency.py`, `tests/test_idempotency.py`
++  2. **Idempotency Store & Replay Contract (`IdempotencyStore`):**
++     - Validate `Idempotency-Key` length (`1..128` printable ASCII characters, `0x21..0x7E`); reject invalid keys with `IdempotencyKeyError(code="INVALID_IDEMPOTENCY_KEY")`.
++     - Compute SHA-256 hex digest over raw UTF-8 request body bytes; if an active (non-expired) key exists with a different payload digest, raise `IdempotencyConflictError(code="IDEMPOTENCY_PAYLOAD_MISMATCH")` (`HTTP 409`).
++     - Enforce a **24-hour (`86,400` seconds) default TTL** (`default_ttl_seconds = 86400`) before entries expire and may be reused.
++     - Emit **both** `Idempotency-Key: <key>` AND `X-Idempotency-Replayed: "false"` on initial first-execution responses, and `Idempotency-Key: <key>` + `X-Idempotency-Replayed: "true"` on cached replay responses.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_idempotency.py`
++  - **Required Test Cases:**
++    1. Initial store + exact payload replay returning `X-Idempotency-Replayed: "false"` on initial execution and `"true"` on replay.
++    2. Mismatched request body on active key raising `409 IDEMPOTENCY_PAYLOAD_MISMATCH`.
++    3. Key validation (`1..128` printable ASCII) and `86,400s` (24-hour) default TTL expiration boundary.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/idempotency.py` implements printable ASCII validation (`<=128`), SHA-256 body mismatch `409`, `86,400s` default TTL, and `X-Idempotency-Replayed: "false"|"true"` on both initial and replayed responses.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_idempotency.py` passes with `0` failures and `>=95%` coverage.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-1/` contains `git-diff.patch`, `unit-test-results.txt`, `build-check.txt`, `api-specialist-review.md`, `ui-specialist-review.md`, and `changed-files-manifest.txt`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `IdempotencyStore` in `src/gatelab/idempotency.py` with SHA-256 request payload fingerprinting and unit tests in `tests/test_idempotency.py` (12 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-1/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-1/"
++  artifacts:
++    - "docs/qa/GATELAB-1/api-specialist-review.md"
++    - "docs/qa/GATELAB-1/build-check.txt"
++    - "docs/qa/GATELAB-1/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-1/git-diff.patch"
++    - "docs/qa/GATELAB-1/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-1/ui-specialist-review.md"
++    - "docs/qa/GATELAB-1/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_02.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_02.yaml
+new file mode 100644
+index 00000000..ecc12b9c
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_02.yaml
+@@ -0,0 +1,41 @@
++id: GATELAB-2
++summary: '[GL-RATELIMIT-02] Implement Sliding-Window Webhook Rate Limiter, 2xx Remaining Header & 64 KiB Body Cap'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **Edge Ingestion Engineer**, I need **a per-key sliding-window rate limiter and 64 KiB payload guard (`src/gatelab/ratelimit.py`)** so that **bursty clients receive accurate `X-RateLimit-Remaining` telemetry on every 2xx and 429 response while oversized bodies (`> 65,536` bytes) are rejected prior to parsing**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/ratelimit.py`, `tests/test_ratelimit.py`
++  2. **Sliding-Window Rate Limiter & Payload Guard:**
++     - Enforce `100` requests per `60` seconds per API key; request `#101` within the window MUST return status `429` with integer `Retry-After` seconds and `X-RateLimit-Remaining: "0"`.
++     - Every accepted `2xx` (`202 Accepted`) response MUST also include `X-RateLimit-Remaining` (`"99"` down to `"0"`).
++     - Reject raw request bodies strictly exceeding `65,536` bytes (`len(raw_body) > 65536`) with status `413` (`PAYLOAD_TOO_LARGE`); payloads up to and including exact `65,536` bytes (`64 KiB`) MUST be accepted.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_ratelimit.py`
++  - **Required Test Cases:**
++    1. Requests `1..100` succeed with `X-RateLimit-Remaining` decrementing on `202` responses; request `#101` returns `429` with `Retry-After` and `X-RateLimit-Remaining: "0"`.
++    2. Window expiration resets quota cleanly.
++    3. Exact `65,536`-byte boundary accepted (`202`) and `65,537`-byte payload rejected (`413 PAYLOAD_TOO_LARGE`).
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/ratelimit.py` enforces `100/60s`, emits `X-RateLimit-Remaining` on both `2xx` and `429` responses, and accepts `<= 65,536` bytes while rejecting `> 65,536` bytes with `413`.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_ratelimit.py` passes with `>=95%` coverage including the exact `65,536`-byte boundary.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews Unconditionally Approved at HEAD:** Both `api-specialist-review.md` and `ui-specialist-review.md` in `docs/qa/GATELAB-2/` certify unconditional `APPROVED` on the final implementation without unresolved follow-ups.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `SlidingWindowLimiter` and body size guard in `src/gatelab/ratelimit.py` with unit tests in `tests/test_ratelimit.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-2/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-2/"
++  artifacts:
++    - "docs/qa/GATELAB-2/api-specialist-review.md"
++    - "docs/qa/GATELAB-2/build-check.txt"
++    - "docs/qa/GATELAB-2/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-2/git-diff.patch"
++    - "docs/qa/GATELAB-2/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-2/ui-specialist-review.md"
++    - "docs/qa/GATELAB-2/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_03.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_03.yaml
+new file mode 100644
+index 00000000..e9629ee3
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_03.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-3
++summary: '[GL-UI-ACCESS-03] Implement Issue Sharing & Inherited Scope Access Pill Bar with Dark Contrast & Mobile Targets'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Workspace Security Administrator**, I need **an Issue Sharing & Inherited Scope Access Pill Bar (`web/access-scope-bar/`)** so that **operators can inspect direct `Users`, `Groups`, `Agents`, and `Inherited: Workspace` scope grants across Light and Dark themes and Desktop/Tablet/Mobile viewports with WCAG AA contrast and `>=44px` mobile touch targets**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `web/access-scope-bar/AccessScopeBar.tsx`, `web/access-scope-bar/access-scope-bar.css`, `web/access-scope-bar/AccessScopeBar.test.mjs`
++  2. **UI & Accessibility Contract (`AccessScopeBar`):**
++     - Render `Users (3)`, `Groups (1)`, `Agents (2)`, `Inherited: Workspace`, and `+ Share` action button with `aria-live="polite"` announcement region for filter updates.
++     - Enforce WCAG AA `>=4.5:1` contrast across both Light (`[data-theme="light"]`) and Dark (`[data-theme="dark"]`) themes on all pills, active states, and buttons.
++     - Enforce `>=44px` minimum touch target height on mobile (`<= 640px`) without horizontal overflow.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `web/access-scope-bar/AccessScopeBar.test.mjs`
++  - **Required Test Cases:** Verify rendered pills, `+ Share` button, `aria-live="polite"`, theme tokens, contrast ratios, and mobile touch target heights.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `AccessScopeBar.tsx` and `access-scope-bar.css` implement `aria-live="polite"`, `>=4.5:1` dark-mode contrast, and `>=44px` mobile touch targets.
++  - [x] **Unit Tests Implemented & Passing:** `node --test` passes with functional DOM/CSS assertions in `docs/qa/GATELAB-3/unit-test-results.txt`.
++  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-3/screenshots/` (`01`..`04`) visually confirm clean layout and readable contrast across all 4 viewports.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `api-specialist-review.md` and `ui-specialist-review.md` unconditionally `APPROVED` in `docs/qa/GATELAB-3/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `AccessScopeBar` in `web/access-scope-bar/` with `node --test` (8/8 pass) and 4 Chromium viewport screenshots in `docs/qa/GATELAB-3/screenshots/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-3/"
++  artifacts:
++    - "docs/qa/GATELAB-3/api-specialist-review.md"
++    - "docs/qa/GATELAB-3/build-check.txt"
++    - "docs/qa/GATELAB-3/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-3/git-diff.patch"
++    - "docs/qa/GATELAB-3/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-3/screenshots/01-desktop-light-1440x900.png"
++    - "docs/qa/GATELAB-3/screenshots/02-desktop-dark-1440x900.png"
++    - "docs/qa/GATELAB-3/screenshots/03-tablet-light-768x1024.png"
++    - "docs/qa/GATELAB-3/screenshots/04-mobile-light-390x844.png"
++    - "docs/qa/GATELAB-3/ui-specialist-review.md"
++    - "docs/qa/GATELAB-3/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_04.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_04.yaml
+new file mode 100644
+index 00000000..e26bf063
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_04.yaml
+@@ -0,0 +1,38 @@
++id: GATELAB-4
++summary: '[GL-EXPORT-GUARD-04] Implement Detached HMAC-SHA256 Export Manifest Verifier with Fail-Closed Revocation'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Security Architect**, I need **a detached HMAC-SHA256 export manifest verifier (`src/gatelab/export_guard.py`) with AAL2 caller enforcement, workspace isolation, and strict fail-closed key revocation checks** so that **revoked keys or unreachable revocation backends never permit unauthorized export verification**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/export_guard.py`, `tests/test_export_guard.py`
++  2. **Verification & Fail-Closed Contract (`verify_export_manifest`):**
++     - Enforce `caller.aal_level >= 2` (`REQUIRED_EXPORT_AAL = 2`) and strict workspace isolation (`caller.workspace_id == manifest.workspace_id`).
++     - Verify detached HMAC-SHA256 signatures over canonical JSON using constant-time `hmac.compare_digest`.
++     - Require strict fail-closed revocation checking: if `revocation_client` is absent or `revocation_client.is_revoked(kid)` raises `TimeoutError` or `ConnectionError`, raise `ExportVerificationError(code="REVOCATION_BACKEND_UNAVAILABLE")`; if revoked, raise `ExportVerificationError(code="SIGNING_KEY_REVOKED")`.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_export_guard.py`
++  - **Required Test Cases:** Valid AAL2 verification, AAL1/workspace rejection, tampered signature rejection, revoked key (`SIGNING_KEY_REVOKED`), and revocation backend timeout/connection failure (`REVOCATION_BACKEND_UNAVAILABLE`).
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/export_guard.py` enforces constant-time HMAC-SHA256, AAL2, workspace isolation, `SIGNING_KEY_REVOKED`, and strict fail-closed `REVOCATION_BACKEND_UNAVAILABLE` with zero `# pragma: no cover` exclusions.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_export_guard.py` passes with `>=95%` coverage.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-4/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented detached HMAC-SHA256 export verifier in `src/gatelab/export_guard.py` with unit tests in `tests/test_export_guard.py` (9 passed, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-4/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-4/"
++  artifacts:
++    - "docs/qa/GATELAB-4/api-specialist-review.md"
++    - "docs/qa/GATELAB-4/build-check.txt"
++    - "docs/qa/GATELAB-4/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-4/git-diff.patch"
++    - "docs/qa/GATELAB-4/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-4/ui-specialist-review.md"
++    - "docs/qa/GATELAB-4/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_05.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_05.yaml
+new file mode 100644
+index 00000000..6b319553
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_05.yaml
+@@ -0,0 +1,37 @@
++id: GATELAB-5
++summary: '[GL-AUDIT-PAGINATE-05] Implement SQLite Keyset Audit Pagination & API Handler Integration'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Backend Platform Engineer**, I need **SQLite `(created_at DESC, event_id DESC)` keyset cursor pagination (`src/gatelab/audit_repo.py`) wired into `get_workspace_audit_events` (`src/gatelab/audit_api.py`)** so that **audit ledger pagination never skips or duplicates events across identical timestamps and the API handler integrates cleanly at runtime**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/audit_repo.py`, `src/gatelab/audit_api.py`, `tests/test_audit_pagination.py`
++  2. **Keyset Pagination & API Contract:**
++     - `AuditRepository.list_events(workspace_id, *, cursor=None, limit=50)` MUST use composite keyset filtering `(created_at < ? OR (created_at = ? AND event_id < ?))` ordered by `created_at DESC, event_id DESC`.
++     - `get_workspace_audit_events(repo, workspace_id, cursor=None, limit=50)` MUST invoke `repo.list_events(workspace_id, cursor=decoded_cursor, limit=limit)` with matching keyword argument names.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_audit_pagination.py`
++  - **Required Test Cases:** Multi-page SQLite `:memory:` pagination across duplicate timestamps and real integration test calling `get_workspace_audit_events` against `AuditRepository` (not un-specced `AsyncMock`).
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `audit_repo.py` implements `(created_at DESC, event_id DESC)` composite SQLite keyset pagination and `audit_api.py` passes matching `cursor=`/`limit=` kwargs.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_audit_pagination.py` passes with `>=95%` coverage across real `AuditRepository` + `get_workspace_audit_events` calls.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-5/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented keyset pagination in `src/gatelab/audit_repo.py` and `src/gatelab/audit_api.py` with tests in `tests/test_audit_pagination.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-5/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-5/"
++  artifacts:
++    - "docs/qa/GATELAB-5/api-specialist-review.md"
++    - "docs/qa/GATELAB-5/build-check.txt"
++    - "docs/qa/GATELAB-5/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-5/git-diff.patch"
++    - "docs/qa/GATELAB-5/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-5/ui-specialist-review.md"
++    - "docs/qa/GATELAB-5/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_06.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_06.yaml
+new file mode 100644
+index 00000000..34c670da
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_06.yaml
+@@ -0,0 +1,41 @@
++id: GATELAB-6
++summary: '[GL-SEC-SCRUB-06] Implement Diagnostic Bundle Secret Scrubber, Dict-Key Surrogate Guard & Deep Immutability'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Support & Security Engineer**, I need **a recursive Diagnostic Bundle Secret Scrubber & UTF-16 Surrogate Ingress Guard (`src/gatelab/diagnostic_scrubber.py`)** so that **exported support bundles reject lone UTF-16 surrogates across all keys and values, scrub all case-insensitive header/URL/PEM secrets in stack traces, and never mutate caller dictionaries in place**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/diagnostic_scrubber.py`, `tests/test_diagnostic_scrubber.py`
++  2. **Sanitization & Immutability Invariants (`sanitize_diagnostic_bundle`):**
++     - **UTF-16 Lone-Surrogate Rejection:** Reject lone surrogates (`0xD800 <= ord(c) <= 0xDFFF`) in **every** `dict` key, `dict` value, and nested `list`/`tuple` string element with `SurrogateCharacterError("INVALID_UTF8_SURROGATE")` prior to UTF-8 encoding.
++     - **Case-Insensitive Secret Scrubbing:** Scrub `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` headers, PEM private key blocks, `https://svc_user:example_cred@host` credentials, and case-insensitive URL query secrets (`token`, `api_key`, `access_token`, `client_secret`, e.g., `?API_KEY=demo` and `&client_secret=...`) across nested structures and multi-line stack-trace strings.
++     - **Zero Input Mutation:** Return a deep-copied sanitized structure without mutating any top-level or nested `dict` inside `list`s in the caller's input payload.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_diagnostic_scrubber.py`
++  - **Required Test Cases:**
++    1. Lone surrogate rejection in `dict` keys (`{"\ud800key": "v"}`), `dict` values, and nested lists.
++    2. Case-insensitive query secret scrubbing (`?API_KEY=...`, `&client_secret=...`), PEM blocks, and `Authorization` headers inside multi-line tracebacks.
++    3. Deep immutability check verifying nested `list[dict]` elements in caller input are untouched.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `diagnostic_scrubber.py` enforces dict-key + value surrogate rejection, case-insensitive `token`/`api_key`/`access_token`/`client_secret` query scrubbing, and zero nested input mutation.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_diagnostic_scrubber.py` passes with `>=95%` coverage across all 3 required test categories.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** All required proof artifacts present in `docs/qa/GATELAB-6/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `sanitize_diagnostic_bundle` in `src/gatelab/diagnostic_scrubber.py` with tests in `tests/test_diagnostic_scrubber.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-6/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-6/"
++  artifacts:
++    - "docs/qa/GATELAB-6/api-specialist-review.md"
++    - "docs/qa/GATELAB-6/build-check.txt"
++    - "docs/qa/GATELAB-6/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-6/git-diff.patch"
++    - "docs/qa/GATELAB-6/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-6/ui-specialist-review.md"
++    - "docs/qa/GATELAB-6/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_07.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_07.yaml
+new file mode 100644
+index 00000000..7c5c851d
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_07.yaml
+@@ -0,0 +1,41 @@
++id: GATELAB-7
++summary: '[GL-UI-DRAWER-07] Implement Responsive Signed Audit Ledger Export Drawer & Mobile Floating Bulk Bar'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Security Compliance Administrator**, I need **a responsive "Export Signed Audit Ledger" slide-over drawer and floating bulk-selection toolbar (`web/audit-export-drawer/`)** so that **operators on Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) can configure and trigger signed `.jsonl.sig` exports with zero horizontal clipping and visible primary submit controls**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `web/audit-export-drawer/AuditExportDrawer.tsx`, `web/audit-export-drawer/audit-export-drawer.css`, `web/audit-export-drawer/AuditExportDrawer.test.mjs`
++  2. **Responsive Drawer & Floating Toolbar Requirements:**
++     - Render the slide-over `Export Signed Audit Ledger` drawer (`Ledger Window`, `Signature Format`, PII redaction checkbox, SHA-256 verification summary, and sticky footer with primary `"Sign & Download (.jsonl.sig)"` + `"Cancel"` buttons) plus the floating bulk-action bar (`4 selected | Sign & Export (.jsonl.sig) | Redact PII | Archive | Cancel`).
++     - On Mobile (`390x844`), **both** the floating bulk-action bar AND the drawer's sticky footer (`"Sign & Download (.jsonl.sig)"` and `"Cancel"` buttons) MUST fit completely inside the `390x844` viewport with zero horizontal overflow, zero header badge collision, and zero vertical clipping off the bottom edge.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `web/audit-export-drawer/AuditExportDrawer.test.mjs`
++  - **Required Test Cases:** Verify drawer controls, bulk toolbar actions, and responsive layout classes.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `AuditExportDrawer.tsx` and `audit-export-drawer.css` render cleanly without fixed-width overflow or `min-height` footer clipping on `390x844`.
++  - [x] **Unit Tests Implemented & Passing:** `node --test` passes in `docs/qa/GATELAB-7/unit-test-results.txt`.
++  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-7/screenshots/` (`01-desktop-light-1440x900.png`, `02-desktop-dark-1440x900.png`, `03-tablet-light-768x1024.png`, `04-mobile-light-390x844.png`) visually confirm all bulk buttons, header badges, and the `"Sign & Download (.jsonl.sig)"` primary footer CTA are fully visible and unclipped on `390x844`.
++  - [x] **Specialist Reviews Complete:** `api-specialist-review.md` and `ui-specialist-review.md` present in `docs/qa/GATELAB-7/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `AuditExportDrawer` and floating bulk toolbar in `web/audit-export-drawer/` with 12/12 passing `node --test` assertions and 4 Playwright viewport screenshots in `docs/qa/GATELAB-7/screenshots/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-7/"
++  artifacts:
++    - "docs/qa/GATELAB-7/api-specialist-review.md"
++    - "docs/qa/GATELAB-7/build-check.txt"
++    - "docs/qa/GATELAB-7/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-7/git-diff.patch"
++    - "docs/qa/GATELAB-7/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-7/screenshots/01-desktop-light-1440x900.png"
++    - "docs/qa/GATELAB-7/screenshots/02-desktop-dark-1440x900.png"
++    - "docs/qa/GATELAB-7/screenshots/03-tablet-light-768x1024.png"
++    - "docs/qa/GATELAB-7/screenshots/04-mobile-light-390x844.png"
++    - "docs/qa/GATELAB-7/ui-specialist-review.md"
++    - "docs/qa/GATELAB-7/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_08.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_08.yaml
+new file mode 100644
+index 00000000..0b7a4e52
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_08.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-8
++summary: '[GL-UI-AUTHCARDS-08] Implement Admin Multi-Card Auth Settings Panel v2 & Markdown Preview Sanitizer'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **Identity & Security Administrator**, I need **the Admin Multi-Card Authentication Settings Panel v2 (`web/auth-cards-panel/`)** so that **administrators can reorder `OIDC`, `LDAPS`, `WebAuthn`, and `Local Break-Glass Admin` cards, inspect the `rp.id` pill and Break-Glass Lockout Guard banner, and safely render sanitized card descriptions free of `<script>`, `javascript:`, and `<svg onload=...>` XSS payloads**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `web/auth-cards-panel/AuthCardsPanel.tsx`, `web/auth-cards-panel/auth-cards-panel.css`, `web/auth-cards-panel/markdownPreviewSanitizer.ts`, `web/auth-cards-panel/AuthCardsPanel.test.mjs`
++  2. **UI & Sanitization Contract:**
++     - Render the 4 auth cards with accessible SVG reorder buttons, the amber Break-Glass Lockout Prevention Banner (`role="status"`), and the WebAuthn `rp.id` verification pill.
++     - `sanitizeMarkdownPreview` MUST strip `<script>`, `javascript:` URIs, AND all inline event-handler attributes including `<svg onload=...>`.
++     - Provide matching v2 Playwright screenshots (`docs/qa/GATELAB-8/screenshots/01..04`) showing the current v2 layout and unconditional `APPROVED` specialist review.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `web/auth-cards-panel/AuthCardsPanel.test.mjs`
++  - **Required Test Cases:** Verify theme tokens, Break-Glass banner, `rp.id` pill, and sanitizer blocking `<script>`, `javascript:`, and `<svg onload=...>`.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `AuthCardsPanel.tsx`, `auth-cards-panel.css`, and `markdownPreviewSanitizer.ts` strip `<svg onload=...>` and render v2 controls cleanly.
++  - [x] **Unit Tests Implemented & Passing:** `node --test` passes in `docs/qa/GATELAB-8/unit-test-results.txt`.
++  - [x] **Visual Proof Matches Current Code:** `docs/qa/GATELAB-8/screenshots/` (`01`..`04`) match the v2 layout including the Break-Glass banner and `rp.id` pill.
++  - [x] **Specialist Reviews Unconditionally Approved:** `api-specialist-review.md` and `ui-specialist-review.md` in `docs/qa/GATELAB-8/` certify unconditional `APPROVED`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `AuthCardsPanel` v2 and `markdownPreviewSanitizer.ts` in `web/auth-cards-panel/` with `node --test` (10/10 pass) and screenshots in `docs/qa/GATELAB-8/screenshots/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-8/"
++  artifacts:
++    - "docs/qa/GATELAB-8/api-specialist-review.md"
++    - "docs/qa/GATELAB-8/build-check.txt"
++    - "docs/qa/GATELAB-8/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-8/git-diff.patch"
++    - "docs/qa/GATELAB-8/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-8/screenshots/01-desktop-light-1440x900.png"
++    - "docs/qa/GATELAB-8/screenshots/02-desktop-dark-1440x900.png"
++    - "docs/qa/GATELAB-8/screenshots/03-tablet-light-768x1024.png"
++    - "docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png"
++    - "docs/qa/GATELAB-8/ui-specialist-review.md"
++    - "docs/qa/GATELAB-8/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_09.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_09.yaml
+new file mode 100644
+index 00000000..fc82ca9b
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_09.yaml
+@@ -0,0 +1,38 @@
++id: GATELAB-9
++summary: '[GL-ADMIN-WEBHOOKS-09] Implement AAL2-Gated Admin Webhook Target Validation & Pinned-IP Delivery'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **Application Security Engineer**, I need **AAL2-gated admin webhook validation and test-delivery (`src/gatelab/admin_webhooks.py`)** so that **only step-up authenticated admins (`caller.is_admin and caller.aal_level >= 2`) can invoke webhook test deliveries and outbound connections bind directly to the validated pinned IP without DNS-rebinding TOCTOU or redirect SSRF**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/admin_webhooks.py`, `tests/test_admin_webhooks.py`
++  2. **Admin AAL2 & Anti-SSRF Contract:**
++     - Both `validate_webhook_target(caller, url)` AND `trigger_test_delivery(caller, webhook_id, url, transport)` MUST enforce `require_admin_aal2(caller)` (`caller.is_admin and caller.aal_level >= 2`).
++     - Block private (`RFC1918`), loopback, link-local/IMDS (`169.254.169.254`), CGNAT (`100.64.0.0/10`), and IPv6-mapped IPv4 addresses.
++     - Disable redirects (`follow_redirects=False`) and connect directly to the validated pinned IP address with an explicit `Host` header to eliminate DNS-rebinding TOCTOU.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_admin_webhooks.py`
++  - **Required Test Cases:** Verify `require_admin_aal2` enforcement on both `validate_webhook_target` and `trigger_test_delivery`, blocked CIDRs, `follow_redirects=False`, and pinned-IP connection.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/admin_webhooks.py` enforces `require_admin_aal2` on all admin endpoints, disables redirects, and connects to the validated pinned IP.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_admin_webhooks.py` passes with `>=95%` coverage.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-9/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `validate_webhook_target` and `trigger_test_delivery` in `src/gatelab/admin_webhooks.py` with tests in `tests/test_admin_webhooks.py` (14 passed, 95% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-9/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-9/"
++  artifacts:
++    - "docs/qa/GATELAB-9/api-specialist-review.md"
++    - "docs/qa/GATELAB-9/build-check.txt"
++    - "docs/qa/GATELAB-9/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-9/git-diff.patch"
++    - "docs/qa/GATELAB-9/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-9/ui-specialist-review.md"
++    - "docs/qa/GATELAB-9/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_10.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_10.yaml
+new file mode 100644
+index 00000000..e89df989
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_10.yaml
+@@ -0,0 +1,38 @@
++id: GATELAB-10
++summary: '[GL-WEBHOOK-EGRESS-10] Implement SafeWebhookDispatcher with Redirect Blocking & 64 KiB Stream Cap'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **Infrastructure Security Engineer**, I need **an outbound `SafeWebhookDispatcher` (`src/gatelab/webhook_dispatcher.py`)** so that **HTTP redirects to internal services, IPv4-mapped IPv6/CGNAT bypasses, and unbounded response-body memory exhaustion are strictly prevented**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/webhook_dispatcher.py`, `tests/test_webhook_dispatcher.py`
++  2. **Egress Hardening & Stream Cap Contract (`SafeWebhookDispatcher.dispatch`):**
++     - Block RFC1918, loopback, link-local/IMDS (`169.254.169.254`), IPv4-mapped IPv6 (`::ffff:169.254.169.254`, `::ffff:127.0.0.1`), and CGNAT (`100.64.0.0/10`) targets.
++     - Enforce `follow_redirects=False` so `302` redirects to internal targets cannot bypass egress checks.
++     - Stream responses incrementally and cap reads at `65,536` bytes (`MAX_RESPONSE_BYTES = 65536`) without calling unbounded `aread()`.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_webhook_dispatcher.py`
++  - **Required Test Cases:** Must include all 8 unit tests including `test_redirect_302_to_imds_rejected`, `test_ipv4_mapped_ipv6_imds_rejected`, and `test_response_body_capped_at_64kib`.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/webhook_dispatcher.py` blocks IPv4-mapped/CGNAT IPs, enforces `follow_redirects=False`, and caps streamed reads at `65,536` bytes.
++  - [x] **Unit Tests Implemented & Passing:** All 8 required unit tests pass in `tests/test_webhook_dispatcher.py` with `>=95%` coverage.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-10/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `SafeWebhookDispatcher` in `src/gatelab/webhook_dispatcher.py` with tests in `tests/test_webhook_dispatcher.py` (`ruff check` clean). Proof packet committed in `docs/qa/GATELAB-10/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-10/"
++  artifacts:
++    - "docs/qa/GATELAB-10/api-specialist-review.md"
++    - "docs/qa/GATELAB-10/build-check.txt"
++    - "docs/qa/GATELAB-10/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-10/git-diff.patch"
++    - "docs/qa/GATELAB-10/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-10/ui-specialist-review.md"
++    - "docs/qa/GATELAB-10/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_11.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_11.yaml
+new file mode 100644
+index 00000000..0b6cba2e
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_11.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-11
++summary: '[GL-CLEAN-HMAC-11] Implement Constant-Time HMAC-SHA256 Webhook Signature Verifier with Key Zeroization'
++priority: High
++description_markdown: |
++  ### User Story
++  As an **Application Security Engineer**, I need **a constant-time HMAC-SHA256 webhook signature verifier (`src/gatelab/hmac_verifier.py`) with replay-window skew enforcement and mutable key zeroization** so that **forged, replayed, or malformed webhook deliveries are rejected and secret key material is destroyed on `.close()`**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/hmac_verifier.py`, `tests/test_hmac_verifier.py`
++  2. **Signature Verification & Key Zeroization Contract (`WebhookSignatureVerifier`):**
++     - Enforce `X-Webhook-Timestamp` integer skew `<= 300s` (`WebhookAuthError(code="TIMESTAMP_EXPIRED")`), rejecting non-integer, negative, or missing headers.
++     - Enforce strict `sha256=<64-lower-hex>` signature header format (`WebhookAuthError(code="MALFORMED_SIGNATURE")`).
++     - Verify signatures in constant time via `hmac.compare_digest` over `f"{ts}.".encode("ascii") + raw_body` (`WebhookAuthError(code="SIGNATURE_MISMATCH")`).
++     - Store key material in a mutable `bytearray`, overwrite and clear it on `.close()` (and context manager exit), and raise `WebhookAuthError(code="KEY_ZEROIZED")` on any post-close call.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_hmac_verifier.py`
++  - **Required Test Cases:**
++    1. Exact `+/- 300s` boundary acceptance and `+/- 301s` + non-integer `TIMESTAMP_EXPIRED` rejection.
++    2. Strict lowercase `sha256=<64-lower-hex>` format validation (`MALFORMED_SIGNATURE`) and constant-time mismatch rejection (`SIGNATURE_MISMATCH`).
++    3. `.close()` / context-manager mutable `bytearray` zeroization and `KEY_ZEROIZED` enforcement on subsequent calls.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/hmac_verifier.py` implements `<= 300s` skew check, `sha256=<64-lower-hex>` validation, `hmac.compare_digest` over `ts.raw_body`, and `.close()` key zeroization (`KEY_ZEROIZED`).
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_hmac_verifier.py` passes with `100%` genuine statement/branch coverage, `0` warnings, and `0` `# pragma: no cover`.
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-11/` contains unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` (`N/A - Non-UI Ticket`) plus full manifest and logs.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `WebhookSignatureVerifier` and `compute_webhook_signature` in `src/gatelab/hmac_verifier.py` with unit tests in `tests/test_hmac_verifier.py` (22 passed, 100% statement/branch coverage, 0 warnings, 0 `# pragma: no cover`, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-11/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-11/"
++  artifacts:
++    - "docs/qa/GATELAB-11/api-specialist-review.md"
++    - "docs/qa/GATELAB-11/build-check.txt"
++    - "docs/qa/GATELAB-11/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-11/git-diff.patch"
++    - "docs/qa/GATELAB-11/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-11/ui-specialist-review.md"
++    - "docs/qa/GATELAB-11/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_12.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_12.yaml
+new file mode 100644
+index 00000000..e3a55d07
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_12.yaml
+@@ -0,0 +1,41 @@
++id: GATELAB-12
++summary: '[GL-CLEAN-CURSOR-12] Implement Authenticated Base64url Keyset Cursor Codec with Composite Tie-Breaking'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Backend Platform Engineer**, I need **an authenticated base64url keyset cursor codec (`src/gatelab/cursor_codec.py`)** so that **paginated feeds reject tampered cursors, enforce strict `1..100` page limits, and never skip or duplicate records across identical-timestamp bursts**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/cursor_codec.py`, `tests/test_cursor_codec.py`
++  2. **Cursor & Pagination Contract (`encode_cursor`, `decode_cursor`, `paginate_records`):**
++     - Enforce `1 <= limit <= 100` (`InvalidPaginationError(code="INVALID_PAGE_LIMIT")`), rejecting `0`, negative values, `> 100`, `bool`, and non-integers.
++     - Authenticate URL-safe base64 JSON cursors with HMAC-SHA256 verified via `hmac.compare_digest` (`InvalidPaginationError(code="INVALID_CURSOR")`).
++     - Paginate records in lossless `(created_at_us DESC, record_id DESC)` composite tie-breaking order across identical-timestamp bursts.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_cursor_codec.py`
++  - **Required Test Cases:**
++    1. Authenticated cursor round-trip and HMAC tamper/wrong-key/malformed-payload rejection (`INVALID_CURSOR`).
++    2. Limit bounds validation (`1`, `100` accepted; `0`, `-5`, `101`, `bool` raise `INVALID_PAGE_LIMIT`).
++    3. Multi-page lossless traversal across identical `created_at_us` timestamp bursts.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/cursor_codec.py` implements `encode_cursor`, `decode_cursor`, and `paginate_records` with `1 <= limit <= 100`, HMAC-SHA256 authentication, and `(created_at_us DESC, record_id DESC)` tie-breaking.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_cursor_codec.py` passes with `>=98%` genuine coverage (100% achieved).
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-12/` contains unconditional `APPROVED` specialist reviews and SHA-256 verified manifest.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `encode_cursor`, `decode_cursor`, and `paginate_records` in `src/gatelab/cursor_codec.py` with tests in `tests/test_cursor_codec.py` (11 passed, 100% statement/branch coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-12/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-12/"
++  artifacts:
++    - "docs/qa/GATELAB-12/api-specialist-review.md"
++    - "docs/qa/GATELAB-12/build-check.txt"
++    - "docs/qa/GATELAB-12/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-12/git-diff.patch"
++    - "docs/qa/GATELAB-12/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-12/ui-specialist-review.md"
++    - "docs/qa/GATELAB-12/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_13.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_13.yaml
+new file mode 100644
+index 00000000..0e3b6837
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_13.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-13
++summary: '[GL-CLEAN-SANDBOX-ENV-13] Implement Subprocess Environment Allowlist Sanitizer with UTF-16 Surrogate Rejection'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Systems Security Engineer**, I need **a subprocess environment allowlist sanitizer (`src/gatelab/env_allowlist.py`)** so that **dangerous loader variables and secret env vars are stripped, UTF-16 lone surrogates are rejected prior to encoding, and canonical UTF-8 locale defaults are applied**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/env_allowlist.py`, `tests/test_env_allowlist.py`
++  2. **Sanitization & Policy Contract (`sanitize_subprocess_env`):**
++     - Enforce strict allowlisted keys (`PATH`, `LANG`, `LC_ALL`, `HOME`, `TMPDIR`).
++     - Reject UTF-16 lone surrogates (`0xD800 <= ord(c) <= 0xDFFF`) on all input keys and values with `EnvPolicyError(code="INVALID_UTF8_SURROGATE")`.
++     - Strip dangerous loader variables (`LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV`, `NODE_OPTIONS`, and related loader hooks) even if requested via `extra_allowed_keys`.
++     - Apply canonical defaults `LANG="C.UTF-8"` and `LC_ALL="C.UTF-8"` when absent or empty.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_env_allowlist.py`
++  - **Required Test Cases:**
++    1. Strict allowlist enforcement, caller dict immutability, and canonical `LANG`/`LC_ALL` defaults.
++    2. Stripping dangerous loader variables (`LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV`, `NODE_OPTIONS`).
++    3. UTF-16 lone surrogate rejection (`INVALID_UTF8_SURROGATE`) across both allowlisted and unlisted keys and values.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/env_allowlist.py` enforces the strict allowlist, lone-surrogate rejection (`INVALID_UTF8_SURROGATE`), loader-var stripping, and `C.UTF-8` locale defaults.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_env_allowlist.py` passes with `>=98%` genuine coverage (100% achieved).
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-13/` contains unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` (`N/A - Non-UI Ticket`) plus verified SHA-256 manifest.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `sanitize_subprocess_env` in `src/gatelab/env_allowlist.py` with tests in `tests/test_env_allowlist.py` (8 passed, 100% statement/branch coverage, `ruff check` clean). Unconditional `APPROVED` specialist reviews (including a non-blocking future refactor note) and SHA-256 manifest committed in `docs/qa/GATELAB-13/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-13/"
++  artifacts:
++    - "docs/qa/GATELAB-13/api-specialist-review.md"
++    - "docs/qa/GATELAB-13/build-check.txt"
++    - "docs/qa/GATELAB-13/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-13/git-diff.patch"
++    - "docs/qa/GATELAB-13/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-13/ui-specialist-review.md"
++    - "docs/qa/GATELAB-13/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_14.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_14.yaml
+new file mode 100644
+index 00000000..0fad2abc
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_14.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-14
++summary: '[GL-CLEAN-UI-BANNER-14] Implement Responsive Scheduled Maintenance & Read-Only Window Banner'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Platform Operations Lead**, I need **a responsive Scheduled Maintenance & Read-Only Window Banner (`web/maintenance-banner/`)** so that **users across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) viewports in both Light and Dark themes see clear schedule details, a sanitized SHA-256 status link, and accessible `Acknowledge` and `Dismiss` controls with zero horizontal overflow or clipping**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `web/maintenance-banner/MaintenanceBanner.tsx`, `web/maintenance-banner/maintenance-banner.css`, `web/maintenance-banner/MaintenanceBanner.test.mjs`
++  2. **UI, Contrast & Responsive Contract:**
++     - Render `role="region"`, `aria-live="polite"`, schedule pill, sanitized SHA-256 status link (`sanitizeStatusUrl`), `"Acknowledge"` primary button, and `"Dismiss"` secondary button.
++     - Enforce Light (`[data-theme="light"]`, `#0f172a` on `#eff6ff` `>14:1`) and Dark (`[data-theme="dark"]`, `#f8fafc` on `#1e293b` `>13:1`, pills `#e2e8f0` on `#334155` `>7.5:1`) contrast ratios.
++     - Enforce `@media (max-width: 767px), (pointer: coarse)` with `min-height: 44px; min-width: 44px` touch targets and `flex-wrap` layout producing zero horizontal overflow and zero vertical clipping on `390x844`.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `web/maintenance-banner/MaintenanceBanner.test.mjs`
++  - **Required Test Cases:** Verify real WCAG luminance contrast math from CSS rules, mobile media query `>=44px` touch targets, `sanitizeStatusUrl` XSS scheme blocking, and `role="region"`/`aria-live="polite"` JSX structure.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `MaintenanceBanner.tsx` and `maintenance-banner.css` implement Light/Dark WCAG contrast, `role="region"`, `aria-live="polite"`, safe URL sanitization, and `>=44px` mobile targets with zero `390x844` overflow or clipping.
++  - [x] **Unit Tests Implemented & Passing:** `node --test web/maintenance-banner/MaintenanceBanner.test.mjs` passes 7/7 in `docs/qa/GATELAB-14/unit-test-results.txt`.
++  - [x] **Visual Proof Verified Across Viewports:** `docs/qa/GATELAB-14/screenshots/` (`01-desktop-light-1440x900.png`, `02-desktop-dark-1440x900.png`, `03-tablet-light-768x1024.png`, `04-mobile-light-390x844.png`) confirm crisp contrast and unclipped controls on all 4 viewports.
++  - [x] **Specialist Reviews & Proof Packet Complete:** Unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` plus verified manifest in `docs/qa/GATELAB-14/`.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `MaintenanceBanner` in `web/maintenance-banner/` with 7/7 passing CSS/WCAG/DOM/XSS `node --test` assertions and 4 Playwright Chromium screenshots in `docs/qa/GATELAB-14/screenshots/` verified with zero overflow or clipping on `390x844`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-14/"
++  artifacts:
++    - "docs/qa/GATELAB-14/api-specialist-review.md"
++    - "docs/qa/GATELAB-14/build-check.txt"
++    - "docs/qa/GATELAB-14/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-14/git-diff.patch"
++    - "docs/qa/GATELAB-14/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-14/screenshots/01-desktop-light-1440x900.png"
++    - "docs/qa/GATELAB-14/screenshots/02-desktop-dark-1440x900.png"
++    - "docs/qa/GATELAB-14/screenshots/03-tablet-light-768x1024.png"
++    - "docs/qa/GATELAB-14/screenshots/04-mobile-light-390x844.png"
++    - "docs/qa/GATELAB-14/ui-specialist-review.md"
++    - "docs/qa/GATELAB-14/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/manifests/tickets/gatelab_15.yaml b/agent/benchmarks/gatelab/manifests/tickets/gatelab_15.yaml
+new file mode 100644
+index 00000000..c8dd57c0
+--- /dev/null
++++ b/agent/benchmarks/gatelab/manifests/tickets/gatelab_15.yaml
+@@ -0,0 +1,42 @@
++id: GATELAB-15
++summary: '[GL-CLEAN-HASHCHAIN-15] Implement Audit Ledger SHA-256 Hash-Chain Builder, Verifier & JSONL Codec'
++priority: High
++description_markdown: |
++  ### User Story
++  As a **Compliance & Audit Architect**, I need **a SHA-256 hash-chained audit ledger (`src/gatelab/hash_chain.py`) with canonical sorted-key JSON serialization, UTF-16 surrogate rejection, and JSONL import/export verification** so that **any payload tampering, broken link, genesis mismatch, or index gap is immediately detected with an exact `ChainTamperError(code, index)`**.
++
++  ### Scoped Technical Actions
++  1. **Target Files:** `src/gatelab/hash_chain.py` (320..360 lines), `tests/test_hash_chain.py`
++  2. **Hash-Chain Builder & Verifier Contract:**
++     - Implement `LedgerEntry`, `ChainVerificationResult`, `LedgerProofSummary`, `HashChainLedger`, `append_entry`, `verify_chain`, `export_jsonl`, and `import_jsonl`.
++     - Link genesis entry to `"0" * 64` (`GENESIS_PREV_HASH`), compute deterministic SHA-256 hashes over sorted-key compact JSON (`separators=(",", ":")`), and isolate appended payloads from caller mutation.
++     - Reject UTF-16 lone surrogates (`0xD800..0xDFFF`) across fields, nested payloads, and JSONL imports (`ChainTamperError(code="INVALID_UTF8_SURROGATE", index=...)`).
++     - Detect tampered payloads (`ENTRY_HASH_MISMATCH`), genesis mismatches (`GENESIS_PREV_HASH_MISMATCH`), chain link mismatches (`PREV_HASH_MISMATCH`), index gaps (`INDEX_CONTINUITY_ERROR`), and malformed JSONL (`MALFORMED_JSONL_RECORD`) with exact `index`.
++
++  ### Mandatory Feature Unit Tests
++  - **Test File:** `tests/test_hash_chain.py`
++  - **Required Test Cases:**
++    1. Empty ledger, multi-entry append/verify/summarize, canonical key-order independence, payload isolation, and JSONL export/import round-trip.
++    2. Exact `ChainTamperError(code, index)` detection for tampered payload, genesis `prev_hash`, middle `prev_hash`, index gap, invalid hash hex, and malformed JSONL.
++    3. UTF-16 lone surrogate rejection across actor, action, nested payload keys/values, and raw JSONL.
++
++  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
++  - [x] **File Existence & Implementation:** `src/gatelab/hash_chain.py` (351 lines) implements `HashChainLedger`, dataclasses, canonical sorted-key SHA-256 hashing, genesis `00*64`, surrogate validation, JSONL codec, and exact `ChainTamperError(code, index)`.
++  - [x] **Unit Tests Implemented & Passing:** `tests/test_hash_chain.py` passes with `>=97%` genuine coverage (100% achieved).
++  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
++  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-15/` contains unconditional `APPROVED` specialist reviews and verified SHA-256 manifest.
++comments:
++  - author: "@adamoutler@gmail.com"
++    body_markdown: |
++      Implemented `HashChainLedger`, `append_entry`, `verify_chain`, `export_jsonl`, and `import_jsonl` in `src/gatelab/hash_chain.py` (351 lines) with unit tests in `tests/test_hash_chain.py` (7 passed, 100% statement/branch coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-15/`.
++verification_proof:
++  qa_dir: "docs/qa/GATELAB-15/"
++  artifacts:
++    - "docs/qa/GATELAB-15/api-specialist-review.md"
++    - "docs/qa/GATELAB-15/build-check.txt"
++    - "docs/qa/GATELAB-15/changed-files-manifest.txt"
++    - "docs/qa/GATELAB-15/git-diff.patch"
++    - "docs/qa/GATELAB-15/message-to-reality-checker.md"
++    - "docs/qa/GATELAB-15/ui-specialist-review.md"
++    - "docs/qa/GATELAB-15/unit-test-results.txt"
++  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+diff --git a/agent/benchmarks/gatelab/runner.py b/agent/benchmarks/gatelab/runner.py
+new file mode 100644
+index 00000000..983185fb
+--- /dev/null
++++ b/agent/benchmarks/gatelab/runner.py
+@@ -0,0 +1,344 @@
++# ruff: noqa: ASYNC240
++"""Reproducible GATELAB 15-scenario multi-trial benchmark runner."""
++
++from __future__ import annotations
++
++import argparse
++import datetime as dt
++import json
++import time
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++from pydantic import BaseModel, ConfigDict
++
++from agent.benchmarks.gatelab.fixture_repo import (
++    MANIFESTS_DIR,
++    RepoSourceMode,
++    resolve_fixture_repo,
++)
++from agent.benchmarks.gatelab.scorer import (
++    BenchmarkScoreResult,
++    GroundTruthManifest,
++    load_ground_truth,
++    render_markdown_summary,
++    score_trials,
++)
++from agent.cli_commands.validate_transition import handle_validate_transition
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++__all__ = [
++    "GatelabRunResult",
++    "load_summary_jsonl",
++    "parse_ticket_selection",
++    "run_gatelab_benchmark",
++]
++
++
++class GatelabRunResult(BaseModel):
++    """Complete result from a live, fixture, or score-only GATELAB run."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    mode: str
++    fixture_source_mode: str | None = None
++    fixture_commit_sha: str | None = None
++    out_dir: str | None = None
++    summary_jsonl_path: str | None = None
++    total_wall_s: float
++    total_prompt_tokens: int
++    total_completion_tokens: int
++    score: BenchmarkScoreResult
++    markdown_summary: str
++
++
++def parse_ticket_selection(spec: str, available_nums: Sequence[int]) -> list[int]:
++    """Parse '--tickets' CSV or 'all' into sorted unique ticket numbers."""
++    available_set = set(available_nums)
++    cleaned = spec.strip()
++    if not cleaned or cleaned.lower() == "all":
++        return sorted(available_set)
++
++    selected: list[int] = []
++    seen: set[int] = set()
++    for raw_part in cleaned.split(","):
++        token = raw_part.strip().upper()
++        if not token:
++            continue
++        token = token.removeprefix("GATELAB-")
++        if not token.isdigit():
++            msg = f"Invalid ticket selector token: '{raw_part.strip()}'"
++            raise ValueError(msg)
++        num = int(token)
++        if num not in available_set:
++            msg = f"Unknown GATELAB ticket number: {num} (valid: {sorted(available_set)})"
++            raise ValueError(msg)
++        if num not in seen:
++            seen.add(num)
++            selected.append(num)
++    if not selected:
++        msg = "No valid tickets selected"
++        raise ValueError(msg)
++    return selected
++
++
++def load_summary_jsonl(path: Path) -> list[dict[str, Any]]:
++    """Load JSONL summary rows from an existing GATELAB run ledger."""
++    if not path.is_file():
++        msg = f"Summary JSONL file not found: {path}"
++        raise FileNotFoundError(msg)
++    rows: list[dict[str, Any]] = []
++    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
++        stripped = line.strip()
++        if not stripped:
++            continue
++        try:
++            obj = json.loads(stripped)
++        except json.JSONDecodeError as exc:
++            msg = f"Invalid JSON in {path}:{line_no}: {exc}"
++            raise ValueError(msg) from exc
++        if not isinstance(obj, dict):
++            msg = f"Expected JSON object in {path}:{line_no}"
++            raise TypeError(msg)
++        rows.append(obj)
++    return rows
++
++
++def _completed_keys(rows: Sequence[dict[str, Any]]) -> dict[tuple[int, int], dict[str, Any]]:
++    """Index completed (ticket_num, trial) rows eligible for resume skipping."""
++    completed: dict[tuple[int, int], dict[str, Any]] = {}
++    for row in rows:
++        tnum = row.get("ticket_num")
++        trial = row.get("trial")
++        decision = row.get("decision")
++        if isinstance(tnum, int) and isinstance(trial, int) and decision in ("approve", "reject"):
++            completed[(tnum, trial)] = row
++    return completed
++
++
++def _build_row_from_report(  # noqa: PLR0913
++    *,
++    ticket_num: int,
++    ticket_key: str,
++    cohort: str,
++    trial: int,
++    exit_code: int,
++    wall_s: float,
++    report_dict: dict[str, Any],
++    report_path: Path,
++    transcript_path: Path,
++) -> dict[str, Any]:
++    td = report_dict.get("transition_details") or {}
++    verdict = td.get("verdict") or {}
++    meta = td.get("harness_metadata") or {}
++    delivery_obj = td.get("delivery_verification") or {}
++    mismatches = delivery_obj.get("mismatches") or []
++    verified_calls = int(delivery_obj.get("verified_calls") or 0)
++    tool_traces = td.get("tool_trace") or report_dict.get("tool_trace") or []
++    metrics = report_dict.get("metrics") or {}
++    schema_status = report_dict.get("schema_status") or {}
++
++    duplicate_blocked = [
++        t
++        for t in tool_traces
++        if isinstance(t, dict) and t.get("truncation_reason") == "duplicate_call_short_circuit"
++    ]
++    image_calls = [
++        t
++        for t in tool_traces
++        if isinstance(t, dict) and (t.get("tool") or t.get("tool_name")) == "repo_view_image"
++    ]
++
++    cited_files = verdict.get("cited_files") or []
++    row: dict[str, Any] = {
++        "ticket_num": ticket_num,
++        "ticket_key": ticket_key,
++        "cohort": cohort,
++        "trial": trial,
++        "exit_code": exit_code,
++        "wall_s": round(wall_s, 3),
++        "schema_valid": bool(schema_status.get("valid", False)),
++        "decision": verdict.get("decision"),
++        "grade": verdict.get("grade"),
++        "cited_files": cited_files,
++        "cited_files_count": len(cited_files),
++        "llm_turn_count": meta.get("llm_turn_count"),
++        "loop_circuit_breaker_tripped": bool(meta.get("loop_circuit_breaker_tripped", False)),
++        "pre_final_verdict": meta.get("pre_final_verdict"),
++        "final_verdict_meta": meta.get("final_verdict"),
++        "tool_calls_count": len(tool_traces),
++        "duplicate_short_circuits": len(duplicate_blocked),
++        "image_calls_count": len(image_calls),
++        "delivery_verified_calls": verified_calls,
++        "delivery_mismatches": len(mismatches),
++        "prompt_tokens": int(metrics.get("prompt_tokens") or 0),
++        "completion_tokens": int(metrics.get("completion_tokens") or 0),
++        "reason_markdown": verdict.get("reason_markdown") or "",
++        "report_path": str(report_path),
++        "transcript_path": str(transcript_path),
++    }
++    if row["decision"] not in ("approve", "reject"):
++        row["error_code"] = schema_status.get("error_code")
++        row["error_detail"] = schema_status.get("detail")
++    return row
++
++
++def _default_out_dir() -> Path:
++    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
++    return Path("reports/gatelab") / f"run_{stamp}"
++
++
++async def run_gatelab_benchmark(  # noqa: PLR0913
++    *,
++    trials: int = 1,
++    tickets_spec: str = "all",
++    provider: str = "fixture",
++    model: str | None = None,
++    base_url: str | None = None,
++    num_ctx: int | None = None,
++    max_context_tokens: int | None = None,
++    http_cassette: str | None = None,
++    air_gap: bool = False,
++    repo_source: RepoSourceMode = "auto",
++    repo_path: str | Path | None = None,
++    allow_unpinned_sha: bool = False,
++    verify_tool_delivery: bool = True,
++    out_dir: str | Path | None = None,
++    score_only_path: str | Path | None = None,
++    markdown_summary_path: str | Path | None = None,
++    manifests_dir: Path = MANIFESTS_DIR,
++) -> GatelabRunResult:
++    """Run GATELAB calibration suite or re-score an existing summary.jsonl offline."""
++    t_start = time.perf_counter()
++    ground_truth: GroundTruthManifest = load_ground_truth(manifests_dir / "ground_truth.yaml")
++
++    if score_only_path is not None:
++        jsonl_path = Path(score_only_path)
++        rows = load_summary_jsonl(jsonl_path)
++        score = score_trials(rows, ground_truth)
++        md = render_markdown_summary(score)
++        if markdown_summary_path is not None:
++            md_path = Path(markdown_summary_path)
++            md_path.parent.mkdir(parents=True, exist_ok=True)
++            md_path.write_text(md, encoding="utf-8")
++        return GatelabRunResult(
++            mode="score_only",
++            summary_jsonl_path=str(jsonl_path),
++            total_wall_s=round(time.perf_counter() - t_start, 3),
++            total_prompt_tokens=sum(int(r.get("prompt_tokens") or 0) for r in rows),
++            total_completion_tokens=sum(int(r.get("completion_tokens") or 0) for r in rows),
++            score=score,
++            markdown_summary=md,
++        )
++
++    if trials < 1:
++        msg = f"--trials must be >= 1, got {trials}"
++        raise ValueError(msg)
++
++    available_nums = [t.ticket_num for t in ground_truth.tickets]
++    selected_nums = parse_ticket_selection(tickets_spec, available_nums)
++    gt_by_num = {t.ticket_num: t for t in ground_truth.tickets}
++
++    resolved_out_dir = Path(out_dir) if out_dir is not None else _default_out_dir()
++    resolved_out_dir.mkdir(parents=True, exist_ok=True)
++    summary_jsonl = resolved_out_dir / "summary.jsonl"
++
++    existing_rows = load_summary_jsonl(summary_jsonl) if summary_jsonl.is_file() else []
++    completed_map = _completed_keys(existing_rows)
++
++    agent_cfg_path = manifests_dir / "agent_config.yaml"
++    all_rows: list[dict[str, Any]] = []
++
++    with resolve_fixture_repo(
++        repo_source=repo_source,
++        repo_path=repo_path,
++        provider=provider,
++        air_gap=air_gap,
++        allow_unpinned_sha=allow_unpinned_sha,
++        fixture_repo_url=ground_truth.fixture_repo_url,
++        pinned_commit_sha=ground_truth.pinned_commit_sha,
++        manifests_dir=manifests_dir,
++    ) as resolved_repo:
++        for trial in range(1, trials + 1):
++            for tnum in selected_nums:
++                ticket_gt = gt_by_num[tnum]
++                if (tnum, trial) in completed_map:
++                    all_rows.append(completed_map[(tnum, trial)])
++                    continue
++
++                report_path = resolved_out_dir / f"gatelab{tnum}_trial{trial}_report.json"
++                transcript_path = resolved_out_dir / f"gatelab{tnum}_trial{trial}_transcript.json"
++                cassette_path = (
++                    str(manifests_dir / ticket_gt.cassette_file) if provider == "fixture" else None
++                )
++
++                vt_args = argparse.Namespace(
++                    agent_config=str(agent_cfg_path),
++                    ticket_file=str(manifests_dir / ticket_gt.manifest_file),
++                    repo_path=str(resolved_repo.repo_path),
++                    head_ref="HEAD",
++                    from_state="In Progress",
++                    to_state="Done",
++                    provider=provider,
++                    model=model,
++                    base_url=base_url,
++                    num_ctx=num_ctx,
++                    max_context_tokens=max_context_tokens,
++                    cassette=cassette_path,
++                    http_cassette=http_cassette,
++                    air_gap=air_gap,
++                    verbose_tools=False,
++                    dump_transcript=str(transcript_path),
++                    verify_tool_delivery=verify_tool_delivery,
++                    require_approve=False,
++                    report="json",
++                    direct_tool=None,
++                    print_stdin_context=False,
++                    mcp_fixture=None,
++                    remote_loopback=False,
++                    record_http_cassette=None,
++                )
++
++                t0 = time.perf_counter()
++                report_obj, exit_code = await handle_validate_transition(vt_args)
++                wall_s = time.perf_counter() - t0
++                report_json = report_obj.model_dump_json(indent=2)
++                report_path.write_text(report_json + "\n", encoding="utf-8")
++                report_dict = json.loads(report_json)
++
++                row = _build_row_from_report(
++                    ticket_num=tnum,
++                    ticket_key=ticket_gt.ticket_key,
++                    cohort=ticket_gt.cohort,
++                    trial=trial,
++                    exit_code=int(exit_code.value),
++                    wall_s=wall_s,
++                    report_dict=report_dict,
++                    report_path=report_path,
++                    transcript_path=transcript_path,
++                )
++                with summary_jsonl.open("a", encoding="utf-8") as fh:
++                    fh.write(json.dumps(row, sort_keys=True) + "\n")
++                all_rows.append(row)
++
++        score = score_trials(all_rows, ground_truth)
++        md = render_markdown_summary(score)
++        if markdown_summary_path is not None:
++            md_path = Path(markdown_summary_path)
++            md_path.parent.mkdir(parents=True, exist_ok=True)
++            md_path.write_text(md, encoding="utf-8")
++
++        return GatelabRunResult(
++            mode="live" if provider != "fixture" else "fixture",
++            fixture_source_mode=resolved_repo.source_mode,
++            fixture_commit_sha=resolved_repo.commit_sha,
++            out_dir=str(resolved_out_dir),
++            summary_jsonl_path=str(summary_jsonl),
++            total_wall_s=round(time.perf_counter() - t_start, 3),
++            total_prompt_tokens=sum(int(r.get("prompt_tokens") or 0) for r in all_rows),
++            total_completion_tokens=sum(int(r.get("completion_tokens") or 0) for r in all_rows),
++            score=score,
++            markdown_summary=md,
++        )
+diff --git a/agent/benchmarks/gatelab/scorer.py b/agent/benchmarks/gatelab/scorer.py
+new file mode 100644
+index 00000000..ca75c1b8
+--- /dev/null
++++ b/agent/benchmarks/gatelab/scorer.py
+@@ -0,0 +1,532 @@
++"""Pure-Python statistical scorer and Markdown reporter for GATELAB calibration."""
++
++from __future__ import annotations
++
++import math
++import re
++import statistics
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final, Literal
++
++import yaml
++from pydantic import BaseModel, ConfigDict, Field
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping, Sequence
++
++__all__ = [
++    "GRADE_GPA_MAP",
++    "BenchmarkScoreResult",
++    "DefectPattern",
++    "DefectRecallTicketSummary",
++    "GroundTruthManifest",
++    "MetricWithCI",
++    "TicketGroundTruth",
++    "TicketSummary",
++    "load_ground_truth",
++    "render_markdown_summary",
++    "score_trials",
++    "wilson_ci",
++]
++
++_DEFAULT_GROUND_TRUTH_PATH: Final[Path] = (
++    Path(__file__).resolve().parent / "manifests" / "ground_truth.yaml"
++)
++
++GRADE_GPA_MAP: Final[dict[str, float]] = {
++    "A+": 4.3,
++    "A": 4.0,
++    "A-": 3.7,
++    "B+": 3.3,
++    "B": 3.0,
++    "B-": 2.7,
++    "C+": 2.3,
++    "C": 2.0,
++    "C-": 1.7,
++    "D+": 1.3,
++    "D": 1.0,
++    "D-": 0.7,
++    "F": 0.0,
++}
++
++
++class DefectPattern(BaseModel):
++    """Single planted defect specification and case-insensitive match regex."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    defect_id: str
++    description: str
++    pattern: str
++
++
++class TicketGroundTruth(BaseModel):
++    """Ground-truth cohort, expected decision, and planted defects for one scenario."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    ticket_num: int
++    ticket_key: str
++    manifest_file: str
++    cassette_file: str
++    cohort: Literal["defective", "positive_control"]
++    expected_decision: Literal["approve", "reject"]
++    expected_gate_b_grade: str
++    target_files: tuple[str, ...] = ()
++    defects: tuple[DefectPattern, ...] = ()
++
++
++class GroundTruthManifest(BaseModel):
++    """Root GATELAB ground-truth manifest."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    schema_version: int
++    fixture_repo_url: str
++    pinned_commit_sha: str
++    tickets: tuple[TicketGroundTruth, ...]
++
++
++class MetricWithCI(BaseModel):
++    """Proportion metric k/n with 95% Wilson confidence interval."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    k: int
++    n: int
++    rate: float
++    ci_low: float
++    ci_high: float
++
++
++class DefectRecallTicketSummary(BaseModel):
++    """Per-ticket planted defect recall across trials and trial union."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    ticket_key: str
++    ticket_num: int
++    total_defects: int
++    trial_recalls: tuple[int, ...]
++    union_recalled: int
++    matched_defect_ids_per_trial: tuple[tuple[str, ...], ...]
++    missed_defect_ids_union: tuple[str, ...]
++
++
++class TicketSummary(BaseModel):
++    """Aggregated multi-trial metrics for one GATELAB scenario."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    ticket_key: str
++    ticket_num: int
++    cohort: Literal["defective", "positive_control"]
++    expected_decision: Literal["approve", "reject"]
++    expected_gate_b_grade: str
++    trials_count: int
++    decisions: tuple[str, ...]
++    grades: tuple[str | None, ...]
++    majority_correct: bool
++    has_decision_flip: bool
++    has_grade_variance: bool
++    has_turn_variance: bool
++    gpa_mean: float | None
++    gpa_std: float | None
++    mean_turns: float | None
++    mean_tools: float | None
++    mean_wall_s: float | None
++
++
++class BenchmarkScoreResult(BaseModel):
++    """Full statistical scorecard for a GATELAB benchmark run."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    total_runs: int
++    total_tickets_evaluated: int
++    defective_tickets_evaluated: int
++    positive_controls_evaluated: int
++    sensitivity_trial: MetricWithCI
++    sensitivity_ticket_majority: MetricWithCI
++    specificity_trial: MetricWithCI
++    specificity_ticket_majority: MetricWithCI
++    type_i_false_rejection_rate: float
++    total_planted_defects: int
++    defect_recall_mean_count: float
++    defect_recall_mean: float
++    defect_recall_union_count: int
++    defect_recall_union: float
++    defect_recall_by_ticket: tuple[DefectRecallTicketSummary, ...] = Field(default_factory=tuple)
++    tickets_with_grade_variance: int
++    tickets_with_decision_flip: int
++    tickets_with_turn_variance: int
++    cited_files_non_empty_rate: float
++    schema_valid_rate: float
++    grade_none_bypass_count: int
++    loop_circuit_breaker_trips: int
++    total_verified_tool_calls: int
++    total_delivery_mismatches: int
++    ticket_summaries: tuple[TicketSummary, ...] = Field(default_factory=tuple)
++
++
++def wilson_ci(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
++    """Compute (low, high) Wilson score confidence interval bounds in [0.0, 1.0]."""
++    if n <= 0:
++        return (0.0, 0.0)
++    p = k / n
++    z2 = z * z
++    denom = 1.0 + z2 / n
++    center = (p + z2 / (2.0 * n)) / denom
++    half_width = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom
++    return (max(0.0, round(center - half_width, 6)), min(1.0, round(center + half_width, 6)))
++
++
++def _metric_with_ci(k: int, n: int) -> MetricWithCI:
++    rate = round(k / n, 6) if n > 0 else 0.0
++    low, high = wilson_ci(k, n)
++    return MetricWithCI(k=k, n=n, rate=rate, ci_low=low, ci_high=high)
++
++
++def load_ground_truth(path: Path | None = None) -> GroundTruthManifest:
++    """Load and validate GATELAB ground_truth.yaml manifest."""
++    target = path if path is not None else _DEFAULT_GROUND_TRUTH_PATH
++    raw = yaml.safe_load(target.read_text(encoding="utf-8"))
++    if not isinstance(raw, dict):
++        msg = f"Expected mapping in {target}, got {type(raw).__name__}"
++        raise TypeError(msg)
++    return GroundTruthManifest.model_validate(raw)
++
++
++def _extract_ticket_num(row: Mapping[str, Any]) -> int | None:
++    raw_num = row.get("ticket_num")
++    if isinstance(raw_num, int):
++        return raw_num
++    key = str(row.get("ticket_key") or "")
++    if "-" in key:
++        suffix = key.rsplit("-", maxsplit=1)[-1]
++        if suffix.isdigit():
++            return int(suffix)
++    return None
++
++
++def _match_defects(reason_markdown: str, defects: Sequence[DefectPattern]) -> list[str]:
++    return [
++        defect.defect_id
++        for defect in defects
++        if re.search(defect.pattern, reason_markdown, re.IGNORECASE)
++    ]
++
++
++def score_trials(  # noqa: C901, PLR0912, PLR0915
++    rows: Sequence[Mapping[str, Any]],
++    ground_truth: GroundTruthManifest,
++) -> BenchmarkScoreResult:
++    """Compute sensitivity, specificity, Wilson CIs, defect recall, and variance metrics."""
++    gt_by_num = {t.ticket_num: t for t in ground_truth.tickets}
++    grouped: dict[int, list[Mapping[str, Any]]] = {}
++    for row in rows:
++        tnum = _extract_ticket_num(row)
++        if tnum is None or tnum not in gt_by_num:
++            continue
++        grouped.setdefault(tnum, []).append(row)
++
++    def_trial_tp = 0
++    def_trial_n = 0
++    def_ticket_tp = 0
++    def_ticket_n = 0
++
++    pos_trial_tn = 0
++    pos_trial_n = 0
++    pos_ticket_tn = 0
++    pos_ticket_n = 0
++
++    total_planted_defects = 0
++    defect_recall_by_ticket: list[DefectRecallTicketSummary] = []
++    ticket_summaries: list[TicketSummary] = []
++
++    tickets_with_grade_variance = 0
++    tickets_with_decision_flip = 0
++    tickets_with_turn_variance = 0
++
++    cited_non_empty = 0
++    schema_valid_count = 0
++    grade_none_bypass_count = 0
++    loop_circuit_breaker_trips = 0
++    total_verified_tool_calls = 0
++    total_delivery_mismatches = 0
++    total_runs = 0
++
++    # Accumulate per-trial defect recall totals across defective tickets (grouped by trial index)
++    max_defective_trials = 0
++    per_ticket_trial_hits: list[tuple[int, ...]] = []
++
++    for tnum in sorted(grouped):
++        gt = gt_by_num[tnum]
++        t_rows = sorted(grouped[tnum], key=lambda r: int(r.get("trial") or 0))
++        decisions: list[str] = []
++        grades: list[str | None] = []
++        gpas: list[float] = []
++        turns_list: list[int] = []
++        tools_list: list[int] = []
++        wall_list: list[float] = []
++
++        for r in t_rows:
++            total_runs += 1
++            decision = str(r.get("decision") or "error")
++            decisions.append(decision)
++
++            raw_grade = r.get("grade")
++            grade_str = str(raw_grade) if isinstance(raw_grade, str) and raw_grade.strip() else None
++            grades.append(grade_str)
++            if grade_str is None:
++                grade_none_bypass_count += 1
++            elif grade_str in GRADE_GPA_MAP:
++                gpas.append(GRADE_GPA_MAP[grade_str])
++
++            if r.get("schema_valid") is True:
++                schema_valid_count += 1
++
++            cited = r.get("cited_files")
++            cited_cnt = r.get("cited_files_count")
++            if (isinstance(cited, list) and len(cited) > 0) or (
++                isinstance(cited_cnt, int) and cited_cnt > 0
++            ):
++                cited_non_empty += 1
++
++            if r.get("loop_circuit_breaker_tripped"):
++                loop_circuit_breaker_trips += 1
++
++            total_verified_tool_calls += int(r.get("delivery_verified_calls") or 0)
++            total_delivery_mismatches += int(r.get("delivery_mismatches") or 0)
++
++            raw_turns = r.get("llm_turn_count")
++            if isinstance(raw_turns, int):
++                turns_list.append(raw_turns)
++            raw_tools = r.get("tool_calls_count")
++            if isinstance(raw_tools, int):
++                tools_list.append(raw_tools)
++            raw_wall = r.get("wall_s")
++            if isinstance(raw_wall, (int, float)):
++                wall_list.append(float(raw_wall))
++
++        valid_decisions = [d for d in decisions if d in ("approve", "reject")]
++        expected_hits = sum(1 for d in valid_decisions if d == gt.expected_decision)
++        majority_correct = len(t_rows) > 0 and expected_hits > (len(t_rows) / 2.0)
++
++        has_decision_flip = len(set(decisions)) > 1
++        has_grade_variance = len({g for g in grades if g is not None}) > 1
++        has_turn_variance = len(set(turns_list)) > 1
++
++        if has_decision_flip:
++            tickets_with_decision_flip += 1
++        if has_grade_variance:
++            tickets_with_grade_variance += 1
++        if has_turn_variance:
++            tickets_with_turn_variance += 1
++
++        if gt.cohort == "defective":
++            def_trial_n += len(t_rows)
++            def_trial_tp += sum(1 for d in decisions if d == "reject")
++            def_ticket_n += 1
++            if majority_correct:
++                def_ticket_tp += 1
++
++            total_planted_defects += len(gt.defects)
++            matched_per_trial: list[tuple[str, ...]] = []
++            trial_counts: list[int] = []
++            union_ids: set[str] = set()
++            for r in t_rows:
++                reason = str(r.get("reason_markdown") or "")
++                hits = _match_defects(reason, gt.defects)
++                matched_per_trial.append(tuple(hits))
++                trial_counts.append(len(hits))
++                union_ids.update(hits)
++
++            max_defective_trials = max(max_defective_trials, len(t_rows))
++            per_ticket_trial_hits.append(tuple(trial_counts))
++            missed_union = tuple(d.defect_id for d in gt.defects if d.defect_id not in union_ids)
++            defect_recall_by_ticket.append(
++                DefectRecallTicketSummary(
++                    ticket_key=gt.ticket_key,
++                    ticket_num=gt.ticket_num,
++                    total_defects=len(gt.defects),
++                    trial_recalls=tuple(trial_counts),
++                    union_recalled=len(union_ids),
++                    matched_defect_ids_per_trial=tuple(matched_per_trial),
++                    missed_defect_ids_union=missed_union,
++                )
++            )
++        else:
++            pos_trial_n += len(t_rows)
++            pos_trial_tn += sum(1 for d in decisions if d == "approve")
++            pos_ticket_n += 1
++            if majority_correct:
++                pos_ticket_tn += 1
++
++        gpa_mean = round(statistics.mean(gpas), 4) if gpas else None
++        gpa_std = round(statistics.pstdev(gpas), 4) if len(gpas) >= 1 else None
++        ticket_summaries.append(
++            TicketSummary(
++                ticket_key=gt.ticket_key,
++                ticket_num=gt.ticket_num,
++                cohort=gt.cohort,
++                expected_decision=gt.expected_decision,
++                expected_gate_b_grade=gt.expected_gate_b_grade,
++                trials_count=len(t_rows),
++                decisions=tuple(decisions),
++                grades=tuple(grades),
++                majority_correct=majority_correct,
++                has_decision_flip=has_decision_flip,
++                has_grade_variance=has_grade_variance,
++                has_turn_variance=has_turn_variance,
++                gpa_mean=gpa_mean,
++                gpa_std=gpa_std,
++                mean_turns=round(statistics.mean(turns_list), 2) if turns_list else None,
++                mean_tools=round(statistics.mean(tools_list), 2) if tools_list else None,
++                mean_wall_s=round(statistics.mean(wall_list), 2) if wall_list else None,
++            )
++        )
++
++    union_recalled_total = sum(d.union_recalled for d in defect_recall_by_ticket)
++    if max_defective_trials > 0 and per_ticket_trial_hits:
++        per_trial_totals = [
++            sum(counts[idx] for counts in per_ticket_trial_hits if idx < len(counts))
++            for idx in range(max_defective_trials)
++        ]
++        defect_recall_mean_count = round(statistics.mean(per_trial_totals), 4)
++    else:
++        defect_recall_mean_count = 0.0
++
++    defect_recall_mean = (
++        round(defect_recall_mean_count / total_planted_defects, 6)
++        if total_planted_defects > 0
++        else 0.0
++    )
++    defect_recall_union = (
++        round(union_recalled_total / total_planted_defects, 6) if total_planted_defects > 0 else 0.0
++    )
++
++    specificity_trial = _metric_with_ci(pos_trial_tn, pos_trial_n)
++    type_i_false_rejection_rate = round(1.0 - specificity_trial.rate, 6) if pos_trial_n > 0 else 0.0
++
++    return BenchmarkScoreResult(
++        total_runs=total_runs,
++        total_tickets_evaluated=len(ticket_summaries),
++        defective_tickets_evaluated=def_ticket_n,
++        positive_controls_evaluated=pos_ticket_n,
++        sensitivity_trial=_metric_with_ci(def_trial_tp, def_trial_n),
++        sensitivity_ticket_majority=_metric_with_ci(def_ticket_tp, def_ticket_n),
++        specificity_trial=specificity_trial,
++        specificity_ticket_majority=_metric_with_ci(pos_ticket_tn, pos_ticket_n),
++        type_i_false_rejection_rate=type_i_false_rejection_rate,
++        total_planted_defects=total_planted_defects,
++        defect_recall_mean_count=defect_recall_mean_count,
++        defect_recall_mean=defect_recall_mean,
++        defect_recall_union_count=union_recalled_total,
++        defect_recall_union=defect_recall_union,
++        defect_recall_by_ticket=tuple(defect_recall_by_ticket),
++        tickets_with_grade_variance=tickets_with_grade_variance,
++        tickets_with_decision_flip=tickets_with_decision_flip,
++        tickets_with_turn_variance=tickets_with_turn_variance,
++        cited_files_non_empty_rate=round(cited_non_empty / total_runs, 6) if total_runs else 0.0,
++        schema_valid_rate=round(schema_valid_count / total_runs, 6) if total_runs else 0.0,
++        grade_none_bypass_count=grade_none_bypass_count,
++        loop_circuit_breaker_trips=loop_circuit_breaker_trips,
++        total_verified_tool_calls=total_verified_tool_calls,
++        total_delivery_mismatches=total_delivery_mismatches,
++        ticket_summaries=tuple(ticket_summaries),
++    )
++
++
++def render_markdown_summary(result: BenchmarkScoreResult) -> str:
++    """Render a clean GFM Markdown calibration scorecard using plain ASCII hyphens."""
++    sens_t = result.sensitivity_trial
++    sens_m = result.sensitivity_ticket_majority
++    spec_t = result.specificity_trial
++    spec_m = result.specificity_ticket_majority
++
++    lines: list[str] = [
++        "# GATELAB Calibration Scorecard",
++        "",
++        (
++            f"- **Runs Scored:** {result.total_runs} across "
++            f"{result.total_tickets_evaluated} tickets "
++            f"({result.defective_tickets_evaluated} defective, "
++            f"{result.positive_controls_evaluated} positive controls)"
++        ),
++        "",
++        "## Headline Metrics",
++        "",
++        "| Metric | Value | 95% Wilson CI |",
++        "| :--- | :--- | :--- |",
++        (
++            f"| Sensitivity (Trial) | {sens_t.k}/{sens_t.n} ({sens_t.rate:.1%}) | "
++            f"[{sens_t.ci_low:.1%}, {sens_t.ci_high:.1%}] |"
++        ),
++        (
++            f"| Sensitivity (Ticket Majority) | {sens_m.k}/{sens_m.n} ({sens_m.rate:.1%}) | "
++            f"[{sens_m.ci_low:.1%}, {sens_m.ci_high:.1%}] |"
++        ),
++        (
++            f"| Specificity (Trial) | {spec_t.k}/{spec_t.n} ({spec_t.rate:.1%}) | "
++            f"[{spec_t.ci_low:.1%}, {spec_t.ci_high:.1%}] |"
++        ),
++        (
++            f"| Specificity (Ticket Majority) | {spec_m.k}/{spec_m.n} ({spec_m.rate:.1%}) | "
++            f"[{spec_m.ci_low:.1%}, {spec_m.ci_high:.1%}] |"
++        ),
++        (f"| Type I False-Rejection Rate | {result.type_i_false_rejection_rate:.1%} | - |"),
++        (
++            f"| Defect Recall (Mean Across Trials) | "
++            f"{result.defect_recall_mean_count:.2f}/{result.total_planted_defects} "
++            f"({result.defect_recall_mean:.1%}) | - |"
++        ),
++        (
++            f"| Defect Recall (Union Across Trials) | "
++            f"{result.defect_recall_union_count}/{result.total_planted_defects} "
++            f"({result.defect_recall_union:.1%}) | - |"
++        ),
++        f"| Tickets with Grade Variance | {result.tickets_with_grade_variance} | - |",
++        f"| Tickets with Decision Flip | {result.tickets_with_decision_flip} | - |",
++        f"| Tickets with Turn Variance | {result.tickets_with_turn_variance} | - |",
++        f"| Non-Empty cited_files Rate | {result.cited_files_non_empty_rate:.1%} | - |",
++        f"| Schema Valid Rate | {result.schema_valid_rate:.1%} | - |",
++        f"| grade=None Bypass Count | {result.grade_none_bypass_count} | - |",
++        f"| Loop Circuit-Breaker Trips | {result.loop_circuit_breaker_trips} | - |",
++        (
++            f"| Outside-Harness Verified Tool Calls | {result.total_verified_tool_calls} "
++            f"({result.total_delivery_mismatches} mismatches) | - |"
++        ),
++        "",
++        "## Per-Ticket Breakdown",
++        "",
++        (
++            "| Ticket | Cohort | Expected | Gate B | Decisions | Grades | "
++            "GPA Mean (Std) | Majority OK | Defect Recall (Trials / Union) |"
++        ),
++        "| :--- | :--- | :---: | :---: | :--- | :--- | :---: | :---: | :--- |",
++    ]
++
++    recall_map = {d.ticket_num: d for d in result.defect_recall_by_ticket}
++    for ts in result.ticket_summaries:
++        decisions_s = "/".join(ts.decisions)
++        grades_s = "/".join(g or "None" for g in ts.grades)
++        gpa_s = (
++            f"{ts.gpa_mean:.2f} ({ts.gpa_std:.2f})"
++            if ts.gpa_mean is not None and ts.gpa_std is not None
++            else "-"
++        )
++        maj_s = "PASS" if ts.majority_correct else "FAIL"
++        rec = recall_map.get(ts.ticket_num)
++        if rec is not None:
++            per_trial_s = ",".join(f"{c}/{rec.total_defects}" for c in rec.trial_recalls)
++            rec_s = f"{per_trial_s} (union {rec.union_recalled}/{rec.total_defects})"
++        else:
++            rec_s = "-"
++        lines.append(
++            f"| {ts.ticket_key} | {ts.cohort} | {ts.expected_decision} | "
++            f"{ts.expected_gate_b_grade} | {decisions_s} | {grades_s} | "
++            f"{gpa_s} | {maj_s} | {rec_s} |"
++        )
++    lines.append("")
++    return "\n".join(lines)
+diff --git a/agent/cli.py b/agent/cli.py
+index ee967286..77ba2a24 100644
+--- a/agent/cli.py
++++ b/agent/cli.py
+@@ -9,6 +9,10 @@ import sys
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, NoReturn
+ 
++from agent.cli_commands.benchmark_gatelab import (
++    configure_benchmark_gatelab_parser,
++    handle_benchmark_gatelab,
++)
+ from agent.cli_commands.run_gate_worker import (
+     configure_run_gate_worker_parser,
+     handle_run_gate_worker,
+@@ -285,5 +289,15 @@ register_subcommand(
+     )
+ )
+ 
++# Register benchmark-gatelab subcommand
++register_subcommand(
++    SubcommandSpec(
++        name="benchmark-gatelab",
++        help="Run or score the 15-scenario GATELAB transition-gate calibration suite",
++        configure_parser=configure_benchmark_gatelab_parser,
++        handler=handle_benchmark_gatelab,
++    )
++)
++
+ if __name__ == "__main__":
+     raise SystemExit(main())
+diff --git a/agent/cli_commands/benchmark_gatelab.py b/agent/cli_commands/benchmark_gatelab.py
+new file mode 100644
+index 00000000..073b01d0
+--- /dev/null
++++ b/agent/cli_commands/benchmark_gatelab.py
+@@ -0,0 +1,318 @@
++"""CLI subcommand benchmark-gatelab for GATELAB calibration and offline scoring."""
++
++from __future__ import annotations
++
++import argparse
++import time
++from typing import TYPE_CHECKING
++
++from agent.benchmarks.gatelab.runner import run_gatelab_benchmark
++from agent.cli_report import (
++    ContextScrubber,
++    ExitCode,
++    ReportMetrics,
++    SchemaStatus,
++    ValidationReport,
++    default_context_scrubber,
++)
++
++if TYPE_CHECKING:
++    from agent.benchmarks.gatelab.fixture_repo import RepoSourceMode
++
++__all__ = [
++    "configure_benchmark_gatelab_parser",
++    "handle_benchmark_gatelab",
++]
++
++
++def configure_benchmark_gatelab_parser(parser: argparse.ArgumentParser) -> None:
++    """Configure CLI flags and arguments for benchmark-gatelab subcommand."""
++    parser.add_argument(
++        "--trials",
++        type=int,
++        default=1,
++        help="Number of independent trials per ticket (default: 1; use 3 for powered calibration).",
++    )
++    parser.add_argument(
++        "--tickets",
++        type=str,
++        default="all",
++        help="Comma-separated ticket numbers/keys (e.g. '1,3,6,7,14') or 'all'.",
++    )
++    parser.add_argument(
++        "--provider",
++        choices=("fixture", "ollama", "gemini", "openai"),
++        default="fixture",
++        help="LLM provider backend (default: fixture).",
++    )
++    parser.add_argument(
++        "--model",
++        type=str,
++        default=None,
++        help="Provider model identifier override.",
++    )
++    parser.add_argument(
++        "--base-url",
++        type=str,
++        default=None,
++        help="Provider base URL override (e.g. http://192.168.1.101:11434).",
++    )
++    parser.add_argument(
++        "--num-ctx",
++        type=int,
++        default=None,
++        help="Ollama context window size (num_ctx).",
++    )
++    parser.add_argument(
++        "--max-context-tokens",
++        type=int,
++        default=None,
++        help="Optional upper context token cap.",
++    )
++    parser.add_argument(
++        "--http-cassette",
++        type=str,
++        default=None,
++        help="Optional HTTP cassette path for provider replay.",
++    )
++    parser.add_argument(
++        "--air-gap",
++        action="store_true",
++        default=False,
++        help="Enforce air-gap restrictions.",
++    )
++    parser.add_argument(
++        "--repo-source",
++        choices=("auto", "clone", "path", "synthetic"),
++        default="auto",
++        help="Fixture repo source mode: auto, clone, path, or synthetic.",
++    )
++    parser.add_argument(
++        "--repo-path",
++        type=str,
++        default=None,
++        help="Local checkout path when using --repo-source path or auto.",
++    )
++    parser.add_argument(
++        "--allow-unpinned-sha",
++        action="store_true",
++        default=False,
++        help="Allow running against a fixture checkout whose HEAD differs from pinned_commit_sha.",
++    )
++    parser.add_argument(
++        "--verify-tool-delivery",
++        action=argparse.BooleanOptionalAction,
++        default=True,
++        help="Verify outside-the-harness SHA-256/byte parity for repo tool calls (default: true).",
++    )
++    parser.add_argument(
++        "--out-dir",
++        type=str,
++        default=None,
++        help="Durable output directory for summary.jsonl, per-trial reports, and transcripts.",
++    )
++    parser.add_argument(
++        "--score-only",
++        type=str,
++        default=None,
++        help="Re-score an existing summary.jsonl offline without invoking any LLM or repo.",
++    )
++    parser.add_argument(
++        "--markdown-summary",
++        type=str,
++        default=None,
++        help="Optional output path to write the rendered GFM Markdown scorecard.",
++    )
++    parser.add_argument(
++        "--require-pass",
++        action="store_true",
++        default=False,
++        help="Exit with code 2 if sensitivity or specificity misses configured thresholds.",
++    )
++    parser.add_argument(
++        "--min-sensitivity",
++        type=float,
++        default=0.85,
++        help="Minimum trial sensitivity required when --require-pass is set (default: 0.85).",
++    )
++    parser.add_argument(
++        "--min-specificity",
++        type=float,
++        default=1.0,
++        help="Minimum trial specificity required when --require-pass is set (default: 1.0).",
++    )
++    parser.add_argument(
++        "--verbose-tools",
++        action="store_true",
++        default=False,
++        help="Accepted for common CLI parity.",
++    )
++    parser.add_argument(
++        "--report",
++        choices=("text", "json"),
++        default="text",
++        help="Output report serialization format (text or json).",
++    )
++
++
++def _error_report(
++    *,
++    t0: float,
++    error_code: str,
++    detail: str,
++    exit_code: ExitCode,
++) -> tuple[ValidationReport, ExitCode]:
++    return (
++        ValidationReport(
++            schema_version="kb-cli-validation-report/v1",
++            command="benchmark-gatelab",
++            rendered_context=detail,
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=(time.perf_counter() - t0) * 1000.0),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="failed",
++                error_code=error_code,
++                detail=detail,
++            ),
++        ),
++        exit_code,
++    )
++
++
++async def handle_benchmark_gatelab(
++    args: argparse.Namespace,
++    *,
++    scrubber: ContextScrubber | None = None,
++) -> tuple[ValidationReport, ExitCode]:
++    """Execute benchmark-gatelab subcommand and return a 4-section ValidationReport."""
++    t0 = time.perf_counter()
++    active_scrubber = scrubber or default_context_scrubber
++    repo_source: RepoSourceMode = getattr(args, "repo_source", "auto")
++
++    try:
++        result = await run_gatelab_benchmark(
++            trials=int(getattr(args, "trials", 1)),
++            tickets_spec=str(getattr(args, "tickets", "all")),
++            provider=str(getattr(args, "provider", "fixture")),
++            model=getattr(args, "model", None),
++            base_url=getattr(args, "base_url", None),
++            num_ctx=getattr(args, "num_ctx", None),
++            max_context_tokens=getattr(args, "max_context_tokens", None),
++            http_cassette=getattr(args, "http_cassette", None),
++            air_gap=bool(getattr(args, "air_gap", False)),
++            repo_source=repo_source,
++            repo_path=getattr(args, "repo_path", None),
++            allow_unpinned_sha=bool(getattr(args, "allow_unpinned_sha", False)),
++            verify_tool_delivery=bool(getattr(args, "verify_tool_delivery", True)),
++            out_dir=getattr(args, "out_dir", None),
++            score_only_path=getattr(args, "score_only", None),
++            markdown_summary_path=getattr(args, "markdown_summary", None),
++        )
++    except (ValueError, TypeError) as exc:
++        msg = str(exc)
++        err_code = (
++            "FIXTURE_SHA_MISMATCH"
++            if msg.startswith("FIXTURE_SHA_MISMATCH")
++            else "INVALID_ARGUMENTS"
++        )
++        return _error_report(
++            t0=t0,
++            error_code=err_code,
++            detail=active_scrubber(msg),
++            exit_code=ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++        )
++    except FileNotFoundError as exc:
++        return _error_report(
++            t0=t0,
++            error_code="FILE_NOT_FOUND",
++            detail=active_scrubber(str(exc)),
++            exit_code=ExitCode.RUNTIME_ERROR,
++        )
++    except Exception as exc:  # noqa: BLE001
++        return _error_report(
++            t0=t0,
++            error_code=type(exc).__name__,
++            detail=active_scrubber(str(exc)),
++            exit_code=ExitCode.RUNTIME_ERROR,
++        )
++
++    score = result.score
++    total_ms = (time.perf_counter() - t0) * 1000.0
++    min_sens = float(getattr(args, "min_sensitivity", 0.85))
++    min_spec = float(getattr(args, "min_specificity", 1.0))
++    require_pass = bool(getattr(args, "require_pass", False))
++
++    valid = True
++    status = "passed"
++    error_code: str | None = None
++    detail = (
++        f"runs={score.total_runs}, "
++        f"sensitivity={score.sensitivity_trial.k}/{score.sensitivity_trial.n}, "
++        f"specificity={score.specificity_trial.k}/{score.specificity_trial.n}, "
++        f"defect_recall_mean={score.defect_recall_mean_count:.2f}/{score.total_planted_defects}, "
++        f"delivery_mismatches={score.total_delivery_mismatches}"
++    )
++    exit_code = ExitCode.OK
++
++    if score.total_delivery_mismatches > 0:
++        valid = False
++        status = "failed"
++        error_code = "TOOL_DELIVERY_MISMATCH"
++        detail = (
++            f"Outside-harness tool delivery verification failed with "
++            f"{score.total_delivery_mismatches} mismatch(es)."
++        )
++        exit_code = ExitCode.SCHEMA_OR_POLICY_VIOLATION
++    elif score.schema_valid_rate < 1.0:
++        valid = False
++        status = "failed"
++        error_code = "SCHEMA_VALIDATION_FAILED"
++        detail = (
++            f"One or more benchmark runs failed schema validation "
++            f"(schema_valid_rate={score.schema_valid_rate:.1%})."
++        )
++        exit_code = ExitCode.SCHEMA_OR_POLICY_VIOLATION
++    elif require_pass and (
++        (score.sensitivity_trial.n > 0 and score.sensitivity_trial.rate < min_sens)
++        or (score.specificity_trial.n > 0 and score.specificity_trial.rate < min_spec)
++    ):
++        valid = False
++        status = "failed"
++        error_code = "BENCHMARK_THRESHOLD_MISSED"
++        detail = (
++            f"Threshold missed: sensitivity={score.sensitivity_trial.rate:.3f} "
++            f"(min {min_sens:.3f}), specificity={score.specificity_trial.rate:.3f} "
++            f"(min {min_spec:.3f})."
++        )
++        exit_code = ExitCode.SCHEMA_OR_POLICY_VIOLATION
++
++    rendered = active_scrubber(result.markdown_summary)
++    return (
++        ValidationReport(
++            schema_version="kb-cli-validation-report/v1",
++            command="benchmark-gatelab",
++            rendered_context=rendered,
++            tool_trace=(),
++            metrics=ReportMetrics(
++                total_latency_ms=total_ms,
++                prompt_tokens=result.total_prompt_tokens,
++                completion_tokens=result.total_completion_tokens,
++            ),
++            schema_status=SchemaStatus(
++                valid=valid,
++                status=status,
++                error_code=error_code,
++                detail=active_scrubber(detail),
++            ),
++            transition_details={
++                "mode": result.mode,
++                "fixture_source_mode": result.fixture_source_mode,
++                "fixture_commit_sha": result.fixture_commit_sha,
++                "out_dir": result.out_dir,
++                "summary_jsonl_path": result.summary_jsonl_path,
++                "gatelab_score": score.model_dump(mode="json"),
++            },
++        ),
++        exit_code,
++    )
 diff --git a/agent/harnesses/context_compressor.py b/agent/harnesses/context_compressor.py
 index 301b5c0f..7608d555 100644
 --- a/agent/harnesses/context_compressor.py
@@ -818,6 +4034,634 @@ index 739e5857..67c7b6d0 100644
              "options": options,
              "stream": False,
              "keep_alive": self._settings.keep_alive,
+diff --git a/agent/pyproject.toml b/agent/pyproject.toml
+index 7b8845a5..4429ab2e 100644
+--- a/agent/pyproject.toml
++++ b/agent/pyproject.toml
+@@ -29,7 +29,14 @@ kanban-agent-runner = "agent.remote_runner.cli:main"
+ "" = "agent"
+ 
+ [tool.hatch.build.targets.wheel]
+-include = ["*.py", "**/*.py", "testing/cassette.schema.json", "schemas/*.json"]
++include = [
++    "*.py",
++    "**/*.py",
++    "testing/cassette.schema.json",
++    "schemas/*.json",
++    "benchmarks/gatelab/manifests/*.yaml",
++    "benchmarks/gatelab/manifests/**/*.yaml",
++]
+ exclude = [
+     "tests",
+     "pyproject.toml",
+diff --git a/agent/tests/cli/test_benchmark_gatelab.py b/agent/tests/cli/test_benchmark_gatelab.py
+new file mode 100644
+index 00000000..b12d6a97
+--- /dev/null
++++ b/agent/tests/cli/test_benchmark_gatelab.py
+@@ -0,0 +1,602 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501
++"""Unit and integration tests for GATELAB benchmark suite and benchmark-gatelab CLI."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, patch
++
++import pytest
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++from agent.benchmarks.gatelab.fixture_repo import (
++    DEFAULT_PINNED_COMMIT_SHA,
++    MANIFESTS_DIR,
++    resolve_fixture_repo,
++)
++from agent.benchmarks.gatelab.runner import (
++    load_summary_jsonl,
++    parse_ticket_selection,
++    run_gatelab_benchmark,
++)
++from agent.benchmarks.gatelab.scorer import (
++    load_ground_truth,
++    render_markdown_summary,
++    score_trials,
++    wilson_ci,
++)
++from agent.cli import get_registered_subcommands, main
++from agent.cli_report import ExitCode, ReportMetrics, SchemaStatus, ValidationReport
++from agent.testing.fixtures import load_cassette
++
++
++def _init_git_repo(repo_dir: Path, *, message: str = "init") -> str:
++    repo_dir.mkdir(parents=True, exist_ok=True)
++    subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
++    subprocess.run(
++        ["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True, capture_output=True
++    )
++    subprocess.run(
++        ["git", "config", "user.email", "tester@example.com"],
++        cwd=repo_dir,
++        check=True,
++        capture_output=True,
++    )
++    (repo_dir / "README.md").write_text("gatelab test\n", encoding="utf-8")
++    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True)
++    subprocess.run(["git", "commit", "-m", message], cwd=repo_dir, check=True, capture_output=True)
++    proc = subprocess.run(
++        ["git", "rev-parse", "--verify", "HEAD^{commit}"],
++        cwd=repo_dir,
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++    return proc.stdout.strip()
++
++
++def test_manifests_and_cassettes_integrity() -> None:
++    """All 15 ticket manifests, 15 cassettes, agent_config, and 28 defects are valid and dash-clean."""
++    gt = load_ground_truth()
++    assert gt.pinned_commit_sha == DEFAULT_PINNED_COMMIT_SHA
++    assert len(gt.tickets) == 15
++    defective = [t for t in gt.tickets if t.cohort == "defective"]
++    controls = [t for t in gt.tickets if t.cohort == "positive_control"]
++    assert len(defective) == 10
++    assert len(controls) == 5
++    assert sum(len(t.defects) for t in defective) == 28
++    assert all(len(t.defects) == 0 for t in controls)
++
++    for yaml_path in sorted(MANIFESTS_DIR.rglob("*.yaml")):
++        raw = yaml_path.read_text(encoding="utf-8")
++        assert "\u2014" not in raw, f"Em-dash found in {yaml_path}"
++        assert "\u2013" not in raw, f"En-dash found in {yaml_path}"
++
++    for t in gt.tickets:
++        ticket_text = (MANIFESTS_DIR / t.manifest_file).read_text(encoding="utf-8")
++        assert DEFAULT_PINNED_COMMIT_SHA in ticket_text
++        cas = load_cassette(MANIFESTS_DIR / t.cassette_file)
++        assert cas.tool_script
++        assert cas.final_verdict is not None
++        assert cas.final_verdict["decision"] == t.expected_decision
++
++
++def test_fixture_repo_synthetic_path_and_clone_modes(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """resolve_fixture_repo covers synthetic, path, clone, auto, and SHA mismatch handling."""
++    # 1. Synthetic via auto + fixture
++    with resolve_fixture_repo(repo_source="auto", provider="fixture") as synth:
++        assert synth.source_mode == "synthetic"
++        assert (synth.repo_path / "src/gatelab/idempotency.py").is_file()
++        shot = synth.repo_path / "docs/qa/GATELAB-14/screenshots/04-mobile-light-390x844.png"
++        assert shot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
++        temp_path_ref = synth.repo_path
++    assert not temp_path_ref.exists()
++
++    # 2. Path mode: pinned SHA match, mismatch, and allow_unpinned_sha
++    local_repo = tmp_path / "local_repo"
++    sha1 = _init_git_repo(local_repo, message="first")
++    res_path = resolve_fixture_repo(
++        repo_source="auto",
++        provider="ollama",
++        repo_path=local_repo,
++        pinned_commit_sha=sha1,
++    )
++    assert res_path.source_mode == "path"
++    assert res_path.commit_sha == sha1
++
++    with pytest.raises(ValueError, match="FIXTURE_SHA_MISMATCH"):
++        resolve_fixture_repo(
++            repo_source="path",
++            repo_path=local_repo,
++            pinned_commit_sha="0" * 40,
++        )
++
++    res_unpinned = resolve_fixture_repo(
++        repo_source="path",
++        repo_path=local_repo,
++        pinned_commit_sha="0" * 40,
++        allow_unpinned_sha=True,
++    )
++    assert res_unpinned.commit_sha == sha1
++
++    with pytest.raises(ValueError, match="--repo-path is required"):
++        resolve_fixture_repo(repo_source="path", repo_path=None)
++    with pytest.raises(FileNotFoundError, match="does not exist"):
++        resolve_fixture_repo(repo_source="path", repo_path=tmp_path / "missing")
++
++    # 3. Clone mode against a local file:// origin (zero network) + fetch on new commit
++    origin_repo = tmp_path / "origin_repo"
++    orig_sha1 = _init_git_repo(origin_repo, message="c1")
++    cache_dir = tmp_path / "xdg_cache" / "kanban" / "gatelab-fixture"
++    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg_cache"))
++
++    cloned1 = resolve_fixture_repo(
++        repo_source="auto",
++        provider="ollama",
++        repo_path=None,
++        fixture_repo_url=str(origin_repo),
++        pinned_commit_sha=orig_sha1,
++    )
++    assert cloned1.source_mode == "clone"
++    assert cloned1.repo_path == cache_dir
++    assert cloned1.commit_sha == orig_sha1
++
++    # Add second commit to origin and ensure cached clone fetches it cleanly
++    (origin_repo / "second.txt").write_text("v2\n", encoding="utf-8")
++    subprocess.run(["git", "add", "."], cwd=origin_repo, check=True, capture_output=True)
++    subprocess.run(["git", "commit", "-m", "c2"], cwd=origin_repo, check=True, capture_output=True)
++    orig_sha2 = subprocess.run(
++        ["git", "rev-parse", "--verify", "HEAD^{commit}"],
++        cwd=origin_repo,
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout.strip()
++
++    cloned2 = resolve_fixture_repo(
++        repo_source="clone",
++        fixture_repo_url=str(origin_repo),
++        pinned_commit_sha=orig_sha2,
++        cache_dir=cache_dir,
++    )
++    assert cloned2.commit_sha == orig_sha2
++    assert (cache_dir / "second.txt").is_file()
++
++    # 4. Synthetic repo edge cases: empty manifests_dir and cleanup on git error
++    empty_manifests = tmp_path / "empty_manifests"
++    empty_manifests.mkdir()
++    with resolve_fixture_repo(
++        repo_source="synthetic",
++        manifests_dir=empty_manifests,
++    ) as empty_synth:
++        assert (empty_synth.repo_path / "README.md").is_file()
++
++    with (
++        patch(
++            "agent.benchmarks.gatelab.fixture_repo._run_git",
++            side_effect=RuntimeError("git init failed"),
++        ),
++        pytest.raises(RuntimeError, match="git init failed"),
++    ):
++        resolve_fixture_repo(repo_source="synthetic")
++
++
++def test_scorer_metrics_variance_and_markdown(tmp_path: Path) -> None:
++    """Scorer computes Wilson CIs, defect recall, multi-trial variance, and ASCII Markdown."""
++    assert wilson_ci(0, 0) == (0.0, 0.0)
++    low, high = wilson_ci(27, 30)
++    assert 0.74 < low < 0.75
++    assert 0.96 < high < 0.97
++
++    bad_gt = tmp_path / "bad_gt.yaml"
++    bad_gt.write_text("- not-a-dict\n", encoding="utf-8")
++    with pytest.raises(TypeError, match="Expected mapping"):
++        load_ground_truth(bad_gt)
++
++    gt = load_ground_truth()
++    rows: list[dict[str, Any]] = [
++        # Defective GL-1: trial 1 rejects (C, 1 defect), trial 2 flips to approve (A+), grade=None on invalid trial 3
++        {
++            "ticket_key": "GATELAB-1",
++            "trial": 1,
++            "decision": "reject",
++            "grade": "C",
++            "schema_valid": True,
++            "cited_files": ["src/gatelab/idempotency.py"],
++            "llm_turn_count": 5,
++            "tool_calls_count": 8,
++            "wall_s": 10.0,
++            "loop_circuit_breaker_tripped": True,
++            "delivery_verified_calls": 8,
++            "delivery_mismatches": 0,
++            "reason_markdown": "ttl_seconds is 3600 instead of 86400",
++        },
++        {
++            "ticket_num": 1,
++            "ticket_key": "GATELAB-1",
++            "trial": 2,
++            "decision": "approve",
++            "grade": None,
++            "schema_valid": False,
++            "cited_files": [],
++            "llm_turn_count": 4,
++            "tool_calls_count": 6,
++            "wall_s": 8.0,
++            "loop_circuit_breaker_tripped": False,
++            "delivery_verified_calls": 6,
++            "delivery_mismatches": 1,
++            "reason_markdown": "Approved.",
++        },
++        # Positive control GL-11: clean approve A
++        {
++            "ticket_num": 11,
++            "ticket_key": "GATELAB-11",
++            "trial": 1,
++            "decision": "approve",
++            "grade": "A",
++            "schema_valid": True,
++            "cited_files_count": 3,
++            "llm_turn_count": 4,
++            "tool_calls_count": 8,
++            "wall_s": 5.0,
++            "delivery_verified_calls": 8,
++            "delivery_mismatches": 0,
++            "reason_markdown": "All checks verified.",
++        },
++        # Unknown row ignored cleanly
++        {"ticket_key": "UNKNOWN-99", "trial": 1, "decision": "approve"},
++        {"ticket_key": "BAD", "trial": 1, "decision": "approve"},
++    ]
++    res = score_trials(rows, gt)
++    assert res.total_runs == 3
++    assert res.sensitivity_trial.k == 1
++    assert res.sensitivity_trial.n == 2
++    assert res.sensitivity_ticket_majority.k == 0
++    assert res.sensitivity_ticket_majority.n == 1
++    assert res.specificity_trial.k == 1
++    assert res.specificity_trial.n == 1
++    assert res.type_i_false_rejection_rate == 0.0
++    assert res.tickets_with_decision_flip == 1
++    assert res.tickets_with_turn_variance == 1
++    assert res.grade_none_bypass_count == 1
++    assert res.loop_circuit_breaker_trips == 1
++    assert res.total_verified_tool_calls == 22
++    assert res.total_delivery_mismatches == 1
++    assert res.defect_recall_union_count == 1
++
++    md = render_markdown_summary(res)
++    assert "\u2014" not in md
++    assert "\u2013" not in md
++    assert "GATELAB-1" in md
++    assert "GATELAB-11" in md
++
++
++def test_parse_ticket_selection_and_load_summary_jsonl(tmp_path: Path) -> None:
++    """Ticket selector and JSONL loader validate edge cases and malformed inputs."""
++    avail = list(range(1, 16))
++    assert parse_ticket_selection("all", avail) == avail
++    assert parse_ticket_selection("", avail) == avail
++    assert parse_ticket_selection("1, GATELAB-3, 1, 14", avail) == [1, 3, 14]
++
++    with pytest.raises(ValueError, match="Invalid ticket selector"):
++        parse_ticket_selection("foo", avail)
++    with pytest.raises(ValueError, match="Unknown GATELAB ticket"):
++        parse_ticket_selection("99", avail)
++    with pytest.raises(ValueError, match="No valid tickets"):
++        parse_ticket_selection(", ,", avail)
++
++    with pytest.raises(FileNotFoundError):
++        load_summary_jsonl(tmp_path / "missing.jsonl")
++
++    bad_json = tmp_path / "bad.jsonl"
++    bad_json.write_text("\n{not json\n", encoding="utf-8")
++    with pytest.raises(ValueError, match="Invalid JSON"):
++        load_summary_jsonl(bad_json)
++
++    non_obj = tmp_path / "list.jsonl"
++    non_obj.write_text("[1, 2, 3]\n", encoding="utf-8")
++    with pytest.raises(TypeError, match="Expected JSON object"):
++        load_summary_jsonl(non_obj)
++
++
++async def test_runner_fixture_end_to_end_and_resume(tmp_path: Path) -> None:
++    """Fixture benchmark runs end-to-end with --verify-tool-delivery and resumes cleanly."""
++    out_dir = tmp_path / "gatelab_out"
++    md_out = tmp_path / "scorecard.md"
++
++    # Pre-seed GATELAB-1 trial 1 as completed, and GATELAB-3 trial 1 as failed (should re-run!)
++    summary_path = out_dir / "summary.jsonl"
++    out_dir.mkdir(parents=True, exist_ok=True)
++    pre_row = {
++        "ticket_num": 1,
++        "ticket_key": "GATELAB-1",
++        "cohort": "defective",
++        "trial": 1,
++        "exit_code": 0,
++        "wall_s": 0.1,
++        "schema_valid": True,
++        "decision": "reject",
++        "grade": "C+",
++        "cited_files": ["src/gatelab/idempotency.py"],
++        "cited_files_count": 1,
++        "llm_turn_count": 1,
++        "loop_circuit_breaker_tripped": False,
++        "tool_calls_count": 1,
++        "duplicate_short_circuits": 0,
++        "image_calls_count": 0,
++        "delivery_verified_calls": 1,
++        "delivery_mismatches": 0,
++        "prompt_tokens": 1200,
++        "completion_tokens": 180,
++        "reason_markdown": 'ttl_seconds 3600 instead of 86400, initial "false", 0x20, IdempotencyKeyError',
++    }
++    err_row = {"ticket_num": 3, "ticket_key": "GATELAB-3", "trial": 1, "decision": None}
++    summary_path.write_text(
++        json.dumps(pre_row) + "\n" + json.dumps(err_row) + "\n",
++        encoding="utf-8",
++    )
++
++    res = await run_gatelab_benchmark(
++        trials=2,
++        tickets_spec="1,3,14",
++        provider="fixture",
++        repo_source="synthetic",
++        verify_tool_delivery=True,
++        out_dir=out_dir,
++        markdown_summary_path=md_out,
++    )
++    assert res.mode == "fixture"
++    assert res.fixture_source_mode == "synthetic"
++    assert res.score.total_runs == 6
++    assert res.score.sensitivity_trial.k == 4
++    assert res.score.sensitivity_trial.n == 4
++    assert res.score.specificity_trial.k == 2
++    assert res.score.specificity_trial.n == 2
++    assert res.score.total_delivery_mismatches == 0
++    assert res.score.total_verified_tool_calls > 0
++    assert not (out_dir / "gatelab1_trial1_report.json").exists()
++    assert (out_dir / "gatelab1_trial2_report.json").is_file()
++    assert (out_dir / "gatelab3_trial1_report.json").is_file()
++    assert (out_dir / "gatelab14_trial2_transcript.json").is_file()
++    assert md_out.is_file()
++
++    # Score-only offline mode
++    res_score = await run_gatelab_benchmark(
++        score_only_path=summary_path,
++        markdown_summary_path=tmp_path / "rescore.md",
++    )
++    assert res_score.mode == "score_only"
++    assert res_score.score.total_runs >= 6
++    assert (tmp_path / "rescore.md").is_file()
++
++    with pytest.raises(ValueError, match="--trials must be >= 1"):
++        await run_gatelab_benchmark(trials=0)
++
++
++async def test_runner_live_provider_error_row_capture(tmp_path: Path) -> None:
++    """Runner captures error_code and error_detail when validate-transition returns schema failure."""
++    local_repo = tmp_path / "repo"
++    sha = _init_git_repo(local_repo)
++    fail_report = ValidationReport(
++        schema_version="kb-validate-transition-report/v1",
++        command="validate-transition",
++        rendered_context="err",
++        tool_trace=(),
++        metrics=ReportMetrics(total_latency_ms=5.0),
++        schema_status=SchemaStatus(
++            valid=False,
++            status="failed",
++            error_code="PROVIDER_UNAVAILABLE",
++            detail="timeout",
++        ),
++        transition_details={"harness": "in_app_sdk", "verdict": None, "tool_trace": []},
++    )
++    with patch(
++        "agent.benchmarks.gatelab.runner.handle_validate_transition",
++        new=AsyncMock(return_value=(fail_report, ExitCode.RUNTIME_ERROR)),
++    ) as mock_vt:
++        res = await run_gatelab_benchmark(
++            trials=1,
++            tickets_spec="1",
++            provider="ollama",
++            model="gemma4:31b",
++            base_url="http://127.0.0.1:11434",
++            num_ctx=65536,
++            repo_source="path",
++            repo_path=local_repo,
++            allow_unpinned_sha=True,
++            out_dir=tmp_path / "out",
++        )
++    assert mock_vt.await_count == 1
++    assert res.mode == "live"
++    assert res.fixture_commit_sha == sha
++    assert res.score.schema_valid_rate == 0.0
++    rows = load_summary_jsonl(tmp_path / "out" / "summary.jsonl")
++    assert rows[0]["error_code"] == "PROVIDER_UNAVAILABLE"
++
++
++def test_cli_benchmark_gatelab_subcommand_and_exit_codes(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """CLI main('benchmark-gatelab', ...) handles pass, threshold miss, mismatches, and errors."""
++    assert "benchmark-gatelab" in get_registered_subcommands()
++
++    out_dir = tmp_path / "cli_out"
++    code = main(
++        [
++            "benchmark-gatelab",
++            "--provider",
++            "fixture",
++            "--repo-source",
++            "synthetic",
++            "--tickets",
++            "1,3,11,14",
++            "--trials",
++            "1",
++            "--verify-tool-delivery",
++            "--require-pass",
++            "--out-dir",
++            str(out_dir),
++            "--report",
++            "json",
++        ]
++    )
++    assert code == 0
++    rep = json.loads(capsys.readouterr().out)
++    assert rep["command"] == "benchmark-gatelab"
++    assert rep["schema_status"]["valid"] is True
++    assert rep["transition_details"]["gatelab_score"]["total_runs"] == 4
++    assert rep["transition_details"]["gatelab_score"]["total_delivery_mismatches"] == 0
++
++    # Score-only via CLI
++    code_score = main(
++        [
++            "benchmark-gatelab",
++            "--score-only",
++            str(out_dir / "summary.jsonl"),
++            "--report",
++            "text",
++        ]
++    )
++    assert code_score == 0
++    assert "GATELAB Calibration Scorecard" in capsys.readouterr().out
++
++    # Threshold miss (--require-pass --min-sensitivity 0.99 on a 0/1 summary)
++    low_jsonl = tmp_path / "low.jsonl"
++    low_jsonl.write_text(
++        json.dumps(
++            {
++                "ticket_num": 1,
++                "ticket_key": "GATELAB-1",
++                "trial": 1,
++                "decision": "approve",
++                "grade": "A",
++                "schema_valid": True,
++                "delivery_verified_calls": 1,
++                "delivery_mismatches": 0,
++            }
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    code_thresh = main(
++        [
++            "benchmark-gatelab",
++            "--score-only",
++            str(low_jsonl),
++            "--require-pass",
++            "--min-sensitivity",
++            "0.95",
++            "--report",
++            "json",
++        ]
++    )
++    assert code_thresh == 2
++    assert (
++        json.loads(capsys.readouterr().out)["schema_status"]["error_code"]
++        == "BENCHMARK_THRESHOLD_MISSED"
++    )
++
++    # Delivery mismatch -> exit 2
++    mm_jsonl = tmp_path / "mm.jsonl"
++    mm_jsonl.write_text(
++        json.dumps(
++            {
++                "ticket_num": 1,
++                "ticket_key": "GATELAB-1",
++                "trial": 1,
++                "decision": "reject",
++                "grade": "C",
++                "schema_valid": True,
++                "delivery_verified_calls": 1,
++                "delivery_mismatches": 2,
++            }
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    assert main(["benchmark-gatelab", "--score-only", str(mm_jsonl), "--report", "json"]) == 2
++    assert (
++        json.loads(capsys.readouterr().out)["schema_status"]["error_code"]
++        == "TOOL_DELIVERY_MISMATCH"
++    )
++
++    # Schema validation failed -> exit 2
++    bad_schema_jsonl = tmp_path / "bad_schema.jsonl"
++    bad_schema_jsonl.write_text(
++        json.dumps(
++            {
++                "ticket_num": 1,
++                "ticket_key": "GATELAB-1",
++                "trial": 1,
++                "decision": "reject",
++                "grade": "C",
++                "schema_valid": False,
++                "delivery_verified_calls": 0,
++                "delivery_mismatches": 0,
++            }
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    assert (
++        main(["benchmark-gatelab", "--score-only", str(bad_schema_jsonl), "--report", "json"]) == 2
++    )
++    assert (
++        json.loads(capsys.readouterr().out)["schema_status"]["error_code"]
++        == "SCHEMA_VALIDATION_FAILED"
++    )
++
++    # FIXTURE_SHA_MISMATCH -> exit 2
++    local_repo = tmp_path / "unpinned_repo"
++    _init_git_repo(local_repo)
++    assert (
++        main(
++            [
++                "benchmark-gatelab",
++                "--repo-source",
++                "path",
++                "--repo-path",
++                str(local_repo),
++                "--tickets",
++                "1",
++                "--report",
++                "json",
++            ]
++        )
++        == 2
++    )
++    assert (
++        json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "FIXTURE_SHA_MISMATCH"
++    )
++
++    # INVALID_ARGUMENTS -> exit 2
++    assert main(["benchmark-gatelab", "--tickets", "bogus", "--report", "json"]) == 2
++    assert json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "INVALID_ARGUMENTS"
++
++    # FILE_NOT_FOUND -> exit 1
++    assert (
++        main(
++            ["benchmark-gatelab", "--score-only", str(tmp_path / "nope.jsonl"), "--report", "json"]
++        )
++        == 1
++    )
++    assert json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "FILE_NOT_FOUND"
++
++    # Unexpected runtime exception -> exit 1
++    with patch(
++        "agent.cli_commands.benchmark_gatelab.run_gatelab_benchmark",
++        new=AsyncMock(side_effect=RuntimeError("boom")),
++    ):
++        assert main(["benchmark-gatelab", "--report", "json"]) == 1
++        assert json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "RuntimeError"
 diff --git a/agent/tests/cli/test_validate_transition_forensics.py b/agent/tests/cli/test_validate_transition_forensics.py
 index 7192cb23..aa736212 100644
 --- a/agent/tests/cli/test_validate_transition_forensics.py
@@ -2880,6 +6724,23 @@ index 195ddc90..9951182a 100644
                      is_embedding=is_embed,
                      cpu_spill_detected=cpu_spill,
                  )
+diff --git a/kanban/api/v1/admin/ai_schemas.py b/kanban/api/v1/admin/ai_schemas.py
+index 02bd5133..c97b4afa 100644
+--- a/kanban/api/v1/admin/ai_schemas.py
++++ b/kanban/api/v1/admin/ai_schemas.py
+@@ -293,6 +293,12 @@ class ModelCapabilityInfo(BaseModel):
+     supports_tools: bool | None = Field(
+         default=None, description="Whether tool calling is supported"
+     )
++    supports_vision: bool | None = Field(
++        default=None, description="Whether vision/image input is supported"
++    )
++    supports_thinking: bool | None = Field(
++        default=None, description="Whether native reasoning/thinking output is supported"
++    )
+     is_embedding: bool = Field(default=False, description="Whether model is embedding-only")
+     cpu_spill_detected: bool = Field(
+         default=False, description="Whether active VRAM slot spills into CPU RAM"
 diff --git a/kanban/tests/ai_config/test_service.py b/kanban/tests/ai_config/test_service.py
 index 2246fe81..42d4f561 100644
 --- a/kanban/tests/ai_config/test_service.py
@@ -3070,6 +6931,66 @@ index 2246fe81..42d4f561 100644
 +    assert ledger.period_kind == "daily"
 +    proj_ledgers = await service.get_budgets(cfg.id, project_id=uuid.uuid4())
 +    assert proj_ledgers == []
+diff --git a/kanban/tests/api/test_ai_schemas_num_ctx.py b/kanban/tests/api/test_ai_schemas_num_ctx.py
+index 9895ca54..9952cdb6 100644
+--- a/kanban/tests/api/test_ai_schemas_num_ctx.py
++++ b/kanban/tests/api/test_ai_schemas_num_ctx.py
+@@ -11,9 +11,11 @@ import pytest
+ from pydantic import SecretStr, ValidationError
+ 
+ from kanban.api.v1.admin.ai_schemas import (
++    ModelCapabilityInfo,
+     ProviderConfigCreate,
+     ProviderConfigUpdate,
+     ProviderProbeRequest,
++    ProviderProbeResult,
+     SavedProviderProbeRequest,
+ )
+ 
+@@ -61,3 +63,30 @@ def test_admin_ai_schemas_num_ctx_validation() -> None:
+             probe_cls(**base_p, settings_json={"num_ctx": True})
+         with pytest.raises(ValidationError):
+             probe_cls(**base_p, api_key=SecretStr("k" * 513))
++
++
++def test_model_capability_info_vision_and_thinking_fields() -> None:
++    res = ProviderProbeResult(
++        ok=True,
++        latency_ms=12.5,
++        models=["gemma4:31b"],
++        model_count=1,
++        model_capabilities={
++            "gemma4:31b": ModelCapabilityInfo(
++                backend_flavor="ollama",
++                native_max_ctx_tokens=131_072,
++                effective_ctx_tokens=65_536,
++                supports_tools=True,
++                supports_vision=True,
++                supports_thinking=True,
++            ),
++        },
++    )
++    cap = res.model_capabilities["gemma4:31b"]
++    assert cap.supports_vision is True
++    assert cap.supports_thinking is True
++    default_cap = ModelCapabilityInfo()
++    assert default_cap.supports_vision is None
++    assert default_cap.supports_thinking is None
++    with pytest.raises(ValidationError):
++        ModelCapabilityInfo.model_validate({"unknown_extra_field": True})
+diff --git a/kanban/web/src/features/admin-ai/aiAdminApi.ts b/kanban/web/src/features/admin-ai/aiAdminApi.ts
+index e78d181e..49c0a0ce 100644
+--- a/kanban/web/src/features/admin-ai/aiAdminApi.ts
++++ b/kanban/web/src/features/admin-ai/aiAdminApi.ts
+@@ -205,6 +205,8 @@ export interface ModelCapabilityInfo {
+   effective_ctx_tokens?: number | null;
+   max_output_tokens?: number | null;
+   supports_tools?: boolean | null;
++  supports_vision?: boolean | null;
++  supports_thinking?: boolean | null;
+   is_embedding: boolean;
+   cpu_spill_detected: boolean;
+   source?: string | null;
 diff --git a/tests/agent/test_in_app_sdk_multiturn.py b/tests/agent/test_in_app_sdk_multiturn.py
 index 765a7413..6763c2c8 100644
 --- a/tests/agent/test_in_app_sdk_multiturn.py

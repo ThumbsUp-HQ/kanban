@@ -50,3 +50,4 @@ ebf3e908585cfbbe9ea4cfb7b5c960d768ef8cde237987cf68774ca7d88a043c  agent/cli_comm
 9388b2a7a783a2d124d9fa3dd885b1f5afab6d58c09d6465f7835fb179c85ddb  docs/qa/KAN-631/message-to-reality-checker.md
 cca0c485a9e2fca95b201fe952f6c631d934064efcb222dab86c4332f12a72bf  docs/qa/KAN-631/ui-specialist-review.md
 6938367200fb95786a9034f1db47c290386b9ffc176ffa0a2e8ac9c238590b3d  docs/qa/KAN-631/unit-test-results.txt
+d9b91526070f404ac094b107d8cf9e36a1da3bcbff1ac7f44158719df025ce42  docs/qa/KAN-631/reality-checker-report.md

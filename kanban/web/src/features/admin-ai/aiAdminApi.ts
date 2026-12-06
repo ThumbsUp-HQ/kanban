@@ -205,6 +205,8 @@ export interface ModelCapabilityInfo {
   effective_ctx_tokens?: number | null;
   max_output_tokens?: number | null;
   supports_tools?: boolean | null;
+  supports_vision?: boolean | null;
+  supports_thinking?: boolean | null;
   is_embedding: boolean;
   cpu_spill_detected: boolean;
   source?: string | null;
