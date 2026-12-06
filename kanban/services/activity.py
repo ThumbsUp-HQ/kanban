@@ -227,6 +227,10 @@ class ActivityEventType(StrEnum):
     WORKSPACE_ICON_REMOVED = "WORKSPACE_ICON_REMOVED"
     PROJECT_ICON_UPDATED = "PROJECT_ICON_UPDATED"
     PROJECT_ICON_REMOVED = "PROJECT_ICON_REMOVED"
+    PROJECT_PUBLIC_SHARE_CREATED = "PROJECT_PUBLIC_SHARE_CREATED"
+    PROJECT_PUBLIC_SHARE_UPDATED = "PROJECT_PUBLIC_SHARE_UPDATED"
+    PROJECT_PUBLIC_SHARE_ROTATED = "PROJECT_PUBLIC_SHARE_ROTATED"
+    PROJECT_PUBLIC_SHARE_REVOKED = "PROJECT_PUBLIC_SHARE_REVOKED"
 
 
 EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingProxyType(
@@ -395,6 +399,10 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.WORKSPACE_ICON_REMOVED: ActivityCategory.SYSTEM,
         ActivityEventType.PROJECT_ICON_UPDATED: ActivityCategory.HISTORY,
         ActivityEventType.PROJECT_ICON_REMOVED: ActivityCategory.HISTORY,
+        ActivityEventType.PROJECT_PUBLIC_SHARE_CREATED: ActivityCategory.SYSTEM,
+        ActivityEventType.PROJECT_PUBLIC_SHARE_UPDATED: ActivityCategory.SYSTEM,
+        ActivityEventType.PROJECT_PUBLIC_SHARE_ROTATED: ActivityCategory.SYSTEM,
+        ActivityEventType.PROJECT_PUBLIC_SHARE_REVOKED: ActivityCategory.SYSTEM,
     }
 )
 

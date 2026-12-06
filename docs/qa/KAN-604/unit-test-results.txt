@@ -1,0 +1,52 @@
+=== KAN-604 Security, API, Storage Contracts & OpenAPI Parity Tests + Coverage ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan604-33bbc91a/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan604-33bbc91a
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 31 items
+
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [  3%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [  6%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [  9%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 12%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 16%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 19%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [ 22%]
+kanban/tests/api/test_public_shares_api.py::test_admin_governance_split_lifecycle_limits_and_audit PASSED [ 25%]
+kanban/tests/api/test_public_shares_api.py::test_public_endpoints_policy_toggles_scoping_and_attachments PASSED [ 29%]
+kanban/tests/api/test_public_shares_api.py::test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty PASSED [ 32%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 35%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 38%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 41%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 45%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 48%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 51%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 54%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 58%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 61%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 64%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [ 67%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 70%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 74%]
+kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 77%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_citation_leak_and_symbol_hygiene PASSED [ 80%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_hygiene_negative_cases PASSED [ 83%]
+kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 87%]
+kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 90%]
+kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 93%]
+kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 96%]
+kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [100%]
+
+============================= 31 passed in 23.68s ==============================
+
+=== Coverage Report (Touched KAN-604 Modules) ===
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+database/models/public_share.py              31      0      0      0   100%
+kanban/api/v1/public_shares.py              208      5     18      2    97%   100-101, 114, 144->146, 164->166, 652-653
+kanban/api/v1/schemas/public_share.py       362     12     36      8    95%   171, 176-177, 190-191, 217, 228, 233-234, 243, 251-252
+kanban/services/public_share_service.py     635     17    246     29    95%   363->367, 544-545, 643->649, 646->644, 668-669, 957, 1091, 1094->1097, 1144->1143, 1220->1215, 1264, 1267->1270, 1328, 1332, 1350, 1377, 1406->1425, 1524->1526, 1529->1531, 1602->1612, 1619-1620, 1621->1631, 1645, 1702, 1705, 1762, 1768->1770, 1771->1775, 2037->2053, 2053->2071, 2071->2103, 2103->2119
+-------------------------------------------------------------------------------------
+TOTAL                                      1236     34    300     39    95%

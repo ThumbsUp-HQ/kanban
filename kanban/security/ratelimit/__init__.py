@@ -115,6 +115,13 @@ MCP_TOOLS_CALL_RATE_LIMIT = RateLimitPolicy(
     fail_mode="closed",
 )
 
+PUBLIC_SHARE_READ_IP = RateLimitPolicy(
+    name="public_share_read_ip",
+    limit=120,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
 __all__ = [
     "ATTACHMENT_UPLOAD_PRINCIPAL",
     "AUTH_LOGIN_ACCOUNT",
@@ -125,6 +132,7 @@ __all__ = [
     "ISSUE_WORKPAD_RATE_LIMIT",
     "MCP_TOOLS_CALL_RATE_LIMIT",
     "MEDIA_PROXY_PRINCIPAL",
+    "PUBLIC_SHARE_READ_IP",
     "SETUP_CLAIM_IP",
     "SLIDING_WINDOW_LUA",
     "WORKSPACE_CREATE_PRINCIPAL",

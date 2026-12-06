@@ -91,6 +91,7 @@ from database.models.projects import (
     View,
     WorkflowState,
 )
+from database.models.public_share import ProjectPublicShare
 from database.models.ratelimit import RateLimitBucket
 from database.models.remote_runner import RemoteRunner, RemoteRunnerEnrollmentToken
 from database.models.repo_binding import CommitAttestation, ProjectRepoBinding
@@ -190,6 +191,7 @@ __all__ = [
     "ProjectLabel",
     "ProjectModuleDefault",
     "ProjectPriority",
+    "ProjectPublicShare",
     "ProjectRepoBinding",
     "RateLimitBucket",
     "RbacRole",

@@ -419,6 +419,7 @@ CRYPTO_DERIVATION_CONTRACTS: Final[dict[str, CryptoDerivationContract]] = {
             "b'kanban/totp/v1|' + principal_id.bytes",
             "f'kanban/repo-binding/v1|{binding_id}|{project_id}'.encode('utf-8')",
             "f'kanban/webhook-sub/v1|{sub_id}|{workspace_id}'.encode('utf-8')",
+            "f'kanban/public-share/v1|{share_id}|{workspace_id}|{project_id}'.encode('utf-8')",
             "f'{config_id}|{workspace_id}|{provider_kind}'.encode('utf-8')",
             "f'{workspace_id}|{activity_id}|{event_type}'.encode('utf-8')",
             "req_card_id.bytes (OIDC PKCE code_verifier)",

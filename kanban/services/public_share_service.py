@@ -1,0 +1,2144 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+"""Service layer for hardened multi-preset public project shares (KAN-604).
+
+Security invariants:
+- Share tokens (`shr_` + 43-char URL-safe random bytes) are stored as SHA-256 digests
+  plus AES-256-GCM envelope ciphertext bound to CRYP-04 AAD
+  `kanban/public-share/v1|{share_id}|{workspace_id}|{project_id}`.
+- Unauthenticated resolution calls `kb_auth.resolve_public_share_token(BYTEA)`
+  (`SECURITY DEFINER`, `kb_auth_owner`), returning rows ONLY when `revoked_at IS NULL`
+  and the parent project is not soft-deleted.
+- Public queries execute inside a read-only `kanban_app` session bound with
+  `RLSContext(principal_id=share_principal_id, workspace_id=workspace_id,
+  ephemeral_project_id=project_id, credential_projects=(project_id,),
+  credential_capability_mask=1, read_only=True)`.
+- All public outputs pass through strict Pydantic `extra="forbid"` allowlist DTOs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
+
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+
+from database.models import (
+    ActivityRecord,
+    Attachment,
+    CommentReaction,
+    CustomFieldDefinition,
+    Cycle,
+    Doc,
+    Issue,
+    IssueAssignee,
+    IssueComment,
+    IssueCustomFieldValue,
+    IssueLabel,
+    IssueModule,
+    Module,
+    ObjectRecord,
+    Page,
+    Principal,
+    Project,
+    ProjectLabel,
+    ProjectPriority,
+    ProjectPublicShare,
+    RbacRole,
+    RoleBinding,
+    Sticky,
+    View,
+    WorkflowState,
+)
+from database.session import RLSContext
+from kanban.api.problems import ProblemException, not_found
+from kanban.api.v1.schemas.public_share import (
+    ISSUE_BEARING_VIEW_KEYS,
+    MAX_ACTIVE_SHARES_PER_PROJECT,
+    PublicShareAdminListResponse,
+    PublicShareAdminResponse,
+    PublicShareAgingWipIssue,
+    PublicShareAgingWipMetrics,
+    PublicShareAnalyticsResponse,
+    PublicShareAssignee,
+    PublicShareComment,
+    PublicShareCommentListResponse,
+    PublicShareCreateRequest,
+    PublicShareCustomFieldValue,
+    PublicShareCycle,
+    PublicShareCycleLeadMetrics,
+    PublicShareCycleLeadPoint,
+    PublicShareCycleListResponse,
+    PublicShareDoc,
+    PublicShareDocListResponse,
+    PublicShareHistoryItem,
+    PublicShareHistoryListResponse,
+    PublicShareIssueListResponse,
+    PublicShareIssueSummary,
+    PublicShareLabel,
+    PublicShareManifestResponse,
+    PublicShareMetadataPolicy,
+    PublicShareModule,
+    PublicShareModuleListResponse,
+    PublicSharePage,
+    PublicSharePriority,
+    PublicShareProjectMeta,
+    PublicShareReactionCount,
+    PublicShareRevokeAllResponse,
+    PublicShareSavedView,
+    PublicShareSavedViewListResponse,
+    PublicShareSticky,
+    PublicShareStickyListResponse,
+    PublicShareUpdateRequest,
+    PublicShareViewKey,
+    PublicShareWorkflowState,
+)
+from kanban.security.envelope import KekProvider, SealedSecret, open_bound, seal_bound
+from kanban.security.permissions import Capability, require_capability
+from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.entity_icons import coerce_icon_type
+from kanban.services.features import get_project_effective_features
+from kanban.services.flow_metrics import compute_project_flow_metrics
+from kanban.services.projects import get_project_or_404
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Mapping
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from database.session import RLSSessionFactory
+    from kanban.api.deps import PrincipalContext
+    from kanban.api.v1.schemas.features import ProjectEffectiveFeatures
+
+PUBLIC_SHARE_TOKEN_PREFIX: Final[str] = "shr_"  # noqa: S105
+_MIN_TOKEN_LENGTH: Final[int] = 36
+_MAX_TOKEN_LENGTH: Final[int] = 128
+_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"^shr_[A-Za-z0-9_-]{32,124}$")
+
+REDACTED_ACTOR_NAME: Final[str] = "Team Member"
+
+PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store, max-age=0",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+}
+
+# Positive event-type allowlist for public issue history
+_BASE_PUBLIC_HISTORY_EVENTS: Final[frozenset[str]] = frozenset(
+    {
+        "ISSUE_CREATED",
+        "ISSUE_STATE_CHANGED",
+        "STATE_CHANGED",
+        "PRIORITY_CHANGED",
+        "LABEL_ADDED",
+        "LABEL_REMOVED",
+        "ISSUE_LABELS_CHANGED",
+        "ISSUE_CYCLE_CHANGED",
+        "ISSUE_FIELD_CHANGED",
+    }
+)
+_ASSIGNEE_PUBLIC_HISTORY_EVENTS: Final[frozenset[str]] = frozenset(
+    {
+        "ASSIGNEE_ADDED",
+        "ASSIGNEE_REMOVED",
+    }
+)
+_ALLOWED_FIELD_CHANGE_KEYS: Final[frozenset[str]] = frozenset(
+    {"priority_id", "priority", "state_id", "state"}
+)
+
+# Inline attachment stripping regexes when show_attachments=False
+_RE_MD_ATTACHMENT_IMAGE: Final[re.Pattern[str]] = re.compile(
+    r"!\[[^\]]*\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^)]*)\s*\)"
+)
+_RE_MD_ATTACHMENT_LINK: Final[re.Pattern[str]] = re.compile(
+    r"\[([^\]]*)\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^)]*)\s*\)"
+)
+_RE_HTML_ATTACHMENT_TAG: Final[re.Pattern[str]] = re.compile(
+    r"<img\b[^>]*\bsrc=[\"'](?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^\"']*)[\"'][^>]*>",
+    re.IGNORECASE,
+)
+_RE_BARE_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
+    r"(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}(?:/content)?)"
+)
+
+
+def public_not_found() -> NoReturn:
+    """Raise anti-enumeration 404 carrying mandatory public share response headers."""
+    raise ProblemException(
+        code="NOT_FOUND",
+        status=404,
+        title="Not Found",
+        detail=None,
+        headers=dict(PUBLIC_SHARE_HEADERS),
+    )
+
+
+def build_public_share_aad(
+    share_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> bytes:
+    """Build canonical CRYP-04 AES-256-GCM AAD for a project_public_shares sealed token."""
+    # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for project_public_shares.token_sealed.
+    return f"kanban/public-share/v1|{share_id}|{workspace_id}|{project_id}".encode()
+
+
+def generate_public_share_token() -> tuple[str, bytes]:
+    """Generate a high-entropy public share token (`shr_` + 43 chars) and its SHA-256 digest."""
+    token = f"{PUBLIC_SHARE_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+    digest = hashlib.sha256(token.encode("utf-8")).digest()
+    return token, digest
+
+
+def seal_public_share_token(
+    *,
+    share_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    token: str,
+    kek: KekProvider,
+) -> SealedSecret:
+    """Envelope-encrypt a public share token bound to its share/workspace/project AAD."""
+    aad = build_public_share_aad(share_id, workspace_id, project_id)
+    return seal_bound(token.encode("utf-8"), aad, kek)
+
+
+def unseal_public_share_token(row: ProjectPublicShare, kek: KekProvider) -> str:
+    """Unseal an active public share token and zeroize intermediate mutable bytes."""
+    aad = build_public_share_aad(row.id, row.workspace_id, row.project_id)
+    sealed = SealedSecret(
+        encrypted_secret_blob=bytes(row.token_sealed),
+        wrapped_dek=bytes(row.wrapped_dek),
+        dek_kid=row.dek_kid,
+    )
+    buf = open_bound(sealed, aad, kek)
+    try:
+        return bytes(buf).decode("utf-8")
+    finally:
+        for i in range(len(buf)):
+            buf[i] = 0
+
+
+def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataPolicy:
+    """Parse persisted JSONB metadata policy into validated PublicShareMetadataPolicy."""
+    data = dict(raw) if isinstance(raw, dict) else {}
+    return PublicShareMetadataPolicy(
+        show_descriptions=bool(data.get("show_descriptions", True)),
+        show_fields=bool(data.get("show_fields", True)),
+        show_assignees=bool(data.get("show_assignees", False)),
+        show_comments=bool(data.get("show_comments", False)),
+        show_reactions=bool(data.get("show_reactions", False)),
+        show_history=bool(data.get("show_history", False)),
+        show_attachments=bool(data.get("show_attachments", False)),
+    )
+
+
+def strip_inline_attachments(markdown: str) -> str:
+    """Strip inline attachment:// and /api/v1/attachments/ URIs when show_attachments=False."""
+    if not markdown:
+        return markdown
+    cleaned = _RE_MD_ATTACHMENT_IMAGE.sub("", markdown)
+    cleaned = _RE_MD_ATTACHMENT_LINK.sub(r"\1", cleaned)
+    cleaned = _RE_HTML_ATTACHMENT_TAG.sub("", cleaned)
+    return _RE_BARE_ATTACHMENT_URI.sub("", cleaned)
+
+
+def _format_public_markdown(markdown: str, policy: PublicShareMetadataPolicy) -> str:
+    """Format markdown according to show_attachments policy."""
+    if not policy.show_attachments:
+        return strip_inline_attachments(markdown)
+    return markdown
+
+
+def is_view_effectively_enabled(
+    view_key: str,
+    effective_features: ProjectEffectiveFeatures,
+) -> bool:
+    """Return True if a public share view key is permitted under effective project features."""
+    if view_key == "list":
+        return True
+    return bool(getattr(effective_features, view_key, False))
+
+
+async def _require_workspace_or_server_admin_in_session(session: AsyncSession) -> None:
+    """Verify caller holds WORKSPACE_ADMIN or SERVER_ADMIN in the active RLS session."""
+    is_ws_admin = bool(
+        (
+            await session.execute(
+                text(
+                    "SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])"
+                )
+            )
+        ).scalar_one()
+    )
+    if not is_ws_admin:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Operation requires WORKSPACE_ADMIN or SERVER_ADMIN role.",
+        )
+
+
+async def _ensure_project_share_principal(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> uuid.UUID:
+    """Lazily provision a per-project read-only VIEWER SERVICE_PRINCIPAL for public shares."""
+    sp_name = f"public-share:{project_id}"
+    existing_sp = (
+        await session.execute(
+            select(Principal).where(
+                Principal.workspace_id == workspace_id,
+                Principal.principal_type == "SERVICE_PRINCIPAL",
+                Principal.display_name == sp_name,
+                Principal.status == "ACTIVE",
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing_sp is None:
+        sp = Principal(
+            workspace_id=workspace_id,
+            principal_type="SERVICE_PRINCIPAL",
+            status="ACTIVE",
+            display_name=sp_name,
+        )
+        session.add(sp)
+        await session.flush()
+        sp_id = sp.id
+    else:
+        sp_id = existing_sp.id
+
+    existing_rb = (
+        await session.execute(
+            select(RoleBinding.id).where(
+                RoleBinding.workspace_id == workspace_id,
+                RoleBinding.principal_id == sp_id,
+                RoleBinding.role == RbacRole.VIEWER,
+                RoleBinding.scope_type == "project",
+                RoleBinding.project_id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing_rb is None:
+        rb = RoleBinding(
+            workspace_id=workspace_id,
+            principal_id=sp_id,
+            role=RbacRole.VIEWER,
+            scope_type="project",
+            project_id=project_id,
+        )
+        session.add(rb)
+        await session.flush()
+
+    return sp_id
+
+
+def _serialize_admin_share(
+    row: ProjectPublicShare,
+    *,
+    kek: KekProvider | None,
+    base_url: str,
+    known_token: str | None = None,
+) -> PublicShareAdminResponse:
+    """Serialize a ProjectPublicShare row for admin endpoints (unsealing ONLY active rows)."""
+    is_revoked = row.revoked_at is not None
+    share_url: str | None = None
+    share_path: str | None = None
+    if not is_revoked:
+        token = known_token
+        if token is None and kek is not None:
+            token = unseal_public_share_token(row, kek)
+        if token is not None:
+            share_path = f"/share/{token}"
+            share_url = f"{base_url.rstrip('/')}{share_path}"
+
+    return PublicShareAdminResponse(
+        id=row.id,
+        project_id=row.project_id,
+        name=row.name,
+        description=row.description,
+        shared_views=cast("list[PublicShareViewKey]", list(row.shared_views_json)),
+        default_view=cast("PublicShareViewKey", row.default_view),
+        metadata_policy=parse_metadata_policy(row.metadata_policy_json),
+        share_url=share_url,
+        share_path=share_path,
+        is_revoked=is_revoked,
+        created_by_id=row.created_by_id,
+        acknowledged_at=row.acknowledged_at,
+        acknowledged_by_id=row.acknowledged_by_id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        revoked_at=row.revoked_at,
+        revoked_by_id=row.revoked_by_id,
+    )
+
+
+async def list_project_public_shares(  # noqa: PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    *,
+    include_revoked: bool,
+    kek: KekProvider,
+    base_url: str,
+) -> PublicShareAdminListResponse:
+    """List public shares for a project (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN)."""
+    project = await get_project_or_404(session, caller, project_ref)
+    await require_capability(session, caller, project.id, Capability.ADMIN)
+
+    stmt = select(ProjectPublicShare).where(ProjectPublicShare.project_id == project.id)
+    if not include_revoked:
+        stmt = stmt.where(ProjectPublicShare.revoked_at.is_(None))
+    stmt = stmt.order_by(ProjectPublicShare.created_at.desc(), ProjectPublicShare.id.desc())
+
+    rows = list((await session.execute(stmt)).scalars().all())
+    active_count = int(
+        (
+            await session.execute(
+                select(func.count(ProjectPublicShare.id)).where(
+                    ProjectPublicShare.project_id == project.id,
+                    ProjectPublicShare.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+
+    return PublicShareAdminListResponse(
+        items=[_serialize_admin_share(r, kek=kek, base_url=base_url) for r in rows],
+        active_count=active_count,
+        max_active_shares=MAX_ACTIVE_SHARES_PER_PROJECT,
+    )
+
+
+async def get_project_public_share(  # noqa: PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    share_id: uuid.UUID,
+    *,
+    kek: KekProvider,
+    base_url: str,
+) -> PublicShareAdminResponse:
+    """Fetch a single public share preset by ID (PROJECT_ADMIN or higher)."""
+    project = await get_project_or_404(session, caller, project_ref)
+    await require_capability(session, caller, project.id, Capability.ADMIN)
+
+    row = (
+        await session.execute(
+            select(ProjectPublicShare).where(
+                ProjectPublicShare.id == share_id,
+                ProjectPublicShare.project_id == project.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        not_found()
+
+    return _serialize_admin_share(row, kek=kek, base_url=base_url)
+
+
+async def create_project_public_share(  # noqa: PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    body: PublicShareCreateRequest,
+    *,
+    kek: KekProvider,
+    base_url: str,
+) -> PublicShareAdminResponse:
+    """Create a new public share preset (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await _require_workspace_or_server_admin_in_session(session)
+    project = await get_project_or_404(session, caller, project_ref)
+
+    active_count = int(
+        (
+            await session.execute(
+                select(func.count(ProjectPublicShare.id)).where(
+                    ProjectPublicShare.project_id == project.id,
+                    ProjectPublicShare.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+    if active_count >= MAX_ACTIVE_SHARES_PER_PROJECT:
+        raise ProblemException(
+            code="SHARE_LIMIT_REACHED",
+            status=409,
+            title="Share Limit Reached",
+            detail=(
+                f"Project already has the maximum of {MAX_ACTIVE_SHARES_PER_PROJECT} "
+                "active public shares. Revoke an existing share first."
+            ),
+        )
+
+    dup_exists = (
+        await session.execute(
+            select(ProjectPublicShare.id).where(
+                ProjectPublicShare.project_id == project.id,
+                ProjectPublicShare.revoked_at.is_(None),
+                func.lower(ProjectPublicShare.name) == body.name.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if dup_exists is not None:
+        raise ProblemException(
+            code="SHARE_NAME_CONFLICT",
+            status=409,
+            title="Share Name Conflict",
+            detail="An active public share with this name already exists on the project.",
+        )
+
+    share_principal_id = await _ensure_project_share_principal(
+        session,
+        project.workspace_id,
+        project.id,
+    )
+
+    now = datetime.now(UTC)
+    share_id = uuid.uuid4()
+    token, token_sha256 = generate_public_share_token()
+    sealed = seal_public_share_token(
+        share_id=share_id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        token=token,
+        kek=kek,
+    )
+
+    policy_dict = body.metadata_policy.model_dump()
+    row = ProjectPublicShare(
+        id=share_id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        name=body.name,
+        description=body.description,
+        token_sha256=token_sha256,
+        token_sealed=sealed.encrypted_secret_blob,
+        wrapped_dek=sealed.wrapped_dek,
+        dek_kid=sealed.dek_kid,
+        share_principal_id=share_principal_id,
+        shared_views_json=list(body.shared_views),
+        default_view=body.default_view,
+        metadata_policy_json=policy_dict,
+        created_by_id=caller.principal_id,
+        acknowledged_at=now,
+        acknowledged_by_id=caller.principal_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise ProblemException(
+            code="SHARE_NAME_CONFLICT",
+            status=409,
+            title="Share Name Conflict",
+            detail="An active public share with this name already exists on the project.",
+        ) from exc
+
+    await record_activity(
+        session,
+        workspace_id=project.workspace_id,
+        object_id=project.id,
+        actor_principal_id=caller.principal_id,
+        event_type=ActivityEventType.PROJECT_PUBLIC_SHARE_CREATED,
+        payload={
+            "share_id": str(row.id),
+            "name": row.name,
+            "default_view": row.default_view,
+            "shared_views": list(body.shared_views),
+            "metadata_policy": policy_dict,
+        },
+    )
+
+    return _serialize_admin_share(row, kek=kek, base_url=base_url, known_token=token)
+
+
+async def update_project_public_share(  # noqa: C901, PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    share_id: uuid.UUID,
+    body: PublicShareUpdateRequest,
+    *,
+    kek: KekProvider,
+    base_url: str,
+) -> PublicShareAdminResponse:
+    """Update an active public share preset (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await _require_workspace_or_server_admin_in_session(session)
+    project = await get_project_or_404(session, caller, project_ref)
+
+    row = (
+        await session.execute(
+            select(ProjectPublicShare)
+            .where(
+                ProjectPublicShare.id == share_id,
+                ProjectPublicShare.project_id == project.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        not_found()
+
+    if row.revoked_at is not None:
+        raise ProblemException(
+            code="SHARE_REVOKED",
+            status=409,
+            title="Share Revoked",
+            detail="Revoked public shares are immutable and cannot be modified.",
+        )
+
+    new_name = body.name if "name" in body.model_fields_set and body.name is not None else row.name
+    if new_name.lower() != row.name.lower():
+        dup = (
+            await session.execute(
+                select(ProjectPublicShare.id).where(
+                    ProjectPublicShare.project_id == project.id,
+                    ProjectPublicShare.revoked_at.is_(None),
+                    ProjectPublicShare.id != row.id,
+                    func.lower(ProjectPublicShare.name) == new_name.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if dup is not None:
+            raise ProblemException(
+                code="SHARE_NAME_CONFLICT",
+                status=409,
+                title="Share Name Conflict",
+                detail="An active public share with this name already exists on the project.",
+            )
+
+    new_description = (
+        body.description if "description" in body.model_fields_set else row.description
+    )
+    new_views: list[str] = (
+        [str(v) for v in body.shared_views]
+        if body.shared_views is not None
+        else list(row.shared_views_json)
+    )
+    new_default = body.default_view if body.default_view is not None else row.default_view
+    if new_default not in new_views:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="default_view must be included in shared_views.",
+        )
+
+    current_policy = parse_metadata_policy(row.metadata_policy_json).model_dump()
+    if body.metadata_policy is not None:
+        for field_name in body.metadata_policy.model_fields_set:
+            val = getattr(body.metadata_policy, field_name)
+            if isinstance(val, bool):
+                current_policy[field_name] = val
+
+    try:
+        validated_policy = PublicShareMetadataPolicy(**current_policy)
+    except ValueError as exc:
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail=str(exc),
+        ) from exc
+
+    row.name = new_name
+    row.description = new_description
+    row.shared_views_json = new_views
+    row.default_view = new_default
+    row.metadata_policy_json = validated_policy.model_dump()
+    row.updated_at = datetime.now(UTC)
+
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise ProblemException(
+            code="SHARE_NAME_CONFLICT",
+            status=409,
+            title="Share Name Conflict",
+            detail="An active public share with this name already exists on the project.",
+        ) from exc
+
+    await record_activity(
+        session,
+        workspace_id=project.workspace_id,
+        object_id=project.id,
+        actor_principal_id=caller.principal_id,
+        event_type=ActivityEventType.PROJECT_PUBLIC_SHARE_UPDATED,
+        payload={
+            "share_id": str(row.id),
+            "name": row.name,
+            "default_view": row.default_view,
+            "shared_views": new_views,
+            "metadata_policy": row.metadata_policy_json,
+        },
+    )
+
+    return _serialize_admin_share(row, kek=kek, base_url=base_url)
+
+
+async def rotate_project_public_share(  # noqa: PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    share_id: uuid.UUID,
+    *,
+    kek: KekProvider,
+    base_url: str,
+) -> PublicShareAdminResponse:
+    """Rotate token on an active public share (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await _require_workspace_or_server_admin_in_session(session)
+    project = await get_project_or_404(session, caller, project_ref)
+
+    row = (
+        await session.execute(
+            select(ProjectPublicShare)
+            .where(
+                ProjectPublicShare.id == share_id,
+                ProjectPublicShare.project_id == project.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        not_found()
+
+    if row.revoked_at is not None:
+        raise ProblemException(
+            code="SHARE_REVOKED",
+            status=409,
+            title="Share Revoked",
+            detail="Revoked public shares cannot be rotated.",
+        )
+
+    new_token, new_digest = generate_public_share_token()
+    sealed = seal_public_share_token(
+        share_id=row.id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        token=new_token,
+        kek=kek,
+    )
+
+    row.token_sha256 = new_digest
+    row.token_sealed = sealed.encrypted_secret_blob
+    row.wrapped_dek = sealed.wrapped_dek
+    row.dek_kid = sealed.dek_kid
+    row.updated_at = datetime.now(UTC)
+    await session.flush()
+
+    await record_activity(
+        session,
+        workspace_id=project.workspace_id,
+        object_id=project.id,
+        actor_principal_id=caller.principal_id,
+        event_type=ActivityEventType.PROJECT_PUBLIC_SHARE_ROTATED,
+        payload={
+            "share_id": str(row.id),
+            "name": row.name,
+        },
+    )
+
+    return _serialize_admin_share(row, kek=kek, base_url=base_url, known_token=new_token)
+
+
+async def revoke_project_public_share(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+    share_id: uuid.UUID,
+) -> PublicShareAdminResponse:
+    """Permanently revoke one public share (PROJECT_ADMIN or WORKSPACE/SERVER_ADMIN at AAL1)."""
+    project = await get_project_or_404(session, caller, project_ref)
+    await require_capability(session, caller, project.id, Capability.ADMIN)
+
+    row = (
+        await session.execute(
+            select(ProjectPublicShare)
+            .where(
+                ProjectPublicShare.id == share_id,
+                ProjectPublicShare.project_id == project.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        not_found()
+
+    if row.revoked_at is None:
+        now = datetime.now(UTC)
+        row.revoked_at = now
+        row.revoked_by_id = caller.principal_id
+        row.updated_at = now
+        await session.flush()
+
+        await record_activity(
+            session,
+            workspace_id=project.workspace_id,
+            object_id=project.id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.PROJECT_PUBLIC_SHARE_REVOKED,
+            payload={
+                "share_id": str(row.id),
+                "name": row.name,
+            },
+        )
+
+    return _serialize_admin_share(row, kek=None, base_url="")
+
+
+async def revoke_all_project_public_shares(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_ref: str,
+) -> PublicShareRevokeAllResponse:
+    """Permanently revoke all active public shares for a project (PROJECT_ADMIN+ at AAL1)."""
+    project = await get_project_or_404(session, caller, project_ref)
+    await require_capability(session, caller, project.id, Capability.ADMIN)
+
+    rows = list(
+        (
+            await session.execute(
+                select(ProjectPublicShare)
+                .where(
+                    ProjectPublicShare.project_id == project.id,
+                    ProjectPublicShare.revoked_at.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    now = datetime.now(UTC)
+    for row in rows:
+        row.revoked_at = now
+        row.revoked_by_id = caller.principal_id
+        row.updated_at = now
+
+    if rows:
+        await session.flush()
+        for row in rows:
+            await record_activity(
+                session,
+                workspace_id=project.workspace_id,
+                object_id=project.id,
+                actor_principal_id=caller.principal_id,
+                event_type=ActivityEventType.PROJECT_PUBLIC_SHARE_REVOKED,
+                payload={
+                    "share_id": str(row.id),
+                    "name": row.name,
+                    "bulk_revoke": True,
+                },
+            )
+
+    return PublicShareRevokeAllResponse(revoked_count=len(rows))
+
+
+# ---------------------------------------------------------------------------
+# Unauthenticated Public Share Resolution & Contained Read-Only Queries
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedPublicShare:
+    """Verified active public share record returned by kb_auth.resolve_public_share_token."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    project_id: uuid.UUID
+    share_name: str
+    share_principal_id: uuid.UUID
+    raw_shared_views: tuple[str, ...]
+    raw_default_view: str
+    metadata_policy: PublicShareMetadataPolicy
+    token: str
+
+
+@dataclass(frozen=True, slots=True)
+class PublicShareSessionBundle:
+    """Active read-only RLS session and computed effective views for a public share request."""
+
+    session: AsyncSession
+    share: ResolvedPublicShare
+    project: Project
+    effective_views: tuple[PublicShareViewKey, ...]
+    effective_default_view: PublicShareViewKey
+
+
+async def resolve_public_share_or_404(
+    session_factory: RLSSessionFactory,
+    raw_token: str,
+) -> ResolvedPublicShare:
+    """Resolve raw `shr_*` token via SECURITY DEFINER lookup or raise 404."""
+    if (
+        not raw_token
+        or not (_MIN_TOKEN_LENGTH <= len(raw_token) <= _MAX_TOKEN_LENGTH)
+        or not _TOKEN_RE.fullmatch(raw_token)
+    ):
+        public_not_found()
+
+    digest = hashlib.sha256(raw_token.encode("utf-8")).digest()
+    lookup_ctx = RLSContext(
+        principal_id=uuid.UUID(int=0),
+        workspace_id=uuid.UUID(int=0),
+        token_scopes=("auth",),
+        aal_level=1,
+        read_only=True,
+    )
+    async with session_factory.session(lookup_ctx) as lookup_session:
+        res = await lookup_session.execute(
+            text("SELECT * FROM kb_auth.resolve_public_share_token(:digest)"),
+            {"digest": digest},
+        )
+        row = res.mappings().first()
+
+    if row is None:
+        public_not_found()
+
+    raw_views = tuple(str(v) for v in (row["shared_views_json"] or ()))
+    return ResolvedPublicShare(
+        id=row["id"],
+        workspace_id=row["workspace_id"],
+        project_id=row["project_id"],
+        share_name=str(row["name"]),
+        share_principal_id=row["share_principal_id"],
+        raw_shared_views=raw_views,
+        raw_default_view=str(row["default_view"]),
+        metadata_policy=parse_metadata_policy(row["metadata_policy_json"]),
+        token=raw_token,
+    )
+
+
+@asynccontextmanager
+async def open_public_share_session(
+    session_factory: RLSSessionFactory,
+    raw_token: str,
+) -> AsyncIterator[PublicShareSessionBundle]:
+    """Resolve token and yield a read-only FORCE-RLS session contained to one project."""
+    share = await resolve_public_share_or_404(session_factory, raw_token)
+    rls_ctx = RLSContext(
+        principal_id=share.share_principal_id,
+        workspace_id=share.workspace_id,
+        token_scopes=("read",),
+        aal_level=1,
+        ephemeral_project_id=share.project_id,
+        credential_projects=(share.project_id,),
+        credential_capability_mask=1,
+        read_only=True,
+    )
+    async with session_factory.session(rls_ctx) as session:
+        proj_row = (
+            await session.execute(
+                select(Project)
+                .join(ObjectRecord, ObjectRecord.id == Project.id)
+                .where(
+                    Project.id == share.project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if proj_row is None:
+            public_not_found()
+
+        effective_features = await get_project_effective_features(session, proj_row)
+        effective_views = tuple(
+            cast("PublicShareViewKey", v)
+            for v in share.raw_shared_views
+            if is_view_effectively_enabled(v, effective_features)
+        )
+        if not effective_views:
+            public_not_found()
+
+        effective_default: PublicShareViewKey = (
+            share.raw_default_view
+            if share.raw_default_view in effective_views
+            else effective_views[0]
+        )
+
+        yield PublicShareSessionBundle(
+            session=session,
+            share=share,
+            project=proj_row,
+            effective_views=effective_views,
+            effective_default_view=effective_default,
+        )
+
+
+def _require_view_enabled(bundle: PublicShareSessionBundle, view_key: str) -> None:
+    """Require a specific view key to be in effective_views, else 404."""
+    if view_key not in bundle.effective_views:
+        public_not_found()
+
+
+def _require_issues_access(bundle: PublicShareSessionBundle) -> None:
+    """Require at least one issue-bearing view to be enabled, else 404."""
+    if not (ISSUE_BEARING_VIEW_KEYS & set(bundle.effective_views)):
+        public_not_found()
+
+
+async def _load_project_taxonomies(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+) -> tuple[
+    list[PublicShareWorkflowState],
+    list[PublicSharePriority],
+    list[PublicShareLabel],
+]:
+    """Load workflow states, priorities, and labels for a project under RLS."""
+    states = list(
+        (
+            await session.execute(
+                select(WorkflowState)
+                .where(WorkflowState.project_id == project_id)
+                .order_by(WorkflowState.sort_order.asc(), WorkflowState.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    priorities = list(
+        (
+            await session.execute(
+                select(ProjectPriority)
+                .where(ProjectPriority.project_id == project_id)
+                .order_by(ProjectPriority.sort_order.asc(), ProjectPriority.label.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    labels = list(
+        (
+            await session.execute(
+                select(ProjectLabel)
+                .where(ProjectLabel.project_id == project_id)
+                .order_by(ProjectLabel.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    state_dtos = [
+        PublicShareWorkflowState(
+            id=s.id,
+            name=s.name,
+            state_group=s.state_group,
+            emoji=s.emoji,
+            color_hex=s.color_hex,
+            sort_order=s.sort_order,
+            is_default=s.is_default,
+        )
+        for s in states
+    ]
+    priority_dtos = [
+        PublicSharePriority(
+            id=p.id,
+            slug=p.slug,
+            label=p.label,
+            emoji=p.emoji,
+            color_hex=p.color_hex,
+            sort_order=p.sort_order,
+            is_default=p.is_default,
+        )
+        for p in priorities
+    ]
+    label_dtos = [
+        PublicShareLabel(
+            id=lbl.id,
+            name=lbl.name,
+            color_hex=lbl.color_hex,
+            exclusive_group=lbl.exclusive_group,
+        )
+        for lbl in labels
+    ]
+    return state_dtos, priority_dtos, label_dtos
+
+
+async def build_public_manifest(
+    bundle: PublicShareSessionBundle,
+) -> PublicShareManifestResponse:
+    """Assemble the unauthenticated bootstrap manifest for GET /api/v1/public/shares/{token}."""
+    project = bundle.project
+    policy = bundle.share.metadata_policy
+    state_dtos, priority_dtos, label_dtos = await _load_project_taxonomies(
+        bundle.session, project.id
+    )
+
+    icon_type = coerce_icon_type(project.icon_type)
+    icon_url: str | None = None
+    if icon_type == "image" and project.icon_storage_key:
+        if project.icon_sha256 is not None:
+            sha12 = bytes(project.icon_sha256).hex()[:12]
+            icon_url = f"/api/v1/public/shares/{bundle.share.token}/icon?v={sha12}"
+        else:
+            icon_url = f"/api/v1/public/shares/{bundle.share.token}/icon"
+
+    desc: str | None = None
+    if policy.show_descriptions:
+        desc = _format_public_markdown(project.description_markdown or "", policy)
+
+    return PublicShareManifestResponse(
+        project=PublicShareProjectMeta(
+            identifier=project.identifier,
+            name=project.name,
+            description_markdown=desc,
+            icon_type=icon_type,
+            icon_emoji=project.icon_emoji if icon_type == "emoji" else None,
+            icon_url=icon_url,
+            workflow_states=state_dtos,
+            priorities=priority_dtos,
+            labels=label_dtos,
+        ),
+        share_name=bundle.share.share_name,
+        default_view=bundle.effective_default_view,
+        shared_views=list(bundle.effective_views),
+        metadata_policy=policy,
+    )
+
+
+async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+    bundle: PublicShareSessionBundle,
+    rows: list[tuple[Issue, ObjectRecord]],
+) -> list[PublicShareIssueSummary]:
+    """Hydrate a batch of RLS-filtered active issues into strict PublicShareIssueSummary DTOs."""
+    if not rows:
+        return []
+
+    session = bundle.session
+    project = bundle.project
+    policy = bundle.share.metadata_policy
+    issue_ids = [iss.id for iss, _ in rows]
+
+    state_dtos, priority_dtos, label_dtos = await _load_project_taxonomies(session, project.id)
+    state_by_id = {s.id: s for s in state_dtos}
+    priority_by_id = {p.id: p for p in priority_dtos}
+    label_by_id = {lbl.id: lbl for lbl in label_dtos}
+
+    # Labels per issue
+    label_rows = (
+        await session.execute(
+            select(IssueLabel.issue_id, IssueLabel.label_id).where(
+                IssueLabel.issue_id.in_(issue_ids)
+            )
+        )
+    ).all()
+    labels_by_issue: dict[uuid.UUID, list[PublicShareLabel]] = {}
+    for iid, lid in label_rows:
+        if lid in label_by_id:
+            labels_by_issue.setdefault(iid, []).append(label_by_id[lid])
+
+    # Parent keys (restricted to active RLS-visible issues in same project)
+    parent_ids = {iss.parent_issue_id for iss, _ in rows if iss.parent_issue_id is not None}
+    parent_key_by_id: dict[uuid.UUID, str] = {}
+    if parent_ids:
+        p_rows = (
+            await session.execute(
+                select(ObjectRecord.id, ObjectRecord.canonical_key).where(
+                    ObjectRecord.id.in_(parent_ids),
+                    ObjectRecord.project_id == project.id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).all()
+        parent_key_by_id = {pid: str(ckey) for pid, ckey in p_rows}
+
+    # Cycles (only if cycles view enabled)
+    cycles_enabled = "cycles" in bundle.effective_views
+    cycle_name_by_id: dict[uuid.UUID, str] = {}
+    if cycles_enabled:
+        cycle_ids = {iss.cycle_id for iss, _ in rows if iss.cycle_id is not None}
+        if cycle_ids:
+            c_rows = (
+                await session.execute(
+                    select(Cycle.id, Cycle.name)
+                    .join(ObjectRecord, ObjectRecord.id == Cycle.id)
+                    .where(
+                        Cycle.id.in_(cycle_ids),
+                        ObjectRecord.deleted_at.is_(None),
+                    )
+                )
+            ).all()
+            cycle_name_by_id = {cid: str(cname) for cid, cname in c_rows}
+
+    # Modules (only if modules view enabled)
+    modules_enabled = "modules" in bundle.effective_views
+    modules_by_issue: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
+    if modules_enabled:
+        m_rows = (
+            await session.execute(
+                select(IssueModule.issue_id, Module.id, Module.name)
+                .join(Module, Module.id == IssueModule.module_id)
+                .join(ObjectRecord, ObjectRecord.id == Module.id)
+                .where(
+                    IssueModule.issue_id.in_(issue_ids),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(Module.name.asc())
+            )
+        ).all()
+        for iid, mid, mname in m_rows:
+            modules_by_issue.setdefault(iid, []).append((mid, str(mname)))
+
+    # Assignees (ONLY if show_assignees=True; display_name only, never email/UUID)
+    assignees_by_issue: dict[uuid.UUID, list[PublicShareAssignee]] = {}
+    if policy.show_assignees:
+        a_rows = (
+            await session.execute(
+                select(
+                    IssueAssignee.issue_id,
+                    IssueAssignee.principal_id,
+                    IssueAssignee.free_text_assignee,
+                    Principal.display_name,
+                )
+                .outerjoin(Principal, Principal.id == IssueAssignee.principal_id)
+                .where(IssueAssignee.issue_id.in_(issue_ids))
+                .order_by(IssueAssignee.created_at.asc())
+            )
+        ).all()
+        for iid, pid, free_text, disp_name in a_rows:
+            if pid is not None and disp_name:
+                assignees_by_issue.setdefault(iid, []).append(
+                    PublicShareAssignee(display_name=str(disp_name), kind="member")
+                )
+            elif free_text:
+                assignees_by_issue.setdefault(iid, []).append(
+                    PublicShareAssignee(display_name=str(free_text), kind="external")
+                )
+
+    # Static editable custom fields ONLY (NEVER scripted CustomFieldValue!)
+    cf_by_issue: dict[uuid.UUID, list[PublicShareCustomFieldValue]] = {}
+    if policy.show_fields:
+        cf_rows = (
+            await session.execute(
+                select(
+                    IssueCustomFieldValue.issue_id,
+                    CustomFieldDefinition.slug,
+                    CustomFieldDefinition.name,
+                    CustomFieldDefinition.output_format,
+                    IssueCustomFieldValue.value_json,
+                )
+                .join(
+                    CustomFieldDefinition,
+                    CustomFieldDefinition.id == IssueCustomFieldValue.field_id,
+                )
+                .where(
+                    IssueCustomFieldValue.issue_id.in_(issue_ids),
+                    CustomFieldDefinition.field_kind == "editable",
+                    CustomFieldDefinition.is_enabled.is_(True),
+                )
+                .order_by(CustomFieldDefinition.sort_order.asc(), CustomFieldDefinition.name.asc())
+            )
+        ).all()
+        for iid, slug, fname, out_fmt, val_json in cf_rows:
+            cf_by_issue.setdefault(iid, []).append(
+                PublicShareCustomFieldValue(
+                    slug=str(slug),
+                    name=str(fname),
+                    output_format=str(out_fmt),
+                    value=val_json,
+                )
+            )
+
+    items: list[PublicShareIssueSummary] = []
+    for iss, obj in rows:
+        st = state_by_id.get(iss.state_id)
+        pr = priority_by_id.get(iss.priority_id)
+        if st is None or pr is None:
+            continue
+
+        desc: str | None = None
+        if policy.show_descriptions:
+            desc = _format_public_markdown(iss.description_markdown or "", policy)
+
+        cycle_id = iss.cycle_id if cycles_enabled and iss.cycle_id in cycle_name_by_id else None
+        cycle_name = cycle_name_by_id.get(cycle_id) if cycle_id is not None else None
+
+        iss_mods = modules_by_issue.get(iss.id, [])
+        items.append(
+            PublicShareIssueSummary(
+                key=obj.canonical_key,
+                sequence_id=iss.sequence_id,
+                summary=iss.summary,
+                description_markdown=desc,
+                state=st,
+                priority=pr,
+                labels=labels_by_issue.get(iss.id, []),
+                assignees=assignees_by_issue.get(iss.id, []),
+                cycle_id=cycle_id,
+                cycle_name=cycle_name,
+                module_ids=[mid for mid, _ in iss_mods],
+                module_names=[mname for _, mname in iss_mods],
+                parent_issue_key=(
+                    parent_key_by_id.get(iss.parent_issue_id)
+                    if iss.parent_issue_id is not None
+                    else None
+                ),
+                start_date=iss.start_date,
+                due_date=iss.due_date,
+                board_rank=iss.board_rank,
+                custom_fields=cf_by_issue.get(iss.id, []),
+                created_at=obj.created_at,
+                updated_at=obj.updated_at,
+            )
+        )
+    return items
+
+
+async def list_public_issues(
+    bundle: PublicShareSessionBundle,
+    *,
+    state_id: uuid.UUID | None = None,
+    cycle_id: uuid.UUID | None = None,
+    module_id: uuid.UUID | None = None,
+    limit: int = 200,
+) -> PublicShareIssueListResponse:
+    """List RLS-visible, non-deleted issues for a public share."""
+    _require_issues_access(bundle)
+
+    stmt = (
+        select(Issue, ObjectRecord)
+        .join(ObjectRecord, ObjectRecord.id == Issue.id)
+        .where(
+            Issue.project_id == bundle.project.id,
+            ObjectRecord.deleted_at.is_(None),
+            ObjectRecord.archived_at.is_(None),
+        )
+    )
+    if state_id is not None:
+        stmt = stmt.where(Issue.state_id == state_id)
+    if cycle_id is not None:
+        if "cycles" not in bundle.effective_views:
+            public_not_found()
+        stmt = stmt.where(Issue.cycle_id == cycle_id)
+    if module_id is not None:
+        if "modules" not in bundle.effective_views:
+            public_not_found()
+        stmt = stmt.join(IssueModule, IssueModule.issue_id == Issue.id).where(
+            IssueModule.module_id == module_id
+        )
+
+    stmt = stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit)
+    rows = [(r[0], r[1]) for r in (await bundle.session.execute(stmt)).all()]
+    items = await _hydrate_public_issues(bundle, rows)
+    return PublicShareIssueListResponse(items=items, total=len(items))
+
+
+async def _resolve_public_issue_or_404(
+    bundle: PublicShareSessionBundle,
+    issue_key: str,
+) -> tuple[Issue, ObjectRecord]:
+    """Resolve an active, RLS-visible issue in the shared project by canonical key."""
+    clean_key = issue_key.strip().upper()
+    if not clean_key or len(clean_key) > 64:  # noqa: PLR2004
+        public_not_found()
+
+    row = (
+        await bundle.session.execute(
+            select(Issue, ObjectRecord)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.project_id == bundle.project.id,
+                ObjectRecord.canonical_key == clean_key,
+                ObjectRecord.deleted_at.is_(None),
+            )
+        )
+    ).first()
+    if row is None:
+        public_not_found()
+    return row[0], row[1]
+
+
+async def get_public_issue(
+    bundle: PublicShareSessionBundle,
+    issue_key: str,
+) -> PublicShareIssueSummary:
+    """Retrieve a single allowlisted public issue by key."""
+    _require_issues_access(bundle)
+    iss, obj = await _resolve_public_issue_or_404(bundle, issue_key)
+    items = await _hydrate_public_issues(bundle, [(iss, obj)])
+    if not items:
+        public_not_found()
+    return items[0]
+
+
+async def list_public_issue_comments(
+    bundle: PublicShareSessionBundle,
+    issue_key: str,
+) -> PublicShareCommentListResponse:
+    """List allowlisted comments for a public issue (404 when show_comments=False)."""
+    _require_issues_access(bundle)
+    policy = bundle.share.metadata_policy
+    if not policy.show_comments:
+        public_not_found()
+
+    iss, _obj = await _resolve_public_issue_or_404(bundle, issue_key)
+
+    comment_rows = (
+        await bundle.session.execute(
+            select(IssueComment, Principal.display_name)
+            .outerjoin(Principal, Principal.id == IssueComment.author_id)
+            .where(
+                IssueComment.issue_id == iss.id,
+                IssueComment.deleted_at.is_(None),
+            )
+            .order_by(IssueComment.created_at.asc(), IssueComment.id.asc())
+        )
+    ).all()
+
+    reactions_by_comment: dict[uuid.UUID, list[PublicShareReactionCount]] = {}
+    if policy.show_reactions and comment_rows:
+        comment_ids = [r[0].id for r in comment_rows]
+        rx_rows = (
+            await bundle.session.execute(
+                select(
+                    CommentReaction.comment_id,
+                    CommentReaction.emoji,
+                    func.count(CommentReaction.principal_id),
+                )
+                .where(CommentReaction.comment_id.in_(comment_ids))
+                .group_by(CommentReaction.comment_id, CommentReaction.emoji)
+                .order_by(CommentReaction.emoji.asc())
+            )
+        ).all()
+        for cid, emoji, cnt in rx_rows:
+            reactions_by_comment.setdefault(cid, []).append(
+                PublicShareReactionCount(emoji=str(emoji), count=int(cnt))
+            )
+
+    items: list[PublicShareComment] = []
+    for comment, disp_name in comment_rows:
+        author_name = (
+            str(disp_name) if (policy.show_assignees and disp_name) else REDACTED_ACTOR_NAME
+        )
+        items.append(
+            PublicShareComment(
+                id=comment.id,
+                parent_comment_id=comment.parent_comment_id,
+                author_display_name=author_name,
+                body_markdown=_format_public_markdown(comment.body_markdown, policy),
+                reactions=reactions_by_comment.get(comment.id, []),
+                created_at=comment.created_at,
+                edited_at=comment.edited_at,
+            )
+        )
+
+    return PublicShareCommentListResponse(items=items)
+
+
+def _lookup_name_by_uuid_str(mapping: Mapping[str, str], raw_val: object) -> str | None:
+    if raw_val is None:
+        return None
+    s = str(raw_val)
+    return mapping.get(s)
+
+
+def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
+    rec: ActivityRecord,
+    *,
+    issue_key: str,
+    policy: PublicShareMetadataPolicy,
+    cycles_enabled: bool,
+    state_names: Mapping[str, str],
+    priority_names: Mapping[str, str],
+    label_names: Mapping[str, str],
+    cycle_names: Mapping[str, str],
+    principal_names: Mapping[str, str],
+) -> tuple[str, dict[str, Any]] | None:
+    """Filter and scrub an ActivityRecord against the positive public allowlist."""
+    ev = rec.event_type
+    payload: dict[str, Any] = dict(rec.payload) if rec.payload else {}
+
+    if ev == "ISSUE_CREATED":
+        return "ISSUE_CREATED", {"key": issue_key}
+
+    if ev in ("ISSUE_STATE_CHANGED", "STATE_CHANGED"):
+        from_name = (
+            payload.get("from_state_name")
+            or _lookup_name_by_uuid_str(state_names, payload.get("from_state_id"))
+            or _lookup_name_by_uuid_str(state_names, payload.get("old"))
+        )
+        to_name = (
+            payload.get("to_state_name")
+            or _lookup_name_by_uuid_str(state_names, payload.get("to_state_id"))
+            or _lookup_name_by_uuid_str(state_names, payload.get("new"))
+        )
+        return "STATE_CHANGED", {"from_state": from_name, "to_state": to_name}
+
+    if ev == "PRIORITY_CHANGED":
+        from_p = (
+            payload.get("from_priority")
+            or _lookup_name_by_uuid_str(priority_names, payload.get("from_priority_id"))
+            or _lookup_name_by_uuid_str(priority_names, payload.get("old"))
+        )
+        to_p = (
+            payload.get("to_priority")
+            or _lookup_name_by_uuid_str(priority_names, payload.get("to_priority_id"))
+            or _lookup_name_by_uuid_str(priority_names, payload.get("new"))
+        )
+        return "PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p}
+
+    if ev == "ISSUE_FIELD_CHANGED":
+        field = str(payload.get("field", ""))
+        if field not in _ALLOWED_FIELD_CHANGE_KEYS:
+            return None
+        if field in ("priority_id", "priority"):
+            from_p = _lookup_name_by_uuid_str(priority_names, payload.get("old"))
+            to_p = _lookup_name_by_uuid_str(priority_names, payload.get("new"))
+            return "PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p}
+        from_s = _lookup_name_by_uuid_str(state_names, payload.get("old"))
+        to_s = _lookup_name_by_uuid_str(state_names, payload.get("new"))
+        return "STATE_CHANGED", {"from_state": from_s, "to_state": to_s}
+
+    if ev in ("ISSUE_LABELS_CHANGED", "LABEL_ADDED", "LABEL_REMOVED"):
+        added_raw = payload.get("added")
+        removed_raw = payload.get("removed")
+        added = [
+            label_names[str(x)]
+            for x in (added_raw if isinstance(added_raw, list) else [])
+            if str(x) in label_names
+        ]
+        removed = [
+            label_names[str(x)]
+            for x in (removed_raw if isinstance(removed_raw, list) else [])
+            if str(x) in label_names
+        ]
+        if ev == "LABEL_ADDED":
+            single = _lookup_name_by_uuid_str(label_names, payload.get("label_id"))
+            if single and single not in added:
+                added.append(single)
+            return "LABEL_ADDED", {"added": added}
+        if ev == "LABEL_REMOVED":
+            single = _lookup_name_by_uuid_str(label_names, payload.get("label_id"))
+            if single and single not in removed:
+                removed.append(single)
+            return "LABEL_REMOVED", {"removed": removed}
+        if added and not removed:
+            return "LABEL_ADDED", {"added": added}
+        if removed and not added:
+            return "LABEL_REMOVED", {"removed": removed}
+        return "LABEL_ADDED", {"added": added, "removed": removed}
+
+    if ev == "ISSUE_CYCLE_CHANGED":
+        if not cycles_enabled:
+            return None
+        from_c = _lookup_name_by_uuid_str(
+            cycle_names, payload.get("from_cycle_id") or payload.get("old")
+        )
+        to_c = _lookup_name_by_uuid_str(
+            cycle_names, payload.get("to_cycle_id") or payload.get("new")
+        )
+        return "ISSUE_CYCLE_CHANGED", {"from_cycle": from_c, "to_cycle": to_c}
+
+    if ev in ("ASSIGNEE_ADDED", "ASSIGNEE_REMOVED"):
+        if not policy.show_assignees:
+            return None
+        assignee_name = (
+            _lookup_name_by_uuid_str(principal_names, payload.get("principal_id"))
+            or payload.get("free_text_assignee")
+            or payload.get("display_name")
+        )
+        return ev, {"assignee_display_name": str(assignee_name) if assignee_name else None}
+
+    return None
+
+
+async def list_public_issue_history(  # noqa: C901
+    bundle: PublicShareSessionBundle,
+    issue_key: str,
+) -> PublicShareHistoryListResponse:
+    """List allowlisted scrubbed history events for a public issue (404 if show_history=False)."""
+    _require_issues_access(bundle)
+    policy = bundle.share.metadata_policy
+    if not policy.show_history:
+        public_not_found()
+
+    iss, obj = await _resolve_public_issue_or_404(bundle, issue_key)
+    allowed_types = set(_BASE_PUBLIC_HISTORY_EVENTS)
+    if policy.show_assignees:
+        allowed_types |= _ASSIGNEE_PUBLIC_HISTORY_EVENTS
+
+    act_rows = list(
+        (
+            await bundle.session.execute(
+                select(ActivityRecord)
+                .where(
+                    ActivityRecord.object_id == iss.id,
+                    ActivityRecord.event_type.in_(allowed_types),
+                    ActivityRecord.encryption_ver == 0,
+                )
+                .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    state_dtos, priority_dtos, label_dtos = await _load_project_taxonomies(
+        bundle.session, bundle.project.id
+    )
+    state_names = {str(s.id): s.name for s in state_dtos}
+    priority_names = {str(p.id): p.label for p in priority_dtos}
+    label_names = {str(lbl.id): lbl.name for lbl in label_dtos}
+
+    cycles_enabled = "cycles" in bundle.effective_views
+    cycle_names: dict[str, str] = {}
+    if cycles_enabled:
+        c_rows = (
+            await bundle.session.execute(
+                select(Cycle.id, Cycle.name)
+                .join(ObjectRecord, ObjectRecord.id == Cycle.id)
+                .where(Cycle.project_id == bundle.project.id, ObjectRecord.deleted_at.is_(None))
+            )
+        ).all()
+        cycle_names = {str(cid): str(cname) for cid, cname in c_rows}
+
+    principal_names: dict[str, str] = {}
+    if policy.show_assignees and act_rows:
+        needed_pids: set[uuid.UUID] = {r.actor_id for r in act_rows if r.actor_id is not None}
+        for r in act_rows:
+            if r.payload and r.payload.get("principal_id"):
+                try:
+                    needed_pids.add(uuid.UUID(str(r.payload["principal_id"])))
+                except ValueError:
+                    continue
+        if needed_pids:
+            p_rows = (
+                await bundle.session.execute(
+                    select(Principal.id, Principal.display_name).where(
+                        Principal.id.in_(needed_pids)
+                    )
+                )
+            ).all()
+            principal_names = {str(pid): str(dname) for pid, dname in p_rows}
+
+    items: list[PublicShareHistoryItem] = []
+    for rec in act_rows:
+        sanitized = _sanitize_history_record(
+            rec,
+            issue_key=obj.canonical_key,
+            policy=policy,
+            cycles_enabled=cycles_enabled,
+            state_names=state_names,
+            priority_names=priority_names,
+            label_names=label_names,
+            cycle_names=cycle_names,
+            principal_names=principal_names,
+        )
+        if sanitized is None:
+            continue
+        norm_event_type, summary_fields = sanitized
+        actor_name = REDACTED_ACTOR_NAME
+        if policy.show_assignees and rec.actor_id is not None:
+            actor_name = principal_names.get(str(rec.actor_id), REDACTED_ACTOR_NAME)
+
+        items.append(
+            PublicShareHistoryItem(
+                id=rec.id,
+                event_type=norm_event_type,
+                actor_display_name=actor_name,
+                summary_fields=summary_fields,
+                recorded_at=rec.recorded_at,
+            )
+        )
+
+    return PublicShareHistoryListResponse(items=items)
+
+
+async def list_public_cycles(bundle: PublicShareSessionBundle) -> PublicShareCycleListResponse:
+    """List RLS-visible, non-deleted project cycles when cycles view is enabled."""
+    _require_view_enabled(bundle, "cycles")
+
+    cycles = list(
+        (
+            await bundle.session.execute(
+                select(Cycle)
+                .join(ObjectRecord, ObjectRecord.id == Cycle.id)
+                .where(
+                    Cycle.project_id == bundle.project.id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(Cycle.start_date.asc().nulls_last(), Cycle.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    counts: dict[uuid.UUID, tuple[int, int]] = {}
+    if cycles:
+        cycle_ids = [c.id for c in cycles]
+        issue_rows = (
+            await bundle.session.execute(
+                select(Issue.cycle_id, WorkflowState.state_group)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .join(WorkflowState, WorkflowState.id == Issue.state_id)
+                .where(
+                    Issue.cycle_id.in_(cycle_ids),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).all()
+        totals: dict[uuid.UUID, int] = {}
+        done: dict[uuid.UUID, int] = {}
+        for cid, sgroup in issue_rows:
+            if cid is None:
+                continue
+            totals[cid] = totals.get(cid, 0) + 1
+            if sgroup == "completed":
+                done[cid] = done.get(cid, 0) + 1
+        counts = {cid: (totals.get(cid, 0), done.get(cid, 0)) for cid in cycle_ids}
+
+    return PublicShareCycleListResponse(
+        items=[
+            PublicShareCycle(
+                id=c.id,
+                name=c.name,
+                status=c.status,
+                start_date=c.start_date,
+                end_date=c.end_date,
+                issue_count=counts.get(c.id, (0, 0))[0],
+                completed_count=counts.get(c.id, (0, 0))[1],
+            )
+            for c in cycles
+        ]
+    )
+
+
+async def list_public_modules(bundle: PublicShareSessionBundle) -> PublicShareModuleListResponse:
+    """List RLS-visible, non-deleted project modules when modules view is enabled."""
+    _require_view_enabled(bundle, "modules")
+    policy = bundle.share.metadata_policy
+
+    mod_rows = (
+        await bundle.session.execute(
+            select(Module, Principal.display_name)
+            .join(ObjectRecord, ObjectRecord.id == Module.id)
+            .outerjoin(Principal, Principal.id == Module.lead_principal_id)
+            .where(
+                Module.project_id == bundle.project.id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .order_by(Module.name.asc())
+        )
+    ).all()
+
+    counts: dict[uuid.UUID, tuple[int, int]] = {}
+    if mod_rows:
+        mod_ids = [r[0].id for r in mod_rows]
+        im_rows = (
+            await bundle.session.execute(
+                select(IssueModule.module_id, WorkflowState.state_group)
+                .join(Issue, Issue.id == IssueModule.issue_id)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .join(WorkflowState, WorkflowState.id == Issue.state_id)
+                .where(
+                    IssueModule.module_id.in_(mod_ids),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).all()
+        totals: dict[uuid.UUID, int] = {}
+        done: dict[uuid.UUID, int] = {}
+        for mid, sgroup in im_rows:
+            totals[mid] = totals.get(mid, 0) + 1
+            if sgroup == "completed":
+                done[mid] = done.get(mid, 0) + 1
+        counts = {mid: (totals.get(mid, 0), done.get(mid, 0)) for mid in mod_ids}
+
+    items: list[PublicShareModule] = []
+    for mod, lead_disp in mod_rows:
+        desc: str | None = None
+        if policy.show_descriptions:
+            desc = _format_public_markdown(mod.description_markdown or "", policy)
+        lead_name: str | None = None
+        if mod.lead_principal_id is not None:
+            lead_name = (
+                str(lead_disp) if (policy.show_assignees and lead_disp) else REDACTED_ACTOR_NAME
+            )
+        items.append(
+            PublicShareModule(
+                id=mod.id,
+                name=mod.name,
+                status=mod.status,
+                description_markdown=desc,
+                lead_display_name=lead_name,
+                start_date=mod.start_date,
+                target_date=mod.target_date,
+                issue_count=counts.get(mod.id, (0, 0))[0],
+                completed_count=counts.get(mod.id, (0, 0))[1],
+            )
+        )
+
+    return PublicShareModuleListResponse(items=items)
+
+
+async def list_public_docs(bundle: PublicShareSessionBundle) -> PublicShareDocListResponse:
+    """List RLS-visible, non-deleted project docs and their pages when project_docs is enabled."""
+    _require_view_enabled(bundle, "project_docs")
+    policy = bundle.share.metadata_policy
+
+    doc_rows = (
+        await bundle.session.execute(
+            select(Doc, ObjectRecord.updated_at)
+            .join(ObjectRecord, ObjectRecord.id == Doc.id)
+            .where(
+                Doc.project_id == bundle.project.id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .order_by(Doc.title.asc(), Doc.id.asc())
+        )
+    ).all()
+
+    pages_by_doc: dict[uuid.UUID, list[PublicSharePage]] = {}
+    if doc_rows:
+        doc_ids = [r[0].id for r in doc_rows]
+        page_rows = (
+            await bundle.session.execute(
+                select(Page, ObjectRecord.updated_at)
+                .join(ObjectRecord, ObjectRecord.id == Page.id)
+                .where(
+                    Page.doc_id.in_(doc_ids),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(Page.sort_rank.asc(), Page.title.asc())
+            )
+        ).all()
+        for pg, pg_updated in page_rows:
+            pages_by_doc.setdefault(pg.doc_id, []).append(
+                PublicSharePage(
+                    id=pg.id,
+                    parent_page_id=pg.parent_page_id,
+                    title=pg.title,
+                    body_markdown=_format_public_markdown(pg.body_markdown or "", policy),
+                    sort_rank=pg.sort_rank,
+                    updated_at=pg_updated,
+                )
+            )
+
+    return PublicShareDocListResponse(
+        items=[
+            PublicShareDoc(
+                id=doc.id,
+                title=doc.title,
+                body_markdown=_format_public_markdown(doc.body_markdown or "", policy),
+                pages=pages_by_doc.get(doc.id, []),
+                updated_at=doc_updated,
+            )
+            for doc, doc_updated in doc_rows
+        ]
+    )
+
+
+async def list_public_stickies(bundle: PublicShareSessionBundle) -> PublicShareStickyListResponse:
+    """List RLS-visible, non-deleted project stickies when project_stickies is enabled."""
+    _require_view_enabled(bundle, "project_stickies")
+    policy = bundle.share.metadata_policy
+
+    sticky_rows = (
+        await bundle.session.execute(
+            select(Sticky, ObjectRecord.display_title, ObjectRecord.updated_at)
+            .join(ObjectRecord, ObjectRecord.id == Sticky.id)
+            .where(
+                Sticky.project_id == bundle.project.id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .order_by(Sticky.sort_rank.asc(), ObjectRecord.created_at.asc())
+        )
+    ).all()
+
+    return PublicShareStickyListResponse(
+        items=[
+            PublicShareSticky(
+                id=stk.id,
+                title=str(disp_title),
+                body_markdown=_format_public_markdown(stk.body_markdown or "", policy),
+                color_token=stk.color_token,
+                sort_rank=stk.sort_rank,
+                updated_at=stk_updated,
+            )
+            for stk, disp_title, stk_updated in sticky_rows
+        ]
+    )
+
+
+async def list_public_views(bundle: PublicShareSessionBundle) -> PublicShareSavedViewListResponse:
+    """List RLS-visible, non-deleted, non-private project saved views."""
+    _require_view_enabled(bundle, "saved_views")
+    policy = bundle.share.metadata_policy
+
+    view_rows = list(
+        (
+            await bundle.session.execute(
+                select(View)
+                .join(ObjectRecord, ObjectRecord.id == View.id)
+                .where(
+                    View.project_id == bundle.project.id,
+                    View.visibility != "private",
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(View.sort_rank.asc(), View.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    items: list[PublicShareSavedView] = []
+    for vw in view_rows:
+        filters = dict(vw.filters_json) if vw.filters_json else {}
+        if not policy.show_assignees:
+            filters.pop("assignee_ids", None)
+        summary_md: str | None = None
+        if policy.show_descriptions and vw.summary_markdown:
+            summary_md = _format_public_markdown(vw.summary_markdown, policy)
+        items.append(
+            PublicShareSavedView(
+                id=vw.id,
+                name=vw.name,
+                summary_markdown=summary_md,
+                layout=str(vw.layout.value if hasattr(vw.layout, "value") else vw.layout),
+                group_by=vw.group_by,
+                sub_group_by=vw.sub_group_by,
+                filters=filters,
+                display_props=(dict(vw.display_props_json) if vw.display_props_json else {}),
+                sort_rank=vw.sort_rank,
+            )
+        )
+
+    return PublicShareSavedViewListResponse(items=items)
+
+
+async def get_public_analytics(  # noqa: PLR0913
+    bundle: PublicShareSessionBundle,
+    *,
+    window_days: int = 90,
+    horizon_days: int = 14,
+    target_items: int = 20,
+    trials: int = 10000,
+    seed: int | None = None,
+) -> PublicShareAnalyticsResponse:
+    """Compute allowlisted flow telemetry metrics when analytics view is enabled."""
+    _require_view_enabled(bundle, "analytics")
+
+    metrics = await compute_project_flow_metrics(
+        session=bundle.session,
+        project_id=bundle.project.id,
+        window_days=window_days,
+        horizon_days=horizon_days,
+        target_items=target_items,
+        seed=seed,
+        trials=trials,
+    )
+
+    active_keys = {
+        str(k)
+        for (k,) in (
+            await bundle.session.execute(
+                select(ObjectRecord.canonical_key)
+                .join(Issue, Issue.id == ObjectRecord.id)
+                .where(
+                    Issue.project_id == bundle.project.id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).all()
+    }
+
+    safe_points = [
+        PublicShareCycleLeadPoint(
+            issue_key=pt.issue_key,
+            title=pt.title,
+            completed_at=pt.completed_at,
+            cycle_time_days=pt.cycle_time_days,
+            lead_time_days=pt.lead_time_days,
+        )
+        for pt in metrics.cycle_lead_time.points
+        if pt.issue_key in active_keys
+    ]
+    safe_wip = [
+        PublicShareAgingWipIssue(
+            issue_key=item.issue_key,
+            title=item.title,
+            state_name=item.state_name,
+            state_color_hex=item.state_color_hex,
+            age_in_current_state_hours=item.age_in_current_state_hours,
+            total_wip_hours=item.total_wip_hours,
+            state_entered_at=item.state_entered_at,
+            first_started_at=item.first_started_at,
+        )
+        for item in metrics.aging_wip.active_issues
+        if item.issue_key in active_keys
+    ]
+
+    return PublicShareAnalyticsResponse(
+        project_key=metrics.project_key,
+        window_days=metrics.window_days,
+        cfd=metrics.cfd,
+        cycle_lead_time=PublicShareCycleLeadMetrics(
+            points=safe_points,
+            cycle_time_percentiles=metrics.cycle_lead_time.cycle_time_percentiles,
+            lead_time_percentiles=metrics.cycle_lead_time.lead_time_percentiles,
+            total_completed_in_window=len(safe_points),
+        ),
+        aging_wip=PublicShareAgingWipMetrics(
+            active_issues=safe_wip,
+            column_thresholds=metrics.aging_wip.column_thresholds,
+            total_active_wip=len(safe_wip),
+        ),
+        monte_carlo=metrics.monte_carlo,
+    )
+
+
+async def _is_attachment_actively_referenced(  # noqa: C901, PLR0911
+    bundle: PublicShareSessionBundle,
+    attachment: Attachment,
+) -> bool:
+    """Verify attachment belongs to an active, RLS-visible, policy-enabled project entity."""
+    session = bundle.session
+    project_id = bundle.project.id
+    policy = bundle.share.metadata_policy
+    issues_enabled = bool(ISSUE_BEARING_VIEW_KEYS & set(bundle.effective_views))
+
+    if attachment.issue_id is not None:
+        if not issues_enabled:
+            return False
+        visible_issue = (
+            await session.execute(
+                select(Issue.id)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .where(
+                    Issue.id == attachment.issue_id,
+                    Issue.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        return visible_issue is not None
+
+    # Unattached (project-scoped) attachment must be actively referenced in an enabled surface
+    needle = f"%{attachment.id}%"
+    if issues_enabled and policy.show_descriptions:
+        found_issue = (
+            await session.execute(
+                select(Issue.id)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .where(
+                    Issue.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                    Issue.description_markdown.ilike(needle),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if found_issue is not None:
+            return True
+
+    if issues_enabled and policy.show_comments:
+        found_comment = (
+            await session.execute(
+                select(IssueComment.id)
+                .join(Issue, Issue.id == IssueComment.issue_id)
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .where(
+                    Issue.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                    IssueComment.deleted_at.is_(None),
+                    IssueComment.body_markdown.ilike(needle),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if found_comment is not None:
+            return True
+
+    if "project_docs" in bundle.effective_views:
+        found_doc = (
+            await session.execute(
+                select(Doc.id)
+                .join(ObjectRecord, ObjectRecord.id == Doc.id)
+                .where(
+                    Doc.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                    Doc.body_markdown.ilike(needle),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if found_doc is not None:
+            return True
+
+        found_page = (
+            await session.execute(
+                select(Page.id)
+                .join(Doc, Doc.id == Page.doc_id)
+                .join(ObjectRecord, ObjectRecord.id == Page.id)
+                .where(
+                    Doc.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                    Page.body_markdown.ilike(needle),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if found_page is not None:
+            return True
+
+    if "project_stickies" in bundle.effective_views:
+        found_sticky = (
+            await session.execute(
+                select(Sticky.id)
+                .join(ObjectRecord, ObjectRecord.id == Sticky.id)
+                .where(
+                    Sticky.project_id == project_id,
+                    ObjectRecord.deleted_at.is_(None),
+                    Sticky.body_markdown.ilike(needle),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if found_sticky is not None:
+            return True
+
+    return False
+
+
+async def get_public_attachment_or_404(
+    bundle: PublicShareSessionBundle,
+    attachment_id: uuid.UUID,
+) -> Attachment:
+    """Resolve an active, project-scoped, actively-referenced attachment or raise 404."""
+    if not bundle.share.metadata_policy.show_attachments:
+        public_not_found()
+
+    attachment = (
+        await bundle.session.execute(
+            select(Attachment).where(
+                Attachment.id == attachment_id,
+                Attachment.project_id == bundle.project.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if attachment is None:
+        public_not_found()
+
+    if not await _is_attachment_actively_referenced(bundle, attachment):
+        public_not_found()
+
+    return attachment

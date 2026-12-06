@@ -1,0 +1,664 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+"""Pydantic v2 schemas for multi-preset public project shares (KAN-604).
+
+All public wire DTOs enforce ``ConfigDict(extra="forbid")`` as strict allowlists:
+no emails, principal UUIDs, OAuth subjects, internal admin descriptions, scripted
+custom fields, private views, workflow gate transcripts, or raw audit hashes may
+cross the unauthenticated response boundary.
+"""
+
+from __future__ import annotations
+
+import uuid  # noqa: TC003  # Runtime Pydantic field resolution
+from datetime import date, datetime  # noqa: TC003  # Runtime Pydantic field resolution
+from typing import Any, Final, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from kanban.api.v1.schemas.flow_metrics import (  # noqa: TC001  # Runtime Pydantic field resolution
+    CfdSeries,
+    ColumnAgingThresholds,
+    MonteCarloForecast,
+    PercentileValues,
+)
+
+PUBLIC_SHARE_VIEW_KEYS: Final[tuple[str, ...]] = (
+    "list",
+    "board",
+    "table",
+    "calendar",
+    "timeline",
+    "cycles",
+    "modules",
+    "project_docs",
+    "project_stickies",
+    "analytics",
+    "saved_views",
+)
+
+ISSUE_BEARING_VIEW_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "list",
+        "board",
+        "table",
+        "calendar",
+        "timeline",
+        "cycles",
+        "modules",
+        "saved_views",
+    }
+)
+
+MAX_ACTIVE_SHARES_PER_PROJECT: Final[int] = 25
+MAX_SHARE_NAME_LENGTH: Final[int] = 80
+MAX_SHARE_DESCRIPTION_LENGTH: Final[int] = 280
+
+PublicShareViewKey = Literal[
+    "list",
+    "board",
+    "table",
+    "calendar",
+    "timeline",
+    "cycles",
+    "modules",
+    "project_docs",
+    "project_stickies",
+    "analytics",
+    "saved_views",
+]
+
+
+class PublicShareMetadataPolicy(BaseModel):
+    """Granular metadata disclosure toggles for a public project share link."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    show_descriptions: bool = Field(
+        default=True,
+        description="Expose canonical Markdown descriptions on project, issues, and modules.",
+    )
+    show_fields: bool = Field(
+        default=True,
+        description="Expose static editable custom field values (never scripted fields).",
+    )
+    show_assignees: bool = Field(
+        default=False,
+        description="Expose display names of assignees and actors (never emails or UUIDs).",
+    )
+    show_comments: bool = Field(
+        default=False,
+        description="Expose read-only issue comments endpoint.",
+    )
+    show_reactions: bool = Field(
+        default=False,
+        description="Expose aggregate emoji reaction counts on comments (requires show_comments).",
+    )
+    show_history: bool = Field(
+        default=False,
+        description="Expose allowlisted issue history events (never gates or system events).",
+    )
+    show_attachments: bool = Field(
+        default=False,
+        description="Allow serving active project attachments and retain inline attachment URIs.",
+    )
+
+    @model_validator(mode="after")
+    def _validate_reactions_require_comments(self) -> Self:
+        if self.show_reactions and not self.show_comments:
+            msg = "show_reactions=true requires show_comments=true"
+            raise ValueError(msg)
+        return self
+
+
+class PublicShareMetadataPolicyPatch(BaseModel):
+    """Partial update payload for public share metadata disclosure toggles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    show_descriptions: bool | None = None
+    show_fields: bool | None = None
+    show_assignees: bool | None = None
+    show_comments: bool | None = None
+    show_reactions: bool | None = None
+    show_history: bool | None = None
+    show_attachments: bool | None = None
+
+
+class PublicShareCreateRequest(BaseModel):
+    """Workspace-Admin AAL2 payload to create a new public project share preset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        min_length=1,
+        max_length=MAX_SHARE_NAME_LENGTH,
+        description="Unique active share preset label (1-80 chars).",
+    )
+    description: str | None = Field(
+        default=None,
+        max_length=MAX_SHARE_DESCRIPTION_LENGTH,
+        description="Optional internal admin note (never exposed on public endpoints).",
+    )
+    shared_views: list[PublicShareViewKey] = Field(
+        min_length=1,
+        description="Non-empty list of project views enabled for this share preset.",
+    )
+    default_view: PublicShareViewKey = Field(
+        description="Initial landing view; must be included in shared_views.",
+    )
+    metadata_policy: PublicShareMetadataPolicy = Field(
+        default_factory=PublicShareMetadataPolicy,
+        description="Metadata disclosure policy toggles.",
+    )
+    acknowledged_public_exposure: Literal[True] = Field(
+        description="Explicit administrator acknowledgement of unauthenticated public access.",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, val: str) -> str:
+        clean = val.strip()
+        if not (1 <= len(clean) <= MAX_SHARE_NAME_LENGTH):
+            msg = f"Share name must be between 1 and {MAX_SHARE_NAME_LENGTH} characters"
+            raise ValueError(msg)
+        return clean
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        clean = val.strip()
+        if not clean:
+            return None
+        if len(clean) > MAX_SHARE_DESCRIPTION_LENGTH:
+            msg = f"Description cannot exceed {MAX_SHARE_DESCRIPTION_LENGTH} characters"
+            raise ValueError(msg)
+        return clean
+
+    @field_validator("shared_views")
+    @classmethod
+    def _dedupe_views(cls, views: list[PublicShareViewKey]) -> list[PublicShareViewKey]:
+        deduped: list[PublicShareViewKey] = []
+        seen: set[str] = set()
+        for view in views:
+            if view not in seen:
+                seen.add(view)
+                deduped.append(view)
+        if not deduped:
+            msg = "shared_views must contain at least one view"
+            raise ValueError(msg)
+        return deduped
+
+    @model_validator(mode="after")
+    def _validate_default_in_shared(self) -> Self:
+        if self.default_view not in self.shared_views:
+            msg = "default_view must be included in shared_views"
+            raise ValueError(msg)
+        return self
+
+
+class PublicShareUpdateRequest(BaseModel):
+    """Workspace-Admin AAL2 payload to update an active public project share preset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=MAX_SHARE_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=MAX_SHARE_DESCRIPTION_LENGTH)
+    shared_views: list[PublicShareViewKey] | None = Field(default=None, min_length=1)
+    default_view: PublicShareViewKey | None = None
+    metadata_policy: PublicShareMetadataPolicyPatch | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        clean = val.strip()
+        if not (1 <= len(clean) <= MAX_SHARE_NAME_LENGTH):
+            msg = f"Share name must be between 1 and {MAX_SHARE_NAME_LENGTH} characters"
+            raise ValueError(msg)
+        return clean
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        clean = val.strip()
+        if not clean:
+            return None
+        if len(clean) > MAX_SHARE_DESCRIPTION_LENGTH:
+            msg = f"Description cannot exceed {MAX_SHARE_DESCRIPTION_LENGTH} characters"
+            raise ValueError(msg)
+        return clean
+
+    @field_validator("shared_views")
+    @classmethod
+    def _dedupe_views(
+        cls, views: list[PublicShareViewKey] | None
+    ) -> list[PublicShareViewKey] | None:
+        if views is None:
+            return None
+        deduped: list[PublicShareViewKey] = []
+        seen: set[str] = set()
+        for view in views:
+            if view not in seen:
+                seen.add(view)
+                deduped.append(view)
+        if not deduped:
+            msg = "shared_views must contain at least one view"
+            raise ValueError(msg)
+        return deduped
+
+
+class PublicShareAdminResponse(BaseModel):
+    """Administrative representation of a project public share preset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    description: str | None = None
+    shared_views: list[PublicShareViewKey]
+    default_view: PublicShareViewKey
+    metadata_policy: PublicShareMetadataPolicy
+    share_url: str | None = Field(
+        default=None,
+        description="Unsealed public share URL (populated ONLY for active shares).",
+    )
+    share_path: str | None = Field(
+        default=None,
+        description="Relative public share path (populated ONLY for active shares).",
+    )
+    is_revoked: bool
+    created_by_id: uuid.UUID
+    acknowledged_at: datetime
+    acknowledged_by_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    revoked_at: datetime | None = None
+    revoked_by_id: uuid.UUID | None = None
+
+
+class PublicShareAdminListResponse(BaseModel):
+    """List response for project public shares returned to authorized admins."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareAdminResponse]
+    active_count: int
+    max_active_shares: int = MAX_ACTIVE_SHARES_PER_PROJECT
+
+
+class PublicShareRevokeAllResponse(BaseModel):
+    """Summary returned after bulk revoking active public shares on a project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revoked_count: int
+
+
+# ---------------------------------------------------------------------------
+# Strict Unauthenticated Public Wire Allowlist DTOs (Zero PII / Zero Leaks)
+# ---------------------------------------------------------------------------
+
+
+class PublicShareWorkflowState(BaseModel):
+    """Allowlisted workflow state metadata exposed on a public share."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    state_group: str
+    emoji: str | None = None
+    color_hex: str
+    sort_order: int
+    is_default: bool
+
+
+class PublicSharePriority(BaseModel):
+    """Allowlisted priority metadata exposed on a public share."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    slug: str
+    label: str
+    emoji: str | None = None
+    color_hex: str
+    sort_order: int
+    is_default: bool
+
+
+class PublicShareLabel(BaseModel):
+    """Allowlisted label metadata exposed on a public share."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    color_hex: str
+    exclusive_group: str | None = None
+
+
+class PublicShareProjectMeta(BaseModel):
+    """Allowlisted project metadata exposed in the public bootstrap manifest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    identifier: str
+    name: str
+    description_markdown: str | None = None
+    icon_type: Literal["letters", "emoji", "image"]
+    icon_emoji: str | None = None
+    icon_url: str | None = None
+    workflow_states: list[PublicShareWorkflowState]
+    priorities: list[PublicSharePriority]
+    labels: list[PublicShareLabel]
+
+
+class PublicShareManifestResponse(BaseModel):
+    """Bootstrap manifest returned by GET /api/v1/public/shares/{token}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project: PublicShareProjectMeta
+    share_name: str
+    default_view: PublicShareViewKey
+    shared_views: list[PublicShareViewKey]
+    metadata_policy: PublicShareMetadataPolicy
+
+
+class PublicShareAssignee(BaseModel):
+    """Allowlisted assignee summary without principal UUIDs, emails, or OAuth subjects."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str
+    kind: Literal["member", "external"]
+
+
+class PublicShareCustomFieldValue(BaseModel):
+    """Static editable custom field value exposed when show_fields=True."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    name: str
+    output_format: str
+    value: Any
+
+
+class PublicShareIssueSummary(BaseModel):
+    """Allowlisted issue representation for public list/board/table/calendar/timeline views."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    sequence_id: int
+    summary: str
+    description_markdown: str | None = None
+    state: PublicShareWorkflowState
+    priority: PublicSharePriority
+    labels: list[PublicShareLabel] = Field(default_factory=list)
+    assignees: list[PublicShareAssignee] = Field(default_factory=list)
+    cycle_id: uuid.UUID | None = None
+    cycle_name: str | None = None
+    module_ids: list[uuid.UUID] = Field(default_factory=list)
+    module_names: list[str] = Field(default_factory=list)
+    parent_issue_key: str | None = None
+    start_date: date | None = None
+    due_date: date | None = None
+    board_rank: str
+    custom_fields: list[PublicShareCustomFieldValue] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class PublicShareIssueListResponse(BaseModel):
+    """Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareIssueSummary]
+    total: int
+
+
+class PublicShareReactionCount(BaseModel):
+    """Aggregated reaction count without disclosing individual reacting principals."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    emoji: str
+    count: int
+
+
+class PublicShareComment(BaseModel):
+    """Allowlisted public issue comment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    parent_comment_id: uuid.UUID | None = None
+    author_display_name: str
+    body_markdown: str
+    reactions: list[PublicShareReactionCount] = Field(default_factory=list)
+    created_at: datetime
+    edited_at: datetime | None = None
+
+
+class PublicShareCommentListResponse(BaseModel):
+    """List of allowlisted comments for a public shared issue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareComment]
+
+
+class PublicShareHistoryItem(BaseModel):
+    """Allowlisted, scrubbed issue history event."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    event_type: str
+    actor_display_name: str
+    summary_fields: dict[str, Any] = Field(default_factory=dict)
+    recorded_at: datetime
+
+
+class PublicShareHistoryListResponse(BaseModel):
+    """List of allowlisted history events for a public shared issue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareHistoryItem]
+
+
+class PublicShareCycle(BaseModel):
+    """Allowlisted cycle summary for public share view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    status: str
+    start_date: date | None = None
+    end_date: date | None = None
+    issue_count: int = 0
+    completed_count: int = 0
+
+
+class PublicShareCycleListResponse(BaseModel):
+    """List of allowlisted project cycles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareCycle]
+
+
+class PublicShareModule(BaseModel):
+    """Allowlisted module summary for public share view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    status: str
+    description_markdown: str | None = None
+    lead_display_name: str | None = None
+    start_date: date | None = None
+    target_date: date | None = None
+    issue_count: int = 0
+    completed_count: int = 0
+
+
+class PublicShareModuleListResponse(BaseModel):
+    """List of allowlisted project modules."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareModule]
+
+
+class PublicSharePage(BaseModel):
+    """Allowlisted page inside a public project doc."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    parent_page_id: uuid.UUID | None = None
+    title: str
+    body_markdown: str
+    sort_rank: str
+    updated_at: datetime
+
+
+class PublicShareDoc(BaseModel):
+    """Allowlisted project document with its non-deleted pages."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    title: str
+    body_markdown: str
+    pages: list[PublicSharePage] = Field(default_factory=list)
+    updated_at: datetime
+
+
+class PublicShareDocListResponse(BaseModel):
+    """List of allowlisted project docs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareDoc]
+
+
+class PublicShareSticky(BaseModel):
+    """Allowlisted project sticky note."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    title: str
+    body_markdown: str
+    color_token: str
+    sort_rank: str
+    updated_at: datetime
+
+
+class PublicShareStickyListResponse(BaseModel):
+    """List of allowlisted project stickies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareSticky]
+
+
+class PublicShareSavedView(BaseModel):
+    """Allowlisted non-private saved view definition."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    summary_markdown: str | None = None
+    layout: str
+    group_by: str | None = None
+    sub_group_by: str | None = None
+    filters: dict[str, Any] = Field(default_factory=dict)
+    display_props: dict[str, Any] = Field(default_factory=dict)
+    sort_rank: str
+
+
+class PublicShareSavedViewListResponse(BaseModel):
+    """List of allowlisted project saved views."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PublicShareSavedView]
+
+
+class PublicShareCycleLeadPoint(BaseModel):
+    """Allowlisted cycle/lead time scatterplot point without internal UUIDs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issue_key: str
+    title: str
+    completed_at: str
+    cycle_time_days: float
+    lead_time_days: float
+
+
+class PublicShareCycleLeadMetrics(BaseModel):
+    """Allowlisted cycle/lead time metrics."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    points: list[PublicShareCycleLeadPoint]
+    cycle_time_percentiles: PercentileValues
+    lead_time_percentiles: PercentileValues
+    total_completed_in_window: int
+
+
+class PublicShareAgingWipIssue(BaseModel):
+    """Allowlisted aging WIP item without internal issue UUID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issue_key: str
+    title: str
+    state_name: str
+    state_color_hex: str
+    age_in_current_state_hours: float
+    total_wip_hours: float
+    state_entered_at: str
+    first_started_at: str
+
+
+class PublicShareAgingWipMetrics(BaseModel):
+    """Allowlisted aging WIP metrics."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    active_issues: list[PublicShareAgingWipIssue]
+    column_thresholds: dict[str, ColumnAgingThresholds]
+    total_active_wip: int
+
+
+class PublicShareAnalyticsResponse(BaseModel):
+    """Allowlisted flow telemetry response for public analytics view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_key: str
+    window_days: int
+    cfd: CfdSeries
+    cycle_lead_time: PublicShareCycleLeadMetrics
+    aging_wip: PublicShareAgingWipMetrics
+    monte_carlo: MonteCarloForecast
