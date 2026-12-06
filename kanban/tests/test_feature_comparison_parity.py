@@ -331,7 +331,7 @@ def test_codebase_metrics_parity() -> None:
 
     readme_text = README_PATH.read_text(encoding="utf-8")
     assert "98 SQLAlchemy 2.0 models" in readme_text
-    assert "98 Alembic single-head migrations" in readme_text
+    assert "99 Alembic single-head migrations" in readme_text
     assert "327" in readme_text
     assert "434" in readme_text
     assert "454" in readme_text

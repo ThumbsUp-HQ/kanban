@@ -28,10 +28,6 @@ class WorkspaceSettings(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    display_name: Mapped[str] = mapped_column(
-        Text,
-        nullable=False,
-    )
     default_project_visibility: Mapped[str] = mapped_column(
         Text,
         nullable=False,
@@ -125,10 +121,6 @@ class WorkspaceSettings(Base):
     )
 
     __table_args__ = (
-        CheckConstraint(
-            "char_length(display_name) BETWEEN 1 AND 80",
-            name="workspace_settings_display_name_check",
-        ),
         CheckConstraint(
             "default_project_visibility IN ('private','workspace')",
             name="workspace_settings_default_project_visibility_check",

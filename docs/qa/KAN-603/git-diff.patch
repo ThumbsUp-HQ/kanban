@@ -1,0 +1,1803 @@
+diff --git a/README.md b/README.md
+index 9785dc2c..d6b17741 100644
+--- a/README.md
++++ b/README.md
+@@ -194,7 +194,7 @@ flowchart LR
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 98 SQLAlchemy 2.0 models, 98 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 98 SQLAlchemy 2.0 models, 99 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+ | **`kanban/`** | FastAPI app (`327` paths, `434` operations, `454` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
+diff --git a/database/migrations/sql/p6_36_drop_workspace_settings_display_name.down.sql b/database/migrations/sql/p6_36_drop_workspace_settings_display_name.down.sql
+new file mode 100644
+index 00000000..588e192f
+--- /dev/null
++++ b/database/migrations/sql/p6_36_drop_workspace_settings_display_name.down.sql
+@@ -0,0 +1,52 @@
++-- KAN-603 rollback: Re-add workspace_settings.display_name, backfill from
++-- workspaces.name (clamped to 80 chars), restore NOT NULL + CHECK constraint,
++-- and restore initialize_workspace_settings() trigger function.
++
++ALTER TABLE workspace_settings
++    ADD COLUMN display_name TEXT;
++
++UPDATE workspace_settings AS ws
++SET display_name = substring(w.name FROM 1 FOR 80)
++FROM workspaces AS w
++WHERE w.id = ws.workspace_id;
++
++UPDATE workspace_settings
++SET display_name = 'Workspace'
++WHERE display_name IS NULL OR char_length(display_name) < 1;
++
++ALTER TABLE workspace_settings
++    ALTER COLUMN display_name SET NOT NULL,
++    ADD CONSTRAINT workspace_settings_display_name_check
++        CHECK (char_length(display_name) BETWEEN 1 AND 80);
++
++CREATE OR REPLACE FUNCTION initialize_workspace_settings()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    INSERT INTO workspace_settings (
++        workspace_id,
++        display_name,
++        default_project_visibility,
++        session_idle_timeout_min,
++        session_absolute_timeout_min,
++        trash_retention_days,
++        mcp_key_max_ttl_days,
++        air_gap_mode
++    )
++    VALUES (
++        NEW.id,
++        substring(NEW.name from 1 for 80),
++        'private',
++        60,
++        720,
++        COALESCE(NEW.trash_retention_days, 30),
++        90,
++        FALSE
++    )
++    ON CONFLICT (workspace_id) DO NOTHING;
++    RETURN NEW;
++END;
++$$;
+diff --git a/database/migrations/sql/p6_36_drop_workspace_settings_display_name.up.sql b/database/migrations/sql/p6_36_drop_workspace_settings_display_name.up.sql
+new file mode 100644
+index 00000000..617d65a7
+--- /dev/null
++++ b/database/migrations/sql/p6_36_drop_workspace_settings_display_name.up.sql
+@@ -0,0 +1,35 @@
++-- KAN-603: Consolidate workspace name into authoritative workspaces.name by
++-- dropping redundant workspace_settings.display_name and removing it from the
++-- initialize_workspace_settings() trigger function.
++
++CREATE OR REPLACE FUNCTION initialize_workspace_settings()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    INSERT INTO workspace_settings (
++        workspace_id,
++        default_project_visibility,
++        session_idle_timeout_min,
++        session_absolute_timeout_min,
++        trash_retention_days,
++        mcp_key_max_ttl_days,
++        air_gap_mode
++    )
++    VALUES (
++        NEW.id,
++        'private',
++        60,
++        720,
++        COALESCE(NEW.trash_retention_days, 30),
++        90,
++        FALSE
++    )
++    ON CONFLICT (workspace_id) DO NOTHING;
++    RETURN NEW;
++END;
++$$;
++
++ALTER TABLE workspace_settings DROP COLUMN display_name;
+diff --git a/database/migrations/versions/p6_36_drop_workspace_settings_display_name.py b/database/migrations/versions/p6_36_drop_workspace_settings_display_name.py
+new file mode 100644
+index 00000000..0d25cc06
+--- /dev/null
++++ b/database/migrations/versions/p6_36_drop_workspace_settings_display_name.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Drop redundant workspace_settings.display_name column.
++
++Revision ID: p6_36_drop_workspace_settings_display_name
++Revises: p6_35_project_public_shares
++Create Date: 2026-12-06 21:51:57.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_36_drop_workspace_settings_display_name"
++down_revision: str | None = "p6_35_project_public_shares"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_36_drop_workspace_settings_display_name migration."""
++    execute_sql_file("p6_36_drop_workspace_settings_display_name.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_36_drop_workspace_settings_display_name migration."""
++    execute_sql_file("p6_36_drop_workspace_settings_display_name.down.sql")
+diff --git a/database/models/workspace_settings.py b/database/models/workspace_settings.py
+index b2f6f7e5..bb602d5c 100644
+--- a/database/models/workspace_settings.py
++++ b/database/models/workspace_settings.py
+@@ -28,10 +28,6 @@ class WorkspaceSettings(Base):
+         ForeignKey("workspaces.id", ondelete="CASCADE"),
+         primary_key=True,
+     )
+-    display_name: Mapped[str] = mapped_column(
+-        Text,
+-        nullable=False,
+-    )
+     default_project_visibility: Mapped[str] = mapped_column(
+         Text,
+         nullable=False,
+@@ -125,10 +121,6 @@ class WorkspaceSettings(Base):
+     )
+ 
+     __table_args__ = (
+-        CheckConstraint(
+-            "char_length(display_name) BETWEEN 1 AND 80",
+-            name="workspace_settings_display_name_check",
+-        ),
+         CheckConstraint(
+             "default_project_visibility IN ('private','workspace')",
+             name="workspace_settings_default_project_visibility_check",
+diff --git a/database/tests/migrations/test_p6_36_drop_workspace_settings_display_name_migration.py b/database/tests/migrations/test_p6_36_drop_workspace_settings_display_name_migration.py
+new file mode 100644
+index 00000000..cd514d51
+--- /dev/null
++++ b/database/tests/migrations/test_p6_36_drop_workspace_settings_display_name_migration.py
+@@ -0,0 +1,110 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_36_drop_workspace_settings_display_name (KAN-603)."""
++
++from __future__ import annotations
++
++import uuid
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_36_drop_workspace_settings_display_name_migration_lifecycle() -> None:
++    """Verify p6_36 drops display_name, updates trigger, and downgrades cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_36_drop_workspace_settings_display_name")
++        assert prev_rev == "p6_35_project_public_shares"
++
++        # 1. Start at previous revision and seed a workspace with a >80-char name
++        await harness.upgrade(prev_rev)
++        long_name = "Enterprise Engineering Workspace " + ("X" * 90)
++        assert len(long_name) > 80
++        ws_before_id = uuid.uuid4()
++        await harness.execute(
++            "INSERT INTO workspaces (id, slug, name) VALUES ($1, $2, $3)",
++            ws_before_id,
++            "ws-before-p635",
++            long_name,
++        )
++
++        # 2. Upgrade to p6_36_drop_workspace_settings_display_name
++        await harness.upgrade("p6_36_drop_workspace_settings_display_name")
++
++        cols = await harness.fetch(
++            "SELECT column_name FROM information_schema.columns "
++            "WHERE table_schema = 'public' AND table_name = 'workspace_settings'"
++        )
++        col_names = {r["column_name"] for r in cols}
++        assert "display_name" not in col_names
++
++        chks = await harness.fetch(
++            "SELECT conname FROM pg_constraint "
++            "WHERE conrelid = 'public.workspace_settings'::regclass AND contype = 'c'"
++        )
++        chk_names = {r["conname"] for r in chks}
++        assert "workspace_settings_display_name_check" not in chk_names
++
++        # Inserting a new workspace after upgrade succeeds via updated trigger
++        ws_after_id = uuid.uuid4()
++        after_name = "Post-Migration Long Workspace Name " + ("Y" * 90)
++        await harness.execute(
++            "INSERT INTO workspaces (id, slug, name) VALUES ($1, $2, $3)",
++            ws_after_id,
++            "ws-after-p635",
++            after_name,
++        )
++        ws_settings_rows = await harness.fetch(
++            "SELECT workspace_id, default_project_visibility "
++            "FROM workspace_settings WHERE workspace_id = $1",
++            ws_after_id,
++        )
++        assert len(ws_settings_rows) == 1
++        assert ws_settings_rows[0]["default_project_visibility"] == "private"
++
++        # 3. Downgrade to previous revision and verify backfill + constraint + trigger
++        await harness.downgrade(prev_rev)
++
++        cols_down = await harness.fetch(
++            "SELECT column_name, is_nullable FROM information_schema.columns "
++            "WHERE table_schema = 'public' AND table_name = 'workspace_settings' "
++            "AND column_name = 'display_name'"
++        )
++        assert len(cols_down) == 1
++        assert cols_down[0]["is_nullable"] == "NO"
++
++        chks_down = await harness.fetch(
++            "SELECT conname FROM pg_constraint "
++            "WHERE conrelid = 'public.workspace_settings'::regclass AND contype = 'c'"
++        )
++        assert "workspace_settings_display_name_check" in {r["conname"] for r in chks_down}
++
++        backfilled = await harness.fetch(
++            "SELECT display_name FROM workspace_settings WHERE workspace_id = $1",
++            ws_after_id,
++        )
++        assert backfilled[0]["display_name"] == after_name[:80]
++
++        # Inserting a workspace after downgrade populates display_name via restored trigger
++        ws_downgraded_id = uuid.uuid4()
++        await harness.execute(
++            "INSERT INTO workspaces (id, slug, name) VALUES ($1, $2, $3)",
++            ws_downgraded_id,
++            "ws-down-p635",
++            "Downgraded Workspace",
++        )
++        down_settings = await harness.fetch(
++            "SELECT display_name FROM workspace_settings WHERE workspace_id = $1",
++            ws_downgraded_id,
++        )
++        assert down_settings[0]["display_name"] == "Downgraded Workspace"
++
++        # 4. Upgrade back to head cleanly
++        await harness.upgrade("p6_36_drop_workspace_settings_display_name")
++        cols_final = await harness.fetch(
++            "SELECT column_name FROM information_schema.columns "
++            "WHERE table_schema = 'public' AND table_name = 'workspace_settings'"
++        )
++        assert "display_name" not in {r["column_name"] for r in cols_final}
+diff --git a/kanban/api/v1/admin/workspace_settings.py b/kanban/api/v1/admin/workspace_settings.py
+index d5c9559c..dcb0c9cf 100644
+--- a/kanban/api/v1/admin/workspace_settings.py
++++ b/kanban/api/v1/admin/workspace_settings.py
+@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
+ 
+ _AAL2_MIN_LEVEL: Final[int] = 2
+ _AAL2_FRESHNESS_MAX_AGE_SECONDS: Final[int] = 900
++_MAX_WORKSPACE_NAME_LEN: Final[int] = 200
+ 
+ 
+ class WorkspaceSettingsResponse(BaseModel):
+@@ -44,7 +45,10 @@ class WorkspaceSettingsResponse(BaseModel):
+     workspace_id: uuid.UUID
+     name: str = "Workspace"
+     slug: str = "default"
+-    display_name: str
++    display_name: str = Field(
++        deprecated=True,
++        description="Deprecated alias for name; mirrors authoritative workspaces.name.",
++    )
+     default_project_visibility: Literal["private", "workspace"]
+     session_idle_timeout_min: int
+     session_absolute_timeout_min: int
+@@ -73,7 +77,13 @@ class WorkspaceSettingsUpdate(BaseModel):
+ 
+     name: str | None = Field(default=None, min_length=1, max_length=200)
+     slug: str | None = Field(default=None, min_length=2, max_length=63)
+-    display_name: str | None = Field(default=None, min_length=1, max_length=80)
++    display_name: str | None = Field(
++        default=None,
++        min_length=1,
++        max_length=200,
++        deprecated=True,
++        description="Deprecated alias for name; writes to authoritative workspaces.name.",
++    )
+     icon_type: Literal["letters", "emoji"] | None = None
+     icon_emoji: str | None = None
+     default_project_visibility: Literal["private", "workspace"] | None = None
+@@ -91,6 +101,14 @@ class WorkspaceSettingsUpdate(BaseModel):
+     features: WorkspaceFeaturesPatch | None = None
+ 
+ 
++def resolve_effective_workspace_name(body: WorkspaceSettingsUpdate) -> str | None:
++    """Resolve canonical workspace name preferring ``name`` over deprecated ``display_name``."""
++    if body.name is not None:
++        return body.name
++    raw_alias = body.__dict__.get("display_name")
++    return raw_alias if isinstance(raw_alias, str) else None
++
++
+ async def require_workspace_or_server_admin(
+     caller: Annotated[PrincipalContext, Depends(require_admin_aal2)],
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+@@ -136,12 +154,10 @@ async def _get_or_create_settings(
+     # Fetch workspace metadata
+     ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
+     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
+-    display_name = ws.name[:80] if ws and ws.name else "Workspace"
+     trash_days = ws.trash_retention_days if ws and ws.trash_retention_days else 30
+ 
+     settings = WorkspaceSettings(
+         workspace_id=workspace_id,
+-        display_name=display_name,
+         default_project_visibility="private",
+         session_idle_timeout_min=60,
+         session_absolute_timeout_min=720,
+@@ -174,11 +190,12 @@ def build_workspace_settings_response(
+         if ws is not None
+         else None
+     )
++    resolved_name = ws.name if ws is not None else "Workspace"
+     return WorkspaceSettingsResponse(
+         workspace_id=settings.workspace_id,
+-        name=ws.name if ws else settings.display_name,
++        name=resolved_name,
+         slug=ws.slug if ws else "default",
+-        display_name=settings.display_name,
++        display_name=resolved_name,
+         default_project_visibility=settings.default_project_visibility,  # type: ignore[arg-type]
+         session_idle_timeout_min=settings.session_idle_timeout_min,
+         session_absolute_timeout_min=settings.session_absolute_timeout_min,
+@@ -310,9 +327,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
+                 )
+ 
+     before: dict[str, Any] = {
+-        "name": ws.name if ws else settings.display_name,
++        "name": ws.name if ws is not None else "Workspace",
+         "slug": ws.slug if ws else "default",
+-        "display_name": settings.display_name,
+         "icon_type": ws.icon_type if ws else "letters",
+         "icon_emoji": ws.icon_emoji if ws else None,
+         "default_project_visibility": settings.default_project_visibility,
+@@ -352,14 +368,19 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
+             diff["icon_type"] = new_icon_type
+             diff["icon_emoji"] = new_icon_emoji
+ 
+-    if body.name is not None and ws is not None:
+-        cleaned_name = body.name.strip()
++    effective_name = resolve_effective_workspace_name(body)
++    if effective_name is not None and ws is not None:
++        cleaned_name = effective_name.strip()
++        if not (1 <= len(cleaned_name) <= _MAX_WORKSPACE_NAME_LEN):
++            raise ProblemException(
++                code="VALIDATION_FAILED",
++                status=422,
++                title="Validation Failed",
++                detail=f"name must be between 1 and {_MAX_WORKSPACE_NAME_LEN} characters.",
++            )
+         if cleaned_name != ws.name:
+             diff["name"] = cleaned_name
+             ws.name = cleaned_name
+-            if body.display_name is None:
+-                settings.display_name = cleaned_name[:80]
+-                diff["display_name"] = settings.display_name
+ 
+     if body.slug is not None and ws is not None:
+         cleaned_slug = body.slug.strip().lower()
+@@ -387,10 +408,6 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
+             diff["slug"] = cleaned_slug
+             ws.slug = cleaned_slug
+ 
+-    if body.display_name is not None and body.display_name != settings.display_name:
+-        diff["display_name"] = body.display_name
+-        settings.display_name = body.display_name
+-
+     if (
+         body.default_project_visibility is not None
+         and body.default_project_visibility != settings.default_project_visibility
+@@ -492,9 +509,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
+         await session.refresh(settings)
+ 
+         after: dict[str, Any] = {
+-            "name": ws.name if ws else settings.display_name,
++            "name": ws.name if ws is not None else "Workspace",
+             "slug": ws.slug if ws else "default",
+-            "display_name": settings.display_name,
+             "icon_type": ws.icon_type if ws else "letters",
+             "icon_emoji": ws.icon_emoji if ws else None,
+             "default_project_visibility": settings.default_project_visibility,
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index b94ab39a..b1c5a5da 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -27,6 +27,7 @@ from kanban.api.v1.admin.workspace_settings import (
+     WorkspaceSettingsUpdate,
+     _get_or_create_settings,
+     build_workspace_settings_response,
++    resolve_effective_workspace_name,
+ )
+ from kanban.api.v1.schemas.features import WorkspaceFeatures
+ from kanban.attachments.storage import BlobStorageError
+@@ -628,11 +629,14 @@ async def update_workspace_endpoint(
+ 
+     if body.name is not None:
+         cleaned_name = body.name.strip()
++        if not (1 <= len(cleaned_name) <= MAX_WORKSPACE_NAME_LEN):
++            raise ProblemException(
++                code="VALIDATION_FAILED",
++                status=422,
++                title="Validation Failed",
++                detail=f"name must be between 1 and {MAX_WORKSPACE_NAME_LEN} characters.",
++            )
+         ws.name = cleaned_name
+-        set_stmt = select(WorkspaceSettings).where(WorkspaceSettings.workspace_id == target_id)
+-        settings = (await session.execute(set_stmt)).scalar_one_or_none()
+-        if settings is not None:
+-            settings.display_name = cleaned_name[:80]
+ 
+     if body.slug is not None:
+         cleaned_slug = body.slug.strip().lower()
+@@ -910,8 +914,17 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
+         settings.issue_import_enabled = body.issue_import_enabled
+     if body.issue_export_allowed_roles is not None:
+         settings.issue_export_allowed_roles = body.issue_export_allowed_roles
+-    if body.display_name is not None:
+-        settings.display_name = body.display_name
++    effective_name = resolve_effective_workspace_name(body)
++    if effective_name is not None and ws is not None:
++        cleaned_name = effective_name.strip()
++        if not (1 <= len(cleaned_name) <= MAX_WORKSPACE_NAME_LEN):
++            raise ProblemException(
++                code="VALIDATION_FAILED",
++                status=422,
++                title="Validation Failed",
++                detail=f"name must be between 1 and {MAX_WORKSPACE_NAME_LEN} characters.",
++            )
++        ws.name = cleaned_name
+     if body.default_project_visibility is not None:
+         settings.default_project_visibility = body.default_project_visibility
+     if body.session_idle_timeout_min is not None:
+diff --git a/kanban/tests/api/admin/test_ai_providers_api.py b/kanban/tests/api/admin/test_ai_providers_api.py
+index 2a68b4fb..36e040ef 100644
+--- a/kanban/tests/api/admin/test_ai_providers_api.py
++++ b/kanban/tests/api/admin/test_ai_providers_api.py
+@@ -327,7 +327,6 @@ async def test_case_5_security_csrf_and_airgap(
+     if settings is None:
+         settings = WorkspaceSettings(
+             workspace_id=admin_user.workspace_id,
+-            display_name="Engineering",
+             default_project_visibility="private",
+             session_idle_timeout_min=60,
+             session_absolute_timeout_min=720,
+diff --git a/kanban/tests/api/test_feature_toggles_kan602.py b/kanban/tests/api/test_feature_toggles_kan602.py
+index a8df27d9..a14c89df 100644
+--- a/kanban/tests/api/test_feature_toggles_kan602.py
++++ b/kanban/tests/api/test_feature_toggles_kan602.py
+@@ -520,8 +520,8 @@ async def test_require_feature_direct_helpers(
+ 
+     await api_env.seed.execute(
+         text(
+-            "INSERT INTO workspace_settings (workspace_id, display_name, features_json) "
+-            "VALUES (:ws, 'Svc WS', CAST(:fj AS jsonb)) "
++            "INSERT INTO workspace_settings (workspace_id, features_json) "
++            "VALUES (:ws, CAST(:fj AS jsonb)) "
+             "ON CONFLICT (workspace_id) DO UPDATE SET features_json = EXCLUDED.features_json"
+         ),
+         {"ws": api_env.workspace_id, "fj": '{"drafts": false, "cycles": false}'},
+diff --git a/kanban/tests/api/test_workspace_settings.py b/kanban/tests/api/test_workspace_settings.py
+index 7b0fc089..e126ee5e 100644
+--- a/kanban/tests/api/test_workspace_settings.py
++++ b/kanban/tests/api/test_workspace_settings.py
+@@ -14,6 +14,7 @@ from sqlalchemy import text
+ from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+ from kanban.api.v1.admin.workspace_settings import (
++    WorkspaceSettingsResponse,
+     WorkspaceSettingsUpdate,
+     _get_or_create_settings,
+     update_workspace_settings,
+@@ -295,13 +296,27 @@ async def test_workspace_settings_validation_boundaries(
+     )
+     assert r6.status_code == 422
+ 
+-    # display_name too long (> 80)
++    # display_name too long (> 200)
+     r7 = await api_env.client.patch(
+         "/api/v1/admin/workspace-settings",
+-        json={"display_name": "x" * 81},
++        json={"display_name": "x" * 201},
+     )
+     assert r7.status_code == 422
+ 
++    # name too long (> 200)
++    r7b = await api_env.client.patch(
++        "/api/v1/admin/workspace-settings",
++        json={"name": "y" * 201},
++    )
++    assert r7b.status_code == 422
++
++    # whitespace-only name rejected
++    r7c = await api_env.client.patch(
++        "/api/v1/admin/workspace-settings",
++        json={"name": "   "},
++    )
++    assert r7c.status_code == 422
++
+     # invalid default_project_visibility
+     r8 = await api_env.client.patch(
+         "/api/v1/admin/workspace-settings",
+@@ -661,3 +676,109 @@ async def test_workspace_settings_export_import_toggles(
+     assert r2.json()["issue_export_enabled"] is True
+     assert r2.json()["issue_import_enabled"] is True
+     assert r2.json()["report_export_enabled"] is True
++
++
++@pytest.mark.asyncio
++async def test_workspace_name_consolidation_and_alias_roundtrip_kan603(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """KAN-603: name is authoritative across all 3 PATCH routes; display_name aliases to it."""
++    admin = await make_user("ws_admin_kan603", workspace_role="WORKSPACE_ADMIN")
++    await _as_admin_aal2(api_env, admin)
++
++    # 1. PATCH /api/v1/admin/workspace-settings with 120-char name
++    long_name_1 = "Enterprise Security Engineering Workspace " + ("A" * 80)
++    assert len(long_name_1) == 122
++    r1 = await api_env.client.patch(
++        "/api/v1/admin/workspace-settings",
++        json={"name": long_name_1},
++    )
++    assert r1.status_code == 200
++    d1 = r1.json()
++    assert d1["name"] == long_name_1
++    assert d1["display_name"] == long_name_1
++
++    db_name_1 = (
++        await api_env.seed.execute(
++            text("SELECT name FROM workspaces WHERE id = :id"),
++            {"id": admin.workspace_id},
++        )
++    ).scalar_one()
++    assert db_name_1 == long_name_1
++
++    # 2. PATCH /api/v1/admin/workspace-settings with deprecated 150-char display_name alias
++    long_name_2 = "Deprecated Alias Long Workspace Name " + ("B" * 113)
++    assert len(long_name_2) == 150
++    r2 = await api_env.client.patch(
++        "/api/v1/admin/workspace-settings",
++        json={"display_name": long_name_2},
++    )
++    assert r2.status_code == 200
++    d2 = r2.json()
++    assert d2["name"] == long_name_2
++    assert d2["display_name"] == long_name_2
++
++    db_name_2 = (
++        await api_env.seed.execute(
++            text("SELECT name FROM workspaces WHERE id = :id"),
++            {"id": admin.workspace_id},
++        )
++    ).scalar_one()
++    assert db_name_2 == long_name_2
++
++    # 3. When both name and display_name are supplied, name takes precedence
++    r3 = await api_env.client.patch(
++        "/api/v1/admin/workspace-settings",
++        json={"name": "Canonical Wins", "display_name": "Alias Ignored"},
++    )
++    assert r3.status_code == 200
++    assert r3.json()["name"] == "Canonical Wins"
++    assert r3.json()["display_name"] == "Canonical Wins"
++
++    # 4. PATCH /api/v1/workspaces/{id} updates workspaces.name (200 chars)
++    long_name_3 = "Direct Workspace Route " + ("C" * 177)
++    assert len(long_name_3) == 200
++    r4 = await api_env.client.patch(
++        f"/api/v1/workspaces/{admin.workspace_id}",
++        json={"name": long_name_3},
++    )
++    assert r4.status_code == 200
++    assert r4.json()["name"] == long_name_3
++
++    # Whitespace-only rejected on /api/v1/workspaces/{id}
++    r4_bad = await api_env.client.patch(
++        f"/api/v1/workspaces/{admin.workspace_id}",
++        json={"name": "   "},
++    )
++    assert r4_bad.status_code == 422
++
++    # 5. PATCH /api/v1/workspaces/{ref}/settings with name & deprecated display_name
++    long_name_4 = "Ref Settings Canonical " + ("D" * 90)
++    r5 = await api_env.client.patch(
++        "/api/v1/workspaces/current/settings",
++        json={"name": long_name_4},
++    )
++    assert r5.status_code == 200
++    assert r5.json()["name"] == long_name_4
++    assert r5.json()["display_name"] == long_name_4
++
++    long_name_5 = "Ref Settings Alias " + ("E" * 95)
++    r6 = await api_env.client.patch(
++        "/api/v1/workspaces/current/settings",
++        json={"display_name": long_name_5},
++    )
++    assert r6.status_code == 200
++    assert r6.json()["name"] == long_name_5
++    assert r6.json()["display_name"] == long_name_5
++
++    # Whitespace-only rejected on /api/v1/workspaces/current/settings
++    r6_bad = await api_env.client.patch(
++        "/api/v1/workspaces/current/settings",
++        json={"display_name": "   "},
++    )
++    assert r6_bad.status_code == 422
++
++    # Verify OpenAPI marks display_name deprecated
++    assert WorkspaceSettingsResponse.model_fields["display_name"].deprecated is True
++    assert WorkspaceSettingsUpdate.model_fields["display_name"].deprecated is True
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index 136a35c9..ad4f074e 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -298,14 +298,15 @@ async def test_case_2_create_workspace_and_role_bindings(
+         # Verify auto-initialized workspace_settings exists
+         settings_res = await db_session.execute(
+             text(
+-                "SELECT display_name, air_gap_mode FROM workspace_settings WHERE workspace_id = :id"
++                "SELECT air_gap_mode, default_project_visibility "
++                "FROM workspace_settings WHERE workspace_id = :id"
+             ),
+             {"id": new_ws_id},
+         )
+         settings_row = settings_res.mappings().first()
+         assert settings_row is not None
+-        assert settings_row["display_name"] == "Acme Development"
+         assert settings_row["air_gap_mode"] is False
++        assert settings_row["default_project_visibility"] == "private"
+ 
+         # Conflict on duplicate slug -> 409
+         resp_conflict = await client.post(
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 9deaf2c6..d178134d 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -331,7 +331,7 @@ def test_codebase_metrics_parity() -> None:
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "98 SQLAlchemy 2.0 models" in readme_text
+-    assert "98 Alembic single-head migrations" in readme_text
++    assert "99 Alembic single-head migrations" in readme_text
+     assert "327" in readme_text
+     assert "434" in readme_text
+     assert "454" in readme_text
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index e06e674f..5239ea9a 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -7494,6 +7494,34 @@
+         "title": "EnterpriseUxCapabilities",
+         "type": "object"
+       },
++      "ExcludedModelInfo": {
++        "additionalProperties": false,
++        "description": "Diagnostic record for a probed model excluded by task eligibility rules.",
++        "properties": {
++          "id": {
++            "description": "Discovered model identifier",
++            "title": "Id",
++            "type": "string"
++          },
++          "message": {
++            "description": "Human-readable exclusion explanation",
++            "title": "Message",
++            "type": "string"
++          },
++          "reason_code": {
++            "description": "Machine-readable exclusion reason code",
++            "title": "Reason Code",
++            "type": "string"
++          }
++        },
++        "required": [
++          "id",
++          "reason_code",
++          "message"
++        ],
++        "title": "ExcludedModelInfo",
++        "type": "object"
++      },
+       "FieldError": {
+         "description": "Validation failure on an individual request field without echoing raw user input.",
+         "properties": {
+@@ -10188,6 +10216,17 @@
+             "title": "Snippet",
+             "type": "string"
+           },
++          "stage": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Stage"
++          },
+           "state": {
+             "anyOf": [
+               {
+@@ -10256,6 +10295,17 @@
+               }
+             ]
+           },
++          "include_closed": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Include Closed"
++          },
+           "limit": {
+             "default": 20,
+             "maximum": 50.0,
+@@ -10288,6 +10338,31 @@
+             "title": "Query",
+             "type": "string"
+           },
++          "state_groups": {
++            "anyOf": [
++              {
++                "items": {
++                  "enum": [
++                    "started",
++                    "unstarted",
++                    "backlog",
++                    "completed",
++                    "cancelled"
++                  ],
++                  "type": "string"
++                },
++                "type": "array"
++              },
++              {
++                "const": "open",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "State Groups"
++          },
+           "workspace": {
+             "anyOf": [
+               {
+@@ -11503,11 +11578,33 @@
+             "title": "Install Path",
+             "type": "string"
+           },
++          "key_id": {
++            "description": "Deterministic fingerprint of the Ed25519 signing public key",
++            "title": "Key Id",
++            "type": "string"
++          },
++          "public_key_ed25519": {
++            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
++            "title": "Public Key Ed25519",
++            "type": "string"
++          },
+           "sha256": {
+             "description": "SHA-256 fingerprint of canonical markdown content",
+             "title": "Sha256",
+             "type": "string"
+           },
++          "signature_ed25519": {
++            "description": "Base64url-encoded 64-byte Ed25519 signature over canonical skill frame",
++            "title": "Signature Ed25519",
++            "type": "string"
++          },
++          "signing_alg": {
++            "const": "Ed25519",
++            "default": "Ed25519",
++            "description": "Asymmetric signature algorithm over canonical skill frame",
++            "title": "Signing Alg",
++            "type": "string"
++          },
+           "slug": {
+             "description": "Unique skill slug identifier",
+             "title": "Slug",
+@@ -11537,7 +11634,10 @@
+           "url",
+           "sha256",
+           "bytes",
+-          "estimated_tokens"
++          "estimated_tokens",
++          "key_id",
++          "public_key_ed25519",
++          "signature_ed25519"
+         ],
+         "title": "LlmsSkillDescriptor",
+         "type": "object"
+@@ -11546,6 +11646,11 @@
+         "additionalProperties": false,
+         "description": "Public catalog response listing recommended skills and onboarding prompt.",
+         "properties": {
++          "key_id": {
++            "description": "Deterministic fingerprint of the Ed25519 signing public key",
++            "title": "Key Id",
++            "type": "string"
++          },
+           "llms_full_url": {
+             "default": "/llms-full.txt",
+             "description": "URL to bundled /llms-full.txt",
+@@ -11563,6 +11668,18 @@
+             "title": "Onboarding Prompt",
+             "type": "string"
+           },
++          "public_key_ed25519": {
++            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
++            "title": "Public Key Ed25519",
++            "type": "string"
++          },
++          "signing_alg": {
++            "const": "Ed25519",
++            "default": "Ed25519",
++            "description": "Asymmetric signature algorithm for all skill assets",
++            "title": "Signing Alg",
++            "type": "string"
++          },
+           "skills": {
+             "description": "List of recommended skill descriptors",
+             "items": {
+@@ -11573,6 +11690,8 @@
+           }
+         },
+         "required": [
++          "key_id",
++          "public_key_ed25519",
+           "onboarding_prompt",
+           "skills"
+         ],
+@@ -12586,6 +12705,128 @@
+         "title": "MintEnrollmentTokenRequest",
+         "type": "object"
+       },
++      "ModelCapabilityInfo": {
++        "additionalProperties": false,
++        "description": "Normalized model capability and context limits discovered during probing.",
++        "properties": {
++          "backend_flavor": {
++            "default": "unknown",
++            "description": "Detected upstream server flavor",
++            "title": "Backend Flavor",
++            "type": "string"
++          },
++          "cpu_spill_detected": {
++            "default": false,
++            "description": "Whether active VRAM slot spills into CPU RAM",
++            "title": "Cpu Spill Detected",
++            "type": "boolean"
++          },
++          "effective_ctx_tokens": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Resolved effective context window",
++            "title": "Effective Ctx Tokens"
++          },
++          "is_embedding": {
++            "default": false,
++            "description": "Whether model is embedding-only",
++            "title": "Is Embedding",
++            "type": "boolean"
++          },
++          "max_output_tokens": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Maximum output token limit",
++            "title": "Max Output Tokens"
++          },
++          "native_max_ctx_tokens": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Model native context limit",
++            "title": "Native Max Ctx Tokens"
++          },
++          "slot_ctx_tokens": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Active loaded slot context size",
++            "title": "Slot Ctx Tokens"
++          },
++          "source": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Context resolution source",
++            "title": "Source"
++          },
++          "supports_thinking": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Whether native reasoning/thinking output is supported",
++            "title": "Supports Thinking"
++          },
++          "supports_tools": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Whether tool calling is supported",
++            "title": "Supports Tools"
++          },
++          "supports_vision": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Whether vision/image input is supported",
++            "title": "Supports Vision"
++          }
++        },
++        "title": "ModelCapabilityInfo",
++        "type": "object"
++      },
+       "ModuleCreate": {
+         "additionalProperties": false,
+         "description": "Request payload for creating a module within a project.",
+@@ -17020,6 +17261,18 @@
+         "additionalProperties": false,
+         "description": "Structured diagnostic result of server-side model probing or connection test.",
+         "properties": {
++          "backend_flavor": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)",
++            "title": "Backend Flavor"
++          },
+           "error_code": {
+             "anyOf": [
+               {
+@@ -17032,6 +17285,14 @@
+             "description": "Diagnostic error code if failed",
+             "title": "Error Code"
+           },
++          "excluded_models": {
++            "description": "Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)",
++            "items": {
++              "$ref": "#/components/schemas/ExcludedModelInfo"
++            },
++            "title": "Excluded Models",
++            "type": "array"
++          },
+           "latency_ms": {
+             "description": "Round-trip latency in milliseconds",
+             "minimum": 0.0,
+@@ -17050,14 +17311,22 @@
+             "description": "Human-readable status or error message",
+             "title": "Message"
+           },
++          "model_capabilities": {
++            "additionalProperties": {
++              "$ref": "#/components/schemas/ModelCapabilityInfo"
++            },
++            "description": "Capability and context metadata per discovered model ID",
++            "title": "Model Capabilities",
++            "type": "object"
++          },
+           "model_count": {
+-            "description": "Count of discovered models",
++            "description": "Count of discovered eligible models",
+             "minimum": 0.0,
+             "title": "Model Count",
+             "type": "integer"
+           },
+           "models": {
+-            "description": "List of discovered model identifiers",
++            "description": "List of discovered eligible model identifiers",
+             "items": {
+               "type": "string"
+             },
+@@ -17068,6 +17337,18 @@
+             "description": "Whether connection and probe succeeded",
+             "title": "Ok",
+             "type": "boolean"
++          },
++          "server_max_ctx_tokens": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Maximum context window probed across discovered models on this server",
++            "title": "Server Max Ctx Tokens"
+           }
+         },
+         "required": [
+@@ -25428,6 +25709,8 @@
+             "type": "boolean"
+           },
+           "display_name": {
++            "deprecated": true,
++            "description": "Deprecated alias for name; mirrors authoritative workspaces.name.",
+             "title": "Display Name",
+             "type": "string"
+           },
+@@ -25590,7 +25873,7 @@
+           "display_name": {
+             "anyOf": [
+               {
+-                "maxLength": 80,
++                "maxLength": 200,
+                 "minLength": 1,
+                 "type": "string"
+               },
+@@ -25598,6 +25881,8 @@
+                 "type": "null"
+               }
+             ],
++            "deprecated": true,
++            "description": "Deprecated alias for name; writes to authoritative workspaces.name.",
+             "title": "Display Name"
+           },
+           "features": {
+@@ -25802,9 +26087,9 @@
+   },
+   "info": {
+     "title": "\ud83d\udc4dkanban API",
+-    "version": "0.2.2552",
+-    "x-build-commit": "100f541c0506",
+-    "x-openapi-bundle-hash": "a07a84ea0c0292c0f4b6243fea6e76ce650e44561e00b6d0e9cd04dd3afc1400"
++    "version": "0.2.2647",
++    "x-build-commit": "9dce21bbc2a3",
++    "x-openapi-bundle-hash": "d6663899b48465f0834a4aef821effd0b65423b203e4afafdffede1c029eca16"
+   },
+   "openapi": "3.1.0",
+   "paths": {
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index 659d2075..ea365943 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -10185,6 +10185,27 @@ export interface components {
+              */
+             whitespace_optimized: boolean;
+         };
++        /**
++         * ExcludedModelInfo
++         * @description Diagnostic record for a probed model excluded by task eligibility rules.
++         */
++        ExcludedModelInfo: {
++            /**
++             * Id
++             * @description Discovered model identifier
++             */
++            id: string;
++            /**
++             * Message
++             * @description Human-readable exclusion explanation
++             */
++            message: string;
++            /**
++             * Reason Code
++             * @description Machine-readable exclusion reason code
++             */
++            reason_code: string;
++        };
+         /**
+          * FieldError
+          * @description Validation failure on an individual request field without echoing raw user input.
+@@ -11442,6 +11463,8 @@ export interface components {
+             score: number;
+             /** Snippet */
+             snippet: string;
++            /** Stage */
++            stage?: string | null;
+             /** State */
+             state?: string | null;
+             /** Summary */
+@@ -11459,6 +11482,8 @@ export interface components {
+             /** Cursor */
+             cursor?: string | null;
+             filters?: components["schemas"]["FilterSpec"] | null;
++            /** Include Closed */
++            include_closed?: boolean | null;
+             /**
+              * Limit
+              * @default 20
+@@ -11477,6 +11502,8 @@ export interface components {
+              * @default
+              */
+             query: string;
++            /** State Groups */
++            state_groups?: ("started" | "unstarted" | "backlog" | "completed" | "cancelled")[] | "open" | null;
+             /** Workspace */
+             workspace?: string | null;
+         };
+@@ -12038,11 +12065,33 @@ export interface components {
+              * @description Recommended local workspace install path
+              */
+             install_path: string;
++            /**
++             * Key Id
++             * @description Deterministic fingerprint of the Ed25519 signing public key
++             */
++            key_id: string;
++            /**
++             * Public Key Ed25519
++             * @description Base64url-encoded raw 32-byte Ed25519 public key
++             */
++            public_key_ed25519: string;
+             /**
+              * Sha256
+              * @description SHA-256 fingerprint of canonical markdown content
+              */
+             sha256: string;
++            /**
++             * Signature Ed25519
++             * @description Base64url-encoded 64-byte Ed25519 signature over canonical skill frame
++             */
++            signature_ed25519: string;
++            /**
++             * Signing Alg
++             * @description Asymmetric signature algorithm over canonical skill frame
++             * @default Ed25519
++             * @constant
++             */
++            signing_alg: "Ed25519";
+             /**
+              * Slug
+              * @description Unique skill slug identifier
+@@ -12069,6 +12118,11 @@ export interface components {
+          * @description Public catalog response listing recommended skills and onboarding prompt.
+          */
+         LlmsSkillsCatalogResponse: {
++            /**
++             * Key Id
++             * @description Deterministic fingerprint of the Ed25519 signing public key
++             */
++            key_id: string;
+             /**
+              * Llms Full Url
+              * @description URL to bundled /llms-full.txt
+@@ -12086,6 +12140,18 @@ export interface components {
+              * @description Canonical 1-click agent onboarding prompt
+              */
+             onboarding_prompt: string;
++            /**
++             * Public Key Ed25519
++             * @description Base64url-encoded raw 32-byte Ed25519 public key
++             */
++            public_key_ed25519: string;
++            /**
++             * Signing Alg
++             * @description Asymmetric signature algorithm for all skill assets
++             * @default Ed25519
++             * @constant
++             */
++            signing_alg: "Ed25519";
+             /**
+              * Skills
+              * @description List of recommended skill descriptors
+@@ -12539,6 +12605,70 @@ export interface components {
+              */
+             ttl_seconds: number;
+         };
++        /**
++         * ModelCapabilityInfo
++         * @description Normalized model capability and context limits discovered during probing.
++         */
++        ModelCapabilityInfo: {
++            /**
++             * Backend Flavor
++             * @description Detected upstream server flavor
++             * @default unknown
++             */
++            backend_flavor: string;
++            /**
++             * Cpu Spill Detected
++             * @description Whether active VRAM slot spills into CPU RAM
++             * @default false
++             */
++            cpu_spill_detected: boolean;
++            /**
++             * Effective Ctx Tokens
++             * @description Resolved effective context window
++             */
++            effective_ctx_tokens?: number | null;
++            /**
++             * Is Embedding
++             * @description Whether model is embedding-only
++             * @default false
++             */
++            is_embedding: boolean;
++            /**
++             * Max Output Tokens
++             * @description Maximum output token limit
++             */
++            max_output_tokens?: number | null;
++            /**
++             * Native Max Ctx Tokens
++             * @description Model native context limit
++             */
++            native_max_ctx_tokens?: number | null;
++            /**
++             * Slot Ctx Tokens
++             * @description Active loaded slot context size
++             */
++            slot_ctx_tokens?: number | null;
++            /**
++             * Source
++             * @description Context resolution source
++             */
++            source?: string | null;
++            /**
++             * Supports Thinking
++             * @description Whether native reasoning/thinking output is supported
++             */
++            supports_thinking?: boolean | null;
++            /**
++             * Supports Tools
++             * @description Whether tool calling is supported
++             */
++            supports_tools?: boolean | null;
++            /**
++             * Supports Vision
++             * @description Whether vision/image input is supported
++             */
++            supports_vision?: boolean | null;
++        };
+         /**
+          * ModuleCreate
+          * @description Request payload for creating a module within a project.
+@@ -14587,11 +14717,21 @@ export interface components {
+          * @description Structured diagnostic result of server-side model probing or connection test.
+          */
+         ProviderProbeResult: {
++            /**
++             * Backend Flavor
++             * @description Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)
++             */
++            backend_flavor?: string | null;
+             /**
+              * Error Code
+              * @description Diagnostic error code if failed
+              */
+             error_code?: string | null;
++            /**
++             * Excluded Models
++             * @description Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)
++             */
++            excluded_models?: components["schemas"]["ExcludedModelInfo"][];
+             /**
+              * Latency Ms
+              * @description Round-trip latency in milliseconds
+@@ -14602,14 +14742,21 @@ export interface components {
+              * @description Human-readable status or error message
+              */
+             message?: string | null;
++            /**
++             * Model Capabilities
++             * @description Capability and context metadata per discovered model ID
++             */
++            model_capabilities?: {
++                [key: string]: components["schemas"]["ModelCapabilityInfo"];
++            };
+             /**
+              * Model Count
+-             * @description Count of discovered models
++             * @description Count of discovered eligible models
+              */
+             model_count: number;
+             /**
+              * Models
+-             * @description List of discovered model identifiers
++             * @description List of discovered eligible model identifiers
+              */
+             models?: string[];
+             /**
+@@ -14617,6 +14764,11 @@ export interface components {
+              * @description Whether connection and probe succeeded
+              */
+             ok: boolean;
++            /**
++             * Server Max Ctx Tokens
++             * @description Maximum context window probed across discovered models on this server
++             */
++            server_max_ctx_tokens?: number | null;
+         };
+         /**
+          * ProviderReorderRequest
+@@ -18192,7 +18344,11 @@ export interface components {
+              * @default false
+              */
+             default_skip_loaded_sequence_numbers: boolean;
+-            /** Display Name */
++            /**
++             * Display Name
++             * @deprecated
++             * @description Deprecated alias for name; mirrors authoritative workspaces.name.
++             */
+             display_name: string;
+             features?: components["schemas"]["WorkspaceFeatures"];
+             /** Icon Emoji */
+@@ -18264,7 +18420,11 @@ export interface components {
+             default_project_visibility?: ("private" | "workspace") | null;
+             /** Default Skip Loaded Sequence Numbers */
+             default_skip_loaded_sequence_numbers?: boolean | null;
+-            /** Display Name */
++            /**
++             * Display Name
++             * @deprecated
++             * @description Deprecated alias for name; writes to authoritative workspaces.name.
++             */
+             display_name?: string | null;
+             features?: components["schemas"]["WorkspaceFeaturesPatch"] | null;
+             /** Icon Emoji */
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 802f30e2..46fa8377 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -2305,7 +2305,7 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
+     expect(canUserCreateWorkspace({ is_server_admin: true })).toBe(true);
+   });
+ 
+-  it('dedupeWorkspaces merges by id and slug keeping is_current and rich icon metadata', () => {
++  it('dedupeWorkspaces merges strictly by id and slug keeping is_current and rich icon metadata', () => {
+     const out = dedupeWorkspaces([
+       { id: 'a', name: 'Alpha', slug: 'alpha', icon_type: 'letters', role: 'VIEWER' },
+       { id: 'a', name: 'Alpha', slug: 'alpha', is_current: true, icon_type: 'emoji', icon_emoji: '🚀' },
+@@ -2316,13 +2316,14 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
+       { id: 'd1', name: 'Default Workspace', slug: 'default' },
+       { id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true },
+       { id: '', name: 'NoId', slug: '' },
+-      { id: '', name: 'Default Workspace', slug: '' },
+     ]);
+-    expect(out.map((w) => w.name)).toEqual(['Alpha', 'Beta', 'Gamma', 'Default Workspace', 'NoId']);
++    // Distinct id and slug are NOT collapsed even when sharing the name "Default Workspace"
++    expect(out.map((w) => w.slug)).toEqual(['alpha', 'beta', 'gamma', 'default', 'default-2', '']);
+     expect(out[0]).toMatchObject({ is_current: true, icon_type: 'emoji', icon_emoji: '🚀', role: 'VIEWER' });
+     expect(out[1]).toMatchObject({ is_current: true, icon_type: 'image', icon_url: '/x.png' });
+     expect(out[2]).toMatchObject({ role: 'WORKSPACE_ADMIN' });
+-    expect(out[3]).toMatchObject({ is_current: true });
++    expect(out[3]).toMatchObject({ id: 'd1', name: 'Default Workspace', slug: 'default' });
++    expect(out[4]).toMatchObject({ id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true });
+   });
+ 
+   it('hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin', () => {
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index f70e915a..ae0c339c 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -152,24 +152,21 @@ export function canUserCreateWorkspace(
+   );
+ }
+ 
+-/** Merge duplicate workspaces by id/slug, preserving `is_current` and non-letters icon metadata. */
++/** Merge duplicate workspaces strictly by canonical id and slug, preserving `is_current` and non-letters icon metadata. */
+ export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceNavData[] {
+   const result: WorkspaceNavData[] = [];
+   const byKey = new Map<string, number>();
+   for (const ws of items) {
+     const slugKey = ws.slug ? `slug:${ws.slug.toLowerCase()}` : '';
+     const idKey = ws.id ? `id:${ws.id}` : '';
+-    const defaultNameKey = ws.name.toLowerCase() === 'default workspace' ? 'name:default workspace' : '';
+     const hit =
+       (idKey ? byKey.get(idKey) : undefined) ??
+-      (slugKey ? byKey.get(slugKey) : undefined) ??
+-      (defaultNameKey ? byKey.get(defaultNameKey) : undefined);
++      (slugKey ? byKey.get(slugKey) : undefined);
+     if (hit === undefined) {
+       result.push(ws);
+       const idx = result.length - 1;
+       if (idKey) byKey.set(idKey, idx);
+       if (slugKey) byKey.set(slugKey, idx);
+-      if (defaultNameKey) byKey.set(defaultNameKey, idx);
+       continue;
+     }
+     const prev = result[hit];
+@@ -188,7 +185,6 @@ export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceN
+     };
+     if (idKey) byKey.set(idKey, hit);
+     if (slugKey) byKey.set(slugKey, hit);
+-    if (defaultNameKey) byKey.set(defaultNameKey, hit);
+   }
+   return result;
+ }
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+index cd5060b3..c02400fa 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.tsx
+@@ -3,7 +3,7 @@
+  *
+  * Dedicated management page for Workspace Administrators (WORKSPACE_ADMIN / SERVER_ADMIN).
+  * Tabs:
+- * 1. General & Policy: Workspace Name, Slug, Display Name, Default Visibility,
++ * 1. General & Policy: Workspace Name, URL Slug, Default Visibility,
+  *    Session Timeouts, Trash Retention, MCP Key Max TTL, and Air-Gap Mode.
+  * 2. Workspace Members: Local user provisioning (+ Add User), inline role bindings,
+  *    and member removal.
+@@ -25,6 +25,7 @@ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import { Callout } from '../../components/ui/Callout';
++import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
+ import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
+ import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
+@@ -253,7 +254,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
+   // Form Fields - General
+   const [name, setName] = useState<string>('');
+   const [slug, setSlug] = useState<string>('');
+-  const [displayName, setDisplayName] = useState<string>('');
+   const [defaultVisibility, setDefaultVisibility] = useState<'private' | 'workspace'>('workspace');
+   const [idleTimeout, setIdleTimeout] = useState<number>(120);
+   const [absTimeout, setAbsTimeout] = useState<number>(1440);
+@@ -428,9 +428,8 @@ export function WorkspaceSettingsPage(): JSX.Element {
+         const settingsRes = (await apiFetch('GET', '/api/v1/admin/workspace-settings' as never)) as WorkspaceSettingsData;
+         if (active) {
+           setSettings(settingsRes);
+-          setName(settingsRes.name ?? '');
++          setName(settingsRes.name ?? settingsRes.display_name ?? '');
+           setSlug(settingsRes.slug ?? '');
+-          setDisplayName(settingsRes.display_name ?? '');
+           setDefaultVisibility(settingsRes.default_project_visibility ?? 'workspace');
+           setIdleTimeout(settingsRes.session_idle_timeout_min ?? 120);
+           setAbsTimeout(settingsRes.session_absolute_timeout_min ?? 1440);
+@@ -659,7 +658,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
+         const payload = {
+           name: name.trim(),
+           slug: slug.trim(),
+-          display_name: displayName.trim(),
+           default_project_visibility: defaultVisibility,
+           session_idle_timeout_min: idleTimeout,
+           session_absolute_timeout_min: absTimeout,
+@@ -1377,6 +1375,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                 type="text"
+                 data-testid="workspace-name-input"
+                 className="kb-input"
++                maxLength={200}
+                 value={name}
+                 onChange={(e) => { setName(e.target.value); }}
+                 required
+@@ -1386,10 +1385,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
+             <div className="kb-form-group">
+               <div className="kb-form-label-row">
+                 <label htmlFor="ws-slug-input">
+-                  Workspace Slug
++                  Workspace URL Slug
+                 </label>
+                 <FieldHelpHint
+-                  title="Workspace Slug"
++                  title="Workspace URL Slug"
+                   summary="URL-safe lowercase identifier slug for workspace routes and API calls."
+                   defaultValue="kanban"
+                   validValues={['Lowercase letters, digits, and hyphens (a-z0-9-)']}
+@@ -1407,31 +1406,14 @@ export function WorkspaceSettingsPage(): JSX.Element {
+                 onChange={(e) => { setSlug(e.target.value); }}
+                 required
+               />
+-            </div>
+-
+-            <div className="kb-form-group">
+-              <div className="kb-form-label-row">
+-                <label htmlFor="ws-display-name-input">
+-                  Display Name
+-                </label>
+-                <FieldHelpHint
+-                  title="Display Name"
+-                  summary="Optional public-facing organization display name."
+-                  defaultValue="Same as Workspace Name"
+-                  docHref="/docs/studio-configuration-reference"
+-                  testId="ws-display-name-help"
+-                  forControlId="ws-display-name-input"
++              <span className="kb-form-hint" data-testid="workspace-slug-preview">
++                URL path:{' '}
++                <ExampleSnippet
++                  inline
++                  value={`/w/${slug.trim() || 'your-slug'}/...`}
++                  testId="ws-slug-example-snippet"
+                 />
+-              </div>
+-              <input
+-                id="ws-display-name-input"
+-                type="text"
+-                data-testid="workspace-display-name-input"
+-                className="kb-input"
+-                placeholder="Public organization display name"
+-                value={displayName}
+-                onChange={(e) => { setDisplayName(e.target.value); }}
+-              />
++              </span>
+             </div>
+ 
+             <div className="kb-form-group">
+diff --git a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+index 8042db82..218eb249 100644
+--- a/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx
+@@ -644,18 +644,24 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+ 
+     renderComponent();
+ 
+-    // Verify initial values
+-    const displayNameInput = await screen.findByTestId('workspace-display-name-input');
++    // Verify initial values (KAN-603: single Workspace Name field, no redundant Display Name)
++    const nameInput = await screen.findByTestId<HTMLInputElement>('workspace-name-input');
++    const slugInput = screen.getByTestId<HTMLInputElement>('workspace-slug-input');
+     const ttlInput = screen.getByTestId('workspace-mcp-key-max-ttl-input');
+     const airGapToggle = screen.getByTestId<HTMLInputElement>('workspace-air-gap-toggle');
+ 
+-    expect(displayNameInput).toBeDefined();
+-    expect((displayNameInput as HTMLInputElement).value).toBe('Acme Corp');
++    expect(nameInput).toBeDefined();
++    expect(nameInput.maxLength).toBe(200);
++    expect(nameInput.value).toBe('Primary Workspace');
++    expect(screen.queryByTestId('workspace-display-name-input')).toBeNull();
++    expect(screen.getByTestId('ws-slug-example-snippet').textContent).toBe('/w/primary-workspace/...');
+     expect((ttlInput as HTMLInputElement).value).toBe('90');
+     expect(airGapToggle.checked).toBe(false);
+ 
+     // Edit values
+-    fireEvent.change(displayNameInput, { target: { value: 'Acme Global Security' } });
++    fireEvent.change(nameInput, { target: { value: 'Acme Global Security' } });
++    fireEvent.change(slugInput, { target: { value: 'acme-sec' } });
++    expect(screen.getByTestId('ws-slug-example-snippet').textContent).toBe('/w/acme-sec/...');
+     fireEvent.change(ttlInput, { target: { value: '180' } });
+     fireEvent.click(airGapToggle);
+ 
+@@ -668,7 +674,9 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+       expect(screen.getByText('Workspace settings updated successfully.')).toBeDefined();
+     });
+ 
+-    expect(patchedBody.display_name).toBe('Acme Global Security');
++    expect(patchedBody.name).toBe('Acme Global Security');
++    expect(patchedBody.slug).toBe('acme-sec');
++    expect('display_name' in patchedBody).toBe(false);
+     expect(patchedBody.mcp_key_max_ttl_days).toBe(180);
+     expect(patchedBody.air_gap_mode).toBe(true);
+   });
+@@ -2689,10 +2697,11 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
+     // Switch back to general tab
+     fireEvent.click(screen.getByTestId('tab-general'));
+ 
+-    // Primary fields remain visible by default
++    // Primary fields remain visible by default (KAN-603: no redundant display-name input)
+     expect(await screen.findByTestId('workspace-name-input')).toBeDefined();
+     expect(screen.getByTestId('workspace-slug-input')).toBeDefined();
+-    expect(screen.getByTestId('workspace-display-name-input')).toBeDefined();
++    expect(screen.getByTestId('ws-slug-example-snippet')).toBeDefined();
++    expect(screen.queryByTestId('workspace-display-name-input')).toBeNull();
+     expect(screen.getByTestId('workspace-visibility-select')).toBeDefined();
+ 
+     // AdvancedSection is present and collapsed by default
+diff --git a/mcp/surfaces/admin/configure_workspace.py b/mcp/surfaces/admin/configure_workspace.py
+index f15f171b..e6fac566 100644
+--- a/mcp/surfaces/admin/configure_workspace.py
++++ b/mcp/surfaces/admin/configure_workspace.py
+@@ -22,6 +22,7 @@ _ALLOWED_TOP_LEVEL_KEYS: Final[frozenset[str]] = frozenset({"action", "settings"
+ 
+ _ALLOWED_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+     {
++        "name",
+         "display_name",
+         "default_project_visibility",
+         "session_idle_timeout_min",
+@@ -52,7 +53,7 @@ _ALLOWED_FEATURE_KEYS: Final[frozenset[str]] = frozenset(
+     }
+ )
+ 
+-_MAX_DISPLAY_NAME_LEN: Final[int] = 80
++_MAX_NAME_LEN: Final[int] = 200
+ _MIN_IDLE_MIN: Final[int] = 5
+ _MAX_IDLE_MIN: Final[int] = 720
+ _MIN_ABS_MIN: Final[int] = 60
+@@ -72,9 +73,16 @@ CONFIGURE_WORKSPACE_SCHEMA: Final[dict[str, Any]] = {
+         "settings": {
+             "type": "object",
+             "properties": {
++                "name": {
++                    "type": "string",
++                    "description": "Workspace name (1..200 characters)",
++                },
+                 "display_name": {
+                     "type": "string",
+-                    "description": "Workspace display name (1..80 characters)",
++                    "description": (
++                        "Deprecated alias for 'name' (1..200 characters); "
++                        "updates authoritative workspaces.name"
++                    ),
+                 },
+                 "default_project_visibility": {
+                     "type": "string",
+@@ -136,11 +144,16 @@ def _validate_settings_payload(settings: dict[str, Any]) -> None:  # noqa: C901,
+             msg = f"Unknown setting key '{key}'. Allowed: {sorted(_ALLOWED_SETTING_KEYS)}"
+             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+-    if "display_name" in settings:
+-        name = settings["display_name"]
+-        if not isinstance(name, str) or not (1 <= len(name) <= _MAX_DISPLAY_NAME_LEN):
+-            msg = f"display_name must be a string between 1 and {_MAX_DISPLAY_NAME_LEN} characters"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++    for name_key in ("name", "display_name"):
++        if name_key in settings:
++            val = settings[name_key]
++            if (
++                not isinstance(val, str)
++                or not (1 <= len(val) <= _MAX_NAME_LEN)
++                or not (1 <= len(val.strip()) <= _MAX_NAME_LEN)
++            ):
++                msg = f"{name_key} must be a string between 1 and {_MAX_NAME_LEN} characters"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     if "default_project_visibility" in settings:
+         vis = settings["default_project_visibility"]
+@@ -289,10 +302,16 @@ async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901,
+             msg = "Toggling air_gap_mode requires session/token AAL2"
+             raise KbMcpError(McpErrorCode.AAL2_REQUIRED, msg)
+ 
++        patch_payload = dict(raw_settings)
++        if "display_name" in patch_payload:
++            alias_name = patch_payload.pop("display_name")
++            if "name" not in patch_payload:
++                patch_payload["name"] = alias_name
++
+         res = await ctx.client.request(
+             "PATCH",
+             "/api/v1/admin/workspace-settings",
+-            json_data=raw_settings,
++            json_data=patch_payload,
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+@@ -307,7 +326,7 @@ async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901,
+ 
+     # Standard / Summary projection conforming to S11.4 Action 3
+     summary_data = {
+-        "workspace": res.get("display_name"),
++        "workspace": res.get("name") or res.get("display_name"),
+         "air_gap_mode": res.get("air_gap_mode", False),
+         "trash_retention_days": res.get("trash_retention_days", 30),
+         "session": {
+diff --git a/mcp/tests/admin/test_configure_workspace.py b/mcp/tests/admin/test_configure_workspace.py
+index 8e2923d1..364be454 100644
+--- a/mcp/tests/admin/test_configure_workspace.py
++++ b/mcp/tests/admin/test_configure_workspace.py
+@@ -647,3 +647,61 @@ async def test_mcp_configure_workspace_architect_project_and_disabled_errors(  #
+         KanbanApiClient(mode="cli_remote", base_url="//localhost:8080")
+     with pytest.raises(ValueError, match="Unsupported base URL scheme"):
+         KanbanApiClient(mode="cli_remote", base_url="ftp://localhost:8080")
++
++
++@pytest.mark.asyncio
++async def test_configure_workspace_name_consolidation_and_alias_kan603(
++    admin_env: AdminTestEnv,
++) -> None:
++    """KAN-603: MCP configure_workspace accepts name (1..200) and display_name alias."""
++    # 1. Primary 'name' field with >80 chars updates workspaces.name
++    long_name = "MCP Canonical Workspace Name " + ("M" * 90)
++    assert 81 <= len(long_name) <= 200
++    res1 = await _call_configure_workspace(
++        admin_env,
++        {"action": "update", "settings": {"name": long_name}, "lod": "full"},
++        scopes="admin:write",
++    )
++    assert not res1["result"].get("isError")
++    parsed1 = yaml.safe_load(res1["result"]["content"][0]["text"])
++    assert parsed1["name"] == long_name
++    assert parsed1["display_name"] == long_name
++
++    db_name_1 = (
++        await admin_env.seed_session.execute(
++            text("SELECT name FROM workspaces WHERE id = :ws_id"),
++            {"ws_id": admin_env.workspace_id},
++        )
++    ).scalar_one()
++    assert db_name_1 == long_name
++
++    # 2. Deprecated 'display_name' alias with >80 chars also updates workspaces.name
++    alias_name = "MCP Alias Workspace Name " + ("N" * 100)
++    assert 81 <= len(alias_name) <= 200
++    res2 = await _call_configure_workspace(
++        admin_env,
++        {"action": "update", "settings": {"display_name": alias_name}},
++        scopes="admin:write",
++    )
++    assert not res2["result"].get("isError")
++    parsed2 = yaml.safe_load(res2["result"]["content"][0]["text"])
++    assert parsed2["workspace"] == alias_name
++
++    db_name_2 = (
++        await admin_env.seed_session.execute(
++            text("SELECT name FROM workspaces WHERE id = :ws_id"),
++            {"ws_id": admin_env.workspace_id},
++        )
++    ).scalar_one()
++    assert db_name_2 == alias_name
++
++    # 3. Over-limit (>200 chars) rejected for both name and display_name
++    for key in ("name", "display_name"):
++        bad = await _call_configure_workspace(
++            admin_env,
++            {"action": "update", "settings": {key: "Z" * 201}},
++            scopes="admin:write",
++        )
++        assert bad["result"]["isError"] is True
++        err = yaml.safe_load(bad["result"]["content"][0]["text"])["error"]
++        assert err["code"] == "VALIDATION_FAILED"

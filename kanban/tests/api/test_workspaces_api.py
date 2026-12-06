@@ -298,14 +298,15 @@ async def test_case_2_create_workspace_and_role_bindings(
         # Verify auto-initialized workspace_settings exists
         settings_res = await db_session.execute(
             text(
-                "SELECT display_name, air_gap_mode FROM workspace_settings WHERE workspace_id = :id"
+                "SELECT air_gap_mode, default_project_visibility "
+                "FROM workspace_settings WHERE workspace_id = :id"
             ),
             {"id": new_ws_id},
         )
         settings_row = settings_res.mappings().first()
         assert settings_row is not None
-        assert settings_row["display_name"] == "Acme Development"
         assert settings_row["air_gap_mode"] is False
+        assert settings_row["default_project_visibility"] == "private"
 
         # Conflict on duplicate slug -> 409
         resp_conflict = await client.post(

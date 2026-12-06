@@ -7494,6 +7494,34 @@
         "title": "EnterpriseUxCapabilities",
         "type": "object"
       },
+      "ExcludedModelInfo": {
+        "additionalProperties": false,
+        "description": "Diagnostic record for a probed model excluded by task eligibility rules.",
+        "properties": {
+          "id": {
+            "description": "Discovered model identifier",
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "Human-readable exclusion explanation",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Machine-readable exclusion reason code",
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason_code",
+          "message"
+        ],
+        "title": "ExcludedModelInfo",
+        "type": "object"
+      },
       "FieldError": {
         "description": "Validation failure on an individual request field without echoing raw user input.",
         "properties": {
@@ -10188,6 +10216,17 @@
             "title": "Snippet",
             "type": "string"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "state": {
             "anyOf": [
               {
@@ -10256,6 +10295,17 @@
               }
             ]
           },
+          "include_closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Closed"
+          },
           "limit": {
             "default": 20,
             "maximum": 50.0,
@@ -10287,6 +10337,31 @@
             "default": "",
             "title": "Query",
             "type": "string"
+          },
+          "state_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "started",
+                    "unstarted",
+                    "backlog",
+                    "completed",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "open",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Groups"
           },
           "workspace": {
             "anyOf": [
@@ -11503,9 +11578,31 @@
             "title": "Install Path",
             "type": "string"
           },
+          "key_id": {
+            "description": "Deterministic fingerprint of the Ed25519 signing public key",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "public_key_ed25519": {
+            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
+            "title": "Public Key Ed25519",
+            "type": "string"
+          },
           "sha256": {
             "description": "SHA-256 fingerprint of canonical markdown content",
             "title": "Sha256",
+            "type": "string"
+          },
+          "signature_ed25519": {
+            "description": "Base64url-encoded 64-byte Ed25519 signature over canonical skill frame",
+            "title": "Signature Ed25519",
+            "type": "string"
+          },
+          "signing_alg": {
+            "const": "Ed25519",
+            "default": "Ed25519",
+            "description": "Asymmetric signature algorithm over canonical skill frame",
+            "title": "Signing Alg",
             "type": "string"
           },
           "slug": {
@@ -11537,7 +11634,10 @@
           "url",
           "sha256",
           "bytes",
-          "estimated_tokens"
+          "estimated_tokens",
+          "key_id",
+          "public_key_ed25519",
+          "signature_ed25519"
         ],
         "title": "LlmsSkillDescriptor",
         "type": "object"
@@ -11546,6 +11646,11 @@
         "additionalProperties": false,
         "description": "Public catalog response listing recommended skills and onboarding prompt.",
         "properties": {
+          "key_id": {
+            "description": "Deterministic fingerprint of the Ed25519 signing public key",
+            "title": "Key Id",
+            "type": "string"
+          },
           "llms_full_url": {
             "default": "/llms-full.txt",
             "description": "URL to bundled /llms-full.txt",
@@ -11563,6 +11668,18 @@
             "title": "Onboarding Prompt",
             "type": "string"
           },
+          "public_key_ed25519": {
+            "description": "Base64url-encoded raw 32-byte Ed25519 public key",
+            "title": "Public Key Ed25519",
+            "type": "string"
+          },
+          "signing_alg": {
+            "const": "Ed25519",
+            "default": "Ed25519",
+            "description": "Asymmetric signature algorithm for all skill assets",
+            "title": "Signing Alg",
+            "type": "string"
+          },
           "skills": {
             "description": "List of recommended skill descriptors",
             "items": {
@@ -11573,6 +11690,8 @@
           }
         },
         "required": [
+          "key_id",
+          "public_key_ed25519",
           "onboarding_prompt",
           "skills"
         ],
@@ -12584,6 +12703,128 @@
           "pool_slug"
         ],
         "title": "MintEnrollmentTokenRequest",
+        "type": "object"
+      },
+      "ModelCapabilityInfo": {
+        "additionalProperties": false,
+        "description": "Normalized model capability and context limits discovered during probing.",
+        "properties": {
+          "backend_flavor": {
+            "default": "unknown",
+            "description": "Detected upstream server flavor",
+            "title": "Backend Flavor",
+            "type": "string"
+          },
+          "cpu_spill_detected": {
+            "default": false,
+            "description": "Whether active VRAM slot spills into CPU RAM",
+            "title": "Cpu Spill Detected",
+            "type": "boolean"
+          },
+          "effective_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Resolved effective context window",
+            "title": "Effective Ctx Tokens"
+          },
+          "is_embedding": {
+            "default": false,
+            "description": "Whether model is embedding-only",
+            "title": "Is Embedding",
+            "type": "boolean"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum output token limit",
+            "title": "Max Output Tokens"
+          },
+          "native_max_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model native context limit",
+            "title": "Native Max Ctx Tokens"
+          },
+          "slot_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active loaded slot context size",
+            "title": "Slot Ctx Tokens"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Context resolution source",
+            "title": "Source"
+          },
+          "supports_thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether native reasoning/thinking output is supported",
+            "title": "Supports Thinking"
+          },
+          "supports_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether tool calling is supported",
+            "title": "Supports Tools"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether vision/image input is supported",
+            "title": "Supports Vision"
+          }
+        },
+        "title": "ModelCapabilityInfo",
         "type": "object"
       },
       "ModuleCreate": {
@@ -17020,6 +17261,18 @@
         "additionalProperties": false,
         "description": "Structured diagnostic result of server-side model probing or connection test.",
         "properties": {
+          "backend_flavor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)",
+            "title": "Backend Flavor"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -17031,6 +17284,14 @@
             ],
             "description": "Diagnostic error code if failed",
             "title": "Error Code"
+          },
+          "excluded_models": {
+            "description": "Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)",
+            "items": {
+              "$ref": "#/components/schemas/ExcludedModelInfo"
+            },
+            "title": "Excluded Models",
+            "type": "array"
           },
           "latency_ms": {
             "description": "Round-trip latency in milliseconds",
@@ -17050,14 +17311,22 @@
             "description": "Human-readable status or error message",
             "title": "Message"
           },
+          "model_capabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelCapabilityInfo"
+            },
+            "description": "Capability and context metadata per discovered model ID",
+            "title": "Model Capabilities",
+            "type": "object"
+          },
           "model_count": {
-            "description": "Count of discovered models",
+            "description": "Count of discovered eligible models",
             "minimum": 0.0,
             "title": "Model Count",
             "type": "integer"
           },
           "models": {
-            "description": "List of discovered model identifiers",
+            "description": "List of discovered eligible model identifiers",
             "items": {
               "type": "string"
             },
@@ -17068,6 +17337,18 @@
             "description": "Whether connection and probe succeeded",
             "title": "Ok",
             "type": "boolean"
+          },
+          "server_max_ctx_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum context window probed across discovered models on this server",
+            "title": "Server Max Ctx Tokens"
           }
         },
         "required": [
@@ -25428,6 +25709,8 @@
             "type": "boolean"
           },
           "display_name": {
+            "deprecated": true,
+            "description": "Deprecated alias for name; mirrors authoritative workspaces.name.",
             "title": "Display Name",
             "type": "string"
           },
@@ -25590,7 +25873,7 @@
           "display_name": {
             "anyOf": [
               {
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1,
                 "type": "string"
               },
@@ -25598,6 +25881,8 @@
                 "type": "null"
               }
             ],
+            "deprecated": true,
+            "description": "Deprecated alias for name; writes to authoritative workspaces.name.",
             "title": "Display Name"
           },
           "features": {
@@ -25802,9 +26087,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2552",
-    "x-build-commit": "100f541c0506",
-    "x-openapi-bundle-hash": "a07a84ea0c0292c0f4b6243fea6e76ce650e44561e00b6d0e9cd04dd3afc1400"
+    "version": "0.2.2647",
+    "x-build-commit": "9dce21bbc2a3",
+    "x-openapi-bundle-hash": "d6663899b48465f0834a4aef821effd0b65423b203e4afafdffede1c029eca16"
   },
   "openapi": "3.1.0",
   "paths": {

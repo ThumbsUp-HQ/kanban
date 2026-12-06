@@ -22,6 +22,7 @@ _ALLOWED_TOP_LEVEL_KEYS: Final[frozenset[str]] = frozenset({"action", "settings"
 
 _ALLOWED_SETTING_KEYS: Final[frozenset[str]] = frozenset(
     {
+        "name",
         "display_name",
         "default_project_visibility",
         "session_idle_timeout_min",
@@ -52,7 +53,7 @@ _ALLOWED_FEATURE_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 
-_MAX_DISPLAY_NAME_LEN: Final[int] = 80
+_MAX_NAME_LEN: Final[int] = 200
 _MIN_IDLE_MIN: Final[int] = 5
 _MAX_IDLE_MIN: Final[int] = 720
 _MIN_ABS_MIN: Final[int] = 60
@@ -72,9 +73,16 @@ CONFIGURE_WORKSPACE_SCHEMA: Final[dict[str, Any]] = {
         "settings": {
             "type": "object",
             "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Workspace name (1..200 characters)",
+                },
                 "display_name": {
                     "type": "string",
-                    "description": "Workspace display name (1..80 characters)",
+                    "description": (
+                        "Deprecated alias for 'name' (1..200 characters); "
+                        "updates authoritative workspaces.name"
+                    ),
                 },
                 "default_project_visibility": {
                     "type": "string",
@@ -136,11 +144,16 @@ def _validate_settings_payload(settings: dict[str, Any]) -> None:  # noqa: C901,
             msg = f"Unknown setting key '{key}'. Allowed: {sorted(_ALLOWED_SETTING_KEYS)}"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    if "display_name" in settings:
-        name = settings["display_name"]
-        if not isinstance(name, str) or not (1 <= len(name) <= _MAX_DISPLAY_NAME_LEN):
-            msg = f"display_name must be a string between 1 and {_MAX_DISPLAY_NAME_LEN} characters"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    for name_key in ("name", "display_name"):
+        if name_key in settings:
+            val = settings[name_key]
+            if (
+                not isinstance(val, str)
+                or not (1 <= len(val) <= _MAX_NAME_LEN)
+                or not (1 <= len(val.strip()) <= _MAX_NAME_LEN)
+            ):
+                msg = f"{name_key} must be a string between 1 and {_MAX_NAME_LEN} characters"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     if "default_project_visibility" in settings:
         vis = settings["default_project_visibility"]
@@ -289,10 +302,16 @@ async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901, 
             msg = "Toggling air_gap_mode requires session/token AAL2"
             raise KbMcpError(McpErrorCode.AAL2_REQUIRED, msg)
 
+        patch_payload = dict(raw_settings)
+        if "display_name" in patch_payload:
+            alias_name = patch_payload.pop("display_name")
+            if "name" not in patch_payload:
+                patch_payload["name"] = alias_name
+
         res = await ctx.client.request(
             "PATCH",
             "/api/v1/admin/workspace-settings",
-            json_data=raw_settings,
+            json_data=patch_payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -307,7 +326,7 @@ async def configure_workspace(arguments: dict[str, Any]) -> str:  # noqa: C901, 
 
     # Standard / Summary projection conforming to S11.4 Action 3
     summary_data = {
-        "workspace": res.get("display_name"),
+        "workspace": res.get("name") or res.get("display_name"),
         "air_gap_mode": res.get("air_gap_mode", False),
         "trash_retention_days": res.get("trash_retention_days", 30),
         "session": {

@@ -10186,6 +10186,27 @@ export interface components {
             whitespace_optimized: boolean;
         };
         /**
+         * ExcludedModelInfo
+         * @description Diagnostic record for a probed model excluded by task eligibility rules.
+         */
+        ExcludedModelInfo: {
+            /**
+             * Id
+             * @description Discovered model identifier
+             */
+            id: string;
+            /**
+             * Message
+             * @description Human-readable exclusion explanation
+             */
+            message: string;
+            /**
+             * Reason Code
+             * @description Machine-readable exclusion reason code
+             */
+            reason_code: string;
+        };
+        /**
          * FieldError
          * @description Validation failure on an individual request field without echoing raw user input.
          */
@@ -11442,6 +11463,8 @@ export interface components {
             score: number;
             /** Snippet */
             snippet: string;
+            /** Stage */
+            stage?: string | null;
             /** State */
             state?: string | null;
             /** Summary */
@@ -11459,6 +11482,8 @@ export interface components {
             /** Cursor */
             cursor?: string | null;
             filters?: components["schemas"]["FilterSpec"] | null;
+            /** Include Closed */
+            include_closed?: boolean | null;
             /**
              * Limit
              * @default 20
@@ -11477,6 +11502,8 @@ export interface components {
              * @default
              */
             query: string;
+            /** State Groups */
+            state_groups?: ("started" | "unstarted" | "backlog" | "completed" | "cancelled")[] | "open" | null;
             /** Workspace */
             workspace?: string | null;
         };
@@ -12039,10 +12066,32 @@ export interface components {
              */
             install_path: string;
             /**
+             * Key Id
+             * @description Deterministic fingerprint of the Ed25519 signing public key
+             */
+            key_id: string;
+            /**
+             * Public Key Ed25519
+             * @description Base64url-encoded raw 32-byte Ed25519 public key
+             */
+            public_key_ed25519: string;
+            /**
              * Sha256
              * @description SHA-256 fingerprint of canonical markdown content
              */
             sha256: string;
+            /**
+             * Signature Ed25519
+             * @description Base64url-encoded 64-byte Ed25519 signature over canonical skill frame
+             */
+            signature_ed25519: string;
+            /**
+             * Signing Alg
+             * @description Asymmetric signature algorithm over canonical skill frame
+             * @default Ed25519
+             * @constant
+             */
+            signing_alg: "Ed25519";
             /**
              * Slug
              * @description Unique skill slug identifier
@@ -12070,6 +12119,11 @@ export interface components {
          */
         LlmsSkillsCatalogResponse: {
             /**
+             * Key Id
+             * @description Deterministic fingerprint of the Ed25519 signing public key
+             */
+            key_id: string;
+            /**
              * Llms Full Url
              * @description URL to bundled /llms-full.txt
              * @default /llms-full.txt
@@ -12086,6 +12140,18 @@ export interface components {
              * @description Canonical 1-click agent onboarding prompt
              */
             onboarding_prompt: string;
+            /**
+             * Public Key Ed25519
+             * @description Base64url-encoded raw 32-byte Ed25519 public key
+             */
+            public_key_ed25519: string;
+            /**
+             * Signing Alg
+             * @description Asymmetric signature algorithm for all skill assets
+             * @default Ed25519
+             * @constant
+             */
+            signing_alg: "Ed25519";
             /**
              * Skills
              * @description List of recommended skill descriptors
@@ -12538,6 +12604,70 @@ export interface components {
              * @default 900
              */
             ttl_seconds: number;
+        };
+        /**
+         * ModelCapabilityInfo
+         * @description Normalized model capability and context limits discovered during probing.
+         */
+        ModelCapabilityInfo: {
+            /**
+             * Backend Flavor
+             * @description Detected upstream server flavor
+             * @default unknown
+             */
+            backend_flavor: string;
+            /**
+             * Cpu Spill Detected
+             * @description Whether active VRAM slot spills into CPU RAM
+             * @default false
+             */
+            cpu_spill_detected: boolean;
+            /**
+             * Effective Ctx Tokens
+             * @description Resolved effective context window
+             */
+            effective_ctx_tokens?: number | null;
+            /**
+             * Is Embedding
+             * @description Whether model is embedding-only
+             * @default false
+             */
+            is_embedding: boolean;
+            /**
+             * Max Output Tokens
+             * @description Maximum output token limit
+             */
+            max_output_tokens?: number | null;
+            /**
+             * Native Max Ctx Tokens
+             * @description Model native context limit
+             */
+            native_max_ctx_tokens?: number | null;
+            /**
+             * Slot Ctx Tokens
+             * @description Active loaded slot context size
+             */
+            slot_ctx_tokens?: number | null;
+            /**
+             * Source
+             * @description Context resolution source
+             */
+            source?: string | null;
+            /**
+             * Supports Thinking
+             * @description Whether native reasoning/thinking output is supported
+             */
+            supports_thinking?: boolean | null;
+            /**
+             * Supports Tools
+             * @description Whether tool calling is supported
+             */
+            supports_tools?: boolean | null;
+            /**
+             * Supports Vision
+             * @description Whether vision/image input is supported
+             */
+            supports_vision?: boolean | null;
         };
         /**
          * ModuleCreate
@@ -14588,10 +14718,20 @@ export interface components {
          */
         ProviderProbeResult: {
             /**
+             * Backend Flavor
+             * @description Detected upstream backend flavor (e.g. ollama, openwebui_ollama, vllm, gemini)
+             */
+            backend_flavor?: string | null;
+            /**
              * Error Code
              * @description Diagnostic error code if failed
              */
             error_code?: string | null;
+            /**
+             * Excluded Models
+             * @description Models excluded by task eligibility gate (embedding, no tools, <16k ctx, <4k output)
+             */
+            excluded_models?: components["schemas"]["ExcludedModelInfo"][];
             /**
              * Latency Ms
              * @description Round-trip latency in milliseconds
@@ -14603,13 +14743,20 @@ export interface components {
              */
             message?: string | null;
             /**
+             * Model Capabilities
+             * @description Capability and context metadata per discovered model ID
+             */
+            model_capabilities?: {
+                [key: string]: components["schemas"]["ModelCapabilityInfo"];
+            };
+            /**
              * Model Count
-             * @description Count of discovered models
+             * @description Count of discovered eligible models
              */
             model_count: number;
             /**
              * Models
-             * @description List of discovered model identifiers
+             * @description List of discovered eligible model identifiers
              */
             models?: string[];
             /**
@@ -14617,6 +14764,11 @@ export interface components {
              * @description Whether connection and probe succeeded
              */
             ok: boolean;
+            /**
+             * Server Max Ctx Tokens
+             * @description Maximum context window probed across discovered models on this server
+             */
+            server_max_ctx_tokens?: number | null;
         };
         /**
          * ProviderReorderRequest
@@ -18192,7 +18344,11 @@ export interface components {
              * @default false
              */
             default_skip_loaded_sequence_numbers: boolean;
-            /** Display Name */
+            /**
+             * Display Name
+             * @deprecated
+             * @description Deprecated alias for name; mirrors authoritative workspaces.name.
+             */
             display_name: string;
             features?: components["schemas"]["WorkspaceFeatures"];
             /** Icon Emoji */
@@ -18264,7 +18420,11 @@ export interface components {
             default_project_visibility?: ("private" | "workspace") | null;
             /** Default Skip Loaded Sequence Numbers */
             default_skip_loaded_sequence_numbers?: boolean | null;
-            /** Display Name */
+            /**
+             * Display Name
+             * @deprecated
+             * @description Deprecated alias for name; writes to authoritative workspaces.name.
+             */
             display_name?: string | null;
             features?: components["schemas"]["WorkspaceFeaturesPatch"] | null;
             /** Icon Emoji */

@@ -27,6 +27,7 @@ from kanban.api.v1.admin.workspace_settings import (
     WorkspaceSettingsUpdate,
     _get_or_create_settings,
     build_workspace_settings_response,
+    resolve_effective_workspace_name,
 )
 from kanban.api.v1.schemas.features import WorkspaceFeatures
 from kanban.attachments.storage import BlobStorageError
@@ -628,11 +629,14 @@ async def update_workspace_endpoint(
 
     if body.name is not None:
         cleaned_name = body.name.strip()
+        if not (1 <= len(cleaned_name) <= MAX_WORKSPACE_NAME_LEN):
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail=f"name must be between 1 and {MAX_WORKSPACE_NAME_LEN} characters.",
+            )
         ws.name = cleaned_name
-        set_stmt = select(WorkspaceSettings).where(WorkspaceSettings.workspace_id == target_id)
-        settings = (await session.execute(set_stmt)).scalar_one_or_none()
-        if settings is not None:
-            settings.display_name = cleaned_name[:80]
 
     if body.slug is not None:
         cleaned_slug = body.slug.strip().lower()
@@ -910,8 +914,17 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
         settings.issue_import_enabled = body.issue_import_enabled
     if body.issue_export_allowed_roles is not None:
         settings.issue_export_allowed_roles = body.issue_export_allowed_roles
-    if body.display_name is not None:
-        settings.display_name = body.display_name
+    effective_name = resolve_effective_workspace_name(body)
+    if effective_name is not None and ws is not None:
+        cleaned_name = effective_name.strip()
+        if not (1 <= len(cleaned_name) <= MAX_WORKSPACE_NAME_LEN):
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail=f"name must be between 1 and {MAX_WORKSPACE_NAME_LEN} characters.",
+            )
+        ws.name = cleaned_name
     if body.default_project_visibility is not None:
         settings.default_project_visibility = body.default_project_visibility
     if body.session_idle_timeout_min is not None:

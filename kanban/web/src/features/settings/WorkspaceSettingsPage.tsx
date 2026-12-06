@@ -3,7 +3,7 @@
  *
  * Dedicated management page for Workspace Administrators (WORKSPACE_ADMIN / SERVER_ADMIN).
  * Tabs:
- * 1. General & Policy: Workspace Name, Slug, Display Name, Default Visibility,
+ * 1. General & Policy: Workspace Name, URL Slug, Default Visibility,
  *    Session Timeouts, Trash Retention, MCP Key Max TTL, and Air-Gap Mode.
  * 2. Workspace Members: Local user provisioning (+ Add User), inline role bindings,
  *    and member removal.
@@ -25,6 +25,7 @@ import { ensureSessionCsrfToken } from '../auth/useSessionGuard';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { Callout } from '../../components/ui/Callout';
+import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
 import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
 import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
 import { AdvancedSection } from '../../ui/AdvancedSection';
@@ -253,7 +254,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
   // Form Fields - General
   const [name, setName] = useState<string>('');
   const [slug, setSlug] = useState<string>('');
-  const [displayName, setDisplayName] = useState<string>('');
   const [defaultVisibility, setDefaultVisibility] = useState<'private' | 'workspace'>('workspace');
   const [idleTimeout, setIdleTimeout] = useState<number>(120);
   const [absTimeout, setAbsTimeout] = useState<number>(1440);
@@ -428,9 +428,8 @@ export function WorkspaceSettingsPage(): JSX.Element {
         const settingsRes = (await apiFetch('GET', '/api/v1/admin/workspace-settings' as never)) as WorkspaceSettingsData;
         if (active) {
           setSettings(settingsRes);
-          setName(settingsRes.name ?? '');
+          setName(settingsRes.name ?? settingsRes.display_name ?? '');
           setSlug(settingsRes.slug ?? '');
-          setDisplayName(settingsRes.display_name ?? '');
           setDefaultVisibility(settingsRes.default_project_visibility ?? 'workspace');
           setIdleTimeout(settingsRes.session_idle_timeout_min ?? 120);
           setAbsTimeout(settingsRes.session_absolute_timeout_min ?? 1440);
@@ -659,7 +658,6 @@ export function WorkspaceSettingsPage(): JSX.Element {
         const payload = {
           name: name.trim(),
           slug: slug.trim(),
-          display_name: displayName.trim(),
           default_project_visibility: defaultVisibility,
           session_idle_timeout_min: idleTimeout,
           session_absolute_timeout_min: absTimeout,
@@ -1377,6 +1375,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                 type="text"
                 data-testid="workspace-name-input"
                 className="kb-input"
+                maxLength={200}
                 value={name}
                 onChange={(e) => { setName(e.target.value); }}
                 required
@@ -1386,10 +1385,10 @@ export function WorkspaceSettingsPage(): JSX.Element {
             <div className="kb-form-group">
               <div className="kb-form-label-row">
                 <label htmlFor="ws-slug-input">
-                  Workspace Slug
+                  Workspace URL Slug
                 </label>
                 <FieldHelpHint
-                  title="Workspace Slug"
+                  title="Workspace URL Slug"
                   summary="URL-safe lowercase identifier slug for workspace routes and API calls."
                   defaultValue="kanban"
                   validValues={['Lowercase letters, digits, and hyphens (a-z0-9-)']}
@@ -1407,31 +1406,14 @@ export function WorkspaceSettingsPage(): JSX.Element {
                 onChange={(e) => { setSlug(e.target.value); }}
                 required
               />
-            </div>
-
-            <div className="kb-form-group">
-              <div className="kb-form-label-row">
-                <label htmlFor="ws-display-name-input">
-                  Display Name
-                </label>
-                <FieldHelpHint
-                  title="Display Name"
-                  summary="Optional public-facing organization display name."
-                  defaultValue="Same as Workspace Name"
-                  docHref="/docs/studio-configuration-reference"
-                  testId="ws-display-name-help"
-                  forControlId="ws-display-name-input"
+              <span className="kb-form-hint" data-testid="workspace-slug-preview">
+                URL path:{' '}
+                <ExampleSnippet
+                  inline
+                  value={`/w/${slug.trim() || 'your-slug'}/...`}
+                  testId="ws-slug-example-snippet"
                 />
-              </div>
-              <input
-                id="ws-display-name-input"
-                type="text"
-                data-testid="workspace-display-name-input"
-                className="kb-input"
-                placeholder="Public organization display name"
-                value={displayName}
-                onChange={(e) => { setDisplayName(e.target.value); }}
-              />
+              </span>
             </div>
 
             <div className="kb-form-group">
