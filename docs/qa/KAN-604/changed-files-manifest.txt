@@ -21,4 +21,5 @@ bcedc98da70f97061ce9d070d9195cd2f41a01d4dcf392facea19834faf21b2a  docs/qa/KAN-60
 06c76862bc9421831e4fab0c566386312e25652b33317572759605b800b3e756  docs/qa/KAN-604/unit-test-results.txt
 9f7ac47b646b7e06133d5cff69798a8c063fe2ed1d571c61d5dda5b845562433  docs/qa/KAN-604/build-check.txt
 f3ada0039e7f73d63a7a7771a8ad5c54be0fc48c414e0f7abfccda8a8ebcdb4c  docs/qa/KAN-604/message-to-reality-checker.md
+80caf1f614ad7f27840539ec522941ed2511c19a1a2826812298b20d1014a157  docs/qa/KAN-604/api-specialist-review.md
 99bbe5fbcf7a027df236e6b4b76cb0d43b722489d1a32b0d36e40c2efb72e196  docs/qa/KAN-604/ui-specialist-review.md
