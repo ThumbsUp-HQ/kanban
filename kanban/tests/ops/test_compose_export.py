@@ -85,9 +85,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
 
     assert "agent-runtime" in services
     assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
+    assert "data_net" not in services["agent-runtime"]["networks"]
+    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
+    assert "agent_placeholder" not in compose_content
+    agent_env = services["agent-runtime"].get("environment", {})
+    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
+    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
+    assert "POSTGRES_PASSWORD" not in agent_env
+    assert ".env.production" in services["agent-runtime"].get("env_file", [])
 
     assert "script-sandbox" in services
     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
+    assert services["script-sandbox"]["user"] == "10001:10001"
+    sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
+    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
+    assert "/run/kanban" not in sandbox_tmpfs
+    assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
+        "/run/kanban/sandbox/worker.sock"
+    )
 
     assert "postgres" in services
     assert set(services["postgres"]["networks"]) == {"data_net"}
@@ -103,6 +118,8 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert "Content-Security-Policy" in caddy_content
     assert "reverse_proxy kanban-api:8000" in caddy_content
     assert "reverse_proxy mcp-server:8000" in caddy_content
+    assert "@internal_routes path /internal/* /api/v1/internal/*" in caddy_content
+    assert "respond @internal_routes 404" in caddy_content
 
     # 3. Verify .env.production permissions and secret carryover / rotation
     assert summary.env_path.is_file()
@@ -167,3 +184,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
     caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
     assert "manifest-src 'self';" in caddy_text
     assert f"connect-src 'self' wss://{domain};" in caddy_text
+
+
+def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
+    """Verify ops compose export falls back cleanly on missing, corrupt, or partial keyrings."""
+    s1 = export_production_bundle(
+        out_dir=tmp_path / "missing_kr",
+        keyring_path=tmp_path / "does_not_exist.json",
+    )
+    assert s1.carried_over_secrets is False
+
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{invalid", encoding="utf-8")
+    s2 = export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
+    assert s2.carried_over_secrets is False
+
+    list_kr = tmp_path / "list.json"
+    list_kr.write_text("[1, 2]", encoding="utf-8")
+    s3 = export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
+    assert s3.carried_over_secrets is False
+
+    partial_kr = tmp_path / "partial.json"
+    partial_kr.write_text(json.dumps({"MASTER_KEK": "only-kek"}), encoding="utf-8")
+    s4 = export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)
+    assert s4.carried_over_secrets is False

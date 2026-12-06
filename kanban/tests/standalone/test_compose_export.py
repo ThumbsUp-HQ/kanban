@@ -87,9 +87,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
 
     assert "agent-runtime" in services
     assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
+    assert "data_net" not in services["agent-runtime"]["networks"]
+    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
+    assert "agent_placeholder" not in compose_content
+    agent_env = services["agent-runtime"].get("environment", {})
+    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
+    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
+    assert "POSTGRES_PASSWORD" not in agent_env
+    assert ".env.production" in services["agent-runtime"].get("env_file", [])
 
     assert "script-sandbox" in services
     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
+    assert services["script-sandbox"]["user"] == "10001:10001"
+    sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
+    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
+    assert "/run/kanban" not in sandbox_tmpfs
+    assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
+        "/run/kanban/sandbox/worker.sock"
+    )
 
     assert "postgres" in services
     assert set(services["postgres"]["networks"]) == {"data_net"}

@@ -453,7 +453,40 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
             f"{label} agent-runtime missing shared git_mirrors_data mount"
         )
         assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
+        assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
+            f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
+        )
         assert "data_net" not in set(agent_svc.get("networks") or [])
+        assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
+            f"{label} agent-runtime must run kanban-agent run-gate-worker"
+        )
+        assert "agent_placeholder" not in raw_yaml, (
+            f"{label} still references non-existent kanban.agent_placeholder"
+        )
+        agent_env = agent_svc.get("environment") or {}
+        assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
+        assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
+        assert "POSTGRES_PASSWORD" not in agent_env
+        assert "postgres_password" not in set(agent_svc.get("secrets") or [])
+
+        # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)
+        sandbox_name = "script-sandbox" if "script-sandbox" in services else "sandbox"
+        sandbox_svc = services[sandbox_name]
+        assert sandbox_svc.get("user") == "10001:10001", (
+            f"{label} {sandbox_name} must specify explicit user 10001:10001"
+        )
+        assert set(sandbox_svc.get("networks") or []) == {"sandbox_net"}, (
+            f"{label} {sandbox_name} must stay strictly on sandbox_net"
+        )
+        sandbox_tmpfs = set(sandbox_svc.get("tmpfs") or [])
+        assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs, (
+            f"{label} {sandbox_name} missing isolated sandbox tmpfs"
+        )
+        assert "/run/kanban" not in sandbox_tmpfs, (
+            f"{label} {sandbox_name} must never share root /run/kanban STOR-07 wholesale"
+        )
+        if api_service_name == "kanban-api":
+            assert set(api_svc.get("networks") or []) == {"app_net", "data_net"}
 
         # Zero /tmp stateful env paths
         for svc_name, svc_cfg in services.items():

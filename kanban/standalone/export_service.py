@@ -484,7 +484,7 @@ services:
     restart: unless-stopped
     depends_on:
       - kanban
-    command: ["uv", "run", "python", "-m", "kanban.agent_placeholder"]
+    command: ["kanban-agent", "run-gate-worker"]
     tmpfs:
       - /tmp
       - /run/kanban
@@ -492,7 +492,9 @@ services:
     volumes:
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
     environment:
+      KANBAN_API_BASE_URL: "http://kanban:8080"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+      KANBAN_MASTER_KEK: "${MASTER_KEK}"
     networks:
       - app_net
       - egress_llm_net
@@ -523,10 +525,26 @@ services:
     image: thumbs-up-kanban:sandbox
     container_name: kanban-sandbox
     restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
     security_opt:
-      - seccomp:unconfined
-    cap_add:
-      - SYS_ADMIN
+      - "no-new-privileges:true"
+    pids_limit: 50
+    mem_limit: 256m
+    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
+    tmpfs:
+      - /tmp
+      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
+    environment:
+      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
+    command: ["run"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - sandbox_net
 

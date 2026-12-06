@@ -1,0 +1,20 @@
+$ KANBAN_GATE_WORKER_FIXTURE=1 uv run kanban-agent run-gate-worker --once
+👍 2026-12-06 16:47:29,305 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://kanban-api:8000/api/v1/internal/gate-worker/claim "HTTP/1.1 200 OK"
+👍 2026-12-06 16:47:29,309 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://kanban-api:8000/api/v1/internal/gate-worker/transcript "HTTP/1.1 200 OK"
+👍 2026-12-06 16:47:29,309 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://kanban-api:8000/api/v1/internal/gate-worker/decision "HTTP/1.1 200 OK"
+👍 === 1. RENDERED CONTEXT ===
+👍 Processed 1 gate dispatches via signed HTTP fixture mode (3 internal HMAC requests).
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 0; Tools: (none)
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: N/A | Total: 0.0ms | Tokens: 0 in, 0 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: passed
+EXIT_CODE=0
+
+$ uv run python -m kanban.sandbox.worker --healthcheck
+{"mode": "self_check", "ok": true, "socket_listening": false, "socket_path": "/run/kanban/sandbox/worker.sock", "status": "ok", "tier_a_available": true, "tier_b_available": false, "tier_b_reason": "nsjail binary not found at /usr/bin/nsjail"}
+EXIT_CODE=0

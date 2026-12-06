@@ -1,0 +1,4219 @@
+diff --git a/agent/cli_commands/run_gate_worker.py b/agent/cli_commands/run_gate_worker.py
+index 2e1e9a69..c8dd79a2 100644
+--- a/agent/cli_commands/run_gate_worker.py
++++ b/agent/cli_commands/run_gate_worker.py
+@@ -1,19 +1,22 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""CLI subcommand run-gate-worker executing GateWorker against transition gates (KAN-45)."""
++"""CLI subcommand run-gate-worker executing GateWorker via DB or internal HTTP (KAN-45, KAN-611)."""
+ 
+ from __future__ import annotations
+ 
+ import asyncio
+ import contextlib
++import datetime as dt
++import json
++import logging
+ import os
+-from typing import TYPE_CHECKING
++import signal
++import uuid
++from typing import TYPE_CHECKING, Any
+ 
++import httpx
+ from sqlalchemy.ext.asyncio import create_async_engine
+ 
+-if TYPE_CHECKING:
+-    import argparse
+-
+ from agent.cli_report import (
+     ContextScrubber,
+     ExitCode,
+@@ -22,8 +25,27 @@ from agent.cli_report import (
+     ValidationReport,
+     default_context_scrubber,
+ )
++from agent.context.transition_context import RepoContext
+ from agent.gates.runner import GateWorkerRunner
++from agent.gates.worker import GateWorker, HarnessRegistry
++from agent.testing.fixtures import Cassette, CassetteMatcher, FixtureLLMProvider
+ from database.session import RLSSessionFactory
++from kanban.security.service_auth import (
++    INTERNAL_AUTH_HEADER,
++    create_internal_service_auth_header,
++    verify_internal_service_auth,
++)
++
++if TYPE_CHECKING:
++    import argparse
++
++    from kanban.workflows.gate_types import GateDecision
++
++logger = logging.getLogger(__name__)
++
++DEFAULT_API_BASE_URL = "http://kanban-api:8000"
++INTERNAL_GATE_WORKER_PREFIX = "/api/v1/internal/gate-worker"
++AGENT_RUNTIME_PRINCIPAL = "agent-runtime"
+ 
+ 
+ def configure_run_gate_worker_parser(parser: argparse.ArgumentParser) -> None:
+@@ -40,6 +62,499 @@ def configure_run_gate_worker_parser(parser: argparse.ArgumentParser) -> None:
+         default=False,
+         help="Poll once and exit immediately.",
+     )
++    parser.add_argument(
++        "--api-base-url",
++        type=str,
++        default=None,
++        help=(
++            "Internal kanban-api base URL for HTTP dispatch mode when DATABASE_URL is unset "
++            "(defaults to KANBAN_API_BASE_URL or http://kanban-api:8000)."
++        ),
++    )
++    parser.add_argument(
++        "--fixture",
++        action="store_true",
++        default=False,
++        help=(
++            "Run against an in-process HMAC-verified fixture transport and FixtureLLMProvider "
++            "without requiring DATABASE_URL or a live kanban-api server."
++        ),
++    )
++    parser.add_argument(
++        "--report",
++        choices=("text", "json"),
++        default="text",
++        help="Output report serialization format.",
++    )
++
++
++def build_default_fixture_provider() -> FixtureLLMProvider:
++    """Create a deterministic FixtureLLMProvider emitting an approve gate verdict."""
++    verdict_payload: dict[str, Any] = {
++        "decision": "approve",
++        "reason_markdown": "Fixture gate evaluation approved via internal HTTP dispatch.",
++        "echo_nonce": "{{challenge_nonce}}",
++        "grade": "A",
++        "field_updates": {},
++        "add_labels": [],
++        "add_links": [],
++        "cited_files": [],
++    }
++    cassette = Cassette(
++        matcher=CassetteMatcher(),
++        final_verdict=verdict_payload,
++        structured_output=verdict_payload,
++    )
++    return FixtureLLMProvider(cassette)
++
++
++def _serialize_decision(decision: GateDecision | Any) -> dict[str, Any]:  # noqa: ANN401
++    """Serialize GateDecision dataclass or mapping into JSON-safe dict."""
++    if isinstance(decision, dict):
++        return dict(decision)
++    verdict_sha = getattr(decision, "verdict_sha256", b"")
++    sha_hex = verdict_sha.hex() if isinstance(verdict_sha, (bytes, bytearray)) else str(verdict_sha)
++    raw_links = getattr(decision, "add_links", ()) or ()
++    links = [
++        {"link_type": link.link_type, "target": link.target}
++        if not isinstance(link, dict)
++        else dict(link)
++        for link in raw_links
++    ]
++    return {
++        "decision": str(getattr(decision, "decision", "reject")),
++        "reason_markdown": str(getattr(decision, "reason_markdown", "")),
++        "field_updates": dict(getattr(decision, "field_updates", {}) or {}),
++        "add_labels": list(getattr(decision, "add_labels", ()) or ()),
++        "add_links": links,
++        "cited_files": list(getattr(decision, "cited_files", ()) or ()),
++        "verdict_sha256_hex": sha_hex,
++        "latency_ms": int(getattr(decision, "latency_ms", 0) or 0),
++        "grade": getattr(decision, "grade", None),
++    }
++
++
++def build_fixture_internal_transport(
++    *,
++    recorded_events: list[dict[str, Any]] | None = None,
++) -> httpx.MockTransport:
++    """Build an in-process HMAC-verified MockTransport for offline HTTP gate-worker validation."""
++    events_sink = recorded_events if recorded_events is not None else []
++    claimed_once = False
++    ws_id = str(uuid.UUID("0196ed42-0000-7000-8000-000000000001"))
++    admin_id = str(uuid.UUID("0196ed42-0000-7000-8000-000000000002"))
++    exec_id = str(uuid.UUID("0196ed42-0000-7000-8000-000000000010"))
++    hook_id = str(uuid.UUID("0196ed42-0000-7000-8000-000000000011"))
++    inv_id = str(uuid.UUID("0196ed42-0000-7000-8000-000000000012"))
++
++    class _MinimalRequest:
++        def __init__(self, req: httpx.Request) -> None:
++            self.method = req.method
++            self.url = req.url
++            self.headers = req.headers
++            self.scope: dict[str, Any] = {}
++            self._body = req.content
++
++    def _handler(request: httpx.Request) -> httpx.Response:
++        nonlocal claimed_once
++        try:
++            verify_internal_service_auth(
++                _MinimalRequest(request),  # type: ignore[arg-type]
++                allowed_principals=(AGENT_RUNTIME_PRINCIPAL, "kanban-api"),
++                body_bytes=request.content,
++            )
++        except Exception as exc:  # noqa: BLE001
++            status_code = getattr(exc, "status", 401)
++            code = getattr(exc, "code", "AUTHENTICATION_REQUIRED")
++            detail = getattr(exc, "detail", str(exc))
++            return httpx.Response(
++                status_code=status_code,
++                json={"code": code, "detail": detail},
++            )
++
++        path = request.url.path
++        body = json.loads(request.content.decode("utf-8")) if request.content else {}
++        events_sink.append({"path": path, "body": body})
++
++        if path == f"{INTERNAL_GATE_WORKER_PREFIX}/claim":
++            if claimed_once:
++                return httpx.Response(200, json={"expired": [], "dispatches": []})
++            claimed_once = True
++            return httpx.Response(
++                200,
++                json={
++                    "expired": [],
++                    "dispatches": [
++                        {
++                            "invocation_id": inv_id,
++                            "execution_id": exec_id,
++                            "hook_id": hook_id,
++                            "workspace_id": ws_id,
++                            "admin_principal_id": admin_id,
++                            "agent_principal_id": admin_id,
++                            "agent_definition_id": str(
++                                uuid.UUID("0196ed42-0000-7000-8000-000000000013")
++                            ),
++                            "deadline_at": (
++                                dt.datetime.now(dt.UTC) + dt.timedelta(seconds=60)
++                            ).isoformat(),
++                            "timeout_ms": 30_000,
++                            "execution": {
++                                "id": exec_id,
++                                "project_key": "KAN",
++                                "from_state": "In Review",
++                                "to_state": "Done",
++                                "to_state_group": "completed",
++                                "actor": "@system",
++                                "allowed_mutable_fields": ["labels", "priority"],
++                            },
++                            "issue": {
++                                "key": "KAN-611",
++                                "summary": "Fixture transition gate dispatch validation",
++                                "description_markdown": "Verify HTTP internal service dispatch.",
++                                "comments": [],
++                            },
++                            "agent_def": {
++                                "slug": "fixture-gate-checker",
++                                "harness_kind": "in_app_sdk",
++                                "timeout_ms": 30_000,
++                                "repo_access_mode": "none",
++                                "model": "fixture-echo-v1",
++                                "model_identifier": "fixture-echo-v1",
++                                "provider_kind": "fixture",
++                                "system_instructions_md": "Approve valid fixture transitions.",
++                                "mcp_allowed_tools": [],
++                                "to_state": "Done",
++                                "to_state_group": "completed",
++                                "reality_checker": False,
++                            },
++                            "repo_context": None,
++                            "mcp_urls": None,
++                        }
++                    ],
++                },
++            )
++        if path in (
++            f"{INTERNAL_GATE_WORKER_PREFIX}/heartbeat",
++            f"{INTERNAL_GATE_WORKER_PREFIX}/decision",
++            f"{INTERNAL_GATE_WORKER_PREFIX}/failure",
++            f"{INTERNAL_GATE_WORKER_PREFIX}/transcript",
++        ):
++            return httpx.Response(200, json={"status": "ok"})
++        return httpx.Response(404, json={"detail": "Not Found"})
++
++    return httpx.MockTransport(_handler)
++
++
++def _json_default(obj: object) -> object:
++    """Serialize datetime, UUID, and bytes values deterministically for JSON bodies."""
++    if isinstance(obj, dt.datetime):
++        return obj.isoformat()
++    if isinstance(obj, uuid.UUID):
++        return str(obj)
++    if isinstance(obj, (bytes, bytearray)):
++        return obj.hex()
++    msg = f"Object of type {type(obj).__name__} is not JSON serializable"
++    raise TypeError(msg)
++
++
++class HttpGateWorkerRunner:
++    """Executes transition gates via signed internal HTTP calls to kanban-api (no DB access)."""
++
++    def __init__(  # noqa: PLR0913
++        self,
++        *,
++        api_base_url: str = DEFAULT_API_BASE_URL,
++        harness_registry: HarnessRegistry | None = None,
++        poll_interval_s: float = 1.0,
++        worker_id: str | None = None,
++        heartbeat_interval_s: float = 20.0,
++        lease_ttl_s: float = 60.0,
++        transport: httpx.AsyncBaseTransport | None = None,
++        fixture_provider: FixtureLLMProvider | None = None,
++        request_timeout_s: float = 30.0,
++    ) -> None:
++        """Initialize HTTP gate worker runner using role-bound agent-runtime HMAC signing."""
++        self.api_base_url = api_base_url.rstrip("/")
++        self.registry = harness_registry or HarnessRegistry()
++        self.poll_interval_s = poll_interval_s
++        self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
++        self.heartbeat_interval_s = heartbeat_interval_s
++        self.lease_ttl_s = lease_ttl_s
++        self.fixture_provider = fixture_provider
++        self._client = httpx.AsyncClient(
++            base_url=self.api_base_url,
++            transport=transport,
++            timeout=httpx.Timeout(request_timeout_s),
++        )
++        self.worker = GateWorker(
++            registry=self.registry,
++            coordinator=self,
++            entity_loader=self._load_entities,
++        )
++        self._active_invocations: set[str] = set()
++        self._execution_contexts: dict[str, dict[str, Any]] = {}
++
++    async def aclose(self) -> None:
++        """Close underlying HTTP client resources."""
++        await self._client.aclose()
++
++    async def _post_signed(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
++        """Send a POST request signed with CRYP-01 internal-service-v2/agent-runtime HMAC."""
++        body_bytes = json.dumps(
++            payload,
++            separators=(",", ":"),
++            sort_keys=True,
++            default=_json_default,
++        ).encode("utf-8")
++        # CASCADING CONTRACT [CRYP-01]: Sign dispatch with internal-service-v2/agent-runtime.
++        auth_header = create_internal_service_auth_header(
++            principal=AGENT_RUNTIME_PRINCIPAL,
++            method="POST",
++            path=path,
++            body_bytes=body_bytes,
++        )
++        resp = await self._client.post(
++            path,
++            content=body_bytes,
++            headers={
++                "Content-Type": "application/json",
++                INTERNAL_AUTH_HEADER: auth_header,
++            },
++        )
++        resp.raise_for_status()
++        parsed = resp.json()
++        return parsed if isinstance(parsed, dict) else {}
++
++    async def _load_entities(
++        self, event: object
++    ) -> tuple[object, object, object, RepoContext | None, object]:
++        """Extract hydrated entities from the claimed HTTP dispatch payload."""
++        payload: dict[str, Any] = event if isinstance(event, dict) else {}
++        execution = dict(payload.get("execution") or {})
++        issue = dict(payload.get("issue") or {})
++        agent_def = dict(payload.get("agent_def") or {})
++
++        if self.fixture_provider is not None and "provider" not in agent_def:
++            agent_def["provider"] = self.fixture_provider
++
++        raw_repo = payload.get("repo_context")
++        repo_ctx: RepoContext | None = None
++        if isinstance(raw_repo, dict) and raw_repo.get("mirror_path"):
++            repo_ctx = RepoContext(
++                head_commit=str(raw_repo.get("head_commit") or "HEAD"),
++                mirror_path=str(raw_repo["mirror_path"]),
++            )
++        return execution, issue, agent_def, repo_ctx, payload.get("mcp_urls")
++
++    def _ctx_ids(self, execution_id: object) -> tuple[str, str]:
++        exec_str = str(execution_id)
++        ctx = self._execution_contexts.get(exec_str, {})
++        ws_id = str(ctx.get("workspace_id") or uuid.UUID(int=0))
++        admin_id = str(ctx.get("admin_principal_id") or uuid.UUID(int=0))
++        return ws_id, admin_id
++
++    async def record_decision(
++        self, execution_id: object, hook_id: object, decision: object
++    ) -> None:
++        """Forward validated gate decision to kanban-api over signed internal HTTP."""
++        ws_id, admin_id = self._ctx_ids(execution_id)
++        await self._post_signed(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/decision",
++            {
++                "execution_id": str(execution_id),
++                "hook_id": str(hook_id),
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "decision": _serialize_decision(decision),
++            },
++        )
++
++    async def record_failure(
++        self,
++        execution_id: object,
++        hook_id: object,
++        code: str,
++        *,
++        invocation_id: uuid.UUID | str | None = None,
++        detail: str | None = None,
++    ) -> None:
++        """Forward gate failure or timeout to kanban-api over signed internal HTTP."""
++        ws_id, admin_id = self._ctx_ids(execution_id)
++        await self._post_signed(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/failure",
++            {
++                "execution_id": str(execution_id),
++                "hook_id": str(hook_id),
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "code": code,
++                "invocation_id": str(invocation_id) if invocation_id is not None else None,
++                "detail": detail,
++            },
++        )
++
++    async def record_transcript(
++        self,
++        execution_id: object,
++        hook_id: object,
++        transcript_data: dict[str, Any],
++    ) -> None:
++        """Forward scrubbed gate transcript to kanban-api over signed internal HTTP."""
++        ws_id, admin_id = self._ctx_ids(execution_id)
++        await self._post_signed(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/transcript",
++            {
++                "execution_id": str(execution_id),
++                "hook_id": str(hook_id) if hook_id is not None else None,
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "transcript_fields": dict(transcript_data),
++            },
++        )
++
++    async def _heartbeat_lease(
++        self,
++        invocation_id: str,
++        workspace_id: str,
++        admin_principal_id: str,
++        deadline_at: dt.datetime | None = None,
++    ) -> None:
++        """Periodically renew worker lease via signed internal HTTP."""
++        while True:
++            await asyncio.sleep(self.heartbeat_interval_s)
++            if invocation_id not in self._active_invocations:
++                break
++            now = dt.datetime.now(dt.UTC)
++            if deadline_at is not None and now >= deadline_at:
++                break
++            new_expiry = now + dt.timedelta(seconds=self.lease_ttl_s)
++            if deadline_at is not None and new_expiry > deadline_at:
++                new_expiry = deadline_at
++            try:
++                await self._post_signed(
++                    f"{INTERNAL_GATE_WORKER_PREFIX}/heartbeat",
++                    {
++                        "invocation_id": invocation_id,
++                        "worker_id": self.worker_id,
++                        "workspace_id": workspace_id,
++                        "admin_principal_id": admin_principal_id,
++                        "new_expiry": new_expiry.isoformat(),
++                    },
++                )
++            except Exception as exc:  # noqa: BLE001
++                logger.debug("HTTP lease heartbeat failed for %s: %s", invocation_id, exc)
++
++    async def poll_once(self) -> int:  # noqa: C901, PLR0912, PLR0915
++        """Claim and process pending transition gate invocations via signed internal HTTP."""
++        claimed = await self._post_signed(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/claim",
++            {
++                "worker_id": self.worker_id,
++                "lease_ttl_s": self.lease_ttl_s,
++            },
++        )
++        handled = 0
++
++        for item in claimed.get("expired") or []:
++            inv_id = str(item["invocation_id"])
++            exec_id = str(item["execution_id"])
++            hook_id = str(item["hook_id"])
++            if inv_id in self._active_invocations:
++                continue
++            self._active_invocations.add(inv_id)
++            self._execution_contexts[exec_id] = item
++            try:
++                await self.record_failure(
++                    exec_id,
++                    hook_id,
++                    "GATE_TIMEOUT",
++                    invocation_id=inv_id,
++                    detail="Async agent gate exceeded deadline_at",
++                )
++                handled += 1
++            except Exception as exc:
++                logger.warning("Error recording HTTP gate timeout: %s", exc, exc_info=True)
++            finally:
++                self._active_invocations.discard(inv_id)
++                self._execution_contexts.pop(exec_id, None)
++
++        for item in claimed.get("dispatches") or []:
++            inv_id = str(item["invocation_id"])
++            exec_id = str(item["execution_id"])
++            hook_id = str(item["hook_id"])
++            if inv_id in self._active_invocations:
++                continue
++            self._active_invocations.add(inv_id)
++            self._execution_contexts[exec_id] = item
++            raw_deadline = item.get("deadline_at")
++            deadline: dt.datetime | None = None
++            if isinstance(raw_deadline, str) and raw_deadline:
++                with contextlib.suppress(ValueError):
++                    deadline = dt.datetime.fromisoformat(raw_deadline)
++
++            heartbeat_task: asyncio.Task[None] | None = None
++            try:
++                heartbeat_task = asyncio.create_task(
++                    self._heartbeat_lease(
++                        invocation_id=inv_id,
++                        workspace_id=str(item.get("workspace_id") or uuid.UUID(int=0)),
++                        admin_principal_id=str(item.get("admin_principal_id") or uuid.UUID(int=0)),
++                        deadline_at=deadline,
++                    )
++                )
++                remaining_s: float | None = None
++                if deadline is not None:
++                    remaining_s = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
++                if remaining_s is not None and remaining_s <= 0.0:
++                    msg = "Gate exceeded deadline_at before dispatch"
++                    raise TimeoutError(msg)  # noqa: TRY301
++                if remaining_s is not None:
++                    await asyncio.wait_for(self.worker.handle_dispatch(item), timeout=remaining_s)
++                else:
++                    await self.worker.handle_dispatch(item)
++                handled += 1
++            except TimeoutError:
++                try:
++                    await self.record_failure(
++                        exec_id,
++                        hook_id,
++                        "GATE_TIMEOUT",
++                        invocation_id=inv_id,
++                        detail="Async agent gate exceeded deadline_at",
++                    )
++                    handled += 1
++                except Exception as exc:
++                    logger.warning("Error recording HTTP timeout failure: %s", exc, exc_info=True)
++            except Exception as exc:
++                logger.warning("Error handling HTTP gate dispatch: %s", exc, exc_info=True)
++            finally:
++                if heartbeat_task is not None:
++                    heartbeat_task.cancel()
++                    with contextlib.suppress(asyncio.CancelledError):
++                        await heartbeat_task
++                self._active_invocations.discard(inv_id)
++                self._execution_contexts.pop(exec_id, None)
++
++        return handled
++
++    async def run(self, stop_event: asyncio.Event) -> None:
++        """Run HTTP polling loop until stop_event is set."""
++        while not stop_event.is_set():
++            try:
++                await self.poll_once()
++            except Exception as exc:
++                logger.warning("HTTP gate worker poll error: %s", exc, exc_info=True)
++            with contextlib.suppress(TimeoutError):
++                await asyncio.wait_for(stop_event.wait(), timeout=self.poll_interval_s)
++
++
++def _install_stop_signal_handlers(stop_event: asyncio.Event) -> None:
++    """Attach SIGTERM/SIGINT handlers to trigger clean loop drain."""
++    loop = asyncio.get_running_loop()
++    for sig in (signal.SIGTERM, signal.SIGINT):
++        with contextlib.suppress(NotImplementedError, RuntimeError):
++            loop.add_signal_handler(sig, stop_event.set)
+ 
+ 
+ async def handle_run_gate_worker(
+@@ -47,33 +562,115 @@ async def handle_run_gate_worker(
+     *,
+     scrubber: ContextScrubber = default_context_scrubber,
+ ) -> tuple[ValidationReport, ExitCode]:
+-    """Execute gate worker runner loop or single poll."""
++    """Execute gate worker runner loop or single poll (HTTP internal dispatch or direct DB)."""
+     del scrubber
+-    db_url = os.environ.get(
+-        "DATABASE_URL", "postgresql+asyncpg://kanban_app:kanban@localhost:5432/kanban"
++    use_fixture = (
++        bool(getattr(args, "fixture", False)) or os.environ.get("KANBAN_GATE_WORKER_FIXTURE") == "1"
+     )
+-    engine = create_async_engine(db_url, pool_pre_ping=True)
+-    sf = RLSSessionFactory(engine)
+-    runner = GateWorkerRunner(session_factory=sf, poll_interval_s=args.poll_interval)
++    explicit_api_url = getattr(args, "api_base_url", None)
++    db_url = os.environ.get("DATABASE_URL") or os.environ.get("KANBAN_DATABASE_URL")
++
++    if use_fixture:
++        recorded: list[dict[str, Any]] = []
++        http_runner = HttpGateWorkerRunner(
++            api_base_url=explicit_api_url or DEFAULT_API_BASE_URL,
++            poll_interval_s=args.poll_interval,
++            transport=build_fixture_internal_transport(recorded_events=recorded),
++            fixture_provider=build_default_fixture_provider(),
++        )
++        try:
++            if args.once:
++                count = await http_runner.poll_once()
++                report = ValidationReport(
++                    command="run-gate-worker",
++                    rendered_context=(
++                        f"Processed {count} gate dispatches via signed HTTP fixture mode "
++                        f"({len(recorded)} internal HMAC requests)."
++                    ),
++                    tool_trace=(),
++                    metrics=ReportMetrics(total_latency_ms=0.0),
++                    schema_status=SchemaStatus(valid=True, status="passed"),
++                )
++                return report, ExitCode.OK
++
++            stop_event = asyncio.Event()
++            _install_stop_signal_handlers(stop_event)
++            with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
++                await http_runner.run(stop_event)
++        finally:
++            await http_runner.aclose()
+ 
+-    if args.once:
+-        count = await runner.poll_once()
+         report = ValidationReport(
+             command="run-gate-worker",
+-            rendered_context=f"Processed {count} gate dispatches.",
++            rendered_context="Gate worker HTTP fixture runner stopped cleanly.",
+             tool_trace=(),
+             metrics=ReportMetrics(total_latency_ms=0.0),
+             schema_status=SchemaStatus(valid=True, status="passed"),
+         )
+         return report, ExitCode.OK
+ 
+-    stop_event = asyncio.Event()
+-    with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
+-        await runner.run(stop_event)
++    if db_url and not explicit_api_url:
++        engine = create_async_engine(db_url, pool_pre_ping=True)
++        sf = RLSSessionFactory(engine)
++        db_runner = GateWorkerRunner(session_factory=sf, poll_interval_s=args.poll_interval)
++        try:
++            if args.once:
++                count = await db_runner.poll_once()
++                report = ValidationReport(
++                    command="run-gate-worker",
++                    rendered_context=f"Processed {count} gate dispatches.",
++                    tool_trace=(),
++                    metrics=ReportMetrics(total_latency_ms=0.0),
++                    schema_status=SchemaStatus(valid=True, status="passed"),
++                )
++                return report, ExitCode.OK
++
++            stop_event = asyncio.Event()
++            _install_stop_signal_handlers(stop_event)
++            with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
++                await db_runner.run(stop_event)
++        finally:
++            await engine.dispose()
++
++        report = ValidationReport(
++            command="run-gate-worker",
++            rendered_context="Gate worker runner stopped cleanly.",
++            tool_trace=(),
++            metrics=ReportMetrics(total_latency_ms=0.0),
++            schema_status=SchemaStatus(valid=True, status="passed"),
++        )
++        return report, ExitCode.OK
++
++    # Default 5-network Compose mode: DATABASE_URL unset -> HTTP internal service dispatch
++    api_base_url = explicit_api_url or os.environ.get("KANBAN_API_BASE_URL", DEFAULT_API_BASE_URL)
++    http_runner = HttpGateWorkerRunner(
++        api_base_url=api_base_url,
++        poll_interval_s=args.poll_interval,
++    )
++    try:
++        if args.once:
++            count = await http_runner.poll_once()
++            report = ValidationReport(
++                command="run-gate-worker",
++                rendered_context=(
++                    f"Processed {count} gate dispatches via internal HTTP ({api_base_url})."
++                ),
++                tool_trace=(),
++                metrics=ReportMetrics(total_latency_ms=0.0),
++                schema_status=SchemaStatus(valid=True, status="passed"),
++            )
++            return report, ExitCode.OK
++
++        stop_event = asyncio.Event()
++        _install_stop_signal_handlers(stop_event)
++        with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
++            await http_runner.run(stop_event)
++    finally:
++        await http_runner.aclose()
+ 
+     report = ValidationReport(
+         command="run-gate-worker",
+-        rendered_context="Gate worker runner stopped cleanly.",
++        rendered_context=f"Gate worker HTTP runner ({api_base_url}) stopped cleanly.",
+         tool_trace=(),
+         metrics=ReportMetrics(total_latency_ms=0.0),
+         schema_status=SchemaStatus(valid=True, status="passed"),
+diff --git a/agent/tests/cli/test_run_gate_worker.py b/agent/tests/cli/test_run_gate_worker.py
+new file mode 100644
+index 00000000..664395e4
+--- /dev/null
++++ b/agent/tests/cli/test_run_gate_worker.py
+@@ -0,0 +1,916 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and security tests for run-gate-worker HTTP internal dispatch (KAN-611)."""
++
++from __future__ import annotations
++
++import argparse
++import asyncio
++import base64
++import datetime as dt
++import json
++import uuid
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import httpx
++import pytest
++
++from agent.cli import main as agent_cli_main
++from agent.cli_commands.run_gate_worker import (
++    DEFAULT_API_BASE_URL,
++    INTERNAL_GATE_WORKER_PREFIX,
++    HttpGateWorkerRunner,
++    _install_stop_signal_handlers,
++    _json_default,
++    _serialize_decision,
++    build_default_fixture_provider,
++    build_fixture_internal_transport,
++    configure_run_gate_worker_parser,
++    handle_run_gate_worker,
++)
++from agent.cli_report import ExitCode
++from kanban.app import create_app
++from kanban.security.keys import KeyMaterialError
++from kanban.security.service_auth import (
++    INTERNAL_AUTH_HEADER,
++    create_internal_service_auth_header,
++    derive_internal_service_key,
++)
++from kanban.workflows.gate_types import GateDecision, LinkSpec
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++@pytest.fixture(autouse=True)
++def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
++    monkeypatch.delenv("KANBAN_GATE_WORKER_FIXTURE", raising=False)
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.delenv("KANBAN_MASTER_KEK_FILE", raising=False)
++    monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++
++
++def test_service_auth_resolves_standalone_master_kek_and_kek_file(
++    monkeypatch: pytest.MonkeyPatch,
++    tmp_path: Path,
++) -> None:
++    """Verify CRYP-01 internal-service-v2/agent-runtime derives from standalone KEK & KEK file."""
++    key_from_env = derive_internal_service_key("agent-runtime")
++    assert len(key_from_env) == 32
++
++    kek_file = tmp_path / "master_kek.txt"
++    kek_file.write_text(_b64(b"k" * 32) + "\n", encoding="utf-8")
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK_FILE", str(kek_file))
++
++    key_from_file = derive_internal_service_key("agent-runtime")
++    assert key_from_file == key_from_env
++
++    # Fail closed on missing KANBAN_MASTER_KEK_FILE
++    monkeypatch.setenv("KANBAN_MASTER_KEK_FILE", str(tmp_path / "nonexistent_kek.txt"))
++    with pytest.raises(KeyMaterialError, match="Failed to read KANBAN_MASTER_KEK_FILE"):
++        derive_internal_service_key("agent-runtime")
++
++
++@pytest.mark.asyncio
++async def test_run_gate_worker_once_fixture_without_database_url() -> None:
++    """Positive: run-gate-worker --once executes FixtureLLMProvider via signed HTTP with no DB."""
++    parser = argparse.ArgumentParser()
++    configure_run_gate_worker_parser(parser)
++    args = parser.parse_args(["--once", "--fixture"])
++
++    report, exit_code = await handle_run_gate_worker(args)
++    assert exit_code == ExitCode.OK
++    assert report.schema_status.valid is True
++    assert "Processed 1 gate dispatches via signed HTTP fixture mode" in report.rendered_context
++    assert "(3 internal HMAC requests)" in report.rendered_context
++
++
++def test_agent_cli_run_gate_worker_once_via_fixture_env(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive: kanban-agent run-gate-worker --once works with KANBAN_GATE_WORKER_FIXTURE=1."""
++    monkeypatch.setenv("KANBAN_GATE_WORKER_FIXTURE", "1")
++    rc = agent_cli_main(["run-gate-worker", "--once"])
++    assert rc == 0
++    captured = capsys.readouterr()
++    assert "Processed 1 gate dispatches via signed HTTP fixture mode" in captured.out
++
++
++@pytest.mark.asyncio
++async def test_internal_gate_worker_routes_enforce_hmac_and_preserve_openapi() -> None:
++    """Security: Forged/missing HMAC rejected (401), wrong principal (403), hidden schema."""
++    app = create_app()
++    openapi_paths = list(app.openapi().get("paths", {}).keys())
++    assert not any("/internal/gate-worker" in p for p in openapi_paths)
++
++    ws_id = str(uuid.uuid4())
++    admin_id = str(uuid.uuid4())
++    exec_id = str(uuid.uuid4())
++    hook_id = str(uuid.uuid4())
++    inv_id = str(uuid.uuid4())
++
++    endpoints_and_bodies: list[tuple[str, dict[str, Any]]] = [
++        (f"{INTERNAL_GATE_WORKER_PREFIX}/claim", {"worker_id": "worker-test", "lease_ttl_s": 60.0}),
++        (
++            f"{INTERNAL_GATE_WORKER_PREFIX}/heartbeat",
++            {
++                "invocation_id": inv_id,
++                "worker_id": "worker-test",
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "new_expiry": dt.datetime.now(dt.UTC).isoformat(),
++            },
++        ),
++        (
++            f"{INTERNAL_GATE_WORKER_PREFIX}/decision",
++            {
++                "execution_id": exec_id,
++                "hook_id": hook_id,
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "decision": {
++                    "decision": "approve",
++                    "reason_markdown": "Verified.",
++                    "verdict_sha256_hex": "aa" * 32,
++                    "add_links": [{"link_type": "VERIFIED_BY_DOC", "target": "DOC-1"}],
++                },
++            },
++        ),
++        (
++            f"{INTERNAL_GATE_WORKER_PREFIX}/failure",
++            {
++                "execution_id": exec_id,
++                "hook_id": hook_id,
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "code": "GATE_TIMEOUT",
++                "invocation_id": inv_id,
++                "detail": "deadline exceeded",
++            },
++        ),
++        (
++            f"{INTERNAL_GATE_WORKER_PREFIX}/transcript",
++            {
++                "execution_id": exec_id,
++                "hook_id": hook_id,
++                "workspace_id": ws_id,
++                "admin_principal_id": admin_id,
++                "transcript_fields": {
++                    "started_at": dt.datetime.now(dt.UTC).isoformat(),
++                    "outcome_status": "approved",
++                },
++            },
++        ),
++    ]
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url=DEFAULT_API_BASE_URL) as client:
++        for path, body in endpoints_and_bodies:
++            raw_body = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
++
++            # 1. Missing HMAC header -> 401
++            resp_missing = await client.post(
++                path, content=raw_body, headers={"Content-Type": "application/json"}
++            )
++            assert resp_missing.status_code == 401
++
++            # 2. Forged HMAC header -> 401
++            resp_forged = await client.post(
++                path,
++                content=raw_body,
++                headers={
++                    "Content-Type": "application/json",
++                    INTERNAL_AUTH_HEADER: "t=1700000000,p=agent-runtime,v2=" + "0" * 64,
++                },
++            )
++            assert resp_forged.status_code == 401
++
++            # 3. Valid HMAC from mcp-gateway (wrong principal) -> 403
++            mcp_hdr = create_internal_service_auth_header(
++                principal="mcp-gateway",
++                method="POST",
++                path=path,
++                body_bytes=raw_body,
++            )
++            resp_wrong_principal = await client.post(
++                path,
++                content=raw_body,
++                headers={
++                    "Content-Type": "application/json",
++                    INTERNAL_AUTH_HEADER: mcp_hdr,
++                },
++            )
++            assert resp_wrong_principal.status_code == 403
++
++            # 4. Valid HMAC from agent-runtime -> 200
++            agent_hdr = create_internal_service_auth_header(
++                principal="agent-runtime",
++                method="POST",
++                path=path,
++                body_bytes=raw_body,
++            )
++            resp_ok = await client.post(
++                path,
++                content=raw_body,
++                headers={
++                    "Content-Type": "application/json",
++                    INTERNAL_AUTH_HEADER: agent_hdr,
++                },
++            )
++            assert resp_ok.status_code == 200
++
++
++@pytest.mark.asyncio
++async def test_http_gate_worker_runner_expired_timeout_heartbeat_and_loop() -> None:
++    """Verify expired timeout reporting, deadline timeout, heartbeat, and clean loop stop."""
++    calls: list[tuple[str, dict[str, Any]]] = []
++    ws_id = str(uuid.uuid4())
++    admin_id = str(uuid.uuid4())
++    exec_exp = str(uuid.uuid4())
++    hook_exp = str(uuid.uuid4())
++    inv_exp = str(uuid.uuid4())
++    exec_past = str(uuid.uuid4())
++    hook_past = str(uuid.uuid4())
++    inv_past = str(uuid.uuid4())
++
++    def _mock_handler(request: httpx.Request) -> httpx.Response:
++        body = json.loads(request.content.decode("utf-8"))
++        calls.append((request.url.path, body))
++        if request.url.path == f"{INTERNAL_GATE_WORKER_PREFIX}/claim":
++            return httpx.Response(
++                200,
++                json={
++                    "expired": [
++                        {
++                            "invocation_id": inv_exp,
++                            "execution_id": exec_exp,
++                            "hook_id": hook_exp,
++                            "workspace_id": ws_id,
++                            "admin_principal_id": admin_id,
++                        }
++                    ],
++                    "dispatches": [
++                        {
++                            "invocation_id": inv_past,
++                            "execution_id": exec_past,
++                            "hook_id": hook_past,
++                            "workspace_id": ws_id,
++                            "admin_principal_id": admin_id,
++                            "deadline_at": (
++                                dt.datetime.now(dt.UTC) - dt.timedelta(seconds=5)
++                            ).isoformat(),
++                            "execution": {"id": exec_past},
++                            "issue": {"key": "KAN-611", "summary": "Past deadline"},
++                            "agent_def": {"slug": "test", "harness_kind": "in_app_sdk"},
++                            "repo_context": {
++                                "head_commit": "a" * 40,
++                                "mirror_path": "/var/lib/kanban/data/git-mirrors/w/b.git",
++                            },
++                        }
++                    ],
++                },
++            )
++        return httpx.Response(200, json={"status": "ok"})
++
++    runner = HttpGateWorkerRunner(
++        api_base_url=DEFAULT_API_BASE_URL,
++        transport=httpx.MockTransport(_mock_handler),
++        fixture_provider=build_default_fixture_provider(),
++        poll_interval_s=0.02,
++        heartbeat_interval_s=0.01,
++    )
++    try:
++        handled = await runner.poll_once()
++        assert handled == 2
++        failure_calls = [b for p, b in calls if p.endswith("/failure")]
++        assert len(failure_calls) == 2
++        assert {f["execution_id"] for f in failure_calls} == {exec_exp, exec_past}
++        assert all(f["code"] == "GATE_TIMEOUT" for f in failure_calls)
++
++        # Verify _load_entities hydrates RepoContext
++        _ex, _iss, _ag, repo_ctx, _mcp = await runner._load_entities(  # noqa: SLF001
++            {
++                "execution": {"id": exec_past},
++                "issue": {"key": "KAN-611"},
++                "agent_def": {"slug": "test"},
++                "repo_context": {
++                    "head_commit": "b" * 40,
++                    "mirror_path": "/var/lib/kanban/data/git-mirrors/w/b.git",
++                },
++            }
++        )
++        assert repo_ctx is not None
++        assert repo_ctx.head_commit == "b" * 40
++
++        # Verify run() loop stops cleanly when stop_event is set
++        stop_event = asyncio.Event()
++        _install_stop_signal_handlers(stop_event)
++
++        async def _trigger_stop() -> None:
++            await asyncio.sleep(0.03)
++            stop_event.set()
++
++        stopper = asyncio.create_task(_trigger_stop())
++        await runner.run(stop_event)
++        await stopper
++    finally:
++        await runner.aclose()
++
++
++@pytest.mark.asyncio
++async def test_http_mode_default_and_db_mode_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify default HTTP mode when DATABASE_URL is unset and DB mode when DATABASE_URL is set."""
++    parser = argparse.ArgumentParser()
++    configure_run_gate_worker_parser(parser)
++
++    # 1. Default HTTP mode against live ASGI app (DATABASE_URL unset)
++    app = create_app()
++    asgi_transport = httpx.ASGITransport(app=app)
++    args_http = parser.parse_args(["--once", "--api-base-url", "http://kanban-api:8000"])
++    orig_init = HttpGateWorkerRunner.__init__
++
++    def _patched_init(self: HttpGateWorkerRunner, *a: object, **kw: object) -> None:
++        kw.setdefault("transport", asgi_transport)
++        orig_init(self, *a, **kw)  # type: ignore[arg-type]
++
++    with patch.object(HttpGateWorkerRunner, "__init__", _patched_init):
++        report_http, code_http = await handle_run_gate_worker(args_http)
++    assert code_http == ExitCode.OK
++    assert "via internal HTTP (http://kanban-api:8000)" in report_http.rendered_context
++
++    # 2. Direct DB mode when DATABASE_URL is explicitly set
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/kanban")
++    args_db = parser.parse_args(["--once"])
++    fake_engine = MagicMock()
++    fake_engine.dispose = AsyncMock()
++    with (
++        patch("agent.cli_commands.run_gate_worker.create_async_engine", return_value=fake_engine),
++        patch(
++            "agent.cli_commands.run_gate_worker.GateWorkerRunner.poll_once",
++            new=AsyncMock(return_value=0),
++        ),
++    ):
++        report_db, code_db = await handle_run_gate_worker(args_db)
++    assert code_db == ExitCode.OK
++    assert "Processed 0 gate dispatches." in report_db.rendered_context
++    fake_engine.dispose.assert_awaited_once()
++
++
++def test_serializers_and_fixture_transport_auth_rejection() -> None:
++    """Verify decision/JSON serializers and fixture transport rejecting forged HMAC."""
++    dec = GateDecision(
++        decision="approve",
++        reason_markdown="All checks passed.",
++        field_updates={"priority": "high"},
++        add_labels=("qa-passed",),
++        add_links=(LinkSpec(link_type="VERIFIED_BY_DOC", target="DOC-1"),),
++        cited_files=("kanban/sandbox/worker.py",),
++        verdict_sha256=b"\xab" * 32,
++        latency_ms=42,
++        grade="A",
++    )
++    serialized = _serialize_decision(dec)
++    assert serialized["decision"] == "approve"
++    assert serialized["verdict_sha256_hex"] == "ab" * 32
++    assert serialized["add_links"] == [{"link_type": "VERIFIED_BY_DOC", "target": "DOC-1"}]
++    assert _serialize_decision({"decision": "reject"}) == {"decision": "reject"}
++
++    assert isinstance(_json_default(dt.datetime.now(dt.UTC)), str)
++    assert isinstance(_json_default(uuid.uuid4()), str)
++    assert _json_default(b"\x01\x02") == "0102"
++    with pytest.raises(TypeError, match="not JSON serializable"):
++        _json_default(object())
++
++    # Fixture transport rejects unsigned request with 401
++    transport = build_fixture_internal_transport()
++    with httpx.Client(transport=transport, base_url=DEFAULT_API_BASE_URL) as sync_client:
++        unauth = sync_client.post(f"{INTERNAL_GATE_WORKER_PREFIX}/claim", json={"worker_id": "x"})
++        assert unauth.status_code == 401
++        signed_404 = create_internal_service_auth_header(
++            principal="agent-runtime",
++            method="POST",
++            path="/api/v1/internal/gate-worker/unknown",
++            body_bytes=b"{}",
++        )
++        not_found_resp = sync_client.post(
++            "/api/v1/internal/gate-worker/unknown",
++            content=b"{}",
++            headers={"Content-Type": "application/json", INTERNAL_AUTH_HEADER: signed_404},
++        )
++        assert not_found_resp.status_code == 404
++
++
++@pytest.mark.asyncio
++async def test_internal_gate_worker_endpoints_with_mock_session_factory(  # noqa: C901, PLR0915
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive: Internal gate-worker routes claim active/expired jobs and persist updates."""
++    from contextlib import asynccontextmanager  # noqa: PLC0415
++    from types import SimpleNamespace  # noqa: PLC0415
++
++    from database.models.agent_definition import AgentDefinition  # noqa: PLC0415
++    from database.models.issues import Issue  # noqa: PLC0415
++    from database.models.projects import Project, WorkflowState  # noqa: PLC0415
++    from database.models.workflow import (  # noqa: PLC0415
++        WorkflowTransitionExecution,
++        WorkflowTransitionHook,
++    )
++    from database.session import RLSSessionFactory  # noqa: PLC0415
++
++    ws_id = uuid.uuid4()
++    admin_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    issue_id = uuid.uuid4()
++    from_state_id = uuid.uuid4()
++    to_state_id = uuid.uuid4()
++    agent_def_id = uuid.uuid4()
++    agent_pid = uuid.uuid4()
++    binding_id = uuid.uuid4()
++    hook_id = uuid.uuid4()
++    exec_active_id = uuid.uuid4()
++    exec_expired_id = uuid.uuid4()
++    inv_active_id = uuid.uuid4()
++    inv_expired_id = uuid.uuid4()
++
++    mirror_root = tmp_path / "git-mirrors"
++    mirror_dir = mirror_root / str(ws_id) / f"{binding_id}.git"
++    mirror_dir.mkdir(parents=True)
++    monkeypatch.setenv("KANBAN_REPO_MIRROR_DIR", str(mirror_root))
++
++    now = dt.datetime.now(dt.UTC)
++    inv_active = SimpleNamespace(
++        id=inv_active_id,
++        execution_id=exec_active_id,
++        hook_id=hook_id,
++        workspace_id=ws_id,
++        status="running",
++        started_at=now,
++        deadline_at=(now + dt.timedelta(seconds=60)).isoformat(),
++        output_json={},
++        claimed_by_worker=None,
++        claim_expires_at=None,
++    )
++    inv_expired = SimpleNamespace(
++        id=inv_expired_id,
++        execution_id=exec_expired_id,
++        hook_id=hook_id,
++        workspace_id=ws_id,
++        status="running",
++        started_at=now - dt.timedelta(seconds=120),
++        deadline_at=None,
++        output_json={"deadline_at": "invalid-iso"},
++        claimed_by_worker=None,
++        claim_expires_at=None,
++    )
++    hook_obj = SimpleNamespace(
++        id=hook_id,
++        project_id=proj_id,
++        agent_definition_id=agent_def_id,
++        timeout_ms=30_000,
++        allowed_mutable_fields=("labels", "priority"),
++    )
++    exec_active = SimpleNamespace(
++        id=exec_active_id,
++        project_id=proj_id,
++        issue_id=issue_id,
++        from_state_id=from_state_id,
++        to_state_id=to_state_id,
++        invoking_principal_id=admin_id,
++    )
++    proj_obj = SimpleNamespace(id=proj_id, identifier="KAN", default_gate_timeout_ms=60_000)
++    agent_obj = SimpleNamespace(
++        id=agent_def_id,
++        principal_id=agent_pid,
++        slug="reality-checker",
++        harness_kind="in_app_sdk",
++        timeout_ms=45_000,
++        repo_access_mode="read-only",
++        cli_binary_allowlist_id=None,
++        model_id="gemini-4-hydrogen-medium",
++        provider_kind="gemini",
++        system_instructions_md="Check proof.",
++        mcp_allowed_tools=["read_issue"],
++        reality_checker=True,
++    )
++    issue_obj = SimpleNamespace(
++        id=issue_id,
++        sequence_id=611,
++        summary="Wire compose workers",
++        description_markdown="Hardened 5-network compose.",
++    )
++    from_state = SimpleNamespace(id=from_state_id, name="In Review", state_group="started")
++    to_state = SimpleNamespace(id=to_state_id, name="Done", state_group="completed")
++    prov_row = SimpleNamespace(
++        id=uuid.uuid4(),
++        base_url="https://generativelanguage.googleapis.com",
++        residency_tier="cloud-us",
++        model_allowlist=["gemini-4-hydrogen-medium"],
++        settings_json={"timeout_ms": 25_000},
++    )
++    comment_row = SimpleNamespace(
++        body_markdown="Proof attached",
++        author_id=admin_id,
++        provenance_tier="human",
++    )
++    proof_row = SimpleNamespace(payload={"qa_dir": "docs/qa/KAN-611", "artifacts": ["a.txt"]})
++    binding_row = SimpleNamespace(
++        id=binding_id,
++        workspace_id=ws_id,
++        last_synced_commit="f" * 40,
++    )
++
++    entities_by_key: dict[tuple[object, object], object] = {
++        (WorkflowTransitionHook, hook_id): hook_obj,
++        (WorkflowTransitionExecution, exec_active_id): exec_active,
++        (Project, proj_id): proj_obj,
++        (AgentDefinition, agent_def_id): agent_obj,
++        (Issue, issue_id): issue_obj,
++        (WorkflowState, from_state_id): from_state,
++        (WorkflowState, to_state_id): to_state,
++    }
++
++    class _FakeResult:
++        def __init__(self, items: list[Any]) -> None:
++            self._items = items
++
++        def scalars(self) -> _FakeResult:
++            return self
++
++        def all(self) -> list[Any]:
++            return list(self._items)
++
++        def scalar_one_or_none(self) -> object:
++            return self._items[0] if self._items else None
++
++        def scalar(self) -> object:
++            return self._items[0] if self._items else None
++
++        def first(self) -> object:
++            return (self._items[0],) if self._items else None
++
++    class _FakeSession:
++        def __init__(self) -> None:
++            self.committed = False
++            self.executed_sql: list[str] = []
++
++        async def get(self, model: object, key: object) -> object:
++            return entities_by_key.get((model, key))
++
++        async def execute(self, stmt: object, params: object = None) -> _FakeResult:
++            del params
++            sql = str(stmt)
++            self.executed_sql.append(sql)
++            if "workflow_hook_invocations" in sql and not sql.lstrip().startswith("UPDATE"):
++                return _FakeResult([inv_active, inv_expired])
++            if "ai_provider_configs" in sql:
++                return _FakeResult([prov_row])
++            if "issue_comments" in sql:
++                return _FakeResult([comment_row])
++            if "activity_records" in sql:
++                return _FakeResult([proof_row])
++            if "project_repo_bindings" in sql:
++                return _FakeResult([binding_row])
++            return _FakeResult([])
++
++        async def flush(self) -> None:
++            return None
++
++        async def commit(self) -> None:
++            self.committed = True
++
++    class _FakeConn:
++        async def execute(self, stmt: object) -> _FakeResult:
++            sql = str(stmt)
++            if "get_default_workspace_id" in sql:
++                return _FakeResult([ws_id])
++            return _FakeResult([admin_id])
++
++    class _FakeEngine:
++        @asynccontextmanager
++        async def connect(self) -> Any:  # noqa: ANN401
++            yield _FakeConn()
++
++    fake_session = _FakeSession()
++
++    class _FakeSessionFactory(RLSSessionFactory):
++        def __init__(self) -> None:
++            self._engine = _FakeEngine()  # type: ignore[assignment]
++
++        @asynccontextmanager
++        async def session(self, _ctx: object) -> Any:  # noqa: ANN401
++            yield fake_session
++
++    app = create_app()
++    app.state.session_factory = _FakeSessionFactory()
++    transport = httpx.ASGITransport(app=app)
++
++    async with httpx.AsyncClient(transport=transport, base_url=DEFAULT_API_BASE_URL) as client:
++
++        async def _signed_post(path: str, body: dict[str, Any]) -> httpx.Response:
++            raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
++            hdr = create_internal_service_auth_header(
++                principal="agent-runtime",
++                method="POST",
++                path=path,
++                body_bytes=raw,
++            )
++            return await client.post(
++                path,
++                content=raw,
++                headers={"Content-Type": "application/json", INTERNAL_AUTH_HEADER: hdr},
++            )
++
++        # 1. Claim returns 1 expired + 1 hydrated active dispatch with repo_context & proof
++        claim_resp = await _signed_post(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/claim",
++            {"worker_id": "worker-1", "lease_ttl_s": 60.0},
++        )
++        assert claim_resp.status_code == 200
++        claim_data = claim_resp.json()
++        assert len(claim_data["expired"]) == 1
++        assert claim_data["expired"][0]["invocation_id"] == str(inv_expired_id)
++        assert len(claim_data["dispatches"]) == 1
++        disp = claim_data["dispatches"][0]
++        assert disp["invocation_id"] == str(inv_active_id)
++        assert disp["timeout_ms"] == 25_000
++        assert disp["repo_context"]["head_commit"] == "f" * 40
++        assert disp["execution"]["verification_proof"]["qa_dir"] == "docs/qa/KAN-611"
++        assert len(disp["issue"]["comments"]) == 1
++
++        # 1b. Claim with explicit workspace_id/admin_principal_id & missing proof/mirror fallback
++        inv_bare = SimpleNamespace(
++            id=uuid.uuid4(),
++            execution_id=uuid.uuid4(),
++            hook_id=uuid.uuid4(),
++            workspace_id=ws_id,
++            status="running",
++            started_at=now,
++            deadline_at=now + dt.timedelta(seconds=30),
++            output_json={},
++            claimed_by_worker=None,
++            claim_expires_at=None,
++        )
++        orig_exec = fake_session.execute
++
++        async def _bare_exec(stmt: object, params: object = None) -> _FakeResult:
++            sql = str(stmt)
++            if "workflow_hook_invocations" in sql and not sql.lstrip().startswith("UPDATE"):
++                return _FakeResult([inv_bare])
++            if "activity_records" in sql:
++                msg = "db error"
++                raise RuntimeError(msg)
++            return await orig_exec(stmt, params)
++
++        fake_session.execute = _bare_exec  # type: ignore[method-assign]
++        claim_explicit = await _signed_post(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/claim",
++            {
++                "worker_id": "worker-2",
++                "lease_ttl_s": 60.0,
++                "workspace_id": str(ws_id),
++                "admin_principal_id": str(admin_id),
++            },
++        )
++        assert claim_explicit.status_code == 200
++        assert len(claim_explicit.json()["dispatches"]) == 1
++        fake_session.execute = orig_exec  # type: ignore[method-assign]
++
++        # 2. Heartbeat updates claim_expires_at
++        hb_resp = await _signed_post(
++            f"{INTERNAL_GATE_WORKER_PREFIX}/heartbeat",
++            {
++                "invocation_id": str(inv_active_id),
++                "worker_id": "worker-1",
++                "workspace_id": str(ws_id),
++                "admin_principal_id": str(admin_id),
++                "new_expiry": (now + dt.timedelta(seconds=90)).isoformat(),
++            },
++        )
++        assert hb_resp.status_code == 200
++
++        # 3. Decision, Failure, Transcript delegate to GateCoordinator
++        with (
++            patch(
++                "kanban.api.internal.gate_worker.GateCoordinator.record_decision",
++                new=AsyncMock(),
++            ) as mock_dec,
++            patch(
++                "kanban.api.internal.gate_worker.GateCoordinator.record_failure",
++                new=AsyncMock(),
++            ) as mock_fail,
++            patch(
++                "kanban.api.internal.gate_worker.GateCoordinator.record_transcript",
++                new=AsyncMock(),
++            ) as mock_tr,
++        ):
++            dec_resp = await _signed_post(
++                f"{INTERNAL_GATE_WORKER_PREFIX}/decision",
++                {
++                    "execution_id": str(exec_active_id),
++                    "hook_id": str(hook_id),
++                    "workspace_id": str(ws_id),
++                    "admin_principal_id": str(admin_id),
++                    "decision": {
++                        "decision": "approve",
++                        "reason_markdown": "Approved.",
++                        "verdict_sha256_hex": "bb" * 32,
++                        "add_links": [{"link_type": "VERIFIED_BY_DOC", "target": "DOC-2"}],
++                    },
++                },
++            )
++            assert dec_resp.status_code == 200
++            mock_dec.assert_awaited_once()
++
++            fail_resp = await _signed_post(
++                f"{INTERNAL_GATE_WORKER_PREFIX}/failure",
++                {
++                    "execution_id": str(exec_expired_id),
++                    "hook_id": str(hook_id),
++                    "workspace_id": str(ws_id),
++                    "admin_principal_id": str(admin_id),
++                    "code": "GATE_TIMEOUT",
++                    "invocation_id": str(inv_expired_id),
++                    "detail": "expired",
++                },
++            )
++            assert fail_resp.status_code == 200
++            mock_fail.assert_awaited_once()
++
++            tr_resp = await _signed_post(
++                f"{INTERNAL_GATE_WORKER_PREFIX}/transcript",
++                {
++                    "execution_id": str(exec_active_id),
++                    "hook_id": str(hook_id),
++                    "workspace_id": str(ws_id),
++                    "admin_principal_id": str(admin_id),
++                    "transcript_fields": {
++                        "started_at": now.isoformat(),
++                        "finished_at": now.isoformat(),
++                        "outcome_status": "approved",
++                    },
++                },
++            )
++            assert tr_resp.status_code == 200
++            mock_tr.assert_awaited_once()
++
++
++@pytest.mark.asyncio
++async def test_run_gate_worker_loop_modes_and_heartbeat_and_error_recovery(  # noqa: PLR0915
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary: Loop stop in fixture, HTTP, and DB modes, plus heartbeat firing & poll errors."""
++    parser = argparse.ArgumentParser()
++    configure_run_gate_worker_parser(parser)
++
++    # 1. Fixture loop mode stops cleanly
++    args_fix_loop = parser.parse_args(["--fixture", "--poll-interval", "0.01"])
++    with patch(
++        "agent.cli_commands.run_gate_worker.HttpGateWorkerRunner.run",
++        new=AsyncMock(),
++    ):
++        rep_f, code_f = await handle_run_gate_worker(args_fix_loop)
++    assert code_f == ExitCode.OK
++    assert "fixture runner stopped cleanly" in rep_f.rendered_context
++
++    # 2. HTTP loop mode stops cleanly
++    args_http_loop = parser.parse_args(["--poll-interval", "0.01"])
++    with patch(
++        "agent.cli_commands.run_gate_worker.HttpGateWorkerRunner.run",
++        new=AsyncMock(),
++    ):
++        rep_h, code_h = await handle_run_gate_worker(args_http_loop)
++    assert code_h == ExitCode.OK
++    assert "HTTP runner" in rep_h.rendered_context
++
++    # 3. DB loop mode stops cleanly
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/kanban")
++    args_db_loop = parser.parse_args(["--poll-interval", "0.01"])
++    fake_engine = MagicMock()
++    fake_engine.dispose = AsyncMock()
++    with (
++        patch("agent.cli_commands.run_gate_worker.create_async_engine", return_value=fake_engine),
++        patch("agent.cli_commands.run_gate_worker.GateWorkerRunner.run", new=AsyncMock()),
++    ):
++        rep_d, code_d = await handle_run_gate_worker(args_db_loop)
++    assert code_d == ExitCode.OK
++    assert "stopped cleanly" in rep_d.rendered_context
++
++    # 4. Heartbeat renewal fires and poll_once handles network errors gracefully in run()
++    hb_hits = 0
++
++    def _hb_handler(request: httpx.Request) -> httpx.Response:
++        nonlocal hb_hits
++        if request.url.path.endswith("/heartbeat"):
++            hb_hits += 1
++            return httpx.Response(200, json={"status": "ok"})
++        return httpx.Response(500, json={"detail": "transient error"})
++
++    runner = HttpGateWorkerRunner(
++        api_base_url=DEFAULT_API_BASE_URL,
++        transport=httpx.MockTransport(_hb_handler),
++        poll_interval_s=0.01,
++        heartbeat_interval_s=0.01,
++        lease_ttl_s=30.0,
++    )
++    try:
++        inv_id = str(uuid.uuid4())
++        runner._active_invocations.add(inv_id)  # noqa: SLF001
++        hb_task = asyncio.create_task(
++            runner._heartbeat_lease(  # noqa: SLF001
++                invocation_id=inv_id,
++                workspace_id=str(uuid.uuid4()),
++                admin_principal_id=str(uuid.uuid4()),
++                deadline_at=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=5),
++            )
++        )
++        await asyncio.sleep(0.03)
++        runner._active_invocations.discard(inv_id)  # noqa: SLF001
++        await asyncio.wait_for(hb_task, timeout=1.0)
++        assert hb_hits >= 1
++
++        # run() recovers from transient poll_once exception
++        stop = asyncio.Event()
++
++        async def _stop_soon() -> None:
++            await asyncio.sleep(0.03)
++            stop.set()
++
++        t = asyncio.create_task(_stop_soon())
++        await runner.run(stop)
++        await t
++    finally:
++        await runner.aclose()
++
++    # 5. Error recovery branches in poll_once (expired failure error, active error, no deadline)
++    def _err_handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path.endswith("/claim"):
++            return httpx.Response(
++                200,
++                json={
++                    "expired": [
++                        {
++                            "invocation_id": str(uuid.uuid4()),
++                            "execution_id": str(uuid.uuid4()),
++                            "hook_id": str(uuid.uuid4()),
++                            "workspace_id": str(uuid.uuid4()),
++                            "admin_principal_id": str(uuid.uuid4()),
++                        }
++                    ],
++                    "dispatches": [
++                        {
++                            "invocation_id": str(uuid.uuid4()),
++                            "execution_id": str(uuid.uuid4()),
++                            "hook_id": str(uuid.uuid4()),
++                            "workspace_id": str(uuid.uuid4()),
++                            "admin_principal_id": str(uuid.uuid4()),
++                            "deadline_at": None,
++                            "execution": {"id": str(uuid.uuid4())},
++                            "issue": {"key": "KAN-611", "summary": "No deadline"},
++                            "agent_def": {"slug": "test", "harness_kind": "in_app_sdk"},
++                        }
++                    ],
++                },
++            )
++        return httpx.Response(500, json={"detail": "write failed"})
++
++    err_runner = HttpGateWorkerRunner(
++        api_base_url=DEFAULT_API_BASE_URL,
++        transport=httpx.MockTransport(_err_handler),
++        heartbeat_interval_s=0.01,
++    )
++    try:
++        # Heartbeat error branch & deadline reached break
++        err_inv = str(uuid.uuid4())
++        err_runner._active_invocations.add(err_inv)  # noqa: SLF001
++        hb_err_task = asyncio.create_task(
++            err_runner._heartbeat_lease(  # noqa: SLF001
++                invocation_id=err_inv,
++                workspace_id=str(uuid.uuid4()),
++                admin_principal_id=str(uuid.uuid4()),
++                deadline_at=dt.datetime.now(dt.UTC) + dt.timedelta(milliseconds=40),
++            )
++        )
++        await asyncio.wait_for(hb_err_task, timeout=1.0)
++        err_runner._active_invocations.discard(err_inv)  # noqa: SLF001
++
++        with patch.object(
++            err_runner.worker, "handle_dispatch", new=AsyncMock(side_effect=RuntimeError("boom"))
++        ):
++            handled_err = await err_runner.poll_once()
++        assert handled_err == 0
++    finally:
++        await err_runner.aclose()
+diff --git a/deploy/compose/docker-compose.yml b/deploy/compose/docker-compose.yml
+index ca67087d..be4cdced 100644
+--- a/deploy/compose/docker-compose.yml
++++ b/deploy/compose/docker-compose.yml
+@@ -153,11 +153,17 @@ services:
+     volumes:
+       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+     environment:
++      KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-    command: ["python", "-m", "kanban.agent_placeholder"]
++      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++    command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+       - egress_llm_net
++    depends_on:
++      - kanban-api
++    secrets:
++      - master_kek
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -165,14 +171,25 @@ services:
+       - sandbox
+     restart: unless-stopped
+     read_only: true
++    user: "10001:10001"
+     cap_drop:
+       - ALL
+     security_opt:
+       - "no-new-privileges:true"
+     pids_limit: 50
+     mem_limit: 256m
++    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
+     tmpfs:
+       - /tmp
++      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
++    environment:
++      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
++    command: ["run"]
++    healthcheck:
++      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
++      interval: 15s
++      timeout: 5s
++      retries: 3
+     networks:
+       - sandbox_net
+ 
+diff --git a/docker-compose.yml b/docker-compose.yml
+index fdd4b74b..35e4573f 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -151,11 +151,17 @@ services:
+     volumes:
+       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+     environment:
++      KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-    command: ["python", "-m", "kanban.agent_placeholder"]
++      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++    command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+       - egress_llm_net
++    depends_on:
++      - kanban-api
++    secrets:
++      - master_kek
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -163,14 +169,25 @@ services:
+       - sandbox
+     restart: unless-stopped
+     read_only: true
++    user: "10001:10001"
+     cap_drop:
+       - ALL
+     security_opt:
+       - "no-new-privileges:true"
+     pids_limit: 50
+     mem_limit: 256m
++    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
+     tmpfs:
+       - /tmp
++      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
++    environment:
++      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
++    command: ["run"]
++    healthcheck:
++      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
++      interval: 15s
++      timeout: 5s
++      retries: 3
+     networks:
+       - sandbox_net
+ 
+diff --git a/kanban/api/internal/gate_worker.py b/kanban/api/internal/gate_worker.py
+new file mode 100644
+index 00000000..335767ce
+--- /dev/null
++++ b/kanban/api/internal/gate_worker.py
+@@ -0,0 +1,717 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Internal HTTP gate-worker dispatch API for network-isolated agent-runtime (KAN-611).
++
++All routes are mounted under /api/v1/internal/gate-worker/* with include_in_schema=False,
++blocked externally at Caddy (@internal_routes -> 404), and protected by role-bound
++HKDF-HMAC authentication (principal in {"agent-runtime", "kanban-api"}, CRYP-01).
++"""
++
++from __future__ import annotations
++
++import contextlib
++import datetime as dt
++import logging
++import uuid
++from typing import Any, Literal
++
++from fastapi import APIRouter, Depends, Request
++from pydantic import BaseModel, ConfigDict, Field
++from sqlalchemy import or_, select, text
++
++from database.models.activity import ActivityRecord
++from database.models.agent_definition import AgentDefinition
++from database.models.ai import AIProviderConfig
++from database.models.issues import Issue, IssueComment
++from database.models.principals import Principal
++from database.models.projects import Project, WorkflowState
++from database.models.repo_binding import ProjectRepoBinding
++from database.models.workflow import (
++    WorkflowHookInvocation,
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from database.session import RLSContext, RLSSessionFactory
++from kanban.repos.mirror import resolve_mirror_base_dir
++from kanban.security.service_auth import verify_internal_service_auth
++from kanban.workflows.async_gate import GateCoordinator
++from kanban.workflows.gate_types import (
++    GateDecision,
++    LinkSpec,
++    resolve_effective_gate_timeout_ms,
++)
++
++logger = logging.getLogger(__name__)
++
++MAX_GATE_COMMENTS = 200
++_REALITY_CHECKER_SLUGS = frozenset(
++    {
++        "reality-checker",
++        "agency-reality-checker",
++        "agency-reality-checker-done-gate",
++    }
++)
++
++router = APIRouter(
++    prefix="/internal/gate-worker",
++    tags=["internal-gate-worker"],
++    include_in_schema=False,
++)
++
++
++async def verify_gate_worker_internal_auth(request: Request) -> str:
++    """Enforce role-bound internal HMAC auth for agent-runtime or kanban-api."""
++    body_bytes = await request.body()
++    return verify_internal_service_auth(
++        request,
++        allowed_principals=("agent-runtime", "kanban-api"),
++        body_bytes=body_bytes,
++    )
++
++
++class ClaimInvocationsRequest(BaseModel):
++    """Request to claim pending agent transition gate invocations."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    worker_id: str = Field(min_length=1, max_length=128)
++    lease_ttl_s: float = Field(default=60.0, ge=5.0, le=600.0)
++    limit: int = Field(default=50, ge=1, le=100)
++    workspace_id: uuid.UUID | None = None
++    admin_principal_id: uuid.UUID | None = None
++
++
++class ExpiredInvocationPayload(BaseModel):
++    """Expired invocation metadata returned for timeout reporting."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    invocation_id: str
++    execution_id: str
++    hook_id: str
++    workspace_id: str
++    admin_principal_id: str
++
++
++class DispatchInvocationPayload(BaseModel):
++    """Claimed active gate invocation with hydrated entities for remote execution."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    invocation_id: str
++    execution_id: str
++    hook_id: str
++    workspace_id: str
++    admin_principal_id: str
++    agent_principal_id: str = ""
++    agent_definition_id: str = ""
++    deadline_at: str | None = None
++    timeout_ms: int = 60_000
++    execution: dict[str, Any] = Field(default_factory=dict)
++    issue: dict[str, Any] = Field(default_factory=dict)
++    agent_def: dict[str, Any] = Field(default_factory=dict)
++    repo_context: dict[str, Any] | None = None
++    mcp_urls: dict[str, Any] | None = None
++
++
++class ClaimInvocationsResponse(BaseModel):
++    """Claimed pending and expired gate invocations."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    expired: list[ExpiredInvocationPayload] = Field(default_factory=list)
++    dispatches: list[DispatchInvocationPayload] = Field(default_factory=list)
++
++
++class HeartbeatRequest(BaseModel):
++    """Lease renewal request for a claimed gate invocation."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    invocation_id: uuid.UUID
++    worker_id: str = Field(min_length=1, max_length=128)
++    workspace_id: uuid.UUID
++    admin_principal_id: uuid.UUID
++    new_expiry: str
++
++
++class LinkSpecPayload(BaseModel):
++    """Serialized object link specification proposed by a gate verdict."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    link_type: Literal["RELATES_TO", "BLOCKS", "BLOCKED_BY", "VERIFIED_BY_DOC"]
++    target: str
++
++
++class GateDecisionPayload(BaseModel):
++    """Serialized GateDecision returned by agent-runtime."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    decision: Literal["approve", "reject"]
++    reason_markdown: str
++    field_updates: dict[str, Any] = Field(default_factory=dict)
++    add_labels: list[str] = Field(default_factory=list)
++    add_links: list[LinkSpecPayload] = Field(default_factory=list)
++    cited_files: list[str] = Field(default_factory=list)
++    verdict_sha256_hex: str = ""
++    latency_ms: int = 0
++    grade: str | None = None
++
++
++class RecordDecisionRequest(BaseModel):
++    """Request to persist a validated gate decision."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    execution_id: uuid.UUID
++    hook_id: uuid.UUID
++    workspace_id: uuid.UUID
++    admin_principal_id: uuid.UUID
++    decision: GateDecisionPayload
++
++
++class RecordFailureRequest(BaseModel):
++    """Request to persist a gate failure or timeout."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    execution_id: uuid.UUID
++    hook_id: uuid.UUID
++    workspace_id: uuid.UUID
++    admin_principal_id: uuid.UUID
++    code: str = Field(min_length=1, max_length=128)
++    invocation_id: uuid.UUID | None = None
++    detail: str | None = None
++
++
++class RecordTranscriptRequest(BaseModel):
++    """Request to persist a scrubbed gate transcript."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    execution_id: uuid.UUID
++    hook_id: uuid.UUID | None = None
++    workspace_id: uuid.UUID
++    admin_principal_id: uuid.UUID
++    transcript_fields: dict[str, Any] = Field(default_factory=dict)
++
++
++class InternalAckResponse(BaseModel):
++    """Simple acknowledgment response for internal gate-worker writes."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    status: str = "ok"
++
++
++def _get_session_factory(request: Request) -> RLSSessionFactory | None:
++    sf = getattr(request.app.state, "session_factory", None)
++    return sf if isinstance(sf, RLSSessionFactory) else None
++
++
++async def _resolve_workspace_and_admin(
++    sf: RLSSessionFactory,
++    workspace_id: uuid.UUID | None,
++    admin_principal_id: uuid.UUID | None,
++) -> tuple[uuid.UUID, uuid.UUID]:
++    ws_id = workspace_id
++    admin_pid = admin_principal_id
++    if ws_id is None or admin_pid is None:
++        engine = getattr(sf, "engine", None) or getattr(sf, "_engine", None)
++        if engine is not None:
++            with contextlib.suppress(Exception):
++                async with engine.connect() as conn:
++                    if ws_id is None:
++                        res = await conn.execute(text("SELECT get_default_workspace_id()"))
++                        ws_id = res.scalar()
++                    if admin_pid is None:
++                        res = await conn.execute(
++                            text("SELECT principal_id FROM kb_auth.local_get_credential('admin')")
++                        )
++                        row = res.first()
++                        if row is not None:
++                            admin_pid = row[0]
++    return ws_id or uuid.UUID(int=0), admin_pid or uuid.UUID(int=0)
++
++
++async def _load_comments_plain(session: Any, issue_id: uuid.UUID) -> list[dict[str, Any]]:  # noqa: ANN401
++    rows = (
++        (
++            await session.execute(
++                select(IssueComment)
++                .where(
++                    IssueComment.issue_id == issue_id,
++                    IssueComment.deleted_at.is_(None),
++                    IssueComment.author_id.not_in(
++                        select(AgentDefinition.principal_id).where(
++                            AgentDefinition.workspace_id == IssueComment.workspace_id,
++                            AgentDefinition.principal_id.is_not(None),
++                        )
++                    ),
++                    IssueComment.author_id.not_in(
++                        select(Principal.id).where(
++                            Principal.workspace_id == IssueComment.workspace_id,
++                            Principal.principal_type.in_(("AGENT", "SERVICE_PRINCIPAL")),
++                        )
++                    ),
++                )
++                .order_by(IssueComment.created_at.asc())
++                .limit(MAX_GATE_COMMENTS)
++            )
++        )
++        .scalars()
++        .all()
++    )
++    return [
++        {
++            "body": c.body_markdown,
++            "author": str(c.author_id),
++            "provenance_tier": c.provenance_tier,
++        }
++        for c in rows
++    ]
++
++
++async def _load_latest_proof_plain(
++    session: Any,  # noqa: ANN401
++    issue_id: uuid.UUID,
++) -> dict[str, Any] | None:
++    try:
++        row = (
++            await session.execute(
++                select(ActivityRecord)
++                .where(
++                    ActivityRecord.object_id == issue_id,
++                    ActivityRecord.event_type == "WORK_COMPLETED",
++                )
++                .order_by(ActivityRecord.recorded_at.desc())
++                .limit(1)
++            )
++        ).scalar_one_or_none()
++    except Exception:  # noqa: BLE001
++        return None
++    if row is None:
++        return None
++    payload = getattr(row, "payload", None)
++    if isinstance(payload, dict) and any(
++        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
++    ):
++        return dict(payload)
++    return None
++
++
++@router.post(
++    "/claim",
++    response_model=ClaimInvocationsResponse,
++    include_in_schema=False,
++    dependencies=[Depends(verify_gate_worker_internal_auth)],
++)
++async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
++    request: Request,
++    body: ClaimInvocationsRequest,
++) -> ClaimInvocationsResponse:
++    """Claim pending agent transition gate invocations and hydrate dispatch payloads."""
++    sf = _get_session_factory(request)
++    if sf is None:
++        return ClaimInvocationsResponse()
++
++    now = dt.datetime.now(dt.UTC)
++    bound_ws, bound_pid = await _resolve_workspace_and_admin(
++        sf,
++        body.workspace_id,
++        body.admin_principal_id,
++    )
++    admin_ctx = RLSContext(
++        principal_id=bound_pid,
++        workspace_id=bound_ws,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++
++    expired: list[ExpiredInvocationPayload] = []
++    dispatches: list[DispatchInvocationPayload] = []
++
++    async with sf.session(admin_ctx) as session:
++        sweep_stmt = (
++            select(WorkflowHookInvocation)
++            .where(
++                WorkflowHookInvocation.status == "running",
++                WorkflowHookInvocation.hook_kind == "agent_interceptor",
++                or_(
++                    WorkflowHookInvocation.claim_expires_at.is_(None),
++                    WorkflowHookInvocation.claim_expires_at <= now,
++                    WorkflowHookInvocation.claimed_by_worker == body.worker_id,
++                ),
++            )
++            .order_by(WorkflowHookInvocation.started_at)
++            .limit(body.limit)
++            .with_for_update(skip_locked=True)
++        )
++        raw_candidates = list((await session.execute(sweep_stmt)).scalars().all())
++        for inv in raw_candidates:
++            inv.claimed_by_worker = body.worker_id
++            inv.claim_expires_at = now + dt.timedelta(seconds=body.lease_ttl_s)
++        await session.flush()
++
++        for inv in raw_candidates:
++            hook = await session.get(WorkflowTransitionHook, inv.hook_id)
++            execution = await session.get(WorkflowTransitionExecution, inv.execution_id)
++            project = (
++                await session.get(Project, execution.project_id)
++                if execution is not None
++                else (
++                    await session.get(Project, hook.project_id)
++                    if hook is not None and hook.project_id is not None
++                    else None
++                )
++            )
++            agent_def = (
++                await session.get(AgentDefinition, hook.agent_definition_id)
++                if hook is not None and hook.agent_definition_id is not None
++                else None
++            )
++            issue = await session.get(Issue, execution.issue_id) if execution is not None else None
++            from_state = (
++                await session.get(WorkflowState, execution.from_state_id)
++                if execution is not None
++                else None
++            )
++            to_state = (
++                await session.get(WorkflowState, execution.to_state_id)
++                if execution is not None
++                else None
++            )
++
++            provider_timeout_ms: int | None = None
++            provider_meta: dict[str, Any] = {}
++            if agent_def is not None and agent_def.provider_kind:
++                prov_row = (
++                    await session.execute(
++                        select(AIProviderConfig)
++                        .where(
++                            AIProviderConfig.workspace_id == bound_ws,
++                            AIProviderConfig.provider_kind == agent_def.provider_kind,
++                            AIProviderConfig.is_enabled.is_(True),
++                        )
++                        .order_by(AIProviderConfig.priority.asc())
++                        .limit(1)
++                    )
++                ).scalar_one_or_none()
++                if prov_row is not None:
++                    prov_settings = dict(prov_row.settings_json or {})
++                    raw_pt = prov_settings.get("timeout_ms")
++                    if raw_pt is not None and int(raw_pt) > 0:
++                        provider_timeout_ms = int(raw_pt)
++                    provider_meta = {
++                        "provider_config_id": str(prov_row.id),
++                        "base_url": prov_row.base_url,
++                        "residency_tier": prov_row.residency_tier,
++                        "model_allowlist": list(prov_row.model_allowlist or []),
++                    }
++
++            timeout_ms = resolve_effective_gate_timeout_ms(
++                hook_timeout_ms=hook.timeout_ms if hook else None,
++                project_default_timeout_ms=project.default_gate_timeout_ms if project else None,
++                agent_timeout_ms=agent_def.timeout_ms if agent_def else None,
++            )
++            if provider_timeout_ms is not None and provider_timeout_ms > 0:
++                timeout_ms = min(provider_timeout_ms, timeout_ms)
++
++            out_json = getattr(inv, "output_json", None) or {}
++            raw_deadline = getattr(inv, "deadline_at", None) or out_json.get("deadline_at")
++            if isinstance(raw_deadline, str):
++                try:
++                    deadline: dt.datetime | None = dt.datetime.fromisoformat(raw_deadline)
++                except ValueError:
++                    deadline = None
++            else:
++                deadline = raw_deadline
++            if deadline is None and getattr(inv, "started_at", None) is not None:
++                deadline = inv.started_at + dt.timedelta(milliseconds=timeout_ms)
++
++            inv_ws = getattr(inv, "workspace_id", bound_ws)
++            if deadline is not None and deadline < now:
++                expired.append(
++                    ExpiredInvocationPayload(
++                        invocation_id=str(inv.id),
++                        execution_id=str(inv.execution_id),
++                        hook_id=str(inv.hook_id),
++                        workspace_id=str(inv_ws),
++                        admin_principal_id=str(bound_pid),
++                    )
++                )
++                continue
++
++            to_state_name = (
++                to_state.name if to_state is not None and isinstance(to_state.name, str) else "Done"
++            )
++            to_state_group = (
++                to_state.state_group
++                if to_state is not None and isinstance(to_state.state_group, str)
++                else None
++            )
++            exec_dict: dict[str, Any] = {
++                "id": str(execution.id) if execution else str(inv.execution_id),
++                "project_key": project.identifier if project else "KAN",
++                "from_state": from_state.name if from_state else "Unknown",
++                "to_state": to_state_name,
++                "to_state_group": to_state_group,
++                "actor": str(execution.invoking_principal_id) if execution else "@system",
++                "allowed_mutable_fields": list(
++                    hook.allowed_mutable_fields if hook else ("labels", "priority")
++                ),
++            }
++            issue_dict: dict[str, Any] = {
++                "key": (
++                    f"{project.identifier}-{issue.sequence_id}"
++                    if project and issue
++                    else str(issue.id if issue else "")
++                ),
++                "summary": issue.summary if issue else "",
++                "description_markdown": issue.description_markdown if issue else "",
++            }
++            if issue is not None:
++                issue_dict["comments"] = await _load_comments_plain(session, issue.id)
++
++            agent_dict: dict[str, Any] = {
++                "slug": agent_def.slug if agent_def else "agent",
++                "harness_kind": agent_def.harness_kind if agent_def else "in_app_sdk",
++                "timeout_ms": timeout_ms,
++                "repo_access_mode": agent_def.repo_access_mode if agent_def else "read-only",
++                "cli_binary_allowlist_id": (
++                    agent_def.cli_binary_allowlist_id if agent_def else None
++                ),
++                "model": agent_def.model_id if agent_def else None,
++                "model_identifier": agent_def.model_id if agent_def else None,
++                "provider_kind": agent_def.provider_kind if agent_def else None,
++                "system_instructions_md": agent_def.system_instructions_md if agent_def else "",
++                "mcp_allowed_tools": list(agent_def.mcp_allowed_tools or []) if agent_def else [],
++                "to_state": to_state_name,
++                "to_state_group": to_state_group,
++                "reality_checker": bool(
++                    getattr(agent_def, "reality_checker", False)
++                    or (
++                        agent_def is not None
++                        and (agent_def.slug or "").strip().lower() in _REALITY_CHECKER_SLUGS
++                    )
++                ),
++                **provider_meta,
++            }
++
++            is_done_target = (
++                to_state_group == "completed" or to_state_name.strip().lower() == "done"
++            )
++            if is_done_target and issue is not None:
++                proof_payload = await _load_latest_proof_plain(session, issue.id)
++                if proof_payload is not None:
++                    exec_dict["verification_proof"] = proof_payload
++                    agent_dict["verification_proof"] = proof_payload
++
++            repo_ctx_dict: dict[str, Any] | None = None
++            if execution is not None and agent_def and agent_def.repo_access_mode != "none":
++                binding = (
++                    await session.execute(
++                        select(ProjectRepoBinding)
++                        .where(ProjectRepoBinding.project_id == execution.project_id)
++                        .order_by(ProjectRepoBinding.slug.asc())
++                        .limit(1)
++                    )
++                ).scalar_one_or_none()
++                if binding is not None:
++                    mirror_root = resolve_mirror_base_dir()
++                    mirror_path = mirror_root / str(binding.workspace_id) / f"{binding.id}.git"
++                    if mirror_path.exists():
++                        agent_dict["allowed_mirror_root"] = str(mirror_root)
++                        repo_ctx_dict = {
++                            "head_commit": getattr(binding, "last_synced_commit", None) or "HEAD",
++                            "mirror_path": str(mirror_path),
++                        }
++
++            dispatches.append(
++                DispatchInvocationPayload(
++                    invocation_id=str(inv.id),
++                    execution_id=str(inv.execution_id),
++                    hook_id=str(inv.hook_id),
++                    workspace_id=str(inv_ws),
++                    admin_principal_id=str(bound_pid),
++                    agent_principal_id=(
++                        str(agent_def.principal_id) if agent_def is not None else ""
++                    ),
++                    agent_definition_id=str(agent_def.id) if agent_def else "",
++                    deadline_at=deadline.isoformat() if deadline is not None else None,
++                    timeout_ms=timeout_ms,
++                    execution=exec_dict,
++                    issue=issue_dict,
++                    agent_def=agent_dict,
++                    repo_context=repo_ctx_dict,
++                    mcp_urls=None,
++                )
++            )
++        await session.commit()
++
++    return ClaimInvocationsResponse(expired=expired, dispatches=dispatches)
++
++
++@router.post(
++    "/heartbeat",
++    response_model=InternalAckResponse,
++    include_in_schema=False,
++    dependencies=[Depends(verify_gate_worker_internal_auth)],
++)
++async def heartbeat_gate_invocation(
++    request: Request,
++    body: HeartbeatRequest,
++) -> InternalAckResponse:
++    """Extend worker claim lease for an active gate invocation."""
++    sf = _get_session_factory(request)
++    if sf is None:
++        return InternalAckResponse(status="ok")
++
++    new_expiry = dt.datetime.fromisoformat(body.new_expiry)
++    admin_ctx = RLSContext(
++        principal_id=body.admin_principal_id,
++        workspace_id=body.workspace_id,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++    async with sf.session(admin_ctx) as session:
++        await session.execute(
++            text(
++                "UPDATE workflow_hook_invocations "
++                "SET claim_expires_at = :new_expiry "
++                "WHERE id = :inv_id "
++                "  AND status = 'running' "
++                "  AND claimed_by_worker = :worker_id"
++            ),
++            {
++                "new_expiry": new_expiry,
++                "inv_id": body.invocation_id,
++                "worker_id": body.worker_id,
++            },
++        )
++        await session.commit()
++    return InternalAckResponse(status="ok")
++
++
++@router.post(
++    "/decision",
++    response_model=InternalAckResponse,
++    include_in_schema=False,
++    dependencies=[Depends(verify_gate_worker_internal_auth)],
++)
++async def record_gate_decision(
++    request: Request,
++    body: RecordDecisionRequest,
++) -> InternalAckResponse:
++    """Persist a validated gate decision forwarded from agent-runtime."""
++    sf = _get_session_factory(request)
++    if sf is None:
++        return InternalAckResponse(status="ok")
++
++    verdict_sha = (
++        bytes.fromhex(body.decision.verdict_sha256_hex) if body.decision.verdict_sha256_hex else b""
++    )
++    decision = GateDecision(
++        decision=body.decision.decision,
++        reason_markdown=body.decision.reason_markdown,
++        field_updates=dict(body.decision.field_updates),
++        add_labels=tuple(body.decision.add_labels),
++        add_links=tuple(
++            LinkSpec(link_type=link.link_type, target=link.target)
++            for link in body.decision.add_links
++        ),
++        cited_files=tuple(body.decision.cited_files),
++        verdict_sha256=verdict_sha,
++        latency_ms=body.decision.latency_ms,
++        grade=body.decision.grade,
++    )
++    admin_ctx = RLSContext(
++        principal_id=body.admin_principal_id,
++        workspace_id=body.workspace_id,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++    async with sf.session(admin_ctx) as session:
++        await GateCoordinator.record_decision(
++            session=session,
++            execution_id=body.execution_id,
++            hook_id=body.hook_id,
++            decision=decision,
++        )
++        await session.commit()
++    return InternalAckResponse(status="ok")
++
++
++@router.post(
++    "/failure",
++    response_model=InternalAckResponse,
++    include_in_schema=False,
++    dependencies=[Depends(verify_gate_worker_internal_auth)],
++)
++async def record_gate_failure(
++    request: Request,
++    body: RecordFailureRequest,
++) -> InternalAckResponse:
++    """Persist a gate failure or timeout forwarded from agent-runtime."""
++    sf = _get_session_factory(request)
++    if sf is None:
++        return InternalAckResponse(status="ok")
++
++    admin_ctx = RLSContext(
++        principal_id=body.admin_principal_id,
++        workspace_id=body.workspace_id,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++    async with sf.session(admin_ctx) as session:
++        await GateCoordinator.record_failure(
++            session=session,
++            execution_id=body.execution_id,
++            hook_id=body.hook_id,
++            code=body.code,
++            invocation_id=body.invocation_id,
++            detail=body.detail,
++        )
++        await session.commit()
++    return InternalAckResponse(status="ok")
++
++
++@router.post(
++    "/transcript",
++    response_model=InternalAckResponse,
++    include_in_schema=False,
++    dependencies=[Depends(verify_gate_worker_internal_auth)],
++)
++async def record_gate_transcript(
++    request: Request,
++    body: RecordTranscriptRequest,
++) -> InternalAckResponse:
++    """Persist a scrubbed gate transcript forwarded from agent-runtime."""
++    sf = _get_session_factory(request)
++    if sf is None:
++        return InternalAckResponse(status="ok")
++
++    admin_ctx = RLSContext(
++        principal_id=body.admin_principal_id,
++        workspace_id=body.workspace_id,
++        token_scopes=("admin",),
++        aal_level=2,
++    )
++    normalized_fields = dict(body.transcript_fields)
++    for dt_key in ("started_at", "finished_at"):
++        raw_dt = normalized_fields.get(dt_key)
++        if isinstance(raw_dt, str) and raw_dt:
++            with contextlib.suppress(ValueError):
++                normalized_fields[dt_key] = dt.datetime.fromisoformat(raw_dt)
++
++    async with sf.session(admin_ctx) as session:
++        await GateCoordinator.record_transcript(
++            session=session,
++            execution_id=body.execution_id,
++            hook_id=body.hook_id,
++            transcript_fields=normalized_fields,
++        )
++        await session.commit()
++    return InternalAckResponse(status="ok")
+diff --git a/kanban/api/v1/__init__.py b/kanban/api/v1/__init__.py
+index ad7d6b2d..95dc2b9f 100644
+--- a/kanban/api/v1/__init__.py
++++ b/kanban/api/v1/__init__.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ from fastapi import APIRouter
+ 
+ from kanban.achievements.evaluator import register_achievement_listener
++from kanban.api.internal.gate_worker import router as internal_gate_worker_router
+ from kanban.api.v1.achievements import router as achievements_router
+ from kanban.api.v1.activity import router as activity_router
+ from kanban.api.v1.admin.acl import router as admin_acl_router
+@@ -192,5 +193,6 @@ def build_v1_router() -> APIRouter:  # noqa: PLR0915
+     v1.include_router(user_settings_router)
+     v1.include_router(achievements_router)
+     v1.include_router(telemetry_metrics_router)
++    v1.include_router(internal_gate_worker_router)
+     register_achievement_listener()
+     return v1
+diff --git a/kanban/auth/sessions/csrf.py b/kanban/auth/sessions/csrf.py
+index 944d9d4f..78f0fe8d 100644
+--- a/kanban/auth/sessions/csrf.py
++++ b/kanban/auth/sessions/csrf.py
+@@ -72,6 +72,12 @@ CSRF_EXEMPT_PATHS: Final[tuple[str, ...]] = (
+     # Internal MCP introspection
+     "/internal/v1/mcp/introspect",
+     "/internal/mcp/introspect",
++    # Internal HMAC-authenticated gate-worker dispatch (blocked externally at Caddy)
++    "/api/v1/internal/gate-worker/claim",
++    "/api/v1/internal/gate-worker/heartbeat",
++    "/api/v1/internal/gate-worker/decision",
++    "/api/v1/internal/gate-worker/failure",
++    "/api/v1/internal/gate-worker/transcript",
+     # Headless machine endpoints
+     "/api/v1/agent-runners/enroll",
+ )
+diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
+index a38e5d52..bf0c76ea 100644
+--- a/kanban/ops/compose_export.py
++++ b/kanban/ops/compose_export.py
+@@ -187,11 +187,16 @@ def _get_compose_template() -> str:
+     volumes:
+       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+     environment:
++      KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-    command: ["python", "-m", "kanban.agent_placeholder"]
++    command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+       - egress_llm_net
++    depends_on:
++      - kanban-api
++    env_file:
++      - .env.production
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -199,14 +204,25 @@ def _get_compose_template() -> str:
+       - sandbox
+     restart: unless-stopped
+     read_only: true
++    user: "10001:10001"
+     cap_drop:
+       - ALL
+     security_opt:
+       - "no-new-privileges:true"
+     pids_limit: 50
+     mem_limit: 256m
++    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
+     tmpfs:
+       - /tmp
++      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
++    environment:
++      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
++    command: ["run"]
++    healthcheck:
++      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
++      interval: 15s
++      timeout: 5s
++      retries: 3
+     networks:
+       - sandbox_net
+ 
+@@ -330,6 +346,9 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) ->
+ 		-Server
+ 	}}
+ 
++	@internal_routes path /internal/* /api/v1/internal/*
++	respond @internal_routes 404
++
+ 	handle /.well-known/* {{
+ 		reverse_proxy kanban-api:8000
+ 	}}
+diff --git a/kanban/sandbox/worker.py b/kanban/sandbox/worker.py
+index 4eab0fb5..f5562e58 100644
+--- a/kanban/sandbox/worker.py
++++ b/kanban/sandbox/worker.py
+@@ -1,16 +1,756 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Isolated sandbox worker process entrypoint (KB-P5-14, S13.3)."""
++"""Hardened isolated sandbox worker process entrypoint (KB-P5-14, S13.3, KAN-611).
++
++Runs as non-root UID 10001:10001 on sandbox_net, listening on a dedicated Unix domain
++socket inside /run/kanban/sandbox (mode 0700) without sharing root /run/kanban (STOR-07).
++Executes Tier A WebAssembly (fuel <= 50M, memory <= 32 MiB, timeout <= 500ms) and
++Tier B nsjail (scrubbed environment, fail-closed when CLONE_NEWUSER probe fails).
++"""
+ 
+ from __future__ import annotations
+ 
++import argparse
++import asyncio
++import base64
++import binascii
++import contextlib
++import json
++import logging
++import os
++import signal
++import struct
+ import sys
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
++
++from kanban.sandbox.nsjail_runner import (
++    MAX_STDOUT_BYTES,
++    MAX_TIMEOUT_MS,
++    DefaultSubprocessLauncher,
++    TierBNsjailRunner,
++)
++from kanban.sandbox.probe import (
++    SandboxProbeResult,
++    SandboxUnavailableError,
++    SubprocessLauncher,
++    probe_nsjail_userns,
++)
++from kanban.sandbox.wasm_runner import (
++    TierAWasmRunner,
++    WasmRunError,
++    WasmRunLimits,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import MutableMapping, Sequence
++
++logger = logging.getLogger(__name__)
++
++DEFAULT_SANDBOX_SOCK_DIR: Final[Path] = Path("/run/kanban/sandbox")
++DEFAULT_SANDBOX_SOCK_PATH: Final[Path] = DEFAULT_SANDBOX_SOCK_DIR / "worker.sock"
++SANDBOX_SOCK_ENV_VAR: Final[str] = "KANBAN_SANDBOX_SOCK"
++
++MAX_REQUEST_PAYLOAD_BYTES: Final[int] = 262_144  # 256 KiB
++MAX_RESPONSE_STDOUT_BYTES: Final[int] = MAX_STDOUT_BYTES  # 65,536 bytes (64 KiB)
++MAX_TIER_A_FUEL: Final[int] = 50_000_000
++MAX_TIER_A_MEMORY_BYTES: Final[int] = 33_554_432  # 32 MiB
++MAX_TIER_A_TIMEOUT_MS: Final[int] = 500
++MAX_TIER_B_TIMEOUT_MS: Final[int] = MAX_TIMEOUT_MS  # 3,000 ms
++DEFAULT_MAX_CONCURRENCY: Final[int] = 8
++DEFAULT_READ_TIMEOUT_S: Final[float] = 5.0
++HEADER_STRUCT: Final[struct.Struct] = struct.Struct(">I")
++SOCKET_FILE_MODE: Final[int] = 0o600
++SOCKET_DIR_MODE: Final[int] = 0o700
++
++SCRUBBED_SUBPROCESS_ENV: Final[dict[str, str]] = {
++    "PATH": "/usr/bin:/bin",
++    "LANG": "C.UTF-8",
++    "LC_ALL": "C.UTF-8",
++}
++
++WORKER_ENV_ALLOWLIST: Final[frozenset[str]] = frozenset(
++    {
++        "PATH",
++        "LANG",
++        "LC_ALL",
++        "TZ",
++        "PYTHONPATH",
++        "VIRTUAL_ENV",
++        "PYTEST_CURRENT_TEST",
++        SANDBOX_SOCK_ENV_VAR,
++    }
++)
++
++
++def resolve_sandbox_socket_path(override: str | Path | None = None) -> Path:
++    """Resolve dedicated sandbox IPC socket path (never sharing root /run/kanban)."""
++    if override is not None and str(override).strip():
++        return Path(override)
++    env_val = os.environ.get(SANDBOX_SOCK_ENV_VAR, "").strip()
++    if env_val:
++        return Path(env_val)
++    return DEFAULT_SANDBOX_SOCK_PATH
++
++
++def zeroize_buffer(buf: bytearray | None) -> None:
++    """Overwrite every byte of a mutable bytearray in place with NUL bytes."""
++    if buf is None:
++        return
++    for idx in range(len(buf)):
++        buf[idx] = 0
++
++
++def build_scrubbed_subprocess_env() -> dict[str, str]:
++    """Return a minimal, secret-free environment dictionary for Tier B subprocesses."""
++    return dict(SCRUBBED_SUBPROCESS_ENV)
++
++
++def scrub_process_environ(
++    environ: MutableMapping[str, str] | None = None,
++    *,
++    allowlist: frozenset[str] = WORKER_ENV_ALLOWLIST,
++) -> list[str]:
++    """Remove all non-allowlisted environment variables in place and return removed keys."""
++    target = os.environ if environ is None else environ
++    removed = [key for key in list(target.keys()) if key not in allowlist]
++    for key in removed:
++        target.pop(key, None)
++    return removed
++
++
++class ScrubbingSubprocessLauncher:
++    """SubprocessLauncher wrapper guaranteeing a scrubbed env on every Tier B launch."""
++
++    def __init__(self, inner: SubprocessLauncher | None = None) -> None:
++        """Wrap an underlying SubprocessLauncher with mandatory env scrubbing."""
++        self._inner: SubprocessLauncher = inner or DefaultSubprocessLauncher()
++        self.last_env: dict[str, str] | None = None
++
++    def run_sync(
++        self,
++        argv: list[str],
++        *,
++        timeout_seconds: float = 1.0,
++    ) -> tuple[int, bytes, bytes]:
++        """Delegate synchronous probe commands to the wrapped launcher."""
++        return self._inner.run_sync(argv, timeout_seconds=timeout_seconds)
++
++    async def run_async(
++        self,
++        argv: list[str],
++        *,
++        stdin_bytes: bytes | None = None,
++        timeout_seconds: float = 3.0,
++        env: dict[str, str] | None = None,
++    ) -> tuple[int, bytes, bytes]:
++        """Execute subprocess with strictly scrubbed env (never inheriting os.environ)."""
++        del env
++        scrubbed = build_scrubbed_subprocess_env()
++        self.last_env = dict(scrubbed)
++        return await self._inner.run_async(
++            argv,
++            stdin_bytes=stdin_bytes,
++            timeout_seconds=timeout_seconds,
++            env=scrubbed,
++        )
++
++
++def _decode_b64_to_bytearray(value: object, field_name: str) -> bytearray:
++    """Decode a base64 string into a mutable bytearray for deterministic zeroization."""
++    if not isinstance(value, str):
++        msg = f"Field '{field_name}' must be a base64-encoded string"
++        raise TypeError(msg)
++    try:
++        decoded = base64.b64decode(value.encode("ascii"), validate=True)
++    except (binascii.Error, UnicodeEncodeError, ValueError) as exc:
++        msg = f"Field '{field_name}' is not valid base64: {exc}"
++        raise ValueError(msg) from exc
++    return bytearray(decoded)
++
++
++class SandboxWorker:
++    """Bounded async Unix-socket IPC server dispatching Tier A Wasm and Tier B nsjail jobs."""
++
++    def __init__(  # noqa: PLR0913
++        self,
++        *,
++        socket_path: Path | str | None = None,
++        wasm_runner: TierAWasmRunner | None = None,
++        nsjail_bin: Path = Path("/usr/bin/nsjail"),
++        seccomp_policy: Path | None = Path("deploy/seccomp/sandbox-profile.json"),
++        launcher: SubprocessLauncher | None = None,
++        probe_result: SandboxProbeResult | None = None,
++        runtime_base_dir: Path | None = None,
++        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
++        read_timeout_s: float = DEFAULT_READ_TIMEOUT_S,
++        scrub_os_environ_before_tier_b: bool = False,
++    ) -> None:
++        """Initialize SandboxWorker with Tier A Wasm and Tier B nsjail runners."""
++        self.socket_path = resolve_sandbox_socket_path(socket_path)
++        self.wasm_runner = wasm_runner or TierAWasmRunner.get_instance()
++        self.nsjail_bin = nsjail_bin
++        self.seccomp_policy = seccomp_policy
++        self.scrubbing_launcher = ScrubbingSubprocessLauncher(launcher)
++        self._probe_result = probe_result
++        self.runtime_base_dir = runtime_base_dir
++        self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
++        self.read_timeout_s = read_timeout_s
++        self.scrub_os_environ_before_tier_b = scrub_os_environ_before_tier_b
++        self._in_flight: set[asyncio.Task[None]] = set()
++        self._server: asyncio.AbstractServer | None = None
++        self._handled_requests: int = 0
++
++    def probe_tier_b(self) -> SandboxProbeResult:
++        """Return injected or live CLONE_NEWUSER probe result for Tier B nsjail."""
++        if self._probe_result is not None:
++            return self._probe_result
++        self._probe_result = probe_nsjail_userns(
++            nsjail_bin=self.nsjail_bin,
++            runner=self.scrubbing_launcher,
++        )
++        return self._probe_result
++
++    def _build_tier_b_runner(self, probe: SandboxProbeResult) -> TierBNsjailRunner:
++        return TierBNsjailRunner(
++            nsjail_bin=self.nsjail_bin,
++            seccomp_policy=self.seccomp_policy,
++            runtime_base_dir=self.runtime_base_dir or self.socket_path.parent,
++            launcher=self.scrubbing_launcher,
++            probe_result=probe,
++        )
++
++    def _healthcheck_payload(self) -> dict[str, Any]:
++        tier_a = self.wasm_runner.get_diagnostics_snapshot()
++        tier_b_probe = self.probe_tier_b()
++        return {
++            "ok": bool(tier_a.get("available", False)),
++            "status": "ok" if tier_a.get("available", False) else "degraded",
++            "tier_a_available": bool(tier_a.get("available", False)),
++            "tier_b_available": bool(tier_b_probe.available),
++            "tier_b_reason": tier_b_probe.message,
++            "socket_path": str(self.socket_path),
++            "handled_requests": self._handled_requests,
++        }
++
++    async def _execute_tier_a(self, payload: dict[str, Any]) -> dict[str, Any]:
++        """Execute a Tier A WebAssembly job under strict fuel, memory, and timeout caps."""
++        wasm_buf: bytearray | None = None
++        input_buf: bytearray | None = None
++        try:
++            wasm_buf = _decode_b64_to_bytearray(payload.get("wasm_b64"), "wasm_b64")
++            raw_input = payload.get("input_b64", "")
++            input_buf = (
++                _decode_b64_to_bytearray(raw_input, "input_b64") if raw_input else bytearray()
++            )
++            if len(input_buf) > MAX_REQUEST_PAYLOAD_BYTES:
++                return {
++                    "ok": False,
++                    "tier": "tier_a",
++                    "error_code": "PAYLOAD_TOO_LARGE",
++                    "detail": (
++                        f"Input payload ({len(input_buf)} bytes) exceeds "
++                        f"{MAX_REQUEST_PAYLOAD_BYTES} bytes"
++                    ),
++                }
++
++            raw_limits = payload.get("limits")
++            if raw_limits is None:
++                limits = WasmRunLimits(
++                    max_fuel=MAX_TIER_A_FUEL,
++                    max_memory_bytes=MAX_TIER_A_MEMORY_BYTES,
++                    timeout_ms=MAX_TIER_A_TIMEOUT_MS,
++                )
++            elif isinstance(raw_limits, dict):
++                limits = WasmRunLimits(
++                    max_fuel=int(raw_limits.get("max_fuel", MAX_TIER_A_FUEL)),
++                    max_memory_bytes=int(
++                        raw_limits.get("max_memory_bytes", MAX_TIER_A_MEMORY_BYTES)
++                    ),
++                    timeout_ms=int(raw_limits.get("timeout_ms", MAX_TIER_A_TIMEOUT_MS)),
++                )
++            else:
++                msg = "Field 'limits' must be a JSON object"
++                raise ValueError(msg)  # noqa: TRY301
++
++            result = await self.wasm_runner.run(wasm_buf, bytes(input_buf), limits=limits)
++            if len(result.output_bytes) > MAX_RESPONSE_STDOUT_BYTES:
++                return {
++                    "ok": False,
++                    "tier": "tier_a",
++                    "error_code": "SCRIPT_OUTPUT_TOO_LARGE",
++                    "detail": f"Script output exceeds {MAX_RESPONSE_STDOUT_BYTES} bytes",
++                }
++            return {
++                "ok": True,
++                "tier": "tier_a",
++                "stdout_b64": base64.b64encode(result.output_bytes).decode("ascii"),
++                "fuel_consumed": result.fuel_consumed,
++                "duration_ms": result.duration_ms,
++            }
++        except WasmRunError as exc:
++            return {
++                "ok": False,
++                "tier": "tier_a",
++                "error_code": exc.code,
++                "detail": exc.message,
++            }
++        except (TypeError, ValueError) as exc:
++            err_code = "INVALID_LIMITS" if "must be between" in str(exc) else "INVALID_REQUEST"
++            return {
++                "ok": False,
++                "tier": "tier_a",
++                "error_code": err_code,
++                "detail": str(exc),
++            }
++        finally:
++            zeroize_buffer(wasm_buf)
++            zeroize_buffer(input_buf)
++
++    async def _execute_tier_b(self, payload: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
++        """Execute a Tier B nsjail job with scrubbed env and fail-closed probe check."""
++        input_buf: bytearray | None = None
++        try:
++            probe = self.probe_tier_b()
++            if not probe.available:
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": "SANDBOX_UNAVAILABLE",
++                    "detail": probe.message or "Tier B nsjail userns probe failed",
++                }
++
++            script_source = payload.get("script_source")
++            if not isinstance(script_source, str) or not script_source.strip():
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": "INVALID_REQUEST",
++                    "detail": "Field 'script_source' must be a non-empty string",
++                }
+ 
++            raw_input = payload.get("input_b64", "")
++            input_buf = (
++                _decode_b64_to_bytearray(raw_input, "input_b64") if raw_input else bytearray()
++            )
++            if len(input_buf) > MAX_REQUEST_PAYLOAD_BYTES:
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": "PAYLOAD_TOO_LARGE",
++                    "detail": (
++                        f"Input payload ({len(input_buf)} bytes) exceeds "
++                        f"{MAX_REQUEST_PAYLOAD_BYTES} bytes"
++                    ),
++                }
+ 
+-def main() -> int:
+-    """Run sandbox worker loop."""
++            raw_timeout = payload.get("timeout_ms", MAX_TIER_B_TIMEOUT_MS)
++            timeout_ms = int(raw_timeout)
++            if timeout_ms <= 0 or timeout_ms > MAX_TIER_B_TIMEOUT_MS:
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": "INVALID_LIMITS",
++                    "detail": f"timeout_ms must be between 1 and {MAX_TIER_B_TIMEOUT_MS}",
++                }
++
++            if self.scrub_os_environ_before_tier_b:
++                scrub_process_environ()
++
++            runner = self._build_tier_b_runner(probe)
++            res = await runner.execute(
++                script_source=script_source,
++                input_json=bytes(input_buf),
++                timeout_ms=timeout_ms,
++            )
++            if res.error_code is not None:
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": res.error_code,
++                    "detail": res.stderr.decode("utf-8", errors="replace").strip()
++                    or res.error_code,
++                    "returncode": res.returncode,
++                }
++            if len(res.stdout) > MAX_RESPONSE_STDOUT_BYTES:
++                return {
++                    "ok": False,
++                    "tier": "tier_b",
++                    "error_code": "SCRIPT_OUTPUT_TOO_LARGE",
++                    "detail": f"Script stdout exceeds {MAX_RESPONSE_STDOUT_BYTES} bytes",
++                }
++            return {
++                "ok": True,
++                "tier": "tier_b",
++                "stdout_b64": base64.b64encode(res.stdout).decode("ascii"),
++                "returncode": res.returncode,
++            }
++        except SandboxUnavailableError as exc:
++            return {
++                "ok": False,
++                "tier": "tier_b",
++                "error_code": "SANDBOX_UNAVAILABLE",
++                "detail": exc.detail,
++            }
++        except (TypeError, ValueError) as exc:
++            return {
++                "ok": False,
++                "tier": "tier_b",
++                "error_code": "INVALID_REQUEST",
++                "detail": str(exc),
++            }
++        finally:
++            zeroize_buffer(input_buf)
++
++    async def dispatch_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
++        """Dispatch a decoded IPC request object to healthcheck, Tier A, or Tier B."""
++        op = payload.get("op")
++        if op == "healthcheck":
++            return self._healthcheck_payload()
++        if op != "execute":
++            return {
++                "ok": False,
++                "error_code": "UNSUPPORTED_OP",
++                "detail": f"Unsupported operation: {op!r}",
++            }
++
++        tier = payload.get("tier")
++        if tier == "tier_a":
++            return await self._execute_tier_a(payload)
++        if tier == "tier_b":
++            return await self._execute_tier_b(payload)
++        return {
++            "ok": False,
++            "error_code": "UNSUPPORTED_TIER",
++            "detail": f"Unsupported execution tier: {tier!r}",
++        }
++
++    async def _write_response(self, writer: asyncio.StreamWriter, response: dict[str, Any]) -> None:
++        encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
++        writer.write(HEADER_STRUCT.pack(len(encoded)) + encoded)
++        await writer.drain()
++
++    async def _handle_connection(
++        self,
++        reader: asyncio.StreamReader,
++        writer: asyncio.StreamWriter,
++        *,
++        once_event: asyncio.Event | None = None,
++    ) -> None:
++        """Handle one length-prefixed IPC request with strict size bounds and zeroization."""
++        frame_buf: bytearray | None = None
++        async with self._semaphore:
++            try:
++                header_bytes = await asyncio.wait_for(
++                    reader.readexactly(HEADER_STRUCT.size),
++                    timeout=self.read_timeout_s,
++                )
++                (frame_len,) = HEADER_STRUCT.unpack(header_bytes)
++                if frame_len == 0:
++                    await self._write_response(
++                        writer,
++                        {
++                            "ok": False,
++                            "error_code": "INVALID_REQUEST",
++                            "detail": "Request payload must not be empty",
++                        },
++                    )
++                    return
++                if frame_len > MAX_REQUEST_PAYLOAD_BYTES:
++                    await self._write_response(
++                        writer,
++                        {
++                            "ok": False,
++                            "error_code": "PAYLOAD_TOO_LARGE",
++                            "detail": (
++                                f"Request payload ({frame_len} bytes) exceeds "
++                                f"maximum {MAX_REQUEST_PAYLOAD_BYTES} bytes"
++                            ),
++                        },
++                    )
++                    return
++
++                raw_bytes = await asyncio.wait_for(
++                    reader.readexactly(frame_len),
++                    timeout=self.read_timeout_s,
++                )
++                frame_buf = bytearray(raw_bytes)
++                try:
++                    decoded_obj = json.loads(frame_buf.decode("utf-8"))
++                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++                    await self._write_response(
++                        writer,
++                        {
++                            "ok": False,
++                            "error_code": "INVALID_REQUEST",
++                            "detail": f"Malformed JSON payload: {exc}",
++                        },
++                    )
++                    return
++
++                if not isinstance(decoded_obj, dict):
++                    await self._write_response(
++                        writer,
++                        {
++                            "ok": False,
++                            "error_code": "INVALID_REQUEST",
++                            "detail": "JSON request root must be an object",
++                        },
++                    )
++                    return
++
++                response = await self.dispatch_payload(decoded_obj)
++                self._handled_requests += 1
++                await self._write_response(writer, response)
++            except (asyncio.IncompleteReadError, TimeoutError, ConnectionError, OSError):
++                return
++            finally:
++                zeroize_buffer(frame_buf)
++                writer.close()
++                with contextlib.suppress(OSError):
++                    await writer.wait_closed()
++                if once_event is not None:
++                    once_event.set()
++
++    def _prepare_socket_path(self) -> None:
++        parent = self.socket_path.parent
++        parent.mkdir(parents=True, exist_ok=True)
++        with contextlib.suppress(OSError):
++            parent.chmod(SOCKET_DIR_MODE)
++        if self.socket_path.exists() or self.socket_path.is_symlink():
++            self.socket_path.unlink()
++
++    def _cleanup_socket_path(self) -> None:
++        with contextlib.suppress(OSError):
++            if self.socket_path.exists() or self.socket_path.is_symlink():
++                self.socket_path.unlink()
++
++    async def serve(
++        self,
++        stop_event: asyncio.Event | None = None,
++        *,
++        once: bool = False,
++        ready_event: asyncio.Event | None = None,
++    ) -> None:
++        """Start Unix socket listener, serve requests until stop_event or --once, and drain."""
++        effective_stop = stop_event or asyncio.Event()
++        once_event = effective_stop if once else None
++        self._prepare_socket_path()
++
++        def _client_connected(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
++            task = asyncio.create_task(
++                self._handle_connection(reader, writer, once_event=once_event)
++            )
++            self._in_flight.add(task)
++            task.add_done_callback(self._in_flight.discard)
++
++        server = await asyncio.start_unix_server(_client_connected, path=str(self.socket_path))
++        self._server = server
++        with contextlib.suppress(OSError):
++            self.socket_path.chmod(SOCKET_FILE_MODE)
++        if ready_event is not None:
++            ready_event.set()
++
++        try:
++            await effective_stop.wait()
++        finally:
++            server.close()
++            if self._in_flight:
++                await asyncio.gather(*list(self._in_flight), return_exceptions=True)
++            await server.wait_closed()
++            self._server = None
++            self._cleanup_socket_path()
++
++
++async def send_sandbox_request(
++    socket_path: Path | str,
++    payload: dict[str, Any],
++    *,
++    timeout_s: float = 5.0,
++) -> dict[str, Any]:
++    """Send one length-prefixed JSON request to a running SandboxWorker socket."""
++    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
++    return await send_raw_sandbox_frame(socket_path, encoded, timeout_s=timeout_s)
++
++
++async def send_raw_sandbox_frame(
++    socket_path: Path | str,
++    frame_bytes: bytes,
++    *,
++    declared_length: int | None = None,
++    timeout_s: float = 5.0,
++) -> dict[str, Any]:
++    """Send a raw length-prefixed frame to a SandboxWorker Unix socket and decode reply."""
++    reader, writer = await asyncio.wait_for(
++        asyncio.open_unix_connection(str(socket_path)),
++        timeout=timeout_s,
++    )
++    try:
++        length = len(frame_bytes) if declared_length is None else declared_length
++        writer.write(HEADER_STRUCT.pack(length) + frame_bytes)
++        await asyncio.wait_for(writer.drain(), timeout=timeout_s)
++        hdr = await asyncio.wait_for(reader.readexactly(HEADER_STRUCT.size), timeout=timeout_s)
++        (resp_len,) = HEADER_STRUCT.unpack(hdr)
++        body = await asyncio.wait_for(reader.readexactly(resp_len), timeout=timeout_s)
++        parsed = json.loads(body.decode("utf-8"))
++        if not isinstance(parsed, dict):
++            msg = "Sandbox worker returned non-object JSON response"
++            raise TypeError(msg)
++        return parsed
++    finally:
++        writer.close()
++        with contextlib.suppress(OSError):
++            await writer.wait_closed()
++
++
++async def run_healthcheck(
++    socket_path: Path | str | None = None,
++    *,
++    require_socket: bool = False,
++    nsjail_bin: Path = Path("/usr/bin/nsjail"),
++    timeout_s: float = 2.0,
++) -> tuple[int, dict[str, Any]]:
++    """Probe a live sandbox worker socket if present, or perform a Tier A/B engine self-check."""
++    resolved = resolve_sandbox_socket_path(socket_path)
++    if resolved.exists():
++        try:
++            reply = await send_sandbox_request(
++                resolved,
++                {"op": "healthcheck"},
++                timeout_s=timeout_s,
++            )
++            reply["mode"] = "live_socket"
++            reply["socket_listening"] = True
++            return (0 if reply.get("ok") else 1), reply
++        except (OSError, TimeoutError, asyncio.IncompleteReadError, ValueError) as exc:
++            return 1, {
++                "ok": False,
++                "status": "unhealthy",
++                "mode": "live_socket",
++                "socket_path": str(resolved),
++                "socket_listening": False,
++                "detail": str(exc),
++            }
++
++    if require_socket:
++        return 1, {
++            "ok": False,
++            "status": "unhealthy",
++            "mode": "live_socket",
++            "socket_path": str(resolved),
++            "socket_listening": False,
++            "detail": f"Sandbox socket not listening at {resolved}",
++        }
++
++    # Standalone engine self-check when daemon is not running
++    wasm_diag = TierAWasmRunner.get_instance().get_diagnostics_snapshot()
++    tier_b_probe = probe_nsjail_userns(nsjail_bin=nsjail_bin)
++    ok = bool(wasm_diag.get("available", False))
++    payload: dict[str, Any] = {
++        "ok": ok,
++        "status": "ok" if ok else "unhealthy",
++        "mode": "self_check",
++        "tier_a_available": ok,
++        "tier_b_available": bool(tier_b_probe.available),
++        "tier_b_reason": tier_b_probe.message,
++        "socket_path": str(resolved),
++        "socket_listening": False,
++    }
++    return (0 if ok else 1), payload
++
++
++def _build_arg_parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        prog="python -m kanban.sandbox.worker",
++        description="Isolated Tier A/B sandbox IPC worker (UID 10001:10001).",
++    )
++    parser.add_argument(
++        "mode",
++        nargs="?",
++        choices=("run", "healthcheck"),
++        default="run",
++        help="Worker execution mode (default: run).",
++    )
++    parser.add_argument(
++        "--socket",
++        type=str,
++        default=None,
++        help=(
++            f"Unix domain socket path (default: ${SANDBOX_SOCK_ENV_VAR} "
++            f"or {DEFAULT_SANDBOX_SOCK_PATH})."
++        ),
++    )
++    parser.add_argument(
++        "--once",
++        action="store_true",
++        default=False,
++        help="Handle a single IPC connection and exit cleanly.",
++    )
++    parser.add_argument(
++        "--healthcheck",
++        action="store_true",
++        default=False,
++        help="Run sandbox worker healthcheck and exit 0 when healthy.",
++    )
++    parser.add_argument(
++        "--require-socket",
++        action="store_true",
++        default=False,
++        help="Require a live listening Unix socket during --healthcheck.",
++    )
++    parser.add_argument(
++        "--max-concurrency",
++        type=int,
++        default=DEFAULT_MAX_CONCURRENCY,
++        help="Maximum concurrent sandbox executions.",
++    )
++    parser.add_argument(
++        "--nsjail-bin",
++        type=str,
++        default="/usr/bin/nsjail",
++        help="Path to nsjail binary for Tier B execution.",
++    )
++    return parser
++
++
++async def _async_main(argv: Sequence[str] | None = None) -> int:
++    parser = _build_arg_parser()
++    args = parser.parse_args(list(argv) if argv is not None else None)
++
++    if args.healthcheck or args.mode == "healthcheck":
++        code, payload = await run_healthcheck(
++            socket_path=args.socket,
++            require_socket=args.require_socket,
++            nsjail_bin=Path(args.nsjail_bin),
++        )
++        stream = sys.stdout if code == 0 else sys.stderr
++        stream.write(json.dumps(payload, sort_keys=True) + "\n")
++        return code
++
++    # Scrub parent process environment before entering the sandbox execution loop
++    scrub_process_environ()
++
++    worker = SandboxWorker(
++        socket_path=args.socket,
++        nsjail_bin=Path(args.nsjail_bin),
++        max_concurrency=args.max_concurrency,
++        scrub_os_environ_before_tier_b=True,
++    )
++    stop_event = asyncio.Event()
++    loop = asyncio.get_running_loop()
++    for sig in (signal.SIGTERM, signal.SIGINT):
++        with contextlib.suppress(NotImplementedError, RuntimeError):
++            loop.add_signal_handler(sig, stop_event.set)
++
++    with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
++        await worker.serve(stop_event=stop_event, once=args.once)
+     return 0
+ 
+ 
++def main(argv: Sequence[str] | None = None) -> int:
++    """Run sandbox worker CLI synchronously."""
++    return asyncio.run(_async_main(argv))
++
++
+ if __name__ == "__main__":
+     sys.exit(main())
+diff --git a/kanban/security/service_auth.py b/kanban/security/service_auth.py
+index 63c6e642..56a2d1a5 100644
+--- a/kanban/security/service_auth.py
++++ b/kanban/security/service_auth.py
+@@ -20,13 +20,20 @@ import os
+ import secrets
+ import time
+ import urllib.parse
++from pathlib import Path
+ from typing import TYPE_CHECKING, Final, cast
+ 
+ from cryptography import x509
+ from cryptography.x509.oid import ExtensionOID, NameOID
+ 
+ from kanban.api.problems import ProblemException
+-from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey, load_key_material
++from kanban.security.keys import (
++    KeyMaterial,
++    KeyMaterialError,
++    _decode_b64url_key,
++    derive_subkey,
++    load_key_material,
++)
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Collection
+@@ -54,19 +61,26 @@ _PROCESS_FALLBACK_KEK: Final[bytes] = secrets.token_bytes(32)
+ 
+ 
+ def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
+-    """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env, or test fallback."""
++    """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env/file, or fallback."""
+     if key_material is not None:
+         return key_material.master_kek
+ 
+-    has_configured_source = bool(
+-        os.environ.get("KANBAN_KEYRING_FILE")
+-        or os.environ.get("KB_KEYRING_PATH")
+-        or os.environ.get("KANBAN_MASTER_KEK")
+-        or os.environ.get("KB_MASTER_KEK_B64")
+-    )
+-    if has_configured_source:
++    if os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH"):
+         return load_key_material().master_kek
+ 
++    env_master = os.environ.get("KANBAN_MASTER_KEK") or os.environ.get("KB_MASTER_KEK_B64")
++    if env_master:
++        return _decode_b64url_key(env_master, "KANBAN_MASTER_KEK")
++
++    kek_file = os.environ.get("KANBAN_MASTER_KEK_FILE")
++    if kek_file:
++        try:
++            raw_kek = Path(kek_file).read_text(encoding="utf-8").strip()
++        except OSError as exc:
++            msg = f"Failed to read KANBAN_MASTER_KEK_FILE at {kek_file}: {exc}"
++            raise KeyMaterialError(msg) from exc
++        return _decode_b64url_key(raw_kek, "KANBAN_MASTER_KEK_FILE")
++
+     try:
+         return load_key_material().master_kek
+     except KeyMaterialError:
+diff --git a/kanban/standalone/compose_export.py b/kanban/standalone/compose_export.py
+index d9bda917..2a9b2cf2 100644
+--- a/kanban/standalone/compose_export.py
++++ b/kanban/standalone/compose_export.py
+@@ -190,11 +190,16 @@ def _get_compose_template() -> str:
+     volumes:
+       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+     environment:
++      KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-    command: ["python", "-m", "kanban.agent_placeholder"]
++    command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+       - egress_llm_net
++    depends_on:
++      - kanban-api
++    env_file:
++      - .env.production
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -202,14 +207,25 @@ def _get_compose_template() -> str:
+       - sandbox
+     restart: unless-stopped
+     read_only: true
++    user: "10001:10001"
+     cap_drop:
+       - ALL
+     security_opt:
+       - "no-new-privileges:true"
+     pids_limit: 50
+     mem_limit: 256m
++    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
+     tmpfs:
+       - /tmp
++      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
++    environment:
++      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
++    command: ["run"]
++    healthcheck:
++      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
++      interval: 15s
++      timeout: 5s
++      retries: 3
+     networks:
+       - sandbox_net
+ 
+diff --git a/kanban/standalone/export_service.py b/kanban/standalone/export_service.py
+index 1f8b68a0..1b81f54e 100644
+--- a/kanban/standalone/export_service.py
++++ b/kanban/standalone/export_service.py
+@@ -484,7 +484,7 @@ services:
+     restart: unless-stopped
+     depends_on:
+       - kanban
+-    command: ["uv", "run", "python", "-m", "kanban.agent_placeholder"]
++    command: ["kanban-agent", "run-gate-worker"]
+     tmpfs:
+       - /tmp
+       - /run/kanban
+@@ -492,7 +492,9 @@ services:
+     volumes:
+       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+     environment:
++      KANBAN_API_BASE_URL: "http://kanban:8080"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
++      KANBAN_MASTER_KEK: "${MASTER_KEK}"
+     networks:
+       - app_net
+       - egress_llm_net
+@@ -523,10 +525,26 @@ services:
+     image: thumbs-up-kanban:sandbox
+     container_name: kanban-sandbox
+     restart: unless-stopped
++    read_only: true
++    user: "10001:10001"
++    cap_drop:
++      - ALL
+     security_opt:
+-      - seccomp:unconfined
+-    cap_add:
+-      - SYS_ADMIN
++      - "no-new-privileges:true"
++    pids_limit: 50
++    mem_limit: 256m
++    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
++    tmpfs:
++      - /tmp
++      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
++    environment:
++      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
++    command: ["run"]
++    healthcheck:
++      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
++      interval: 15s
++      timeout: 5s
++      retries: 3
+     networks:
+       - sandbox_net
+ 
+diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
+index 62f5e6a1..4f09276f 100644
+--- a/kanban/tests/contracts/test_storage_and_url_contracts.py
++++ b/kanban/tests/contracts/test_storage_and_url_contracts.py
+@@ -452,7 +452,40 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
+             f"{label} agent-runtime missing shared git_mirrors_data mount"
+         )
+         assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
++        assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
++            f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
++        )
+         assert "data_net" not in set(agent_svc.get("networks") or [])
++        assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
++            f"{label} agent-runtime must run kanban-agent run-gate-worker"
++        )
++        assert "agent_placeholder" not in raw_yaml, (
++            f"{label} still references non-existent kanban.agent_placeholder"
++        )
++        agent_env = agent_svc.get("environment") or {}
++        assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
++        assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
++        assert "POSTGRES_PASSWORD" not in agent_env
++        assert "postgres_password" not in set(agent_svc.get("secrets") or [])
++
++        # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)
++        sandbox_name = "script-sandbox" if "script-sandbox" in services else "sandbox"
++        sandbox_svc = services[sandbox_name]
++        assert sandbox_svc.get("user") == "10001:10001", (
++            f"{label} {sandbox_name} must specify explicit user 10001:10001"
++        )
++        assert set(sandbox_svc.get("networks") or []) == {"sandbox_net"}, (
++            f"{label} {sandbox_name} must stay strictly on sandbox_net"
++        )
++        sandbox_tmpfs = set(sandbox_svc.get("tmpfs") or [])
++        assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs, (
++            f"{label} {sandbox_name} missing isolated sandbox tmpfs"
++        )
++        assert "/run/kanban" not in sandbox_tmpfs, (
++            f"{label} {sandbox_name} must never share root /run/kanban STOR-07 wholesale"
++        )
++        if api_service_name == "kanban-api":
++            assert set(api_svc.get("networks") or []) == {"app_net", "data_net"}
+ 
+         # Zero /tmp stateful env paths
+         for svc_name, svc_cfg in services.items():
+diff --git a/kanban/tests/ops/test_compose_export.py b/kanban/tests/ops/test_compose_export.py
+index 5528201d..7e3b26c3 100644
+--- a/kanban/tests/ops/test_compose_export.py
++++ b/kanban/tests/ops/test_compose_export.py
+@@ -85,9 +85,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+ 
+     assert "agent-runtime" in services
+     assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
++    assert "data_net" not in services["agent-runtime"]["networks"]
++    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
++    assert "agent_placeholder" not in compose_content
++    agent_env = services["agent-runtime"].get("environment", {})
++    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
++    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
++    assert "POSTGRES_PASSWORD" not in agent_env
++    assert ".env.production" in services["agent-runtime"].get("env_file", [])
+ 
+     assert "script-sandbox" in services
+     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
++    assert services["script-sandbox"]["user"] == "10001:10001"
++    sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
++    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
++    assert "/run/kanban" not in sandbox_tmpfs
++    assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
++        "/run/kanban/sandbox/worker.sock"
++    )
+ 
+     assert "postgres" in services
+     assert set(services["postgres"]["networks"]) == {"data_net"}
+@@ -103,6 +118,8 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+     assert "Content-Security-Policy" in caddy_content
+     assert "reverse_proxy kanban-api:8000" in caddy_content
+     assert "reverse_proxy mcp-server:8000" in caddy_content
++    assert "@internal_routes path /internal/* /api/v1/internal/*" in caddy_content
++    assert "respond @internal_routes 404" in caddy_content
+ 
+     # 3. Verify .env.production permissions and secret carryover / rotation
+     assert summary.env_path.is_file()
+@@ -167,3 +184,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
+     caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
+     assert "manifest-src 'self';" in caddy_text
+     assert f"connect-src 'self' wss://{domain};" in caddy_text
++
++
++def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
++    """Verify ops compose export falls back cleanly on missing, corrupt, or partial keyrings."""
++    s1 = export_production_bundle(
++        out_dir=tmp_path / "missing_kr",
++        keyring_path=tmp_path / "does_not_exist.json",
++    )
++    assert s1.carried_over_secrets is False
++
++    corrupt = tmp_path / "corrupt.json"
++    corrupt.write_text("{invalid", encoding="utf-8")
++    s2 = export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
++    assert s2.carried_over_secrets is False
++
++    list_kr = tmp_path / "list.json"
++    list_kr.write_text("[1, 2]", encoding="utf-8")
++    s3 = export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
++    assert s3.carried_over_secrets is False
++
++    partial_kr = tmp_path / "partial.json"
++    partial_kr.write_text(json.dumps({"MASTER_KEK": "only-kek"}), encoding="utf-8")
++    s4 = export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)
++    assert s4.carried_over_secrets is False
+diff --git a/kanban/tests/sandbox/test_sandbox_worker.py b/kanban/tests/sandbox/test_sandbox_worker.py
+new file mode 100644
+index 00000000..c9b60345
+--- /dev/null
++++ b/kanban/tests/sandbox/test_sandbox_worker.py
+@@ -0,0 +1,621 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and security isolation tests for kanban.sandbox.worker (KAN-611)."""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import os
++import signal
++import stat
++import sys
++import tempfile
++import time
++from pathlib import Path
++from typing import Any
++from unittest.mock import patch
++
++import pytest
++
++from kanban.sandbox.probe import SandboxProbeResult, SandboxUnavailableError
++from kanban.sandbox.wasm_runner import TierAWasmRunner, WasmRunResult
++from kanban.sandbox.worker import (
++    DEFAULT_SANDBOX_SOCK_PATH,
++    MAX_REQUEST_PAYLOAD_BYTES,
++    MAX_RESPONSE_STDOUT_BYTES,
++    SANDBOX_SOCK_ENV_VAR,
++    SCRUBBED_SUBPROCESS_ENV,
++    SandboxWorker,
++    ScrubbingSubprocessLauncher,
++    _async_main,
++    build_scrubbed_subprocess_env,
++    main,
++    resolve_sandbox_socket_path,
++    run_healthcheck,
++    scrub_process_environ,
++    send_raw_sandbox_frame,
++    send_sandbox_request,
++    zeroize_buffer,
++)
++
++FIXTURES_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "wasm"
++
++
++def _read_wasm_fixture(name: str) -> bytes:
++    path = FIXTURES_DIR / name
++    assert path.is_file(), f"Missing Wasm fixture {path}"
++    return path.read_bytes()
++
++
++class _FakeSubprocessLauncher:
++    """Deterministic fake SubprocessLauncher capturing env and returning scripted output."""
++
++    def __init__(
++        self,
++        *,
++        stdout: bytes = b'{"result":"ok"}',
++        stderr: bytes = b"",
++        returncode: int = 0,
++        raise_exc: Exception | None = None,
++    ) -> None:
++        self.stdout = stdout
++        self.stderr = stderr
++        self.returncode = returncode
++        self.raise_exc = raise_exc
++        self.calls: list[dict[str, Any]] = []
++
++    def run_sync(
++        self,
++        argv: list[str],
++        *,
++        timeout_seconds: float = 1.0,
++    ) -> tuple[int, bytes, bytes]:
++        self.calls.append({"mode": "sync", "argv": argv, "timeout": timeout_seconds})
++        return 0, b"", b""
++
++    async def run_async(
++        self,
++        argv: list[str],
++        *,
++        stdin_bytes: bytes | None = None,
++        timeout_seconds: float = 3.0,
++        env: dict[str, str] | None = None,
++    ) -> tuple[int, bytes, bytes]:
++        self.calls.append(
++            {
++                "mode": "async",
++                "argv": list(argv),
++                "stdin_bytes": stdin_bytes,
++                "timeout": timeout_seconds,
++                "env": None if env is None else dict(env),
++            }
++        )
++        if self.raise_exc is not None:
++            raise self.raise_exc
++        return self.returncode, self.stdout, self.stderr
++
++
++def test_resolve_socket_path_and_buffer_zeroization(
++    monkeypatch: pytest.MonkeyPatch,
++    tmp_path: Path,
++) -> None:
++    """Verify socket path precedence and in-place bytearray zeroization."""
++    monkeypatch.delenv(SANDBOX_SOCK_ENV_VAR, raising=False)
++    assert resolve_sandbox_socket_path() == DEFAULT_SANDBOX_SOCK_PATH
++
++    env_sock = tmp_path / "env.sock"
++    monkeypatch.setenv(SANDBOX_SOCK_ENV_VAR, str(env_sock))
++    assert resolve_sandbox_socket_path() == env_sock
++
++    override_sock = tmp_path / "override.sock"
++    assert resolve_sandbox_socket_path(override_sock) == override_sock
++
++    buf = bytearray(b"sensitive-payload-secret-12345")
++    zeroize_buffer(buf)
++    assert buf == bytearray(len(buf))
++    zeroize_buffer(None)  # No-op safety
++
++
++def test_scrub_process_environ_and_subprocess_env() -> None:
++    """Verify non-allowlisted secrets are scrubbed from process and subprocess envs."""
++    env_dict: dict[str, str] = {
++        "PATH": "/usr/bin:/bin",
++        "LANG": "C.UTF-8",
++        "KANBAN_SANDBOX_SOCK": "/run/kanban/sandbox/worker.sock",
++        "KANBAN_MASTER_KEK": "top-secret-kek",
++        "POSTGRES_PASSWORD": "db-password-secret",
++        "AWS_SECRET_ACCESS_KEY": "aws-secret",
++    }
++    removed = scrub_process_environ(env_dict)
++    assert set(removed) == {"KANBAN_MASTER_KEK", "POSTGRES_PASSWORD", "AWS_SECRET_ACCESS_KEY"}
++    assert "KANBAN_MASTER_KEK" not in env_dict
++    assert "POSTGRES_PASSWORD" not in env_dict
++    assert env_dict["PATH"] == "/usr/bin:/bin"
++    assert env_dict["KANBAN_SANDBOX_SOCK"] == "/run/kanban/sandbox/worker.sock"
++
++    sub_env = build_scrubbed_subprocess_env()
++    assert sub_env == SCRUBBED_SUBPROCESS_ENV
++    assert "KANBAN_MASTER_KEK" not in sub_env
++
++
++@pytest.mark.asyncio
++async def test_tier_a_wasm_positive_execution_over_unix_socket(tmp_path: Path) -> None:
++    """Positive: Tier A echo_cvss.wasm executes over dedicated Unix socket with mode 0600."""
++    sock_dir = tmp_path / "sandbox"
++    sock_path = sock_dir / "worker.sock"
++    worker = SandboxWorker(
++        socket_path=sock_path,
++        probe_result=SandboxProbeResult(available=False, message="no nsjail in unit test"),
++    )
++    stop_event = asyncio.Event()
++    ready_event = asyncio.Event()
++    server_task = asyncio.create_task(worker.serve(stop_event=stop_event, ready_event=ready_event))
++    await asyncio.wait_for(ready_event.wait(), timeout=2.0)
++
++    try:
++        assert stat.S_IMODE(sock_path.stat().st_mode) == 0o600
++        assert stat.S_IMODE(sock_dir.stat().st_mode) == 0o700
++
++        wasm_b64 = base64.b64encode(_read_wasm_fixture("echo_cvss.wasm")).decode("ascii")
++        input_b64 = base64.b64encode(
++            json.dumps({"issue": {"score": 8.8, "label": "8.8 High"}}).encode("utf-8")
++        ).decode("ascii")
++
++        reply = await send_sandbox_request(
++            sock_path,
++            {
++                "op": "execute",
++                "tier": "tier_a",
++                "wasm_b64": wasm_b64,
++                "input_b64": input_b64,
++                "limits": {
++                    "max_fuel": 50_000_000,
++                    "max_memory_bytes": 33_554_432,
++                    "timeout_ms": 500,
++                },
++            },
++        )
++        assert reply["ok"] is True
++        assert reply["tier"] == "tier_a"
++        assert reply["fuel_consumed"] > 0
++        assert reply["duration_ms"] < 500.0
++        decoded = json.loads(base64.b64decode(reply["stdout_b64"]).decode("utf-8"))
++        assert decoded == {"level": "high", "score": 8.8, "label": "8.8 High"}
++
++        # Live healthcheck over socket
++        hc_code, hc_payload = await run_healthcheck(sock_path, require_socket=True)
++        assert hc_code == 0
++        assert hc_payload["ok"] is True
++        assert hc_payload["mode"] == "live_socket"
++        assert hc_payload["socket_listening"] is True
++        assert hc_payload["tier_a_available"] is True
++        assert hc_payload["tier_b_available"] is False
++    finally:
++        stop_event.set()
++        await asyncio.wait_for(server_task, timeout=2.0)
++        assert not sock_path.exists()
++
++
++@pytest.mark.asyncio
++async def test_tier_a_runaway_wasm_forbidden_import_and_limits_rejected(tmp_path: Path) -> None:
++    """Security: Runaway Wasm trapped <=500ms, forbidden imports and invalid limits rejected."""
++    sock_path = tmp_path / "sandbox" / "worker.sock"
++    worker = SandboxWorker(
++        socket_path=sock_path,
++        probe_result=SandboxProbeResult(available=False, message="disabled"),
++    )
++    stop_event = asyncio.Event()
++    ready_event = asyncio.Event()
++    server_task = asyncio.create_task(worker.serve(stop_event=stop_event, ready_event=ready_event))
++    await asyncio.wait_for(ready_event.wait(), timeout=2.0)
++
++    try:
++        # 1. Runaway infinite_loop.wasm trapped within <= 500ms (epoch timeout)
++        loop_b64 = base64.b64encode(_read_wasm_fixture("infinite_loop.wasm")).decode("ascii")
++        t0 = time.perf_counter()
++        timeout_reply = await send_sandbox_request(
++            sock_path,
++            {
++                "op": "execute",
++                "tier": "tier_a",
++                "wasm_b64": loop_b64,
++                "input_b64": base64.b64encode(b"{}").decode("ascii"),
++                "limits": {
++                    "max_fuel": 50_000_000,
++                    "max_memory_bytes": 33_554_432,
++                    "timeout_ms": 50,
++                },
++            },
++        )
++        elapsed_ms = (time.perf_counter() - t0) * 1000.0
++        assert timeout_reply["ok"] is False
++        assert timeout_reply["error_code"] in ("SCRIPT_TIMEOUT", "SCRIPT_FUEL_EXHAUSTED")
++        assert elapsed_ms < 500.0
++
++        # 2. Fuel exhaustion
++        fuel_reply = await send_sandbox_request(
++            sock_path,
++            {
++                "op": "execute",
++                "tier": "tier_a",
++                "wasm_b64": loop_b64,
++                "limits": {"max_fuel": 50_000, "max_memory_bytes": 33_554_432, "timeout_ms": 500},
++            },
++        )
++        assert fuel_reply["ok"] is False
++        assert fuel_reply["error_code"] == "SCRIPT_FUEL_EXHAUSTED"
++
++        # 3. Forbidden WASI import
++        wasi_b64 = base64.b64encode(_read_wasm_fixture("wasi_fs_import.wasm")).decode("ascii")
++        wasi_reply = await send_sandbox_request(
++            sock_path,
++            {"op": "execute", "tier": "tier_a", "wasm_b64": wasi_b64},
++        )
++        assert wasi_reply["ok"] is False
++        assert wasi_reply["error_code"] == "WASM_FORBIDDEN_IMPORT"
++
++        # 4. Limits exceeding 50M fuel / 32 MiB memory / 500ms timeout
++        echo_b64 = base64.b64encode(_read_wasm_fixture("echo_cvss.wasm")).decode("ascii")
++        for bad_limits in (
++            {"max_fuel": 50_000_001},
++            {"max_memory_bytes": 33_554_433},
++            {"timeout_ms": 501},
++        ):
++            lim_reply = await send_sandbox_request(
++                sock_path,
++                {
++                    "op": "execute",
++                    "tier": "tier_a",
++                    "wasm_b64": echo_b64,
++                    "limits": bad_limits,
++                },
++            )
++            assert lim_reply["ok"] is False
++            assert lim_reply["error_code"] == "INVALID_LIMITS"
++
++        # 5. Non-dict limits and invalid base64
++        bad_lim_type = await send_sandbox_request(
++            sock_path,
++            {"op": "execute", "tier": "tier_a", "wasm_b64": echo_b64, "limits": "bad"},
++        )
++        assert bad_lim_type["error_code"] == "INVALID_REQUEST"
++
++        bad_b64 = await send_sandbox_request(
++            sock_path,
++            {"op": "execute", "tier": "tier_a", "wasm_b64": "!!!not-base64!!!"},
++        )
++        assert bad_b64["error_code"] == "INVALID_REQUEST"
++
++        non_str_b64 = await send_sandbox_request(
++            sock_path,
++            {"op": "execute", "tier": "tier_a", "wasm_b64": 12345},
++        )
++        assert non_str_b64["error_code"] == "INVALID_REQUEST"
++
++        # 6. Oversized Tier A stdout (> 65,536 bytes) rejected
++        with patch.object(
++            worker.wasm_runner,
++            "run",
++            return_value=WasmRunResult(
++                output_bytes=b"x" * (MAX_RESPONSE_STDOUT_BYTES + 1),
++                fuel_consumed=10,
++                duration_ms=1.0,
++            ),
++        ):
++            big_out = await send_sandbox_request(
++                sock_path,
++                {"op": "execute", "tier": "tier_a", "wasm_b64": echo_b64},
++            )
++            assert big_out["ok"] is False
++            assert big_out["error_code"] == "SCRIPT_OUTPUT_TOO_LARGE"
++    finally:
++        stop_event.set()
++        await asyncio.wait_for(server_task, timeout=2.0)
++
++
++@pytest.mark.asyncio
++async def test_oversized_payload_and_malformed_frames_rejected(tmp_path: Path) -> None:
++    """Security: Frames > 262,144 bytes, empty frames, bad JSON, bad op/tier are rejected."""
++    sock_path = tmp_path / "sandbox" / "worker.sock"
++    worker = SandboxWorker(
++        socket_path=sock_path,
++        probe_result=SandboxProbeResult(available=False, message="disabled"),
++    )
++    stop_event = asyncio.Event()
++    ready_event = asyncio.Event()
++    server_task = asyncio.create_task(worker.serve(stop_event=stop_event, ready_event=ready_event))
++    await asyncio.wait_for(ready_event.wait(), timeout=2.0)
++
++    try:
++        # 1. Declared length > 262,144 bytes rejected immediately before reading body
++        oversized = await send_raw_sandbox_frame(
++            sock_path,
++            b"",
++            declared_length=MAX_REQUEST_PAYLOAD_BYTES + 1,
++        )
++        assert oversized["ok"] is False
++        assert oversized["error_code"] == "PAYLOAD_TOO_LARGE"
++
++        # 2. Zero-length frame rejected
++        empty = await send_raw_sandbox_frame(sock_path, b"", declared_length=0)
++        assert empty["ok"] is False
++        assert empty["error_code"] == "INVALID_REQUEST"
++
++        # 3. Malformed JSON rejected
++        bad_json = await send_raw_sandbox_frame(sock_path, b"{not-json")
++        assert bad_json["ok"] is False
++        assert bad_json["error_code"] == "INVALID_REQUEST"
++
++        # 4. Non-object JSON rejected
++        list_json = await send_raw_sandbox_frame(sock_path, b"[1,2,3]")
++        assert list_json["ok"] is False
++        assert list_json["error_code"] == "INVALID_REQUEST"
++
++        # 5. Unsupported op & unsupported tier
++        bad_op = await send_sandbox_request(sock_path, {"op": "exec_shell"})
++        assert bad_op["error_code"] == "UNSUPPORTED_OP"
++
++        bad_tier = await send_sandbox_request(sock_path, {"op": "execute", "tier": "tier_c"})
++        assert bad_tier["error_code"] == "UNSUPPORTED_TIER"
++
++        # 6. Oversized decoded input_b64 in Tier A and Tier B direct dispatch
++        huge_b64 = base64.b64encode(b"A" * (MAX_REQUEST_PAYLOAD_BYTES + 1)).decode("ascii")
++        echo_b64 = base64.b64encode(_read_wasm_fixture("echo_cvss.wasm")).decode("ascii")
++        res_a = await worker.dispatch_payload(
++            {"op": "execute", "tier": "tier_a", "wasm_b64": echo_b64, "input_b64": huge_b64}
++        )
++        assert res_a["error_code"] == "PAYLOAD_TOO_LARGE"
++
++        worker_b = SandboxWorker(
++            socket_path=sock_path,
++            launcher=_FakeSubprocessLauncher(),
++            probe_result=SandboxProbeResult(available=True),
++        )
++        res_b = await worker_b.dispatch_payload(
++            {
++                "op": "execute",
++                "tier": "tier_b",
++                "script_source": "print(1)",
++                "input_b64": huge_b64,
++            }
++        )
++        assert res_b["error_code"] == "PAYLOAD_TOO_LARGE"
++    finally:
++        stop_event.set()
++        await asyncio.wait_for(server_task, timeout=2.0)
++
++
++@pytest.mark.asyncio
++async def test_tier_b_env_scrubbing_and_fail_closed_probe(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: Tier B scrubs env before nsjail launch and fails closed when userns is false."""
++    monkeypatch.setenv("SUPER_SECRET_KEK", "must-never-leak-to-nsjail")
++    monkeypatch.setenv("POSTGRES_PASSWORD", "must-never-leak-db-pw")
++
++    # 1. Fail closed when probe_nsjail_userns is False
++    sock_fail = tmp_path / "fail" / "worker.sock"
++    fake_launcher_fail = _FakeSubprocessLauncher()
++    worker_fail = SandboxWorker(
++        socket_path=sock_fail,
++        launcher=fake_launcher_fail,
++        probe_result=SandboxProbeResult(
++            available=False,
++            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
++            message="CLONE_NEWUSER denied by kernel",
++        ),
++    )
++    resp_unavail = await worker_fail.dispatch_payload(
++        {
++            "op": "execute",
++            "tier": "tier_b",
++            "script_source": "print('hello')",
++            "input_b64": base64.b64encode(b"{}").decode("ascii"),
++        }
++    )
++    assert resp_unavail["ok"] is False
++    assert resp_unavail["error_code"] == "SANDBOX_UNAVAILABLE"
++    assert fake_launcher_fail.calls == []
++
++    # 2. Live Tier B execution scrubs os.environ before subprocess launch
++    with tempfile.TemporaryDirectory(prefix="kb_") as short_dir_str:
++        short_dir = Path(short_dir_str)
++        sock_ok = short_dir / "worker.sock"
++        fake_launcher_ok = _FakeSubprocessLauncher(stdout=b'{"computed":42}', returncode=0)
++        worker_ok = SandboxWorker(
++            socket_path=sock_ok,
++            launcher=fake_launcher_ok,
++            probe_result=SandboxProbeResult(available=True),
++            runtime_base_dir=short_dir,
++            scrub_os_environ_before_tier_b=True,
++        )
++        resp_ok = await worker_ok.dispatch_payload(
++            {
++                "op": "execute",
++                "tier": "tier_b",
++                "script_source": "print('{\"computed\":42}')",
++                "input_b64": base64.b64encode(b'{"x":1}').decode("ascii"),
++                "timeout_ms": 1500,
++            }
++        )
++        assert resp_ok["ok"] is True
++        assert resp_ok["tier"] == "tier_b"
++        assert base64.b64decode(resp_ok["stdout_b64"]) == b'{"computed":42}'
++
++        # Assert launcher received strictly scrubbed env (never env=None and never secrets)
++        assert len(fake_launcher_ok.calls) == 1
++        passed_env = fake_launcher_ok.calls[0]["env"]
++        assert passed_env == SCRUBBED_SUBPROCESS_ENV
++        assert "SUPER_SECRET_KEK" not in passed_env
++        assert "POSTGRES_PASSWORD" not in passed_env
++        assert "SUPER_SECRET_KEK" not in os.environ
++        assert "POSTGRES_PASSWORD" not in os.environ
++
++        # 3. Tier B deterministic errors: empty script, bad timeout, big stdout, error exit
++        empty_script = await worker_ok.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "   "}
++        )
++        assert empty_script["error_code"] == "INVALID_REQUEST"
++
++        bad_timeout = await worker_ok.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "print(1)", "timeout_ms": 9999}
++        )
++        assert bad_timeout["error_code"] == "INVALID_LIMITS"
++
++        bad_b64_b = await worker_ok.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "print(1)", "input_b64": "!!!"}
++        )
++        assert bad_b64_b["error_code"] == "INVALID_REQUEST"
++
++        big_stdout_launcher = _FakeSubprocessLauncher(stdout=b"Y" * (MAX_RESPONSE_STDOUT_BYTES + 5))
++        worker_big = SandboxWorker(
++            socket_path=sock_ok,
++            launcher=big_stdout_launcher,
++            probe_result=SandboxProbeResult(available=True),
++            runtime_base_dir=short_dir,
++        )
++        big_resp = await worker_big.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "print('Y'*70000)"}
++        )
++        assert big_resp["ok"] is False
++        assert big_resp["error_code"] == "SCRIPT_OUTPUT_TOO_LARGE"
++
++        err_launcher = _FakeSubprocessLauncher(stdout=b"", stderr=b"boom", returncode=1)
++        worker_err = SandboxWorker(
++            socket_path=sock_ok,
++            launcher=err_launcher,
++            probe_result=SandboxProbeResult(available=True),
++            runtime_base_dir=short_dir,
++        )
++        err_resp = await worker_err.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "raise SystemExit(1)"}
++        )
++        assert err_resp["ok"] is False
++        assert err_resp["error_code"] == "SCRIPT_ERROR_EXIT_1"
++
++        # 4. SandboxUnavailableError raised from runner is mapped to SANDBOX_UNAVAILABLE
++        unavail_launcher = _FakeSubprocessLauncher(
++            raise_exc=SandboxUnavailableError(detail="userns blocked")
++        )
++        worker_exc = SandboxWorker(
++            socket_path=sock_ok,
++            launcher=unavail_launcher,
++            probe_result=SandboxProbeResult(available=True),
++            runtime_base_dir=short_dir,
++        )
++        exc_resp = await worker_exc.dispatch_payload(
++            {"op": "execute", "tier": "tier_b", "script_source": "print(1)"}
++        )
++        assert exc_resp["ok"] is False
++        assert exc_resp["error_code"] == "SANDBOX_UNAVAILABLE"
++
++
++@pytest.mark.asyncio
++async def test_once_mode_healthcheck_and_sigterm_drain_exit_zero(tmp_path: Path) -> None:  # noqa: PLR0915
++    """Boundary: --once serves 1 request; --healthcheck and SIGTERM drain exit 0."""
++    # 1. --once mode
++    once_sock = tmp_path / "once" / "worker.sock"
++    worker_once = SandboxWorker(
++        socket_path=once_sock,
++        probe_result=SandboxProbeResult(available=False, message="disabled"),
++    )
++    ready_once = asyncio.Event()
++    once_task = asyncio.create_task(worker_once.serve(once=True, ready_event=ready_once))
++    await asyncio.wait_for(ready_once.wait(), timeout=2.0)
++    reply = await send_sandbox_request(once_sock, {"op": "healthcheck"})
++    assert reply["ok"] is True
++    await asyncio.wait_for(once_task, timeout=2.0)
++    assert not once_sock.exists()
++
++    # 2. Standalone --healthcheck without socket exits 0 (self_check)
++    code_self, payload_self = await run_healthcheck(tmp_path / "missing.sock")
++    assert code_self == 0
++    assert payload_self["mode"] == "self_check"
++    assert payload_self["ok"] is True
++
++    # 3. --require-socket without socket exits 1
++    code_req, payload_req = await run_healthcheck(tmp_path / "missing.sock", require_socket=True)
++    assert code_req == 1
++    assert payload_req["ok"] is False
++
++    # 4. Stale socket file exits 1
++    stale_sock = tmp_path / "stale.sock"
++    stale_sock.write_text("not-a-socket", encoding="utf-8")
++    code_stale, payload_stale = await run_healthcheck(stale_sock)
++    assert code_stale == 1
++    assert payload_stale["ok"] is False
++
++    # 5. CLI --healthcheck exit 0 via _async_main and _async_main run --once
++    assert await _async_main(["--healthcheck", "--socket", str(tmp_path / "missing2.sock")]) == 0
++
++    cli_once_sock = tmp_path / "cli_once" / "worker.sock"
++    with patch("kanban.sandbox.worker.scrub_process_environ"):
++        cli_task = asyncio.create_task(
++            _async_main(["run", "--once", "--socket", str(cli_once_sock)])
++        )
++        for _ in range(100):
++            if cli_once_sock.exists():
++                break
++            await asyncio.sleep(0.02)
++        assert cli_once_sock.exists()
++        cli_hc = await send_sandbox_request(cli_once_sock, {"op": "healthcheck"})
++        assert cli_hc["ok"] is True
++        assert await asyncio.wait_for(cli_task, timeout=2.0) == 0
++
++    # 6. Subprocess SIGTERM drain exits cleanly with code 0 and removes socket
++    sig_sock = tmp_path / "sigterm" / "worker.sock"
++    proc = await asyncio.create_subprocess_exec(
++        sys.executable,
++        "-m",
++        "kanban.sandbox.worker",
++        "run",
++        "--socket",
++        str(sig_sock),
++        stdout=asyncio.subprocess.PIPE,
++        stderr=asyncio.subprocess.PIPE,
++    )
++    try:
++        for _ in range(200):
++            if sig_sock.exists():
++                break
++            await asyncio.sleep(0.025)
++        assert sig_sock.exists(), "Sandbox worker subprocess failed to bind Unix socket"
++
++        live_code, live_data = await run_healthcheck(sig_sock, require_socket=True)
++        assert live_code == 0
++        assert live_data["ok"] is True
++        assert live_data["socket_listening"] is True
++
++        proc.send_signal(signal.SIGTERM)
++        exit_code = await asyncio.wait_for(proc.wait(), timeout=5.0)
++        assert exit_code == 0
++        assert not sig_sock.exists()
++    finally:
++        if proc.returncode is None:
++            proc.kill()
++            await proc.wait()
++
++
++def test_sync_main_healthcheck_and_scrubbing_launcher_sync(tmp_path: Path) -> None:
++    """Verify sync main() --healthcheck entrypoint and ScrubbingSubprocessLauncher.run_sync."""
++    rc = main(["--healthcheck", "--socket", str(tmp_path / "absent.sock")])
++    assert rc == 0
++
++    fake = _FakeSubprocessLauncher()
++    wrapper = ScrubbingSubprocessLauncher(fake)
++    ret, out, err = wrapper.run_sync(["/bin/true"], timeout_seconds=0.5)
++    assert (ret, out, err) == (0, b"", b"")
++    assert len(fake.calls) == 1
++    assert fake.calls[0]["mode"] == "sync"
++
++    # Also verify live probe fallback when probe_result is not injected
++    worker_live_probe = SandboxWorker(
++        socket_path=tmp_path / "p.sock",
++        wasm_runner=TierAWasmRunner.get_instance(),
++        nsjail_bin=tmp_path / "missing_nsjail",
++    )
++    probe_res = worker_live_probe.probe_tier_b()
++    assert probe_res.available is False
+diff --git a/kanban/tests/standalone/test_compose_export.py b/kanban/tests/standalone/test_compose_export.py
+index 573e8c69..f35c0732 100644
+--- a/kanban/tests/standalone/test_compose_export.py
++++ b/kanban/tests/standalone/test_compose_export.py
+@@ -87,9 +87,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+ 
+     assert "agent-runtime" in services
+     assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
++    assert "data_net" not in services["agent-runtime"]["networks"]
++    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
++    assert "agent_placeholder" not in compose_content
++    agent_env = services["agent-runtime"].get("environment", {})
++    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
++    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
++    assert "POSTGRES_PASSWORD" not in agent_env
++    assert ".env.production" in services["agent-runtime"].get("env_file", [])
+ 
+     assert "script-sandbox" in services
+     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
++    assert services["script-sandbox"]["user"] == "10001:10001"
++    sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
++    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
++    assert "/run/kanban" not in sandbox_tmpfs
++    assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
++        "/run/kanban/sandbox/worker.sock"
++    )
+ 
+     assert "postgres" in services
+     assert set(services["postgres"]["networks"]) == {"data_net"}

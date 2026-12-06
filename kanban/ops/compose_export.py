@@ -187,11 +187,16 @@ def _get_compose_template() -> str:
     volumes:
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
     environment:
+      KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
-    command: ["python", "-m", "kanban.agent_placeholder"]
+    command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
       - egress_llm_net
+    depends_on:
+      - kanban-api
+    env_file:
+      - .env.production
 
   script-sandbox:
     image: kanban:sandbox
@@ -199,14 +204,25 @@ def _get_compose_template() -> str:
       - sandbox
     restart: unless-stopped
     read_only: true
+    user: "10001:10001"
     cap_drop:
       - ALL
     security_opt:
       - "no-new-privileges:true"
     pids_limit: 50
     mem_limit: 256m
+    # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
     tmpfs:
       - /tmp
+      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
+    environment:
+      KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
+    command: ["run"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - sandbox_net
 
@@ -329,6 +345,9 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		X-Frame-Options "DENY"
 		-Server
 	}}
+
+	@internal_routes path /internal/* /api/v1/internal/*
+	respond @internal_routes 404
 
 	handle /.well-known/* {{
 		reverse_proxy kanban-api:8000

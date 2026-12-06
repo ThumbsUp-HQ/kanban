@@ -20,13 +20,20 @@ import os
 import secrets
 import time
 import urllib.parse
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from cryptography import x509
 from cryptography.x509.oid import ExtensionOID, NameOID
 
 from kanban.api.problems import ProblemException
-from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey, load_key_material
+from kanban.security.keys import (
+    KeyMaterial,
+    KeyMaterialError,
+    _decode_b64url_key,
+    derive_subkey,
+    load_key_material,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -54,18 +61,25 @@ _PROCESS_FALLBACK_KEK: Final[bytes] = secrets.token_bytes(32)
 
 
 def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
-    """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env, or test fallback."""
+    """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env/file, or fallback."""
     if key_material is not None:
         return key_material.master_kek
 
-    has_configured_source = bool(
-        os.environ.get("KANBAN_KEYRING_FILE")
-        or os.environ.get("KB_KEYRING_PATH")
-        or os.environ.get("KANBAN_MASTER_KEK")
-        or os.environ.get("KB_MASTER_KEK_B64")
-    )
-    if has_configured_source:
+    if os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH"):
         return load_key_material().master_kek
+
+    env_master = os.environ.get("KANBAN_MASTER_KEK") or os.environ.get("KB_MASTER_KEK_B64")
+    if env_master:
+        return _decode_b64url_key(env_master, "KANBAN_MASTER_KEK")
+
+    kek_file = os.environ.get("KANBAN_MASTER_KEK_FILE")
+    if kek_file:
+        try:
+            raw_kek = Path(kek_file).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            msg = f"Failed to read KANBAN_MASTER_KEK_FILE at {kek_file}: {exc}"
+            raise KeyMaterialError(msg) from exc
+        return _decode_b64url_key(raw_kek, "KANBAN_MASTER_KEK_FILE")
 
     try:
         return load_key_material().master_kek
