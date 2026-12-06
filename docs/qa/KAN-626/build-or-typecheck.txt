@@ -43,3 +43,9 @@ dist/assets/index-_gqJdVdx.js           3,518.33 kB │ gzip: 973.90 kB
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
 ✓ built in 1.43s
+
+=== Post-Review Static & Typecheck Re-Run ===
+$ uv run ruff format --check agent && uv run ruff check agent && uv run mypy agent
+170 files already formatted
+All checks passed!
+Success: no issues found in 168 source files

@@ -166,6 +166,45 @@
         "delivery_verification": {
           "type": "object"
         },
+        "mode": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object"
+        },
+        "status": {
+          "type": "string"
+        },
+        "raw_output_bytes": {
+          "type": "integer"
+        },
+        "delivered_bytes": {
+          "type": "integer"
+        },
+        "delivered_sha256": {
+          "type": ["string", "null"]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "delivered_output": {
+          "type": "string"
+        },
+        "framed_output": {
+          "type": "string"
+        },
+        "image_sha256": {
+          "type": ["string", "null"]
+        },
+        "image_dims": {
+          "type": ["string", "null"]
+        },
+        "image_mime": {
+          "type": ["string", "null"]
+        },
         "tool_trace": {
           "type": "array",
           "items": {
@@ -187,6 +226,27 @@
               },
               "output_bytes": {
                 "type": "integer"
+              },
+              "delivered_bytes": {
+                "type": ["integer", "null"]
+              },
+              "raw_output_bytes": {
+                "type": ["integer", "null"]
+              },
+              "delivered_sha256": {
+                "type": ["string", "null"]
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "image_sha256": {
+                "type": ["string", "null"]
+              },
+              "image_dims": {
+                "type": ["string", "null"]
+              },
+              "output_preview": {
+                "type": "string"
               }
             }
           }

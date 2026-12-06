@@ -1221,10 +1221,10 @@ index 696ddd7d..0048f9f4 100644
  
      return report, exit_code
 diff --git a/agent/schemas/kb-validate-transition-report-v1.json b/agent/schemas/kb-validate-transition-report-v1.json
-index d9c41ffb..57763c57 100644
+index d9c41ffb..7ec50908 100644
 --- a/agent/schemas/kb-validate-transition-report-v1.json
 +++ b/agent/schemas/kb-validate-transition-report-v1.json
-@@ -148,9 +148,24 @@
+@@ -148,9 +148,63 @@
                "items": {
                  "type": "string"
                }
@@ -1246,15 +1246,82 @@ index d9c41ffb..57763c57 100644
 +        "delivery_verification": {
 +          "type": "object"
 +        },
++        "mode": {
++          "type": "string"
++        },
++        "tool": {
++          "type": "string"
++        },
++        "args": {
++          "type": "object"
++        },
++        "status": {
++          "type": "string"
++        },
++        "raw_output_bytes": {
++          "type": "integer"
++        },
++        "delivered_bytes": {
++          "type": "integer"
++        },
++        "delivered_sha256": {
++          "type": ["string", "null"]
++        },
++        "truncated": {
++          "type": "boolean"
++        },
++        "delivered_output": {
++          "type": "string"
++        },
++        "framed_output": {
++          "type": "string"
++        },
++        "image_sha256": {
++          "type": ["string", "null"]
++        },
++        "image_dims": {
++          "type": ["string", "null"]
++        },
++        "image_mime": {
++          "type": ["string", "null"]
++        },
          "tool_trace": {
            "type": "array",
            "items": {
+@@ -172,6 +226,27 @@
+               },
+               "output_bytes": {
+                 "type": "integer"
++              },
++              "delivered_bytes": {
++                "type": ["integer", "null"]
++              },
++              "raw_output_bytes": {
++                "type": ["integer", "null"]
++              },
++              "delivered_sha256": {
++                "type": ["string", "null"]
++              },
++              "truncated": {
++                "type": "boolean"
++              },
++              "image_sha256": {
++                "type": ["string", "null"]
++              },
++              "image_dims": {
++                "type": ["string", "null"]
++              },
++              "output_preview": {
++                "type": "string"
+               }
+             }
+           }
 diff --git a/agent/tests/cli/test_validate_transition_forensics.py b/agent/tests/cli/test_validate_transition_forensics.py
 new file mode 100644
-index 00000000..10e3c6ff
+index 00000000..c14c9955
 --- /dev/null
 +++ b/agent/tests/cli/test_validate_transition_forensics.py
-@@ -0,0 +1,915 @@
+@@ -0,0 +1,926 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501, ANN401, PLC0415, ARG002
@@ -1273,6 +1340,7 @@ index 00000000..10e3c6ff
 +from typing import TYPE_CHECKING, Any
 +from unittest.mock import AsyncMock, MagicMock, patch
 +
++import jsonschema
 +import pytest
 +
 +from agent.cli import main
@@ -1303,6 +1371,11 @@ index 00000000..10e3c6ff
 +_REPO_ROOT = Path(__file__).resolve().parents[3]
 +_EXAMPLES_AGENTS = _REPO_ROOT / "examples" / "agents"
 +_EXAMPLES_TICKETS = _REPO_ROOT / "examples" / "tickets"
++_REPORT_SCHEMA = json.loads(
++    (_REPO_ROOT / "agent" / "schemas" / "kb-validate-transition-report-v1.json").read_text(
++        encoding="utf-8"
++    )
++)
 +
 +
 +def _make_1x1_png() -> bytes:
@@ -1437,6 +1510,7 @@ index 00000000..10e3c6ff
 +    assert code_tree == 0
 +    assert elapsed_ms < 2000.0
 +    rep_tree = json.loads(capsys.readouterr().out)
++    jsonschema.validate(rep_tree, _REPORT_SCHEMA)
 +    td_tree = rep_tree["transition_details"]
 +    assert td_tree["mode"] == "direct_tool"
 +    assert td_tree["tool"] == "repo_tree"
@@ -1466,6 +1540,7 @@ index 00000000..10e3c6ff
 +    )
 +    assert code_read == 0
 +    rep_read = json.loads(capsys.readouterr().out)
++    jsonschema.validate(rep_read, _REPORT_SCHEMA)
 +    td_read = rep_read["transition_details"]
 +    assert "ghp_1234567890" not in td_read["delivered_output"]
 +    assert "[REDACTED" in td_read["delivered_output"]
@@ -1488,6 +1563,7 @@ index 00000000..10e3c6ff
 +    )
 +    assert code_big == 0
 +    rep_big = json.loads(capsys.readouterr().out)
++    jsonschema.validate(rep_big, _REPORT_SCHEMA)
 +    td_big = rep_big["transition_details"]
 +    assert td_big["truncated"] is True
 +    assert td_big["raw_output_bytes"] > td_big["delivered_bytes"]
@@ -1509,6 +1585,7 @@ index 00000000..10e3c6ff
 +    )
 +    assert code_img == 0
 +    rep_img = json.loads(capsys.readouterr().out)
++    jsonschema.validate(rep_img, _REPORT_SCHEMA)
 +    td_img = rep_img["transition_details"]
 +    assert td_img["image_dims"] == "1x1"
 +    assert td_img["image_mime"] == "image/png"
@@ -1722,6 +1799,7 @@ index 00000000..10e3c6ff
 +        report, code = await handle_validate_transition(args)
 +
 +    assert code == 0, report.schema_status.detail
++    jsonschema.validate(report.model_dump(mode="json"), _REPORT_SCHEMA)
 +    assert report.transition_details is not None
 +    assert report.transition_details["verdict"]["grade"] == "A"
 +    assert report.transition_details["verdict"]["cited_files"] == ["README.md", "assets/pixel.png"]

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import jsonschema
 import pytest
 
 from agent.cli import main
@@ -46,6 +47,11 @@ if TYPE_CHECKING:
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _EXAMPLES_AGENTS = _REPO_ROOT / "examples" / "agents"
 _EXAMPLES_TICKETS = _REPO_ROOT / "examples" / "tickets"
+_REPORT_SCHEMA = json.loads(
+    (_REPO_ROOT / "agent" / "schemas" / "kb-validate-transition-report-v1.json").read_text(
+        encoding="utf-8"
+    )
+)
 
 
 def _make_1x1_png() -> bytes:
@@ -180,6 +186,7 @@ def test_direct_tool_probe_text_and_truncation_and_image(
     assert code_tree == 0
     assert elapsed_ms < 2000.0
     rep_tree = json.loads(capsys.readouterr().out)
+    jsonschema.validate(rep_tree, _REPORT_SCHEMA)
     td_tree = rep_tree["transition_details"]
     assert td_tree["mode"] == "direct_tool"
     assert td_tree["tool"] == "repo_tree"
@@ -209,6 +216,7 @@ def test_direct_tool_probe_text_and_truncation_and_image(
     )
     assert code_read == 0
     rep_read = json.loads(capsys.readouterr().out)
+    jsonschema.validate(rep_read, _REPORT_SCHEMA)
     td_read = rep_read["transition_details"]
     assert "ghp_1234567890" not in td_read["delivered_output"]
     assert "[REDACTED" in td_read["delivered_output"]
@@ -231,6 +239,7 @@ def test_direct_tool_probe_text_and_truncation_and_image(
     )
     assert code_big == 0
     rep_big = json.loads(capsys.readouterr().out)
+    jsonschema.validate(rep_big, _REPORT_SCHEMA)
     td_big = rep_big["transition_details"]
     assert td_big["truncated"] is True
     assert td_big["raw_output_bytes"] > td_big["delivered_bytes"]
@@ -252,6 +261,7 @@ def test_direct_tool_probe_text_and_truncation_and_image(
     )
     assert code_img == 0
     rep_img = json.loads(capsys.readouterr().out)
+    jsonschema.validate(rep_img, _REPORT_SCHEMA)
     td_img = rep_img["transition_details"]
     assert td_img["image_dims"] == "1x1"
     assert td_img["image_mime"] == "image/png"
@@ -465,6 +475,7 @@ timeout_ms: 60000
         report, code = await handle_validate_transition(args)
 
     assert code == 0, report.schema_status.detail
+    jsonschema.validate(report.model_dump(mode="json"), _REPORT_SCHEMA)
     assert report.transition_details is not None
     assert report.transition_details["verdict"]["grade"] == "A"
     assert report.transition_details["verdict"]["cited_files"] == ["README.md", "assets/pixel.png"]
