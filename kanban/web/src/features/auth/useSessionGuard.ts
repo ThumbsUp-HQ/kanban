@@ -47,6 +47,7 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/__dev',
   '/docs',
   '/help',
+  '/share',
 ];
 
 export function isPublicPath(pathname: string): boolean {

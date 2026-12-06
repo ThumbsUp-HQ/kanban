@@ -27,4 +27,5 @@ export const qk = {
   canonicalUrl: (key: string) => ['canonicalUrl', key] as const,
   deletePreview: (key: string) => ['deletePreview', key] as const,
   systemAbout: () => ['system', 'about'] as const,
+  publicShares: (projectKey: string) => ['publicShares', projectKey] as const,
 };

@@ -391,7 +391,9 @@ export function Topbar({
       <div className="kb-topbar-right topbar__right">
         <HeaderPills
           projectId={projectId ?? projectKey}
+          projectKey={projectKey}
           projectName={projectName}
+          isProjectAdmin={projectCtx.isProjectAdmin || isWorkspaceAdmin || isServerAdmin}
           accessManifest={accessManifest}
           systemStatus={systemStatus}
         />

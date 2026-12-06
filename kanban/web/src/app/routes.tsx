@@ -75,6 +75,7 @@ import { AboutPage } from '../features/about/AboutPage';
 import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
 import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
 import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
+import { PublicShareShellRoute } from '../features/public-share/PublicShareShellRoute';
 import { CreateProjectModal, type CreatedProject } from '../features/projects/CreateProjectModal';
 import { ProjectSavedViewsView } from '../features/views/ProjectSavedViewsView';
 import { useSessionGuard } from '../features/auth/useSessionGuard';
@@ -2499,6 +2500,14 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'help/:slug',
         element: <DocsCenterPage />,
+      },
+      {
+        path: 'share/:token',
+        element: <PublicShareShellRoute />,
+      },
+      {
+        path: 'share/:token/*',
+        element: <PublicShareShellRoute />,
       },
       {
         element: <RootShellLayout />,

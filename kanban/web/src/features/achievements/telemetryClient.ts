@@ -135,6 +135,12 @@ export async function flushTelemetryQueue(): Promise<void> {
  * Enqueues a telemetry event into the batched client queue.
  */
 export function enqueueTelemetryEvent(event: TelemetryEventPayload): void {
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.pathname === '/share' || window.location.pathname.startsWith('/share/'))
+  ) {
+    return;
+  }
   const dedupKey = buildReadDedupKey(event);
   if (dedupKey !== null) {
     if (readDedupSet.has(dedupKey)) {

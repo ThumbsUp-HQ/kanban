@@ -261,6 +261,7 @@ def build_wiki_chapter_anchors_map(wiki_dir: Path) -> dict[str, set[str]]:
         "zero-trust-security-and-access-visibility": {
             "effective-resource-access-era-evaluation",
             "universal-access-control-model",
+            "public-project-sharing",
         },
     }
     for chapter, aliases in known_section_aliases.items():
