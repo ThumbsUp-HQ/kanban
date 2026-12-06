@@ -1,5 +1,6 @@
 e78a11ceeb3fb2f3fd5104f7fb5782d4198e3188fc3862ea53d7b83c853edb07  .forgejo/workflows/ci.yml
 080901de0cd247e07a0c0bbf762d83093b775329ca7b823af499385ab0bba0a6  Makefile
+c69db20dcbcfc9c62d7a588bee32e9fb6a5c8d4e9ec5a06c722f6fe79d0a57aa  docs/qa/KAN-607/api-specialist-review.md
 9d88678c5047992108266065d55900fff9f1d71b2d0d542bb02e48882d779494  docs/qa/KAN-607/build-check.txt
 4f1d7660853b772170426babda058a9f33742ed0267620420370c95fe97c8e99  docs/qa/KAN-607/git-diff.patch
 f5a264a0cc27a943451ee89088a96206d7f804d3dda850961ce25cfb3c4c7343  docs/qa/KAN-607/message-to-reality-checker.md
@@ -9,6 +10,7 @@ f5a264a0cc27a943451ee89088a96206d7f804d3dda850961ce25cfb3c4c7343  docs/qa/KAN-60
 f002e5a1f59dd0d2943973ba220036f71d4a084a639c80fed2f95ad484588e32  docs/qa/KAN-607/screenshots/03-help-drawer-backtick-anchor-light-390x844.png
 49198c3f7deb9eeb5009a264db77067192d529231305ac1e4f030b877e3ff964  docs/qa/KAN-607/screenshots/04-help-drawer-backtick-anchor-dark-390x844.png
 2b070f15214e312a38018b376adce031168e0f78c12f88a344badf9e9d77244b  docs/qa/KAN-607/taxonomy-gate-proof.txt
+5581ad32bb1da23da68995a1a9b31e4f5fdab10328e7112762b65d3f80719f1e  docs/qa/KAN-607/ui-specialist-review.md
 510f2aa833d45f677a165f43494ef994ec62b61527054cb942c021b24e0ecaa4  docs/qa/KAN-607/unit-test-results.txt
 53e31a77ec1c3bb99abd08ef9be4966dcffb60d01bc009c422aed89c46b795de  kanban/api/problems.py
 e8d47e3c2e36b195557add0380576a9660a463b3a10a3e6c3ece6671282a53cb  kanban/tests/api/test_timing.py
