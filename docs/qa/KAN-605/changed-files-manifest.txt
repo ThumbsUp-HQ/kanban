@@ -1,3 +1,4 @@
+c78e90285cb6adbb1ea27c753f64f248da58f289645c38d4fd951619026a359b  docs/qa/KAN-605/api-specialist-review.md
 079d8b4fd93092601d55cb22cfadf963c312fdc0307d7aff937f5b145c07c7a7  docs/qa/KAN-605/build-check.txt
 19017159d48f26afe25df8ac6989df4031ab8d69c977292778a0f62a397189be  docs/qa/KAN-605/git-diff.patch
 9a5ab6d1e1057522d1e6ff823b183a5beac6090d57cfc856ba6775e55cb22433  docs/qa/KAN-605/message-to-reality-checker.md
@@ -17,6 +18,7 @@ fbe1231ba867fb288ae8c561388009e1aa058a3318865bae51d6a80ddf75892d  docs/qa/KAN-60
 33878cb25ef64ec7f1041d2196dfb1e53fe982c7ea8a6f83e231f7c0dae24a14  docs/qa/KAN-605/screenshots/12-public-share-viewer-tablet.png
 748bd2631bdf3ccef88725e4e5b284ebc40f6831fcde56df1fc7cfbf859da7b7  docs/qa/KAN-605/screenshots/13-public-share-viewer-mobile.png
 e46dbe726237dd642ced71434b67a5c8e909d31c449bc91359c66799659c0b95  docs/qa/KAN-605/screenshots/14-public-share-revoked-unavailable-desktop-light.png
+12a355e522d23b5c0bf67ceb529ce65eb1098b8b191bb9021e63b55431430dac  docs/qa/KAN-605/ui-specialist-review.md
 c4d968cb376259ae370bba32f302b25b73589f0f42adcbeee75647dc518e4093  docs/qa/KAN-605/unit-test-results.txt
 ab41aed440c314a4c5a65296fed8da7fbe6859cc18a64f2b753290911335195e  kanban/web/src/api/queryKeys.ts
 3fd570afcd93703418e9f7ec63bd80379610f7975f78933d79b6b789e9689f6e  kanban/web/src/app/HeaderPills.tsx
