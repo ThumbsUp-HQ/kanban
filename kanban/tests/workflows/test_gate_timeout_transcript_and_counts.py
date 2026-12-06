@@ -73,6 +73,7 @@ async def test_gate_coordinator_records_real_tool_call_count_and_partial_timeout
         to_state_id=states["In Progress"],
         name="kan625_gate",
         failure_policy="fail_closed",
+        allowed_mutable_fields=["start_date"],
     )
 
     # 1. Partial timeout transcript persisted -> GET /transcript returns 200 and GATE_TIMED_OUT has tool_call_count=3
@@ -201,6 +202,7 @@ async def test_gate_coordinator_records_real_tool_call_count_and_partial_timeout
         GateDecision(
             decision="approve",
             reason_markdown="All verified.",
+            field_updates={"start_date": "2026-12-06"},
             grade="A",
             latency_ms=50,
         ),

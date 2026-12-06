@@ -18,18 +18,27 @@ import pytest
 from agent.budget import Reservation
 from agent.context.transition_context import RepoContext, build_transition_context
 from agent.context.verdict import parse_verdict_output
+from agent.harnesses.context_compressor import CompressionStats
 from agent.harnesses.in_app_sdk import (
     MAX_TOOL_OUTPUT_BYTES,
     MAX_TURN_TOOL_OUTPUT_BYTES,
     InAppSdkHarness,
+    StrictVerdictSchema,
+    _extract_pre_final_verdict,
+    _read_repo_blob_text,
+    _record_compression_event,
 )
 from agent.providers.base import (
+    ChatImage,
     ChatMessage,
     ChatToolCall,
     ChatTurnRequest,
     ChatTurnResponse,
     ModelContextProfile,
+    StructuredRequest,
+    StructuredResponse,
 )
+from agent.providers.errors import ProviderProtocolError, ProviderTimeout
 from agent.tools.mcp_read_tools import (
     CODE_MCP_TRANSPORT_UNAVAILABLE,
     EphemeralMcpReadToolkit,
@@ -331,8 +340,10 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
     class _ThreeMediumReads:
         def __init__(self) -> None:
             self.n = 0
+            self.reqs: list[ChatTurnRequest] = []
 
-        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            self.reqs.append(req)
             self.n += 1
             if self.n == 1:
                 return ChatTurnResponse(
@@ -374,6 +385,26 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
                     prompt_tokens=50,
                     completion_tokens=10,
                 )
+            if self.n == 2:
+                return ChatTurnResponse(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="",
+                        tool_calls=(
+                            ChatToolCall(
+                                id="r_img_miss",
+                                name="repo_view_image",
+                                arguments={"path": "does_not_exist.png"},
+                            ),
+                        ),
+                    ),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=50,
+                    completion_tokens=10,
+                )
             v = json.dumps(
                 {
                     "decision": "approve",
@@ -392,7 +423,8 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
                 completion_tokens=10,
             )
 
-    harness = InAppSdkHarness(provider=_ThreeMediumReads())
+    prov = _ThreeMediumReads()
+    harness = InAppSdkHarness(provider=prov)
     await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only"})
     assert MAX_TURN_TOOL_OUTPUT_BYTES == 65_536
     assert harness.last_tool_traces[2].truncated is True
@@ -400,6 +432,54 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
     assert harness.last_tool_traces[3].truncated is True
     assert harness.last_tool_traces[3].truncation_reason == "turn_output_budget_reached"
     assert harness.last_tool_traces[4].status == "error"
+    assert harness.last_tool_traces[5].status == "error"
+    assert harness.last_tool_traces[5].image_delivery_status == "error"
+
+    tc = ctx.transcript_collector
+    assert tc is not None
+    by_id = {t["call_id"]: t for t in tc.tool_calls}
+
+    # Exact post-turn-budget-cap assertions on collector tool_calls
+    expected_budget_text = (
+        "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]"
+    )
+    r4_t = by_id["r4"]
+    assert r4_t["truncated"] is True
+    assert r4_t["truncation_reason"] == "turn_output_budget_reached"
+    assert r4_t["output_preview"] == expected_budget_text
+    assert r4_t["delivered_bytes"] == len(expected_budget_text.encode("utf-8"))
+    assert (
+        r4_t["delivered_sha256"] == hashlib.sha256(expected_budget_text.encode("utf-8")).hexdigest()
+    )
+    assert r4_t["raw_output_bytes"] > r4_t["delivered_bytes"]
+    assert r4_t["delivered_sha256"] != r4_t["raw_sha256"]
+
+    sent_r4_msg = next(
+        m for m in prov.reqs[1].messages if m.role == "tool" and m.tool_call_id == "r4"
+    )
+    sent_r4_inner = sent_r4_msg.content.split(f"\n{ctx.delimiter}\n", 1)[1].rsplit(
+        f"\n{ctx.delimiter}", 1
+    )[0]
+    assert sent_r4_inner == expected_budget_text
+    assert r4_t["delivered_bytes"] == len(sent_r4_inner.encode("utf-8"))
+    assert r4_t["delivered_sha256"] == hashlib.sha256(sent_r4_inner.encode("utf-8")).hexdigest()
+
+    r3_t = by_id["r3"]
+    assert r3_t["truncated"] is True
+    assert r3_t["truncation_reason"] == "turn_output_budget_reached"
+    assert r3_t["output_preview"].endswith("\n[TRUNCATED - narrow your path or pattern]")
+    assert r3_t["delivered_bytes"] == len(r3_t["output_preview"].encode("utf-8"))
+    assert (
+        r3_t["delivered_sha256"]
+        == hashlib.sha256(r3_t["output_preview"].encode("utf-8")).hexdigest()
+    )
+
+    # Missing-image repo_view_image preserves status=='error', image_delivery_status=='error', and REPO_FILE_NOT_FOUND
+    img_miss_t = by_id["r_img_miss"]
+    assert img_miss_t["status"] == "error"
+    assert img_miss_t["image_delivery_status"] == "error"
+    assert "TOOL_ERROR REPO_FILE_NOT_FOUND" in img_miss_t["output_preview"]
+    assert "does_not_exist.png" in img_miss_t["output_preview"]
 
 
 @pytest.mark.asyncio
@@ -597,6 +677,7 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
         {
             "src/ok.py": "x = 1\n",
             "assets/bin.png": b"\x89PNG\r\n\x1a\n\x00binary",
+            "pkg/.npmrc": "ONLY_IN_SECRET_NPMRC\n",
         },
     )
     tk = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
@@ -605,9 +686,15 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
     missing_tree = await tk.repo_tree(path="does/not/exist")
     assert missing_tree == "[PATH_NOT_FOUND_OR_EMPTY path=does/not/exist]"
 
-    # Zero-match repo_grep returns explicit marker instead of ""
+    # Zero-match repo_grep (rc == 1) returns explicit marker instead of ""
     no_match = await tk.repo_grep("NON_EXISTENT_PATTERN")
     assert no_match == "[0 matches for pattern 'NON_EXISTENT_PATTERN' in .]"
+
+    # Post-filter 0-match repo_grep (rc == 0 where all matches are in secret paths) never returns ""
+    post_filtered_root = await tk.repo_grep("ONLY_IN_SECRET_NPMRC")
+    assert post_filtered_root == "[0 matches for pattern 'ONLY_IN_SECRET_NPMRC' in .]"
+    post_filtered_sub = await tk.repo_grep("ONLY_IN_SECRET_NPMRC", path="pkg")
+    assert post_filtered_sub == "[0 matches for pattern 'ONLY_IN_SECRET_NPMRC' in pkg]"
 
     # Invalid line range raises REPO_LINE_RANGE_INVALID with exact retry bounds
     with pytest.raises(RepoToolPolicyError) as exc_rng:
@@ -637,3 +724,364 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
         with pytest.raises(RepoToolPolicyError) as exc_git:
             await coro
         assert exc_git.value.code == CODE_REPO_EXEC_FAILED
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_collector_none_and_toolkit_cap_and_repair_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise collector=None, toolkit_output_cap, runtime OSError, pre-final draft, and repair."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "src/a.py": "x = 1\n",
+            "docs/qa/KAN-625/screenshots/shot.png": _PNG_BYTES,
+        },
+    )
+
+    # Helper branches: _record_compression_event(None, ...) and _extract_pre_final_verdict
+    _record_compression_event(
+        None,
+        CompressionStats(
+            compressed_messages=1,
+            evicted_images=0,
+            bytes_before=100,
+            bytes_after=20,
+            estimated_tokens_before=25,
+            estimated_tokens_after=5,
+            compressed_call_ids=("c1",),
+        ),
+        1,
+    )
+    assert _extract_pre_final_verdict('{"unrelated_key": 42}') is None
+    assert _extract_pre_final_verdict('{"decision": "reject", "grade": "F-"}') == {
+        "decision": "reject",
+        "grade": "F",
+    }
+
+    # Run 1: collector=None with image attach, toolkit_output_cap, runtime ValueError, over-budget, and verdict repair
+    ctx = build_transition_context(
+        {"id": "exec-nc1", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "No collector"},
+        {"slug": "rc", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+    ctx.transcript_collector = None
+
+    orig_repo_tree = BareGitRepoToolkit.repo_tree
+
+    async def _capped_tree(self: BareGitRepoToolkit, path: str = "", max_depth: int = 3) -> str:
+        if path == "raise_os_err":
+            msg = "simulated disk error"
+            raise OSError(msg)
+        if path == "truncated_tree":
+            return (
+                "100644 blob abc\tsrc/a.py\n[TRUNCATED after 1000 entries - pass a narrower path]"
+            )
+        return await orig_repo_tree(self, path=path, max_depth=max_depth)
+
+    monkeypatch.setattr(BareGitRepoToolkit, "repo_tree", _capped_tree)
+
+    class _NoCollectorProvider:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            self.n += 1
+            if self.n == 1:
+                msg = "malformed chunk"
+                raise ProviderProtocolError(msg, code="MALFORMED_STREAM")
+            if self.n == 2:
+                return ChatTurnResponse(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="",
+                        tool_calls=(
+                            ChatToolCall(
+                                id="nc-img",
+                                name="repo_view_image",
+                                arguments={"path": "docs/qa/KAN-625/screenshots/shot.png"},
+                            ),
+                            ChatToolCall(
+                                id="nc-trunc",
+                                name="repo_tree",
+                                arguments={"path": "truncated_tree"},
+                            ),
+                            ChatToolCall(
+                                id="nc-oserr",
+                                name="repo_tree",
+                                arguments={"path": "raise_os_err"},
+                            ),
+                            ChatToolCall(
+                                id="nc-over",
+                                name="repo_tree",
+                                arguments={"path": ""},
+                            ),
+                        ),
+                    ),
+                    raw_content="",
+                    done_reason="tool_calls",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=40,
+                    completion_tokens=10,
+                )
+            if self.n == 3:
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="not-json-at-all"),
+                    raw_content="not-json-at-all",
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=40,
+                    completion_tokens=5,
+                )
+            repaired = json.dumps(
+                {
+                    "decision": "approve",
+                    "grade": "A",
+                    "reason_markdown": "Repaired cleanly.",
+                    "nonce": ctx.verdict_nonce,
+                }
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=repaired),
+                raw_content=repaired,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=40,
+                completion_tokens=10,
+            )
+
+    harness = InAppSdkHarness(provider=_NoCollectorProvider(), max_total_tool_calls=3)
+    out = await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only"})
+    assert parse_verdict_output(out, ctx).verdict.decision == "approve"
+    assert harness.last_tool_traces[1].truncated is True
+    assert harness.last_tool_traces[1].truncation_reason == "toolkit_output_cap"
+    assert harness.last_tool_traces[2].status == "error"
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_blob_and_image_helpers_and_stream_error(
+    tmp_path: Path,
+) -> None:
+    """Cover _execute_view_image_call, _read_repo_blob_text errors, and STREAM_TOO_LARGE."""
+    bare_path, head_sha = _create_bare_repo(
+        tmp_path,
+        {
+            "src/a.py": "x = 1\n",
+            "docs/qa/KAN-625/screenshots/shot.png": _PNG_BYTES,
+        },
+    )
+    tk = BareGitRepoToolkit(mirror_path=bare_path, head_commit=head_sha)
+
+    h_img = InAppSdkHarness()
+    turn_imgs: list[ChatImage] = []
+    st, out_len, txt, att_bytes = await h_img._execute_view_image_call(  # noqa: SLF001
+        {"path": "docs/qa/KAN-625/screenshots/shot.png"},
+        tk,
+        seen_image_paths=set(),
+        images_loaded=0,
+        total_image_bytes=0,
+        turn_images=turn_imgs,
+    )
+    assert st == "ok"
+    assert out_len == len(_PNG_BYTES)
+    assert txt.startswith("IMAGE_ATTACHED ")
+    assert att_bytes == len(_PNG_BYTES)
+
+    class _FakeRepoForBlob:
+        head_commit = head_sha
+
+        def __init__(self, ls_out: bytes, cat_rc: int = 0) -> None:
+            self._ls_out = ls_out
+            self._cat_rc = cat_rc
+
+        async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
+            if args[0] == "ls-tree":
+                return 0, self._ls_out, b""
+            return self._cat_rc, b"", b"cat error"
+
+    with pytest.raises(ValueError, match="not a regular file blob"):
+        await _read_repo_blob_text(
+            _FakeRepoForBlob(b"040000 tree deadbeef\tsrc"),  # type: ignore[arg-type]
+            "src/a.py",
+        )
+    with pytest.raises(ValueError, match="Failed to read report"):
+        await _read_repo_blob_text(
+            _FakeRepoForBlob(b"100644 blob deadbeef\tsrc/a.py", cat_rc=1),  # type: ignore[arg-type]
+            "src/a.py",
+        )
+
+    class _StreamTooLargeProvider:
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            msg = "stream exceeded cap"
+            raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+
+    ctx_stl = build_transition_context(
+        {"id": "exec-stl", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "STL"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    with pytest.raises(ProviderProtocolError):
+        await InAppSdkHarness(provider=_StreamTooLargeProvider()).run(
+            ctx_stl, {"slug": "rc", "repo_access_mode": "none"}
+        )
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_timeouts_tight_cutoff_and_structured_fallback() -> None:
+    """Cover final/repair ProviderTimeout, tight-cutoff fail-closed, and structured fallback."""
+
+    class _FinalTimeoutProvider:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            self.n += 1
+            if self.n == 1:
+                return ChatTurnResponse(
+                    message=ChatMessage(
+                        role="assistant", content='{"decision": "approve", "grade": "A"}'
+                    ),
+                    raw_content="",
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            msg = "final verdict timed out"
+            raise ProviderTimeout(msg)
+
+    ctx_fto = build_transition_context(
+        {"id": "exec-fto", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "FTO"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    with pytest.raises(ProviderTimeout):
+        await InAppSdkHarness(provider=_FinalTimeoutProvider()).run(
+            ctx_fto, {"slug": "rc", "repo_access_mode": "none"}
+        )
+    assert ctx_fto.transcript_collector is not None
+    assert ctx_fto.transcript_collector.harness_metadata["llm_turn_count"] == 1
+
+    class _RepairTimeoutProvider:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            self.n += 1
+            if self.n in (1, 2):
+                body = "draft" if self.n == 1 else "broken-json"
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=body),
+                    raw_content=body,
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            msg = "repair timed out"
+            raise ProviderTimeout(msg)
+
+    ctx_rto = build_transition_context(
+        {"id": "exec-rto", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "RTO"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    with pytest.raises(ProviderTimeout):
+        await InAppSdkHarness(provider=_RepairTimeoutProvider()).run(
+            ctx_rto, {"slug": "rc", "repo_access_mode": "none", "timeout_ms": 30_000}
+        )
+    assert ctx_rto.transcript_collector is not None
+    assert ctx_rto.transcript_collector.harness_metadata["llm_turn_count"] == 2
+
+    class _BadFinalTightCutoffProvider:
+        def __init__(self) -> None:
+            self.n = 0
+
+        async def chat_turn(self, _req: ChatTurnRequest) -> ChatTurnResponse:
+            self.n += 1
+            body = "draft" if self.n == 1 else "invalid-json"
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=body),
+                raw_content=body,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    ctx_tight = build_transition_context(
+        {"id": "exec-tight", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "Tight"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    out_tight = await InAppSdkHarness(provider=_BadFinalTightCutoffProvider()).run(
+        ctx_tight, {"slug": "rc", "repo_access_mode": "none", "timeout_ms": 2000}
+    )
+    parsed_tight = parse_verdict_output(out_tight, ctx_tight)
+    assert parsed_tight.verdict.decision == "reject"
+    assert parsed_tight.verdict.grade == "F"
+    assert "insufficient time for repair" in parsed_tight.verdict.reason_markdown
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_structured_provider_recovery_and_timeout() -> None:
+    """Cover structured LLMProvider non-JSON raw_json recovery and ProviderTimeout re-raise."""
+
+    class _StructuredRecoverProvider:
+        residency_tier = "local"
+
+        async def generate_structured(
+            self, _req: StructuredRequest[StrictVerdictSchema]
+        ) -> StructuredResponse[StrictVerdictSchema]:
+            return StructuredResponse.model_construct(
+                parsed=StrictVerdictSchema(
+                    decision="approve",
+                    reason_markdown="Recovered from parsed model.",
+                    add_labels=["verified"],
+                    cited_files=["src/a.py"],
+                    grade="A",
+                ),
+                raw_json="not-valid-json",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=20,
+                completion_tokens=10,
+                model="mock-struct",
+            )
+
+    ctx_struct = build_transition_context(
+        {"id": "exec-struct", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "Struct"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    out_struct = await InAppSdkHarness(provider=_StructuredRecoverProvider()).run(  # type: ignore[arg-type]
+        ctx_struct, {"slug": "rc", "repo_access_mode": "none"}
+    )
+    assert parse_verdict_output(out_struct, ctx_struct).verdict.decision == "approve"
+
+    class _StructuredTimeoutProvider:
+        residency_tier = "local"
+
+        async def generate_structured(
+            self, _req: StructuredRequest[StrictVerdictSchema]
+        ) -> StructuredResponse[StrictVerdictSchema]:
+            msg = "structured timed out"
+            raise ProviderTimeout(msg)
+
+    ctx_sto = build_transition_context(
+        {"id": "exec-sto", "project_key": "KAN"},
+        {"key": "KAN-625", "summary": "STO"},
+        {"slug": "rc", "repo_access_mode": "none"},
+    )
+    with pytest.raises(ProviderTimeout):
+        await InAppSdkHarness(provider=_StructuredTimeoutProvider()).run(  # type: ignore[arg-type]
+            ctx_sto, {"slug": "rc", "repo_access_mode": "none"}
+        )

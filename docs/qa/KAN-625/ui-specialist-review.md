@@ -1,7 +1,7 @@
 # UI/UX Specialist Review: KAN-624, KAN-625, and KAN-626
 
 - **Reviewer:** `ux-architect` (ArchitectUX Specialist Subagent `7b8ef7c8-6bc9-4d0f-889a-e972bcc1b7b3`)
-- **Evaluated Commit:** `52732d50fcad46816671627eea12d2ea3440683e` (UI code verified at `8c629c03` and unchanged in JSON-schema commit `52732d50`)
+- **Evaluated Commit:** `52732d50fcad46816671627eea12d2ea3440683e` (UI code verified at `8c629c03` and unchanged across KAN-625 backend/test remediation after `87f74840`)
 - **Playwright Chromium Visual Proof Inspected (`docs/qa/KAN-626/screenshots/`):**
   - `01-desktop-light-1440x900.png`
   - `02-desktop-dark-1440x900.png`
@@ -24,4 +24,4 @@
 3. **CSP, Anti-XSS & Keyboard Ergonomics:**
    - Zero inline `style={{...}}` attributes (`style-src 'self'` compliant), zero `dangerouslySetInnerHTML`, cyclic `Tab` / `Shift+Tab` focus containment inside `role="dialog"`, capture-phase `Escape`, and `role="tablist"` / `role="tab"` view switching (`56 passed` Vitest assertions).
 4. **KAN-624 / KAN-625 -> KAN-626 Contract Parity:**
-   - All backend `TranscriptCollector` and `InAppSdkHarness` fields (`delivered_bytes`, `raw_output_bytes`, `delivered_sha256`, `truncated`, `framing_verified`, `image_sha256`, `image_dims`, `llm_turn_count`, `context_budget`, `compression_events`, `pre_final_verdict`, `final_verdict`) map cleanly into optional TypeScript interfaces in `types.ts` with graceful fallback on historical transcripts.
+   - All backend `TranscriptCollector` and `InAppSdkHarness` fields (`delivered_bytes`, `raw_output_bytes`, `delivered_sha256`, `truncated`, `truncation_reason`, `framing_verified`, `image_sha256`, `image_dims`, `image_mime`, `image_delivery_status`, `llm_turn_count`, `context_budget`, `compression_events`, `pre_final_verdict`, `final_verdict`) - including post-turn-budget-cap `[TURN_TOOL_OUTPUT_BUDGET_REACHED ...]` previews and missing-image `TOOL_ERROR REPO_FILE_NOT_FOUND` (`image_delivery_status="error"`) - map cleanly into optional TypeScript interfaces in `types.ts` with graceful fallback on historical transcripts.

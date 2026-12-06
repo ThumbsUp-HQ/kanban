@@ -5,49 +5,9 @@ $ uv run ruff check agent kanban mcp database
 All checks passed!
 
 $ uv run ruff format --check agent kanban mcp database
-1322 files already formatted
+1324 files already formatted
 
-$ uv run mypy agent kanban
-Success: no issues found in 899 source files
-
-$ npm --prefix kanban/web run lint
-
-> @kanban/web@0.1.0 lint
-> eslint . --max-warnings 0
-
-
-$ npm --prefix kanban/web run typecheck
-
-> @kanban/web@0.1.0 typecheck
-> tsc -b --noEmit
-
-
-$ npm --prefix kanban/web run build
-
-> @kanban/web@0.1.0 build
-> tsc -b && vite build
-
-vite v8.3.8 building client environment for production...
-transforming...
-✓ 804 modules transformed.
-rendering chunks...
-computing gzip size...
-dist/index.html                             0.52 kB │ gzip:   0.31 kB
-dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
-dist/assets/index-gPqfpvUX.css            826.91 kB │ gzip: 116.64 kB
-dist/assets/index-_gqJdVdx.js           3,518.33 kB │ gzip: 973.90 kB
-
-[plugin builtin:vite-reporter] 
-(!) Some chunks are larger than 500 kB after minification. Consider:
-- Using dynamic import() to code-split the application
-- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.43s
-
-=== Architecture Boundary & Root Agent Suite Check ===
-1 file reformatted, 3 files left unchanged
-All checks passed!
-3507 files already formatted
+$ uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -63,15 +23,13 @@ All checks passed!
 Contracts
 ---------
 
-Analyzed 1315 files, 5171 dependencies.
+Analyzed 1316 files, 5178 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (61 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-Success: no issues found in 1508 source files
-........................................................................ [ 41%]
-........................................................................ [ 82%]
-..............................                                           [100%]
-174 passed, 10 deselected in 5.48s
+
+$ uv run mypy agent kanban
+Success: no issues found in 901 source files

@@ -661,13 +661,16 @@ class BareGitRepoToolkit:
             line_str = line_str.removeprefix(prefix_to_strip)
 
             # Split path:line_num:match
-            parts = line_str.split(":", 2)
-            if parts:
-                rel_file = parts[0]
-                if is_secret_repo_path(rel_file):
-                    continue
+            rel_file = line_str.split(":", 1)[0]
+            if is_secret_repo_path(rel_file):
+                continue
 
             filtered_lines.append(line_str)
+
+        if not filtered_lines:
+            return _cap_and_scrub(
+                f"[0 matches for pattern {pattern!r} in {norm_path or '.'}]".encode()
+            )
 
         joined = "\n".join(filtered_lines)
         return _cap_and_scrub(joined.encode("utf-8"))
