@@ -1,0 +1,8 @@
+820ffc13de58f9159ac0d641e40118176ab55ef77971c7e5c69ac0c2f602c71f  kanban/sandbox/wasm_runner.py
+51a8807480973c4a6cf76afd92b277987d87c5cf3256dc57746e75be9aa7f430  kanban/workflows/dry_run.py
+a2ecb6f88b990b2c12e6be1bea9ad3bc9f255d113f93b7df30a3f11c719f5dc0  kanban/tests/sandbox/test_wasm_runner.py
+61ef18c01b15320a132a896663537157e702d706e2d6f45ba9e250daca081939  kanban/tests/workflows/test_dry_run.py
+f7dea39097f92d38fb50a753c0aee2d9809de98f7b768fd2fa574bb2bddd82fc  docs/qa/KAN-617/git-diff.patch
+d84b0ad222b49e406bd79f81bf0acf836e64b551cb86baee8e6f159e140d84b8  docs/qa/KAN-617/unit-test-results.txt
+dff634f7704a1f79bcf61877a2e482114d674154e99fb4c37c16db2abbbd4d25  docs/qa/KAN-617/build-check.txt
+db5d20e14a1368a14c805c279d8b8e994b0920f44c87c79d11a1eedbb5064f7d  docs/qa/KAN-617/message-to-reality-checker.md

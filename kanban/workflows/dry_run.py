@@ -409,9 +409,11 @@ async def run_dry_run(
                 input_json_bytes = json.dumps(hook_input, separators=(",", ":")).encode("utf-8")
                 t0 = time.perf_counter()
                 try:
-                    remaining_ms = max(1.0, (SYNC_HOOK_BUDGET_US - cumulative_us) / 1000.0)
-                    timeout_int = max(1, int(remaining_ms))
-                    limits = WasmRunLimits(timeout_ms=min(500, timeout_int))
+                    # Pre-compile / warm the (engine_id, sha256) LRU cache before starting the
+                    # execution stopwatch so JIT compilation is decoupled from the 500ms timeout.
+                    runner.get_or_compile_module(wasm_bytes)
+                    limits = WasmRunLimits()
+                    t0 = time.perf_counter()
                     res = runner.run_sync(wasm_bytes, input_json_bytes, limits=limits)
                     raw_dur_ms = getattr(res, "duration_ms", None)
                     hook_ms = (

@@ -971,3 +971,188 @@ async def test_dry_run_wasm_exceptions_and_mutation_errors(
 
     await session.delete(exc_hook)
     await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_dry_run_reuses_cached_wasm_module_by_sha256(
+    dry_run_env: dict[str, Any],
+    as_principal: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive: repeated dry-run calls reuse cached wasmtime.Module by sha256 and commit."""
+    from kanban.sandbox.wasm_runner import TierAWasmRunner
+
+    api_env: ApiEnv = dry_run_env["api_env"]
+    admin: SeededUser = dry_run_env["admin"]
+    session: AsyncSession = api_env.seed
+    project_id: uuid.UUID = dry_run_env["project_id"]
+    states: dict[str, WorkflowState] = dry_run_env["states"]
+
+    in_progress = states["In Progress"]
+    in_qa = states["In QA"]
+
+    h_val = WorkflowTransitionHook(
+        id=uuid.uuid4(),
+        workspace_id=admin.workspace_id,
+        project_id=project_id,
+        from_state_id=in_progress.id,
+        to_state_id=in_qa.id,
+        sort_rank="0000000000000001",
+        name="Cached Validator",
+        hook_kind="sync_validator",
+        is_enabled=True,
+        wasm_module_sha256=dry_run_env["pass_sha"],
+        failure_policy="fail_closed",
+        manifest_sha256=compute_hook_manifest_sha256(
+            from_state_id=in_progress.id,
+            to_state_id=in_qa.id,
+            hook_kind="sync_validator",
+            wasm_module_sha256=dry_run_env["pass_sha"],
+            failure_policy="fail_closed",
+        ),
+    )
+    h_mut = WorkflowTransitionHook(
+        id=uuid.uuid4(),
+        workspace_id=admin.workspace_id,
+        project_id=project_id,
+        from_state_id=in_progress.id,
+        to_state_id=in_qa.id,
+        sort_rank="0000000000000002",
+        name="Cached Mutator",
+        hook_kind="sync_mutator",
+        is_enabled=True,
+        wasm_module_sha256=dry_run_env["mutate_sha"],
+        allowed_mutable_fields=["priority"],
+        failure_policy="fail_closed",
+        manifest_sha256=compute_hook_manifest_sha256(
+            from_state_id=in_progress.id,
+            to_state_id=in_qa.id,
+            hook_kind="sync_mutator",
+            wasm_module_sha256=dry_run_env["mutate_sha"],
+            allowed_mutable_fields=["priority"],
+            failure_policy="fail_closed",
+        ),
+    )
+    session.add_all([h_val, h_mut])
+    await session.commit()
+
+    runner = TierAWasmRunner.get_instance()
+    runner.clear_module_cache()
+
+    compile_count = 0
+    real_module = wasmtime.Module
+
+    def counting_module(engine: wasmtime.Engine, binary: bytes) -> wasmtime.Module:
+        nonlocal compile_count
+        compile_count += 1
+        return real_module(engine, binary)
+
+    monkeypatch.setattr(wasmtime, "Module", counting_module)
+
+    client: httpx.AsyncClient = as_principal(admin, aal_level=2)
+    payload = {
+        "from_state": "In Progress",
+        "to_state": "In QA",
+        "sample_ticket": {
+            "summary": "Cache Reuse Ticket",
+            "description_markdown": "Verify cached module reuse",
+            "priority": "medium",
+            "labels": [],
+        },
+    }
+
+    # First dry-run compiles both unique modules once (2 total compiles)
+    resp1 = await client.post("/api/v1/projects/DRPROJ/workflow-hooks/dry-run", json=payload)
+    assert resp1.status_code == 200
+    assert resp1.json()["would_commit"] is True
+    assert compile_count == 2
+
+    # Subsequent dry-runs hit the (engine_id, wasm_sha256) LRU cache with zero re-JIT
+    for _ in range(3):
+        resp_n = await client.post("/api/v1/projects/DRPROJ/workflow-hooks/dry-run", json=payload)
+        assert resp_n.status_code == 200
+        body = resp_n.json()
+        assert body["would_commit"] is True
+        assert body["steps"][0]["result"] == "allowed"
+        assert body["steps"][1]["result"] == "mutated"
+
+    assert compile_count == 2
+    assert runner.is_module_cached(dry_run_env["pass_sha"])
+    assert runner.is_module_cached(dry_run_env["mutate_sha"])
+
+
+@pytest.mark.asyncio
+async def test_dry_run_infinite_loop_fuel_exhaustion_fails_closed(
+    dry_run_env: dict[str, Any],
+    as_principal: Any,
+) -> None:
+    """Negative: hostile infinite-loop WASM module traps on <= 50M fuel (fail_closed -> would_commit False)."""
+    api_env: ApiEnv = dry_run_env["api_env"]
+    admin: SeededUser = dry_run_env["admin"]
+    session: AsyncSession = api_env.seed
+    project_id: uuid.UUID = dry_run_env["project_id"]
+    states: dict[str, WorkflowState] = dry_run_env["states"]
+
+    in_progress = states["In Progress"]
+    in_qa = states["In QA"]
+
+    infinite_loop_wat = """(module
+  (import "env" "kb_output" (func $kb_output (param i32 i32)))
+  (memory (export "memory") 1)
+  (func (export "kb_alloc") (param $len i32) (result i32) i32.const 1024)
+  (func (export "kb_run") (param $ptr i32) (param $len i32) (result i32)
+    (loop $inf
+      br $inf
+    )
+    i32.const 0
+  )
+)
+"""
+    loop_wasm = bytes(wasmtime.wat2wasm(infinite_loop_wat))
+    loop_sha = await _seed_approved_wasm(
+        session, api_env.workspace_id, project_id, admin.id, "infinite_loop.wasm", loop_wasm
+    )
+
+    h_loop = WorkflowTransitionHook(
+        id=uuid.uuid4(),
+        workspace_id=admin.workspace_id,
+        project_id=project_id,
+        from_state_id=in_progress.id,
+        to_state_id=in_qa.id,
+        sort_rank="0000000000000001",
+        name="Hostile Infinite Loop Hook",
+        hook_kind="sync_validator",
+        is_enabled=True,
+        wasm_module_sha256=loop_sha,
+        failure_policy="fail_closed",
+        manifest_sha256=compute_hook_manifest_sha256(
+            from_state_id=in_progress.id,
+            to_state_id=in_qa.id,
+            hook_kind="sync_validator",
+            wasm_module_sha256=loop_sha,
+            failure_policy="fail_closed",
+        ),
+    )
+    session.add(h_loop)
+    await session.commit()
+
+    client: httpx.AsyncClient = as_principal(admin, aal_level=2)
+    resp = await client.post(
+        "/api/v1/projects/DRPROJ/workflow-hooks/dry-run",
+        json={
+            "from_state": "In Progress",
+            "to_state": "In QA",
+            "sample_ticket": {
+                "summary": "Infinite Loop Ticket",
+                "description_markdown": "Must trap on <= 50M fuel",
+                "priority": "medium",
+                "labels": [],
+            },
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["would_commit"] is False
+    assert len(data["steps"]) == 1
+    assert data["steps"][0]["result"] == "error"
+    assert "fuel" in (data["steps"][0].get("reason") or "").lower()

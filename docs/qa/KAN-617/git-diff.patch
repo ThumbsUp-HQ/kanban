@@ -1,0 +1,753 @@
+diff --git a/kanban/sandbox/wasm_runner.py b/kanban/sandbox/wasm_runner.py
+index 22f8ffeb..a0da4e27 100644
+--- a/kanban/sandbox/wasm_runner.py
++++ b/kanban/sandbox/wasm_runner.py
+@@ -20,6 +20,7 @@ from kanban.api.problems import ProblemException
+ _MAX_PERMITTED_FUEL: Final[int] = 50_000_000
+ _MAX_PERMITTED_MEMORY_BYTES: Final[int] = 33_554_432
+ _MAX_PERMITTED_TIMEOUT_MS: Final[int] = 500
++_MODULE_CACHE_MAXSIZE: Final[int] = 64
+ _MIN_WASM_LEN: Final[int] = 8
+ _MAX_WASM_LEN: Final[int] = 1_048_576
+ _MAX_MEMORY_PAGES: Final[int] = 512
+@@ -27,6 +28,8 @@ _MAX_INPUT_PAYLOAD_BYTES: Final[int] = 262_144
+ _MAX_OUTPUT_PAYLOAD_BYTES: Final[int] = 65_536
+ _MEMORY_LIMIT_EXIT_CODE: Final[int] = 2
+ 
++ModuleCacheKey = tuple[int, bytes]
++
+ 
+ @dataclass(frozen=True, slots=True)
+ class WasmRunLimits:
+@@ -103,25 +106,37 @@ class UnavailableTierBRunner:
+ 
+ 
+ class _ModuleLRU:
+-    """Thread-safe LRU cache for pre-compiled wasmtime.Module instances."""
++    """Thread-safe bounded LRU cache for pre-compiled wasmtime.Module instances.
++
++    Entries are keyed by ``(engine_id, wasm_sha256)`` so compiled modules are
++    never shared across distinct Wasmtime engines.
++    """
+ 
+-    def __init__(self, maxsize: int = 128) -> None:
++    def __init__(self, maxsize: int = _MODULE_CACHE_MAXSIZE) -> None:
++        if maxsize <= 0:
++            msg = f"maxsize must be >= 1 (got {maxsize})"
++            raise ValueError(msg)
+         self._maxsize = maxsize
+-        self._cache: OrderedDict[bytes, wasmtime.Module] = OrderedDict()
++        self._cache: OrderedDict[ModuleCacheKey, wasmtime.Module] = OrderedDict()
+         self._lock = threading.Lock()
+ 
+-    def get(self, sha256_hash: bytes) -> wasmtime.Module | None:
++    @property
++    def maxsize(self) -> int:
++        """Maximum number of compiled modules retained in the LRU cache."""
++        return self._maxsize
++
++    def get(self, key: ModuleCacheKey) -> wasmtime.Module | None:
+         with self._lock:
+-            if sha256_hash in self._cache:
+-                self._cache.move_to_end(sha256_hash)
+-                return self._cache[sha256_hash]
++            if key in self._cache:
++                self._cache.move_to_end(key)
++                return self._cache[key]
+             return None
+ 
+-    def put(self, sha256_hash: bytes, module: wasmtime.Module) -> None:
++    def put(self, key: ModuleCacheKey, module: wasmtime.Module) -> None:
+         with self._lock:
+-            self._cache[sha256_hash] = module
+-            self._cache.move_to_end(sha256_hash)
+-            if len(self._cache) > self._maxsize:
++            self._cache[key] = module
++            self._cache.move_to_end(key)
++            while len(self._cache) > self._maxsize:
+                 self._cache.popitem(last=False)
+ 
+     def clear(self) -> None:
+@@ -150,7 +165,8 @@ class TierAWasmRunner:
+         cfg.cranelift_nan_canonicalization = True
+ 
+         self._engine = wasmtime.Engine(cfg)
+-        self._cache = _ModuleLRU(maxsize=128)
++        self._engine_id: int = id(self._engine)
++        self._cache = _ModuleLRU(maxsize=_MODULE_CACHE_MAXSIZE)
+         self._ticker_stop = threading.Event()
+         self._ticker_thread = threading.Thread(
+             target=self._epoch_ticker,
+@@ -174,42 +190,21 @@ class TierAWasmRunner:
+             time.sleep(0.005)
+             self._engine.increment_epoch()
+ 
+-    def validate_module(self, wasm_bytes: bytes | bytearray) -> bytes:  # noqa: C901
+-        """Validate binary structure, exports, imports, and memory bounds, returning sha256."""
+-        if len(wasm_bytes) < _MIN_WASM_LEN or len(wasm_bytes) > _MAX_WASM_LEN:
+-            msg = (
+-                f"WebAssembly binary length ({len(wasm_bytes)}) "
+-                f"outside permitted range [{_MIN_WASM_LEN}, {_MAX_WASM_LEN}]"
+-            )
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+-
+-        try:
+-            mod = wasmtime.Module(self._engine, bytes(wasm_bytes))
+-        except Exception as ex:
+-            msg = f"Failed to compile WebAssembly binary: {ex}"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
+-
+-        # Verify Zero Host Capabilities: only env.kb_output allowed
++    @staticmethod
++    def _validate_compiled_module_abi(mod: wasmtime.Module) -> None:
++        """Verify zero host capabilities, guest ABI exports, and memory page bounds."""
+         for imp in mod.imports:
+             if imp.module != "env" or imp.name != "kb_output":
+                 msg = f"Forbidden host import detected: '{imp.module}.{imp.name}'"
+                 raise WasmRunError(msg, code="WASM_FORBIDDEN_IMPORT")
+ 
+-        # Verify guest ABI exports: memory, kb_alloc, kb_run
+         export_names = {exp.name: exp for exp in mod.exports}
+-        if "memory" not in export_names:
+-            msg = "Missing required WebAssembly export: 'memory'"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+-        if "kb_alloc" not in export_names:
+-            msg = "Missing required WebAssembly export: 'kb_alloc'"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+-        if "kb_run" not in export_names:
+-            msg = "Missing required WebAssembly export: 'kb_run'"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
++        for required_export in ("memory", "kb_alloc", "kb_run"):
++            if required_export not in export_names:
++                msg = f"Missing required WebAssembly export: '{required_export}'"
++                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+ 
+-        # Verify memory limits <= 512 64KiB pages (32 MiB)
+-        mem_exp = export_names["memory"]
+-        mem_type = mem_exp.type
++        mem_type = export_names["memory"].type
+         if isinstance(mem_type, wasmtime.MemoryType):
+             if mem_type.limits.min > _MAX_MEMORY_PAGES:
+                 msg = (
+@@ -224,42 +219,57 @@ class TierAWasmRunner:
+                 )
+                 raise WasmRunError(msg, code="SCRIPT_MEMORY_LIMIT")
+ 
+-        sha256_hash = hashlib.sha256(wasm_bytes).digest()
+-        self._cache.put(sha256_hash, mod)
+-        return sha256_hash
++    def _compile_and_validate_module(
++        self, wasm_bytes: bytes | bytearray
++    ) -> tuple[wasmtime.Module, bytes]:
++        """Validate binary structure and ABI, caching compiled modules by (engine_id, sha256)."""
++        if len(wasm_bytes) < _MIN_WASM_LEN or len(wasm_bytes) > _MAX_WASM_LEN:
++            msg = (
++                f"WebAssembly binary length ({len(wasm_bytes)}) "
++                f"outside permitted range [{_MIN_WASM_LEN}, {_MAX_WASM_LEN}]"
++            )
++            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+ 
+-    def get_or_compile_module(self, wasm_bytes: bytes | bytearray) -> tuple[wasmtime.Module, bytes]:
+-        """Retrieve pre-compiled Module from LRU cache or compile and validate."""
+         sha256_hash = hashlib.sha256(wasm_bytes).digest()
+-        cached = self._cache.get(sha256_hash)
++        cache_key: ModuleCacheKey = (self._engine_id, sha256_hash)
++        cached = self._cache.get(cache_key)
+         if cached is not None:
+             return cached, sha256_hash
+ 
+-        self.validate_module(wasm_bytes)
+-        mod = self._cache.get(sha256_hash)
+-        if mod is None:
++        try:
+             mod = wasmtime.Module(self._engine, bytes(wasm_bytes))
+-            self._cache.put(sha256_hash, mod)
++        except Exception as ex:
++            msg = f"Failed to compile WebAssembly binary: {ex}"
++            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
++
++        self._validate_compiled_module_abi(mod)
++        self._cache.put(cache_key, mod)
+         return mod, sha256_hash
+ 
+-    def run_sync(  # noqa: C901, PLR0912, PLR0915
+-        self,
+-        wasm_bytes: bytes | bytearray,
+-        input_bytes: bytes,
+-        limits: WasmRunLimits | None = None,
+-    ) -> WasmRunResult:
+-        """Execute a Tier A WebAssembly module synchronously under strict limits."""
+-        effective_limits = limits or WasmRunLimits()
++    def clear_module_cache(self) -> None:
++        """Evict all cached compiled modules for this runner."""
++        self._cache.clear()
+ 
+-        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
+-            msg = (
+-                f"Input payload ({len(input_bytes)} bytes) exceeds "
+-                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
+-            )
+-            raise WasmRunError(msg, code="SCRIPT_TRAP")
++    def is_module_cached(self, wasm_sha256: bytes) -> bool:
++        """Return True if a compiled module for (engine_id, wasm_sha256) is cached."""
++        return self._cache.get((self._engine_id, wasm_sha256)) is not None
+ 
+-        mod, _ = self.get_or_compile_module(wasm_bytes)
++    def validate_module(self, wasm_bytes: bytes | bytearray) -> bytes:
++        """Validate binary structure, exports, imports, and memory bounds, returning sha256."""
++        _, sha256_hash = self._compile_and_validate_module(wasm_bytes)
++        return sha256_hash
+ 
++    def get_or_compile_module(self, wasm_bytes: bytes | bytearray) -> tuple[wasmtime.Module, bytes]:
++        """Retrieve pre-compiled Module from LRU cache or compile and validate."""
++        return self._compile_and_validate_module(wasm_bytes)
++
++    def _execute_compiled_module(  # noqa: C901, PLR0912, PLR0915
++        self,
++        mod: wasmtime.Module,
++        input_bytes: bytes,
++        effective_limits: WasmRunLimits,
++    ) -> WasmRunResult:
++        """Execute a pre-compiled Module with timeout scoped to instantiate + guest call."""
+         store = wasmtime.Store(self._engine)
+         store.set_fuel(effective_limits.max_fuel)
+         store.set_limits(
+@@ -270,7 +280,6 @@ class TierAWasmRunner:
+             memories=1,
+         )
+         ticks = max(2, math.ceil(effective_limits.timeout_ms / 5.0) + 1)
+-        store.set_epoch_deadline(ticks)
+ 
+         captured_output: list[bytes] = []
+         output_too_large: list[bool] = []
+@@ -309,28 +318,24 @@ class TierAWasmRunner:
+         output_type = wasmtime.FuncType([wasmtime.ValType.i32(), wasmtime.ValType.i32()], [])
+         linker.define_func("env", "kb_output", output_type, host_kb_output, access_caller=True)
+ 
++        # Start the execution wall-clock timeout strictly around Linker.instantiate + guest call
++        store.set_epoch_deadline(ticks)
++        start_time = time.perf_counter()
+         try:
+             instance = linker.instantiate(store, mod)
+-        except wasmtime.WasmtimeError as ex:
+-            msg = f"Failed to instantiate WebAssembly module: {ex}"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
+-
+-        exports = instance.exports(store)
+-        kb_alloc = exports["kb_alloc"]
+-        kb_run = exports["kb_run"]
+-        memory = exports["memory"]
++            exports = instance.exports(store)
++            kb_alloc = exports["kb_alloc"]
++            kb_run = exports["kb_run"]
++            memory = exports["memory"]
+ 
+-        if not isinstance(kb_alloc, wasmtime.Func) or not isinstance(kb_run, wasmtime.Func):
+-            msg = "Exports 'kb_alloc' and 'kb_run' must be functions"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
++            if not isinstance(kb_alloc, wasmtime.Func) or not isinstance(kb_run, wasmtime.Func):
++                msg = "Exports 'kb_alloc' and 'kb_run' must be functions"
++                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+ 
+-        if not isinstance(memory, wasmtime.Memory):
+-            msg = "Exported 'memory' is not a valid Memory object"
+-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
++            if not isinstance(memory, wasmtime.Memory):
++                msg = "Exported 'memory' is not a valid Memory object"
++                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+ 
+-        store.set_epoch_deadline(ticks)
+-        start_time = time.perf_counter()
+-        try:
+             # Allocate guest buffer and copy input bytes
+             alloc_ptr = kb_alloc(store, len(input_bytes))
+             if not (
+@@ -362,6 +367,9 @@ class TierAWasmRunner:
+                 raise WasmRunError(msg, code="SCRIPT_MEMORY_LIMIT") from trap
+             msg = f"WebAssembly execution trapped: {trap}"
+             raise WasmRunError(msg, code="SCRIPT_TRAP") from trap
++        except wasmtime.WasmtimeError as ex:
++            msg = f"Failed to instantiate WebAssembly module: {ex}"
++            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
+ 
+         duration_ms = (time.perf_counter() - start_time) * 1000.0
+         fuel_consumed = effective_limits.max_fuel - store.get_fuel()
+@@ -393,6 +401,26 @@ class TierAWasmRunner:
+             duration_ms=duration_ms,
+         )
+ 
++    def run_sync(
++        self,
++        wasm_bytes: bytes | bytearray,
++        input_bytes: bytes,
++        limits: WasmRunLimits | None = None,
++    ) -> WasmRunResult:
++        """Execute a Tier A WebAssembly module synchronously under strict limits."""
++        effective_limits = limits or WasmRunLimits()
++
++        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
++            msg = (
++                f"Input payload ({len(input_bytes)} bytes) exceeds "
++                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
++            )
++            raise WasmRunError(msg, code="SCRIPT_TRAP")
++
++        # Decouple JIT compilation from the execution wall-clock timeout
++        mod, _ = self.get_or_compile_module(wasm_bytes)
++        return self._execute_compiled_module(mod, input_bytes, effective_limits)
++
+     async def run(
+         self,
+         wasm_bytes: bytes | bytearray,
+@@ -402,13 +430,24 @@ class TierAWasmRunner:
+     ) -> WasmRunResult:
+         """Asynchronously execute a Tier A WebAssembly module bounded by asyncio.timeout."""
+         effective_limits = limits or WasmRunLimits()
++
++        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
++            msg = (
++                f"Input payload ({len(input_bytes)} bytes) exceeds "
++                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
++            )
++            raise WasmRunError(msg, code="SCRIPT_TRAP")
++
++        # Compile / fetch cached module outside the execution wall-clock timeout
++        mod, _ = self.get_or_compile_module(wasm_bytes)
++
+         # Add safety margin to the outer asyncio timeout so the inner epoch interruption fires first
+         guard_timeout_sec = (effective_limits.timeout_ms + 250) / 1000.0
+         try:
+             async with asyncio.timeout(guard_timeout_sec):
+                 return await asyncio.to_thread(
+-                    self.run_sync,
+-                    wasm_bytes,
++                    self._execute_compiled_module,
++                    mod,
+                     input_bytes,
+                     effective_limits,
+                 )
+@@ -426,6 +465,7 @@ class TierAWasmRunner:
+             "max_memory_bytes": _MAX_PERMITTED_MEMORY_BYTES,
+             "timeout_ms": _MAX_PERMITTED_TIMEOUT_MS,
+             "cached_modules": cached_count,
++            "cache_maxsize": self._cache.maxsize,
+         }
+ 
+     def get_status(self) -> dict[str, Any]:
+diff --git a/kanban/tests/sandbox/test_wasm_runner.py b/kanban/tests/sandbox/test_wasm_runner.py
+index 81e46345..2bc488bd 100644
+--- a/kanban/tests/sandbox/test_wasm_runner.py
++++ b/kanban/tests/sandbox/test_wasm_runner.py
+@@ -305,31 +305,134 @@ async def test_unavailable_tier_b_runner() -> None:
+ 
+ 
+ def test_module_lru_and_cache_coverage() -> None:
+-    """Validate LRU eviction and cache retrieval branches."""
++    """Validate LRU eviction, engine_id scoping, and cache retrieval branches."""
++    with pytest.raises(ValueError, match="maxsize must be >= 1"):
++        _ModuleLRU(maxsize=0)
++
+     lru = _ModuleLRU(maxsize=2)
+-    m1 = wasmtime.Module(wasmtime.Engine(), _read_fixture("echo_cvss.wasm"))
+-    m2 = wasmtime.Module(wasmtime.Engine(), _read_fixture("infinite_loop.wasm"))
+-    m3 = wasmtime.Module(wasmtime.Engine(), _read_fixture("mem_grow_64mb.wasm"))
+-
+-    lru.put(b"1" * 32, m1)
+-    lru.put(b"2" * 32, m2)
+-    assert lru.get(b"1" * 32) is m1
+-    # Adding third item evicts least-recently used (key 2)
+-    lru.put(b"3" * 32, m3)
+-    assert lru.get(b"3" * 32) is m3
+-    assert lru.get(b"2" * 32) is None
++    assert lru.maxsize == 2
++    e1 = wasmtime.Engine()
++    e2 = wasmtime.Engine()
++    m1 = wasmtime.Module(e1, _read_fixture("echo_cvss.wasm"))
++    m2 = wasmtime.Module(e1, _read_fixture("infinite_loop.wasm"))
++    m3 = wasmtime.Module(e1, _read_fixture("mem_grow_64mb.wasm"))
++    m1_e2 = wasmtime.Module(e2, _read_fixture("echo_cvss.wasm"))
++
++    k1 = (id(e1), b"1" * 32)
++    k2 = (id(e1), b"2" * 32)
++    k3 = (id(e1), b"3" * 32)
++    k1_e2 = (id(e2), b"1" * 32)
++
++    lru.put(k1, m1)
++    lru.put(k2, m2)
++    assert lru.get(k1) is m1
++    # Distinct engine_id with same sha256 does not collide
++    assert lru.get(k1_e2) is None
++    # Adding third item evicts least-recently used (k2)
++    lru.put(k3, m3)
++    assert lru.get(k3) is m3
++    assert lru.get(k2) is None
++    lru.put(k1_e2, m1_e2)
++    assert lru.get(k1_e2) is m1_e2
++    assert len(lru) == 2
+     lru.clear()
+-    assert lru.get(b"1" * 32) is None
++    assert lru.get(k1) is None
++    assert len(lru) == 0
+ 
+-    # Test runner get_or_compile_module cache hit branch
++    # Test runner get_or_compile_module cache hit branch without re-JIT
+     runner = TierAWasmRunner.get_instance()
+     wasm_bytes = _read_fixture("echo_cvss.wasm")
+     mod1, h1 = runner.get_or_compile_module(wasm_bytes)
+-    mod2, h2 = runner.get_or_compile_module(wasm_bytes)
++    with patch("wasmtime.Module", side_effect=AssertionError("Must not re-JIT cached module")):
++        mod2, h2 = runner.get_or_compile_module(wasm_bytes)
++        assert runner.validate_module(wasm_bytes) == h1
+     assert mod1 is mod2
+     assert h1 == h2
+ 
+ 
++def test_module_lru_boundary_maxsize_64_eviction() -> None:
++    """Boundary: distinct (engine_id, wasm_sha256) entries remain bounded at maxsize=64."""
++    runner = TierAWasmRunner()
++    diag = runner.get_diagnostics_snapshot()
++    assert diag["cache_maxsize"] == 64
++
++    total_modules = 80
++    wasm_blobs: list[bytes] = []
++    hashes: list[bytes] = []
++
++    for idx in range(total_modules):
++        wat = f"""
++        (module
++          (import "env" "kb_output" (func $kb_output (param i32 i32)))
++          (memory (export "memory") 1)
++          (data (i32.const 1024) "{{\\"idx\\":{idx}}}")
++          (func (export "kb_alloc") (param i32) (result i32) i32.const 2048)
++          (func (export "kb_run") (param i32 i32) (result i32)
++            (call $kb_output (i32.const 1024) (i32.const {len(f'{{"idx":{idx}}}')}))
++            i32.const 0
++          )
++        )
++        """
++        blob = bytes(wasmtime.wat2wasm(wat))
++        wasm_blobs.append(blob)
++        _, sha = runner.get_or_compile_module(blob)
++        hashes.append(sha)
++        assert runner.get_diagnostics_snapshot()["cached_modules"] <= 64
++
++    # Cache size must be capped strictly at 64
++    assert runner.get_diagnostics_snapshot()["cached_modules"] == 64
++
++    # Oldest 16 entries (0..15) must have been evicted
++    for evicted_idx in range(total_modules - 64):
++        assert not runner.is_module_cached(hashes[evicted_idx])
++
++    # Most recent 64 entries (16..79) must still be cached and execute without re-JIT
++    with patch("wasmtime.Module", side_effect=AssertionError("Recent 64 modules must hit cache")):
++        for retained_idx in range(total_modules - 64, total_modules):
++            assert runner.is_module_cached(hashes[retained_idx])
++            res = runner.run_sync(wasm_blobs[retained_idx], b"{}")
++            assert json.loads(res.output_bytes.decode("utf-8")) == {"idx": retained_idx}
++
++
++@pytest.mark.asyncio
++async def test_jit_compile_time_decoupled_from_execution_timeout() -> None:
++    """Slow JIT compilation must not consume the execution wall-clock timeout."""
++    runner = TierAWasmRunner()
++    wat = """
++    (module
++      (import "env" "kb_output" (func $kb_output (param i32 i32)))
++      (memory (export "memory") 1)
++      (data (i32.const 1024) "{\\"ok\\":true}")
++      (func (export "kb_alloc") (param i32) (result i32) i32.const 2048)
++      (func (export "kb_run") (param i32 i32) (result i32)
++        (call $kb_output (i32.const 1024) (i32.const 11))
++        i32.const 0
++      )
++    )
++    """
++    wasm_bytes = bytes(wasmtime.wat2wasm(wat))
++    real_module_cls = wasmtime.Module
++    compile_calls = 0
++
++    def slow_module(engine: wasmtime.Engine, binary: bytes) -> wasmtime.Module:
++        nonlocal compile_calls
++        compile_calls += 1
++        time.sleep(0.08)  # 80ms simulated cold Cranelift JIT, > 25ms timeout_ms
++        return real_module_cls(engine, binary)
++
++    with patch("wasmtime.Module", side_effect=slow_module):
++        res_sync = runner.run_sync(wasm_bytes, b"{}", limits=WasmRunLimits(timeout_ms=25))
++        assert json.loads(res_sync.output_bytes.decode("utf-8")) == {"ok": True}
++        assert res_sync.duration_ms < 25.0
++        assert compile_calls == 1
++
++        # Second invocation (async run) must hit cache and not re-compile
++        res_async = await runner.run(wasm_bytes, b"{}", limits=WasmRunLimits(timeout_ms=25))
++        assert json.loads(res_async.output_bytes.decode("utf-8")) == {"ok": True}
++        assert res_async.duration_ms < 25.0
++        assert compile_calls == 1
++
++
+ def test_empty_output_guest() -> None:
+     """Validate guest module returning exit code 0 without calling kb_output."""
+     runner = TierAWasmRunner.get_instance()
+@@ -441,3 +544,50 @@ def test_invalid_kb_output_pointers_trap() -> None:
+         runner.run_sync(wasm_bytes, b"{}")
+     assert exc_info.value.code == "SCRIPT_TRAP"
+     assert "out-of-bounds pointer or length" in exc_info.value.message
++
++    # Negative pointer passed to kb_output
++    wat_neg_ptr = """
++    (module
++      (import "env" "kb_output" (func $kb_output (param i32 i32)))
++      (memory (export "memory") 1)
++      (func (export "kb_alloc") (param i32) (result i32) i32.const 0)
++      (func (export "kb_run") (param i32 i32) (result i32)
++        (call $kb_output (i32.const -1) (i32.const 4))
++        i32.const 0
++      )
++    )
++    """
++    with pytest.raises(WasmRunError) as neg_err:
++        runner.run_sync(wasmtime.wat2wasm(wat_neg_ptr), b"{}")
++    assert neg_err.value.code == "SCRIPT_TRAP"
++    assert "out-of-bounds pointer or length" in neg_err.value.message
++
++    # Guest kb_alloc returning negative pointer
++    wat_bad_alloc = """
++    (module
++      (import "env" "kb_output" (func $kb_output (param i32 i32)))
++      (memory (export "memory") 1)
++      (func (export "kb_alloc") (param i32) (result i32) i32.const -4)
++      (func (export "kb_run") (param i32 i32) (result i32) i32.const 0)
++    )
++    """
++    with pytest.raises(WasmRunError) as alloc_err:
++        runner.run_sync(wasmtime.wat2wasm(wat_bad_alloc), b"{}")
++    assert alloc_err.value.code == "SCRIPT_TRAP"
++    assert "kb_alloc" in alloc_err.value.message
++
++
++@pytest.mark.asyncio
++async def test_async_input_bounds_and_status_alias() -> None:
++    """Validate async run input size cap and get_status diagnostics alias."""
++    runner = TierAWasmRunner.get_instance()
++    echo_wasm = _read_fixture("echo_cvss.wasm")
++
++    with pytest.raises(WasmRunError) as exc_info:
++        await runner.run(echo_wasm, b"x" * 262_145)
++    assert exc_info.value.code == "SCRIPT_TRAP"
++    assert "exceeds maximum permitted" in exc_info.value.message
++
++    status = runner.get_status()
++    assert status == runner.get_diagnostics_snapshot()
++    assert status["cache_maxsize"] == 64
+diff --git a/kanban/tests/workflows/test_dry_run.py b/kanban/tests/workflows/test_dry_run.py
+index bdc466e2..9475de46 100644
+--- a/kanban/tests/workflows/test_dry_run.py
++++ b/kanban/tests/workflows/test_dry_run.py
+@@ -971,3 +971,188 @@ async def test_dry_run_wasm_exceptions_and_mutation_errors(
+ 
+     await session.delete(exc_hook)
+     await session.commit()
++
++
++@pytest.mark.asyncio
++async def test_dry_run_reuses_cached_wasm_module_by_sha256(
++    dry_run_env: dict[str, Any],
++    as_principal: Any,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive: repeated dry-run calls reuse cached wasmtime.Module by sha256 and commit."""
++    from kanban.sandbox.wasm_runner import TierAWasmRunner
++
++    api_env: ApiEnv = dry_run_env["api_env"]
++    admin: SeededUser = dry_run_env["admin"]
++    session: AsyncSession = api_env.seed
++    project_id: uuid.UUID = dry_run_env["project_id"]
++    states: dict[str, WorkflowState] = dry_run_env["states"]
++
++    in_progress = states["In Progress"]
++    in_qa = states["In QA"]
++
++    h_val = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        from_state_id=in_progress.id,
++        to_state_id=in_qa.id,
++        sort_rank="0000000000000001",
++        name="Cached Validator",
++        hook_kind="sync_validator",
++        is_enabled=True,
++        wasm_module_sha256=dry_run_env["pass_sha"],
++        failure_policy="fail_closed",
++        manifest_sha256=compute_hook_manifest_sha256(
++            from_state_id=in_progress.id,
++            to_state_id=in_qa.id,
++            hook_kind="sync_validator",
++            wasm_module_sha256=dry_run_env["pass_sha"],
++            failure_policy="fail_closed",
++        ),
++    )
++    h_mut = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        from_state_id=in_progress.id,
++        to_state_id=in_qa.id,
++        sort_rank="0000000000000002",
++        name="Cached Mutator",
++        hook_kind="sync_mutator",
++        is_enabled=True,
++        wasm_module_sha256=dry_run_env["mutate_sha"],
++        allowed_mutable_fields=["priority"],
++        failure_policy="fail_closed",
++        manifest_sha256=compute_hook_manifest_sha256(
++            from_state_id=in_progress.id,
++            to_state_id=in_qa.id,
++            hook_kind="sync_mutator",
++            wasm_module_sha256=dry_run_env["mutate_sha"],
++            allowed_mutable_fields=["priority"],
++            failure_policy="fail_closed",
++        ),
++    )
++    session.add_all([h_val, h_mut])
++    await session.commit()
++
++    runner = TierAWasmRunner.get_instance()
++    runner.clear_module_cache()
++
++    compile_count = 0
++    real_module = wasmtime.Module
++
++    def counting_module(engine: wasmtime.Engine, binary: bytes) -> wasmtime.Module:
++        nonlocal compile_count
++        compile_count += 1
++        return real_module(engine, binary)
++
++    monkeypatch.setattr(wasmtime, "Module", counting_module)
++
++    client: httpx.AsyncClient = as_principal(admin, aal_level=2)
++    payload = {
++        "from_state": "In Progress",
++        "to_state": "In QA",
++        "sample_ticket": {
++            "summary": "Cache Reuse Ticket",
++            "description_markdown": "Verify cached module reuse",
++            "priority": "medium",
++            "labels": [],
++        },
++    }
++
++    # First dry-run compiles both unique modules once (2 total compiles)
++    resp1 = await client.post("/api/v1/projects/DRPROJ/workflow-hooks/dry-run", json=payload)
++    assert resp1.status_code == 200
++    assert resp1.json()["would_commit"] is True
++    assert compile_count == 2
++
++    # Subsequent dry-runs hit the (engine_id, wasm_sha256) LRU cache with zero re-JIT
++    for _ in range(3):
++        resp_n = await client.post("/api/v1/projects/DRPROJ/workflow-hooks/dry-run", json=payload)
++        assert resp_n.status_code == 200
++        body = resp_n.json()
++        assert body["would_commit"] is True
++        assert body["steps"][0]["result"] == "allowed"
++        assert body["steps"][1]["result"] == "mutated"
++
++    assert compile_count == 2
++    assert runner.is_module_cached(dry_run_env["pass_sha"])
++    assert runner.is_module_cached(dry_run_env["mutate_sha"])
++
++
++@pytest.mark.asyncio
++async def test_dry_run_infinite_loop_fuel_exhaustion_fails_closed(
++    dry_run_env: dict[str, Any],
++    as_principal: Any,
++) -> None:
++    """Negative: hostile infinite-loop WASM module traps on <= 50M fuel (fail_closed -> would_commit False)."""
++    api_env: ApiEnv = dry_run_env["api_env"]
++    admin: SeededUser = dry_run_env["admin"]
++    session: AsyncSession = api_env.seed
++    project_id: uuid.UUID = dry_run_env["project_id"]
++    states: dict[str, WorkflowState] = dry_run_env["states"]
++
++    in_progress = states["In Progress"]
++    in_qa = states["In QA"]
++
++    infinite_loop_wat = """(module
++  (import "env" "kb_output" (func $kb_output (param i32 i32)))
++  (memory (export "memory") 1)
++  (func (export "kb_alloc") (param $len i32) (result i32) i32.const 1024)
++  (func (export "kb_run") (param $ptr i32) (param $len i32) (result i32)
++    (loop $inf
++      br $inf
++    )
++    i32.const 0
++  )
++)
++"""
++    loop_wasm = bytes(wasmtime.wat2wasm(infinite_loop_wat))
++    loop_sha = await _seed_approved_wasm(
++        session, api_env.workspace_id, project_id, admin.id, "infinite_loop.wasm", loop_wasm
++    )
++
++    h_loop = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        from_state_id=in_progress.id,
++        to_state_id=in_qa.id,
++        sort_rank="0000000000000001",
++        name="Hostile Infinite Loop Hook",
++        hook_kind="sync_validator",
++        is_enabled=True,
++        wasm_module_sha256=loop_sha,
++        failure_policy="fail_closed",
++        manifest_sha256=compute_hook_manifest_sha256(
++            from_state_id=in_progress.id,
++            to_state_id=in_qa.id,
++            hook_kind="sync_validator",
++            wasm_module_sha256=loop_sha,
++            failure_policy="fail_closed",
++        ),
++    )
++    session.add(h_loop)
++    await session.commit()
++
++    client: httpx.AsyncClient = as_principal(admin, aal_level=2)
++    resp = await client.post(
++        "/api/v1/projects/DRPROJ/workflow-hooks/dry-run",
++        json={
++            "from_state": "In Progress",
++            "to_state": "In QA",
++            "sample_ticket": {
++                "summary": "Infinite Loop Ticket",
++                "description_markdown": "Must trap on <= 50M fuel",
++                "priority": "medium",
++                "labels": [],
++            },
++        },
++    )
++    assert resp.status_code == 200
++    data = resp.json()
++    assert data["would_commit"] is False
++    assert len(data["steps"]) == 1
++    assert data["steps"][0]["result"] == "error"
++    assert "fuel" in (data["steps"][0].get("reason") or "").lower()
+diff --git a/kanban/workflows/dry_run.py b/kanban/workflows/dry_run.py
+index 81e8d6f3..7e148079 100644
+--- a/kanban/workflows/dry_run.py
++++ b/kanban/workflows/dry_run.py
+@@ -409,9 +409,11 @@ async def run_dry_run(
+                 input_json_bytes = json.dumps(hook_input, separators=(",", ":")).encode("utf-8")
+                 t0 = time.perf_counter()
+                 try:
+-                    remaining_ms = max(1.0, (SYNC_HOOK_BUDGET_US - cumulative_us) / 1000.0)
+-                    timeout_int = max(1, int(remaining_ms))
+-                    limits = WasmRunLimits(timeout_ms=min(500, timeout_int))
++                    # Pre-compile / warm the (engine_id, sha256) LRU cache before starting the
++                    # execution stopwatch so JIT compilation is decoupled from the 500ms timeout.
++                    runner.get_or_compile_module(wasm_bytes)
++                    limits = WasmRunLimits()
++                    t0 = time.perf_counter()
+                     res = runner.run_sync(wasm_bytes, input_json_bytes, limits=limits)
+                     raw_dur_ms = getattr(res, "duration_ms", None)
+                     hook_ms = (

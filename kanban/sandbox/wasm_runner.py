@@ -20,12 +20,15 @@ from kanban.api.problems import ProblemException
 _MAX_PERMITTED_FUEL: Final[int] = 50_000_000
 _MAX_PERMITTED_MEMORY_BYTES: Final[int] = 33_554_432
 _MAX_PERMITTED_TIMEOUT_MS: Final[int] = 500
+_MODULE_CACHE_MAXSIZE: Final[int] = 64
 _MIN_WASM_LEN: Final[int] = 8
 _MAX_WASM_LEN: Final[int] = 1_048_576
 _MAX_MEMORY_PAGES: Final[int] = 512
 _MAX_INPUT_PAYLOAD_BYTES: Final[int] = 262_144
 _MAX_OUTPUT_PAYLOAD_BYTES: Final[int] = 65_536
 _MEMORY_LIMIT_EXIT_CODE: Final[int] = 2
+
+ModuleCacheKey = tuple[int, bytes]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,25 +106,37 @@ class UnavailableTierBRunner:
 
 
 class _ModuleLRU:
-    """Thread-safe LRU cache for pre-compiled wasmtime.Module instances."""
+    """Thread-safe bounded LRU cache for pre-compiled wasmtime.Module instances.
 
-    def __init__(self, maxsize: int = 128) -> None:
+    Entries are keyed by ``(engine_id, wasm_sha256)`` so compiled modules are
+    never shared across distinct Wasmtime engines.
+    """
+
+    def __init__(self, maxsize: int = _MODULE_CACHE_MAXSIZE) -> None:
+        if maxsize <= 0:
+            msg = f"maxsize must be >= 1 (got {maxsize})"
+            raise ValueError(msg)
         self._maxsize = maxsize
-        self._cache: OrderedDict[bytes, wasmtime.Module] = OrderedDict()
+        self._cache: OrderedDict[ModuleCacheKey, wasmtime.Module] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, sha256_hash: bytes) -> wasmtime.Module | None:
+    @property
+    def maxsize(self) -> int:
+        """Maximum number of compiled modules retained in the LRU cache."""
+        return self._maxsize
+
+    def get(self, key: ModuleCacheKey) -> wasmtime.Module | None:
         with self._lock:
-            if sha256_hash in self._cache:
-                self._cache.move_to_end(sha256_hash)
-                return self._cache[sha256_hash]
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return self._cache[key]
             return None
 
-    def put(self, sha256_hash: bytes, module: wasmtime.Module) -> None:
+    def put(self, key: ModuleCacheKey, module: wasmtime.Module) -> None:
         with self._lock:
-            self._cache[sha256_hash] = module
-            self._cache.move_to_end(sha256_hash)
-            if len(self._cache) > self._maxsize:
+            self._cache[key] = module
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._maxsize:
                 self._cache.popitem(last=False)
 
     def clear(self) -> None:
@@ -150,7 +165,8 @@ class TierAWasmRunner:
         cfg.cranelift_nan_canonicalization = True
 
         self._engine = wasmtime.Engine(cfg)
-        self._cache = _ModuleLRU(maxsize=128)
+        self._engine_id: int = id(self._engine)
+        self._cache = _ModuleLRU(maxsize=_MODULE_CACHE_MAXSIZE)
         self._ticker_stop = threading.Event()
         self._ticker_thread = threading.Thread(
             target=self._epoch_ticker,
@@ -174,42 +190,21 @@ class TierAWasmRunner:
             time.sleep(0.005)
             self._engine.increment_epoch()
 
-    def validate_module(self, wasm_bytes: bytes | bytearray) -> bytes:  # noqa: C901
-        """Validate binary structure, exports, imports, and memory bounds, returning sha256."""
-        if len(wasm_bytes) < _MIN_WASM_LEN or len(wasm_bytes) > _MAX_WASM_LEN:
-            msg = (
-                f"WebAssembly binary length ({len(wasm_bytes)}) "
-                f"outside permitted range [{_MIN_WASM_LEN}, {_MAX_WASM_LEN}]"
-            )
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
-
-        try:
-            mod = wasmtime.Module(self._engine, bytes(wasm_bytes))
-        except Exception as ex:
-            msg = f"Failed to compile WebAssembly binary: {ex}"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
-
-        # Verify Zero Host Capabilities: only env.kb_output allowed
+    @staticmethod
+    def _validate_compiled_module_abi(mod: wasmtime.Module) -> None:
+        """Verify zero host capabilities, guest ABI exports, and memory page bounds."""
         for imp in mod.imports:
             if imp.module != "env" or imp.name != "kb_output":
                 msg = f"Forbidden host import detected: '{imp.module}.{imp.name}'"
                 raise WasmRunError(msg, code="WASM_FORBIDDEN_IMPORT")
 
-        # Verify guest ABI exports: memory, kb_alloc, kb_run
         export_names = {exp.name: exp for exp in mod.exports}
-        if "memory" not in export_names:
-            msg = "Missing required WebAssembly export: 'memory'"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
-        if "kb_alloc" not in export_names:
-            msg = "Missing required WebAssembly export: 'kb_alloc'"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
-        if "kb_run" not in export_names:
-            msg = "Missing required WebAssembly export: 'kb_run'"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+        for required_export in ("memory", "kb_alloc", "kb_run"):
+            if required_export not in export_names:
+                msg = f"Missing required WebAssembly export: '{required_export}'"
+                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
 
-        # Verify memory limits <= 512 64KiB pages (32 MiB)
-        mem_exp = export_names["memory"]
-        mem_type = mem_exp.type
+        mem_type = export_names["memory"].type
         if isinstance(mem_type, wasmtime.MemoryType):
             if mem_type.limits.min > _MAX_MEMORY_PAGES:
                 msg = (
@@ -224,42 +219,57 @@ class TierAWasmRunner:
                 )
                 raise WasmRunError(msg, code="SCRIPT_MEMORY_LIMIT")
 
+    def _compile_and_validate_module(
+        self, wasm_bytes: bytes | bytearray
+    ) -> tuple[wasmtime.Module, bytes]:
+        """Validate binary structure and ABI, caching compiled modules by (engine_id, sha256)."""
+        if len(wasm_bytes) < _MIN_WASM_LEN or len(wasm_bytes) > _MAX_WASM_LEN:
+            msg = (
+                f"WebAssembly binary length ({len(wasm_bytes)}) "
+                f"outside permitted range [{_MIN_WASM_LEN}, {_MAX_WASM_LEN}]"
+            )
+            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+
         sha256_hash = hashlib.sha256(wasm_bytes).digest()
-        self._cache.put(sha256_hash, mod)
+        cache_key: ModuleCacheKey = (self._engine_id, sha256_hash)
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached, sha256_hash
+
+        try:
+            mod = wasmtime.Module(self._engine, bytes(wasm_bytes))
+        except Exception as ex:
+            msg = f"Failed to compile WebAssembly binary: {ex}"
+            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
+
+        self._validate_compiled_module_abi(mod)
+        self._cache.put(cache_key, mod)
+        return mod, sha256_hash
+
+    def clear_module_cache(self) -> None:
+        """Evict all cached compiled modules for this runner."""
+        self._cache.clear()
+
+    def is_module_cached(self, wasm_sha256: bytes) -> bool:
+        """Return True if a compiled module for (engine_id, wasm_sha256) is cached."""
+        return self._cache.get((self._engine_id, wasm_sha256)) is not None
+
+    def validate_module(self, wasm_bytes: bytes | bytearray) -> bytes:
+        """Validate binary structure, exports, imports, and memory bounds, returning sha256."""
+        _, sha256_hash = self._compile_and_validate_module(wasm_bytes)
         return sha256_hash
 
     def get_or_compile_module(self, wasm_bytes: bytes | bytearray) -> tuple[wasmtime.Module, bytes]:
         """Retrieve pre-compiled Module from LRU cache or compile and validate."""
-        sha256_hash = hashlib.sha256(wasm_bytes).digest()
-        cached = self._cache.get(sha256_hash)
-        if cached is not None:
-            return cached, sha256_hash
+        return self._compile_and_validate_module(wasm_bytes)
 
-        self.validate_module(wasm_bytes)
-        mod = self._cache.get(sha256_hash)
-        if mod is None:
-            mod = wasmtime.Module(self._engine, bytes(wasm_bytes))
-            self._cache.put(sha256_hash, mod)
-        return mod, sha256_hash
-
-    def run_sync(  # noqa: C901, PLR0912, PLR0915
+    def _execute_compiled_module(  # noqa: C901, PLR0912, PLR0915
         self,
-        wasm_bytes: bytes | bytearray,
+        mod: wasmtime.Module,
         input_bytes: bytes,
-        limits: WasmRunLimits | None = None,
+        effective_limits: WasmRunLimits,
     ) -> WasmRunResult:
-        """Execute a Tier A WebAssembly module synchronously under strict limits."""
-        effective_limits = limits or WasmRunLimits()
-
-        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
-            msg = (
-                f"Input payload ({len(input_bytes)} bytes) exceeds "
-                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
-            )
-            raise WasmRunError(msg, code="SCRIPT_TRAP")
-
-        mod, _ = self.get_or_compile_module(wasm_bytes)
-
+        """Execute a pre-compiled Module with timeout scoped to instantiate + guest call."""
         store = wasmtime.Store(self._engine)
         store.set_fuel(effective_limits.max_fuel)
         store.set_limits(
@@ -270,7 +280,6 @@ class TierAWasmRunner:
             memories=1,
         )
         ticks = max(2, math.ceil(effective_limits.timeout_ms / 5.0) + 1)
-        store.set_epoch_deadline(ticks)
 
         captured_output: list[bytes] = []
         output_too_large: list[bool] = []
@@ -309,28 +318,24 @@ class TierAWasmRunner:
         output_type = wasmtime.FuncType([wasmtime.ValType.i32(), wasmtime.ValType.i32()], [])
         linker.define_func("env", "kb_output", output_type, host_kb_output, access_caller=True)
 
-        try:
-            instance = linker.instantiate(store, mod)
-        except wasmtime.WasmtimeError as ex:
-            msg = f"Failed to instantiate WebAssembly module: {ex}"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
-
-        exports = instance.exports(store)
-        kb_alloc = exports["kb_alloc"]
-        kb_run = exports["kb_run"]
-        memory = exports["memory"]
-
-        if not isinstance(kb_alloc, wasmtime.Func) or not isinstance(kb_run, wasmtime.Func):
-            msg = "Exports 'kb_alloc' and 'kb_run' must be functions"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
-
-        if not isinstance(memory, wasmtime.Memory):
-            msg = "Exported 'memory' is not a valid Memory object"
-            raise WasmRunError(msg, code="WASM_BINARY_INVALID")
-
+        # Start the execution wall-clock timeout strictly around Linker.instantiate + guest call
         store.set_epoch_deadline(ticks)
         start_time = time.perf_counter()
         try:
+            instance = linker.instantiate(store, mod)
+            exports = instance.exports(store)
+            kb_alloc = exports["kb_alloc"]
+            kb_run = exports["kb_run"]
+            memory = exports["memory"]
+
+            if not isinstance(kb_alloc, wasmtime.Func) or not isinstance(kb_run, wasmtime.Func):
+                msg = "Exports 'kb_alloc' and 'kb_run' must be functions"
+                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+
+            if not isinstance(memory, wasmtime.Memory):
+                msg = "Exported 'memory' is not a valid Memory object"
+                raise WasmRunError(msg, code="WASM_BINARY_INVALID")
+
             # Allocate guest buffer and copy input bytes
             alloc_ptr = kb_alloc(store, len(input_bytes))
             if not (
@@ -362,6 +367,9 @@ class TierAWasmRunner:
                 raise WasmRunError(msg, code="SCRIPT_MEMORY_LIMIT") from trap
             msg = f"WebAssembly execution trapped: {trap}"
             raise WasmRunError(msg, code="SCRIPT_TRAP") from trap
+        except wasmtime.WasmtimeError as ex:
+            msg = f"Failed to instantiate WebAssembly module: {ex}"
+            raise WasmRunError(msg, code="WASM_BINARY_INVALID") from ex
 
         duration_ms = (time.perf_counter() - start_time) * 1000.0
         fuel_consumed = effective_limits.max_fuel - store.get_fuel()
@@ -393,6 +401,26 @@ class TierAWasmRunner:
             duration_ms=duration_ms,
         )
 
+    def run_sync(
+        self,
+        wasm_bytes: bytes | bytearray,
+        input_bytes: bytes,
+        limits: WasmRunLimits | None = None,
+    ) -> WasmRunResult:
+        """Execute a Tier A WebAssembly module synchronously under strict limits."""
+        effective_limits = limits or WasmRunLimits()
+
+        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
+            msg = (
+                f"Input payload ({len(input_bytes)} bytes) exceeds "
+                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
+            )
+            raise WasmRunError(msg, code="SCRIPT_TRAP")
+
+        # Decouple JIT compilation from the execution wall-clock timeout
+        mod, _ = self.get_or_compile_module(wasm_bytes)
+        return self._execute_compiled_module(mod, input_bytes, effective_limits)
+
     async def run(
         self,
         wasm_bytes: bytes | bytearray,
@@ -402,13 +430,24 @@ class TierAWasmRunner:
     ) -> WasmRunResult:
         """Asynchronously execute a Tier A WebAssembly module bounded by asyncio.timeout."""
         effective_limits = limits or WasmRunLimits()
+
+        if len(input_bytes) > _MAX_INPUT_PAYLOAD_BYTES:
+            msg = (
+                f"Input payload ({len(input_bytes)} bytes) exceeds "
+                f"maximum permitted {_MAX_INPUT_PAYLOAD_BYTES} bytes"
+            )
+            raise WasmRunError(msg, code="SCRIPT_TRAP")
+
+        # Compile / fetch cached module outside the execution wall-clock timeout
+        mod, _ = self.get_or_compile_module(wasm_bytes)
+
         # Add safety margin to the outer asyncio timeout so the inner epoch interruption fires first
         guard_timeout_sec = (effective_limits.timeout_ms + 250) / 1000.0
         try:
             async with asyncio.timeout(guard_timeout_sec):
                 return await asyncio.to_thread(
-                    self.run_sync,
-                    wasm_bytes,
+                    self._execute_compiled_module,
+                    mod,
                     input_bytes,
                     effective_limits,
                 )
@@ -426,6 +465,7 @@ class TierAWasmRunner:
             "max_memory_bytes": _MAX_PERMITTED_MEMORY_BYTES,
             "timeout_ms": _MAX_PERMITTED_TIMEOUT_MS,
             "cached_modules": cached_count,
+            "cache_maxsize": self._cache.maxsize,
         }
 
     def get_status(self) -> dict[str, Any]:

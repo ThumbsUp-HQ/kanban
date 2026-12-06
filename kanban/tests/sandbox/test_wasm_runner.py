@@ -305,29 +305,132 @@ async def test_unavailable_tier_b_runner() -> None:
 
 
 def test_module_lru_and_cache_coverage() -> None:
-    """Validate LRU eviction and cache retrieval branches."""
+    """Validate LRU eviction, engine_id scoping, and cache retrieval branches."""
+    with pytest.raises(ValueError, match="maxsize must be >= 1"):
+        _ModuleLRU(maxsize=0)
+
     lru = _ModuleLRU(maxsize=2)
-    m1 = wasmtime.Module(wasmtime.Engine(), _read_fixture("echo_cvss.wasm"))
-    m2 = wasmtime.Module(wasmtime.Engine(), _read_fixture("infinite_loop.wasm"))
-    m3 = wasmtime.Module(wasmtime.Engine(), _read_fixture("mem_grow_64mb.wasm"))
+    assert lru.maxsize == 2
+    e1 = wasmtime.Engine()
+    e2 = wasmtime.Engine()
+    m1 = wasmtime.Module(e1, _read_fixture("echo_cvss.wasm"))
+    m2 = wasmtime.Module(e1, _read_fixture("infinite_loop.wasm"))
+    m3 = wasmtime.Module(e1, _read_fixture("mem_grow_64mb.wasm"))
+    m1_e2 = wasmtime.Module(e2, _read_fixture("echo_cvss.wasm"))
 
-    lru.put(b"1" * 32, m1)
-    lru.put(b"2" * 32, m2)
-    assert lru.get(b"1" * 32) is m1
-    # Adding third item evicts least-recently used (key 2)
-    lru.put(b"3" * 32, m3)
-    assert lru.get(b"3" * 32) is m3
-    assert lru.get(b"2" * 32) is None
+    k1 = (id(e1), b"1" * 32)
+    k2 = (id(e1), b"2" * 32)
+    k3 = (id(e1), b"3" * 32)
+    k1_e2 = (id(e2), b"1" * 32)
+
+    lru.put(k1, m1)
+    lru.put(k2, m2)
+    assert lru.get(k1) is m1
+    # Distinct engine_id with same sha256 does not collide
+    assert lru.get(k1_e2) is None
+    # Adding third item evicts least-recently used (k2)
+    lru.put(k3, m3)
+    assert lru.get(k3) is m3
+    assert lru.get(k2) is None
+    lru.put(k1_e2, m1_e2)
+    assert lru.get(k1_e2) is m1_e2
+    assert len(lru) == 2
     lru.clear()
-    assert lru.get(b"1" * 32) is None
+    assert lru.get(k1) is None
+    assert len(lru) == 0
 
-    # Test runner get_or_compile_module cache hit branch
+    # Test runner get_or_compile_module cache hit branch without re-JIT
     runner = TierAWasmRunner.get_instance()
     wasm_bytes = _read_fixture("echo_cvss.wasm")
     mod1, h1 = runner.get_or_compile_module(wasm_bytes)
-    mod2, h2 = runner.get_or_compile_module(wasm_bytes)
+    with patch("wasmtime.Module", side_effect=AssertionError("Must not re-JIT cached module")):
+        mod2, h2 = runner.get_or_compile_module(wasm_bytes)
+        assert runner.validate_module(wasm_bytes) == h1
     assert mod1 is mod2
     assert h1 == h2
+
+
+def test_module_lru_boundary_maxsize_64_eviction() -> None:
+    """Boundary: distinct (engine_id, wasm_sha256) entries remain bounded at maxsize=64."""
+    runner = TierAWasmRunner()
+    diag = runner.get_diagnostics_snapshot()
+    assert diag["cache_maxsize"] == 64
+
+    total_modules = 80
+    wasm_blobs: list[bytes] = []
+    hashes: list[bytes] = []
+
+    for idx in range(total_modules):
+        wat = f"""
+        (module
+          (import "env" "kb_output" (func $kb_output (param i32 i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 1024) "{{\\"idx\\":{idx}}}")
+          (func (export "kb_alloc") (param i32) (result i32) i32.const 2048)
+          (func (export "kb_run") (param i32 i32) (result i32)
+            (call $kb_output (i32.const 1024) (i32.const {len(f'{{"idx":{idx}}}')}))
+            i32.const 0
+          )
+        )
+        """
+        blob = bytes(wasmtime.wat2wasm(wat))
+        wasm_blobs.append(blob)
+        _, sha = runner.get_or_compile_module(blob)
+        hashes.append(sha)
+        assert runner.get_diagnostics_snapshot()["cached_modules"] <= 64
+
+    # Cache size must be capped strictly at 64
+    assert runner.get_diagnostics_snapshot()["cached_modules"] == 64
+
+    # Oldest 16 entries (0..15) must have been evicted
+    for evicted_idx in range(total_modules - 64):
+        assert not runner.is_module_cached(hashes[evicted_idx])
+
+    # Most recent 64 entries (16..79) must still be cached and execute without re-JIT
+    with patch("wasmtime.Module", side_effect=AssertionError("Recent 64 modules must hit cache")):
+        for retained_idx in range(total_modules - 64, total_modules):
+            assert runner.is_module_cached(hashes[retained_idx])
+            res = runner.run_sync(wasm_blobs[retained_idx], b"{}")
+            assert json.loads(res.output_bytes.decode("utf-8")) == {"idx": retained_idx}
+
+
+@pytest.mark.asyncio
+async def test_jit_compile_time_decoupled_from_execution_timeout() -> None:
+    """Slow JIT compilation must not consume the execution wall-clock timeout."""
+    runner = TierAWasmRunner()
+    wat = """
+    (module
+      (import "env" "kb_output" (func $kb_output (param i32 i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 1024) "{\\"ok\\":true}")
+      (func (export "kb_alloc") (param i32) (result i32) i32.const 2048)
+      (func (export "kb_run") (param i32 i32) (result i32)
+        (call $kb_output (i32.const 1024) (i32.const 11))
+        i32.const 0
+      )
+    )
+    """
+    wasm_bytes = bytes(wasmtime.wat2wasm(wat))
+    real_module_cls = wasmtime.Module
+    compile_calls = 0
+
+    def slow_module(engine: wasmtime.Engine, binary: bytes) -> wasmtime.Module:
+        nonlocal compile_calls
+        compile_calls += 1
+        time.sleep(0.08)  # 80ms simulated cold Cranelift JIT, > 25ms timeout_ms
+        return real_module_cls(engine, binary)
+
+    with patch("wasmtime.Module", side_effect=slow_module):
+        res_sync = runner.run_sync(wasm_bytes, b"{}", limits=WasmRunLimits(timeout_ms=25))
+        assert json.loads(res_sync.output_bytes.decode("utf-8")) == {"ok": True}
+        assert res_sync.duration_ms < 25.0
+        assert compile_calls == 1
+
+        # Second invocation (async run) must hit cache and not re-compile
+        res_async = await runner.run(wasm_bytes, b"{}", limits=WasmRunLimits(timeout_ms=25))
+        assert json.loads(res_async.output_bytes.decode("utf-8")) == {"ok": True}
+        assert res_async.duration_ms < 25.0
+        assert compile_calls == 1
 
 
 def test_empty_output_guest() -> None:
@@ -441,3 +544,50 @@ def test_invalid_kb_output_pointers_trap() -> None:
         runner.run_sync(wasm_bytes, b"{}")
     assert exc_info.value.code == "SCRIPT_TRAP"
     assert "out-of-bounds pointer or length" in exc_info.value.message
+
+    # Negative pointer passed to kb_output
+    wat_neg_ptr = """
+    (module
+      (import "env" "kb_output" (func $kb_output (param i32 i32)))
+      (memory (export "memory") 1)
+      (func (export "kb_alloc") (param i32) (result i32) i32.const 0)
+      (func (export "kb_run") (param i32 i32) (result i32)
+        (call $kb_output (i32.const -1) (i32.const 4))
+        i32.const 0
+      )
+    )
+    """
+    with pytest.raises(WasmRunError) as neg_err:
+        runner.run_sync(wasmtime.wat2wasm(wat_neg_ptr), b"{}")
+    assert neg_err.value.code == "SCRIPT_TRAP"
+    assert "out-of-bounds pointer or length" in neg_err.value.message
+
+    # Guest kb_alloc returning negative pointer
+    wat_bad_alloc = """
+    (module
+      (import "env" "kb_output" (func $kb_output (param i32 i32)))
+      (memory (export "memory") 1)
+      (func (export "kb_alloc") (param i32) (result i32) i32.const -4)
+      (func (export "kb_run") (param i32 i32) (result i32) i32.const 0)
+    )
+    """
+    with pytest.raises(WasmRunError) as alloc_err:
+        runner.run_sync(wasmtime.wat2wasm(wat_bad_alloc), b"{}")
+    assert alloc_err.value.code == "SCRIPT_TRAP"
+    assert "kb_alloc" in alloc_err.value.message
+
+
+@pytest.mark.asyncio
+async def test_async_input_bounds_and_status_alias() -> None:
+    """Validate async run input size cap and get_status diagnostics alias."""
+    runner = TierAWasmRunner.get_instance()
+    echo_wasm = _read_fixture("echo_cvss.wasm")
+
+    with pytest.raises(WasmRunError) as exc_info:
+        await runner.run(echo_wasm, b"x" * 262_145)
+    assert exc_info.value.code == "SCRIPT_TRAP"
+    assert "exceeds maximum permitted" in exc_info.value.message
+
+    status = runner.get_status()
+    assert status == runner.get_diagnostics_snapshot()
+    assert status["cache_maxsize"] == 64

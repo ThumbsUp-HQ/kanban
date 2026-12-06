@@ -1,0 +1,111 @@
+=== UNIT TESTS + COVERAGE (kanban/tests/sandbox/test_wasm_runner.py kanban/tests/workflows/test_dry_run.py) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan617-6a8cb091/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan617-6a8cb091
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 28 items
+
+kanban/tests/sandbox/test_wasm_runner.py::test_wasm_run_limits_validation PASSED [  3%]
+kanban/tests/sandbox/test_wasm_runner.py::test_echo_cvss_positive_execution PASSED [  7%]
+kanban/tests/sandbox/test_wasm_runner.py::test_require_qa_proof_link_deterministic PASSED [ 10%]
+kanban/tests/sandbox/test_wasm_runner.py::test_wasi_forbidden_import_rejection PASSED [ 14%]
+kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_fuel_exhaustion PASSED [ 17%]
+kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_epoch_timeout PASSED [ 21%]
+kanban/tests/sandbox/test_wasm_runner.py::test_mem_grow_64mb_limit PASSED [ 25%]
+kanban/tests/sandbox/test_wasm_runner.py::test_binary_validation_edge_cases PASSED [ 28%]
+kanban/tests/sandbox/test_wasm_runner.py::test_runtime_payload_and_output_bounds PASSED [ 32%]
+kanban/tests/sandbox/test_wasm_runner.py::test_unavailable_tier_b_runner PASSED [ 35%]
+kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_and_cache_coverage PASSED [ 39%]
+kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_boundary_maxsize_64_eviction PASSED [ 42%]
+kanban/tests/sandbox/test_wasm_runner.py::test_jit_compile_time_decoupled_from_execution_timeout PASSED [ 46%]
+kanban/tests/sandbox/test_wasm_runner.py::test_empty_output_guest PASSED [ 50%]
+kanban/tests/sandbox/test_wasm_runner.py::test_async_guard_timeout PASSED [ 53%]
+kanban/tests/sandbox/test_wasm_runner.py::test_traps_unreachable_and_out_of_bounds PASSED [ 57%]
+kanban/tests/sandbox/test_wasm_runner.py::test_multiple_kb_output_calls_trap PASSED [ 60%]
+kanban/tests/sandbox/test_wasm_runner.py::test_invalid_kb_output_pointers_trap PASSED [ 64%]
+kanban/tests/sandbox/test_wasm_runner.py::test_async_input_bounds_and_status_alias PASSED [ 67%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_access_control PASSED [ 71%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_validation_errors PASSED [ 75%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_pipeline_steps_and_rowcount_invariance PASSED [ 78%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_rejection_step PASSED [ 82%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_with_existing_issue PASSED [ 85%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_failure_policies_and_edge_cases PASSED [ 89%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_wasm_exceptions_and_mutation_errors PASSED [ 92%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_reuses_cached_wasm_module_by_sha256 PASSED [ 96%]
+kanban/tests/workflows/test_dry_run.py::test_dry_run_infinite_loop_fuel_exhaustion_fails_closed PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/sandbox/wasm_runner.py     272      8     72      6    96%   183->185, 189->exit, 208->exit, 306-307, 332-333, 336-337, 371-372
+kanban/workflows/dry_run.py       208      7     48      5    95%   261, 383, 434, 515->280, 518, 559-561
+---------------------------------------------------------------------------
+TOTAL                             480     15    120     11    96%
+============================== 28 passed in 6.52s ==============================
+
+=== 20x STRESS LOOP: test_dry_run_pipeline_steps_and_rowcount_invariance ===
+--- Stress iteration 1/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.51s
+--- Stress iteration 2/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.51s
+--- Stress iteration 3/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.55s
+--- Stress iteration 4/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.55s
+--- Stress iteration 5/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+--- Stress iteration 6/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+--- Stress iteration 7/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+--- Stress iteration 8/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+--- Stress iteration 9/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 10/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 11/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 12/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.52s
+--- Stress iteration 13/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 14/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+--- Stress iteration 15/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.52s
+--- Stress iteration 16/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 17/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.53s
+--- Stress iteration 18/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.51s
+--- Stress iteration 19/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.51s
+--- Stress iteration 20/20 ---
+.                                                                        [100%]
+1 passed, 8 deselected in 0.54s
+=== ALL 20/20 STRESS ITERATIONS PASSED ===
