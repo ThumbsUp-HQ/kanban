@@ -593,7 +593,7 @@ export function FilterDisplayBar({
                 { label: 'None', description: 'Render all issues without column grouping.' },
               ]}
               defaultValue="State"
-              docHref="/docs/enterprise-whitespace-and-kanban-board"
+              docHref="/docs/enterprise-whitespace-and-kanban-board#board-view-layoutboard"
               testId="group-by-help"
             />
           </div>
@@ -630,7 +630,7 @@ export function FilterDisplayBar({
                 { label: 'Label', description: 'Partition columns into tag label swimlanes.' },
               ]}
               defaultValue="None"
-              docHref="/docs/enterprise-whitespace-and-kanban-board"
+              docHref="/docs/enterprise-whitespace-and-kanban-board#board-view-layoutboard"
               testId="subgroup-by-help"
             />
           </div>

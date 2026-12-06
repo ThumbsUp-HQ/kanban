@@ -249,7 +249,7 @@ export function ReportExportModal({
             </h2>
             <div className="reports-modal-header-actions">
               <StudioDocLink
-                href="/docs/studio-configuration-reference"
+                href="/docs/ticket-screen-and-work-item-features#csv-and-password-protected-zip-aes-256-import-and-export"
                 label="Reports Documentation ->"
                 testId="report-export-doc-link"
               />
@@ -374,7 +374,7 @@ export function ReportExportModal({
                   title="Report Encryption"
                   summary="Encrypts generated report artifacts inside an AES-256 password-protected ZIP archive."
                   defaultValue="Disabled"
-                  docHref="/docs/studio-configuration-reference"
+                  docHref="/docs/ticket-screen-and-work-item-features#csv-and-password-protected-zip-aes-256-import-and-export"
                   testId="report-encryption-help-hint"
                 />
               </div>

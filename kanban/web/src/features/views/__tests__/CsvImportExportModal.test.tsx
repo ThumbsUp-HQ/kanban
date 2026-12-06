@@ -312,7 +312,7 @@ describe('CsvImportExportModal (KAN-316)', () => {
       const docLink = screen.getByTestId('csv-modal-doc-link');
       expect(docLink).toBeDefined();
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/ticket-screen-and-work-item-features#csv-and-zip-import-and-export',
+        '/docs/ticket-screen-and-work-item-features#csv-and-password-protected-zip-aes-256-import-and-export',
       );
       expect(docLink.textContent).toContain('CSV & ZIP Guide ->');
 

@@ -6,6 +6,7 @@ check:
 	uv run mypy
 	uv run lint-imports
 	uv run python -m scripts.check_no_dashes --all
+	uv run python -m scripts.check_docs_taxonomy
 	uv run python -m database.migrations.cli check-migrations --static-only
 
 check-parallel:

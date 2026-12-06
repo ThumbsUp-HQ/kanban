@@ -309,7 +309,7 @@ export function AiStudioPage({
 
         <div className="kb-ai-studio-header-actions">
           <StudioDocLink
-            href="/docs/multi-provider-ai-engine-and-runners"
+            href="/docs/multi-provider-ai-engine-and-runners#ai-providers-and-token-caps-studio"
             title="Multi-Provider AI Engine Documentation"
             testId="ai-studio-doc-link"
           />

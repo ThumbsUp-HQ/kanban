@@ -562,7 +562,7 @@ function AgentDefinitionEditorContent({
                 summary="Execution deadline in milliseconds before aborting agent harness invocation."
                 defaultValue="60000 ms (60 seconds)"
                 validValues={['1000 to 600000 ms (up to 10 minutes)']}
-                docHref="/docs/multi-provider-ai-engine-and-runners"
+                docHref="/docs/multi-provider-ai-engine-and-runners#choosing-a-cutoff-timeout"
                 testId="agent-timeout-help"
               />
             </div>

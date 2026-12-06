@@ -257,7 +257,7 @@ export function WorkloadFederationSection({
             <FieldHelpHint
               title="Workload Identity Federation"
               summary="Enables keyless OIDC JWT token exchange (RFC 8693) for CI/CD pipelines (GitHub Actions, GitLab CI) and Kubernetes workloads to acquire scoped MCP credentials without long-lived static secrets."
-              docHref="/docs/zero-trust-service-auth-and-workload-oidc"
+              docHref="/docs/zero-trust-service-auth-and-workload-oidc#headless-workload-identity-federation-rfc-8693"
               testId="workload-federation-header-help"
             />
           </h2>
@@ -267,7 +267,7 @@ export function WorkloadFederationSection({
         </div>
         <div className="kb-mcp-header-actions">
           <StudioDocLink
-            href="/docs/zero-trust-service-auth-and-workload-oidc"
+            href="/docs/zero-trust-service-auth-and-workload-oidc#headless-workload-identity-federation-rfc-8693"
             title="Workload Identity Federation Documentation"
             testId="workload-federation-doc-link"
           />

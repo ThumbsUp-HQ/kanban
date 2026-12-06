@@ -215,7 +215,7 @@ export function ComposeExportTab({
                   sandbox_net: 'Air-gapped custom script sandbox (IPC only)',
                   egress_llm_net: 'Restricted outbound HTTPS to configured AI APIs',
                 }}
-                docHref="/docs/system-topology-and-multi-container-architecture"
+                docHref="/docs/system-topology-and-multi-container-architecture#the-5-network-isolation-matrix"
                 testId="compose-network-help"
               />
             </div>

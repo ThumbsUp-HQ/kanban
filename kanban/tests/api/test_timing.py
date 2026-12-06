@@ -232,7 +232,10 @@ async def test_case_8_anti_enumeration_identical_response(
                 "title": "Not Found",
                 "status": 404,
                 "code": "NOT_FOUND",
-                "doc_href": "/docs/zero-trust-security-and-access-visibility",
+                "doc_href": (
+                    "/docs/zero-trust-security-and-access-visibility"
+                    "#anti-enumeration-and-timing-defense"
+                ),
                 "help_summary": (
                     "The requested resource was not found or you do not have access to view it."
                 ),

@@ -666,7 +666,9 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
 
       const docLink = screen.getByTestId('connect-oauth-doc-link');
       expect(docLink).toBeDefined();
-      expect(docLink.getAttribute('href')).toBe('/docs/three-surface-mcp-server-architecture#oauth-21--pkce');
+      expect(docLink.getAttribute('href')).toBe(
+        '/docs/three-surface-mcp-server-architecture#oauth-21-pkce',
+      );
       expect(docLink.getAttribute('aria-label')).toBe('MCP OAuth 2.1 and PKCE Documentation');
       expect(docLink.textContent).toContain('Documentation ->');
     });
@@ -702,7 +704,9 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(popover.textContent).toContain('Server (Global)');
 
       const docLink = screen.getByTestId('target-scope-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/three-surface-mcp-server-architecture#oauth-21--pkce');
+      expect(docLink.getAttribute('href')).toBe(
+        '/docs/three-surface-mcp-server-architecture#scope-tiers',
+      );
     });
 
     it('renders Target MCP Surface FieldHelpHint popover with surfaces and doc link', async () => {
@@ -736,7 +740,9 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(popover.textContent).toContain('/mcp/admin');
 
       const docLink = screen.getByTestId('target-surface-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/three-surface-mcp-server-architecture#oauth-21--pkce');
+      expect(docLink.getAttribute('href')).toBe(
+        '/docs/three-surface-mcp-server-architecture#the-three-isolated-mcp-surfaces',
+      );
     });
 
     it('verifies light and dark modal non-regression including copy and close interactions', async () => {

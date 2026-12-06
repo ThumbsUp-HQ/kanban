@@ -18,6 +18,7 @@
   color: var(--fg-primary);
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 0.5rem;
+  scroll-margin-top: 5rem;
 }
 
 .kb-doc-h2 {
@@ -56,6 +57,16 @@
 .kb-doc-h4 { font-size: 1rem; }
 .kb-doc-h5 { font-size: 0.9375rem; }
 .kb-doc-h6 { font-size: 0.875rem; }
+
+.kb-doc-heading--highlighted,
+.kb-doc-viewer [data-anchor-active="true"] {
+  background: var(--bg-accent-subtle, rgba(29, 78, 216, 0.12));
+  border-left: 3px solid var(--accent-primary, #1d4ed8);
+  border-radius: 0 6px 6px 0;
+  padding: 0.375rem 0.75rem;
+  margin-left: -0.75rem;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
 
 .kb-doc-th[data-align="left"],
 .kb-doc-td[data-align="left"] {

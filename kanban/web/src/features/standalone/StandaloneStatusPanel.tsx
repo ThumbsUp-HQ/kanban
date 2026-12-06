@@ -551,7 +551,7 @@ export function StandaloneStatusPanel({
           <h2 className="standalone-panel__title">System Storage, Backups & Deployment</h2>
           <div className="standalone-panel__header-actions">
             <StudioDocLink
-              href="/docs/production-promotion-and-backup-runbook"
+              href="/docs/production-promotion-and-backup-runbook#visual-backup-promotion-studio-adminstandalone"
               title="Backup and Promotion Runbook"
               testId="standalone-doc-link"
             />
@@ -778,7 +778,7 @@ export function StandaloneStatusPanel({
                       title="Backup Passphrase"
                       summary="Client-side passphrase used to encrypt database exports with AES-256-GCM authenticated encryption and Argon2id/PBKDF2 key derivation. The passphrase is never stored on the server."
                       caution="Losing this passphrase makes backup snapshots unrecoverable. Store it securely in a password manager."
-                      docHref="/docs/production-promotion-and-backup-runbook"
+                      docHref="/docs/production-promotion-and-backup-runbook#encrypted-backup-formats-kbkp-streaming-vs-kbbak1-snapshots"
                       testId="backup-passphrase-help"
                       forControlId="backup-passphrase"
                     />
@@ -843,7 +843,7 @@ export function StandaloneStatusPanel({
                         summary="Interval in hours between automated background database backups."
                         defaultValue="24 hours"
                         validValues={['1 to 168 hours (1 hour to 7 days)']}
-                        docHref="/docs/production-promotion-and-backup-runbook"
+                        docHref="/docs/production-promotion-and-backup-runbook#server-side-automated-snapshots-kbbak1-format"
                         testId="schedule-interval-help"
                         forControlId="schedule-interval"
                       />
@@ -874,7 +874,7 @@ export function StandaloneStatusPanel({
                         summary="Number of automated backup snapshots to retain on disk before older archives are pruned."
                         defaultValue="7 snapshots"
                         validValues={['1 to 90 snapshots']}
-                        docHref="/docs/production-promotion-and-backup-runbook"
+                        docHref="/docs/production-promotion-and-backup-runbook#server-side-automated-snapshots-kbbak1-format"
                         testId="schedule-retention-help"
                         forControlId="schedule-retention"
                       />
@@ -1050,7 +1050,7 @@ export function StandaloneStatusPanel({
                             title="Pre-Restore Safety Snapshot"
                             summary="Restoring overwrites database contents with the verified archive. An automated pre-restore safety snapshot is taken before database teardown begins so rollback remains possible."
                             caution="Restoring cannot be undone without reverting to the pre-restore safety snapshot. Active sessions will be terminated."
-                            docHref="/docs/production-promotion-and-backup-runbook#restore-procedure"
+                            docHref="/docs/production-promotion-and-backup-runbook#runbook-2-restoring-from-an-encrypted-backup-archive"
                             testId="restore-confirm-help"
                           />
                         </div>

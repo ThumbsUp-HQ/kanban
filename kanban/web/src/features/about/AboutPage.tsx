@@ -156,7 +156,7 @@ export function AboutPage(): JSX.Element {
           </div>
           <div className="kb-about-hero-actions">
             <StudioDocLink
-              href="/docs/system-topology-and-multi-container-architecture"
+              href="/docs/system-topology-and-multi-container-architecture#overview"
               title="Architecture & System Topology"
               testId="about-doc-link"
             />
@@ -392,7 +392,7 @@ export function AboutPage(): JSX.Element {
                 title="Search Components & Licenses"
                 summary="Filtering matches both package names and SPDX license identifiers (e.g., &quot;MIT&quot;, &quot;Apache-2.0&quot;)."
                 defaultValue="All Ecosystems"
-                docHref="/docs/system-topology-and-multi-container-architecture"
+                docHref="/docs/system-topology-and-multi-container-architecture#supply-chain-integrity-and-permissive-licensing"
                 testId="sbom-search-help-hint"
               />
             </div>

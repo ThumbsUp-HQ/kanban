@@ -210,7 +210,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
           <header className="link-graph-header">
             <span className="link-graph-header__title">Object Graph</span>
             <StudioDocLink
-              href="/docs/universal-object-graph-and-link-auditor"
+              href="/docs/universal-object-graph-and-link-auditor#the-13-typed-object-relationships"
               label="Object Graph Guide ->"
               testId="link-graph-doc-link"
             />

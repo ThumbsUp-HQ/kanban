@@ -105,7 +105,7 @@ export function FlowAnalyticsPage(): JSX.Element {
           </div>
           <div className="kb-flow-header-actions">
             <StudioDocLink
-              href="/docs/statistical-flow-telemetry-and-lean-analytics"
+              href="/docs/statistical-flow-telemetry-and-lean-analytics#flow-telemetry-studio-ui-walkthrough"
               label="Flow Telemetry Guide ->"
               testId="flow-analytics-doc-link"
             />
@@ -144,7 +144,7 @@ export function FlowAnalyticsPage(): JSX.Element {
                 fieldKey="horizon_days"
                 summary="Future time window in days for Monte Carlo throughput forecasting ('How Many' items will be delivered)."
                 defaultValue="14 days"
-                docHref="/docs/statistical-flow-telemetry-and-lean-analytics"
+                docHref="/docs/statistical-flow-telemetry-and-lean-analytics#monte-carlo-probabilistic-delivery-forecasting"
                 testId="flow-horizon-help"
               />
             </div>
@@ -173,7 +173,7 @@ export function FlowAnalyticsPage(): JSX.Element {
                 fieldKey="target_items"
                 summary="Target number of items for Monte Carlo delivery date forecasting ('When' a fixed batch will be completed)."
                 defaultValue="20 items"
-                docHref="/docs/statistical-flow-telemetry-and-lean-analytics"
+                docHref="/docs/statistical-flow-telemetry-and-lean-analytics#monte-carlo-probabilistic-delivery-forecasting"
                 testId="flow-target-items-help"
               />
             </div>

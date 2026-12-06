@@ -410,7 +410,7 @@ export function RbacPolicyBuilder({
                     'Scoped project-level control over issues, fields, workflows, sprints, and project-specific settings.',
                 },
               ]}
-              docHref="/docs/role-and-permission-matrix"
+              docHref="/docs/role-and-permission-matrix#system-roles"
               testId="rbac-tier-help"
               ariaLabel="Help for Administrative Scope Tier"
             />
@@ -463,7 +463,7 @@ export function RbacPolicyBuilder({
         </div>
         <div className="rbac-header-actions">
           <StudioDocLink
-            href="/docs/role-and-permission-matrix"
+            href="/docs/role-and-permission-matrix#granular-rbac-policy-builder"
             title="RBAC Policy Reference"
             testId="rbac-policy-doc-link"
           />

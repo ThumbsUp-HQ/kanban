@@ -151,7 +151,7 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
           </h2>
           <div className="modal-header-actions">
             <StudioDocLink
-              href="/docs/ticket-screen-and-work-item-features#duplication-and-copying"
+              href="/docs/ticket-screen-and-work-item-features#postgresql-issue-copy-and-deep-subtree-duplication-procedure"
               label="Duplication Guide ->"
               testId="make-copy-doc-link"
             />

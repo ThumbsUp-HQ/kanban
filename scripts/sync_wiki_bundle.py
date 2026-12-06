@@ -233,12 +233,51 @@ CHAPTER_TAXONOMY: dict[str, dict[str, str]] = {
 def slugify(text: str) -> str:
     """Generate a clean URL-safe anchor slug from heading text."""
     clean = re.sub(r"\[.*?\]\(.*?\)", "", text)  # remove links
-    clean = re.sub(r"`.*?`", "", clean)  # remove inline code
+    clean = re.sub(r"`([^`]*)`", r"\1", clean)  # unwrap inline code
     clean = re.sub(r"^[0-9]+\.\s*", "", clean.strip())  # remove leading numbers
     clean = clean.lower().strip()
     clean = re.sub(r"[^a-z0-9\s_-]", "", clean)
     clean = re.sub(r"[\s_]+", "-", clean)
     return clean.strip("-") or "section"
+
+
+def _strip_heading_decorations(raw_heading: str) -> str:
+    """Strip inline HTML anchor tags and trailing (`#...`) suffixes identically to renderer."""
+    cleaned = re.sub(
+        r'<a\s+(?:id|name)=["\'][^"\']*["\']\s*>\s*</a>',
+        "",
+        raw_heading,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s*\(`#[^`]+`\)$", "", cleaned).strip()
+
+
+def _advance_code_fence(
+    trimmed: str,
+    *,
+    in_code_block: bool,
+    fence_char: str | None,
+    fence_len: int,
+) -> tuple[bool, str | None, int, bool]:
+    """Track CommonMark backtick/tilde code fences; return updated state and whether to skip."""
+    if in_code_block:
+        close_match = re.match(r"^(`{3,}|~{3,})\s*$", trimmed)
+        if (
+            close_match
+            and fence_char is not None
+            and close_match.group(1).startswith(fence_char)
+            and len(close_match.group(1)) >= fence_len
+        ):
+            return False, None, 0, True
+        return True, fence_char, fence_len, True
+
+    open_match = re.match(r"^(`{3,}|~{3,})(.*)$", trimmed)
+    if open_match:
+        marker = open_match.group(1)
+        info = open_match.group(2).strip()
+        if not marker.startswith("`") or "`" not in info:
+            return True, ("~" if marker.startswith("~") else "`"), len(marker), True
+    return False, None, 0, False
 
 
 def sanitize_dashes(text: str) -> str:
@@ -272,31 +311,50 @@ def parse_sidebar(sidebar_content: str) -> tuple[list[dict[str, Any]], dict[str,
 
 
 def extract_sections_and_summary(content: str) -> tuple[list[dict[str, Any]], str, str]:
-    """Extract sections, anchor ids, main title, and excerpt summary from markdown."""
-    lines = content.splitlines()
+    """Extract sections, deduplicated anchor ids, main title, and excerpt summary from markdown."""
+    normalized = content.replace("\r\n", "\n")
+    normalized = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    lines = normalized.splitlines()
     sections: list[dict[str, Any]] = []
     title = ""
     summary = ""
     paragraph_lines: list[str] = []
-    excluded_prefixes = ("#", "-", "*", "|", ">", "```", "---", "<")
+    excluded_prefixes = ("#", "-", "*", "|", ">", "```", "~~~", "---", "<", "!")
+    seen_slugs: dict[str, int] = {}
+    in_code_block = False
+    fence_char: str | None = None
+    fence_len = 0
 
     for line in lines:
-        h1_match = re.match(r"^#\s+(.+)$", line)
-        if h1_match and not title:
-            raw_title = h1_match.group(1).strip()
-            title = sanitize_dashes(raw_title)
+        trimmed = line.strip()
+        in_code_block, fence_char, fence_len, should_skip = _advance_code_fence(
+            trimmed,
+            in_code_block=in_code_block,
+            fence_char=fence_char,
+            fence_len=fence_len,
+        )
+        if should_skip:
             continue
 
-        h_match = re.match(r"^(#{2,3})\s+(.+)$", line)
-        if h_match:
-            level = len(h_match.group(1))
-            sec_title = sanitize_dashes(h_match.group(2).strip().replace("`", ""))
-            sec_id = slugify(sec_title)
-            sections.append({"id": sec_id, "title": sec_title, "level": level})
+        h_all_match = re.match(r"^(#{1,6})\s+(.+)$", trimmed)
+        if h_all_match:
+            level = len(h_all_match.group(1))
+            raw_heading = _strip_heading_decorations(h_all_match.group(2))
+            if level == 1 and not title:
+                title = sanitize_dashes(raw_heading)
+
+            base_slug = slugify(raw_heading)
+            prev_count = seen_slugs.get(base_slug, 0)
+            seen_slugs[base_slug] = prev_count + 1
+            sec_id = base_slug if prev_count == 0 else f"{base_slug}-{prev_count + 1}"
+
+            if level in (2, 3):
+                sec_title = sanitize_dashes(raw_heading.replace("`", ""))
+                sections.append({"id": sec_id, "title": sec_title, "level": level})
             continue
 
-        if not summary and line.strip() and not line.startswith(excluded_prefixes):
-            paragraph_lines.append(line.strip())
+        if not summary and trimmed and not trimmed.startswith(excluded_prefixes):
+            paragraph_lines.append(trimmed)
         elif paragraph_lines and not summary:
             summary = sanitize_dashes(" ".join(paragraph_lines))
 
@@ -435,8 +493,16 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
     config_refs = build_configuration_reference()
     config_sections = [
         {"id": "environment-variables", "title": "Environment Variables", "level": 2},
-        {"id": "custom-field-tiers", "title": "Custom Field Execution Tiers", "level": 2},
-        {"id": "system-roles", "title": "System Roles and Capabilities", "level": 2},
+        {
+            "id": "custom-field-execution-tiers",
+            "title": "Custom Field Execution Tiers",
+            "level": 2,
+        },
+        {
+            "id": "system-roles-and-capabilities",
+            "title": "System Roles and Capabilities",
+            "level": 2,
+        },
     ]
 
     lines = [

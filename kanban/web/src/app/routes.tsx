@@ -735,7 +735,7 @@ export function DraftsWorkspaceView(): JSX.Element {
             title="Local Browser Drafts"
             summary="Work item drafts are stored locally in your browser so you can safely recover in-progress items across sessions or offline before publishing."
             defaultValue="Saved locally"
-            docHref="/docs/ticket-screen-and-work-item-features"
+            docHref="/docs/ticket-screen-and-work-item-features#quick-create-work-item-modal-c"
             testId="drafts-help-hint"
           />
         </div>
@@ -1067,7 +1067,7 @@ function ProjectCyclesViewInner({
             📊 View Flow Analytics Studio &rarr;
           </Link>
           <StudioDocLink
-            href="/docs/scripted-workflows-and-transition-helpers"
+            href="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
             label="Cycles & Workflows Guide ->"
             testId="cycles-doc-link"
           />
@@ -1104,7 +1104,7 @@ function ProjectCyclesViewInner({
                   summary="Optional start date for the sprint cycle. Format: YYYY-MM-DD."
                   defaultValue="Optional"
                   example="YYYY-MM-DD"
-                  docHref="/docs/scripted-workflows-and-transition-helpers"
+                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
                   testId="cycle-start-date-help-hint"
                 />
               </div>
@@ -1126,7 +1126,7 @@ function ProjectCyclesViewInner({
                   summary="Optional end date for the sprint cycle. Format: YYYY-MM-DD."
                   defaultValue="Optional"
                   example="YYYY-MM-DD"
-                  docHref="/docs/scripted-workflows-and-transition-helpers"
+                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
                   testId="cycle-end-date-help-hint"
                 />
               </div>

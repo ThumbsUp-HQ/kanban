@@ -743,7 +743,7 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
       expect(searchHelp.getAttribute('aria-haspopup')).toBeNull();
       expect(searchHelp.getAttribute('tabindex')).toBe('-1');
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/ticket-screen-and-work-item-features#search-and-filtering',
+        '/docs/ticket-screen-and-work-item-features#the-complete-17-enterprise-ticket-features',
       );
       expect(docLink.textContent).toContain('Search Guide ->');
     });
@@ -781,7 +781,7 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
       // Deep documentation link in popover
       const popoverLink = screen.getByTestId('search-mode-help-doc-link');
       expect(popoverLink.getAttribute('href')).toBe(
-        '/docs/ticket-screen-and-work-item-features#search-and-filtering',
+        '/docs/ticket-screen-and-work-item-features#the-complete-17-enterprise-ticket-features',
       );
 
       // Escape key dismisses popover
@@ -828,7 +828,7 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
         expect(idElem.textContent).toBe('help');
         const argElem = screen.getByTestId('active-panel-arg');
         expect(JSON.parse(argElem.textContent || '{}')).toEqual({
-          href: '/docs/ticket-screen-and-work-item-features#search-and-filtering',
+          href: '/docs/ticket-screen-and-work-item-features#the-complete-17-enterprise-ticket-features',
           title: 'Search Guide ->',
         });
       } finally {

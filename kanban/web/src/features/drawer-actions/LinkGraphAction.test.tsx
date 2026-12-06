@@ -576,7 +576,7 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
       const docLink = screen.getByTestId('link-graph-doc-link');
       expect(docLink).toBeDefined();
       expect(docLink.tagName.toLowerCase()).toBe('a');
-      expect(docLink.getAttribute('href')).toBe('/docs/universal-object-graph-and-link-auditor');
+      expect(docLink.getAttribute('href')).toBe('/docs/universal-object-graph-and-link-auditor#the-13-typed-object-relationships');
       expect(docLink.getAttribute('aria-label')).toBe('Object Graph Guide ->');
       expect(docLink.textContent).toContain('Object Graph Guide ->');
 
@@ -627,7 +627,7 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
         expect(screen.getByTestId('dummy-help-drawer')).toBeDefined();
       });
       const drawer = screen.getByTestId('dummy-help-drawer');
-      expect(drawer.getAttribute('data-href')).toBe('/docs/universal-object-graph-and-link-auditor');
+      expect(drawer.getAttribute('data-href')).toBe('/docs/universal-object-graph-and-link-auditor#the-13-typed-object-relationships');
       expect(drawer.getAttribute('data-title')).toBe('Object Graph Guide ->');
 
       // Verify popover remains open

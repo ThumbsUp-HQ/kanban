@@ -250,7 +250,7 @@ describe('ProjectSavedViewsView (KANBA-221)', () => {
 
     const docLink = await screen.findByTestId('saved-views-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board');
+    expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets');
     expect(docLink.textContent).toContain('Views Guide ->');
     expect(docLink.className).toContain('kb-studio-doc-link');
   });
@@ -264,7 +264,7 @@ describe('ProjectSavedViewsView (KANBA-221)', () => {
 
     const docLink = screen.getByTestId('saved-views-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board');
+    expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets');
     expect(docLink.textContent).toContain('Views Guide ->');
   });
 
@@ -306,7 +306,7 @@ describe('ProjectSavedViewsView (KANBA-221)', () => {
       expect(idElem.textContent).toBe('help');
       const argElem = screen.getByTestId('help-panel-arg');
       expect(JSON.parse(argElem.textContent || '{}')).toEqual({
-        href: '/docs/enterprise-whitespace-and-kanban-board',
+        href: '/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets',
         title: 'Views Guide ->',
       });
     } finally {

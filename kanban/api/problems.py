@@ -50,11 +50,11 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
         ),
     ),
     "AUTHENTICATION_REQUIRED": (
-        "/docs/multi-card-authentication-studio",
+        "/docs/multi-card-authentication-studio#multi-card-login-experience",
         "Your session is missing or expired. Sign in again to continue.",
     ),
     "FORBIDDEN": (
-        "/docs/role-and-permission-matrix",
+        "/docs/role-and-permission-matrix#master-capability-matrix",
         "Your account role or token lacks permission for this operation.",
     ),
     "INSUFFICIENT_SCOPE": (
@@ -62,7 +62,7 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
         "The active token or session lacks the required OAuth/MCP scope tier.",
     ),
     "INSUFFICIENT_CAPABILITY": (
-        "/docs/role-and-permission-matrix",
+        "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
         "Your effective role or capability bitmask does not include the required capability.",
     ),
     "KEY_SCOPE_VIOLATION": (
@@ -74,65 +74,65 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
         "Cannot disable or delete the last active administrator authentication card.",
     ),
     "HARD_WIP_LIMIT_EXCEEDED": (
-        "/docs/enterprise-whitespace-and-kanban-board#wip-limits",
+        "/docs/enterprise-whitespace-and-kanban-board#workflow-states-and-wip-limits",
         "Target column has reached its Hard Work-In-Progress (WIP) limit.",
     ),
     "GATE_TIMEOUT": (
-        "/docs/scripted-workflows-and-transition-helpers",
+        "/docs/scripted-workflows-and-transition-helpers#failure-policies",
         "A synchronous workflow validator or transition gate exceeded its execution timeout.",
     ),
     "SCRIPT_RECURSION_BLOCKED": (
-        "/docs/custom-scripts-and-json-security-architecture",
+        "/docs/custom-scripts-and-json-security-architecture#re-entrancy-and-recursion-blocking",
         "Re-entrant script call to test-execute or dry-run was blocked by recursion guard.",
     ),
     "INVALID_UTF8_SURROGATE": (
-        "/docs/canonical-markdown-and-safe-media-pipeline",
+        "/docs/canonical-markdown-and-safe-media-pipeline#unicode-lone-surrogate-rejection",
         "Payload contains invalid UTF-16 lone surrogate code points (0xD800-0xDFFF).",
     ),
     "JSON_DEPTH_EXCEEDED": (
-        "/docs/custom-scripts-and-json-security-architecture",
+        "/docs/custom-scripts-and-json-security-architecture#non-recursive-iterative-structural-validation",
         "JSON payload nesting depth exceeds the 32-level security limit.",
     ),
     "JSON_KEYS_EXCEEDED": (
-        "/docs/custom-scripts-and-json-security-architecture",
+        "/docs/custom-scripts-and-json-security-architecture#non-recursive-iterative-structural-validation",
         "JSON payload object key count exceeds the 5,000-key limit.",
     ),
     "PAYLOAD_TOO_LARGE": (
-        "/docs/custom-scripts-and-json-security-architecture",
+        "/docs/custom-scripts-and-json-security-architecture#streaming-body-size-caps",
         "Request body exceeds the maximum allowed payload size.",
     ),
     "BLAST_RADIUS_CHANGED": (
-        "/docs/production-promotion-and-backup-runbook",
+        "/docs/ticket-screen-and-work-item-features#blast-radius-deletion-warning-modal",
         (
             "The entity graph changed since the deletion preview was computed. "
             "Re-run preview to confirm."
         ),
     ),
     "MANIFEST_MISMATCH": (
-        "/docs/admin-custom-scripted-fields-and-sandbox",
+        "/docs/admin-custom-scripted-fields-and-sandbox#cryptographic-signature-integrity-requirements",
         "The custom field manifest SHA-256 changed since opening. Reload before approving.",
     ),
     "VALIDATION_FAILED": (
-        "/docs/rest-api-architecture-and-openapi-guide",
+        "/docs/rest-api-architecture-and-openapi-guide#consistent-rfc-7807-error-responses",
         "One or more request parameters failed schema validation.",
     ),
     "VALIDATION_ERROR": (
-        "/docs/rest-api-architecture-and-openapi-guide",
+        "/docs/rest-api-architecture-and-openapi-guide#consistent-rfc-7807-error-responses",
         "Request payload failed validation constraints.",
     ),
     "RATE_LIMITED": (
-        "/docs/zero-trust-security-and-access-visibility",
+        "/docs/zero-trust-security-and-access-visibility#stride-threat-mitigation-matrix",
         "Too many requests in the current window. Wait before retrying.",
     ),
 }
 
 DEFAULT_PROBLEM_HELP: tuple[str, str] = (
-    "/docs/admin-diagnostics-and-link-inspector-studio",
+    "/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation",
     "Review the error details and open the platform documentation for troubleshooting steps.",
 )
 
 NOT_FOUND_PROBLEM_HELP: tuple[str, str] = (
-    "/docs/zero-trust-security-and-access-visibility",
+    "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
     "The requested resource was not found or you do not have access to view it.",
 )
 

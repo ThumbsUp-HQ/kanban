@@ -449,7 +449,7 @@ export function CreateProjectModal({
                 title="Project Key"
                 summary="Uppercase alphanumeric prefix used for all work item keys (e.g. KAN-123)."
                 validValues={['2 to 10 uppercase characters starting with a letter']}
-                docHref="/docs/studio-configuration-reference#projects"
+                docHref="/docs/studio-configuration-reference#project-studio-configuration-table"
                 testId="create-project-key-help"
                 forControlId="create-project-identifier"
               />
@@ -527,7 +527,7 @@ export function CreateProjectModal({
               title="Agent-Safe Sequence Numbering"
               summary="Skips culturally or technically ambiguous sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) when creating new tickets."
               defaultValue="Enabled (true)"
-              docHref="/docs/ticket-screen-and-work-item-features"
+              docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
               testId="create-proj-skip-seq-help"
               forControlId="create-project-skip-loaded-seq"
             />

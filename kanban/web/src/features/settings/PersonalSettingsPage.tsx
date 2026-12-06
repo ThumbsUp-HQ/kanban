@@ -683,7 +683,7 @@ export function PersonalSettingsPage(): JSX.Element {
           </div>
           <div className="kb-personal-settings-header-actions">
             <StudioDocLink
-              href="/docs/user-profile-and-personal-settings"
+              href="/docs/studio-configuration-reference#personal-settings"
               title="Personal Settings Documentation"
               testId="personal-settings-doc-link"
             />
@@ -855,6 +855,7 @@ export function PersonalSettingsPage(): JSX.Element {
                 title="Display Name"
                 summary="Public name rendered on assigned cards, audit trails, and mentions."
                 defaultValue="Defaults to account username"
+                docHref="/docs/studio-configuration-reference#personal-settings-configuration-table"
                 testId="personal-display-name-help"
                 forControlId="display-name"
               />

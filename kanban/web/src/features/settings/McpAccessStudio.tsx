@@ -804,7 +804,7 @@ export function McpAccessStudio({
             + Mint MCP Key
           </button>
           <StudioDocLink
-            href="/docs/three-surface-mcp-server-architecture"
+            href="/docs/three-surface-mcp-server-architecture#mcp-access-studio-and-key-management"
             title="MCP Architecture & Tool Reference"
             testId="mcp-studio-doc-link"
           />

@@ -359,7 +359,7 @@ export function WorkflowStudioPage({
         )}
         <div className="workflow-studio-actions">
           <StudioDocLink
-            href="/docs/scripted-workflows-and-transition-helpers"
+            href="/docs/scripted-workflows-and-transition-helpers#admin-workflow-transition-studio"
             title="Scripted Workflows & Transition Helpers Documentation"
             testId="workflow-studio-doc-link"
           />

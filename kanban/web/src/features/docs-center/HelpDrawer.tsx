@@ -334,6 +334,7 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
           <DocMarkdownViewer
             content={chapter.content}
             testId="help-drawer-markdown"
+            activeAnchor={activeAnchor}
             onNavigateSection={scrollToAnchor}
             onNavigateDoc={(href) => {
               const { slug, anchor } = parseDocHref(href);

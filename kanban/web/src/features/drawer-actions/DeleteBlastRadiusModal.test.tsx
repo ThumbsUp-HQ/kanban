@@ -489,7 +489,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       });
 
       const docLink = screen.getByRole('link', { name: /more info/i });
-      expect(docLink.getAttribute('href')).toBe('/docs/universal-object-graph-and-link-auditor');
+      expect(docLink.getAttribute('href')).toBe('/docs/ticket-screen-and-work-item-features#blast-radius-deletion-warning-modal');
     });
 
     it('enforces HTML 4.10.4: zero FieldHelpHint nested inside label or button', () => {

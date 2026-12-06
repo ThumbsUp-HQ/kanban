@@ -3,10 +3,11 @@
 
 import React, { type JSX } from 'react';
 import { useOptionalShellPanels } from '../../app/shellPanels';
+import type { DocSectionHref } from '../../features/docs-center/docsService';
 import './StudioDocLink.css';
 
 export interface StudioDocLinkProps {
-  href: string;
+  href: DocSectionHref;
   title?: string;
   label?: string;
   testId?: string;
@@ -23,7 +24,7 @@ export function StudioDocLink({
   const shellPanels = useOptionalShellPanels();
 
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
-    if (shellPanels && href) {
+    if (shellPanels) {
       e.preventDefault();
       shellPanels.openPanel('help', { href, title: title ?? label });
     }

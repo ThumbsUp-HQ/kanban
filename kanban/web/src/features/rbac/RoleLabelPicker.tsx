@@ -12,6 +12,7 @@
 import React, { useEffect, useState, type JSX, type ChangeEvent } from 'react';
 import { apiFetch } from '../../api/client';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import type { DocSectionHref } from '../../features/docs-center/docsService';
 import type { RbacRole } from './RbacPolicyBuilder';
 import './RbacPolicyBuilder.css';
 import './RoleLabelPicker.css';
@@ -32,7 +33,7 @@ export interface RoleLabelPickerProps {
   availableRoles?: RbacRole[] | undefined;
   onRolesChange?: ((roleIds: string[]) => void) | undefined;
   defaultValue?: string | undefined;
-  docHref?: string | undefined;
+  docHref?: DocSectionHref | undefined;
   helpTitle?: string | undefined;
   helpSummary?: string | undefined;
   showHelpHint?: boolean | undefined;
@@ -45,7 +46,7 @@ export function RoleLabelPicker({
   availableRoles: propAvailableRoles,
   onRolesChange,
   defaultValue = 'Member',
-  docHref = '/docs/custom-fields',
+  docHref = '/docs/role-and-permission-matrix#granular-rbac-policy-builder',
   helpTitle = 'Role Labels and Default Permissions',
   helpSummary = 'New workspace members receive the base Member role by default. Custom role labels supplement base member privileges with specialized domain permissions without revoking standard access.',
   showHelpHint = true,

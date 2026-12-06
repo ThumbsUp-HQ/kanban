@@ -117,7 +117,7 @@ export function AgentStudioPage({
 
         <div className="kb-agent-studio-header-actions">
           <StudioDocLink
-            href="/docs/multi-provider-ai-engine-and-runners"
+            href="/docs/multi-provider-ai-engine-and-runners#agent-definitions-studio"
             title="Autonomous Agents Documentation"
             testId="agent-studio-doc-link"
           />

@@ -883,7 +883,7 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
     it('renders with 📖 icon, custom label, and data-testid', () => {
       render(
         <StudioDocLink
-          href="/docs/home"
+          href="/docs/home#system-topology"
           title="Getting Started Guide"
           label="Read Guides ->"
           testId="custom-studio-doc-link"
@@ -893,13 +893,13 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
       const link = screen.getByTestId('custom-studio-doc-link');
       expect(link).toBeDefined();
       expect(link.textContent).toContain('Read Guides ->');
-      expect(link.getAttribute('href')).toBe('/docs/home');
+      expect(link.getAttribute('href')).toBe('/docs/home#system-topology');
     });
 
     it('navigates normally when clicked outside ShellPanelsProvider', () => {
       render(
         <StudioDocLink
-          href="/docs/home"
+          href="/docs/home#system-topology"
           testId="unwrapped-studio-doc-link"
         />,
       );
@@ -908,7 +908,7 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
       act(() => {
         fireEvent.click(link);
       });
-      expect(link.getAttribute('href')).toBe('/docs/home');
+      expect(link.getAttribute('href')).toBe('/docs/home#system-topology');
     });
 
     it('intercepts click inside ShellPanelsProvider and opens help panel without navigating away', () => {
@@ -1403,7 +1403,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
                 <FieldHelpHint
                   title="Wasm Execution"
                   summary="Runs in Wasmtime sandbox."
-                  docHref="/docs/custom-fields"
+                  docHref="/docs/guide-custom-fields#choosing-between-execution-tiers"
                   testId="wasm-field-hint"
                 />
               </div>
@@ -2017,7 +2017,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
         {
           href: '/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization',
           expectedSlug: 'enterprise-whitespace-and-kanban-board',
-          expectedTargetId: 'table-view',
+          expectedTargetId: 'table-view-layouttable',
           expectedHeadingText: 'Table View',
         },
         {
@@ -2035,13 +2035,13 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
         {
           href: '/docs/ticket-screen-and-work-item-features#quick-create-work-item-modal-c',
           expectedSlug: 'ticket-screen-and-work-item-features',
-          expectedTargetId: 'quick-create-work-item-modal',
+          expectedTargetId: 'quick-create-work-item-modal-c',
           expectedHeadingText: 'Quick-Create Work Item Modal',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#the-960px-ticket-peek-drawer-peek',
           expectedSlug: 'ticket-screen-and-work-item-features',
-          expectedTargetId: 'the-960px-ticket-peek-drawer',
+          expectedTargetId: 'the-960px-ticket-peek-drawer-peek',
           expectedHeadingText: 'The 960px Ticket Peek Drawer',
         },
         {
@@ -2138,6 +2138,118 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(fc?.content).toContain('Idempotent Import & Full Export');
       expect(fc?.content).not.toContain('Prompt-Injection Taint Gate');
       expect(fc?.content).not.toContain('Lossless Import & Full Export');
+    });
+
+    it('KAN-607: unwraps inline backticks, deduplicates repeated headings, and highlights active anchor in DocMarkdownViewer, HelpDrawer, and DocsCenterPage', () => {
+      // 1. Unified slugger unwraps inline code rather than deleting words
+      expect(slugifyAnchor('1. `text`')).toBe('text');
+      expect(slugifyAnchor('4. `severity_pill`')).toBe('severity-pill');
+      expect(slugifyAnchor('Envelope Encryption (`MASTER_KEK`)')).toBe(
+        'envelope-encryption-master-kek',
+      );
+      expect(slugifyAnchor('RFC 8628 `/activate` Device Flow and Bulk Purge')).toBe(
+        'rfc-8628-activate-device-flow-and-bulk-purge',
+      );
+
+      // 2. Deterministic duplicate heading deduplication + highlight class/data-anchor-active
+      const md = [
+        '# Chapter',
+        '## Repeated Heading',
+        '### Repeated Heading',
+        '### 1. `text`',
+      ].join('\n');
+      const { container, unmount } = render(
+        <DocMarkdownViewer content={md} activeAnchor="repeated-heading-2" />,
+      );
+      const firstDup = container.querySelector('#repeated-heading');
+      const secondDup = container.querySelector('#repeated-heading-2');
+      const codeHeading = container.querySelector('#text');
+      expect(firstDup).not.toBeNull();
+      expect(secondDup).not.toBeNull();
+      expect(codeHeading).not.toBeNull();
+      expect(firstDup?.getAttribute('data-anchor-active')).toBeNull();
+      expect(secondDup?.getAttribute('data-anchor-active')).toBe('true');
+      expect(secondDup?.classList.contains('kb-doc-heading--highlighted')).toBe(true);
+      unmount();
+
+      // 3. HelpDrawer highlights exact backtick heading when opened to #anchor
+      const { container: drawerContainer, unmount: unmountDrawer } = render(
+        <MemoryRouter>
+          <HelpDrawer
+            arg={{ href: '/docs/multi-card-authentication-studio#envelope-encryption-master-kek' }}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+      const highlightedInDrawer = drawerContainer.querySelector('#envelope-encryption-master-kek');
+      expect(highlightedInDrawer).not.toBeNull();
+      expect(highlightedInDrawer?.getAttribute('data-anchor-active')).toBe('true');
+      expect(highlightedInDrawer?.classList.contains('kb-doc-heading--highlighted')).toBe(true);
+      unmountDrawer();
+
+      // 4. DocsCenterPage highlights target heading when navigated to /docs/<slug>#<anchor>
+      const { container: pageContainer, unmount: unmountPage } = render(
+        <MemoryRouter initialEntries={['/docs/guide-custom-fields#severity-pill']}>
+          <Routes>
+            <Route path="/docs/:slug" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      const highlightedInPage = pageContainer.querySelector('#severity-pill');
+      expect(highlightedInPage).not.toBeNull();
+      expect(highlightedInPage?.getAttribute('data-anchor-active')).toBe('true');
+      expect(highlightedInPage?.classList.contains('kb-doc-heading--highlighted')).toBe(true);
+      unmountPage();
+    });
+
+    it('KAN-607: renders multi-paragraph GFM alerts with inline lead text and scrolls HelpDrawer to target heading', () => {
+      vi.useFakeTimers();
+      try {
+        const alertMd = [
+          '> [!NOTE] Inline alert lead text',
+          '>',
+          '> Second paragraph inside note callout.',
+          '',
+          '## Target Heading',
+          'Body text.',
+        ].join('\n');
+        const { container: mdContainer, unmount: unmountMd } = render(
+          <DocMarkdownViewer content={alertMd} activeAnchor="target-heading" />,
+        );
+        expect(mdContainer.textContent).toContain('Inline alert lead text');
+        expect(mdContainer.textContent).toContain('Second paragraph inside note callout.');
+        expect(mdContainer.querySelector('#target-heading')?.getAttribute('data-anchor-active')).toBe('true');
+        unmountMd();
+
+        const scrollSpy = vi
+          .spyOn(HTMLElement.prototype, 'scrollIntoView')
+          .mockImplementation(() => undefined);
+        try {
+          const { container: drawerContainer, unmount: unmountDrawer } = render(
+            <MemoryRouter>
+              <HelpDrawer
+                arg={{ href: '/docs/multi-card-authentication-studio#envelope-encryption-master-kek' }}
+                onClose={vi.fn()}
+              />
+            </MemoryRouter>,
+          );
+          act(() => {
+            vi.advanceTimersByTime(60);
+          });
+          expect(scrollSpy).toHaveBeenCalled();
+
+          // Click an internal anchor link inside HelpDrawer to exercise scrollToAnchor
+          const anchorLink = drawerContainer.querySelector('a.kb-doc-heading-anchor');
+          if (anchorLink) {
+            fireEvent.click(anchorLink);
+          }
+          unmountDrawer();
+        } finally {
+          scrollSpy.mockRestore();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

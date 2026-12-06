@@ -420,7 +420,7 @@ describe('ActivitySection', () => {
 
         const docLink = screen.getByTestId('activity-section-doc-link');
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/ticket-screen-and-work-item-features#activity-stream-and-audit-ledger',
+          '/docs/ticket-screen-and-work-item-features#4-tab-activity-feed-and-audit-history',
         );
         expect(docLink.getAttribute('aria-label')).toBe('Audit Ledger ->');
         expect(docLink.textContent).toContain('Audit Ledger ->');
@@ -488,7 +488,7 @@ describe('ActivitySection', () => {
         const drawer = screen.getByTestId('dummy-help-drawer');
         expect(drawer).toBeDefined();
         expect(drawer.getAttribute('data-href')).toBe(
-          '/docs/ticket-screen-and-work-item-features#activity-stream-and-audit-ledger',
+          '/docs/ticket-screen-and-work-item-features#4-tab-activity-feed-and-audit-history',
         );
         expect(drawer.getAttribute('data-title')).toBe('Audit Ledger ->');
       });

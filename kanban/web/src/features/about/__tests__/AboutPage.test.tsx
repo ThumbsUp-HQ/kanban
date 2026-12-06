@@ -472,7 +472,9 @@ describe('AboutPage', () => {
         });
 
         const docLink = screen.getByTestId('about-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture');
+        expect(docLink.getAttribute('href')).toBe(
+          '/docs/system-topology-and-multi-container-architecture#overview',
+        );
         expect(docLink.getAttribute('aria-label')).toBe('Architecture & System Topology');
         expect(docLink.textContent).toContain('Documentation ->');
 
@@ -630,7 +632,9 @@ describe('AboutPage', () => {
 
       const docLink = popover.querySelector('a');
       expect(docLink).not.toBeNull();
-      expect(docLink?.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture');
+      expect(docLink?.getAttribute('href')).toBe(
+        '/docs/system-topology-and-multi-container-architecture#supply-chain-integrity-and-permissive-licensing',
+      );
     });
 
     it('dismisses FieldHelpHint popover on Escape key and restores focus', async () => {

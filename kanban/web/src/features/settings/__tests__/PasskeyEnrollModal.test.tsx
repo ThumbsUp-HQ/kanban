@@ -511,7 +511,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       const docLink = popover.querySelector<HTMLAnchorElement>('.field-help-hint-link');
       expect(docLink).not.toBeNull();
-      expect(docLink?.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#passkeys');
+      expect(docLink?.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#webauthn-passkeys-and-totp-enrollment');
 
       act(() => {
         fireEvent.keyDown(nicknameHelp, { key: 'Escape' });
@@ -538,7 +538,7 @@ describe('PasskeyEnrollModal (KAN-25)', () => {
 
       const docLink = popover.querySelector<HTMLAnchorElement>('.field-help-hint-link');
       expect(docLink).not.toBeNull();
-      expect(docLink?.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#passkeys');
+      expect(docLink?.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#webauthn-passkeys-and-totp-enrollment');
 
       act(() => {
         fireEvent.keyDown(attachmentHelp, { key: 'Escape' });

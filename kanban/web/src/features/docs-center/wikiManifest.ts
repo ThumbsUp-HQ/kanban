@@ -2642,7 +2642,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-2",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       },
@@ -2667,7 +2667,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-3",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       },
@@ -2732,7 +2732,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-4",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       },
@@ -2747,7 +2747,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-5",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       },
@@ -2762,7 +2762,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-6",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       },
@@ -2777,7 +2777,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 3
       },
       {
-        "id": "setting-by-setting-technical-paragraphs",
+        "id": "setting-by-setting-technical-paragraphs-7",
         "title": "Setting-by-Setting Technical Paragraphs",
         "level": 3
       }
@@ -3164,7 +3164,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
     "subtrack": "Engineering Appendix",
     "audience": "Forensic QA & Certification Auditors",
     "order": 31,
-    "summary": "flowchart TD Spec[\"Authoritative Product Spec (S1-S15)\"] --> QAPipeline[\"Forensic QA Verification Pipeline\"]",
+    "summary": "Documentation guide for [Architectural] \ud83d\udc4dkanban User Task & Architecture QA Verification Matrix.",
     "sections": [
       {
         "id": "subagent-task-assignment-roster",
@@ -3391,12 +3391,12 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 2
       },
       {
-        "id": "custom-field-tiers",
+        "id": "custom-field-execution-tiers",
         "title": "Custom Field Execution Tiers",
         "level": 2
       },
       {
-        "id": "system-roles",
+        "id": "system-roles-and-capabilities",
         "title": "System Roles and Capabilities",
         "level": 2
       }

@@ -201,7 +201,7 @@ export function EscalationApprovalPanel({
         <h4 className="custom-field-approval-title">Escalation & Security Approvals</h4>
         <div className="custom-field-approval-header-actions">
           <StudioDocLink
-            href="/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-and-sandbox-approvals"
+            href="/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-sandbox-approvals"
             title="Admin Escalation & Sandbox Approvals Documentation"
             testId="escalation-panel-doc-link"
           />

@@ -542,7 +542,7 @@ describe('DeleteAuditModal', () => {
         const docLink = screen.getByTestId('delete-audit-doc-link');
         expect(docLink).toBeDefined();
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/universal-object-graph-and-link-auditor#state-deletion'
+          '/docs/universal-object-graph-and-link-auditor#state-deletion-and-dependency-remapping'
         );
         expect(docLink.getAttribute('aria-label')).toBe(
           'State & Label Deletion and Dependency Remapping Documentation'
@@ -646,7 +646,7 @@ describe('DeleteAuditModal', () => {
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
         expect(helpPanel.textContent).toContain(
-          '/docs/universal-object-graph-and-link-auditor#state-deletion'
+          '/docs/universal-object-graph-and-link-auditor#state-deletion-and-dependency-remapping'
         );
 
         // Modal title remains visible and functional

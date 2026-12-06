@@ -2921,7 +2921,7 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
     const webhookCard = screen.getByTestId('workspace-webhook-restrictions');
     expect(webhookCard).toBeDefined();
     const docLink = screen.getByTestId('webhook-restrictions-doc-link');
-    expect(docLink.getAttribute('href')).toBe('/docs/zero-trust-security-and-access-visibility');
+    expect(docLink.getAttribute('href')).toBe('/docs/zero-trust-security-and-access-visibility#overview');
   });
 
   it('renders group-cycle-pill when an invalid group hierarchy cycle is encountered (KAN-427)', async () => {
@@ -3013,7 +3013,7 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
         const { unmount } = renderComponent();
 
         const docLink = await screen.findByTestId('workspace-settings-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/role-and-permission-matrix');
+        expect(docLink.getAttribute('href')).toBe('/docs/studio-configuration-reference#workspace-studio');
         expect(docLink.getAttribute('aria-label')).toBe('Workspace Settings Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
 
@@ -3063,7 +3063,7 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
 
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
-        expect(helpPanel.textContent).toContain('/docs/role-and-permission-matrix');
+        expect(helpPanel.textContent).toContain('/docs/studio-configuration-reference#workspace-studio');
       } finally {
         unregister();
       }

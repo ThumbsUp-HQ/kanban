@@ -656,7 +656,7 @@ describe('CreateProjectModal & useSessionGuard', () => {
 
       const docLink = popover.querySelector('a');
       expect(docLink).not.toBeNull();
-      expect(docLink?.getAttribute('href')).toBe('/docs/studio-configuration-reference#projects');
+      expect(docLink?.getAttribute('href')).toBe('/docs/studio-configuration-reference#project-studio-configuration-table');
       expect(docLink?.textContent).toContain('More info');
     });
 

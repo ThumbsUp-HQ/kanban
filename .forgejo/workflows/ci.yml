@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Lint and type checks (cached ci-base)
+      - name: Lint, docs taxonomy anchor gate, and type checks (cached ci-base)
         shell: bash
         run: |
           # shellcheck disable=SC2016

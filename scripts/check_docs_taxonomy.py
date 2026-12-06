@@ -1,8 +1,9 @@
-"""Automated documentation taxonomy, title classification, and link audit gate (KAN-33)."""
+"""Automated documentation taxonomy, title classification, and #anchor audit gate (KAN-607)."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -10,9 +11,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_WIKI_DIR = "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+DEFAULT_WIKI_DIR = (
+    "thumbs-up-kanban.wiki"
+    if Path("thumbs-up-kanban.wiki").is_dir()
+    else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+)
 DEFAULT_MANIFEST_PATH = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_WEB_SRC_DIR = "kanban/web/src"
+DEFAULT_PROBLEMS_PATH = "kanban/api/problems.py"
 
 FORBIDDEN_DASHES = {"\u2014": "U+2014 (em-dash)", "\u2013": "U+2013 (en-dash)"}
 VALID_CATEGORIES = {"guide", "informational", "architectural"}
@@ -20,11 +26,25 @@ VALID_PREFIXES = ("# [Guide] ", "# [Informational] ", "# [Architectural] ")
 VALID_TITLE_PREFIXES = ("[Guide] ", "[Informational] ", "[Architectural] ")
 EXEMPT_WIKI_FILES = {"Home.md", "_Sidebar.md", "_Footer.md"}
 
+# Internal docs-center files that build chapter/section navigation routes dynamically,
+# plus PromotedStickyStub which links to dynamic workspace wiki pages (/docs/:pageId).
+DYNAMIC_DOCS_EXEMPT_FILES = {
+    "DocMarkdownViewer.tsx",
+    "DocsCenterPage.tsx",
+    "HelpDrawer.tsx",
+    "docsService.ts",
+    "wikiManifest.ts",
+    "PromotedStickyStub.tsx",
+}
+
+# Route patterns or static prefixes that are not help section links.
+NON_HELP_DOCS_LITERALS = {"/docs", "/docs/", "/docs/:slug", "/docs-images/"}
+
 
 def slugify_anchor(text: str) -> str:
-    """Generate a clean URL-safe anchor slug from heading text."""
+    """Generate a clean URL-safe anchor slug matching DocMarkdownViewer and sync_wiki_bundle."""
     clean = re.sub(r"\[.*?\]\(.*?\)", "", text)
-    clean = re.sub(r"`.*?`", "", clean)
+    clean = re.sub(r"`([^`]*)`", r"\1", clean)
     clean = re.sub(r"^[0-9]+\.\s*", "", clean.strip())
     clean = clean.lower().strip()
     clean = re.sub(r"[^a-z0-9\s_-]", "", clean)
@@ -41,19 +61,147 @@ def slugify_gfm_anchor(text: str) -> str:
     return clean.strip("-") or "section"
 
 
-def extract_wiki_anchors(content: str) -> set[str]:
-    """Extract all heading and anchor IDs (both internal and GFM slugs) from markdown content."""
+def _strip_heading_decorations(raw_heading: str) -> str:
+    """Strip inline HTML anchor tags and trailing (`#...`) suffixes identically to renderer."""
+    cleaned = re.sub(
+        r'<a\s+(?:id|name)=["\'][^"\']*["\']\s*>\s*</a>',
+        "",
+        raw_heading,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s*\(`#[^`]+`\)$", "", cleaned).strip()
+
+
+def extract_renderer_anchors(content: str) -> set[str]:
+    """Extract exact deduplicated heading IDs produced by DocMarkdownViewer.tsx."""
+    normalized = content.replace("\r\n", "\n")
+    normalized = re.sub(
+        r'<a\s+(?:id|name)=["\'][^"\']*["\']\s*>\s*</a>',
+        "",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    normalized = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+
     anchors: set[str] = set()
+    seen_counts: dict[str, int] = {}
+    in_code_block = False
+    fence_char: str | None = None
+    fence_len = 0
+
+    for line in normalized.split("\n"):
+        trimmed = line.strip()
+        if in_code_block:
+            close_match = re.match(r"^(`{3,}|~{3,})\s*$", trimmed)
+            if (
+                close_match
+                and fence_char is not None
+                and close_match.group(1).startswith(fence_char)
+                and len(close_match.group(1)) >= fence_len
+            ):
+                in_code_block = False
+                fence_char = None
+                fence_len = 0
+            continue
+
+        open_match = re.match(r"^(`{3,}|~{3,})(.*)$", trimmed)
+        if open_match:
+            marker = open_match.group(1)
+            info = open_match.group(2).strip()
+            if not marker.startswith("`") or "`" not in info:
+                in_code_block = True
+                fence_char = "~" if marker.startswith("~") else "`"
+                fence_len = len(marker)
+                continue
+
+        heading_match = re.match(r"^(#{1,6})\s+(.+)$", trimmed)
+        if heading_match:
+            raw_heading = _strip_heading_decorations(heading_match.group(2))
+            base = slugify_anchor(raw_heading)
+            prev = seen_counts.get(base, 0)
+            seen_counts[base] = prev + 1
+            anchor_id = base if prev == 0 else f"{base}-{prev + 1}"
+            anchors.add(anchor_id)
+
+    return anchors
+
+
+def extract_wiki_anchors(content: str) -> set[str]:
+    """Extract all heading and anchor IDs (renderer + GFM + HTML anchors) for wiki .md links."""
+    anchors = extract_renderer_anchors(content)
     for line in content.splitlines():
         heading_match = re.match(r"^(#{1,6})\s+(.+)$", line)
         if heading_match:
-            raw_heading = heading_match.group(2)
+            raw_heading = _strip_heading_decorations(heading_match.group(2))
             for slug in (slugify_anchor(raw_heading), slugify_gfm_anchor(raw_heading)):
                 if slug:
                     anchors.add(slug)
         for anchor_match in re.finditer(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', line):
             anchors.add(anchor_match.group(1).lower().strip("-"))
     return anchors
+
+
+def load_manifest_data(
+    manifest_path: Path,
+) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
+    """Parse WIKI_CHAPTERS and SLUG_ALIASES directly from committed wikiManifest.ts."""
+    violations: list[str] = []
+    if not manifest_path.is_file():
+        return [], {}, [f"Manifest file not found: {manifest_path}"]
+
+    content = manifest_path.read_text(encoding="utf-8")
+    chapters_match = re.search(
+        r"export const WIKI_CHAPTERS: WikiChapter\[\] = (\[.*?\]);",
+        content,
+        re.DOTALL,
+    )
+    if not chapters_match:
+        return (
+            [],
+            {},
+            [f"{manifest_path.name}: Failed to locate WIKI_CHAPTERS array in manifest"],
+        )
+
+    try:
+        chapters = json.loads(chapters_match.group(1))
+    except (json.JSONDecodeError, ValueError) as exc:
+        return [], {}, [f"{manifest_path.name}: Failed to parse WIKI_CHAPTERS JSON: {exc}"]
+
+    slug_aliases: dict[str, str] = {}
+    aliases_match = re.search(
+        r"export const SLUG_ALIASES: Record<string, string> = (\{.*?\});",
+        content,
+        re.DOTALL,
+    )
+    if aliases_match:
+        try:
+            parsed_aliases = json.loads(aliases_match.group(1))
+            if isinstance(parsed_aliases, dict):
+                slug_aliases = {
+                    str(k).lower().strip(): str(v).lower().strip()
+                    for k, v in parsed_aliases.items()
+                }
+        except (json.JSONDecodeError, ValueError) as exc:
+            violations.append(f"{manifest_path.name}: Failed to parse SLUG_ALIASES JSON: {exc}")
+
+    return chapters, slug_aliases, violations
+
+
+def build_manifest_chapter_anchors_map(manifest_path: Path) -> dict[str, set[str]]:
+    """Build strict chapter slug -> exact DocMarkdownViewer heading IDs map from wikiManifest.ts."""
+    chapters, slug_aliases, _ = load_manifest_data(manifest_path)
+    chapter_anchors: dict[str, set[str]] = {}
+    for ch in chapters:
+        slug = str(ch.get("slug", "")).lower().strip()
+        if not slug:
+            continue
+        chapter_anchors[slug] = extract_renderer_anchors(str(ch.get("content", "")))
+
+    for alias, target in slug_aliases.items():
+        if target in chapter_anchors and alias not in chapter_anchors:
+            chapter_anchors[alias] = chapter_anchors[target]
+
+    return chapter_anchors
 
 
 def check_wiki_chapters_taxonomy(wiki_dir: Path) -> list[str]:
@@ -86,66 +234,69 @@ def check_wiki_chapters_taxonomy(wiki_dir: Path) -> list[str]:
     return violations
 
 
-def _validate_manifest_chapter(ch: dict[str, Any]) -> list[str]:
-    """Validate metadata fields and title classification for a single manifest chapter entry."""
+def _validate_manifest_sections(
+    slug: str,
+    sections: object,
+    content: str,
+) -> list[str]:
+    """Verify every manifest section id resolves to a rendered heading in chapter content."""
+    if not isinstance(sections, list) or not content:
+        return []
     violations: list[str] = []
-    slug = ch.get("slug", "")
-    title = ch.get("title", "")
-    category = ch.get("category", "")
-    track = ch.get("track", "")
-    subtrack = ch.get("subtrack", "")
-    audience = ch.get("audience", "")
+    rendered_anchors = extract_renderer_anchors(content)
+    for sec in sections:
+        if isinstance(sec, dict):
+            sec_id = str(sec.get("id", "")).strip()
+            if sec_id and sec_id not in rendered_anchors:
+                violations.append(
+                    f"Chapter '{slug}': Manifest section id '#{sec_id}' does not match "
+                    "any rendered heading in chapter content"
+                )
+    return violations
+
+
+def _validate_manifest_chapter(ch: dict[str, Any]) -> list[str]:
+    """Validate metadata fields, title classification, and section anchor parity for one chapter."""
+    violations: list[str] = []
+    slug = str(ch.get("slug", ""))
+    title = str(ch.get("title", ""))
+    category = str(ch.get("category", ""))
 
     if slug == "home":
         if not category or category not in VALID_CATEGORIES:
             violations.append(
                 f"Chapter '{slug}': category must be one of {VALID_CATEGORIES}. Found: '{category}'"
             )
-        if not track:
-            violations.append(f"Chapter '{slug}': Missing required 'track' metadata")
-        if not audience:
-            violations.append(f"Chapter '{slug}': Missing required 'audience' metadata")
-        return violations
+        required_fields: tuple[str, ...] = ("track", "audience")
+    else:
+        if not any(title.startswith(prefix) for prefix in VALID_TITLE_PREFIXES):
+            violations.append(
+                f"Chapter '{slug}': Title must start with '[Guide] ', '[Informational] ', "
+                f"or '[Architectural] '. Found: '{title}'"
+            )
+        if category not in VALID_CATEGORIES:
+            violations.append(
+                f"Chapter '{slug}': Invalid category '{category}'. "
+                f"Must be one of {VALID_CATEGORIES}"
+            )
+        required_fields = ("track", "subtrack", "audience")
 
-    if not any(title.startswith(prefix) for prefix in VALID_TITLE_PREFIXES):
-        violations.append(
-            f"Chapter '{slug}': Title must start with '[Guide] ', '[Informational] ', "
-            f"or '[Architectural] '. Found: '{title}'"
-        )
-    if category not in VALID_CATEGORIES:
-        violations.append(
-            f"Chapter '{slug}': Invalid category '{category}'. Must be one of {VALID_CATEGORIES}"
-        )
-    if not track:
-        violations.append(f"Chapter '{slug}': Missing required 'track' metadata")
-    if not subtrack:
-        violations.append(f"Chapter '{slug}': Missing required 'subtrack' metadata")
-    if not audience:
-        violations.append(f"Chapter '{slug}': Missing required 'audience' metadata")
+    violations.extend(
+        f"Chapter '{slug}': Missing required '{field_name}' metadata"
+        for field_name in required_fields
+        if not str(ch.get(field_name, ""))
+    )
+
+    violations.extend(
+        _validate_manifest_sections(slug, ch.get("sections"), str(ch.get("content", "")))
+    )
     return violations
 
 
 def check_manifest_taxonomy(manifest_path: Path) -> list[str]:
-    """Assert every WIKI_CHAPTERS entry has valid classification title and metadata fields."""
-    violations: list[str] = []
-    if not manifest_path.is_file():
-        violations.append(f"Manifest file not found: {manifest_path}")
-        return violations
-
-    content = manifest_path.read_text(encoding="utf-8")
-    chapters_match = re.search(
-        r"export const WIKI_CHAPTERS: WikiChapter\[\] = (\[.*?\]);",
-        content,
-        re.DOTALL,
-    )
-    if not chapters_match:
-        violations.append(f"{manifest_path.name}: Failed to locate WIKI_CHAPTERS array in manifest")
-        return violations
-
-    try:
-        chapters = json.loads(chapters_match.group(1))
-    except (json.JSONDecodeError, ValueError) as exc:
-        violations.append(f"{manifest_path.name}: Failed to parse WIKI_CHAPTERS JSON: {exc}")
+    """Assert every WIKI_CHAPTERS entry has valid classification title, metadata, and sections."""
+    chapters, _, violations = load_manifest_data(manifest_path)
+    if violations:
         return violations
 
     for ch in chapters:
@@ -154,119 +305,43 @@ def check_manifest_taxonomy(manifest_path: Path) -> list[str]:
     return violations
 
 
+def check_wiki_manifest_sync(wiki_dir: Path, manifest_path: Path) -> list[str]:
+    """Verify wiki markdown files match committed wikiManifest.ts content when wiki_dir exists."""
+    violations: list[str] = []
+    chapters, _, parse_errors = load_manifest_data(manifest_path)
+    if parse_errors:
+        return parse_errors
+
+    manifest_by_slug = {
+        str(ch.get("slug", "")).lower(): str(ch.get("content", "")) for ch in chapters
+    }
+    for md_file in sorted(wiki_dir.glob("*.md")):
+        if md_file.stem.startswith("_"):
+            continue
+        slug = md_file.stem.lower()
+        raw_text = md_file.read_text(encoding="utf-8")
+        sanitized = raw_text.replace("\u2014", "-").replace("\u2013", "-")
+        if slug not in manifest_by_slug:
+            violations.append(
+                f"Wiki sync drift: '{md_file.name}' is missing from {manifest_path.name} "
+                "(run scripts/sync_wiki_bundle.py)"
+            )
+        elif manifest_by_slug[slug] != sanitized:
+            violations.append(
+                f"Wiki sync drift: '{md_file.name}' content differs from {manifest_path.name} "
+                "(run scripts/sync_wiki_bundle.py)"
+            )
+
+    return violations
+
+
 def build_wiki_chapter_anchors_map(wiki_dir: Path) -> dict[str, set[str]]:
-    """Build a map of lowercase chapter slug -> set of lowercase anchor IDs."""
+    """Build a map of lowercase chapter slug -> set of lowercase anchor IDs from wiki .md files."""
     chapter_anchors: dict[str, set[str]] = {}
     for md_file in wiki_dir.glob("*.md"):
         slug = md_file.stem.lower()
         file_content = md_file.read_text(encoding="utf-8")
         chapter_anchors[slug] = extract_wiki_anchors(file_content)
-
-    # Standard aliases from manifest
-    slug_aliases = {
-        "custom-fields": "guide-custom-fields",
-        "roles": "role-and-permission-matrix",
-        "permissions": "role-and-permission-matrix",
-        "auth": "multi-card-authentication-studio",
-        "mcp": "mcp-tools-reference",
-        "mcp-server": "three-surface-mcp-server-architecture",
-        "api": "rest-api-architecture-and-openapi-guide",
-        "workflows": "scripted-workflows-and-transition-helpers",
-        "ai": "multi-provider-ai-engine-and-runners",
-        "standalone": "production-promotion-and-backup-runbook",
-        "links": "universal-object-graph-and-link-auditor",
-        "config": "configuration-value-reference",
-        "configuration": "configuration-value-reference",
-        "studio-config": "studio-configuration-reference",
-        "studio-configuration": "studio-configuration-reference",
-        "workspace-settings": "studio-configuration-reference",
-        "project-settings": "studio-configuration-reference",
-        "personal-settings": "studio-configuration-reference",
-        "user-profile-and-personal-settings": "studio-configuration-reference",
-        "custom-colors": "enterprise-whitespace-and-kanban-board",
-        "diagnostics": "admin-diagnostics-and-link-inspector-studio",
-        "link-inspector": "admin-diagnostics-and-link-inspector-studio",
-        "migration": "multi-source-migration-and-key-alias-redirects",
-        "migrations": "multi-source-migration-and-key-alias-redirects",
-        "importers": "multi-source-migration-and-key-alias-redirects",
-        "service-auth": "zero-trust-service-auth-and-workload-oidc",
-        "workload-oidc": "zero-trust-service-auth-and-workload-oidc",
-        "flow": "statistical-flow-telemetry-and-lean-analytics",
-        "flow-telemetry": "statistical-flow-telemetry-and-lean-analytics",
-        "analytics": "statistical-flow-telemetry-and-lean-analytics",
-        "lease": "agent-lease-fencing-workpads-and-push-protection",
-        "leases": "agent-lease-fencing-workpads-and-push-protection",
-        "workpad": "agent-lease-fencing-workpads-and-push-protection",
-        "push-protection": "agent-lease-fencing-workpads-and-push-protection",
-        "rbac": "role-and-permission-matrix",
-        "auth-studio": "multi-card-authentication-studio",
-    }
-    for alias, target in slug_aliases.items():
-        if target in chapter_anchors and alias not in chapter_anchors:
-            chapter_anchors[alias] = chapter_anchors[target]
-
-    # Ensure known section aliases exist in chapter anchors
-    known_section_aliases: dict[str, set[str]] = {
-        "multi-card-authentication-studio": {
-            "initial-setup",
-            "local-admin-break-glass",
-            "break-glass",
-            "passkeys",
-            "envelope-encryption-master-kek",
-        },
-        "studio-configuration-reference": {
-            "workspaces",
-            "projects",
-            "avatars",
-            "user-avatars",
-            "profile-media",
-            "avatar-crop",
-            "avatar-lightbox",
-            "user-avatars-profile-media",
-            "workflow-states",
-        },
-        "production-promotion-and-backup-runbook": {
-            "restore-procedure",
-        },
-        "multi-provider-ai-engine-and-runners": {
-            "agent-onboarding",
-        },
-        "scripted-workflows-and-transition-helpers": {
-            "dry-run-simulation",
-        },
-        "universal-object-graph-and-link-auditor": {
-            "state-deletion",
-        },
-        "admin-custom-scripted-fields-and-sandbox": {
-            "admin-escalation-and-sandbox-approvals",
-            "escalation-approvals",
-            "admin-escalation",
-        },
-        "enterprise-whitespace-and-kanban-board": {
-            "palette",
-            "color-presets",
-            "saved-views",
-            "saved-views-and-custom-presets",
-            "table-view-and-column-customization",
-        },
-        "ticket-screen-and-work-item-features": {
-            "csv-and-zip-import-and-export",
-            "csv-and-password-protected-zip-aes-256-import-and-export",
-            "search-and-filtering",
-            "quick-create-work-item-modal-c",
-            "the-960px-ticket-peek-drawer-peek",
-            "duplication-and-copying",
-            "activity-stream-and-audit-ledger",
-        },
-        "zero-trust-security-and-access-visibility": {
-            "effective-resource-access-era-evaluation",
-            "universal-access-control-model",
-        },
-    }
-    for chapter, aliases in known_section_aliases.items():
-        if chapter in chapter_anchors:
-            chapter_anchors[chapter].update(aliases)
-
     return chapter_anchors
 
 
@@ -318,71 +393,251 @@ def check_internal_wiki_links(wiki_dir: Path, chapter_anchors: dict[str, set[str
     return violations
 
 
-def _extract_doc_links_from_code(content: str) -> set[str]:
-    """Extract /docs links from TS/TSX source content."""
-    extracted_links: set[str] = set()
-    for m in re.finditer(r'(?:docHref|moreInfoHref)=["\'{]([^"\'}]+)["\'}]', content):
-        extracted_links.add(m.group(1))
-    for m in re.finditer(r'<StudioDocLink[^>]*href=["\'{]([^"\'}]+)["\'}]', content):
-        extracted_links.add(m.group(1))
-    for m in re.finditer(r'docSlug=["\'{]([^"\'}]+)["\'}]', content):
-        extracted_links.add(f"/docs/{m.group(1)}")
-    return {link for link in extracted_links if link.startswith("/docs")}
+def _find_jsx_tag_end(content: str, start: int) -> int:
+    """Return index of closing '>' for a JSX opening tag starting after '<TagName'."""
+    depth = 0
+    in_str: str | None = None
+    j = start
+    length = len(content)
+    while j < length:
+        ch = content[j]
+        if in_str is not None:
+            if ch == "\\" and in_str != "`":
+                j += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        elif ch in ("'", '"', "`"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == ">" and depth == 0:
+            break
+        j += 1
+    return j
+
+
+def _scan_jsx_tags(content: str, tag_name: str) -> list[tuple[int, str]]:
+    """Scan balanced JSX opening tags for tag_name, returning (line_number, tag_source)."""
+    results: list[tuple[int, str]] = []
+    needle = f"<{tag_name}"
+    pos = 0
+    length = len(content)
+
+    while True:
+        idx = content.find(needle, pos)
+        if idx == -1:
+            break
+        after_idx = idx + len(needle)
+        if after_idx < length and (content[after_idx].isalnum() or content[after_idx] == "_"):
+            pos = after_idx
+            continue
+
+        end_idx = _find_jsx_tag_end(content, after_idx)
+        line_no = content[:idx].count("\n") + 1
+        results.append((line_no, content[idx : end_idx + 1]))
+        pos = end_idx + 1
+
+    return results
 
 
 def _validate_single_code_doc_link(
     raw_link: str,
-    file_path: Path,
+    location: str,
     chapter_anchors: dict[str, set[str]],
 ) -> list[str]:
-    """Validate a single /docs link extracted from TypeScript source code."""
+    """Validate that a /docs link has a verified chapter slug AND verified #header-anchor."""
     violations: list[str] = []
-    clean_target = raw_link.replace("/docs/", "").replace("/docs", "")
-    if "#" in clean_target:
-        target_slug, anchor = clean_target.split("#", 1)
-    else:
-        target_slug = clean_target
-        anchor = None
+    trimmed = raw_link.strip()
 
-    target_slug = target_slug.lower().strip() or "home"
-    if target_slug not in chapter_anchors:
+    if "${" in trimmed:
+        violations.append(f"{location}: Unverified dynamic documentation link '{trimmed}'")
+        return violations
+
+    if not trimmed.startswith("/docs/"):
         violations.append(
-            f"{file_path}: Unknown documentation chapter '{target_slug}' in link '{raw_link}'"
+            f"{location}: Documentation link must use '/docs/<chapter>#<anchor>' format; "
+            f"found '{trimmed}'"
         )
-    elif anchor and anchor.lower().strip("-") not in chapter_anchors[target_slug]:
+        return violations
+
+    rest = trimmed[len("/docs/") :]
+    if "#" not in rest:
         violations.append(
-            f"{file_path}: Unknown anchor '#{anchor}' in chapter '{target_slug}' "
-            f"in link '{raw_link}'"
+            f"{location}: Whole-page documentation link missing '#<header-anchor>': '{trimmed}'"
+        )
+        return violations
+
+    target_slug, anchor = rest.split("#", 1)
+    norm_slug = target_slug.lower().strip()
+    norm_anchor = slugify_anchor(anchor) if anchor.strip() else ""
+
+    if not norm_slug or norm_slug not in chapter_anchors:
+        violations.append(
+            f"{location}: Unknown documentation chapter '{norm_slug}' in link '{trimmed}'"
+        )
+    elif not anchor.strip():
+        violations.append(f"{location}: Empty section anchor in link '{trimmed}'")
+    elif norm_anchor not in chapter_anchors[norm_slug]:
+        violations.append(
+            f"{location}: Unknown anchor '#{anchor}' in chapter '{norm_slug}' in link '{trimmed}'"
         )
     return violations
 
 
+def _is_test_source_path(file_path: Path) -> bool:
+    """Return True if a TypeScript/TSX file is a test or story fixture."""
+    parts = set(file_path.parts)
+    if "__tests__" in parts:
+        return True
+    name = file_path.name
+    return name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".stories.tsx"))
+
+
+def _check_jsx_help_component_tags(
+    content: str,
+    file_path: Path,
+    chapter_anchors: dict[str, set[str]],
+) -> list[str]:
+    """Enforce required verified docHref/href on every <FieldHelpHint> and <StudioDocLink>."""
+    violations: list[str] = []
+    component_rules = (
+        ("FieldHelpHint", "docHref", "FieldHelpHint.tsx"),
+        ("StudioDocLink", "href", "StudioDocLink.tsx"),
+    )
+
+    for tag_name, prop_name, self_file in component_rules:
+        if file_path.name == self_file:
+            continue
+        prop_re = re.compile(
+            rf"\b{prop_name}\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|\{{([^}}]+)\}})",
+            re.DOTALL,
+        )
+        for line_no, tag_src in _scan_jsx_tags(content, tag_name):
+            loc = f"{file_path}:{line_no}"
+            match = prop_re.search(tag_src)
+            if not match:
+                violations.append(f"{loc}: <{tag_name}> omits required '{prop_name}' prop")
+                continue
+
+            double_val, single_val, expr_val = match.group(1), match.group(2), match.group(3)
+            if expr_val is not None:
+                expr = expr_val.strip()
+                if "${" in expr or ("/docs" in expr and ("+" in expr or "concat(" in expr)):
+                    violations.append(
+                        f"{loc}: Unverified dynamic fragment in <{tag_name}> {prop_name}={{{expr}}}"
+                    )
+                else:
+                    # Static string literal wrapped in braces e.g. docHref={'/docs/...'}
+                    wrapped_lit = re.match(r"""^(['"])(/docs[^'"]*)\1$""", expr)
+                    if wrapped_lit:
+                        violations.extend(
+                            _validate_single_code_doc_link(
+                                wrapped_lit.group(2), loc, chapter_anchors
+                            )
+                        )
+            else:
+                literal_val = double_val if double_val is not None else (single_val or "")
+                violations.extend(_validate_single_code_doc_link(literal_val, loc, chapter_anchors))
+
+    return violations
+
+
+def _check_file_doc_literals(
+    content: str,
+    file_path: Path,
+    chapter_anchors: dict[str, set[str]],
+) -> list[str]:
+    """Validate all /docs string/template literals and docSlug props in a single source file."""
+    violations: list[str] = []
+    docs_literal_re = re.compile(r"""(['"`])(/docs[^'"`]*)\1""")
+    doc_slug_re = re.compile(r"""\bdocSlug\s*=\s*(?:["']([^"']+)["']|\{([^}]+)\})""")
+
+    for m in doc_slug_re.finditer(content):
+        line_no = content[: m.start()].count("\n") + 1
+        slug_val = m.group(1) or m.group(2) or ""
+        violations.extend(
+            _validate_single_code_doc_link(
+                f"/docs/{slug_val}", f"{file_path}:{line_no}", chapter_anchors
+            )
+        )
+
+    if file_path.name in DYNAMIC_DOCS_EXEMPT_FILES:
+        return violations
+
+    seen_locs: set[tuple[int, str]] = set()
+    for line_no, line in enumerate(content.splitlines(), start=1):
+        if line.lstrip().startswith(("//", "*", "/*")):
+            continue
+        for m in docs_literal_re.finditer(line):
+            raw_link = m.group(2)
+            if raw_link in NON_HELP_DOCS_LITERALS or raw_link.startswith("/docs-images/"):
+                continue
+            key = (line_no, raw_link)
+            if key in seen_locs:
+                continue
+            seen_locs.add(key)
+            violations.extend(
+                _validate_single_code_doc_link(raw_link, f"{file_path}:{line_no}", chapter_anchors)
+            )
+    return violations
+
+
 def check_web_src_doc_links(web_src_dir: Path, chapter_anchors: dict[str, set[str]]) -> list[str]:
-    """Verify all doc links in web/src (docHref, moreInfoHref, docSlug, StudioDocLink) resolve."""
+    """Verify 100% of help components and /docs links in web/src have verified #header-anchors."""
     violations: list[str] = []
     if not web_src_dir.is_dir():
         return violations
 
     for root, _, files in os.walk(web_src_dir):
-        for file_name in files:
-            if not file_name.endswith((".tsx", ".ts")):
+        for file_name in sorted(files):
+            if not file_name.endswith((".tsx", ".ts")) or file_name == "wikiManifest.ts":
                 continue
 
             file_path = Path(root) / file_name
+            if _is_test_source_path(file_path):
+                continue
+
             content = file_path.read_text(encoding="utf-8")
-            doc_links = _extract_doc_links_from_code(content)
-            for raw_link in sorted(doc_links):
-                violations.extend(
-                    _validate_single_code_doc_link(raw_link, file_path, chapter_anchors)
-                )
+            violations.extend(_check_jsx_help_component_tags(content, file_path, chapter_anchors))
+            violations.extend(_check_file_doc_literals(content, file_path, chapter_anchors))
 
     return violations
 
 
-def check_no_em_en_dashes(wiki_dir: Path, manifest_path: Path) -> list[str]:
-    """Verify zero forbidden em/en-dashes exist across all wiki markdown files and the manifest."""
+def check_problems_py_doc_links(
+    problems_path: Path,
+    chapter_anchors: dict[str, set[str]],
+) -> list[str]:
+    """Verify every /docs link in kanban/api/problems.py has a verified chapter and #anchor."""
     violations: list[str] = []
-    files_to_check: list[Path] = sorted(wiki_dir.glob("*.md"))
+    if not problems_path.is_file():
+        return [f"Problems catalog file not found: {problems_path}"]
+
+    source = problems_path.read_text(encoding="utf-8")
+    try:
+        tree = ast.parse(source, filename=str(problems_path))
+    except SyntaxError as exc:
+        return [f"{problems_path}: Failed to parse Python AST: {exc}"]
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            val = node.value.strip()
+            if val.startswith("/docs"):
+                loc = f"{problems_path}:{getattr(node, 'lineno', 1)}"
+                violations.extend(_validate_single_code_doc_link(val, loc, chapter_anchors))
+
+    return violations
+
+
+def check_no_em_en_dashes(wiki_dir: Path | None, manifest_path: Path) -> list[str]:
+    """Verify zero forbidden em/en-dashes exist across wiki markdown files and the manifest."""
+    violations: list[str] = []
+    files_to_check: list[Path] = []
+    if wiki_dir is not None and wiki_dir.is_dir():
+        files_to_check.extend(sorted(wiki_dir.glob("*.md")))
     if manifest_path.is_file():
         files_to_check.append(manifest_path)
 
@@ -404,39 +659,51 @@ def check_no_em_en_dashes(wiki_dir: Path, manifest_path: Path) -> list[str]:
 
 
 def run_taxonomy_audit(
-    wiki_dir: Path,
+    wiki_dir: Path | None,
     manifest_path: Path,
     web_src_dir: Path,
+    problems_path: Path | None = None,
 ) -> tuple[int, list[str]]:
-    """Run complete taxonomy, link resolution, and dash audit suite."""
+    """Run hermetic manifest + code #header-anchor audit and optional wiki sync checks."""
     all_violations: list[str] = []
 
-    # 1. Wiki chapter H1 taxonomy
-    all_violations.extend(check_wiki_chapters_taxonomy(wiki_dir))
-
-    # 2. Manifest taxonomy & metadata
+    # 1. Manifest taxonomy, metadata, and section ID parity (always runs hermetically)
     all_violations.extend(check_manifest_taxonomy(manifest_path))
 
-    # 3. Anchor map & link checks
-    chapter_anchors = build_wiki_chapter_anchors_map(wiki_dir)
-    all_violations.extend(check_internal_wiki_links(wiki_dir, chapter_anchors))
-    all_violations.extend(check_web_src_doc_links(web_src_dir, chapter_anchors))
+    # 2. Strict renderer anchor map directly from committed wikiManifest.ts
+    manifest_anchors = build_manifest_chapter_anchors_map(manifest_path)
 
-    # 4. Forbidden dashes
+    # 3. Code & backend help link enforcement against exact rendered headings
+    all_violations.extend(check_web_src_doc_links(web_src_dir, manifest_anchors))
+    if problems_path is not None:
+        all_violations.extend(check_problems_py_doc_links(problems_path, manifest_anchors))
+
+    # 4. Optional wiki directory taxonomy, internal link, and manifest sync checks
+    if wiki_dir is not None and wiki_dir.is_dir():
+        all_violations.extend(check_wiki_chapters_taxonomy(wiki_dir))
+        all_violations.extend(check_wiki_manifest_sync(wiki_dir, manifest_path))
+        wiki_anchors = build_wiki_chapter_anchors_map(wiki_dir)
+        all_violations.extend(check_internal_wiki_links(wiki_dir, wiki_anchors))
+
+    # 5. Forbidden em/en-dashes
     all_violations.extend(check_no_em_en_dashes(wiki_dir, manifest_path))
 
-    return len(all_violations), all_violations
+    # Deduplicate while preserving order
+    unique_violations = list(dict.fromkeys(all_violations))
+    return len(unique_violations), unique_violations
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for check_docs_taxonomy."""
     parser = argparse.ArgumentParser(
-        description="Verify wiki & /docs information architecture, labels, and link integrity."
+        description=(
+            "Verify wiki & /docs taxonomy, strict #header-anchor enforcement, and link integrity."
+        )
     )
     parser.add_argument(
         "--wiki-dir",
-        default=os.environ.get("KANBAN_WIKI_PATH", DEFAULT_WIKI_DIR),
-        help=f"Path to wiki markdown directory (default: {DEFAULT_WIKI_DIR})",
+        default=None,
+        help=f"Optional path to wiki markdown dir (auto-detected default: {DEFAULT_WIKI_DIR})",
     )
     parser.add_argument(
         "--manifest-file",
@@ -448,24 +715,52 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_WEB_SRC_DIR,
         help=f"Path to web source directory (default: {DEFAULT_WEB_SRC_DIR})",
     )
+    parser.add_argument(
+        "--problems-file",
+        default=DEFAULT_PROBLEMS_PATH,
+        help=f"Path to backend problems catalog (default: {DEFAULT_PROBLEMS_PATH})",
+    )
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
-    wiki_path = Path(args.wiki_dir).resolve()
     manifest_path = Path(args.manifest_file).resolve()
     web_src_path = Path(args.web_src).resolve()
+    problems_path = Path(args.problems_file).resolve() if args.problems_file else None
 
-    if not wiki_path.is_dir():
-        sys.stderr.write(f"Error: Wiki directory does not exist: {wiki_path}\n")
+    if args.wiki_dir is not None:
+        explicit_wiki = Path(args.wiki_dir).resolve()
+        if not explicit_wiki.is_dir():
+            sys.stderr.write(f"Error: Wiki directory does not exist: {explicit_wiki}\n")
+            return 1
+        wiki_path: Path | None = explicit_wiki
+    else:
+        env_wiki = os.environ.get("KANBAN_WIKI_PATH", DEFAULT_WIKI_DIR)
+        candidate = Path(env_wiki).resolve()
+        wiki_path = candidate if candidate.is_dir() else None
+
+    if not manifest_path.is_file():
+        sys.stderr.write(f"Error: Manifest file does not exist: {manifest_path}\n")
         return 1
 
-    sys.stdout.write(f"Auditing documentation taxonomy and link integrity in {wiki_path}...\n")
-    count, violations = run_taxonomy_audit(wiki_path, manifest_path, web_src_path)
+    scope_desc = (
+        f"manifest {manifest_path} + wiki {wiki_path}"
+        if wiki_path is not None
+        else f"manifest {manifest_path} (hermetic mode, no external wiki directory)"
+    )
+    sys.stdout.write(
+        f"Auditing documentation taxonomy and #header-anchor links ({scope_desc})...\n"
+    )
+    count, violations = run_taxonomy_audit(
+        wiki_path,
+        manifest_path,
+        web_src_path,
+        problems_path=problems_path,
+    )
 
     if count == 0:
         sys.stdout.write(
-            "OK: All documentation taxonomy, title labels, internal anchors, code links, "
-            "and dashes verified successfully (0 violations).\n"
+            "OK: All documentation taxonomy, title labels, exact #header-anchor code links, "
+            "backend problem links, and dashes verified successfully (0 violations).\n"
         )
         return 0
 

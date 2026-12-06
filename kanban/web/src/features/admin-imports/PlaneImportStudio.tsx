@@ -389,7 +389,7 @@ export function PlaneImportStudio(): JSX.Element {
         </div>
         <div className="kb-plane-import-header-actions">
           <StudioDocLink
-            href="/docs/multi-source-migration-and-key-alias-redirects"
+            href="/docs/multi-source-migration-and-key-alias-redirects#overview-and-lossless-migration-philosophy"
             title="Migration and Key Alias Redirects Runbook"
             testId="plane-import-doc-link"
           />
@@ -615,7 +615,7 @@ export function PlaneImportStudio(): JSX.Element {
                   'Defaults to active caller workspace if omitted',
                 ]}
                 caution="Target workspace must exist prior to executing live import."
-                docHref="/docs/multi-source-migration-and-key-alias-redirects"
+                docHref="/docs/multi-source-migration-and-key-alias-redirects#setting-by-setting-technical-reference"
                 testId="target-ws-slug-help"
                 forControlId="target-ws-slug"
               />
@@ -652,7 +652,7 @@ export function PlaneImportStudio(): JSX.Element {
                   defaultValue={source === 'jira' ? 'JIRA' : source === 'github' ? 'GH' : 'LIN'}
                   validValues={['2 to 10 uppercase alphanumeric characters (e.g. JIRA, GH, LIN)']}
                   example={source === 'jira' ? 'JIRA' : source === 'github' ? 'GH' : 'LIN'}
-                  docHref="/docs/multi-source-migration-and-key-alias-redirects"
+                  docHref="/docs/multi-source-migration-and-key-alias-redirects#legacy-key-alias-routing-and-http-308-permalinks"
                   testId="target-project-key-help"
                   forControlId="target-proj-key"
                 />
@@ -692,7 +692,7 @@ export function PlaneImportStudio(): JSX.Element {
                     summary="Optional JSON object mapping legacy source user IDs or emails to local usernames or handles."
                     defaultValue="None (unmapped members recorded in diff report)"
                     example='{"legacy-uuid-or-email": "@current_user"}'
-                    docHref="/docs/multi-source-migration-and-key-alias-redirects"
+                    docHref="/docs/multi-source-migration-and-key-alias-redirects#setting-by-setting-technical-reference"
                     testId="import-user-mapping-help"
                     forControlId="import-user-mapping"
                   />
@@ -951,7 +951,7 @@ export function PlaneImportStudio(): JSX.Element {
                 summary="Organization workspace slug identifier to export into a portable tar.gz archive. Resolves active caller workspace if omitted."
                 defaultValue="Caller active workspace"
                 validValues={['URL-safe lowercase slug (e.g. current-workspace)']}
-                docHref="/docs/multi-source-migration-and-key-alias-redirects"
+                docHref="/docs/multi-source-migration-and-key-alias-redirects#portable-workspace-bundles-targz"
                 testId="export-workspace-slug-help"
                 forControlId="export-workspace-slug"
               />

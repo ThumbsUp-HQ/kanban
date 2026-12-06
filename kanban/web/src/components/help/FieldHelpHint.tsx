@@ -14,6 +14,7 @@ import { HintPortal } from '../emoji/HintPortal';
 import { positionHint } from '../emoji/positionHint';
 import { useOptionalShellPanels } from '../../app/shellPanels';
 import { ExampleSnippet } from '../ui/ExampleSnippet';
+import type { DocSectionHref } from '../../features/docs-center/docsService';
 import './FieldHelpHint.css';
 
 function isSafeDocHref(href: string | undefined): href is string {
@@ -38,7 +39,7 @@ export interface FieldHelpHintProps {
   defaultValue?: string;
   example?: string;
   caution?: string;
-  docHref?: string;
+  docHref: DocSectionHref;
   testId?: string;
   ariaLabel?: string;
   controller?: HintController | undefined;
@@ -59,7 +60,7 @@ export function FieldHelpHint({
   defaultValue,
   example,
   caution,
-  docHref = '/docs/custom-fields',
+  docHref,
   testId,
   ariaLabel,
   controller,

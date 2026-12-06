@@ -334,7 +334,7 @@ export function CsvImportExportModal({
           </h2>
           <div className="kb-csv-modal-header-actions">
             <StudioDocLink
-              href="/docs/ticket-screen-and-work-item-features#csv-and-zip-import-and-export"
+              href="/docs/ticket-screen-and-work-item-features#csv-and-password-protected-zip-aes-256-import-and-export"
               label="CSV & ZIP Guide ->"
               testId="csv-modal-doc-link"
             />

@@ -82,12 +82,12 @@ describe('errorHelpCatalog: resolveErrorHelp (KAN-393)', () => {
   it('resolves ApiProblem with backend docHref and helpSummary fields', () => {
     const prob = new ApiProblem(403, {
       code: 'AAL2_STALE',
-      doc_href: '/custom/doc/href',
+      doc_href: '/docs/multi-card-authentication-studio#lockout-prevention',
       help_summary: 'Custom backend summary string',
     });
     const entry = resolveErrorHelp(prob);
     expect(entry.code).toBe('AAL2_STALE');
-    expect(entry.docHref).toBe('/custom/doc/href');
+    expect(entry.docHref).toBe('/docs/multi-card-authentication-studio#lockout-prevention');
     expect(entry.summary).toBe('Custom backend summary string');
     expect(entry.isAal2StepUp).toBe(true);
   });
@@ -113,7 +113,7 @@ describe('errorHelpCatalog: resolveErrorHelp (KAN-393)', () => {
     const fallback = resolveErrorHelp('Something completely unlisted and unexpected happened');
     expect(fallback.code).toBe('UNKNOWN_ERROR');
     expect(fallback.title).toBe('Application Diagnostic Error');
-    expect(fallback.docHref).toBe('/docs/admin-diagnostics-and-link-inspector-studio');
+    expect(fallback.docHref).toBe('/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation');
     expect(fallback.isAal2StepUp).toBe(false);
 
     expect(resolveErrorHelp(new Error('Multi-Factor Authentication required')).code).toBe('AAL2_REQUIRED');

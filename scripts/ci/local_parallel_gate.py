@@ -108,6 +108,7 @@ def build_local_shards() -> tuple[GateShard, ...]:
         "uv run --no-sync mypy && "
         "uv run --no-sync lint-imports && "
         "uv run --no-sync python -m scripts.check_no_dashes --all && "
+        "uv run --no-sync python -m scripts.check_docs_taxonomy && "
         "uv run --no-sync python -m database.migrations.cli check-migrations --static-only"
     )
     web_cmd = (

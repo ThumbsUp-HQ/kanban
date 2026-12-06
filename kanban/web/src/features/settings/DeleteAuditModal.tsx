@@ -205,7 +205,7 @@ export function DeleteAuditModal({
           </h2>
           <div className="kb-modal-header-actions">
             <StudioDocLink
-              href="/docs/universal-object-graph-and-link-auditor#state-deletion"
+              href="/docs/universal-object-graph-and-link-auditor#state-deletion-and-dependency-remapping"
               title="State & Label Deletion and Dependency Remapping Documentation"
               testId="delete-audit-doc-link"
             />

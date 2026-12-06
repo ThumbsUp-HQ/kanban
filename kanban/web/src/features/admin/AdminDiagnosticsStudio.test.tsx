@@ -939,7 +939,7 @@ describe('AdminDiagnosticsStudio Component', () => {
 
       // Verify doc link href
       const docLink = screen.getByTestId('subsystem-health-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/admin-diagnostics-and-link-inspector-studio');
+      expect(docLink.getAttribute('href')).toBe('/docs/admin-diagnostics-and-link-inspector-studio#subsystem-telemetry-breakdown');
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
       // Escape closes the popover

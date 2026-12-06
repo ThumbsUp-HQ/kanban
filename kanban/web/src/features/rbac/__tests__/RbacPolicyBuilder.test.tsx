@@ -455,7 +455,9 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
         });
 
         const docLink = screen.getByTestId('rbac-policy-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/role-and-permission-matrix');
+        expect(docLink.getAttribute('href')).toBe(
+          '/docs/role-and-permission-matrix#granular-rbac-policy-builder',
+        );
         expect(docLink.getAttribute('aria-label')).toBe('RBAC Policy Reference');
         expect(docLink.textContent).toContain('Documentation ->');
 
@@ -502,7 +504,9 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
           expect(screen.getByTestId('in-app-help-drawer')).toBeDefined();
         });
 
-        expect(openedPanelHref).toBe('/docs/role-and-permission-matrix');
+        expect(openedPanelHref).toBe(
+          '/docs/role-and-permission-matrix#granular-rbac-policy-builder',
+        );
         expect(openedPanelTitle).toBe('RBAC Policy Reference');
       } finally {
         unregister();
@@ -556,7 +560,7 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
       expect(popover.textContent).toContain('project admin');
 
       const docLink = screen.getByTestId('rbac-tier-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/role-and-permission-matrix');
+      expect(docLink.getAttribute('href')).toBe('/docs/role-and-permission-matrix#system-roles');
       expect(docLink.textContent).toContain('More info ->');
 
       // Escape closes popover
@@ -632,7 +636,7 @@ describe('RbacPolicyBuilder Component (KAN-83)', () => {
           expect(screen.getByTestId('in-app-help-drawer-from-hint')).toBeDefined();
         });
 
-        expect(openedPanelHref).toBe('/docs/role-and-permission-matrix');
+        expect(openedPanelHref).toBe('/docs/role-and-permission-matrix#system-roles');
       } finally {
         unregister();
       }

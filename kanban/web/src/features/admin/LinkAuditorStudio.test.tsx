@@ -1069,7 +1069,7 @@ describe('LinkAuditorStudio', () => {
 
       // Verify documentation link
       const docLink = screen.getByTestId('integrity-metrics-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/universal-object-graph-and-link-auditor');
+      expect(docLink.getAttribute('href')).toBe('/docs/universal-object-graph-and-link-auditor#seven-class-breakdown-cards');
       expect(docLink.getAttribute('target')).toBe('_blank');
       expect(docLink.getAttribute('rel')).toContain('noopener');
     });

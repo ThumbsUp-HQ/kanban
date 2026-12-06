@@ -85,7 +85,7 @@ describe('WebSudoModalHost StudioDocLink Integration (KAN-474)', () => {
 
     const docLink = screen.getByTestId('websudo-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/multi-card-authentication-studio');
+    expect(docLink.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#websudo-replay-architecture');
     expect(docLink.getAttribute('aria-label')).toBe('Admin Security Architecture ->');
     expect(docLink.textContent).toContain('Admin Security Architecture ->');
     expect(docLink.className).toContain('kb-studio-doc-link');
@@ -134,7 +134,7 @@ describe('WebSudoModalHost StudioDocLink Integration (KAN-474)', () => {
       expect(screen.getByTestId('dummy-help-drawer')).toBeDefined();
     });
     const drawer = screen.getByTestId('dummy-help-drawer');
-    expect(drawer.getAttribute('data-href')).toBe('/docs/multi-card-authentication-studio');
+    expect(drawer.getAttribute('data-href')).toBe('/docs/multi-card-authentication-studio#websudo-replay-architecture');
     expect(drawer.getAttribute('data-title')).toBe('Admin Security Architecture ->');
 
     // WebSudo modal remains intact and open
@@ -233,7 +233,7 @@ describe('WebSudoModalHost StudioDocLink Integration (KAN-474)', () => {
 
     // 3. StudioDocLink presence with required props
     expect(source).toContain('<StudioDocLink');
-    expect(source).toContain('href="/docs/multi-card-authentication-studio"');
+    expect(source).toContain('href="/docs/multi-card-authentication-studio#websudo-replay-architecture"');
     expect(source).toContain('label="Admin Security Architecture ->"');
     expect(source).toContain('testId="websudo-doc-link"');
   });
