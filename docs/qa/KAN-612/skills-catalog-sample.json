@@ -1,0 +1,89 @@
+{
+  "get_api_v1_system_skills": {
+    "status_code": 200,
+    "body": {
+      "llms_txt_url": "/llms.txt",
+      "llms_full_url": "/llms-full.txt",
+      "signing_alg": "Ed25519",
+      "key_id": "ed25519-c4399a7d76e63a43",
+      "public_key_ed25519": "Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8",
+      "onboarding_prompt": "Read https://kanban.example.com/llms.txt, learn 👍kanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping Flash 3.8, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.",
+      "skills": [
+        {
+          "slug": "kanban-agent-manager",
+          "title": "Kanban Sub-Agent Manager & Fast-Model QA Orchestration",
+          "summary": "Workflow for coordinating ticket execution across sub-agents and enforcing the reality-checker forensic QA gate on a fast model.",
+          "install_path": ".agents/skills/kanban-agent-manager/SKILL.md",
+          "url": "/llms-skills/kanban-agent-manager.md",
+          "sha256": "d670d3b3ee16a3b5fa6910be57e6661766e0088ab6b3e9d27494c24531d4d14f",
+          "bytes": 2026,
+          "estimated_tokens": 505,
+          "signing_alg": "Ed25519",
+          "key_id": "ed25519-c4399a7d76e63a43",
+          "public_key_ed25519": "Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8",
+          "signature_ed25519": "pYG71dL_Bsofrt-2wo1H24eowqqJrjqcfehggbv0h55UX3FdJ2IVwiVUNHxqmTVtA3h3QgGRZMHkAE3HQoUVCQ"
+        },
+        {
+          "slug": "kanban-ticket",
+          "title": "Kanban Ticket Authoring & Scoping Standard",
+          "summary": "Standard for authoring atomic, tightly scoped Kanban tickets with mandatory feature unit testing and passive forensic verification packets.",
+          "install_path": ".agents/skills/kanban-ticket/SKILL.md",
+          "url": "/llms-skills/kanban-ticket.md",
+          "sha256": "eff76a7059917043c28f7617c28760b3c910f1465869dcef24f888a6be9ce731",
+          "bytes": 3221,
+          "estimated_tokens": 805,
+          "signing_alg": "Ed25519",
+          "key_id": "ed25519-c4399a7d76e63a43",
+          "public_key_ed25519": "Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8",
+          "signature_ed25519": "BQdl9HAlmFS5VHn6fhdVqxHFTEgNFnZ7kPfT0IoZ_lBJLT9AXQCJWtRMBusykvQ-lNTudXbEeW8Ye9hp-d81Aw"
+        },
+        {
+          "slug": "kanban-workflow-setup",
+          "title": "Kanban Workflow Setup & Interactive 4-Axis Agent Onboarding",
+          "summary": "Workstation onboarding skill for connecting Claude Code, OpenAI Codex, and Gemini CLI / Antigravity to 👍kanban via a 4-axis preference interview.",
+          "install_path": ".agents/skills/kanban-workflow-setup/SKILL.md",
+          "url": "/llms-skills/kanban-workflow-setup.md",
+          "sha256": "8e13c0964e27721c0fd54b5382417de9fb0463478d0a6f3cacc70fd127a48d14",
+          "bytes": 5904,
+          "estimated_tokens": 1474,
+          "signing_alg": "Ed25519",
+          "key_id": "ed25519-c4399a7d76e63a43",
+          "public_key_ed25519": "Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8",
+          "signature_ed25519": "FRukoeCloNw_ugR275l-RcQEianwJHnBu90-hd2TW_H9sh-Fs8-mhmh_atbPp1pXIVfRkf039S0T0jOjTnE3CA"
+        },
+        {
+          "slug": "reality-checker",
+          "title": "Reality-Checker Passive Forensic QA Gate Auditor",
+          "summary": "Evidence-based passive forensic auditor personality that stops fantasy approvals and requires overwhelming proof for production certification.",
+          "install_path": ".agents/skills/kanban-agent-manager/references/reality-checker.md",
+          "url": "/llms-skills/reality-checker.md",
+          "sha256": "8642c4248db6881d6ac98dd84a655695fe0f484f50ec47fd873102b9922171cd",
+          "bytes": 1610,
+          "estimated_tokens": 402,
+          "signing_alg": "Ed25519",
+          "key_id": "ed25519-c4399a7d76e63a43",
+          "public_key_ed25519": "Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8",
+          "signature_ed25519": "3gZjeRr6WeYBvZtgO0-OsvXiIMatrRfsQ-hqwXn4svaSpZzCPtxicHDP8xNs1thGsZ4XMMP4cGtRVIZ7_X6gCQ"
+        }
+      ]
+    }
+  },
+  "get_llms_skills": {
+    "status_code": 200,
+    "headers": {
+      "content-type": "text/markdown; charset=utf-8",
+      "etag": "\"f7b3e1c26bb61803c6a5bae8cb8fbee5d0bce15833a02b0b895c35f30f5a5c84\"",
+      "cache-control": "public, max-age=300, must-revalidate",
+      "x-content-type-options": "nosniff",
+      "x-kanban-skill-key-id": "ed25519-c4399a7d76e63a43"
+    },
+    "body": "# 👍kanban Official Agent Skills Index\n\nSigned skill catalog for Claude Code, OpenAI Codex, Gemini CLI / Antigravity, and Cursor.\n\n## Verification Metadata\n- Signing Algorithm: Ed25519\n- Key ID: `ed25519-c4399a7d76e63a43`\n- Public Key (Ed25519, base64url): `Z2Qd34wv0E5Lba5VYvZdfrFBAV2mgLlcTQFN3jVuIO8`\n- JSON Catalog: `/api/v1/system/skills`\n- Compact Map: `/llms.txt`\n- Full Bundle: `/llms-full.txt`\n\n## Available Skills\n\n### kanban-agent-manager\n- Title: Kanban Sub-Agent Manager & Fast-Model QA Orchestration\n- URL: `/llms-skills/kanban-agent-manager.md`\n- Install Path: `.agents/skills/kanban-agent-manager/SKILL.md`\n- Bytes: 2026\n- sha256: `d670d3b3ee16a3b5fa6910be57e6661766e0088ab6b3e9d27494c24531d4d14f`\n- key_id: `ed25519-c4399a7d76e63a43`\n- signature_ed25519: `pYG71dL_Bsofrt-2wo1H24eowqqJrjqcfehggbv0h55UX3FdJ2IVwiVUNHxqmTVtA3h3QgGRZMHkAE3HQoUVCQ`\n\n### kanban-ticket\n- Title: Kanban Ticket Authoring & Scoping Standard\n- URL: `/llms-skills/kanban-ticket.md`\n- Install Path: `.agents/skills/kanban-ticket/SKILL.md`\n- Bytes: 3221\n- sha256: `eff76a7059917043c28f7617c28760b3c910f1465869dcef24f888a6be9ce731`\n- key_id: `ed25519-c4399a7d76e63a43`\n- signature_ed25519: `BQdl9HAlmFS5VHn6fhdVqxHFTEgNFnZ7kPfT0IoZ_lBJLT9AXQCJWtRMBusykvQ-lNTudXbEeW8Ye9hp-d81Aw`\n\n### kanban-workflow-setup\n- Title: Kanban Workflow Setup & Interactive 4-Axis Agent Onboarding\n- URL: `/llms-skills/kanban-workflow-setup.md`\n- Install Path: `.agents/skills/kanban-workflow-setup/SKILL.md`\n- Bytes: 5904\n- sha256: `8e13c0964e27721c0fd54b5382417de9fb0463478d0a6f3cacc70fd127a48d14`\n- key_id: `ed25519-c4399a7d76e63a43`\n- signature_ed25519: `FRukoeCloNw_ugR275l-RcQEianwJHnBu90-hd2TW_H9sh-Fs8-mhmh_atbPp1pXIVfRkf039S0T0jOjTnE3CA`\n\n### reality-checker\n- Title: Reality-Checker Passive Forensic QA Gate Auditor\n- URL: `/llms-skills/reality-checker.md`\n- Install Path: `.agents/skills/kanban-agent-manager/references/reality-checker.md`\n- Bytes: 1610\n- sha256: `8642c4248db6881d6ac98dd84a655695fe0f484f50ec47fd873102b9922171cd`\n- key_id: `ed25519-c4399a7d76e63a43`\n- signature_ed25519: `3gZjeRr6WeYBvZtgO0-OsvXiIMatrRfsQ-hqwXn4svaSpZzCPtxicHDP8xNs1thGsZ4XMMP4cGtRVIZ7_X6gCQ`\n"
+  },
+  "get_llms_skills_kanban_ticket_md_headers": {
+    "status_code": 200,
+    "content-type": "text/markdown; charset=utf-8",
+    "etag": "\"eff76a7059917043c28f7617c28760b3c910f1465869dcef24f888a6be9ce731\"",
+    "x-kanban-skill-key-id": "ed25519-c4399a7d76e63a43",
+    "x-kanban-skill-signature": "BQdl9HAlmFS5VHn6fhdVqxHFTEgNFnZ7kPfT0IoZ_lBJLT9AXQCJWtRMBusykvQ-lNTudXbEeW8Ye9hp-d81Aw"
+  }
+}

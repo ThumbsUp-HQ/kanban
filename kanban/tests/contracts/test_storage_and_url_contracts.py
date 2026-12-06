@@ -132,6 +132,7 @@ _FROZEN_KAT_HEX: dict[str, str] = {
     "kek_oidc": "d28554e7100439e97e5830ac3233a8a698ce3ba28ccb07cdbe324ddeb833e371",
     "kek_jwt": "91731c4f8472e7c15c6e8000746623a452e13f73f5652fc56e2fb81266e291c2",
     "kek_ca": "a18bae177b90fb8a732993ce68bfab76c46708999f051987658727e6f74beec9",
+    "kek_skills_ed25519": "0a72ce6c9703e2a8df39b6d44df0ffbe3d110ca8c15ba72010d6884efbbd6825",
     "kbkp": "4e1f84ca2f53d43a481bfb0d7f413610b7bff09ff64c224381fa9b78e0999de2",
     "pep_setup": "10962ad2b2f72f3fa9e1452d08801331e2bcfeec377444746735135bec675ce9",
     "pep_mfa": "320d6510cff3af0609192f4c479a166f30078db61eff1a94d76a08c2987f53cc",
@@ -572,7 +573,7 @@ def test_frozen_hkdf_and_aes_gcm_aad_kat_vectors() -> None:
     u1 = uuid.UUID("0196ed42-1111-7000-8000-000000000001")
     u2 = uuid.UUID("0196ed42-2222-7000-8000-000000000002")
 
-    assert len(MASTER_KEK_HKDF_PURPOSES) == 5
+    assert len(MASTER_KEK_HKDF_PURPOSES) == 6
     assert len(AUTH_PEPPER_HKDF_PURPOSES) == 3
     assert len(SESSION_HMAC_HKDF_PURPOSES) == 7
     assert STANDALONE_KBKP_HKDF_INFO == b"kanban-standalone-backup-v1"
@@ -583,6 +584,7 @@ def test_frozen_hkdf_and_aes_gcm_aad_kat_vectors() -> None:
         "kek_oidc": derive_subkey(root_kek, "oidc/code-verifier").hex(),
         "kek_jwt": derive_subkey(root_kek, "oauth-jwt-signing-v1").hex(),
         "kek_ca": derive_subkey(root_kek, f"runner-ca/{u1}").hex(),
+        "kek_skills_ed25519": derive_subkey(root_kek, "llms-skills-ed25519-v1").hex(),
         "kbkp": HKDF(
             algorithm=hashes.SHA256(),
             length=32,

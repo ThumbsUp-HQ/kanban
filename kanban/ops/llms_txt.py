@@ -9,15 +9,30 @@ for Claude Code, OpenAI Codex, Gemini CLI / Antigravity, and Cursor (KB-LLMS-SKI
 
 from __future__ import annotations
 
+import base64
 import functools
 import hashlib
+import os
+import secrets
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final, Literal
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 from fastapi import APIRouter, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.api.problems import ProblemException
+from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey, load_key_material
+from kanban.storage_contracts import resolve_keyring_path
+
+if TYPE_CHECKING:
+    from kanban.settings import Settings
 
 __all__ = [
     "ALLOWED_SKILL_SLUGS",
@@ -25,19 +40,34 @@ __all__ = [
     "MAX_LLMS_TXT_BYTES",
     "MAX_SKILL_BYTES",
     "ONBOARDING_PROMPT_TEMPLATE",
+    "SKILL_SIGNING_ALG",
+    "SKILL_SIGNING_DOMAIN_PREFIX",
+    "SKILL_SIGNING_HKDF_PURPOSE",
     "LlmsSkillDescriptor",
     "LlmsSkillsCatalogResponse",
     "SkillAsset",
+    "SkillSignature",
+    "build_skill_signing_frame",
+    "clear_skill_signature_cache",
     "get_llms_full_txt_content",
     "get_llms_skills_catalog",
+    "get_llms_skills_index_content",
     "get_llms_txt_content",
     "get_skill_assets",
     "mount_llms_routes",
+    "sign_skill_asset",
+    "verify_skill_signature",
 ]
 
 MAX_LLMS_TXT_BYTES: Final[int] = 12 * 1024  # 12,288 bytes
 MAX_SKILL_BYTES: Final[int] = 24 * 1024  # 24,576 bytes
 MAX_LLMS_FULL_BYTES: Final[int] = 64 * 1024  # 65,536 bytes
+
+SKILL_SIGNING_ALG: Final = "Ed25519"
+# CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for deterministic skill signatures.
+SKILL_SIGNING_HKDF_PURPOSE: Final[str] = "llms-skills-ed25519-v1"
+SKILL_SIGNING_DOMAIN_PREFIX: Final[bytes] = b"thumbs-up-kanban-skill-v1\x00"
+_MAX_SIGNATURE_CACHE_ENTRIES: Final[int] = 64
 
 ALLOWED_SKILL_SLUGS: Final[frozenset[str]] = frozenset(
     {
@@ -84,6 +114,166 @@ class SkillAsset:
         return max(1, len(self.content) // 4)
 
 
+@dataclass(frozen=True, slots=True)
+class SkillSignature:
+    """Public Ed25519 signature bundle for a skill asset (never holds private key bytes)."""
+
+    signing_alg: Literal["Ed25519"]
+    key_id: str
+    public_key_ed25519: str
+    signature_ed25519: str
+
+
+# Bounded public signature cache keyed strictly by (key_id, slug); never stores private seeds.
+_SKILL_SIGNATURE_CACHE: OrderedDict[tuple[str, str], SkillSignature] = OrderedDict()
+
+
+def clear_skill_signature_cache() -> None:
+    """Clear the cached public Ed25519 skill signatures."""
+    _SKILL_SIGNATURE_CACHE.clear()
+
+
+@functools.lru_cache(maxsize=1)
+def _get_ephemeral_test_kek() -> bytes:
+    """Generate an ephemeral process-local CSPRNG 32-byte fallback key for unconfigured unit tests."""
+    return secrets.token_bytes(32)
+
+
+def _b64url_encode(raw: bytes) -> str:
+    """Encode raw bytes to unpadded URL-safe base64 ASCII string."""
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    """Decode an unpadded or padded URL-safe base64 ASCII string."""
+    padding = "=" * (-len(encoded) % 4)
+    return base64.urlsafe_b64decode(encoded + padding)
+
+
+def build_skill_signing_frame(slug: str, body: str | bytes) -> bytes:
+    """Build the length-prefixed domain-separated canonical frame for Ed25519 skill signing."""
+    slug_b = slug.encode("utf-8")
+    body_b = body.encode("utf-8") if isinstance(body, str) else body
+    return (
+        SKILL_SIGNING_DOMAIN_PREFIX
+        + len(slug_b).to_bytes(2, "big")
+        + slug_b
+        + len(body_b).to_bytes(4, "big")
+        + body_b
+    )
+
+
+def _is_production_fail_closed(settings: Settings | None) -> bool:
+    """Return True when missing MASTER_KEK must fail closed instead of using test fallback."""
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        mode = (
+            getattr(settings, "deployment_mode", None)
+            or os.environ.get("KB_DEPLOYMENT_MODE")
+            or os.environ.get("KANBAN_DEPLOYMENT_MODE")
+            or "production"
+        )
+        return str(mode).strip().lower() == "production"
+
+    # Inside pytest: fail closed if production mode was explicitly requested via Settings or env.
+    if settings is not None:
+        fields_set: set[str] = getattr(settings, "model_fields_set", set())
+        if "deployment_mode" in fields_set and settings.deployment_mode == "production":
+            return True
+
+    env_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get("KANBAN_DEPLOYMENT_MODE")
+    return bool(env_mode and env_mode.strip().lower() == "production")
+
+
+def _resolve_signing_root_kek(
+    *,
+    settings: Settings | None = None,
+    key_material: KeyMaterial | None = None,
+) -> bytes:
+    """Resolve 32-byte MASTER_KEK for Ed25519 skill signing with fail-closed production policy."""
+    if key_material is not None:
+        return key_material.master_kek
+
+    has_env_source = bool(
+        os.environ.get("KANBAN_KEYRING_FILE")
+        or os.environ.get("KB_KEYRING_PATH")
+        or os.environ.get("KANBAN_MASTER_KEK")
+        or os.environ.get("KB_MASTER_KEK_B64")
+    )
+    if has_env_source:
+        return load_key_material().master_kek
+
+    keyring_path = resolve_keyring_path(settings=settings)
+    explicit_keyring = bool(
+        settings is not None and "keyring_path" in getattr(settings, "model_fields_set", set())
+    )
+    if explicit_keyring or keyring_path.exists():
+        return load_key_material(keyring_path).master_kek
+
+    if _is_production_fail_closed(settings):
+        msg = (
+            "MASTER_KEK is required for Ed25519 skill signing in production mode; "
+            "configure KANBAN_KEYRING_FILE / KB_KEYRING_PATH or KANBAN_MASTER_KEK."
+        )
+        raise KeyMaterialError(msg)
+
+    return _get_ephemeral_test_kek()
+
+
+def sign_skill_asset(
+    asset: SkillAsset,
+    *,
+    settings: Settings | None = None,
+    key_material: KeyMaterial | None = None,
+) -> SkillSignature:
+    """Deterministically sign a SkillAsset using Ed25519 derived from MASTER_KEK via HKDF."""
+    root_kek = _resolve_signing_root_kek(settings=settings, key_material=key_material)
+    # CASCADING CONTRACT [CRYP-01]: Derive ephemeral 32-byte Ed25519 seed; never cache seed bytes.
+    seed = derive_subkey(root_kek, SKILL_SIGNING_HKDF_PURPOSE)
+    private_key = Ed25519PrivateKey.from_private_bytes(seed)
+    pub_bytes = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    key_id = f"ed25519-{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
+
+    cache_key = (key_id, asset.slug)
+    cached = _SKILL_SIGNATURE_CACHE.get(cache_key)
+    if cached is not None:
+        _SKILL_SIGNATURE_CACHE.move_to_end(cache_key)
+        return cached
+
+    frame = build_skill_signing_frame(asset.slug, asset.content)
+    sig_bytes = private_key.sign(frame)
+    result = SkillSignature(
+        signing_alg=SKILL_SIGNING_ALG,
+        key_id=key_id,
+        public_key_ed25519=_b64url_encode(pub_bytes),
+        signature_ed25519=_b64url_encode(sig_bytes),
+    )
+    _SKILL_SIGNATURE_CACHE[cache_key] = result
+    while len(_SKILL_SIGNATURE_CACHE) > _MAX_SIGNATURE_CACHE_ENTRIES:
+        _SKILL_SIGNATURE_CACHE.popitem(last=False)
+    return result
+
+
+def verify_skill_signature(
+    slug: str,
+    body: str | bytes,
+    signature_ed25519: str,
+    public_key_ed25519: str,
+) -> bool:
+    """Verify a base64url Ed25519 signature over the canonical length-prefixed skill frame."""
+    try:
+        pub_bytes = _b64url_decode(public_key_ed25519)
+        sig_bytes = _b64url_decode(signature_ed25519)
+        pub_key = Ed25519PublicKey.from_public_bytes(pub_bytes)
+        frame = build_skill_signing_frame(slug, body)
+        pub_key.verify(sig_bytes, frame)
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 class LlmsSkillDescriptor(BaseModel):
     """Public metadata model for a single recommended agent skill."""
 
@@ -97,6 +287,15 @@ class LlmsSkillDescriptor(BaseModel):
     sha256: str = Field(description="SHA-256 fingerprint of canonical markdown content")
     bytes: int = Field(description="Exact byte size of canonical markdown content")
     estimated_tokens: int = Field(description="Rough token count estimate (~4 chars per token)")
+    signing_alg: Literal["Ed25519"] = Field(
+        default="Ed25519",
+        description="Asymmetric signature algorithm over canonical skill frame",
+    )
+    key_id: str = Field(description="Deterministic fingerprint of the Ed25519 signing public key")
+    public_key_ed25519: str = Field(description="Base64url-encoded raw 32-byte Ed25519 public key")
+    signature_ed25519: str = Field(
+        description="Base64url-encoded 64-byte Ed25519 signature over canonical skill frame"
+    )
 
 
 class LlmsSkillsCatalogResponse(BaseModel):
@@ -108,6 +307,12 @@ class LlmsSkillsCatalogResponse(BaseModel):
     llms_full_url: str = Field(
         default="/llms-full.txt", description="URL to bundled /llms-full.txt"
     )
+    signing_alg: Literal["Ed25519"] = Field(
+        default="Ed25519",
+        description="Asymmetric signature algorithm for all skill assets",
+    )
+    key_id: str = Field(description="Deterministic fingerprint of the Ed25519 signing public key")
+    public_key_ed25519: str = Field(description="Base64url-encoded raw 32-byte Ed25519 public key")
     onboarding_prompt: str = Field(description="Canonical 1-click agent onboarding prompt")
     skills: list[LlmsSkillDescriptor] = Field(description="List of recommended skill descriptors")
 
@@ -284,7 +489,7 @@ If you are a human developer configuring your workspace, either:
 
 Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:
 - Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).
-- Docs Surface (/mcp/docs): 3 knowledge tools (search_docs, read_doc, manage_stickies, promote_sticky_to_doc).
+- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).
 - Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.
 - Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).
 - Level of Detail (LOD) Tiers: summary (strict 1,000-token cap), standard, and full.
@@ -434,12 +639,20 @@ def get_llms_full_txt_content() -> str:
 
 def get_llms_skills_catalog(
     origin: str = "https://kanban.example.com",
+    *,
+    settings: Settings | None = None,
+    key_material: KeyMaterial | None = None,
 ) -> LlmsSkillsCatalogResponse:
     """Construct public metadata catalog response for /api/v1/system/skills."""
     assets = get_skill_assets()
     skills_list: list[LlmsSkillDescriptor] = []
+    catalog_key_id = ""
+    catalog_public_key = ""
     for slug in sorted(assets.keys()):
         asset = assets[slug]
+        sig = sign_skill_asset(asset, settings=settings, key_material=key_material)
+        catalog_key_id = sig.key_id
+        catalog_public_key = sig.public_key_ed25519
         skills_list.append(
             LlmsSkillDescriptor(
                 slug=asset.slug,
@@ -450,6 +663,10 @@ def get_llms_skills_catalog(
                 sha256=asset.sha256,
                 bytes=asset.bytes,
                 estimated_tokens=asset.estimated_tokens,
+                signing_alg=sig.signing_alg,
+                key_id=sig.key_id,
+                public_key_ed25519=sig.public_key_ed25519,
+                signature_ed25519=sig.signature_ed25519,
             )
         )
     clean_origin = origin.rstrip("/")
@@ -457,9 +674,65 @@ def get_llms_skills_catalog(
     return LlmsSkillsCatalogResponse(
         llms_txt_url="/llms.txt",
         llms_full_url="/llms-full.txt",
+        signing_alg=SKILL_SIGNING_ALG,
+        key_id=catalog_key_id,
+        public_key_ed25519=catalog_public_key,
         onboarding_prompt=onboarding_prompt,
         skills=skills_list,
     )
+
+
+def get_llms_skills_index_content(
+    *,
+    settings: Settings | None = None,
+    key_material: KeyMaterial | None = None,
+) -> tuple[str, str]:
+    """Render deterministic Markdown index for GET /llms-skills and return (content, key_id)."""
+    assets = get_skill_assets()
+    signed_entries: list[tuple[SkillAsset, SkillSignature]] = []
+    for slug in sorted(assets.keys()):
+        asset = assets[slug]
+        sig = sign_skill_asset(asset, settings=settings, key_material=key_material)
+        signed_entries.append((asset, sig))
+
+    first_sig = signed_entries[0][1]
+    lines: list[str] = [
+        "# 👍kanban Official Agent Skills Index",
+        "",
+        "Signed skill catalog for Claude Code, OpenAI Codex, Gemini CLI / Antigravity, and Cursor.",
+        "",
+        "## Verification Metadata",
+        f"- Signing Algorithm: {first_sig.signing_alg}",
+        f"- Key ID: `{first_sig.key_id}`",
+        f"- Public Key (Ed25519, base64url): `{first_sig.public_key_ed25519}`",
+        "- JSON Catalog: `/api/v1/system/skills`",
+        "- Compact Map: `/llms.txt`",
+        "- Full Bundle: `/llms-full.txt`",
+        "",
+        "## Available Skills",
+        "",
+    ]
+    for asset, sig in signed_entries:
+        lines.extend(
+            [
+                f"### {asset.slug}",
+                f"- Title: {asset.title}",
+                f"- URL: `/llms-skills/{asset.slug}.md`",
+                f"- Install Path: `{asset.install_path}`",
+                f"- Bytes: {asset.bytes}",
+                f"- sha256: `{asset.sha256}`",
+                f"- key_id: `{sig.key_id}`",
+                f"- signature_ed25519: `{sig.signature_ed25519}`",
+                "",
+            ]
+        )
+
+    index_content = "\n".join(lines).strip() + "\n"
+    index_bytes = len(index_content.encode("utf-8"))
+    if index_bytes > MAX_LLMS_TXT_BYTES:
+        msg = f"/llms-skills index exceeds {MAX_LLMS_TXT_BYTES} bytes ({index_bytes} bytes)"
+        raise RuntimeError(msg)
+    return index_content, first_sig.key_id
 
 
 def _check_host_header(request: Request) -> None:
@@ -478,6 +751,8 @@ def _serve_cached_text(
     request: Request,
     content_str: str,
     media_type: str,
+    *,
+    extra_headers: dict[str, str] | None = None,
 ) -> Response:
     """Serve cached text content with deterministic ETag, 304 evaluation, and HEAD support."""
     _check_host_header(request)
@@ -488,6 +763,8 @@ def _serve_cached_text(
         "Cache-Control": "public, max-age=300, must-revalidate",
         "X-Content-Type-Options": "nosniff",
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     if_none_match = request.headers.get("if-none-match")
     if if_none_match and if_none_match.strip() == etag:
@@ -505,8 +782,16 @@ def _serve_cached_text(
     )
 
 
+def _extract_app_signing_context(request: Request) -> tuple[Settings | None, KeyMaterial | None]:
+    """Extract optional Settings and KeyMaterial from request.app.state."""
+    app_state = getattr(request.app, "state", None)
+    settings = getattr(app_state, "settings", None) if app_state is not None else None
+    key_material = getattr(app_state, "key_material", None) if app_state is not None else None
+    return settings, key_material
+
+
 def mount_llms_routes(app: FastAPI) -> None:
-    """Mount /llms.txt, /llms-full.txt, and /llms-skills routes on FastAPI application."""
+    """Mount /llms.txt, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md routes."""
     router = APIRouter()
 
     @router.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
@@ -525,6 +810,28 @@ def mount_llms_routes(app: FastAPI) -> None:
             "text/plain; charset=utf-8",
         )
 
+    @router.api_route("/llms-skills", methods=["GET", "HEAD"], include_in_schema=False)
+    async def llms_skills_index_endpoint(request: Request) -> Response:
+        settings, key_material = _extract_app_signing_context(request)
+        try:
+            index_content, key_id = get_llms_skills_index_content(
+                settings=settings,
+                key_material=key_material,
+            )
+        except KeyMaterialError as err:
+            raise ProblemException(
+                code="SIGNING_KEY_UNAVAILABLE",
+                status=503,
+                title="Service Unavailable",
+                detail="Skill signing key material is not configured.",
+            ) from err
+        return _serve_cached_text(
+            request,
+            index_content,
+            "text/markdown; charset=utf-8",
+            extra_headers={"X-Kanban-Skill-Key-Id": key_id},
+        )
+
     @router.api_route(
         "/llms-skills/{skill_slug:path}", methods=["GET", "HEAD"], include_in_schema=False
     )
@@ -539,10 +846,24 @@ def mount_llms_routes(app: FastAPI) -> None:
                 detail=f"Skill '{skill_slug}' not found",
             )
         asset = assets[clean_slug]
+        settings, key_material = _extract_app_signing_context(request)
+        try:
+            sig = sign_skill_asset(asset, settings=settings, key_material=key_material)
+        except KeyMaterialError as err:
+            raise ProblemException(
+                code="SIGNING_KEY_UNAVAILABLE",
+                status=503,
+                title="Service Unavailable",
+                detail="Skill signing key material is not configured.",
+            ) from err
         return _serve_cached_text(
             request,
             asset.content,
             "text/markdown; charset=utf-8",
+            extra_headers={
+                "X-Kanban-Skill-Signature": sig.signature_ed25519,
+                "X-Kanban-Skill-Key-Id": sig.key_id,
+            },
         )
 
     app.include_router(router)

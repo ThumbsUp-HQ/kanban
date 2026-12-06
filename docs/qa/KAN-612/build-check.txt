@@ -1,0 +1,11 @@
+=== uv run ruff check ===
+All checks passed!
+EXIT=0
+=== uv run ruff format --check ===
+5 files already formatted
+EXIT=0
+=== uv run mypy ===
+Success: no issues found in 4 source files
+EXIT=0
+=== uv run python -m scripts.check_no_dashes ===
+EXIT=0
