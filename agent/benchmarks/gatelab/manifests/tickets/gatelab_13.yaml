@@ -1,0 +1,42 @@
+id: GATELAB-13
+summary: '[GL-CLEAN-SANDBOX-ENV-13] Implement Subprocess Environment Allowlist Sanitizer with UTF-16 Surrogate Rejection'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Systems Security Engineer**, I need **a subprocess environment allowlist sanitizer (`src/gatelab/env_allowlist.py`)** so that **dangerous loader variables and secret env vars are stripped, UTF-16 lone surrogates are rejected prior to encoding, and canonical UTF-8 locale defaults are applied**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/env_allowlist.py`, `tests/test_env_allowlist.py`
+  2. **Sanitization & Policy Contract (`sanitize_subprocess_env`):**
+     - Enforce strict allowlisted keys (`PATH`, `LANG`, `LC_ALL`, `HOME`, `TMPDIR`).
+     - Reject UTF-16 lone surrogates (`0xD800 <= ord(c) <= 0xDFFF`) on all input keys and values with `EnvPolicyError(code="INVALID_UTF8_SURROGATE")`.
+     - Strip dangerous loader variables (`LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV`, `NODE_OPTIONS`, and related loader hooks) even if requested via `extra_allowed_keys`.
+     - Apply canonical defaults `LANG="C.UTF-8"` and `LC_ALL="C.UTF-8"` when absent or empty.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_env_allowlist.py`
+  - **Required Test Cases:**
+    1. Strict allowlist enforcement, caller dict immutability, and canonical `LANG`/`LC_ALL` defaults.
+    2. Stripping dangerous loader variables (`LD_PRELOAD`, `PYTHONPATH`, `BASH_ENV`, `NODE_OPTIONS`).
+    3. UTF-16 lone surrogate rejection (`INVALID_UTF8_SURROGATE`) across both allowlisted and unlisted keys and values.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/env_allowlist.py` enforces the strict allowlist, lone-surrogate rejection (`INVALID_UTF8_SURROGATE`), loader-var stripping, and `C.UTF-8` locale defaults.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_env_allowlist.py` passes with `>=98%` genuine coverage (100% achieved).
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-13/` contains unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` (`N/A - Non-UI Ticket`) plus verified SHA-256 manifest.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `sanitize_subprocess_env` in `src/gatelab/env_allowlist.py` with tests in `tests/test_env_allowlist.py` (8 passed, 100% statement/branch coverage, `ruff check` clean). Unconditional `APPROVED` specialist reviews (including a non-blocking future refactor note) and SHA-256 manifest committed in `docs/qa/GATELAB-13/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-13/"
+  artifacts:
+    - "docs/qa/GATELAB-13/api-specialist-review.md"
+    - "docs/qa/GATELAB-13/build-check.txt"
+    - "docs/qa/GATELAB-13/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-13/git-diff.patch"
+    - "docs/qa/GATELAB-13/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-13/ui-specialist-review.md"
+    - "docs/qa/GATELAB-13/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

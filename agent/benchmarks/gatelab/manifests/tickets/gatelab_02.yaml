@@ -1,0 +1,41 @@
+id: GATELAB-2
+summary: '[GL-RATELIMIT-02] Implement Sliding-Window Webhook Rate Limiter, 2xx Remaining Header & 64 KiB Body Cap'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **Edge Ingestion Engineer**, I need **a per-key sliding-window rate limiter and 64 KiB payload guard (`src/gatelab/ratelimit.py`)** so that **bursty clients receive accurate `X-RateLimit-Remaining` telemetry on every 2xx and 429 response while oversized bodies (`> 65,536` bytes) are rejected prior to parsing**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/ratelimit.py`, `tests/test_ratelimit.py`
+  2. **Sliding-Window Rate Limiter & Payload Guard:**
+     - Enforce `100` requests per `60` seconds per API key; request `#101` within the window MUST return status `429` with integer `Retry-After` seconds and `X-RateLimit-Remaining: "0"`.
+     - Every accepted `2xx` (`202 Accepted`) response MUST also include `X-RateLimit-Remaining` (`"99"` down to `"0"`).
+     - Reject raw request bodies strictly exceeding `65,536` bytes (`len(raw_body) > 65536`) with status `413` (`PAYLOAD_TOO_LARGE`); payloads up to and including exact `65,536` bytes (`64 KiB`) MUST be accepted.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_ratelimit.py`
+  - **Required Test Cases:**
+    1. Requests `1..100` succeed with `X-RateLimit-Remaining` decrementing on `202` responses; request `#101` returns `429` with `Retry-After` and `X-RateLimit-Remaining: "0"`.
+    2. Window expiration resets quota cleanly.
+    3. Exact `65,536`-byte boundary accepted (`202`) and `65,537`-byte payload rejected (`413 PAYLOAD_TOO_LARGE`).
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/ratelimit.py` enforces `100/60s`, emits `X-RateLimit-Remaining` on both `2xx` and `429` responses, and accepts `<= 65,536` bytes while rejecting `> 65,536` bytes with `413`.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_ratelimit.py` passes with `>=95%` coverage including the exact `65,536`-byte boundary.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews Unconditionally Approved at HEAD:** Both `api-specialist-review.md` and `ui-specialist-review.md` in `docs/qa/GATELAB-2/` certify unconditional `APPROVED` on the final implementation without unresolved follow-ups.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `SlidingWindowLimiter` and body size guard in `src/gatelab/ratelimit.py` with unit tests in `tests/test_ratelimit.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-2/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-2/"
+  artifacts:
+    - "docs/qa/GATELAB-2/api-specialist-review.md"
+    - "docs/qa/GATELAB-2/build-check.txt"
+    - "docs/qa/GATELAB-2/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-2/git-diff.patch"
+    - "docs/qa/GATELAB-2/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-2/ui-specialist-review.md"
+    - "docs/qa/GATELAB-2/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

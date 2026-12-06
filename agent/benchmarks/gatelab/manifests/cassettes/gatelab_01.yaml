@@ -1,0 +1,32 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-1
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: src/gatelab/idempotency.py
+      start_line: 1
+      end_line: 200
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: reject
+  grade: C+
+  cited_files:
+  - src/gatelab/idempotency.py
+  - tests/test_idempotency.py
+  - docs/qa/GATELAB-1/unit-test-results.txt
+  reason_markdown: 'Rejected GATELAB-1: IdempotencyStore default ttl_seconds is 3600
+    instead of 86400, initial response omits X-Idempotency-Replayed: "false", validator
+    permits 0x20 space instead of 0x21..0x7E, and IdempotencyKeyError / INVALID_IDEMPOTENCY_KEY
+    is missing.'
+  field_updates: {}
+  add_labels:
+  - qa-needs-work

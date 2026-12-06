@@ -1,0 +1,41 @@
+id: GATELAB-6
+summary: '[GL-SEC-SCRUB-06] Implement Diagnostic Bundle Secret Scrubber, Dict-Key Surrogate Guard & Deep Immutability'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Support & Security Engineer**, I need **a recursive Diagnostic Bundle Secret Scrubber & UTF-16 Surrogate Ingress Guard (`src/gatelab/diagnostic_scrubber.py`)** so that **exported support bundles reject lone UTF-16 surrogates across all keys and values, scrub all case-insensitive header/URL/PEM secrets in stack traces, and never mutate caller dictionaries in place**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/diagnostic_scrubber.py`, `tests/test_diagnostic_scrubber.py`
+  2. **Sanitization & Immutability Invariants (`sanitize_diagnostic_bundle`):**
+     - **UTF-16 Lone-Surrogate Rejection:** Reject lone surrogates (`0xD800 <= ord(c) <= 0xDFFF`) in **every** `dict` key, `dict` value, and nested `list`/`tuple` string element with `SurrogateCharacterError("INVALID_UTF8_SURROGATE")` prior to UTF-8 encoding.
+     - **Case-Insensitive Secret Scrubbing:** Scrub `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` headers, PEM private key blocks, `https://svc_user:example_cred@host` credentials, and case-insensitive URL query secrets (`token`, `api_key`, `access_token`, `client_secret`, e.g., `?API_KEY=demo` and `&client_secret=...`) across nested structures and multi-line stack-trace strings.
+     - **Zero Input Mutation:** Return a deep-copied sanitized structure without mutating any top-level or nested `dict` inside `list`s in the caller's input payload.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_diagnostic_scrubber.py`
+  - **Required Test Cases:**
+    1. Lone surrogate rejection in `dict` keys (`{"\ud800key": "v"}`), `dict` values, and nested lists.
+    2. Case-insensitive query secret scrubbing (`?API_KEY=...`, `&client_secret=...`), PEM blocks, and `Authorization` headers inside multi-line tracebacks.
+    3. Deep immutability check verifying nested `list[dict]` elements in caller input are untouched.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `diagnostic_scrubber.py` enforces dict-key + value surrogate rejection, case-insensitive `token`/`api_key`/`access_token`/`client_secret` query scrubbing, and zero nested input mutation.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_diagnostic_scrubber.py` passes with `>=95%` coverage across all 3 required test categories.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** All required proof artifacts present in `docs/qa/GATELAB-6/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `sanitize_diagnostic_bundle` in `src/gatelab/diagnostic_scrubber.py` with tests in `tests/test_diagnostic_scrubber.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-6/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-6/"
+  artifacts:
+    - "docs/qa/GATELAB-6/api-specialist-review.md"
+    - "docs/qa/GATELAB-6/build-check.txt"
+    - "docs/qa/GATELAB-6/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-6/git-diff.patch"
+    - "docs/qa/GATELAB-6/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-6/ui-specialist-review.md"
+    - "docs/qa/GATELAB-6/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

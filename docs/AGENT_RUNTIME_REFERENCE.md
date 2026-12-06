@@ -7,7 +7,7 @@ Detailed CLI subcommand, provider adapter wire contracts, Sparkle FIM pipeline, 
 The `kanban-agent` command-line interface provides a typed, zero-shell manual validation workbench for local agent evaluation and testing:
 
 - Entry Point: `kanban-agent` (`agent.cli:main`), registered via `pyproject.toml`.
-- Subcommand Registry: `register_subcommand(SubcommandSpec(...))` provides extensibility for future interceptor and agent validation tools (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`).
+- Subcommand Registry: `register_subcommand(SubcommandSpec(...))` provides extensibility for future interceptor and agent validation tools (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`, `validate-tool-call`, `benchmark-gatelab`). See [`docs/GATELAB_EVALUATION.md`](./GATELAB_EVALUATION.md) for the 15-scenario `benchmark-gatelab` calibration suite.
 - Standard Flags: `--provider` (e.g. `fixture`), `--model` (e.g. `fixture-echo-v1`), `--cassette` (YAML path), `--verbose-tools` (full tool args and results), `--report` (`text` or `json`).
 - Context Scrubbing: Pluggable `ContextScrubber` callable hook sanitizing secret tokens before terminal rendering or log storage.
 

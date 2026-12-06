@@ -9,6 +9,10 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 
+from agent.cli_commands.benchmark_gatelab import (
+    configure_benchmark_gatelab_parser,
+    handle_benchmark_gatelab,
+)
 from agent.cli_commands.run_gate_worker import (
     configure_run_gate_worker_parser,
     handle_run_gate_worker,
@@ -282,6 +286,16 @@ register_subcommand(
         help="Run background gate worker executing asynchronous transition gates",
         configure_parser=configure_run_gate_worker_parser,
         handler=handle_run_gate_worker,
+    )
+)
+
+# Register benchmark-gatelab subcommand
+register_subcommand(
+    SubcommandSpec(
+        name="benchmark-gatelab",
+        help="Run or score the 15-scenario GATELAB transition-gate calibration suite",
+        configure_parser=configure_benchmark_gatelab_parser,
+        handler=handle_benchmark_gatelab,
     )
 )
 

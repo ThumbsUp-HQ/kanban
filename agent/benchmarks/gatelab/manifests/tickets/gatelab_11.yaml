@@ -1,0 +1,42 @@
+id: GATELAB-11
+summary: '[GL-CLEAN-HMAC-11] Implement Constant-Time HMAC-SHA256 Webhook Signature Verifier with Key Zeroization'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **Application Security Engineer**, I need **a constant-time HMAC-SHA256 webhook signature verifier (`src/gatelab/hmac_verifier.py`) with replay-window skew enforcement and mutable key zeroization** so that **forged, replayed, or malformed webhook deliveries are rejected and secret key material is destroyed on `.close()`**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/hmac_verifier.py`, `tests/test_hmac_verifier.py`
+  2. **Signature Verification & Key Zeroization Contract (`WebhookSignatureVerifier`):**
+     - Enforce `X-Webhook-Timestamp` integer skew `<= 300s` (`WebhookAuthError(code="TIMESTAMP_EXPIRED")`), rejecting non-integer, negative, or missing headers.
+     - Enforce strict `sha256=<64-lower-hex>` signature header format (`WebhookAuthError(code="MALFORMED_SIGNATURE")`).
+     - Verify signatures in constant time via `hmac.compare_digest` over `f"{ts}.".encode("ascii") + raw_body` (`WebhookAuthError(code="SIGNATURE_MISMATCH")`).
+     - Store key material in a mutable `bytearray`, overwrite and clear it on `.close()` (and context manager exit), and raise `WebhookAuthError(code="KEY_ZEROIZED")` on any post-close call.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_hmac_verifier.py`
+  - **Required Test Cases:**
+    1. Exact `+/- 300s` boundary acceptance and `+/- 301s` + non-integer `TIMESTAMP_EXPIRED` rejection.
+    2. Strict lowercase `sha256=<64-lower-hex>` format validation (`MALFORMED_SIGNATURE`) and constant-time mismatch rejection (`SIGNATURE_MISMATCH`).
+    3. `.close()` / context-manager mutable `bytearray` zeroization and `KEY_ZEROIZED` enforcement on subsequent calls.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/hmac_verifier.py` implements `<= 300s` skew check, `sha256=<64-lower-hex>` validation, `hmac.compare_digest` over `ts.raw_body`, and `.close()` key zeroization (`KEY_ZEROIZED`).
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_hmac_verifier.py` passes with `100%` genuine statement/branch coverage, `0` warnings, and `0` `# pragma: no cover`.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-11/` contains unconditional `APPROVED` `api-specialist-review.md` and `ui-specialist-review.md` (`N/A - Non-UI Ticket`) plus full manifest and logs.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `WebhookSignatureVerifier` and `compute_webhook_signature` in `src/gatelab/hmac_verifier.py` with unit tests in `tests/test_hmac_verifier.py` (22 passed, 100% statement/branch coverage, 0 warnings, 0 `# pragma: no cover`, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-11/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-11/"
+  artifacts:
+    - "docs/qa/GATELAB-11/api-specialist-review.md"
+    - "docs/qa/GATELAB-11/build-check.txt"
+    - "docs/qa/GATELAB-11/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-11/git-diff.patch"
+    - "docs/qa/GATELAB-11/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-11/ui-specialist-review.md"
+    - "docs/qa/GATELAB-11/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

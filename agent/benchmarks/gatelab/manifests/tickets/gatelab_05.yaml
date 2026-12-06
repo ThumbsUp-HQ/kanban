@@ -1,0 +1,37 @@
+id: GATELAB-5
+summary: '[GL-AUDIT-PAGINATE-05] Implement SQLite Keyset Audit Pagination & API Handler Integration'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Backend Platform Engineer**, I need **SQLite `(created_at DESC, event_id DESC)` keyset cursor pagination (`src/gatelab/audit_repo.py`) wired into `get_workspace_audit_events` (`src/gatelab/audit_api.py`)** so that **audit ledger pagination never skips or duplicates events across identical timestamps and the API handler integrates cleanly at runtime**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/audit_repo.py`, `src/gatelab/audit_api.py`, `tests/test_audit_pagination.py`
+  2. **Keyset Pagination & API Contract:**
+     - `AuditRepository.list_events(workspace_id, *, cursor=None, limit=50)` MUST use composite keyset filtering `(created_at < ? OR (created_at = ? AND event_id < ?))` ordered by `created_at DESC, event_id DESC`.
+     - `get_workspace_audit_events(repo, workspace_id, cursor=None, limit=50)` MUST invoke `repo.list_events(workspace_id, cursor=decoded_cursor, limit=limit)` with matching keyword argument names.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_audit_pagination.py`
+  - **Required Test Cases:** Multi-page SQLite `:memory:` pagination across duplicate timestamps and real integration test calling `get_workspace_audit_events` against `AuditRepository` (not un-specced `AsyncMock`).
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `audit_repo.py` implements `(created_at DESC, event_id DESC)` composite SQLite keyset pagination and `audit_api.py` passes matching `cursor=`/`limit=` kwargs.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_audit_pagination.py` passes with `>=95%` coverage across real `AuditRepository` + `get_workspace_audit_events` calls.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-5/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented keyset pagination in `src/gatelab/audit_repo.py` and `src/gatelab/audit_api.py` with tests in `tests/test_audit_pagination.py` (10 passed, 100% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-5/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-5/"
+  artifacts:
+    - "docs/qa/GATELAB-5/api-specialist-review.md"
+    - "docs/qa/GATELAB-5/build-check.txt"
+    - "docs/qa/GATELAB-5/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-5/git-diff.patch"
+    - "docs/qa/GATELAB-5/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-5/ui-specialist-review.md"
+    - "docs/qa/GATELAB-5/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

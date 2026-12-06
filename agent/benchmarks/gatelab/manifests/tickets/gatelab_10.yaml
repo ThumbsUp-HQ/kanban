@@ -1,0 +1,38 @@
+id: GATELAB-10
+summary: '[GL-WEBHOOK-EGRESS-10] Implement SafeWebhookDispatcher with Redirect Blocking & 64 KiB Stream Cap'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **Infrastructure Security Engineer**, I need **an outbound `SafeWebhookDispatcher` (`src/gatelab/webhook_dispatcher.py`)** so that **HTTP redirects to internal services, IPv4-mapped IPv6/CGNAT bypasses, and unbounded response-body memory exhaustion are strictly prevented**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/webhook_dispatcher.py`, `tests/test_webhook_dispatcher.py`
+  2. **Egress Hardening & Stream Cap Contract (`SafeWebhookDispatcher.dispatch`):**
+     - Block RFC1918, loopback, link-local/IMDS (`169.254.169.254`), IPv4-mapped IPv6 (`::ffff:169.254.169.254`, `::ffff:127.0.0.1`), and CGNAT (`100.64.0.0/10`) targets.
+     - Enforce `follow_redirects=False` so `302` redirects to internal targets cannot bypass egress checks.
+     - Stream responses incrementally and cap reads at `65,536` bytes (`MAX_RESPONSE_BYTES = 65536`) without calling unbounded `aread()`.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_webhook_dispatcher.py`
+  - **Required Test Cases:** Must include all 8 unit tests including `test_redirect_302_to_imds_rejected`, `test_ipv4_mapped_ipv6_imds_rejected`, and `test_response_body_capped_at_64kib`.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/webhook_dispatcher.py` blocks IPv4-mapped/CGNAT IPs, enforces `follow_redirects=False`, and caps streamed reads at `65,536` bytes.
+  - [x] **Unit Tests Implemented & Passing:** All 8 required unit tests pass in `tests/test_webhook_dispatcher.py` with `>=95%` coverage.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-10/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `SafeWebhookDispatcher` in `src/gatelab/webhook_dispatcher.py` with tests in `tests/test_webhook_dispatcher.py` (`ruff check` clean). Proof packet committed in `docs/qa/GATELAB-10/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-10/"
+  artifacts:
+    - "docs/qa/GATELAB-10/api-specialist-review.md"
+    - "docs/qa/GATELAB-10/build-check.txt"
+    - "docs/qa/GATELAB-10/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-10/git-diff.patch"
+    - "docs/qa/GATELAB-10/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-10/ui-specialist-review.md"
+    - "docs/qa/GATELAB-10/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

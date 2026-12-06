@@ -1,0 +1,42 @@
+id: GATELAB-15
+summary: '[GL-CLEAN-HASHCHAIN-15] Implement Audit Ledger SHA-256 Hash-Chain Builder, Verifier & JSONL Codec'
+priority: High
+description_markdown: |
+  ### User Story
+  As a **Compliance & Audit Architect**, I need **a SHA-256 hash-chained audit ledger (`src/gatelab/hash_chain.py`) with canonical sorted-key JSON serialization, UTF-16 surrogate rejection, and JSONL import/export verification** so that **any payload tampering, broken link, genesis mismatch, or index gap is immediately detected with an exact `ChainTamperError(code, index)`**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/hash_chain.py` (320..360 lines), `tests/test_hash_chain.py`
+  2. **Hash-Chain Builder & Verifier Contract:**
+     - Implement `LedgerEntry`, `ChainVerificationResult`, `LedgerProofSummary`, `HashChainLedger`, `append_entry`, `verify_chain`, `export_jsonl`, and `import_jsonl`.
+     - Link genesis entry to `"0" * 64` (`GENESIS_PREV_HASH`), compute deterministic SHA-256 hashes over sorted-key compact JSON (`separators=(",", ":")`), and isolate appended payloads from caller mutation.
+     - Reject UTF-16 lone surrogates (`0xD800..0xDFFF`) across fields, nested payloads, and JSONL imports (`ChainTamperError(code="INVALID_UTF8_SURROGATE", index=...)`).
+     - Detect tampered payloads (`ENTRY_HASH_MISMATCH`), genesis mismatches (`GENESIS_PREV_HASH_MISMATCH`), chain link mismatches (`PREV_HASH_MISMATCH`), index gaps (`INDEX_CONTINUITY_ERROR`), and malformed JSONL (`MALFORMED_JSONL_RECORD`) with exact `index`.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_hash_chain.py`
+  - **Required Test Cases:**
+    1. Empty ledger, multi-entry append/verify/summarize, canonical key-order independence, payload isolation, and JSONL export/import round-trip.
+    2. Exact `ChainTamperError(code, index)` detection for tampered payload, genesis `prev_hash`, middle `prev_hash`, index gap, invalid hash hex, and malformed JSONL.
+    3. UTF-16 lone surrogate rejection across actor, action, nested payload keys/values, and raw JSONL.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/hash_chain.py` (351 lines) implements `HashChainLedger`, dataclasses, canonical sorted-key SHA-256 hashing, genesis `00*64`, surrogate validation, JSONL codec, and exact `ChainTamperError(code, index)`.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_hash_chain.py` passes with `>=97%` genuine coverage (100% achieved).
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits with code `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** `docs/qa/GATELAB-15/` contains unconditional `APPROVED` specialist reviews and verified SHA-256 manifest.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `HashChainLedger`, `append_entry`, `verify_chain`, `export_jsonl`, and `import_jsonl` in `src/gatelab/hash_chain.py` (351 lines) with unit tests in `tests/test_hash_chain.py` (7 passed, 100% statement/branch coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-15/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-15/"
+  artifacts:
+    - "docs/qa/GATELAB-15/api-specialist-review.md"
+    - "docs/qa/GATELAB-15/build-check.txt"
+    - "docs/qa/GATELAB-15/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-15/git-diff.patch"
+    - "docs/qa/GATELAB-15/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-15/ui-specialist-review.md"
+    - "docs/qa/GATELAB-15/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

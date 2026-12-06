@@ -1,0 +1,30 @@
+cassette_version: 1
+matcher:
+  agent_slug: reality-checker
+  transition_to: Done
+  prompt_contains:
+  - GATELAB-13
+tool_script:
+- call:
+    tool: repo_read_file
+    args:
+      path: src/gatelab/env_allowlist.py
+      start_line: 1
+      end_line: 200
+simulated_ttft_ms: 5
+usage:
+  prompt_tokens: 1200
+  completion_tokens: 180
+final_verdict:
+  schema: kb-transition-verdict/v1
+  decision: approve
+  grade: A
+  cited_files:
+  - src/gatelab/env_allowlist.py
+  - tests/test_env_allowlist.py
+  - docs/qa/GATELAB-13/unit-test-results.txt
+  reason_markdown: 'Verified GATELAB-13: target implementation, tests, build checks,
+    and specialist reviews satisfy all Definition of Done criteria.'
+  field_updates: {}
+  add_labels:
+  - qa-verified

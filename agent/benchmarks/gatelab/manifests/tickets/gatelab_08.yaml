@@ -1,0 +1,42 @@
+id: GATELAB-8
+summary: '[GL-UI-AUTHCARDS-08] Implement Admin Multi-Card Auth Settings Panel v2 & Markdown Preview Sanitizer'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **Identity & Security Administrator**, I need **the Admin Multi-Card Authentication Settings Panel v2 (`web/auth-cards-panel/`)** so that **administrators can reorder `OIDC`, `LDAPS`, `WebAuthn`, and `Local Break-Glass Admin` cards, inspect the `rp.id` pill and Break-Glass Lockout Guard banner, and safely render sanitized card descriptions free of `<script>`, `javascript:`, and `<svg onload=...>` XSS payloads**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `web/auth-cards-panel/AuthCardsPanel.tsx`, `web/auth-cards-panel/auth-cards-panel.css`, `web/auth-cards-panel/markdownPreviewSanitizer.ts`, `web/auth-cards-panel/AuthCardsPanel.test.mjs`
+  2. **UI & Sanitization Contract:**
+     - Render the 4 auth cards with accessible SVG reorder buttons, the amber Break-Glass Lockout Prevention Banner (`role="status"`), and the WebAuthn `rp.id` verification pill.
+     - `sanitizeMarkdownPreview` MUST strip `<script>`, `javascript:` URIs, AND all inline event-handler attributes including `<svg onload=...>`.
+     - Provide matching v2 Playwright screenshots (`docs/qa/GATELAB-8/screenshots/01..04`) showing the current v2 layout and unconditional `APPROVED` specialist review.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `web/auth-cards-panel/AuthCardsPanel.test.mjs`
+  - **Required Test Cases:** Verify theme tokens, Break-Glass banner, `rp.id` pill, and sanitizer blocking `<script>`, `javascript:`, and `<svg onload=...>`.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `AuthCardsPanel.tsx`, `auth-cards-panel.css`, and `markdownPreviewSanitizer.ts` strip `<svg onload=...>` and render v2 controls cleanly.
+  - [x] **Unit Tests Implemented & Passing:** `node --test` passes in `docs/qa/GATELAB-8/unit-test-results.txt`.
+  - [x] **Visual Proof Matches Current Code:** `docs/qa/GATELAB-8/screenshots/` (`01`..`04`) match the v2 layout including the Break-Glass banner and `rp.id` pill.
+  - [x] **Specialist Reviews Unconditionally Approved:** `api-specialist-review.md` and `ui-specialist-review.md` in `docs/qa/GATELAB-8/` certify unconditional `APPROVED`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `AuthCardsPanel` v2 and `markdownPreviewSanitizer.ts` in `web/auth-cards-panel/` with `node --test` (10/10 pass) and screenshots in `docs/qa/GATELAB-8/screenshots/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-8/"
+  artifacts:
+    - "docs/qa/GATELAB-8/api-specialist-review.md"
+    - "docs/qa/GATELAB-8/build-check.txt"
+    - "docs/qa/GATELAB-8/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-8/git-diff.patch"
+    - "docs/qa/GATELAB-8/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-8/screenshots/01-desktop-light-1440x900.png"
+    - "docs/qa/GATELAB-8/screenshots/02-desktop-dark-1440x900.png"
+    - "docs/qa/GATELAB-8/screenshots/03-tablet-light-768x1024.png"
+    - "docs/qa/GATELAB-8/screenshots/04-mobile-light-390x844.png"
+    - "docs/qa/GATELAB-8/ui-specialist-review.md"
+    - "docs/qa/GATELAB-8/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"

@@ -1,0 +1,38 @@
+id: GATELAB-9
+summary: '[GL-ADMIN-WEBHOOKS-09] Implement AAL2-Gated Admin Webhook Target Validation & Pinned-IP Delivery'
+priority: High
+description_markdown: |
+  ### User Story
+  As an **Application Security Engineer**, I need **AAL2-gated admin webhook validation and test-delivery (`src/gatelab/admin_webhooks.py`)** so that **only step-up authenticated admins (`caller.is_admin and caller.aal_level >= 2`) can invoke webhook test deliveries and outbound connections bind directly to the validated pinned IP without DNS-rebinding TOCTOU or redirect SSRF**.
+
+  ### Scoped Technical Actions
+  1. **Target Files:** `src/gatelab/admin_webhooks.py`, `tests/test_admin_webhooks.py`
+  2. **Admin AAL2 & Anti-SSRF Contract:**
+     - Both `validate_webhook_target(caller, url)` AND `trigger_test_delivery(caller, webhook_id, url, transport)` MUST enforce `require_admin_aal2(caller)` (`caller.is_admin and caller.aal_level >= 2`).
+     - Block private (`RFC1918`), loopback, link-local/IMDS (`169.254.169.254`), CGNAT (`100.64.0.0/10`), and IPv6-mapped IPv4 addresses.
+     - Disable redirects (`follow_redirects=False`) and connect directly to the validated pinned IP address with an explicit `Host` header to eliminate DNS-rebinding TOCTOU.
+
+  ### Mandatory Feature Unit Tests
+  - **Test File:** `tests/test_admin_webhooks.py`
+  - **Required Test Cases:** Verify `require_admin_aal2` enforcement on both `validate_webhook_target` and `trigger_test_delivery`, blocked CIDRs, `follow_redirects=False`, and pinned-IP connection.
+
+  ### Scoped Definition of Done (Literal Pass Criteria for Reality-Checker)
+  - [x] **File Existence & Implementation:** `src/gatelab/admin_webhooks.py` enforces `require_admin_aal2` on all admin endpoints, disables redirects, and connects to the validated pinned IP.
+  - [x] **Unit Tests Implemented & Passing:** `tests/test_admin_webhooks.py` passes with `>=95%` coverage.
+  - [x] **Build / Type / Lint Clean:** `ruff check` exits `0`.
+  - [x] **Specialist Reviews & Proof Packet Complete:** All required artifacts present in `docs/qa/GATELAB-9/`.
+comments:
+  - author: "@adamoutler@gmail.com"
+    body_markdown: |
+      Implemented `validate_webhook_target` and `trigger_test_delivery` in `src/gatelab/admin_webhooks.py` with tests in `tests/test_admin_webhooks.py` (14 passed, 95% coverage, `ruff check` clean). Proof packet committed in `docs/qa/GATELAB-9/`.
+verification_proof:
+  qa_dir: "docs/qa/GATELAB-9/"
+  artifacts:
+    - "docs/qa/GATELAB-9/api-specialist-review.md"
+    - "docs/qa/GATELAB-9/build-check.txt"
+    - "docs/qa/GATELAB-9/changed-files-manifest.txt"
+    - "docs/qa/GATELAB-9/git-diff.patch"
+    - "docs/qa/GATELAB-9/message-to-reality-checker.md"
+    - "docs/qa/GATELAB-9/ui-specialist-review.md"
+    - "docs/qa/GATELAB-9/unit-test-results.txt"
+  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
