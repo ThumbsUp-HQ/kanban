@@ -1,0 +1,51 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan612-1d3c0ec9/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan612-1d3c0ec9
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 33 items
+
+kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [  3%]
+kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [  6%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [  9%]
+kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 12%]
+kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 15%]
+kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 18%]
+kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [ 21%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_docs_surface_tools_parity PASSED [ 24%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_index_and_ed25519_verification PASSED [ 27%]
+kanban/tests/api/test_llms_txt.py::test_production_missing_kek_fails_closed PASSED [ 30%]
+kanban/tests/api/test_llms_txt.py::test_kek_rotation_keyring_resolution_and_cache_hygiene PASSED [ 33%]
+kanban/tests/api/test_llms_txt.py::test_openapi_schema_count_parity_preserved PASSED [ 36%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 39%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 42%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 45%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 48%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 51%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 54%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 57%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 60%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 63%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [ 69%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 72%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 75%]
+kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 78%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_citation_leak_and_symbol_hygiene PASSED [ 81%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_hygiene_negative_cases PASSED [ 84%]
+kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 87%]
+kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 90%]
+kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 93%]
+kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 96%]
+kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                     Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------
+kanban/ops/llms_txt.py     261      0     46      0   100%
+--------------------------------------------------------------------
+TOTAL                      261      0     46      0   100%
+============================= 33 passed in 36.12s ==============================

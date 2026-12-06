@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.api.deps import PrincipalContext, get_principal
+from kanban.api.problems import ProblemException
 from kanban.ops.build_info import get_build_info, resolve_platform_version
 from kanban.ops.llms_txt import (
     LlmsSkillDescriptor,
@@ -27,6 +28,7 @@ from kanban.ops.sbom import (
     get_license_texts,
     get_live_components,
 )
+from kanban.security.keys import KeyMaterialError
 
 if TYPE_CHECKING:
     from kanban.settings import Settings
@@ -431,4 +433,19 @@ def get_platform_summary_alias() -> PlatformSummaryResponse:
 def get_system_skills_endpoint(request: Request) -> LlmsSkillsCatalogResponse:
     """Retrieve recommended LLM skills catalog and agent onboarding prompt."""
     origin = str(request.base_url).rstrip("/")
-    return get_llms_skills_catalog(origin=origin)
+    app_state = getattr(request.app, "state", None)
+    settings = getattr(app_state, "settings", None) if app_state is not None else None
+    key_material = getattr(app_state, "key_material", None) if app_state is not None else None
+    try:
+        return get_llms_skills_catalog(
+            origin=origin,
+            settings=settings,
+            key_material=key_material,
+        )
+    except KeyMaterialError as err:
+        raise ProblemException(
+            code="SIGNING_KEY_UNAVAILABLE",
+            status=503,
+            title="Service Unavailable",
+            detail="Skill signing key material is not configured.",
+        ) from err

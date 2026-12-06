@@ -351,6 +351,7 @@ MASTER_KEK_HKDF_PURPOSES: Final[tuple[str, ...]] = (
     "oidc/code-verifier",
     "oauth-jwt-signing-v1",
     "runner-ca/{workspace_id}",
+    "llms-skills-ed25519-v1",
 )
 STANDALONE_KBKP_HKDF_INFO: Final[bytes] = b"kanban-standalone-backup-v1"
 
