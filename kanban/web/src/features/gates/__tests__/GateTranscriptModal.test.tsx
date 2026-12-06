@@ -4,7 +4,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { GateTranscriptModal, formatTranscriptMarkdown } from '../GateTranscriptModal';
+import {
+  GateTranscriptModal,
+  describeGateErrorCode,
+  formatTranscriptMarkdown,
+} from '../GateTranscriptModal';
 import { GateActivityRow } from '../GateActivityRow';
 import { GateStatusPill } from '../GateStatusPill';
 import { ActivityEventRow, formatEventSummary } from '../../activity/ActivityEventRow';
@@ -695,3 +699,243 @@ describe('ActivityEventRow gate events and transcript links', () => {
       activeSpy.mockRestore();
     });
   });
+
+describe('KAN-626 GateTranscriptModal forensics, diagnostics, budget strip, tabs, and SHA copy', () => {
+  it('describeGateErrorCode maps known codes, unknown codes, outcomes, and partial flags', () => {
+    expect(describeGateErrorCode('GATE_TIMEOUT', 'timed_out', true)).toContain('timeout');
+    expect(describeGateErrorCode('GATE_TIMEOUT', 'timed_out', true)).toContain('Partial transcript');
+    expect(describeGateErrorCode('MODEL_INELIGIBLE_FOR_TASK')).toContain('ineligible');
+    expect(describeGateErrorCode('TOOL_LOOP_LIMIT_EXCEEDED')).toContain('loop budget');
+    expect(describeGateErrorCode('MCP_CALL_CAP_EXCEEDED')).toContain('MCP tool call cap');
+    expect(describeGateErrorCode('TOOL_NOT_PERMITTED')).toContain('permission boundary');
+    expect(describeGateErrorCode('REPO_SECRET_PATH_DENIED')).toContain('secret repository path');
+    expect(describeGateErrorCode('MCP_TRANSPORT_UNAVAILABLE')).toContain('MCP transport');
+    expect(describeGateErrorCode('HARNESS_ERROR')).toContain('unexpected runtime error');
+    expect(describeGateErrorCode('TOOL_DELIVERY_MISMATCH')).toContain('SHA-256');
+    expect(describeGateErrorCode('CUSTOM_UNKNOWN_CODE', 'error', true)).toContain('CUSTOM_UNKNOWN_CODE');
+    expect(describeGateErrorCode('CUSTOM_UNKNOWN_CODE', 'error', false)).toContain('CUSTOM_UNKNOWN_CODE');
+    expect(describeGateErrorCode(null, 'timed_out', false)).toContain('timed out');
+    expect(describeGateErrorCode(null, 'error', false)).toContain('unspecified harness error');
+    expect(describeGateErrorCode(null, 'cancelled', false)).toContain('cancelled');
+    expect(describeGateErrorCode(null, 'aborted_stale', false)).toContain('state changed');
+    expect(describeGateErrorCode(null, 'running', true)).toContain('Partial transcript');
+    expect(describeGateErrorCode(null, 'approved', false)).toBe('');
+  });
+
+  it('renders diagnostic banner, verdict shift diff, budget strip, tabs, expand/collapse all, SHA copy, and Tab focus trap', async () => {
+    const richTranscript: GateTranscriptData = {
+      ...SAMPLE_TRANSCRIPT,
+      execution_id: 'exec-kan626-rich',
+      outcome_status: 'timed_out',
+      is_partial: true,
+      error_code: 'MODEL_INELIGIBLE_FOR_TASK',
+      harness_metadata: {
+        llm_turn_count: 3,
+        context_budget: {
+          effective_num_ctx: 65536,
+          effective_max_output_tokens: 8192,
+          watermark_tokens: 44743,
+        },
+        compression_events: [
+          { turn_index: 2, compressed_messages: 4, evicted_images: 2 },
+        ],
+        pre_final_verdict: { decision: 'approve', grade: 'B+' },
+        final_verdict: { decision: 'reject', grade: 'C' },
+        legacy_turn_cap_stripped: true,
+      },
+      messages: [
+        { turn_index: 0, role: 'system', content: 'System prompt' },
+        { turn_index: 1, role: 'assistant', content: 'Inspecting files' },
+        {
+          turn_index: 2,
+          role: 'stderr',
+          content: 'TOOL_ERROR REPO_SECRET_PATH_DENIED: blocked',
+          metadata: { is_partial: true },
+        },
+      ],
+      tool_calls: [
+        {
+          call_id: 'tc-read',
+          turn_index: 1,
+          tool_name: 'repo_read_file',
+          args_redacted: { path: 'agent/harnesses/in_app_sdk.py', start_line: 1, end_line: 120 },
+          output_preview: 'truncated content\n[TRUNCATED - narrow your path or pattern]',
+          output_bytes: 32768,
+          delivered_bytes: 32768,
+          raw_output_bytes: 49152,
+          delivered_sha256: 'deadbeef'.repeat(8),
+          truncated: true,
+          truncation_reason: 'MAX_TOOL_OUTPUT_BYTES',
+          framing_verified: true,
+          compressed_in_later_turn: true,
+          duration_ms: 18,
+          status: 'ok',
+        },
+        {
+          call_id: 'tc-img',
+          turn_index: 1,
+          tool_name: 'repo_view_image',
+          args_redacted: { path: 'docs/qa/KAN-626/screenshots/01.png' },
+          output_preview: 'IMAGE_ATTACHED path=docs/qa/KAN-626/screenshots/01.png',
+          output_bytes: 120,
+          delivered_bytes: 120,
+          image_sha256: 'cafebabe'.repeat(8),
+          image_dims: '1440x900',
+          image_mime: 'image/png',
+          duration_ms: 9,
+          status: 'ok',
+        },
+        {
+          call_id: 'tc-grep',
+          turn_index: 2,
+          tool_name: 'repo_grep',
+          args_redacted: { pattern: 'very_long_search_pattern_exceeding_thirty_six_characters_limit' },
+          output_preview: 'TOOL_ERROR REPO_SECRET_PATH_DENIED',
+          output_bytes: 34,
+          duration_ms: 4,
+          status: 'error',
+        },
+        {
+          call_id: 'tc-ticket',
+          turn_index: 2,
+          tool_name: 'read_ticket',
+          args_redacted: { identifier: 'KAN-626' },
+          output_preview: 'ok',
+          output_bytes: 2,
+          duration_ms: 3,
+          status: 'ok',
+        },
+        {
+          call_id: 'tc-doc',
+          turn_index: 2,
+          tool_name: 'read_doc',
+          args_redacted: { slug: 'architecture-spec' },
+          output_preview: 'doc',
+          output_bytes: 3,
+          duration_ms: 2,
+          status: 'ok',
+        },
+        {
+          call_id: 'tc-search',
+          turn_index: 2,
+          tool_name: 'search_knowledge',
+          args_redacted: { query: 'a_very_long_search_query_exceeding_thirty_six_characters_here' },
+          output_preview: 'hits',
+          output_bytes: 4,
+          duration_ms: 2,
+          status: 'ok',
+        },
+        {
+          call_id: 'tc-diff',
+          turn_index: 2,
+          tool_name: 'repo_git_diff',
+          args_redacted: { base_ref: 'main' },
+          output_preview: 'diff',
+          output_bytes: 4,
+          duration_ms: 2,
+          status: 'ok',
+        },
+      ],
+    };
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    vi.mocked(apiClient.get).mockResolvedValueOnce(richTranscript);
+
+    render(<GateTranscriptModal executionId="exec-kan626-rich" issueKey="KAN-626" onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-diagnostic-banner')).toBeTruthy();
+    });
+
+    expect(screen.getByTestId('gate-transcript-diagnostic-banner').textContent).toContain('ineligible');
+    expect(screen.getByTestId('gate-transcript-verdict-diff').textContent).toContain('Grade B+');
+    expect(screen.getByTestId('gate-transcript-verdict-diff').textContent).toContain('Grade C');
+
+    const budgetHeader = screen.getByTestId('gate-transcript-budget-header');
+    expect(budgetHeader.textContent).toContain('3 LLM turns / 3 msgs');
+    expect(budgetHeader.textContent).toContain('65,536');
+    expect(budgetHeader.textContent).toContain('8,192');
+    expect(budgetHeader.textContent).toContain('44,743');
+    expect(budgetHeader.textContent).toContain('Compressed 4 msgs / Evicted 2 images');
+    expect(budgetHeader.textContent).toContain('Legacy turn cap stripped');
+
+    // Target chips, raw ratio, TRUNCATED, image dims, framing_verified, SHA copy
+    const firstCard = screen.getByTestId('transcript-tool-card-tc-read');
+    expect(firstCard.textContent).toContain('agent/harnesses/in_app_sdk.py:1-120');
+    expect(firstCard.textContent).toContain('32768 / 49152 B');
+    expect(firstCard.textContent).toContain('TRUNCATED');
+    expect(firstCard.textContent).toContain('framing verified');
+    expect(firstCard.textContent).toContain('compressed in later turn');
+    expect(firstCard.textContent).toContain('MAX_TOOL_OUTPUT_BYTES');
+
+    expect(screen.getByTestId('transcript-tool-card-tc-img').textContent).toContain('1440x900 image/png');
+
+    fireEvent.click(screen.getByTestId('transcript-copy-sha-tc-read'));
+    expect(writeText).toHaveBeenCalledWith('deadbeef'.repeat(8));
+    expect(screen.getByTestId('transcript-copy-sha-tc-read').textContent).toBe('Copied SHA');
+
+    // Expand All / Collapse All
+    const expandAllBtn = screen.getByTestId('transcript-expand-all-btn');
+    expect(expandAllBtn.textContent).toBe('Expand All');
+    fireEvent.click(expandAllBtn);
+    expect(expandAllBtn.textContent).toBe('Collapse All');
+    fireEvent.click(expandAllBtn);
+    expect(expandAllBtn.textContent).toBe('Expand All');
+
+    // Timeline tab
+    fireEvent.click(screen.getByTestId('transcript-tab-timeline'));
+    expect(screen.getByTestId('transcript-timeline-view')).toBeTruthy();
+
+    // Errors / Truncated tab
+    fireEvent.click(screen.getByTestId('transcript-tab-errors'));
+    const errorsView = screen.getByTestId('transcript-errors-view');
+    expect(errorsView.querySelector('[data-testid="transcript-tool-card-tc-read"]')).toBeTruthy();
+    expect(errorsView.querySelector('[data-testid="transcript-tool-card-tc-grep"]')).toBeTruthy();
+
+    // Switch back to All
+    fireEvent.click(screen.getByTestId('transcript-tab-all'));
+    expect(screen.getByTestId('transcript-tool-card-tc-doc')).toBeTruthy();
+
+    // Tab focus trap wraps forward and backward
+    const modal = screen.getByTestId('gate-transcript-modal');
+    const buttons = modal.querySelectorAll('button');
+    const firstBtn = buttons[0];
+    const lastBtn = buttons[buttons.length - 1];
+    lastBtn?.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(firstBtn);
+    firstBtn?.focus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(lastBtn);
+
+    // Markdown export contains enriched forensics
+    const md = formatTranscriptMarkdown(richTranscript);
+    expect(md).toContain('Delivered SHA-256');
+    expect(md).toContain('Context Budget');
+    expect(md).toContain('1440x900 (image/png)');
+    expect(md).toContain('TRUNCATED');
+  });
+
+  it('renders clean empty states on Timeline and Errors tabs when transcript has no messages/errors', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      ...SAMPLE_TRANSCRIPT,
+      execution_id: 'exec-clean-empty',
+      messages: [],
+      tool_calls: [],
+      harness_metadata: { llm_turns: 1 },
+    });
+    render(<GateTranscriptModal executionId="exec-clean-empty" issueKey="KAN-626" onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-transcript-budget-header')).toBeTruthy();
+    });
+    expect(screen.getByTestId('gate-transcript-budget-header').textContent).toContain('1 LLM turns / 0 msgs');
+
+    fireEvent.click(screen.getByTestId('transcript-tab-timeline'));
+    expect(screen.getByText('No turns or tool calls recorded.')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('transcript-tab-errors'));
+    expect(screen.getByText('No errors or truncated tool outputs recorded.')).toBeTruthy();
+  });
+});

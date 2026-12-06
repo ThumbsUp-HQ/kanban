@@ -1,0 +1,15 @@
+agent/cli_commands/validate_transition.py
+agent/tests/cli/test_validate_transition_forensics.py
+kanban/web/src/features/gates/types.ts
+kanban/web/src/features/gates/GateTranscriptModal.tsx
+kanban/web/src/features/gates/gates.css
+kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
+docs/qa/KAN-626/screenshots/01-desktop-light-1440x900.png
+docs/qa/KAN-626/screenshots/02-desktop-dark-1440x900.png
+docs/qa/KAN-626/screenshots/03-tablet-light-768x1024.png
+docs/qa/KAN-626/screenshots/04-mobile-light-390x844.png
+docs/qa/KAN-626/unit-test-results.txt
+docs/qa/KAN-626/build-or-typecheck.txt
+docs/qa/KAN-626/git-diff.patch
+docs/qa/KAN-626/changed-files-manifest.txt
+docs/qa/KAN-626/message-to-reality-checker.md

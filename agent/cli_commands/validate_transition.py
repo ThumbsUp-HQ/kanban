@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import hashlib
 import ipaddress
 import json
 import logging
@@ -36,6 +37,7 @@ from agent.cli_report import (
     ValidationReport,
 )
 from agent.context.transition_context import (
+    RenderedContext,
     RepoContext,
     build_transition_context,
 )
@@ -43,7 +45,11 @@ from agent.context.verdict import (
     VerdictParseError,
     parse_verdict_output,
 )
-from agent.harnesses.in_app_sdk import InAppSdkHarness
+from agent.harnesses.in_app_sdk import (
+    MAX_TURN_TOOL_OUTPUT_BYTES,
+    InAppSdkHarness,
+    _redact_args,
+)
 from agent.harnesses.remote_runner import RemoteRunnerHarness
 from agent.providers.base import ToolCallStep
 from agent.remote_runner.config import RunnerConfig
@@ -56,12 +62,18 @@ from agent.testing.fixtures import (
     FixtureLLMProvider,
     load_cassette,
 )
+from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
+from agent.tools.repo_path_guard import RepoToolPolicyError
+from agent.tools.repo_tools import BareGitRepoToolkit
+from agent.tools.schemas import validate_tool_args
 from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
 from kanban.runners.hub import (
     HelloAckFrame,
     HelloFrame,
     RunnerWssHub,
 )
+from kanban.security.scrubber import scrub_transcript_text
+from kanban.workflows.transcript_collector import MAX_PREVIEW_CHARS
 
 if TYPE_CHECKING:
     import argparse
@@ -124,6 +136,108 @@ def _build_ollama_provider(
     return OllamaProvider(settings, transport=transport), recorder
 
 
+def _build_openai_provider(
+    args: argparse.Namespace,
+    agent_config: dict[str, Any],
+) -> tuple[Any, RecordingTransport | None]:
+    """Build an OpenAIProvider wired to replay, record, or live transport."""
+    from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
+
+    from agent.providers.openai_provider import OpenAIProvider, OpenAISettings  # noqa: PLC0415
+    from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
+
+    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    if not model:
+        msg = "--provider openai requires --model (or agent config model_id)"
+        raise ValueError(msg)
+    agent_config["model"] = str(model)
+    base_url_raw = getattr(args, "base_url", None) or agent_config.get("base_url")
+    api_key_raw = agent_config.get("api_key") or os.environ.get("OPENAI_API_KEY")
+    if not api_key_raw and getattr(args, "http_cassette", None) and not base_url_raw:
+        api_key_raw = "test-cassette-openai-key"
+    timeout_s = min(max(float(agent_config.get("timeout_ms") or 60_000) / 1000.0, 1.0), 600.0)
+    openai_kwargs: dict[str, Any] = {
+        "model_allowlist": (str(model),),
+        "timeout_s": timeout_s,
+        "base_url_kind": str(agent_config.get("base_url_kind") or "openai"),
+    }
+    if base_url_raw:
+        openai_kwargs["base_url"] = HttpUrl(str(base_url_raw))
+    if isinstance(api_key_raw, str) and api_key_raw.strip():
+        openai_kwargs["api_key"] = SecretStr(api_key_raw.strip())
+    raw_max_ctx = getattr(args, "max_context_tokens", None)
+    if raw_max_ctx is None:
+        raw_max_ctx = agent_config.get("max_context_tokens")
+    if raw_max_ctx is not None:
+        agent_config["max_context_tokens"] = int(raw_max_ctx)
+        openai_kwargs["max_context_tokens"] = int(raw_max_ctx)
+    settings = OpenAISettings(**openai_kwargs)
+    recorder: RecordingTransport | None = None
+    transport: httpx.AsyncBaseTransport | None = None
+    if getattr(args, "http_cassette", None):
+        transport = CassetteTransport(Path(args.http_cassette))
+    elif getattr(args, "record_http_cassette", None):
+        recorder = RecordingTransport()
+        transport = recorder
+    return OpenAIProvider(settings, transport=transport), recorder
+
+
+def _build_gemini_provider(
+    args: argparse.Namespace,
+    agent_config: dict[str, Any],
+) -> tuple[Any, RecordingTransport | None]:
+    """Build a GeminiProvider wired to replay, record, or live transport."""
+    from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
+
+    from agent.providers.gemini import GeminiProvider, GeminiSettings  # noqa: PLC0415
+    from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
+
+    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    if not model:
+        msg = "--provider gemini requires --model (or agent config model_id)"
+        raise ValueError(msg)
+    agent_config["model"] = str(model)
+    base_url_raw = getattr(args, "base_url", None) or agent_config.get("base_url")
+    api_key_raw = agent_config.get("api_key") or os.environ.get("GEMINI_API_KEY")
+    if not api_key_raw and getattr(args, "http_cassette", None):
+        api_key_raw = "dummy-gemini-key-00000000000000000000"
+    mode = agent_config.get("mode")
+    if not mode:
+        if (
+            isinstance(api_key_raw, str)
+            and api_key_raw.startswith("AQ.")
+            and "aiplatform.googleapis.com" in str(base_url_raw or "").lower()
+        ):
+            mode = "vertex_express"
+        else:
+            mode = "ai_studio_paid"
+    timeout_s = min(max(float(agent_config.get("timeout_ms") or 60_000) / 1000.0, 1.0), 600.0)
+    gemini_kwargs: dict[str, Any] = {
+        "mode": str(mode),
+        "model_allowlist": (str(model),),
+        "timeout_s": timeout_s,
+    }
+    if base_url_raw:
+        gemini_kwargs["base_url"] = HttpUrl(str(base_url_raw))
+    if isinstance(api_key_raw, str) and api_key_raw.strip():
+        gemini_kwargs["api_key"] = SecretStr(api_key_raw.strip())
+    raw_max_ctx = getattr(args, "max_context_tokens", None)
+    if raw_max_ctx is None:
+        raw_max_ctx = agent_config.get("max_context_tokens")
+    if raw_max_ctx is not None:
+        agent_config["max_context_tokens"] = int(raw_max_ctx)
+        gemini_kwargs["max_context_tokens"] = int(raw_max_ctx)
+    settings = GeminiSettings(**gemini_kwargs)
+    recorder: RecordingTransport | None = None
+    transport: httpx.AsyncBaseTransport | None = None
+    if getattr(args, "http_cassette", None):
+        transport = CassetteTransport(Path(args.http_cassette))
+    elif getattr(args, "record_http_cassette", None):
+        recorder = RecordingTransport()
+        transport = recorder
+    return GeminiProvider(settings, transport=transport), recorder
+
+
 class ExplicitFixtureLLMProvider(FixtureLLMProvider):
     """Fixture LLM provider that replays explicit single cassette without slug mismatch."""
 
@@ -157,6 +271,16 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT_MS: Final[int] = 60_000
 _MIN_FRONTMATTER_PARTS: Final[int] = 3
+_DIRECT_REPO_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "repo_tree",
+        "repo_read_file",
+        "repo_grep",
+        "repo_git_log",
+        "repo_git_diff",
+        "repo_view_image",
+    }
+)
 
 
 def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> None:
@@ -164,13 +288,15 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
     parser.add_argument(
         "--agent-config",
         type=str,
-        required=True,
+        required=False,
+        default=None,
         help="Path to YAML/JSON AgentDefinition config file.",
     )
     parser.add_argument(
         "--ticket-file",
         type=str,
-        required=True,
+        required=False,
+        default=None,
         help="Path to YAML/JSON or Markdown ticket file.",
     )
     parser.add_argument(
@@ -188,13 +314,15 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
     parser.add_argument(
         "--from-state",
         type=str,
-        required=True,
+        required=False,
+        default=None,
         help="Initial ticket state before transition (e.g. 'In Review').",
     )
     parser.add_argument(
         "--to-state",
         type=str,
-        required=True,
+        required=False,
+        default=None,
         help="Destination ticket state for transition (e.g. 'Done').",
     )
     parser.add_argument(
@@ -280,6 +408,30 @@ def configure_validate_transition_parser(parser: argparse.ArgumentParser) -> Non
         action="store_true",
         default=False,
         help="Require decision to be 'approve'; exits with code 2 on 'reject'.",
+    )
+    parser.add_argument(
+        "--direct-tool",
+        type=str,
+        default=None,
+        help="Execute a single read-only repo tool directly (repo_tree, repo_read_file, repo_grep, repo_git_log, repo_git_diff, repo_view_image) with zero LLM call.",
+    )
+    parser.add_argument(
+        "--tool-args",
+        type=str,
+        default="{}",
+        help="JSON object string of arguments for --direct-tool (default '{}').",
+    )
+    parser.add_argument(
+        "--dump-transcript",
+        type=str,
+        default=None,
+        help="Write a scrubbed GateTranscriptData JSON file to this path.",
+    )
+    parser.add_argument(
+        "--verify-tool-delivery",
+        action="store_true",
+        default=False,
+        help="Re-execute ok repo tool calls outside the harness and verify delivered SHA-256 parity.",
     )
 
 
@@ -594,6 +746,550 @@ async def _run_remote_loopback(
             await server.wait_closed()
 
 
+def _extract_tool_error_code(text: str) -> str:
+    """Extract policy/tool error code from a TOOL_ERROR <CODE>: ... string."""
+    if text.startswith("TOOL_ERROR "):
+        rest = text[len("TOOL_ERROR ") :]
+        code = rest.split(":", 1)[0].split(" ", 1)[0].strip()
+        if code:
+            return code
+    return "TOOL_EXECUTION_ERROR"
+
+
+def _capture_collector(
+    ctx: RenderedContext,
+    *,
+    fallback_outcome: str,
+    error_code: str | None = None,
+) -> dict[str, Any]:
+    """Capture scrubbed TranscriptCollector fields before ctx.destroy() zeroizes secrets."""
+    tc = getattr(ctx, "transcript_collector", None)
+    if tc is None:
+        return {}
+    if getattr(tc, "outcome_status", None) == "running":
+        tc.set_outcome(
+            fallback_outcome,
+            is_partial=fallback_outcome in {"error", "timed_out"},
+            error_code=error_code,
+        )
+    return dict(
+        tc.to_persisted_fields(
+            ephemeral_token=ctx.ephemeral_token,
+            verdict_nonce=ctx.verdict_nonce,
+        )
+    )
+
+
+def _enrich_transcript_tool_calls(
+    collector_tool_calls: list[dict[str, Any]],
+    last_tool_traces: list[Any],
+    tool_trace_raw: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge forensic ToolCallTrace fields into serialized GateTranscriptToolCall items."""
+    if collector_tool_calls:
+        merged: list[dict[str, Any]] = []
+        for idx, entry in enumerate(collector_tool_calls):
+            item = dict(entry)
+            if idx < len(last_tool_traces):
+                trace = last_tool_traces[idx]
+                for field_name in (
+                    "delivered_bytes",
+                    "raw_output_bytes",
+                    "delivered_sha256",
+                    "truncated",
+                    "image_sha256",
+                    "image_dims",
+                ):
+                    if item.get(field_name) is None:
+                        val = getattr(trace, field_name, None)
+                        if val is not None:
+                            item[field_name] = val
+            merged.append(item)
+        return merged
+
+    fallback: list[dict[str, Any]] = []
+    for idx, raw in enumerate(tool_trace_raw):
+        entry = {
+            "call_id": f"call-{idx + 1}",
+            "turn_index": 0,
+            "tool_name": raw.get("tool", ""),
+            "args_redacted": raw.get("args", {}),
+            "output_preview": raw.get("output_preview", ""),
+            "output_bytes": int(raw.get("output_bytes", 0) or 0),
+            "duration_ms": round(float(raw.get("duration_ms", 0.0) or 0.0)),
+            "status": raw.get("status", "ok"),
+        }
+        for opt in (
+            "delivered_bytes",
+            "raw_output_bytes",
+            "delivered_sha256",
+            "truncated",
+            "image_sha256",
+            "image_dims",
+        ):
+            if opt in raw and raw[opt] is not None:
+                entry[opt] = raw[opt]
+        fallback.append(entry)
+    return fallback
+
+
+def _write_transcript_dump(  # noqa: PLR0913
+    dump_path_str: str,
+    *,
+    execution: dict[str, Any],
+    issue: dict[str, Any],
+    agent_config: dict[str, Any],
+    harness_kind: str,
+    collector_fields: dict[str, Any],
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_ms: float,
+    tool_calls_out: list[dict[str, Any]],
+) -> None:
+    """Write a scrubbed GateTranscriptData JSON file to dump_path_str."""
+    dump_path = Path(dump_path_str)
+    dump_path.parent.mkdir(parents=True, exist_ok=True)
+
+    raw_sha = collector_fields.get("transcript_sha256")
+    if isinstance(raw_sha, (bytes, bytearray)):
+        sha_hex = bytes(raw_sha).hex()
+    elif isinstance(raw_sha, str):
+        sha_hex = raw_sha
+    else:
+        sha_hex = None
+
+    started_at = collector_fields.get("started_at")
+    completed_at = collector_fields.get("completed_at")
+    started_iso = (
+        started_at.isoformat()
+        if isinstance(started_at, dt.datetime)
+        else (str(started_at) if started_at else dt.datetime.now(dt.UTC).isoformat())
+    )
+    completed_iso = (
+        completed_at.isoformat()
+        if isinstance(completed_at, dt.datetime)
+        else (str(completed_at) if completed_at else None)
+    )
+
+    provider_kind = (
+        collector_fields.get("provider_kind")
+        or agent_config.get("provider")
+        or agent_config.get("provider_kind")
+    )
+    model_id = (
+        collector_fields.get("model_id")
+        or agent_config.get("model_id")
+        or agent_config.get("model")
+    )
+    harness_label = (
+        collector_fields.get("harness_label")
+        or f"{harness_kind} ({provider_kind or 'unknown'}/{model_id or 'default'})"
+    )
+    messages_out = list(collector_fields.get("messages_json") or [])
+    p_tok = collector_fields.get("prompt_tokens")
+    c_tok = collector_fields.get("completion_tokens")
+    dur = collector_fields.get("duration_ms")
+
+    payload: dict[str, Any] = {
+        "execution_id": str(execution.get("id") or ""),
+        "issue_id": str(execution.get("id") or ""),
+        "issue_key": str(issue.get("key") or ""),
+        "project_id": str(execution.get("project_key") or ""),
+        "hook_name": str(
+            agent_config.get("display_name") or agent_config.get("slug") or "validate-transition"
+        ),
+        "hook_kind": str(agent_config.get("hook_kind") or "agent_interceptor"),
+        "harness_kind": str(collector_fields.get("harness_kind") or harness_kind),
+        "harness_label": str(harness_label),
+        "provider_kind": str(provider_kind) if provider_kind is not None else None,
+        "model_id": str(model_id) if model_id is not None else None,
+        "outcome_status": str(collector_fields.get("outcome_status") or "error"),
+        "is_partial": bool(collector_fields.get("is_partial", False)),
+        "error_code": collector_fields.get("error_code"),
+        "prompt_tokens": int(p_tok) if p_tok is not None else int(prompt_tokens),
+        "completion_tokens": int(c_tok) if c_tok is not None else int(completion_tokens),
+        "turn_count": int(collector_fields.get("turn_count") or len(messages_out)),
+        "tool_call_count": int(collector_fields.get("tool_call_count") or len(tool_calls_out)),
+        "duration_ms": int(dur) if dur is not None else max(0, round(total_ms)),
+        "harness_metadata": dict(collector_fields.get("harness_metadata") or {}),
+        "messages": messages_out,
+        "tool_calls": tool_calls_out,
+        "transcript_sha256": sha_hex,
+        "started_at": started_iso,
+        "completed_at": completed_iso,
+        "created_at": started_iso,
+    }
+    dump_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+
+
+async def _verify_tool_delivery(
+    tool_calls: list[dict[str, Any]],
+    repo_ctx: RepoContext | None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Re-execute status=='ok' repo tool calls outside the LLM loop and verify SHA-256 parity."""
+    if repo_ctx is None or not repo_ctx.mirror_path:
+        return 0, []
+    toolkit = BareGitRepoToolkit(
+        mirror_path=repo_ctx.mirror_path,
+        head_commit=repo_ctx.head_commit,
+    )
+    harness = InAppSdkHarness()
+    empty_mcp = EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset())
+    turn_bytes: dict[int, int] = {}
+    verified_calls = 0
+    mismatches: list[dict[str, Any]] = []
+
+    for idx, entry in enumerate(tool_calls):
+        tool_name = str(entry.get("tool_name") or entry.get("tool") or "")
+        status = str(entry.get("status") or "")
+        if status != "ok" or tool_name not in _DIRECT_REPO_TOOLS:
+            continue
+        verified_calls += 1
+        call_id = str(entry.get("call_id") or f"call-{idx + 1}")
+        turn_index = int(entry.get("turn_index") or 0)
+        raw_args = entry.get("args_redacted") if "args_redacted" in entry else entry.get("args")
+        args = dict(raw_args) if isinstance(raw_args, dict) else {}
+        preview = str(entry.get("output_preview") or "")
+        recorded_sha = entry.get("delivered_sha256")
+        recorded_img_sha = entry.get("image_sha256")
+
+        if tool_name == "repo_view_image":
+            if preview.startswith(("[IMAGE_ALREADY_ATTACHED", "[IMAGE_BUDGET_EXHAUSTED")):
+                continue
+            try:
+                clean = validate_tool_args("repo_view_image", args)
+                img_res = await toolkit.repo_view_image(**clean)
+            except RepoToolPolicyError as exc:
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "reason": f"re-execution failed: {exc.code}: {exc.message}",
+                    }
+                )
+                continue
+            expected_img_sha = img_res.sha256
+            actual_sha = recorded_img_sha or recorded_sha
+            if actual_sha:
+                if actual_sha != expected_img_sha:
+                    mismatches.append(
+                        {
+                            "call_id": call_id,
+                            "tool_name": tool_name,
+                            "expected_sha256": expected_img_sha,
+                            "actual_sha256": str(actual_sha),
+                        }
+                    )
+            elif preview:
+                meta_text = scrub_transcript_text(
+                    f"IMAGE_ATTACHED path={img_res.path} mime={img_res.mime_type} "
+                    f"dims={img_res.width}x{img_res.height} bytes={len(img_res.data)} "
+                    f"sha256={img_res.sha256}"
+                )
+                stub_preview = f"[image path={img_res.path} bytes={len(img_res.data)}]"
+                if preview not in {meta_text, stub_preview} and expected_img_sha not in preview:
+                    mismatches.append(
+                        {
+                            "call_id": call_id,
+                            "tool_name": tool_name,
+                            "expected_sha256": expected_img_sha,
+                            "actual_sha256": hashlib.sha256(preview.encode("utf-8")).hexdigest(),
+                        }
+                    )
+            continue
+
+        try:
+            _st, text_len, text = await harness._execute_single_tool(  # noqa: SLF001
+                tool_name, args, toolkit, empty_mcp
+            )
+        except RepoToolPolicyError as exc:
+            mismatches.append(
+                {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "reason": f"re-execution failed: {exc.code}: {exc.message}",
+                }
+            )
+            continue
+
+        used_turn_bytes = turn_bytes.get(turn_index, 0)
+        remaining = MAX_TURN_TOOL_OUTPUT_BYTES - used_turn_bytes
+        if remaining <= 0:
+            capped_text = (
+                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - "
+                "narrow path/lines or continue next turn]"
+            )
+        elif text_len > remaining:
+            capped_text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
+            capped_text += "\n[TRUNCATED - narrow your path or pattern]"
+        else:
+            capped_text = text
+        turn_bytes[turn_index] = used_turn_bytes + min(text_len, max(remaining, 0))
+
+        expected_text = scrub_transcript_text(capped_text)
+        expected_sha = hashlib.sha256(expected_text.encode("utf-8")).hexdigest()
+
+        if recorded_sha:
+            if str(recorded_sha) != expected_sha:
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "expected_sha256": expected_sha,
+                        "actual_sha256": str(recorded_sha),
+                    }
+                )
+        elif preview:
+            if preview.endswith("\n...[truncated]") and len(expected_text) > MAX_PREVIEW_CHARS:
+                bounded_expected = expected_text[:MAX_PREVIEW_CHARS] + "\n...[truncated]"
+                expected_sha_cmp = hashlib.sha256(bounded_expected.encode("utf-8")).hexdigest()
+            else:
+                expected_sha_cmp = expected_sha
+            actual_sha = hashlib.sha256(preview.encode("utf-8")).hexdigest()
+            if actual_sha != expected_sha_cmp:
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "expected_sha256": expected_sha_cmp,
+                        "actual_sha256": actual_sha,
+                    }
+                )
+        else:
+            expected_bytes = len(expected_text.encode("utf-8"))
+            recorded_bytes = int(entry.get("delivered_bytes") or entry.get("output_bytes") or 0)
+            if recorded_bytes != expected_bytes:
+                mismatches.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": tool_name,
+                        "expected_bytes": expected_bytes,
+                        "actual_bytes": recorded_bytes,
+                    }
+                )
+
+    return verified_calls, mismatches
+
+
+async def _handle_direct_tool(
+    args: argparse.Namespace,
+    *,
+    t0: float,
+) -> tuple[ValidationReport, ExitCode]:
+    """Execute a single read-only repo tool directly outside the LLM loop (<50ms)."""
+    direct_tool = str(getattr(args, "direct_tool", "") or "").strip()
+    if direct_tool not in _DIRECT_REPO_TOOLS:
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            schema_version="kb-validate-transition-report/v1",
+            command="validate-transition",
+            rendered_context="N/A",
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code="TOOL_NOT_PERMITTED",
+                detail=(
+                    f"Tool '{direct_tool}' is not permitted in --direct-tool mode. "
+                    f"Allowed: {sorted(_DIRECT_REPO_TOOLS)}"
+                ),
+            ),
+        ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
+
+    raw_tool_args = getattr(args, "tool_args", "{}")
+    if isinstance(raw_tool_args, dict):
+        parsed_args = dict(raw_tool_args)
+    else:
+        try:
+            loaded_args = json.loads(str(raw_tool_args or "{}"))
+        except json.JSONDecodeError as exc:
+            total_ms = (time.perf_counter() - t0) * 1000.0
+            return ValidationReport(
+                schema_version="kb-validate-transition-report/v1",
+                command="validate-transition",
+                rendered_context="N/A",
+                tool_trace=(),
+                metrics=ReportMetrics(total_latency_ms=total_ms),
+                schema_status=SchemaStatus(
+                    valid=False,
+                    status="failed",
+                    error_code="INVALID_ARGUMENTS",
+                    detail=f"Invalid JSON for --tool-args: {exc}",
+                ),
+            ), ExitCode.RUNTIME_ERROR
+        if not isinstance(loaded_args, dict):
+            total_ms = (time.perf_counter() - t0) * 1000.0
+            return ValidationReport(
+                schema_version="kb-validate-transition-report/v1",
+                command="validate-transition",
+                rendered_context="N/A",
+                tool_trace=(),
+                metrics=ReportMetrics(total_latency_ms=total_ms),
+                schema_status=SchemaStatus(
+                    valid=False,
+                    status="failed",
+                    error_code="INVALID_ARGUMENTS",
+                    detail="Flag --tool-args must decode to a JSON object.",
+                ),
+            ), ExitCode.RUNTIME_ERROR
+        parsed_args = loaded_args
+
+    if not getattr(args, "repo_path", None):
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            schema_version="kb-validate-transition-report/v1",
+            command="validate-transition",
+            rendered_context="N/A",
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code="REPO_PATH_REQUIRED",
+                detail="--repo-path is required when using --direct-tool.",
+            ),
+        ), ExitCode.RUNTIME_ERROR
+
+    repo_path = Path(args.repo_path)
+    if not repo_path.exists():
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            schema_version="kb-validate-transition-report/v1",
+            command="validate-transition",
+            rendered_context="N/A",
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code="FILE_NOT_FOUND",
+                detail=f"Repo path does not exist: {repo_path}",
+            ),
+        ), ExitCode.RUNTIME_ERROR
+
+    git_dir = repo_path / ".git" if (repo_path / ".git").exists() else repo_path
+    head_commit = _resolve_head_commit(repo_path, getattr(args, "head_ref", "HEAD") or "HEAD")
+    toolkit = BareGitRepoToolkit(mirror_path=git_dir, head_commit=head_commit)
+    harness = InAppSdkHarness()
+    empty_mcp = EphemeralMcpReadToolkit(None, None, allowed_tools=frozenset())
+    probe_ctx = RenderedContext(
+        yaml_bytes=b"",
+        sha256="0" * 64,
+        delimiter=f"<<<KB_DIRECT_{uuid.uuid4().hex[:12]}>>>",
+        verdict_nonce="direct_tool_probe_nonce_0000",
+        ephemeral_token=bytearray(),
+        allowed_mutable_fields=frozenset(),
+    )
+
+    redacted_args = _redact_args(parsed_args)
+    image_sha256: str | None = None
+    image_dims: str | None = None
+    image_mime: str | None = None
+    raw_output_bytes = 0
+
+    t_tool_start = time.perf_counter()
+    try:
+        clean_args = validate_tool_args(direct_tool, parsed_args)
+        if direct_tool == "repo_view_image":
+            img_res = await toolkit.repo_view_image(**clean_args)
+            raw_output_bytes = len(img_res.data)
+            image_sha256 = img_res.sha256
+            image_dims = f"{img_res.width}x{img_res.height}"
+            image_mime = img_res.mime_type
+        else:
+            raw_res = str(await getattr(toolkit, direct_tool)(**clean_args))
+            raw_output_bytes = len(raw_res.encode("utf-8"))
+        status, _out_len, delivered_raw = await harness._execute_single_tool(  # noqa: SLF001
+            direct_tool, parsed_args, toolkit, empty_mcp
+        )
+    except RepoToolPolicyError as exc:
+        status = "error"
+        delivered_raw = f"TOOL_ERROR {exc.code}: {exc.message}"
+        raw_output_bytes = len(delivered_raw.encode("utf-8"))
+
+    tool_duration_ms = (time.perf_counter() - t_tool_start) * 1000.0
+    delivered_text = scrub_transcript_text(delivered_raw)
+    framed_text = scrub_transcript_text(
+        InAppSdkHarness._frame_tool_output(probe_ctx, direct_tool, delivered_text)  # noqa: SLF001
+    )
+    delivered_bytes = len(delivered_text.encode("utf-8"))
+    delivered_sha256 = hashlib.sha256(delivered_text.encode("utf-8")).hexdigest()
+    truncated = (
+        "[TRUNCATED" in delivered_text
+        or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in delivered_text
+        or (direct_tool != "repo_view_image" and raw_output_bytes > delivered_bytes)
+    )
+
+    step_result: dict[str, Any] = {
+        "status": status,
+        "duration_ms": round(tool_duration_ms, 3),
+        "raw_output_bytes": raw_output_bytes,
+        "delivered_bytes": delivered_bytes,
+        "delivered_sha256": delivered_sha256,
+        "truncated": truncated,
+    }
+    if image_sha256 is not None:
+        step_result["image_sha256"] = image_sha256
+        step_result["image_dims"] = image_dims
+        step_result["image_mime"] = image_mime
+    if getattr(args, "verbose_tools", False):
+        step_result["delivered_output"] = delivered_text
+
+    transition_details: dict[str, Any] = {
+        "mode": "direct_tool",
+        "tool": direct_tool,
+        "args": redacted_args,
+        "head_commit": head_commit,
+        "status": status,
+        "raw_output_bytes": raw_output_bytes,
+        "delivered_bytes": delivered_bytes,
+        "delivered_sha256": delivered_sha256,
+        "truncated": truncated,
+        "delivered_output": delivered_text,
+        "framed_output": framed_text,
+    }
+    if image_sha256 is not None:
+        transition_details["image_sha256"] = image_sha256
+        transition_details["image_dims"] = image_dims
+        transition_details["image_mime"] = image_mime
+
+    total_ms = (time.perf_counter() - t0) * 1000.0
+    if status == "error":
+        err_code = _extract_tool_error_code(delivered_text)
+        exit_code = (
+            ExitCode.SCHEMA_OR_POLICY_VIOLATION
+            if err_code in {"REPO_SECRET_PATH_DENIED", "TOOL_NOT_PERMITTED", "REPO_PATH_INVALID"}
+            else ExitCode.RUNTIME_ERROR
+        )
+        schema_status = SchemaStatus(
+            valid=False,
+            status="failed",
+            error_code=err_code,
+            detail=delivered_text,
+        )
+    else:
+        exit_code = ExitCode.OK
+        schema_status = SchemaStatus(
+            valid=True,
+            status="passed",
+            detail=(
+                f"mode: direct_tool, tool: {direct_tool}, "
+                f"delivered_bytes: {delivered_bytes}, delivered_sha256: {delivered_sha256}"
+            ),
+        )
+
+    return ValidationReport(
+        schema_version="kb-validate-transition-report/v1",
+        command="validate-transition",
+        rendered_context=f"# Direct tool probe: {direct_tool} | Head commit: {head_commit}",
+        tool_trace=(ToolCallStep(tool=direct_tool, args=redacted_args, result=step_result),),
+        metrics=ReportMetrics(total_latency_ms=total_ms),
+        schema_status=schema_status,
+        transition_details=transition_details,
+    ), exit_code
+
+
 async def handle_validate_transition(
     args: argparse.Namespace,
     *,
@@ -601,6 +1297,9 @@ async def handle_validate_transition(
 ) -> tuple[ValidationReport, ExitCode]:
     """Execute validate-transition CLI command across in_app_sdk, cli_pipe or remote_runner."""
     t0 = time.perf_counter()
+
+    if getattr(args, "direct_tool", None):
+        return await _handle_direct_tool(args, t0=t0)
 
     # 1. Validate & load --agent-config
     if not getattr(args, "agent_config", None):
@@ -693,6 +1392,38 @@ async def handle_validate_transition(
                 status="failed",
                 error_code="INVALID_ARGUMENTS",
                 detail="Flag --ticket-file is required.",
+            ),
+        ), ExitCode.RUNTIME_ERROR
+
+    if not getattr(args, "from_state", None):
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            schema_version="kb-validate-transition-report/v1",
+            command="validate-transition",
+            rendered_context="N/A",
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code="INVALID_ARGUMENTS",
+                detail="Flag --from-state is required.",
+            ),
+        ), ExitCode.RUNTIME_ERROR
+
+    if not getattr(args, "to_state", None):
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            schema_version="kb-validate-transition-report/v1",
+            command="validate-transition",
+            rendered_context="N/A",
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code="INVALID_ARGUMENTS",
+                detail="Flag --to-state is required.",
             ),
         ), ExitCode.RUNTIME_ERROR
 
@@ -838,55 +1569,145 @@ async def handle_validate_transition(
     prompt_tokens = 0
     completion_tokens = 0
     ttft_ms: float | None = None
+    collector_fields: dict[str, Any] = {}
+    last_tool_traces: list[Any] = []
+    verbose_tools = bool(getattr(args, "verbose_tools", False))
+    dump_transcript_path = getattr(args, "dump_transcript", None)
+    verify_tool_delivery = bool(getattr(args, "verify_tool_delivery", False))
+    forensics_requested = bool(verbose_tools or dump_transcript_path or verify_tool_delivery)
+
+    if getattr(ctx, "transcript_collector", None) is not None:
+        ctx.transcript_collector.bind_secrets(
+            ephemeral_token=ctx.ephemeral_token,
+            verdict_nonce=ctx.verdict_nonce,
+        )
 
     try:
         if harness_kind == "in_app_sdk":
             provider_inst: Any = None
             recorder: Any = None
-            provider_kind = getattr(args, "provider", None) or agent_config.get("provider")
-            if provider_kind == "ollama":
-                provider_inst, recorder = _build_ollama_provider(args, agent_config)
-            elif getattr(args, "cassette", None):
+            explicit_provider = getattr(args, "provider", None)
+            if getattr(args, "cassette", None) and explicit_provider in (None, "fixture"):
                 cas = load_cassette(args.cassette)
                 provider_inst = ExplicitFixtureLLMProvider([cas])
                 ttft_ms = cas.simulated_ttft_ms
+            else:
+                provider_kind = explicit_provider or agent_config.get("provider")
+                if provider_kind is None and agent_config.get("provider_kind") in (
+                    "openai",
+                    "gemini",
+                ):
+                    provider_kind = agent_config.get("provider_kind")
+                if provider_kind == "ollama":
+                    provider_inst, recorder = _build_ollama_provider(args, agent_config)
+                elif provider_kind == "openai":
+                    provider_inst, recorder = _build_openai_provider(args, agent_config)
+                elif provider_kind == "gemini":
+                    provider_inst, recorder = _build_gemini_provider(args, agent_config)
+                elif getattr(args, "cassette", None):
+                    cas = load_cassette(args.cassette)
+                    provider_inst = ExplicitFixtureLLMProvider([cas])
+                    ttft_ms = cas.simulated_ttft_ms
 
             mcp_transport: Any = None
             if getattr(args, "mcp_fixture", None):
                 mcp_data = _load_yaml_or_json(Path(args.mcp_fixture))
                 mcp_transport = _build_mcp_fixture_transport(mcp_data)
 
+            run_agent_config = dict(agent_config)
+            if isinstance(run_agent_config.get("provider"), str):
+                run_agent_config.setdefault("provider_kind", run_agent_config.pop("provider"))
+
             in_app_harness = InAppSdkHarness(
                 provider=provider_inst,
                 mcp_transport=mcp_transport,
             )
             try:
-                raw_bytes = await in_app_harness.run(ctx, agent_config)
+                raw_bytes = await in_app_harness.run(ctx, run_agent_config)
             finally:
                 if recorder is not None and getattr(args, "record_http_cassette", None):
                     recorder.save(args.record_http_cassette)
 
-            for t in in_app_harness.last_tool_traces:
+            last_tool_traces = list(in_app_harness.last_tool_traces)
+            collector_fields = _capture_collector(ctx, fallback_outcome="approved")
+            tc_entries = list(collector_fields.get("tool_calls_json") or [])
+
+            for idx, t in enumerate(last_tool_traces):
+                tc_entry = (
+                    tc_entries[idx]
+                    if idx < len(tc_entries) and isinstance(tc_entries[idx], dict)
+                    else {}
+                )
+                delivered_bytes = (
+                    getattr(t, "delivered_bytes", None)
+                    or tc_entry.get("delivered_bytes")
+                    or t.output_bytes
+                )
+                raw_output_bytes = (
+                    getattr(t, "raw_output_bytes", None)
+                    if getattr(t, "raw_output_bytes", None) is not None
+                    else tc_entry.get("raw_output_bytes")
+                )
+                if raw_output_bytes is None:
+                    raw_output_bytes = t.output_bytes
+                output_preview = str(tc_entry.get("output_preview") or "")
+                delivered_sha256 = (
+                    getattr(t, "delivered_sha256", None) or tc_entry.get("delivered_sha256")
+                )
+                if delivered_sha256 is None and output_preview:
+                    delivered_sha256 = hashlib.sha256(output_preview.encode("utf-8")).hexdigest()
+                truncated = bool(
+                    getattr(t, "truncated", None)
+                    or tc_entry.get("truncated")
+                    or "[TRUNCATED" in output_preview
+                    or "[TURN_TOOL_OUTPUT_BUDGET_REACHED" in output_preview
+                )
+                image_sha256 = getattr(t, "image_sha256", None) or tc_entry.get("image_sha256")
+                image_dims = getattr(t, "image_dims", None) or tc_entry.get("image_dims")
+
+                step_result: dict[str, Any] = {
+                    "status": t.status,
+                    "duration_ms": t.duration_ms,
+                    "output_bytes": t.output_bytes,
+                    "delivered_bytes": delivered_bytes,
+                    "raw_output_bytes": raw_output_bytes,
+                    "delivered_sha256": delivered_sha256,
+                    "truncated": truncated,
+                    "image_sha256": image_sha256,
+                    "image_dims": image_dims,
+                }
+                if verbose_tools:
+                    step_result["output_preview"] = output_preview
+
                 tool_steps.append(
                     ToolCallStep(
                         tool=t.tool_name,
                         args=t.args_redacted,
-                        result={
-                            "status": t.status,
-                            "duration_ms": t.duration_ms,
-                            "output_bytes": t.output_bytes,
-                        },
+                        result=step_result,
                     )
                 )
-                tool_trace_raw.append(
-                    {
-                        "tool": t.tool_name,
-                        "args": t.args_redacted,
-                        "duration_ms": t.duration_ms,
-                        "status": t.status,
-                        "output_bytes": t.output_bytes,
-                    }
-                )
+
+                raw_entry: dict[str, Any] = {
+                    "tool": t.tool_name,
+                    "args": t.args_redacted,
+                    "duration_ms": t.duration_ms,
+                    "status": t.status,
+                    "output_bytes": t.output_bytes,
+                }
+                if forensics_requested:
+                    raw_entry.update(
+                        {
+                            "delivered_bytes": delivered_bytes,
+                            "raw_output_bytes": raw_output_bytes,
+                            "delivered_sha256": delivered_sha256,
+                            "truncated": truncated,
+                            "image_sha256": image_sha256,
+                            "image_dims": image_dims,
+                        }
+                    )
+                    if verbose_tools:
+                        raw_entry["output_preview"] = output_preview
+                tool_trace_raw.append(raw_entry)
 
             if in_app_harness.last_report:
                 prompt_tokens = in_app_harness.last_report.prompt_tokens
@@ -931,9 +1752,38 @@ async def handle_validate_transition(
 
         # 7. Parse verdict output (KB-P5-19a)
         verdict_res = parse_verdict_output(raw_bytes, ctx)
+        if not collector_fields:
+            collector_fields = _capture_collector(
+                ctx,
+                fallback_outcome=(
+                    "approved" if verdict_res.decision.decision == "approve" else "rejected"
+                ),
+            )
 
     except VerdictParseError as exc:
+        if not collector_fields:
+            collector_fields = _capture_collector(
+                ctx, fallback_outcome="error", error_code=exc.code
+            )
         total_ms = (time.perf_counter() - t0) * 1000.0
+        if dump_transcript_path:
+            enriched_calls = _enrich_transcript_tool_calls(
+                list(collector_fields.get("tool_calls_json") or []),
+                last_tool_traces,
+                tool_trace_raw,
+            )
+            _write_transcript_dump(
+                dump_transcript_path,
+                execution=execution,
+                issue=issue,
+                agent_config=agent_config,
+                harness_kind=harness_kind,
+                collector_fields=collector_fields,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_ms=total_ms,
+                tool_calls_out=enriched_calls,
+            )
         return ValidationReport(
             schema_version="kb-validate-transition-report/v1",
             command="validate-transition",
@@ -961,11 +1811,35 @@ async def handle_validate_transition(
             },
         ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
     except Exception as exc:  # noqa: BLE001
+        err_code = getattr(exc, "code", type(exc).__name__)
+        if not collector_fields:
+            collector_fields = _capture_collector(
+                ctx,
+                fallback_outcome="timed_out" if isinstance(exc, TimeoutError) else "error",
+                error_code=err_code,
+            )
         total_ms = (time.perf_counter() - t0) * 1000.0
-        code = getattr(exc, "code", type(exc).__name__)
+        if dump_transcript_path:
+            enriched_calls = _enrich_transcript_tool_calls(
+                list(collector_fields.get("tool_calls_json") or []),
+                last_tool_traces,
+                tool_trace_raw,
+            )
+            _write_transcript_dump(
+                dump_transcript_path,
+                execution=execution,
+                issue=issue,
+                agent_config=agent_config,
+                harness_kind=harness_kind,
+                collector_fields=collector_fields,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_ms=total_ms,
+                tool_calls_out=enriched_calls,
+            )
         exit_code = (
             ExitCode.SCHEMA_OR_POLICY_VIOLATION
-            if "POLICY" in code or "BANNED" in code or "OVERRIDE" in code
+            if "POLICY" in err_code or "BANNED" in err_code or "OVERRIDE" in err_code
             else ExitCode.RUNTIME_ERROR
         )
         return ValidationReport(
@@ -977,15 +1851,17 @@ async def handle_validate_transition(
             schema_status=SchemaStatus(
                 valid=False,
                 status="failed",
-                error_code=code,
+                error_code=err_code,
                 detail=str(exc),
             ),
         ), exit_code
     finally:
+        if not collector_fields:
+            collector_fields = _capture_collector(ctx, fallback_outcome="error")
         ctx.destroy()
 
     decision_str = verdict_res.decision.decision
-    verdict_dict = {
+    verdict_dict: dict[str, Any] = {
         "decision": decision_str,
         "reason_markdown": verdict_res.decision.reason_markdown,
         "verdict_sha256": verdict_res.verdict_sha256,
@@ -993,8 +1869,42 @@ async def handle_validate_transition(
         "field_updates": verdict_res.decision.field_updates,
         "add_labels": list(verdict_res.decision.add_labels),
     }
+    verdict_grade = getattr(verdict_res.verdict, "grade", None)
+    verdict_cited = list(getattr(verdict_res.verdict, "cited_files", None) or [])
+    if verdict_grade is not None:
+        verdict_dict["grade"] = verdict_grade
+    if verdict_cited:
+        verdict_dict["cited_files"] = verdict_cited
+
+    enriched_tool_calls = _enrich_transcript_tool_calls(
+        list(collector_fields.get("tool_calls_json") or []),
+        last_tool_traces,
+        tool_trace_raw,
+    )
+
+    delivery_verification: dict[str, Any] | None = None
+    if verify_tool_delivery and repo_ctx is not None:
+        verified_calls, mismatches = await _verify_tool_delivery(enriched_tool_calls, repo_ctx)
+        delivery_verification = {
+            "verified_calls": verified_calls,
+            "mismatches": mismatches,
+        }
 
     total_ms = (time.perf_counter() - t0) * 1000.0
+    if dump_transcript_path:
+        _write_transcript_dump(
+            dump_transcript_path,
+            execution=execution,
+            issue=issue,
+            agent_config=agent_config,
+            harness_kind=harness_kind,
+            collector_fields=collector_fields,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_ms=total_ms,
+            tool_calls_out=enriched_tool_calls,
+        )
+
     metrics = ReportMetrics(
         ttft_ms=ttft_ms,
         total_latency_ms=total_ms,
@@ -1002,8 +1912,19 @@ async def handle_validate_transition(
         completion_tokens=completion_tokens,
     )
 
-    # 8. Check --require-approve policy
-    if decision_str == "reject" and getattr(args, "require_approve", False):
+    # 8. Check --verify-tool-delivery and --require-approve policy
+    if delivery_verification is not None and delivery_verification["mismatches"]:
+        schema_status = SchemaStatus(
+            valid=False,
+            status="failed",
+            error_code="TOOL_DELIVERY_MISMATCH",
+            detail=(
+                f"Tool delivery verification failed with "
+                f"{len(delivery_verification['mismatches'])} mismatch(es)."
+            ),
+        )
+        exit_code = ExitCode.SCHEMA_OR_POLICY_VIOLATION
+    elif decision_str == "reject" and getattr(args, "require_approve", False):
         schema_status = SchemaStatus(
             valid=False,
             status="failed",
@@ -1022,6 +1943,29 @@ async def handle_validate_transition(
         )
         exit_code = ExitCode.OK
 
+    transition_details_out: dict[str, Any] = {
+        "harness": harness_kind,
+        "delimiter": ctx.delimiter,
+        "head_commit": head_commit,
+        "redaction_count": redaction_count,
+        "verdict": verdict_dict,
+        "tool_trace": tool_trace_raw,
+    }
+    raw_hm = dict(collector_fields.get("harness_metadata") or {})
+    hm_out = (
+        raw_hm
+        if forensics_requested and raw_hm
+        else {
+            k: raw_hm[k]
+            for k in ("context_budget", "compression_events", "llm_turn_count")
+            if k in raw_hm
+        }
+    )
+    if hm_out:
+        transition_details_out["harness_metadata"] = hm_out
+    if delivery_verification is not None:
+        transition_details_out["delivery_verification"] = delivery_verification
+
     report = ValidationReport(
         schema_version="kb-validate-transition-report/v1",
         command="validate-transition",
@@ -1029,14 +1973,7 @@ async def handle_validate_transition(
         tool_trace=tuple(tool_steps),
         metrics=metrics,
         schema_status=schema_status,
-        transition_details={
-            "harness": harness_kind,
-            "delimiter": ctx.delimiter,
-            "head_commit": head_commit,
-            "redaction_count": redaction_count,
-            "verdict": verdict_dict,
-            "tool_trace": tool_trace_raw,
-        },
+        transition_details=transition_details_out,
     )
 
     return report, exit_code
