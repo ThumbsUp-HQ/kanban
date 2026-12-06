@@ -644,18 +644,24 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
 
     renderComponent();
 
-    // Verify initial values
-    const displayNameInput = await screen.findByTestId('workspace-display-name-input');
+    // Verify initial values (KAN-603: single Workspace Name field, no redundant Display Name)
+    const nameInput = await screen.findByTestId<HTMLInputElement>('workspace-name-input');
+    const slugInput = screen.getByTestId<HTMLInputElement>('workspace-slug-input');
     const ttlInput = screen.getByTestId('workspace-mcp-key-max-ttl-input');
     const airGapToggle = screen.getByTestId<HTMLInputElement>('workspace-air-gap-toggle');
 
-    expect(displayNameInput).toBeDefined();
-    expect((displayNameInput as HTMLInputElement).value).toBe('Acme Corp');
+    expect(nameInput).toBeDefined();
+    expect(nameInput.maxLength).toBe(200);
+    expect(nameInput.value).toBe('Primary Workspace');
+    expect(screen.queryByTestId('workspace-display-name-input')).toBeNull();
+    expect(screen.getByTestId('ws-slug-example-snippet').textContent).toBe('/w/primary-workspace/...');
     expect((ttlInput as HTMLInputElement).value).toBe('90');
     expect(airGapToggle.checked).toBe(false);
 
     // Edit values
-    fireEvent.change(displayNameInput, { target: { value: 'Acme Global Security' } });
+    fireEvent.change(nameInput, { target: { value: 'Acme Global Security' } });
+    fireEvent.change(slugInput, { target: { value: 'acme-sec' } });
+    expect(screen.getByTestId('ws-slug-example-snippet').textContent).toBe('/w/acme-sec/...');
     fireEvent.change(ttlInput, { target: { value: '180' } });
     fireEvent.click(airGapToggle);
 
@@ -668,7 +674,9 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
       expect(screen.getByText('Workspace settings updated successfully.')).toBeDefined();
     });
 
-    expect(patchedBody.display_name).toBe('Acme Global Security');
+    expect(patchedBody.name).toBe('Acme Global Security');
+    expect(patchedBody.slug).toBe('acme-sec');
+    expect('display_name' in patchedBody).toBe(false);
     expect(patchedBody.mcp_key_max_ttl_days).toBe(180);
     expect(patchedBody.air_gap_mode).toBe(true);
   });
@@ -2689,10 +2697,11 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
     // Switch back to general tab
     fireEvent.click(screen.getByTestId('tab-general'));
 
-    // Primary fields remain visible by default
+    // Primary fields remain visible by default (KAN-603: no redundant display-name input)
     expect(await screen.findByTestId('workspace-name-input')).toBeDefined();
     expect(screen.getByTestId('workspace-slug-input')).toBeDefined();
-    expect(screen.getByTestId('workspace-display-name-input')).toBeDefined();
+    expect(screen.getByTestId('ws-slug-example-snippet')).toBeDefined();
+    expect(screen.queryByTestId('workspace-display-name-input')).toBeNull();
     expect(screen.getByTestId('workspace-visibility-select')).toBeDefined();
 
     // AdvancedSection is present and collapsed by default

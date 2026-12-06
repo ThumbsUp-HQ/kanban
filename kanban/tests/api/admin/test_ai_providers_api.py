@@ -327,7 +327,6 @@ async def test_case_5_security_csrf_and_airgap(
     if settings is None:
         settings = WorkspaceSettings(
             workspace_id=admin_user.workspace_id,
-            display_name="Engineering",
             default_project_visibility="private",
             session_idle_timeout_min=60,
             session_absolute_timeout_min=720,

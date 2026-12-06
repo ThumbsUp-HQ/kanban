@@ -14,6 +14,7 @@ from sqlalchemy import text
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.api.v1.admin.workspace_settings import (
+    WorkspaceSettingsResponse,
     WorkspaceSettingsUpdate,
     _get_or_create_settings,
     update_workspace_settings,
@@ -295,12 +296,26 @@ async def test_workspace_settings_validation_boundaries(
     )
     assert r6.status_code == 422
 
-    # display_name too long (> 80)
+    # display_name too long (> 200)
     r7 = await api_env.client.patch(
         "/api/v1/admin/workspace-settings",
-        json={"display_name": "x" * 81},
+        json={"display_name": "x" * 201},
     )
     assert r7.status_code == 422
+
+    # name too long (> 200)
+    r7b = await api_env.client.patch(
+        "/api/v1/admin/workspace-settings",
+        json={"name": "y" * 201},
+    )
+    assert r7b.status_code == 422
+
+    # whitespace-only name rejected
+    r7c = await api_env.client.patch(
+        "/api/v1/admin/workspace-settings",
+        json={"name": "   "},
+    )
+    assert r7c.status_code == 422
 
     # invalid default_project_visibility
     r8 = await api_env.client.patch(
@@ -661,3 +676,109 @@ async def test_workspace_settings_export_import_toggles(
     assert r2.json()["issue_export_enabled"] is True
     assert r2.json()["issue_import_enabled"] is True
     assert r2.json()["report_export_enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_workspace_name_consolidation_and_alias_roundtrip_kan603(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """KAN-603: name is authoritative across all 3 PATCH routes; display_name aliases to it."""
+    admin = await make_user("ws_admin_kan603", workspace_role="WORKSPACE_ADMIN")
+    await _as_admin_aal2(api_env, admin)
+
+    # 1. PATCH /api/v1/admin/workspace-settings with 120-char name
+    long_name_1 = "Enterprise Security Engineering Workspace " + ("A" * 80)
+    assert len(long_name_1) == 122
+    r1 = await api_env.client.patch(
+        "/api/v1/admin/workspace-settings",
+        json={"name": long_name_1},
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["name"] == long_name_1
+    assert d1["display_name"] == long_name_1
+
+    db_name_1 = (
+        await api_env.seed.execute(
+            text("SELECT name FROM workspaces WHERE id = :id"),
+            {"id": admin.workspace_id},
+        )
+    ).scalar_one()
+    assert db_name_1 == long_name_1
+
+    # 2. PATCH /api/v1/admin/workspace-settings with deprecated 150-char display_name alias
+    long_name_2 = "Deprecated Alias Long Workspace Name " + ("B" * 113)
+    assert len(long_name_2) == 150
+    r2 = await api_env.client.patch(
+        "/api/v1/admin/workspace-settings",
+        json={"display_name": long_name_2},
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["name"] == long_name_2
+    assert d2["display_name"] == long_name_2
+
+    db_name_2 = (
+        await api_env.seed.execute(
+            text("SELECT name FROM workspaces WHERE id = :id"),
+            {"id": admin.workspace_id},
+        )
+    ).scalar_one()
+    assert db_name_2 == long_name_2
+
+    # 3. When both name and display_name are supplied, name takes precedence
+    r3 = await api_env.client.patch(
+        "/api/v1/admin/workspace-settings",
+        json={"name": "Canonical Wins", "display_name": "Alias Ignored"},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["name"] == "Canonical Wins"
+    assert r3.json()["display_name"] == "Canonical Wins"
+
+    # 4. PATCH /api/v1/workspaces/{id} updates workspaces.name (200 chars)
+    long_name_3 = "Direct Workspace Route " + ("C" * 177)
+    assert len(long_name_3) == 200
+    r4 = await api_env.client.patch(
+        f"/api/v1/workspaces/{admin.workspace_id}",
+        json={"name": long_name_3},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["name"] == long_name_3
+
+    # Whitespace-only rejected on /api/v1/workspaces/{id}
+    r4_bad = await api_env.client.patch(
+        f"/api/v1/workspaces/{admin.workspace_id}",
+        json={"name": "   "},
+    )
+    assert r4_bad.status_code == 422
+
+    # 5. PATCH /api/v1/workspaces/{ref}/settings with name & deprecated display_name
+    long_name_4 = "Ref Settings Canonical " + ("D" * 90)
+    r5 = await api_env.client.patch(
+        "/api/v1/workspaces/current/settings",
+        json={"name": long_name_4},
+    )
+    assert r5.status_code == 200
+    assert r5.json()["name"] == long_name_4
+    assert r5.json()["display_name"] == long_name_4
+
+    long_name_5 = "Ref Settings Alias " + ("E" * 95)
+    r6 = await api_env.client.patch(
+        "/api/v1/workspaces/current/settings",
+        json={"display_name": long_name_5},
+    )
+    assert r6.status_code == 200
+    assert r6.json()["name"] == long_name_5
+    assert r6.json()["display_name"] == long_name_5
+
+    # Whitespace-only rejected on /api/v1/workspaces/current/settings
+    r6_bad = await api_env.client.patch(
+        "/api/v1/workspaces/current/settings",
+        json={"display_name": "   "},
+    )
+    assert r6_bad.status_code == 422
+
+    # Verify OpenAPI marks display_name deprecated
+    assert WorkspaceSettingsResponse.model_fields["display_name"].deprecated is True
+    assert WorkspaceSettingsUpdate.model_fields["display_name"].deprecated is True

@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 _AAL2_MIN_LEVEL: Final[int] = 2
 _AAL2_FRESHNESS_MAX_AGE_SECONDS: Final[int] = 900
+_MAX_WORKSPACE_NAME_LEN: Final[int] = 200
 
 
 class WorkspaceSettingsResponse(BaseModel):
@@ -44,7 +45,10 @@ class WorkspaceSettingsResponse(BaseModel):
     workspace_id: uuid.UUID
     name: str = "Workspace"
     slug: str = "default"
-    display_name: str
+    display_name: str = Field(
+        deprecated=True,
+        description="Deprecated alias for name; mirrors authoritative workspaces.name.",
+    )
     default_project_visibility: Literal["private", "workspace"]
     session_idle_timeout_min: int
     session_absolute_timeout_min: int
@@ -73,7 +77,13 @@ class WorkspaceSettingsUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     slug: str | None = Field(default=None, min_length=2, max_length=63)
-    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    display_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        deprecated=True,
+        description="Deprecated alias for name; writes to authoritative workspaces.name.",
+    )
     icon_type: Literal["letters", "emoji"] | None = None
     icon_emoji: str | None = None
     default_project_visibility: Literal["private", "workspace"] | None = None
@@ -89,6 +99,14 @@ class WorkspaceSettingsUpdate(BaseModel):
     report_export_enabled: bool | None = None
     report_export_allowed_roles: list[str] | None = None
     features: WorkspaceFeaturesPatch | None = None
+
+
+def resolve_effective_workspace_name(body: WorkspaceSettingsUpdate) -> str | None:
+    """Resolve canonical workspace name preferring ``name`` over deprecated ``display_name``."""
+    if body.name is not None:
+        return body.name
+    raw_alias = body.__dict__.get("display_name")
+    return raw_alias if isinstance(raw_alias, str) else None
 
 
 async def require_workspace_or_server_admin(
@@ -136,12 +154,10 @@ async def _get_or_create_settings(
     # Fetch workspace metadata
     ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
-    display_name = ws.name[:80] if ws and ws.name else "Workspace"
     trash_days = ws.trash_retention_days if ws and ws.trash_retention_days else 30
 
     settings = WorkspaceSettings(
         workspace_id=workspace_id,
-        display_name=display_name,
         default_project_visibility="private",
         session_idle_timeout_min=60,
         session_absolute_timeout_min=720,
@@ -174,11 +190,12 @@ def build_workspace_settings_response(
         if ws is not None
         else None
     )
+    resolved_name = ws.name if ws is not None else "Workspace"
     return WorkspaceSettingsResponse(
         workspace_id=settings.workspace_id,
-        name=ws.name if ws else settings.display_name,
+        name=resolved_name,
         slug=ws.slug if ws else "default",
-        display_name=settings.display_name,
+        display_name=resolved_name,
         default_project_visibility=settings.default_project_visibility,  # type: ignore[arg-type]
         session_idle_timeout_min=settings.session_idle_timeout_min,
         session_absolute_timeout_min=settings.session_absolute_timeout_min,
@@ -310,9 +327,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
                 )
 
     before: dict[str, Any] = {
-        "name": ws.name if ws else settings.display_name,
+        "name": ws.name if ws is not None else "Workspace",
         "slug": ws.slug if ws else "default",
-        "display_name": settings.display_name,
         "icon_type": ws.icon_type if ws else "letters",
         "icon_emoji": ws.icon_emoji if ws else None,
         "default_project_visibility": settings.default_project_visibility,
@@ -352,14 +368,19 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             diff["icon_type"] = new_icon_type
             diff["icon_emoji"] = new_icon_emoji
 
-    if body.name is not None and ws is not None:
-        cleaned_name = body.name.strip()
+    effective_name = resolve_effective_workspace_name(body)
+    if effective_name is not None and ws is not None:
+        cleaned_name = effective_name.strip()
+        if not (1 <= len(cleaned_name) <= _MAX_WORKSPACE_NAME_LEN):
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail=f"name must be between 1 and {_MAX_WORKSPACE_NAME_LEN} characters.",
+            )
         if cleaned_name != ws.name:
             diff["name"] = cleaned_name
             ws.name = cleaned_name
-            if body.display_name is None:
-                settings.display_name = cleaned_name[:80]
-                diff["display_name"] = settings.display_name
 
     if body.slug is not None and ws is not None:
         cleaned_slug = body.slug.strip().lower()
@@ -386,10 +407,6 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
                 )
             diff["slug"] = cleaned_slug
             ws.slug = cleaned_slug
-
-    if body.display_name is not None and body.display_name != settings.display_name:
-        diff["display_name"] = body.display_name
-        settings.display_name = body.display_name
 
     if (
         body.default_project_visibility is not None
@@ -492,9 +509,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         await session.refresh(settings)
 
         after: dict[str, Any] = {
-            "name": ws.name if ws else settings.display_name,
+            "name": ws.name if ws is not None else "Workspace",
             "slug": ws.slug if ws else "default",
-            "display_name": settings.display_name,
             "icon_type": ws.icon_type if ws else "letters",
             "icon_emoji": ws.icon_emoji if ws else None,
             "default_project_visibility": settings.default_project_visibility,

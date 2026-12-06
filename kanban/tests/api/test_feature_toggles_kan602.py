@@ -520,8 +520,8 @@ async def test_require_feature_direct_helpers(
 
     await api_env.seed.execute(
         text(
-            "INSERT INTO workspace_settings (workspace_id, display_name, features_json) "
-            "VALUES (:ws, 'Svc WS', CAST(:fj AS jsonb)) "
+            "INSERT INTO workspace_settings (workspace_id, features_json) "
+            "VALUES (:ws, CAST(:fj AS jsonb)) "
             "ON CONFLICT (workspace_id) DO UPDATE SET features_json = EXCLUDED.features_json"
         ),
         {"ws": api_env.workspace_id, "fj": '{"drafts": false, "cycles": false}'},

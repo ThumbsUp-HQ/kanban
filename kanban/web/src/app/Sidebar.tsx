@@ -152,24 +152,21 @@ export function canUserCreateWorkspace(
   );
 }
 
-/** Merge duplicate workspaces by id/slug, preserving `is_current` and non-letters icon metadata. */
+/** Merge duplicate workspaces strictly by canonical id and slug, preserving `is_current` and non-letters icon metadata. */
 export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceNavData[] {
   const result: WorkspaceNavData[] = [];
   const byKey = new Map<string, number>();
   for (const ws of items) {
     const slugKey = ws.slug ? `slug:${ws.slug.toLowerCase()}` : '';
     const idKey = ws.id ? `id:${ws.id}` : '';
-    const defaultNameKey = ws.name.toLowerCase() === 'default workspace' ? 'name:default workspace' : '';
     const hit =
       (idKey ? byKey.get(idKey) : undefined) ??
-      (slugKey ? byKey.get(slugKey) : undefined) ??
-      (defaultNameKey ? byKey.get(defaultNameKey) : undefined);
+      (slugKey ? byKey.get(slugKey) : undefined);
     if (hit === undefined) {
       result.push(ws);
       const idx = result.length - 1;
       if (idKey) byKey.set(idKey, idx);
       if (slugKey) byKey.set(slugKey, idx);
-      if (defaultNameKey) byKey.set(defaultNameKey, idx);
       continue;
     }
     const prev = result[hit];
@@ -188,7 +185,6 @@ export function dedupeWorkspaces(items: readonly WorkspaceNavData[]): WorkspaceN
     };
     if (idKey) byKey.set(idKey, hit);
     if (slugKey) byKey.set(slugKey, hit);
-    if (defaultNameKey) byKey.set(defaultNameKey, hit);
   }
   return result;
 }

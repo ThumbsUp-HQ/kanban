@@ -647,3 +647,61 @@ async def test_mcp_configure_workspace_architect_project_and_disabled_errors(  #
         KanbanApiClient(mode="cli_remote", base_url="//localhost:8080")
     with pytest.raises(ValueError, match="Unsupported base URL scheme"):
         KanbanApiClient(mode="cli_remote", base_url="ftp://localhost:8080")
+
+
+@pytest.mark.asyncio
+async def test_configure_workspace_name_consolidation_and_alias_kan603(
+    admin_env: AdminTestEnv,
+) -> None:
+    """KAN-603: MCP configure_workspace accepts name (1..200) and display_name alias."""
+    # 1. Primary 'name' field with >80 chars updates workspaces.name
+    long_name = "MCP Canonical Workspace Name " + ("M" * 90)
+    assert 81 <= len(long_name) <= 200
+    res1 = await _call_configure_workspace(
+        admin_env,
+        {"action": "update", "settings": {"name": long_name}, "lod": "full"},
+        scopes="admin:write",
+    )
+    assert not res1["result"].get("isError")
+    parsed1 = yaml.safe_load(res1["result"]["content"][0]["text"])
+    assert parsed1["name"] == long_name
+    assert parsed1["display_name"] == long_name
+
+    db_name_1 = (
+        await admin_env.seed_session.execute(
+            text("SELECT name FROM workspaces WHERE id = :ws_id"),
+            {"ws_id": admin_env.workspace_id},
+        )
+    ).scalar_one()
+    assert db_name_1 == long_name
+
+    # 2. Deprecated 'display_name' alias with >80 chars also updates workspaces.name
+    alias_name = "MCP Alias Workspace Name " + ("N" * 100)
+    assert 81 <= len(alias_name) <= 200
+    res2 = await _call_configure_workspace(
+        admin_env,
+        {"action": "update", "settings": {"display_name": alias_name}},
+        scopes="admin:write",
+    )
+    assert not res2["result"].get("isError")
+    parsed2 = yaml.safe_load(res2["result"]["content"][0]["text"])
+    assert parsed2["workspace"] == alias_name
+
+    db_name_2 = (
+        await admin_env.seed_session.execute(
+            text("SELECT name FROM workspaces WHERE id = :ws_id"),
+            {"ws_id": admin_env.workspace_id},
+        )
+    ).scalar_one()
+    assert db_name_2 == alias_name
+
+    # 3. Over-limit (>200 chars) rejected for both name and display_name
+    for key in ("name", "display_name"):
+        bad = await _call_configure_workspace(
+            admin_env,
+            {"action": "update", "settings": {key: "Z" * 201}},
+            scopes="admin:write",
+        )
+        assert bad["result"]["isError"] is True
+        err = yaml.safe_load(bad["result"]["content"][0]["text"])["error"]
+        assert err["code"] == "VALIDATION_FAILED"

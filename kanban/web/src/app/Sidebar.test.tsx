@@ -2305,7 +2305,7 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
     expect(canUserCreateWorkspace({ is_server_admin: true })).toBe(true);
   });
 
-  it('dedupeWorkspaces merges by id and slug keeping is_current and rich icon metadata', () => {
+  it('dedupeWorkspaces merges strictly by id and slug keeping is_current and rich icon metadata', () => {
     const out = dedupeWorkspaces([
       { id: 'a', name: 'Alpha', slug: 'alpha', icon_type: 'letters', role: 'VIEWER' },
       { id: 'a', name: 'Alpha', slug: 'alpha', is_current: true, icon_type: 'emoji', icon_emoji: '🚀' },
@@ -2316,13 +2316,14 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
       { id: 'd1', name: 'Default Workspace', slug: 'default' },
       { id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true },
       { id: '', name: 'NoId', slug: '' },
-      { id: '', name: 'Default Workspace', slug: '' },
     ]);
-    expect(out.map((w) => w.name)).toEqual(['Alpha', 'Beta', 'Gamma', 'Default Workspace', 'NoId']);
+    // Distinct id and slug are NOT collapsed even when sharing the name "Default Workspace"
+    expect(out.map((w) => w.slug)).toEqual(['alpha', 'beta', 'gamma', 'default', 'default-2', '']);
     expect(out[0]).toMatchObject({ is_current: true, icon_type: 'emoji', icon_emoji: '🚀', role: 'VIEWER' });
     expect(out[1]).toMatchObject({ is_current: true, icon_type: 'image', icon_url: '/x.png' });
     expect(out[2]).toMatchObject({ role: 'WORKSPACE_ADMIN' });
-    expect(out[3]).toMatchObject({ is_current: true });
+    expect(out[3]).toMatchObject({ id: 'd1', name: 'Default Workspace', slug: 'default' });
+    expect(out[4]).toMatchObject({ id: 'd2', name: 'Default Workspace', slug: 'default-2', is_current: true });
   });
 
   it('hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin', () => {
