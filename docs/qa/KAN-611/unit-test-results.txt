@@ -1,0 +1,32 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan611-594b88ee
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 95 items / 2 deselected / 93 selected
+
+kanban/tests/sandbox/test_sandbox_worker.py ........                     [  8%]
+kanban/tests/ops/test_compose_export.py ....                             [ 12%]
+kanban/tests/standalone/test_compose_export.py ....                      [ 17%]
+agent/tests/cli/test_run_gate_worker.py .........                        [ 26%]
+kanban/tests/contracts/test_storage_and_url_contracts.py .........       [ 36%]
+kanban/tests/test_feature_comparison_parity.py ..........                [ 47%]
+kanban/tests/security/test_security_model_contract.py ..........         [ 58%]
+kanban/tests/security/test_caddy_and_trusted_proxies.py ................ [ 75%]
+..                                                                       [ 77%]
+scripts/tests/test_check_compose_networks.py .....................       [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+agent/cli_commands/run_gate_worker.py     271      5     56      6    97%   181, 338->341, 432->434, 464, 487, 527-528, 532->536
+kanban/api/internal/gate_worker.py        271      4     58     12    95%   223->236, 226->229, 229->236, 234->236, 293-294, 296, 302, 402->414, 405->407, 508->512, 522->532, 525->532, 705->703
+kanban/ops/compose_export.py               73      0     14      0   100%
+kanban/sandbox/worker.py                  310      7     72      5    97%   376, 505-506, 521, 525->exit, 597-598, 756
+kanban/standalone/compose_export.py        73      0     14      0   100%
+-----------------------------------------------------------------------------------
+TOTAL                                     998     16    214     23    97%
+====================== 93 passed, 2 deselected in 28.67s =======================
