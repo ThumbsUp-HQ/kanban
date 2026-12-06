@@ -163,7 +163,9 @@ async def test_repo_toolkit_security_traversal_and_injection(
 
     # Option injection in repo_grep
     grep_res = await toolkit.repo_grep("--open-files-in-pager=sh", path="")
-    assert grep_res == ""  # Treated as literal string with -e, no pager triggered
+    assert grep_res.startswith(
+        "[0 matches for pattern "
+    )  # Treated as literal string with -e, no pager triggered
 
     # Option injection in repo_git_diff
     canary_file = tmp_path / "pwn"
@@ -196,11 +198,11 @@ async def test_repo_toolkit_secret_masking_and_scrubbing(
 
     # repo_grep omits secrets
     grep_env = await toolkit.repo_grep("DATABASE_URL")
-    assert grep_env == ""
+    assert grep_env.startswith("[0 matches for pattern ")
     assert ".env.production" not in grep_env
 
     grep_key = await toolkit.repo_grep("PRIVATE KEY")
-    assert grep_key == ""
+    assert grep_key.startswith("[0 matches for pattern ")
     assert "certs/server.key" not in grep_key
 
     # repo_git_diff from initial commit omits secret files
@@ -234,11 +236,11 @@ async def test_repo_toolkit_binary_and_boundary_checks(
     # Line range boundaries
     with pytest.raises(RepoToolPolicyError) as exc_info:
         await toolkit.repo_read_file("src/main.py", start_line=10, end_line=5)
-    assert exc_info.value.code == "REPO_PATH_INVALID"
+    assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
 
     with pytest.raises(RepoToolPolicyError) as exc_info:
         await toolkit.repo_read_file("src/main.py", start_line=1, end_line=500)
-    assert exc_info.value.code == "REPO_PATH_INVALID"
+    assert exc_info.value.code == "REPO_LINE_RANGE_INVALID"
 
     # Grep pattern length boundary
     with pytest.raises(RepoToolPolicyError) as exc_info:
@@ -323,24 +325,28 @@ async def test_repo_toolkit_error_branches_and_edge_cases(
         await toolkit.repo_git_diff(base_ref=c1, path="certs/server.key")
     assert exc_info.value.code == "REPO_SECRET_PATH_DENIED"
 
-    # Error exit codes from git
+    # Error exit codes from git raise REPO_EXEC_FAILED
     async def mock_exec_error(*args: str) -> tuple[int, bytes, bytes]:
         if "rev-parse" in args:
             return 0, c1.encode("utf-8"), b""
         return 128, b"", b"fatal: git error"
 
     monkeypatch.setattr(toolkit, "_exec_git", mock_exec_error)
-    err_tree = await toolkit.repo_tree()
-    assert "repo_tree error" in err_tree
+    with pytest.raises(RepoToolPolicyError) as exc_tree:
+        await toolkit.repo_tree()
+    assert exc_tree.value.code == "REPO_EXEC_FAILED"
 
-    err_grep = await toolkit.repo_grep("pattern")
-    assert err_grep == ""
+    with pytest.raises(RepoToolPolicyError) as exc_grep:
+        await toolkit.repo_grep("pattern")
+    assert exc_grep.value.code == "REPO_EXEC_FAILED"
 
-    err_log = await toolkit.repo_git_log()
-    assert "repo_git_log error" in err_log
+    with pytest.raises(RepoToolPolicyError) as exc_log:
+        await toolkit.repo_git_log()
+    assert exc_log.value.code == "REPO_EXEC_FAILED"
 
-    err_diff = await toolkit.repo_git_diff(base_ref=c1)
-    assert "repo_git_diff error" in err_diff
+    with pytest.raises(RepoToolPolicyError) as exc_diff:
+        await toolkit.repo_git_diff(base_ref=c1)
+    assert exc_diff.value.code == "REPO_EXEC_FAILED"
 
     # Truncation test
     trunc_out = _cap_and_scrub(b"a" * 70_000)

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import or_, select, text
 
 from agent.gates.worker import GateWorker, HarnessRegistry
+from agent.harnesses.in_app_sdk import REALITY_CHECKER_SLUGS
 from database.models.activity import ActivityRecord
 from database.models.agent_definition import AgentDefinition
 from database.models.ai import AIProviderConfig
@@ -493,6 +494,13 @@ class GateWorkerRunner:
                 "mcp_allowed_tools": (list(agent_def.mcp_allowed_tools or []) if agent_def else []),
                 "to_state": to_state_name,
                 "to_state_group": to_state_group,
+                "reality_checker": bool(
+                    getattr(agent_def, "reality_checker", False)
+                    or (
+                        agent_def is not None
+                        and (agent_def.slug or "").strip().lower() in REALITY_CHECKER_SLUGS
+                    )
+                ),
             }
             is_done_target = (
                 to_state_group == "completed" or to_state_name.strip().lower() == "done"

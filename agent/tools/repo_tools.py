@@ -21,6 +21,7 @@ from agent.tools.repo_path_guard import (
     CODE_REPO_FILE_NOT_FOUND,
     CODE_REPO_GREP_PATTERN_INVALID,
     CODE_REPO_IMAGE_UNSUPPORTED,
+    CODE_REPO_LINE_RANGE_INVALID,
     CODE_REPO_PATH_INVALID,
     CODE_REPO_SECRET_PATH_DENIED,
     CODE_REPO_TIMEOUT,
@@ -440,10 +441,13 @@ class BareGitRepoToolkit:
 
         rc, stdout, stderr = await self._exec_git(*cmd_args)
         if rc != 0:
-            err_msg = stderr.decode("utf-8", errors="replace").strip()
-            return scrub_text(f"repo_tree error (exit {rc}): {err_msg}")
+            err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+            msg = f"repo_tree failed (exit {rc}): {err_msg}"
+            raise RepoToolPolicyError(CODE_REPO_EXEC_FAILED, msg)
 
         filtered_entries = _filter_tree_lines(stdout, norm_path, depth)
+        if norm_path and not filtered_entries:
+            return f"[PATH_NOT_FOUND_OR_EMPTY path={norm_path}]"
         joined = "\n".join(filtered_entries)
         if len(filtered_entries) >= MAX_TREE_ENTRIES:
             joined += f"\n[TRUNCATED after {MAX_TREE_ENTRIES} entries - pass a narrower path]"
@@ -537,9 +541,11 @@ class BareGitRepoToolkit:
         if start < 1 or end < start or (end - start) >= MAX_FILE_READ_LINES_SPAN:
             msg = (
                 f"Invalid line range (start={start}, end={end}): "
-                f"must satisfy 1 <= start <= end and end - start < {MAX_FILE_READ_LINES_SPAN}"
+                f"must satisfy 1 <= start <= end and (end - start) < {MAX_FILE_READ_LINES_SPAN} "
+                f"(max span {MAX_FILE_READ_LINES_SPAN} lines, e.g. start_line=1, "
+                f"end_line={MAX_FILE_READ_LINES_SPAN})"
             )
-            raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+            raise RepoToolPolicyError(CODE_REPO_LINE_RANGE_INVALID, msg)
 
         rc_ls, out_ls, _err_ls = await self._exec_git(
             "ls-tree", "--end-of-options", self.head_commit, "--", norm_path
@@ -564,7 +570,7 @@ class BareGitRepoToolkit:
 
         stdout = stdout[:MAX_BLOB_READ_BYTES]
         if b"\0" in stdout:
-            msg = f"Binary file unsupported: {norm_path}"
+            msg = f"Binary file unsupported: {norm_path} (use repo_view_image for .png/.jpg/.webp)"
             raise RepoToolPolicyError(CODE_REPO_BINARY_FILE_UNSUPPORTED, msg)
 
         text = stdout.decode("utf-8", errors="replace")
@@ -635,13 +641,14 @@ class BareGitRepoToolkit:
         cmd_args.append(norm_path or ".")
         cmd_args.extend(_SECRET_PATH_EXCLUDES)
 
-        rc, stdout, _stderr = await self._exec_git(*cmd_args)
+        rc, stdout, stderr = await self._exec_git(*cmd_args)
         if rc == 1:
             # Exit code 1 means pattern not found (clean)
-            return ""
+            return f"[0 matches for pattern {pattern!r} in {norm_path or '.'}]"
         if rc != 0:
-            # Other errors
-            return ""
+            err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+            msg = f"repo_grep failed (exit {rc}): {err_msg}"
+            raise RepoToolPolicyError(CODE_REPO_EXEC_FAILED, msg)
 
         prefix_to_strip = f"{self.head_commit}:"
         filtered_lines: list[str] = []
@@ -688,8 +695,9 @@ class BareGitRepoToolkit:
 
         rc, stdout, stderr = await self._exec_git(*cmd_args)
         if rc != 0:
-            err_msg = stderr.decode("utf-8", errors="replace").strip()
-            return scrub_text(f"repo_git_log error (exit {rc}): {err_msg}")
+            err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+            msg = f"repo_git_log failed (exit {rc}): {err_msg}"
+            raise RepoToolPolicyError(CODE_REPO_EXEC_FAILED, msg)
 
         return _cap_and_scrub(stdout)
 
@@ -740,8 +748,9 @@ class BareGitRepoToolkit:
 
         rc, stdout, stderr = await self._exec_git(*cmd_args)
         if rc != 0:
-            err_msg = stderr.decode("utf-8", errors="replace").strip()
-            return scrub_text(f"repo_git_diff error (exit {rc}): {err_msg}")
+            err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+            msg = f"repo_git_diff failed (exit {rc}): {err_msg}"
+            raise RepoToolPolicyError(CODE_REPO_EXEC_FAILED, msg)
 
         filtered = _filter_diff_blocks(stdout.decode("utf-8", errors="replace"))
         return _cap_and_scrub(filtered.encode("utf-8"))

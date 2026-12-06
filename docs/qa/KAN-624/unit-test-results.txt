@@ -1,0 +1,48 @@
+........................................................................ [  6%]
+........................................................................ [ 13%]
+........................................................................ [ 20%]
+........................................................................ [ 27%]
+........................................................................ [ 34%]
+........................................................................ [ 41%]
+........................................................................ [ 48%]
+........................................................................ [ 55%]
+........................................................................ [ 62%]
+........................................................................ [ 69%]
+........................................................................ [ 76%]
+........................................................................ [ 83%]
+........................................................................ [ 90%]
+........................................................................ [ 96%]
+................................                                         [100%]
+=============================== warnings summary ===============================
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan624-625-5bf1645c/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan624-625-5bf1645c/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
+    warnings.warn(  # deprecated in 13.1 - 2024-09-21
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan624-625-5bf1645c/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                       Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------
+agent/context/verdict.py                     117      2     24      1    98%   197-198
+agent/gates/runner.py                        434     12    142     20    94%   508->519, 550->687, 594, 609, 613, 649->673, 684->687, 736->739, 746->781, 750->752, 752->781, 757->781, 759->781, 778-779, 816->739, 885->889, 890-891, 899, 912-913, 917->921, 948->934, 971->934, 973-974
+agent/gates/worker.py                        188      4     40      4    96%   189, 192, 202->204, 210-211, 302->304
+agent/harnesses/context_compressor.py        251      5    106     10    96%   153->155, 158->162, 188->190, 229, 257, 343, 349, 371->373, 381, 486->489
+agent/harnesses/in_app_sdk.py                895     35    300     41    93%   575->578, 590->585, 651-652, 656-657, 707, 711->724, 741, 747, 877, 920, 925-926, 1009, 1051->1070, 1119->1122, 1122->1483, 1168->1175, 1177, 1190->1212, 1215->1219, 1230->1246, 1336-1354, 1377-1378, 1413->1437, 1460->1480, 1491->1513, 1505->1513, 1519->1526, 1563->1566, 1568-1570, 1585->1592, 1610->1617, 1620-1622, 1631-1632, 1637->1645, 1852->1884, 1928->1940, 2038->2055, 2041-2042, 2043->2055, 2065, 2073->2082, 2090->2092, 2092->2094, 2095, 2097, 2131->2140, 2140->2143, 2145->2156
+agent/tools/mcp_read_tools.py                 96      1     34      2    98%   135->153, 151
+agent/tools/repo_path_guard.py               102      3     48      2    97%   109-110, 196
+agent/tools/repo_tools.py                    427     13    164     11    96%   215->242, 217, 221, 229, 418-421, 423, 627-628, 659, 665->670, 668, 743
+kanban/workflows/async_gate.py               553     18    150     27    94%   78->76, 137, 227, 273->281, 402, 404->406, 407->415, 513, 583, 615->659, 653, 751->759, 896->895, 899, 903-909, 934-935, 952->956, 975->983, 1119-1120, 1255->1263, 1360, 1363->1407, 1482->1485, 1505->1510, 1514->1517, 1563, 1578->1569, 1604-1605, 1633->1596
+kanban/workflows/transcript_collector.py     142      2     66      3    98%   82->84, 158-159, 269->267
+--------------------------------------------------------------------------------------
+TOTAL                                       3205     95   1074    121    95%
+1040 passed, 4 warnings in 151.30s (0:02:31)

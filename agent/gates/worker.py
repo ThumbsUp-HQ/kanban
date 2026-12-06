@@ -30,6 +30,17 @@ __all__ = [
     "HarnessRegistry",
 ]
 
+_PRESERVED_FAILURE_CODES: frozenset[str] = frozenset(
+    {
+        "TOOL_NOT_PERMITTED",
+        "MCP_CALL_CAP_EXCEEDED",
+        "TOOL_LOOP_LIMIT_EXCEEDED",
+        "MODEL_INELIGIBLE_FOR_TASK",
+        "EGRESS_DENIED",
+        "REDIRECT_REFUSED",
+    }
+)
+
 
 @runtime_checkable
 class Harness(Protocol):
@@ -369,6 +380,19 @@ class GateWorker:
             try:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
                     raw_output = await harness.run(ctx, effective_agent_def)
+            except asyncio.CancelledError:
+                await asyncio.shield(
+                    self._persist_ctx_transcript(
+                        execution_id,
+                        hook_id,
+                        ctx,
+                        "timed_out",
+                        is_partial=True,
+                        error_code="GATE_TIMEOUT",
+                        force_outcome=True,
+                    )
+                )
+                raise
             except (TimeoutError, ProviderTimeout):
                 await self._persist_ctx_transcript(
                     execution_id,
@@ -377,19 +401,30 @@ class GateWorker:
                     "timed_out",
                     is_partial=True,
                     error_code="GATE_TIMEOUT",
+                    force_outcome=True,
                 )
                 await self._record_failure(execution_id, hook_id, "GATE_TIMEOUT")
                 return
             except Exception as exc:  # noqa: BLE001
+                raw_err_code = getattr(exc, "code", None)
+                clean_code = (
+                    str(raw_err_code).strip()
+                    if isinstance(raw_err_code, str) and raw_err_code.strip()
+                    else "HARNESS_ERROR"
+                )
+                failure_code = (
+                    clean_code if clean_code in _PRESERVED_FAILURE_CODES else "HARNESS_ERROR"
+                )
                 await self._persist_ctx_transcript(
                     execution_id,
                     hook_id,
                     ctx,
                     "error",
                     is_partial=True,
-                    error_code=getattr(exc, "code", type(exc).__name__),
+                    error_code=clean_code,
+                    force_outcome=True,
                 )
-                await self._record_failure(execution_id, hook_id, "HARNESS_ERROR", exc)
+                await self._record_failure(execution_id, hook_id, failure_code, exc)
                 return
 
             elapsed_run_ms = max(1, round((time.perf_counter() - t_run_start) * 1000.0))

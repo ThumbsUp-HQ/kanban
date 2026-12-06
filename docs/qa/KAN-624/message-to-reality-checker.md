@@ -1,0 +1,13 @@
+# Verification Packet: KAN-624 - Grade Scale, Vision Retention, and Reality-Checker Prompt Sandwich
+
+## Summary of Changes
+1. Expanded `VerdictGrade` in `agent/harnesses/in_app_sdk.py`, `agent/context/verdict.py`, and `agent/schemas/kb-transition-verdict-v1.json` to `A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F`, with `F+` and `F-` normalized to `F` in `_normalize_and_validate_verdict`.
+2. Updated `_REALITY_CHECKER_GUIDANCE` in `agent/harnesses/in_app_sdk.py` to align strictly with `PASSING_PROOF_GRADES` (`A+`, `A`, `A-` for `approve`; `B+` through `F` for `reject` using a 5-tier diagnostic rubric) and added deterministic post-parse policy enforcement in `_normalize_and_validate_verdict` that downgrades `approve` with any grade below `A-` to `reject` and appends `[Gate policy: grade <grade> is below passing threshold A-; downgraded approve -> reject]`.
+3. Preserved concluding assistant reasoning/draft JSON (`messages.append(resp.message)` before `break` when `not calls`) into `FINAL VERDICT TURN` and recorded `pre_final_verdict` and `final_verdict` in `collector.harness_metadata`.
+4. Fixed vision blindfold in `agent/harnesses/context_compressor.py` and `agent/harnesses/in_app_sdk.py`: `_find_tool_turns` includes trailing `role == "user"` messages carrying `.images`, `keep_recent_image_turns: int = 1` protects the most recent image turn from `always_evict_prior_images` hygiene eviction unless `curr_tokens > watermark_tokens` after compressing older text tool outputs or `curr_images > max_images_per_turn`, `CompressionStats.compressed_call_ids` tracks compressed calls, and `FINAL VERDICT TURN` passes `always_evict_prior_images=False, keep_recent_image_turns=1`.
+5. Mounted canonical `reality-checker` prompt sandwich (`REALITY_CHECKER_SLUGS`) across both tool-loop and structured single-turn branches in `agent/harnesses/in_app_sdk.py` and `agent/gates/runner.py`, stripped legacy turn-starvation lines (`legacy_turn_cap_stripped`), wrapped custom `system_instructions_md` as subordinate, appended the three non-overridable terminal invariants, and updated `.agents/agents/reality-checker.md` to calibrate `B+..D-` (`NEEDS WORK`) grades rather than collapsing all unmet DoD items to `F`.
+
+## Verification Evidence
+- `uv run pytest agent/tests kanban/tests/workflows -q` (with coverage): `1040 passed` (`95%` combined coverage across modified modules; see `unit-test-results.txt`).
+- `uv run ruff check agent kanban`, `uv run ruff format --check agent kanban`, and `uv run mypy agent kanban`: all passed with zero errors (see `build-or-typecheck.txt`).
+- Dedicated KAN-624 unit tests: `agent/tests/harnesses/test_gate_calibration_and_vision_retention.py`.

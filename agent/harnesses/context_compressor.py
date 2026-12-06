@@ -117,6 +117,7 @@ class CompressionStats:
     evicted_images: int
     estimated_tokens_before: int = 0
     estimated_tokens_after: int = 0
+    compressed_call_ids: tuple[str, ...] = ()
 
 
 def _estimate_messages_tokens(messages: list[ChatMessage], *, overhead: int = 0) -> tuple[int, int]:
@@ -240,6 +241,8 @@ def _find_tool_turns(messages: list[ChatMessage]) -> list[tuple[int, int]]:
             j = i + 1
             while j < n and messages[j].role == "tool":
                 j += 1
+            if j < n and messages[j].role == "user" and messages[j].images:
+                j += 1
             turns.append((i, j))
             i = j
         else:
@@ -257,7 +260,7 @@ def _evict_msg_images(msg: ChatMessage) -> tuple[ChatMessage, int]:
     return msg.model_copy(update={"images": (), "content": updated_content}), img_count
 
 
-def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
+def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913, PLR0915
     messages: list[ChatMessage],
     turns: list[tuple[int, int]],
     *,
@@ -269,6 +272,7 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
     measured_prompt_tokens: int,
     max_images_per_turn: int,
     always_evict_prior_images: bool = False,
+    keep_recent_image_turns: int = 1,
 ) -> tuple[list[ChatMessage], CompressionStats]:
     """Compress oldest turns and evict prior images only once tokens exceed watermark_tokens."""
     raw_before, images_before = _estimate_messages_tokens(messages)
@@ -279,12 +283,35 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
     recent_cutoff_msg_idx = (
         turns[protected_start][0] if (turns and protected_start < len(turns)) else len(messages)
     )
-    has_prior_images = any(messages[i].images for i in range(recent_cutoff_msg_idx))
+    keep_img_n = max(0, int(keep_recent_image_turns))
+    all_img_indices = [i for i, m in enumerate(messages) if m.images]
+    hygiene_protected_indices: set[int] = (
+        set(all_img_indices[-keep_img_n:]) if keep_img_n > 0 else set()
+    )
+    image_tool_turns = [
+        t_idx
+        for t_idx, (start_i, end_i) in enumerate(turns)
+        if any(messages[k].images for k in range(start_i, end_i))
+    ]
+    protected_tool_img_indices: set[int] = (
+        {
+            k
+            for t_idx in image_tool_turns[-keep_img_n:]
+            for k in range(turns[t_idx][0], turns[t_idx][1])
+            if messages[k].images
+        }
+        if keep_img_n > 0
+        else set()
+    )
+    has_evictable_hygiene_images = any(
+        messages[i].images and i not in hygiene_protected_indices
+        for i in range(recent_cutoff_msg_idx)
+    )
 
     if (
         est_before <= watermark_tokens
         and images_before <= max_images_per_turn
-        and not (always_evict_prior_images and has_prior_images)
+        and not (always_evict_prior_images and has_evictable_hygiene_images)
     ):
         return list(messages), CompressionStats(
             compressed_messages=0,
@@ -293,19 +320,29 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
             evicted_images=0,
             estimated_tokens_before=est_before,
             estimated_tokens_after=est_before,
+            compressed_call_ids=(),
         )
 
     out = list(messages)
     compressed_count = 0
     evicted_images = 0
+    compressed_call_ids: list[str] = []
 
     curr_tokens, curr_images = est_before, images_before
 
-    # 1. Evict prior-turn images oldest-first when required for hygiene or above watermark.
+    # 1. Evict unprotected prior-turn images oldest-first for hygiene or above watermark.
     for idx in range(recent_cutoff_msg_idx):
-        need_hygiene = always_evict_prior_images
+        if idx in protected_tool_img_indices:
+            continue
         if (
-            not need_hygiene
+            always_evict_prior_images
+            and idx in hygiene_protected_indices
+            and curr_tokens <= watermark_tokens
+            and curr_images <= max_images_per_turn
+        ):
+            continue
+        if (
+            not always_evict_prior_images
             and curr_tokens <= watermark_tokens
             and curr_images <= max_images_per_turn
         ):
@@ -331,15 +368,19 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
                 )
                 out[k] = msg.model_copy(update={"content": digest})
                 compressed_count += 1
+                if msg.tool_call_id:
+                    compressed_call_ids.append(msg.tool_call_id)
                 turn_changed = True
         if turn_changed:
             curr_tokens, curr_images = _estimate_messages_tokens(out, overhead=overhead)
 
-    # 3. Safety cap: evict oldest remaining images if count exceeds max_images_per_turn.
-    if curr_images > max_images_per_turn:
+    # 3. Post-compression pressure / safety cap: evict remaining protected images if still over.
+    if curr_tokens > watermark_tokens or curr_images > max_images_per_turn:
         for idx in range(len(out)):
-            if curr_images <= max_images_per_turn:
+            if curr_tokens <= watermark_tokens and curr_images <= max_images_per_turn:
                 break
+            if idx >= recent_cutoff_msg_idx and curr_images <= max_images_per_turn:
+                continue
             if out[idx].images:
                 out[idx], count = _evict_msg_images(out[idx])
                 evicted_images += count
@@ -353,6 +394,7 @@ def _compress_lazy_watermark(  # noqa: C901, PLR0912, PLR0913
         evicted_images=evicted_images,
         estimated_tokens_before=est_before,
         estimated_tokens_after=curr_tokens,
+        compressed_call_ids=tuple(compressed_call_ids),
     )
 
 
@@ -367,6 +409,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
     measured_prompt_tokens: int = 0,
     max_images_per_turn: int = MAX_IMAGES_PER_TURN,
     always_evict_prior_images: bool = False,
+    keep_recent_image_turns: int = 1,
 ) -> tuple[list[ChatMessage], CompressionStats]:
     """Compress older tool outputs into bounded digests and evict prior-turn images."""
     bytes_before = sum(_message_bytes(m) for m in messages)
@@ -384,6 +427,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
             measured_prompt_tokens=measured_prompt_tokens,
             max_images_per_turn=max_images_per_turn,
             always_evict_prior_images=always_evict_prior_images,
+            keep_recent_image_turns=keep_recent_image_turns,
         )
 
     if not turns:
@@ -393,6 +437,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
             bytes_before=bytes_before,
             bytes_after=bytes_after,
             evicted_images=0,
+            compressed_call_ids=(),
         )
 
     # Determine which recent tool turns remain verbatim within keep_recent_turns and budget.
@@ -416,6 +461,7 @@ def compress_older_tool_messages(  # noqa: PLR0913
     out: list[ChatMessage] = []
     compressed_count = 0
     evicted_images = 0
+    compressed_call_ids: list[str] = []
 
     for idx, msg in enumerate(messages):
         new_msg = msg
@@ -437,6 +483,8 @@ def compress_older_tool_messages(  # noqa: PLR0913
             )
             new_msg = new_msg.model_copy(update={"content": digest})
             compressed_count += 1
+            if new_msg.tool_call_id:
+                compressed_call_ids.append(new_msg.tool_call_id)
 
         out.append(new_msg)
 
@@ -446,4 +494,5 @@ def compress_older_tool_messages(  # noqa: PLR0913
         bytes_before=bytes_before,
         bytes_after=bytes_after,
         evicted_images=evicted_images,
+        compressed_call_ids=tuple(compressed_call_ids),
     )

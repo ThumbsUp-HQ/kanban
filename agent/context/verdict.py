@@ -21,12 +21,15 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_VERDICT_OUTPUT_BYTES",
     "TransitionVerdict",
+    "VerdictGrade",
     "VerdictLinkSpec",
     "VerdictParseError",
     "VerdictResult",
     "canonical_verdict_sha256",
     "parse_verdict_output",
 ]
+
+VerdictGrade = Literal["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"]
 
 MAX_VERDICT_OUTPUT_BYTES: Final[int] = 1_048_576
 MAX_REASON_CHARS: Final[int] = 16_384
@@ -76,7 +79,7 @@ class TransitionVerdict(BaseModel):
     cited_files: list[str] = Field(default_factory=list)
     field_updates: dict[str, Any] = Field(default_factory=dict)
     add_labels: list[str] = Field(default_factory=list, max_length=MAX_LABELS_COUNT)
-    grade: Literal["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "F"] | None = None
+    grade: VerdictGrade | None = None
     add_links: list[VerdictLinkSpec] = Field(default_factory=list, max_length=MAX_LINKS_COUNT)
 
     @field_validator("add_labels")

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ALLOWED_MCP_READ_TOOLS",
     "CODE_MCP_CALL_CAP_EXCEEDED",
+    "CODE_MCP_TRANSPORT_UNAVAILABLE",
     "CODE_TOOL_NOT_PERMITTED",
     "MAX_MCP_CALLS",
     "EphemeralMcpReadToolkit",
@@ -25,6 +26,7 @@ __all__ = [
 
 CODE_TOOL_NOT_PERMITTED: Final[str] = "TOOL_NOT_PERMITTED"
 CODE_MCP_CALL_CAP_EXCEEDED: Final[str] = "MCP_CALL_CAP_EXCEEDED"
+CODE_MCP_TRANSPORT_UNAVAILABLE: Final[str] = "MCP_TRANSPORT_UNAVAILABLE"
 
 ALLOWED_MCP_READ_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_tickets", "read_ticket", "search_knowledge", "read_doc"}
@@ -46,7 +48,7 @@ def _scrub_object(obj: object) -> object:
 class EphemeralMcpReadToolkit:
     """Bounded, read-only Model Context Protocol client for transition gates."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         mcp_access: McpAccess | None,
         ephemeral_token: bytearray | bytes | str | None,
@@ -54,6 +56,7 @@ class EphemeralMcpReadToolkit:
         *,
         transport: (Callable[[str, str, dict[str, object]], object] | None) = None,
         http_client: object = None,
+        allow_simulated_fallback: bool = False,
     ) -> None:
         """Initialize ephemeral MCP read toolkit."""
         self.mcp_access = mcp_access
@@ -61,7 +64,13 @@ class EphemeralMcpReadToolkit:
         self.allowed_tools = frozenset(allowed_tools or ()) & ALLOWED_MCP_READ_TOOLS
         self._transport = transport
         self._http_client = http_client
+        self._allow_simulated_fallback = bool(allow_simulated_fallback)
         self._call_count = 0
+
+    @property
+    def is_configured(self) -> bool:
+        """Return True when a live transport or HTTP client is configured."""
+        return self._transport is not None or self._http_client is not None
 
     @property
     def call_count(self) -> int:
@@ -141,14 +150,19 @@ class EphemeralMcpReadToolkit:
                     return scrub_text(str(resp.text))
                 return _scrub_object(resp)
 
-        # Default fallback response for offline simulated contexts
-        default_res = {
-            "tool": tool_name,
-            "status": "ok",
-            "args": args,
-            "result": f"Simulated output for {tool_name}",
-        }
-        return _scrub_object(default_res)
+        if self._allow_simulated_fallback:
+            default_res = {
+                "tool": tool_name,
+                "status": "ok",
+                "args": args,
+                "result": f"Simulated output for {tool_name}",
+            }
+            return _scrub_object(default_res)
+
+        msg = (
+            f"MCP transport is not configured for tool '{tool_name}'; cannot execute live MCP read"
+        )
+        raise RepoToolPolicyError(CODE_MCP_TRANSPORT_UNAVAILABLE, msg)
 
     async def search_tickets(self, query: str, limit: int = 10) -> object:
         """Search issues via /mcp/agent."""
