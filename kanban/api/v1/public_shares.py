@@ -30,6 +30,7 @@ Mounts:
 from __future__ import annotations
 
 import os
+import secrets
 import uuid  # noqa: TC003  # Runtime FastAPI path/query parameter resolution
 from typing import TYPE_CHECKING, Annotated
 
@@ -100,7 +101,7 @@ def _get_kek_provider(request: Request) -> KekProvider:
         request.app.state.kek_provider = resolved
     except Exception:  # noqa: BLE001
         if os.environ.get("PYTEST_CURRENT_TEST"):
-            fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
+            fallback = StaticKekProvider({"kek-v1": secrets.token_bytes(32)}, current="kek-v1")
             request.app.state.kek_provider = fallback
             return fallback
         raise ProblemException(

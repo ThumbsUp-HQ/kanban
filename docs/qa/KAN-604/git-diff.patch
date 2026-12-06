@@ -434,10 +434,10 @@ index ad7d6b2d..ad56c8c7 100644
      v1.include_router(issues_router)
 diff --git a/kanban/api/v1/public_shares.py b/kanban/api/v1/public_shares.py
 new file mode 100644
-index 00000000..a474491c
+index 00000000..2aee596f
 --- /dev/null
 +++ b/kanban/api/v1/public_shares.py
-@@ -0,0 +1,676 @@
+@@ -0,0 +1,677 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""REST endpoints for hardened multi-preset project public shares (KAN-604).
@@ -470,6 +470,7 @@ index 00000000..a474491c
 +from __future__ import annotations
 +
 +import os
++import secrets
 +import uuid  # noqa: TC003  # Runtime FastAPI path/query parameter resolution
 +from typing import TYPE_CHECKING, Annotated
 +
@@ -540,7 +541,7 @@ index 00000000..a474491c
 +        request.app.state.kek_provider = resolved
 +    except Exception:  # noqa: BLE001
 +        if os.environ.get("PYTEST_CURRENT_TEST"):
-+            fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
++            fallback = StaticKekProvider({"kek-v1": secrets.token_bytes(32)}, current="kek-v1")
 +            request.app.state.kek_provider = fallback
 +            return fallback
 +        raise ProblemException(
@@ -4024,7 +4025,7 @@ index f0cb7fba..e2358e4d 100644
              "req_card_id.bytes (OIDC PKCE code_verifier)",
 diff --git a/kanban/tests/api/test_public_shares_api.py b/kanban/tests/api/test_public_shares_api.py
 new file mode 100644
-index 00000000..bb6196de
+index 00000000..a84cd640
 --- /dev/null
 +++ b/kanban/tests/api/test_public_shares_api.py
 @@ -0,0 +1,1577 @@
@@ -4064,11 +4065,11 @@ index 00000000..bb6196de
 +    View,
 +    ViewLayout,
 +)
++from kanban.api.v1.schemas.public_share import MAX_ACTIVE_SHARES_PER_PROJECT
 +from kanban.attachments.storage import LocalFilesystemBlobStore
 +from kanban.security.permissions import Capability
 +from kanban.services.activity import ActivityEventType, record_activity
 +from kanban.services.public_share_service import (
-+    MAX_ACTIVE_SHARES_PER_PROJECT,
 +    REDACTED_ACTOR_NAME,
 +)
 +from kanban.tests.security.helpers import (
@@ -4147,7 +4148,7 @@ index 00000000..bb6196de
 +        roles={proj_admin: "PROJECT_ADMIN", member: "MEMBER"},
 +    )
 +
-+    valid_payload = {
++    valid_payload: dict[str, Any] = {
 +        "name": "External Roadmap",
 +        "description": "Internal note: shared with beta partners only",
 +        "shared_views": ["board", "list", "cycles"],

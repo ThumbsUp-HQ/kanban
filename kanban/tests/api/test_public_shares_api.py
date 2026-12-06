@@ -34,11 +34,11 @@ from database.models import (
     View,
     ViewLayout,
 )
+from kanban.api.v1.schemas.public_share import MAX_ACTIVE_SHARES_PER_PROJECT
 from kanban.attachments.storage import LocalFilesystemBlobStore
 from kanban.security.permissions import Capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.public_share_service import (
-    MAX_ACTIVE_SHARES_PER_PROJECT,
     REDACTED_ACTOR_NAME,
 )
 from kanban.tests.security.helpers import (
@@ -117,7 +117,7 @@ async def test_admin_governance_split_lifecycle_limits_and_audit(  # noqa: PLR09
         roles={proj_admin: "PROJECT_ADMIN", member: "MEMBER"},
     )
 
-    valid_payload = {
+    valid_payload: dict[str, Any] = {
         "name": "External Roadmap",
         "description": "Internal note: shared with beta partners only",
         "shared_views": ["board", "list", "cycles"],

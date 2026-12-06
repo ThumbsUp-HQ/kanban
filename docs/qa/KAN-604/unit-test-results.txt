@@ -39,14 +39,14 @@ kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronizati
 kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 96%]
 kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [100%]
 
-============================= 31 passed in 24.35s ==============================
+============================= 31 passed in 23.68s ==============================
 
 === Coverage Report (Touched KAN-604 Modules) ===
 Name                                      Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------------
 database/models/public_share.py              31      0      0      0   100%
-kanban/api/v1/public_shares.py              207      5     18      2    97%   99-100, 113, 143->145, 163->165, 651-652
+kanban/api/v1/public_shares.py              208      5     18      2    97%   100-101, 114, 144->146, 164->166, 652-653
 kanban/api/v1/schemas/public_share.py       362     12     36      8    95%   171, 176-177, 190-191, 217, 228, 233-234, 243, 251-252
 kanban/services/public_share_service.py     635     17    246     29    95%   363->367, 544-545, 643->649, 646->644, 668-669, 957, 1091, 1094->1097, 1144->1143, 1220->1215, 1264, 1267->1270, 1328, 1332, 1350, 1377, 1406->1425, 1524->1526, 1529->1531, 1602->1612, 1619-1620, 1621->1631, 1645, 1702, 1705, 1762, 1768->1770, 1771->1775, 2037->2053, 2053->2071, 2071->2103, 2103->2119
 -------------------------------------------------------------------------------------
-TOTAL                                      1235     34    300     39    95%
+TOTAL                                      1236     34    300     39    95%

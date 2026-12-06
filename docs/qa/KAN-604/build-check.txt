@@ -1,11 +1,9 @@
 === ruff check . ===
 All checks passed!
 === ruff format --check . ===
-3544 files already formatted
+3546 files already formatted
 === mypy ===
-kanban/tests/api/test_public_shares_api.py:40: error: Module "kanban.services.public_share_service" does not explicitly export attribute "MAX_ACTIVE_SHARES_PER_PROJECT"  [attr-defined]
-kanban/tests/api/test_public_shares_api.py:172: error: Unpacked dict entry 0 has incompatible type "object"; expected "SupportsKeysAndGetItem[str, bool]"  [dict-item]
-Found 2 errors in 1 file (checked 1521 source files)
+Success: no issues found in 1521 source files
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -22,7 +20,7 @@ Found 2 errors in 1 file (checked 1521 source files)
 Contracts
 ---------
 
-Analyzed 1334 files, 5277 dependencies.
+Analyzed 1334 files, 5278 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
