@@ -79,7 +79,7 @@ export function ProjectSavedViewsViewInner({ projectKey }: { projectKey: string 
             <Link to={`/projects/${projectKey}/issues?layout=timeline`}>Timeline View</Link>
           </div>
           <StudioDocLink
-            href="/docs/enterprise-whitespace-and-kanban-board"
+            href="/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets"
             label="Views Guide ->"
             testId="saved-views-doc-link"
           />
@@ -184,7 +184,7 @@ export function ProjectSavedViewsView(): JSX.Element {
               <Link to={`/projects/${key}/issues?layout=timeline`}>Timeline View</Link>
             </div>
             <StudioDocLink
-              href="/docs/enterprise-whitespace-and-kanban-board"
+              href="/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets"
               label="Views Guide ->"
               testId="saved-views-doc-link"
             />

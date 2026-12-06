@@ -210,6 +210,7 @@ function AttachHookDialogInner({
                   title="From State"
                   summary="Origin state triggering this transition helper. Select '* Any State' to execute on transitions entering the target state from any column."
                   defaultValue="* Any State"
+                  docHref="/docs/scripted-workflows-and-transition-helpers#step-by-step-guide-attaching-workflow-transition-hooks-with-dry-run"
                   testId="hook-from-state-help"
                 />
               </div>
@@ -236,6 +237,7 @@ function AttachHookDialogInner({
                 <FieldHelpHint
                   title="To State"
                   summary="Target destination state entered when the transition succeeds. The transition helper executes when entering this state."
+                  docHref="/docs/scripted-workflows-and-transition-helpers#step-by-step-guide-attaching-workflow-transition-hooks-with-dry-run"
                   testId="hook-to-state-help"
                 />
               </div>
@@ -264,6 +266,7 @@ function AttachHookDialogInner({
                   title="Hook Name"
                   summary="Unique identifier for this workflow transition helper hook. Use kebab-case naming (e.g. require-qa-proof-link)."
                   example="require-qa-proof-link"
+                  docHref="/docs/scripted-workflows-and-transition-helpers#step-by-step-guide-attaching-workflow-transition-hooks-with-dry-run"
                   testId="hook-name-help"
                 />
               </div>
@@ -511,6 +514,7 @@ function AttachHookDialogInner({
                       defaultValue="Inherit (Project / Agent Default)"
                       validValues={['1000 to 600000 ms (up to 10 minutes)']}
                       example="120000"
+                      docHref="/docs/scripted-workflows-and-transition-helpers#failure-policies"
                       testId="hook-timeout-help"
                     />
                   </div>

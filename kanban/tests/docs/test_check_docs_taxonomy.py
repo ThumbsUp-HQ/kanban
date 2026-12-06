@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
+if TYPE_CHECKING:
+    import pytest
 
 from scripts.check_docs_taxonomy import (
     DEFAULT_MANIFEST_PATH,
+    DEFAULT_PROBLEMS_PATH,
     DEFAULT_WEB_SRC_DIR,
     DEFAULT_WIKI_DIR,
+    build_manifest_chapter_anchors_map,
     build_wiki_chapter_anchors_map,
     check_internal_wiki_links,
     check_manifest_taxonomy,
     check_no_em_en_dashes,
+    check_problems_py_doc_links,
     check_web_src_doc_links,
     check_wiki_chapters_taxonomy,
+    check_wiki_manifest_sync,
+    extract_renderer_anchors,
     extract_wiki_anchors,
     main,
     run_taxonomy_audit,
@@ -28,10 +35,19 @@ class TestSlugifyAnchor:
     """Tests for anchor slug generation."""
 
     def test_slugify_clean_text(self) -> None:
-        """Assert clean ASCII slug generation from headings."""
+        """Assert clean ASCII slug generation unwrapping inline code backticks."""
         assert slugify_anchor("Introduction to WebAuthn") == "introduction-to-webauthn"
         assert slugify_anchor("1. Section Heading") == "section-heading"
-        assert slugify_anchor("Code `sample` with [Link](url)") == "code-with"
+        assert slugify_anchor("Code `sample` with [Link](url)") == "code-sample-with"
+        assert slugify_anchor("1. `text`") == "text"
+        assert slugify_anchor("4. `severity_pill`") == "severity-pill"
+        assert (
+            slugify_anchor("RFC 8628 `/activate` Device Flow and Bulk Purge")
+            == "rfc-8628-activate-device-flow-and-bulk-purge"
+        )
+        assert (
+            slugify_anchor("Envelope Encryption (`MASTER_KEK`)") == "envelope-encryption-master-kek"
+        )
         assert slugify_anchor("Special !@#$ Characters") == "special-characters"
         assert slugify_anchor("") == "section"
         assert slugify_anchor("   ") == "section"
@@ -67,6 +83,26 @@ Some paragraph content.
         assert "third-level-heading" in anchors
         assert "custom-anchor-1" in anchors
         assert "custom-anchor-2" in anchors
+
+    def test_extract_renderer_anchors_deduplicates_and_ignores_code_fences(self) -> None:
+        """Assert renderer anchor extraction deduplicates repeated headings and skips fences."""
+        content = (
+            "# Title\n"
+            "## Repeated Section\n"
+            "```bash\n"
+            "## Fake Heading Inside Fence\n"
+            "```\n"
+            "### Repeated Section\n"
+            "### 1. `text`\n"
+            "### Repeated Section\n"
+        )
+        anchors = extract_renderer_anchors(content)
+        assert "title" in anchors
+        assert "repeated-section" in anchors
+        assert "repeated-section-2" in anchors
+        assert "repeated-section-3" in anchors
+        assert "text" in anchors
+        assert "fake-heading-inside-fence" not in anchors
 
 
 class TestCheckWikiChaptersTaxonomy:
@@ -224,25 +260,130 @@ class TestInternalAndCodeLinks:
         assert any("Broken local anchor '#missing-local'" in v for v in violations)
 
     def test_web_src_doc_links(self, tmp_path: Path) -> None:
-        """Assert detection of broken /docs links in web source files."""
+        """Assert positive valid #anchor passes and whole-page, omitted, dynamic, bogus fail."""
         src_dir = tmp_path / "src"
         src_dir.mkdir()
-        (src_dir / "Component.tsx").write_text(
+        (src_dir / "ValidComponent.tsx").write_text(
             """
-        <FieldHelpHint docHref="/docs/valid-doc#valid-sec" />
-        <FieldHelpHint docHref="/docs/valid-doc#broken-sec" />
-        <StudioDocLink href="/docs/unknown-doc" />
-        <StudioDocLink href="/other-route/not-docs" />
+        export function ValidComponent() {
+          return (
+            <div>
+              <FieldHelpHint
+                title="Valid"
+                summary="Valid help"
+                docHref="/docs/custom-fields#text"
+              />
+              <StudioDocLink href="/docs/custom-fields#text" />
+            </div>
+          );
+        }
         """,
             encoding="utf-8",
         )
 
         anchors_map = {
+            "custom-fields": {"text", "number"},
             "valid-doc": {"valid-sec"},
         }
+        assert check_web_src_doc_links(src_dir, anchors_map) == []
+
+        (src_dir / "BadComponent.tsx").write_text(
+            """
+        export const ERROR_HELP_CATALOG = {
+          WHOLE_PAGE: { docHref: '/docs/custom-fields' },
+          BOGUS_ANCHOR: { docHref: '/docs/custom-fields#nonexistent' },
+        };
+        export function BadComponent({ slug }: { slug: string }) {
+          return (
+            <div>
+              <FieldHelpHint title="Omitted" summary="No href" />
+              <FieldHelpHint title="Whole" summary="No hash" docHref="/docs/custom-fields" />
+              <FieldHelpHint
+                title="Bogus"
+                summary="Bad"
+                docHref="/docs/custom-fields#nonexistent"
+              />
+              <FieldHelpHint title="Dyn" summary="Dyn" docHref={`/docs/custom-fields#${slug}`} />
+              <StudioDocLink label="Omitted" />
+              <StudioDocLink href="/docs/unknown-doc#sec" />
+              <StudioDocLink href="/docs/valid-doc#broken-sec" />
+              <a href="/docs/custom-fields">Whole page link</a>
+            </div>
+          );
+        }
+        """,
+            encoding="utf-8",
+        )
+
         violations = check_web_src_doc_links(src_dir, anchors_map)
-        assert any("Unknown anchor '#broken-sec'" in v for v in violations)
+        assert any("omits required 'docHref' prop" in v for v in violations)
+        assert any("omits required 'href' prop" in v for v in violations)
+        assert any(
+            "Whole-page documentation link missing '#<header-anchor>': '/docs/custom-fields'" in v
+            for v in violations
+        )
+        assert any(
+            "Unknown anchor '#nonexistent' in chapter 'custom-fields'" in v for v in violations
+        )
+        assert any("Unverified dynamic fragment" in v for v in violations)
         assert any("Unknown documentation chapter 'unknown-doc'" in v for v in violations)
+        assert any("Unknown anchor '#broken-sec'" in v for v in violations)
+
+    def test_problems_py_doc_links_positive_and_negative(self, tmp_path: Path) -> None:
+        """Assert problems.py audit rejects whole-page and bogus anchors and accepts valid ones."""
+        anchors_map = {"custom-fields": {"text"}}
+
+        good_py = tmp_path / "good_problems.py"
+        good_py.write_text(
+            'PROBLEM_HELP_CATALOG = {"OK": ("/docs/custom-fields#text", "ok")}\n',
+            encoding="utf-8",
+        )
+        assert check_problems_py_doc_links(good_py, anchors_map) == []
+
+        bad_py = tmp_path / "bad_problems.py"
+        bad_py.write_text(
+            "PROBLEM_HELP_CATALOG = {\n"
+            '    "WHOLE": ("/docs/custom-fields", "whole"),\n'
+            '    "BOGUS": ("/docs/custom-fields#nonexistent", "bogus"),\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        violations = check_problems_py_doc_links(bad_py, anchors_map)
+        assert any(
+            "Whole-page documentation link missing '#<header-anchor>'" in v for v in violations
+        )
+        assert any("Unknown anchor '#nonexistent'" in v for v in violations)
+        assert check_problems_py_doc_links(tmp_path / "missing.py", anchors_map)
+
+    def test_wiki_manifest_sync_detects_drift(self, tmp_path: Path) -> None:
+        """Assert check_wiki_manifest_sync flags missing chapters or drifted markdown content."""
+        wiki_dir = tmp_path / "wiki"
+        wiki_dir.mkdir()
+        (wiki_dir / "Alpha.md").write_text("# [Guide] Alpha\n## Sec\nUpdated\n", encoding="utf-8")
+        (wiki_dir / "Extra.md").write_text("# [Guide] Extra\n", encoding="utf-8")
+
+        manifest = tmp_path / "wikiManifest.ts"
+        manifest.write_text(
+            "export const WIKI_CHAPTERS: WikiChapter[] = [\n"
+            '  {"slug": "alpha", "title": "[Guide] Alpha", "category": "guide", '
+            '"track": "T", "subtrack": "S", "audience": "A", '
+            '"sections": [{"id": "missing-sec", "title": "Missing", "level": 2}], '
+            '"content": "# [Guide] Alpha\\n## Sec\\nOld\\n"}\n'
+            "];\n"
+            'export const SLUG_ALIASES: Record<string, string> = {"a": "alpha"};\n',
+            encoding="utf-8",
+        )
+
+        sync_violations = check_wiki_manifest_sync(wiki_dir, manifest)
+        assert any("Alpha.md" in v and "differs" in v for v in sync_violations)
+        assert any("Extra.md" in v and "missing" in v for v in sync_violations)
+
+        taxonomy_violations = check_manifest_taxonomy(manifest)
+        assert any("missing-sec" in v for v in taxonomy_violations)
+
+        anchors = build_manifest_chapter_anchors_map(manifest)
+        assert "sec" in anchors["alpha"]
+        assert "sec" in anchors["a"]
 
     def test_web_src_nonexistent_directory(self, tmp_path: Path) -> None:
         """Assert nonexistent web source directory yields zero violations."""
@@ -284,45 +425,70 @@ class TestCheckNoEmEnDashes:
 class TestAuditIntegrationAndCLI:
     """Integration and CLI tests."""
 
-    def test_live_repository_taxonomy_passes_cleanly(self) -> None:
-        """Assert live repository wiki and manifest pass the complete taxonomy audit."""
-        wiki_dir = Path(DEFAULT_WIKI_DIR)
-        if not wiki_dir.is_dir():
-            pytest.skip("Wiki directory not available on this machine")
-
+    def test_live_repository_taxonomy_passes_hermetically_and_with_wiki(self) -> None:
+        """Assert live repository passes hermetically (no skip!) and with wiki if present."""
         repo_root = Path(__file__).resolve().parents[3]
         manifest_path = repo_root / DEFAULT_MANIFEST_PATH
         web_src = repo_root / DEFAULT_WEB_SRC_DIR
+        problems_path = repo_root / DEFAULT_PROBLEMS_PATH
 
-        count, violations = run_taxonomy_audit(wiki_dir, manifest_path, web_src)
-        assert count == 0, f"Expected 0 violations, found {count}: {violations}"
+        # 1. Hermetic mode (wiki_dir=None) MUST ALWAYS run and pass (never skips in CI)
+        count_hermetic, violations_hermetic = run_taxonomy_audit(
+            None, manifest_path, web_src, problems_path=problems_path
+        )
+        assert count_hermetic == 0, (
+            f"Expected 0 hermetic violations, found {count_hermetic}: {violations_hermetic}"
+        )
 
-    def test_main_cli_success(self) -> None:
-        """Assert CLI main returns exit code 0 when auditing live repository docs."""
+        # 2. Full mode when wiki directory is present on host
         wiki_dir = Path(DEFAULT_WIKI_DIR)
-        if not wiki_dir.is_dir():
-            pytest.skip("Wiki directory not available on this machine")
+        if wiki_dir.is_dir():
+            count, violations = run_taxonomy_audit(
+                wiki_dir, manifest_path, web_src, problems_path=problems_path
+            )
+            assert count == 0, f"Expected 0 violations, found {count}: {violations}"
 
+    def test_main_cli_success_hermetic_and_full(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Assert CLI main returns exit code 0 both hermetically and with wiki dir."""
         repo_root = Path(__file__).resolve().parents[3]
         manifest_path = repo_root / DEFAULT_MANIFEST_PATH
         web_src = repo_root / DEFAULT_WEB_SRC_DIR
+        problems_path = repo_root / DEFAULT_PROBLEMS_PATH
 
-        code = main(
+        # Hermetic CLI run (no external wiki dir)
+        monkeypatch.setenv("KANBAN_WIKI_PATH", "/nonexistent/hermetic/wiki")
+        code_hermetic = main(
             [
-                "--wiki-dir",
-                str(wiki_dir),
                 "--manifest-file",
                 str(manifest_path),
                 "--web-src",
                 str(web_src),
+                "--problems-file",
+                str(problems_path),
             ]
         )
-        assert code == 0
+        assert code_hermetic == 0
 
-    def test_main_cli_missing_wiki_dir(self, tmp_path: Path) -> None:
-        """Assert CLI main returns exit code 1 when wiki directory does not exist."""
-        code = main(["--wiki-dir", str(tmp_path / "nonexistent")])
-        assert code == 1
+        wiki_dir = Path(DEFAULT_WIKI_DIR)
+        if wiki_dir.is_dir():
+            code = main(
+                [
+                    "--wiki-dir",
+                    str(wiki_dir),
+                    "--manifest-file",
+                    str(manifest_path),
+                    "--web-src",
+                    str(web_src),
+                    "--problems-file",
+                    str(problems_path),
+                ]
+            )
+            assert code == 0
+
+    def test_main_cli_missing_wiki_dir_or_manifest(self, tmp_path: Path) -> None:
+        """Assert CLI main returns exit code 1 when explicit wiki dir or manifest is missing."""
+        assert main(["--wiki-dir", str(tmp_path / "nonexistent")]) == 1
+        assert main(["--manifest-file", str(tmp_path / "missing_manifest.ts")]) == 1
 
     def test_main_cli_failure_reports_nonzero(self, tmp_path: Path) -> None:
         """Assert CLI main returns exit code 1 when violations are found."""

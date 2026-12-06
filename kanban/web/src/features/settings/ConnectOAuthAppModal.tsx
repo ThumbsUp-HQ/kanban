@@ -239,7 +239,7 @@ ${resourceUrl}
           </h2>
           <div className="kb-connect-oauth-header-actions">
             <StudioDocLink
-              href="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+              href="/docs/three-surface-mcp-server-architecture#oauth-21-pkce"
               title="MCP OAuth 2.1 and PKCE Documentation"
               testId="connect-oauth-doc-link"
             />
@@ -275,7 +275,7 @@ ${resourceUrl}
                   { label: 'Server (Global)', description: 'Server-wide administrative scope across all workspaces (requires admin role).' },
                 ]}
                 defaultValue="Workspace [Default]"
-                docHref="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+                docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
                 testId="target-scope-help"
               />
             </div>
@@ -335,7 +335,7 @@ ${resourceUrl}
                   { label: '/mcp/admin', description: 'Administrative operations, user provisioning, and audit logs (requires admin role).' },
                 ]}
                 defaultValue="/mcp/agent"
-                docHref="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+                docHref="/docs/three-surface-mcp-server-architecture#the-three-isolated-mcp-surfaces"
                 testId="target-surface-help"
               />
             </div>

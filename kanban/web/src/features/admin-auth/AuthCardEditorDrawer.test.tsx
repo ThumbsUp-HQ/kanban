@@ -2682,7 +2682,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
         const docLink = screen.getByTestId('auth-drawer-doc-link');
         expect(docLink).toBeDefined();
-        expect(docLink.getAttribute('href')).toBe('/docs/multi-card-authentication-studio');
+        expect(docLink.getAttribute('href')).toBe('/docs/multi-card-authentication-studio#admin-authentication-studio');
         expect(docLink.getAttribute('aria-label')).toBe('Multi-Card Authentication Studio Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
 
@@ -2722,7 +2722,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
-        expect(helpPanel.textContent).toContain('/docs/multi-card-authentication-studio');
+        expect(helpPanel.textContent).toContain('/docs/multi-card-authentication-studio#admin-authentication-studio');
 
         // Verify the drawer is still visible and functional
         expect(screen.getByText('Add Authentication Card')).toBeDefined();

@@ -1175,7 +1175,7 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     // 1. Verify StudioDocLink rendering, href, title, and label
     const docLink = screen.getByTestId('workload-federation-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/zero-trust-service-auth-and-workload-oidc');
+    expect(docLink.getAttribute('href')).toBe('/docs/zero-trust-service-auth-and-workload-oidc#headless-workload-identity-federation-rfc-8693');
     expect(docLink.getAttribute('aria-label')).toBe('Workload Identity Federation Documentation');
     expect(docLink.textContent).toContain('Documentation ->');
 
@@ -1199,7 +1199,7 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     expect(helpPopover.textContent).toContain('keyless OIDC JWT token exchange (RFC 8693)');
     expect(helpPopover.textContent).toContain('Kubernetes workloads');
     const helpDocLink = screen.getByTestId('workload-federation-header-help-doc-link');
-    expect(helpDocLink.getAttribute('href')).toBe('/docs/zero-trust-service-auth-and-workload-oidc');
+    expect(helpDocLink.getAttribute('href')).toBe('/docs/zero-trust-service-auth-and-workload-oidc#headless-workload-identity-federation-rfc-8693');
 
     // Dismiss popover via Escape key on trigger
     act(() => {

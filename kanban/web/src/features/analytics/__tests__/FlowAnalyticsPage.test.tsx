@@ -726,7 +726,7 @@ describe('FlowAnalyticsPage & Flow Telemetry Studio (KAN-79)', () => {
 
     const docLink = screen.getByTestId('flow-analytics-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/statistical-flow-telemetry-and-lean-analytics');
+    expect(docLink.getAttribute('href')).toBe('/docs/statistical-flow-telemetry-and-lean-analytics#flow-telemetry-studio-ui-walkthrough');
     expect(docLink.textContent).toContain('Flow Telemetry Guide ->');
 
     // Verify placement inside .kb-flow-header-left and .kb-flow-header-actions

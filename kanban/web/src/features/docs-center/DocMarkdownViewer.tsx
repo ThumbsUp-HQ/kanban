@@ -6,6 +6,7 @@ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
 import { Callout } from '../../components/ui/Callout';
 import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 import {
+  allocateHeadingSlug,
   CHAPTER_BY_SLUG,
   resolveChapterSlug,
   slugifyAnchor,
@@ -16,6 +17,7 @@ export interface DocMarkdownViewerProps {
   content: string;
   className?: string | undefined;
   testId?: string | undefined;
+  activeAnchor?: string | null | undefined;
   onNavigateSection?: ((anchor: string) => void) | undefined;
   onNavigateDoc?: ((href: string) => void) | undefined;
 }
@@ -316,6 +318,7 @@ export function DocMarkdownViewer({
   content,
   className = 'kb-doc-viewer',
   testId = 'kb-doc-viewer',
+  activeAnchor,
   onNavigateSection,
   onNavigateDoc,
 }: DocMarkdownViewerProps): JSX.Element {
@@ -325,6 +328,8 @@ export function DocMarkdownViewer({
     .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '');
   const lines = normalized.split('\n');
+  const seenHeadingSlugs = new Map<string, number>();
+  const normalizedActiveAnchor = activeAnchor ? slugifyAnchor(activeAnchor) : null;
 
   let inCodeBlock = false;
   let fenceChar: '`' | '~' | null = null;
@@ -535,6 +540,7 @@ export function DocMarkdownViewer({
                 content={innerContent}
                 className="kb-doc-details-body"
                 testId="kb-doc-details-body"
+                activeAnchor={activeAnchor}
                 onNavigateSection={onNavigateSection}
                 onNavigateDoc={onNavigateDoc}
               />
@@ -672,34 +678,25 @@ export function DocMarkdownViewer({
       continue;
     }
 
-    // Headings H1, H2, H3, H4
-    const h1Match = /^#\s+(.+)$/.exec(trimmed);
-    if (h1Match?.[1] !== undefined) {
+    // Headings H1 through H6 with deterministic slug deduplication and target highlight
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (headingMatch?.[1] !== undefined && headingMatch[2] !== undefined) {
       flushAll();
-      const rawTitle = h1Match[1]
+      const level = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
+      const rawTitle = headingMatch[2]
         .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
         .replace(/\s*\(`#[^`]+`\)$/, '')
         .trim();
-      const headingId = slugifyAnchor(rawTitle);
-      blocks.push(
-        <h1 key={`h1-${String(blockIdx++)}`} id={headingId} className="kb-doc-h1">
-          {renderInlineMarkdown(rawTitle, `h1-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
-        </h1>,
-      );
-      continue;
-    }
-
-    const h2Match = /^##\s+(.+)$/.exec(trimmed);
-    if (h2Match?.[1] !== undefined) {
-      flushAll();
-      const rawTitle = h2Match[1]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-        .replace(/\s*\(`#[^`]+`\)$/, '')
-        .trim();
-      const headingId = slugifyAnchor(rawTitle);
-      blocks.push(
-        <h2 key={`h2-${String(blockIdx++)}`} id={headingId} className="kb-doc-h2">
-          {renderInlineMarkdown(rawTitle, `h2-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
+      const headingId = allocateHeadingSlug(seenHeadingSlugs, rawTitle);
+      const isHighlighted =
+        normalizedActiveAnchor !== null && normalizedActiveAnchor === headingId;
+      const headingClassName = `kb-doc-h${String(level)}${
+        isHighlighted ? ' kb-doc-heading--highlighted' : ''
+      }`;
+      const HeadingTag = `h${String(level)}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+      const keyPrefix = `h${String(level)}-${String(blockIdx++)}`;
+      const anchorControl =
+        level === 2 || level === 3 ? (
           <a
             href={`#${headingId}`}
             className="kb-doc-anchor-link"
@@ -713,84 +710,18 @@ export function DocMarkdownViewer({
           >
             #
           </a>
-        </h2>,
-      );
-      continue;
-    }
+        ) : null;
 
-    const h3Match = /^###\s+(.+)$/.exec(trimmed);
-    if (h3Match?.[1] !== undefined) {
-      flushAll();
-      const rawTitle = h3Match[1]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-        .replace(/\s*\(`#[^`]+`\)$/, '')
-        .trim();
-      const headingId = slugifyAnchor(rawTitle);
       blocks.push(
-        <h3 key={`h3-${String(blockIdx++)}`} id={headingId} className="kb-doc-h3">
-          {renderInlineMarkdown(rawTitle, `h3-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
-          <a
-            href={`#${headingId}`}
-            className="kb-doc-anchor-link"
-            aria-label={`Link to ${rawTitle.replace(/`/g, '')}`}
-            onClick={(e) => {
-              if (onNavigateSection) {
-                e.preventDefault();
-                onNavigateSection(headingId);
-              }
-            }}
-          >
-            #
-          </a>
-        </h3>,
-      );
-      continue;
-    }
-
-    const h4Match = /^####\s+(.+)$/.exec(trimmed);
-    if (h4Match?.[1] !== undefined) {
-      flushAll();
-      const rawTitle = h4Match[1]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-        .replace(/\s*\(`#[^`]+`\)$/, '')
-        .trim();
-      const headingId = slugifyAnchor(rawTitle);
-      blocks.push(
-        <h4 key={`h4-${String(blockIdx++)}`} id={headingId} className="kb-doc-h4">
-          {renderInlineMarkdown(rawTitle, `h4-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
-        </h4>,
-      );
-      continue;
-    }
-
-    const h5Match = /^#####\s+(.+)$/.exec(trimmed);
-    if (h5Match?.[1] !== undefined) {
-      flushAll();
-      const rawTitle = h5Match[1]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-        .replace(/\s*\(`#[^`]+`\)$/, '')
-        .trim();
-      const headingId = slugifyAnchor(rawTitle);
-      blocks.push(
-        <h5 key={`h5-${String(blockIdx++)}`} id={headingId} className="kb-doc-h5">
-          {renderInlineMarkdown(rawTitle, `h5-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
-        </h5>,
-      );
-      continue;
-    }
-
-    const h6Match = /^######\s+(.+)$/.exec(trimmed);
-    if (h6Match?.[1] !== undefined) {
-      flushAll();
-      const rawTitle = h6Match[1]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-        .replace(/\s*\(`#[^`]+`\)$/, '')
-        .trim();
-      const headingId = slugifyAnchor(rawTitle);
-      blocks.push(
-        <h6 key={`h6-${String(blockIdx++)}`} id={headingId} className="kb-doc-h6">
-          {renderInlineMarkdown(rawTitle, `h6-${String(blockIdx)}`, onNavigateSection, onNavigateDoc)}
-        </h6>,
+        <HeadingTag
+          key={keyPrefix}
+          id={headingId}
+          className={headingClassName}
+          data-anchor-active={isHighlighted ? 'true' : undefined}
+        >
+          {renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)}
+          {anchorControl}
+        </HeadingTag>,
       );
       continue;
     }

@@ -208,7 +208,7 @@ describe('SaveViewModal (KANBA-221)', () => {
       const docLink = screen.getByTestId('save-view-doc-link');
       expect(docLink).toBeDefined();
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/enterprise-whitespace-and-kanban-board#saved-views',
+        '/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets',
       );
       expect(docLink.textContent).toContain('Saved Views Guide ->');
       expect(header?.contains(docLink)).toBe(true);
@@ -260,7 +260,7 @@ describe('SaveViewModal (KANBA-221)', () => {
 
       const docLink = screen.getByTestId('save-view-shared-help-doc-link');
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/enterprise-whitespace-and-kanban-board#saved-views',
+        '/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets',
       );
     });
 

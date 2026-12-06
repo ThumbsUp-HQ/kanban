@@ -109,7 +109,7 @@ describe('ComposeExportTab', () => {
     expect(popover.textContent).toContain('egress_llm_net');
 
     const docLink = screen.getByTestId('compose-network-help-doc-link');
-    expect(docLink.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture');
+    expect(docLink.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture#the-5-network-isolation-matrix');
   });
 
   it('handles downloading compose yaml in multi and single mode', async () => {

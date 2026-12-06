@@ -235,7 +235,7 @@ export function ReportTemplateStudioModal({
                   title="Jinja2 Template Syntax"
                   summary="Accepts standard Jinja2 syntax, loops, and filters. Insert snippets above or write custom Markdown."
                   example={"{% for issue in issues %}\n## {{ issue.identifier }}\n{% endfor %}"}
-                  docHref="/docs/studio-configuration-reference"
+                  docHref="/docs/security-and-stride-threat-matrix#e7---media-proxy-attachments-importersexporters"
                   testId="studio-template-syntax-hint"
                 />
               </div>

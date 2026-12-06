@@ -142,6 +142,15 @@
   overflow-y: auto;
 }
 
+.kb-help-drawer-body .kb-doc-h1,
+.kb-help-drawer-body .kb-doc-h2,
+.kb-help-drawer-body .kb-doc-h3,
+.kb-help-drawer-body .kb-doc-h4,
+.kb-help-drawer-body .kb-doc-h5,
+.kb-help-drawer-body .kb-doc-h6 {
+  scroll-margin-top: 1rem;
+}
+
 .kb-help-drawer-toc {
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);

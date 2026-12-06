@@ -2715,7 +2715,7 @@ describe('PersonalSettingsPage', () => {
         });
 
         const docLink = screen.getByTestId('personal-settings-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/user-profile-and-personal-settings');
+        expect(docLink.getAttribute('href')).toBe('/docs/studio-configuration-reference#personal-settings');
         expect(docLink.getAttribute('aria-label')).toBe('Personal Settings Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
 
@@ -2778,7 +2778,7 @@ describe('PersonalSettingsPage', () => {
         });
 
         const helpPanel = screen.getByTestId('in-app-help-panel');
-        expect(helpPanel.textContent).toContain('/docs/user-profile-and-personal-settings');
+        expect(helpPanel.textContent).toContain('/docs/studio-configuration-reference#personal-settings');
       } finally {
         unregister();
       }
@@ -2798,7 +2798,7 @@ describe('PersonalSettingsPage', () => {
       });
 
       const docLink = screen.getByTestId('personal-settings-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/user-profile-and-personal-settings');
+      expect(docLink.getAttribute('href')).toBe('/docs/studio-configuration-reference#personal-settings');
     });
   });
 

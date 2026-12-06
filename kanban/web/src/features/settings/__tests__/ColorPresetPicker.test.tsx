@@ -174,7 +174,7 @@ describe('ColorPresetPicker and Palette Utils', () => {
         helpTitle="Priority Color Guide"
         helpSummary="Choose an accessible priority color."
         defaultValue="#2563eb (Blue)"
-        docHref="/docs/custom-colors#palette"
+        docHref="/docs/enterprise-whitespace-and-kanban-board#curated-12-color-preset-palette"
       />
     );
 
@@ -189,7 +189,9 @@ describe('ColorPresetPicker and Palette Utils', () => {
     expect(popover.textContent).toContain('#2563eb (Blue)');
 
     const docLink = screen.getByTestId<HTMLAnchorElement>('custom-help-help-hint-doc-link');
-    expect(docLink.getAttribute('href')).toBe('/docs/custom-colors#palette');
+    expect(docLink.getAttribute('href')).toBe(
+      '/docs/enterprise-whitespace-and-kanban-board#curated-12-color-preset-palette',
+    );
 
     rerender(
       <ColorPresetPicker

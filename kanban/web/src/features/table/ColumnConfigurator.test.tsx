@@ -183,7 +183,7 @@ describe('ColumnConfigurator', () => {
       const docLink = screen.getByTestId('column-config-doc-link');
       expect(docLink).toBeDefined();
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization'
+        '/docs/enterprise-whitespace-and-kanban-board#table-view-layouttable'
       );
       expect(docLink.textContent).toContain('Columns Guide ->');
       expect(docLink.className).toContain('kb-studio-doc-link');
@@ -225,7 +225,7 @@ describe('ColumnConfigurator', () => {
 
       expect(panelOpened).toBe(true);
       expect(panelArg).toEqual({
-        href: '/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization',
+        href: '/docs/enterprise-whitespace-and-kanban-board#table-view-layouttable',
         title: 'Columns Guide ->',
       });
 
@@ -310,7 +310,7 @@ describe('ColumnConfigurator', () => {
       // Wiki documentation link in popover
       const popoverDocLink = screen.getByTestId('pinned-columns-help-doc-link');
       expect(popoverDocLink.getAttribute('href')).toBe(
-        '/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization'
+        '/docs/enterprise-whitespace-and-kanban-board#table-view-layouttable'
       );
     });
   });

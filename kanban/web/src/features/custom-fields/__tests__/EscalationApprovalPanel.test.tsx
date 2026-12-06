@@ -597,7 +597,7 @@ describe('EscalationApprovalPanel', () => {
         const docLink = await screen.findByTestId('escalation-panel-doc-link');
         expect(docLink).toBeDefined();
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-and-sandbox-approvals',
+          '/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-sandbox-approvals',
         );
         expect(docLink.getAttribute('aria-label')).toBe(
           'Admin Escalation & Sandbox Approvals Documentation',
@@ -647,7 +647,7 @@ describe('EscalationApprovalPanel', () => {
         const helpPanel = await screen.findByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
         expect(helpPanel.textContent).toContain(
-          '/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-and-sandbox-approvals',
+          '/docs/admin-custom-scripted-fields-and-sandbox#admin-escalation-sandbox-approvals',
         );
 
         // Escalation panel remains mounted and functional

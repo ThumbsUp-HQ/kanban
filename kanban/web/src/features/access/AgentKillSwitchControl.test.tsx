@@ -229,7 +229,7 @@ describe('AgentKillSwitchControl', () => {
 
       // Doc link
       const docLink = screen.getByRole('link', { name: /more info/i });
-      expect(docLink.getAttribute('href')).toBe('/docs/zero-trust-security-and-access-visibility');
+      expect(docLink.getAttribute('href')).toBe('/docs/multi-provider-ai-engine-and-runners#agent-revocation-and-security-controls');
 
       // Dismiss on Escape
       fireEvent.keyDown(hintTrigger, { key: 'Escape' });

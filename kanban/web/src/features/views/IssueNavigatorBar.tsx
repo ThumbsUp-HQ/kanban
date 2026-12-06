@@ -531,7 +531,7 @@ export function IssueNavigatorBar({
               { label: 'Query', description: 'Structured syntax with attribute predicates and operators.' },
             ]}
             defaultValue="Basic"
-            docHref="/docs/ticket-screen-and-work-item-features#search-and-filtering"
+            docHref="/docs/ticket-screen-and-work-item-features#the-complete-17-enterprise-ticket-features"
             testId="search-mode-help"
             ariaLabel="Help for Search Mode"
           />
@@ -696,7 +696,7 @@ export function IssueNavigatorBar({
 
         {/* Search Guide Studio Doc Link (KAN-477) */}
         <StudioDocLink
-          href="/docs/ticket-screen-and-work-item-features#search-and-filtering"
+          href="/docs/ticket-screen-and-work-item-features#the-complete-17-enterprise-ticket-features"
           label="Search Guide ->"
           testId="issue-navigator-doc-link"
         />

@@ -188,7 +188,7 @@ export function WebSudoModalHost(): JSX.Element | null {
           </p>
           <div className="kb-websudo-modal-doc-link">
             <StudioDocLink
-              href="/docs/multi-card-authentication-studio"
+              href="/docs/multi-card-authentication-studio#websudo-replay-architecture"
               label="Admin Security Architecture ->"
               testId="websudo-doc-link"
             />

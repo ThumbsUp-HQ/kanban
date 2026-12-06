@@ -16,6 +16,15 @@ import {
   type WikiChapterCategory,
 } from './wikiManifest';
 
+export type DocSectionHref = `/docs/${string}#${string}`;
+
+export function isDocSectionHref(href: string | undefined): href is DocSectionHref {
+  if (typeof href !== 'string') {
+    return false;
+  }
+  return /^\/docs\/[^#\s]+#[^#\s]+$/.test(href.trim());
+}
+
 export interface SearchResult {
   slug: string;
   title: string;
@@ -27,13 +36,23 @@ export interface SearchResult {
 export function slugifyAnchor(text: string): string {
   const clean = text
     .replace(/\[.*?\]\(.*?\)/g, '')
-    .replace(/`.*?`/g, '')
+    .replace(/`([^`]*)`/g, '$1')
     .replace(/^[0-9]+\.\s*/, '')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9\s_-]/g, '')
     .replace(/[\s_]+/g, '-');
   return clean.replace(/^-+|-+$/g, '') || 'section';
+}
+
+export function allocateHeadingSlug(
+  seenCounts: Map<string, number>,
+  rawHeading: string,
+): string {
+  const base = slugifyAnchor(rawHeading);
+  const prev = seenCounts.get(base) ?? 0;
+  seenCounts.set(base, prev + 1);
+  return prev === 0 ? base : `${base}-${String(prev + 1)}`;
 }
 
 const SECTION_ANCHOR_ALIASES: Readonly<Record<string, string>> = {
@@ -55,11 +74,11 @@ const SECTION_ANCHOR_ALIASES: Readonly<Record<string, string>> = {
   'admin-escalation': 'admin-escalation-sandbox-approvals',
   // Wave B4b section anchor aliases (KAN-494)
   'saved-views': 'saved-views-and-custom-presets',
-  'table-view-and-column-customization': 'table-view',
+  'table-view-and-column-customization': 'table-view-layouttable',
   'csv-and-zip-import-and-export': 'csv-and-password-protected-zip-aes-256-import-and-export',
   'search-and-filtering': 'overview',
-  'quick-create-work-item-modal-c': 'quick-create-work-item-modal',
-  'the-960px-ticket-peek-drawer-peek': 'the-960px-ticket-peek-drawer',
+  'quick-create-work-item-modal-c': 'quick-create-work-item-modal-c',
+  'the-960px-ticket-peek-drawer-peek': 'the-960px-ticket-peek-drawer-peek',
   'duplication-and-copying': 'postgresql-issue-copy-and-deep-subtree-duplication-procedure',
   'activity-stream-and-audit-ledger': '4-tab-activity-feed-and-audit-history',
 };

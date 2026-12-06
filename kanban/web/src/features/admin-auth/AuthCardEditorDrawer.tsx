@@ -748,7 +748,7 @@ export function AuthCardEditorDrawer({
           </h2>
           <div className="auth-editor-header-actions">
             <StudioDocLink
-              href="/docs/multi-card-authentication-studio"
+              href="/docs/multi-card-authentication-studio#admin-authentication-studio"
               title="Multi-Card Authentication Studio Documentation"
               testId="auth-drawer-doc-link"
             />

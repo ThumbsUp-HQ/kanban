@@ -514,7 +514,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
             <span aria-hidden="true">🔄</span> Refresh
           </button>
           <StudioDocLink
-            href="/docs/three-surface-mcp-server-architecture"
+            href="/docs/three-surface-mcp-server-architecture#admin-oauth-21-governance-studio-adminoauth"
             title="OAuth 2.1 Governance Documentation"
             testId="oauth-studio-doc-link"
           />
@@ -1222,7 +1222,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
                               'Confidential (Client Secret + PKCE) - Secure backend workloads and daemon services holding protected secrets',
                           },
                         ]}
-                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21-pkce"
                         testId="reg-client-type-help"
                         ariaLabel="Help for Client Type"
                       />
@@ -1291,7 +1291,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
                               'private_key_jwt - Asymmetric client assertion signed with an RSA or EC private key (RFC 7523)',
                           },
                         ]}
-                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21-pkce"
                         testId="reg-auth-method-help"
                         ariaLabel="Help for Token Endpoint Authentication Method"
                       />
@@ -1348,7 +1348,7 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
                         title="Redirect URIs"
                         summary="Strict allowlist of OAuth redirect destinations. RFC 8252 requires HTTPS for web or 127.0.0.1 loopback for native clients."
                         caution="Wildcards, non-loopback http://, and fragments (#) are strictly rejected."
-                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21--pkce"
+                        docHref="/docs/three-surface-mcp-server-architecture#oauth-21-pkce"
                         testId="reg-redirect-uris-help"
                       />
                     </div>

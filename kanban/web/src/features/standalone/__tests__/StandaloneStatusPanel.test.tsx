@@ -2264,7 +2264,7 @@ describe('ComposeExportTab', () => {
 
       const helpPanel = screen.getByTestId('in-app-help-panel');
       expect(helpPanel).toBeDefined();
-      expect(helpPanel.textContent).toContain('/docs/production-promotion-and-backup-runbook');
+      expect(helpPanel.textContent).toContain('/docs/production-promotion-and-backup-runbook#standalone-to-production-promotion-workflow');
     } finally {
       unregister();
     }
@@ -3030,7 +3030,7 @@ describe('ComposeExportTab', () => {
       expect(passphrasePopover.textContent).toContain('Argon2id/PBKDF2');
 
       const passphraseDocLink = screen.getByTestId('backup-passphrase-help-doc-link');
-      expect(passphraseDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook');
+      expect(passphraseDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook#encrypted-backup-formats-kbkp-streaming-vs-kbbak1-snapshots');
 
       // 2. Backup Interval (hours) Help Hint
       const intervalHelpBtn = screen.getByTestId('schedule-interval-help');
@@ -3047,7 +3047,7 @@ describe('ComposeExportTab', () => {
       expect(intervalDefault.textContent).toContain('24 hours');
 
       const intervalDocLink = screen.getByTestId('schedule-interval-help-doc-link');
-      expect(intervalDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook');
+      expect(intervalDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook#server-side-automated-snapshots-kbbak1-format');
 
       // 3. Keep Latest Snapshots Help Hint
       const retentionHelpBtn = screen.getByTestId('schedule-retention-help');
@@ -3064,7 +3064,7 @@ describe('ComposeExportTab', () => {
       expect(retentionDefault.textContent).toContain('7 snapshots');
 
       const retentionDocLink = screen.getByTestId('schedule-retention-help-doc-link');
-      expect(retentionDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook');
+      expect(retentionDocLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook#server-side-automated-snapshots-kbbak1-format');
     });
 
     it('renders backup and schedule FieldHelpHints without regressions in light and dark mode', async () => {
@@ -3314,7 +3314,7 @@ describe('ComposeExportTab', () => {
         expect(within(popover).getByText(/Restoring cannot be undone/i)).toBeDefined();
 
         const docLink = screen.getByTestId('restore-confirm-help-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook#restore-procedure');
+        expect(docLink.getAttribute('href')).toBe('/docs/production-promotion-and-backup-runbook#runbook-2-restoring-from-an-encrypted-backup-archive');
       });
 
       it('closes restore FieldHelpHint on Escape without invoking onClose on StandaloneStatusPanel', async () => {
@@ -3553,7 +3553,7 @@ describe('ComposeExportTab', () => {
         expect(popover.textContent).toContain('egress_llm_net');
 
         const docLink = screen.getByTestId('compose-network-help-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture');
+        expect(docLink.getAttribute('href')).toBe('/docs/system-topology-and-multi-container-architecture#the-5-network-isolation-matrix');
       });
 
       it('closes compose network FieldHelpHint popover on Escape without closing StandaloneStatusPanel', async () => {

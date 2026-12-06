@@ -190,7 +190,7 @@ export function PasskeyEnrollModal({
                   summary="A friendly label to identify this device or security key in your credentials list."
                   example="MacBook Touch ID, YubiKey 5C NFC, Work Laptop"
                   defaultValue="Custom name (up to 64 characters)"
-                  docHref="/docs/multi-card-authentication-studio#passkeys"
+                  docHref="/docs/multi-card-authentication-studio#webauthn-passkeys-and-totp-enrollment"
                   testId="passkey-nickname-help"
                 />
               </div>
@@ -235,7 +235,7 @@ export function PasskeyEnrollModal({
                     },
                   ]}
                   defaultValue="Passkey (Device / Synced)"
-                  docHref="/docs/multi-card-authentication-studio#passkeys"
+                  docHref="/docs/multi-card-authentication-studio#webauthn-passkeys-and-totp-enrollment"
                   testId="passkey-attachment-help"
                 />
               </div>

@@ -469,7 +469,7 @@ describe('YourWorkView', () => {
         });
 
         const docLink = screen.getByTestId('your-work-doc-link');
-        expect(docLink.getAttribute('href')).toBe('/docs/user-tasks-and-qa-matrix');
+        expect(docLink.getAttribute('href')).toBe('/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section');
         expect(docLink.getAttribute('aria-label')).toBe('Your Work Guide ->');
         expect(docLink.textContent).toContain('Your Work Guide ->');
 
@@ -531,7 +531,7 @@ describe('YourWorkView', () => {
 
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel.textContent).toContain('Your Work Guide ->');
-        expect(helpPanel.textContent).toContain('/docs/user-tasks-and-qa-matrix');
+        expect(helpPanel.textContent).toContain('/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section');
       } finally {
         unregister();
       }

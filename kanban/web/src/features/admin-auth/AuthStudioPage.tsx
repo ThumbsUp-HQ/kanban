@@ -732,7 +732,7 @@ export function AuthStudioPage(): JSX.Element {
 
         <div className="auth-studio-header-actions">
           <StudioDocLink
-            href="/docs/multi-card-authentication-studio"
+            href="/docs/multi-card-authentication-studio#admin-authentication-studio"
             title="Multi-Card Authentication Studio Documentation"
             testId="auth-studio-doc-link"
           />

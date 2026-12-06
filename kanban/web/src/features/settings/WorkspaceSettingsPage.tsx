@@ -1166,7 +1166,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
         </div>
         <div className="kb-settings-header-actions">
           <StudioDocLink
-            href="/docs/role-and-permission-matrix"
+            href="/docs/studio-configuration-reference#workspace-studio"
             title="Workspace Settings Documentation"
             testId="workspace-settings-doc-link"
           />
@@ -1365,7 +1365,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                   title="Workspace Name"
                   summary="Human-readable organization workspace name shown in headers and navigation."
                   defaultValue="kanban"
-                  docHref="/docs/studio-configuration-reference"
+                  docHref="/docs/studio-configuration-reference#workspace-studio-configuration-table"
                   testId="ws-name-help"
                   forControlId="ws-name-input"
                 />
@@ -1392,7 +1392,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                   summary="URL-safe lowercase identifier slug for workspace routes and API calls."
                   defaultValue="kanban"
                   validValues={['Lowercase letters, digits, and hyphens (a-z0-9-)']}
-                  docHref="/docs/studio-configuration-reference"
+                  docHref="/docs/studio-configuration-reference#workspace-studio-configuration-table"
                   testId="ws-slug-help"
                   forControlId="ws-slug-input"
                 />
@@ -1481,7 +1481,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     summary="Minutes of user inactivity before the session is expired and re-authentication is enforced."
                     defaultValue="30 minutes"
                     validValues={['5 to 1440 minutes (Minimum: 5 minutes)']}
-                    docHref="/docs/multi-card-authentication-studio"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-idle-timeout-help"
                     forControlId="ws-idle-timeout-input"
                   />
@@ -1531,7 +1531,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     summary="Maximum lifetime of an authenticated browser session in minutes before mandatory re-login, regardless of activity."
                     defaultValue="480 minutes (8 hours)"
                     validValues={['60 to 43200 minutes (Minimum: 60 minutes)']}
-                    docHref="/docs/multi-card-authentication-studio"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-abs-timeout-help"
                     forControlId="ws-abs-timeout-input"
                   />
@@ -1580,7 +1580,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     summary="Number of days soft-deleted projects, issues, docs, and stickies remain restorable in workspace trash before automated permanent sweep. Updating this policy requires a fresh AAL2 (2FA) session."
                     defaultValue="30 days"
                     validValues={['7 to 365 days']}
-                    docHref="/docs/production-promotion-and-backup-runbook"
+                    docHref="/docs/studio-configuration-reference#step-by-step-guide-configuring-workspace-policies-and-trash-retention"
                     testId="ws-trash-retention-help"
                     forControlId="ws-trash-retention-input"
                   />
@@ -1646,7 +1646,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     summary="Disables all outbound external network egress, telemetry, and external SaaS AI providers."
                     defaultValue="Disabled (false)"
                     caution="External AI integrations requiring internet access will fail while Air-Gap mode is enabled."
-                    docHref="/docs/zero-trust-security-and-access-visibility"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-air-gap-help"
                     forControlId="ws-air-gap-toggle"
                   />
@@ -1672,7 +1672,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     title="Agent-Safe Sequence Numbering"
                     summary="Automatically skips culturally or technically ambiguous sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) when allocating new ticket keys."
                     defaultValue="Enabled (true)"
-                    docHref="/docs/ticket-screen-and-work-item-features"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-skip-seq-help"
                     forControlId="ws-default-skip-loaded-seq"
                   />
@@ -1701,7 +1701,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     title="Enable Issue Export"
                     summary="Allows authorized workspace roles to export work items to CSV or AES-256 password-protected ZIP archives."
                     defaultValue="Enabled (true)"
-                    docHref="/docs/zero-trust-security-and-access-visibility"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-issue-export-help"
                     forControlId="ws-issue-export-toggle"
                   />
@@ -1730,7 +1730,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     title="Enable Issue Import"
                     summary="Allows authorized administrators to import work items from CSV or password-protected ZIP bundles."
                     defaultValue="Enabled (true)"
-                    docHref="/docs/migration-and-cutover-runbook"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="ws-issue-import-help"
                     forControlId="ws-issue-import-toggle"
                   />
@@ -1746,7 +1746,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                     title="Allowed Issue Export Roles"
                     summary="Selects which workspace roles are permitted to trigger bulk CSV/ZIP issue exports when Issue Export is enabled."
                     defaultValue="Workspace Admin, Project Admin, Member"
-                    docHref="/docs/role-and-permission-matrix"
+                    docHref="/docs/role-and-permission-matrix#workspace-level-roles"
                     testId="ws-export-roles-help"
                   />
                 </div>
@@ -1793,7 +1793,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                       title="Webhook Restrictions"
                       summary="Restrict outbound webhook notifications to pinned endpoints and signed payloads."
                       defaultValue="HMAC SHA-256 payload signing required"
-                      docHref="/docs/zero-trust-security-and-access-visibility"
+                      docHref="/docs/zero-trust-security-and-access-visibility#stride-threat-mitigation-matrix"
                       testId="ws-webhook-help"
                     />
                   </span>
@@ -1804,7 +1804,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
                 </p>
                 <div className="kb-doc-link-wrapper">
                   <Link
-                    to="/docs/zero-trust-security-and-access-visibility"
+                    to="/docs/zero-trust-security-and-access-visibility#overview"
                     className="kb-link kb-doc-link"
                     data-testid="webhook-restrictions-doc-link"
                   >

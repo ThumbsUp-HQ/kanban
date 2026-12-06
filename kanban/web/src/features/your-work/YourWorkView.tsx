@@ -225,7 +225,7 @@ export function YourWorkViewInner(): JSX.Element {
           <div className="your-work-title-row">
             <h1 className="your-work-title">Your work</h1>
             <StudioDocLink
-              href="/docs/user-tasks-and-qa-matrix"
+              href="/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section"
               label="Your Work Guide ->"
               testId="your-work-doc-link"
             />

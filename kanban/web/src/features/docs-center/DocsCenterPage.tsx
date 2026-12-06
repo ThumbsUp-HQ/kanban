@@ -548,6 +548,7 @@ export function DocsCenterPage(): JSX.Element {
             <DocMarkdownViewer
               content={chapter.content}
               testId="docs-markdown-viewer"
+              activeAnchor={activeAnchor}
               onNavigateSection={(secId) => {
                 void navigate(`/docs/${chapter.slug}#${secId}`);
                 scrollToAnchor(secId);

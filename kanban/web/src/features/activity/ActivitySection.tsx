@@ -259,7 +259,7 @@ export function ActivitySection({
             Activity
           </h2>
           <StudioDocLink
-            href="/docs/ticket-screen-and-work-item-features#activity-stream-and-audit-ledger"
+            href="/docs/ticket-screen-and-work-item-features#4-tab-activity-feed-and-audit-history"
             label="Audit Ledger ->"
             testId="activity-section-doc-link"
           />

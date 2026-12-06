@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { FieldHelpHint } from './FieldHelpHint';
 import { StudioDocLink } from './StudioDocLink';
+import type { DocSectionHref } from '../../features/docs-center/docsService';
 import { createHintController, type HintClock } from '../emoji/hintTiming';
 import { registerShellPanel, ShellPanelsProvider, useShellPanels } from '../../app/shellPanels';
 
@@ -63,6 +64,7 @@ describe('FieldHelpHint Component', () => {
         title="Display Name"
         summary="The human-readable label."
         testId="test-name-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -79,6 +81,7 @@ describe('FieldHelpHint Component', () => {
         summary="Custom summary"
         ariaLabel="Learn more about Custom Title"
         testId="custom-aria-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -92,6 +95,7 @@ describe('FieldHelpHint Component', () => {
         title="Field Flavor"
         summary="Execution paradigm governing compute."
         testId="flavor-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -130,6 +134,7 @@ describe('FieldHelpHint Component', () => {
         summary="Execution paradigm governing compute."
         testId="flavor-hint"
         tabbable={true}
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -155,6 +160,7 @@ describe('FieldHelpHint Component', () => {
         summary="Unique lowercase identifier."
         controller={ctrl}
         testId="slug-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -187,6 +193,7 @@ describe('FieldHelpHint Component', () => {
         summary="Testing hover bridge grace period."
         controller={ctrl}
         testId="bridge-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -231,6 +238,7 @@ describe('FieldHelpHint Component', () => {
         title="Escape Test"
         summary="Dismiss test."
         testId="escape-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -253,6 +261,7 @@ describe('FieldHelpHint Component', () => {
         title="Escape Popover Test"
         summary="Dismiss inside popover."
         testId="escape-popover-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -282,6 +291,7 @@ describe('FieldHelpHint Component', () => {
         summary="Available flavors"
         validValues={values}
         testId="values-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -309,6 +319,7 @@ describe('FieldHelpHint Component', () => {
         summary="Execution tiers"
         validValues={valuesRecord}
         testId="dict-values-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -330,6 +341,7 @@ describe('FieldHelpHint Component', () => {
         example="issue.state === 'DONE' ? 100 : 0"
         caution="Cannot access external network."
         testId="blocks-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -350,6 +362,7 @@ describe('FieldHelpHint Component', () => {
         summary="Inactivity timeout."
         defaultValue="30 minutes"
         testId="default-val-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -365,12 +378,13 @@ describe('FieldHelpHint Component', () => {
     expect(defaultBlock.querySelector('.field-help-hint-code')?.textContent).toBe('30 minutes');
   });
 
-  it('renders More info -> footer link defaulting to /docs/custom-fields', () => {
+  it('renders More info -> footer link with required section docHref', () => {
     render(
       <FieldHelpHint
         title="Default Link"
         summary="Summary."
         testId="default-link-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -379,7 +393,9 @@ describe('FieldHelpHint Component', () => {
     });
 
     const link = screen.getByTestId('default-link-hint-doc-link');
-    expect(link.getAttribute('href')).toBe('/docs/custom-fields');
+    expect(link.getAttribute('href')).toBe(
+      '/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear',
+    );
     expect(link.textContent).toContain('More info ->');
   });
 
@@ -407,6 +423,7 @@ describe('FieldHelpHint Component', () => {
         title="Toggle Test"
         summary="Click toggling."
         testId="toggle-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -431,6 +448,7 @@ describe('FieldHelpHint Component', () => {
         title="Touch Test"
         summary="Touch toggle."
         testId="touch-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -457,7 +475,8 @@ describe('FieldHelpHint Component', () => {
           title="Outside Test"
           summary="Dismiss outside."
           testId="outside-hint"
-        />
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+      />
       </div>,
     );
 
@@ -480,6 +499,7 @@ describe('FieldHelpHint Component', () => {
         title="Tab Test"
         summary="Tabbing."
         testId="tab-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -504,6 +524,7 @@ describe('FieldHelpHint Component', () => {
         title="Position Test"
         summary="Reposition on scroll/resize."
         testId="pos-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -527,6 +548,7 @@ describe('FieldHelpHint Component', () => {
         title="Pointer Focus Test"
         summary="Pointer down suppresses duplicate focus open."
         testId="pointer-focus-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -548,6 +570,7 @@ describe('FieldHelpHint Component', () => {
         title="Blur Target Test"
         summary="Blur to related target."
         testId="blur-target-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -592,6 +615,7 @@ describe('FieldHelpHint Component', () => {
         title="Outside Blur Test"
         summary="Blur to outside element."
         testId="outside-blur-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -616,6 +640,7 @@ describe('FieldHelpHint Component', () => {
         title="Shift Tab Cycle Test"
         summary="Shift Tab closes popover cleanly."
         testId="shift-tab-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -640,6 +665,7 @@ describe('FieldHelpHint Component', () => {
         title="Tab Cycle Test"
         summary="Tab closes popover."
         testId="tab-cycle-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -665,6 +691,7 @@ describe('FieldHelpHint Component', () => {
       <FieldHelpHint
         title="No TestId"
         summary="Testing fallback test ids."
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -719,7 +746,7 @@ describe('FieldHelpHint Component', () => {
           <FieldHelpHint
             title="Focus Test"
             summary="Testing trigger focus restoration."
-            docHref="/docs/custom-fields"
+            docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
             testId="focus-test-hint"
           />
         </div>
@@ -747,6 +774,7 @@ describe('FieldHelpHint Component', () => {
         summary="Testing suppress focus attribute."
         validValues={[{ label: '', description: 'empty label test' }]}
         testId="suppress-attr-hint"
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
       />,
     );
 
@@ -763,8 +791,9 @@ describe('FieldHelpHint Component', () => {
       <ShellPanelsProvider>
         <FieldHelpHint
           title="No Href"
-          summary="No docHref provided."
+          summary="Verified docHref provided."
           validValues={[{ label: '', description: 'index key test' }]}
+          docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
           testId="no-href-hint"
         />
       </ShellPanelsProvider>,
@@ -798,7 +827,8 @@ describe('FieldHelpHint Component', () => {
           defaultValue="PROJ"
           forControlId="ctrl-help-input"
           testId="ctrl-help-hint"
-        />
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+      />
       </div>,
     );
 
@@ -846,13 +876,15 @@ describe('FieldHelpHint Component', () => {
           summary="Linked without existing helper."
           forControlId="sole-help-input"
           testId="sole-help-hint"
-        />
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+      />
         <FieldHelpHint
           title="Missing Input"
           summary="No control exists in DOM."
           forControlId="nonexistent-control-id"
           testId="missing-help-hint"
-        />
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+      />
       </div>,
     );
 
@@ -876,7 +908,8 @@ describe('FieldHelpHint Component', () => {
             title="Close Test"
             summary="Testing panel close focus suppression."
             testId="close-test-hint"
-          />
+        docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+      />
           <button type="button" onClick={() => { openPanel('help'); }} data-testid="open-panel-btn">
             Open
           </button>
@@ -913,12 +946,12 @@ describe('FieldHelpHint Component', () => {
 
 describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
   it('renders cleanly with default props and .kb-studio-doc-link class', () => {
-    render(<StudioDocLink href="/wiki/agents" />);
+    render(<StudioDocLink href="/docs/multi-provider-ai-engine-and-runners#agent-definitions-studio" />);
 
     const link = screen.getByTestId('studio-doc-link');
     expect(link).toBeDefined();
     expect(link.className).toBe('kb-studio-doc-link');
-    expect(link.getAttribute('href')).toBe('/wiki/agents');
+    expect(link.getAttribute('href')).toBe('/docs/multi-provider-ai-engine-and-runners#agent-definitions-studio');
     expect(link.getAttribute('aria-label')).toBe('Documentation ->');
     expect(link.textContent).toContain('Documentation ->');
   });
@@ -926,7 +959,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
   it('renders with custom title, label, testId, and className', () => {
     render(
       <StudioDocLink
-        href="/wiki/governance"
+        href="/docs/role-and-permission-matrix#granular-rbac-policy-builder"
         title="Custom Governance Title"
         label="Learn Governance ->"
         testId="custom-studio-link"
@@ -938,7 +971,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
     expect(link).toBeDefined();
     expect(link.className).toContain('kb-studio-doc-link');
     expect(link.className).toContain('custom-modifier');
-    expect(link.getAttribute('href')).toBe('/wiki/governance');
+    expect(link.getAttribute('href')).toBe('/docs/role-and-permission-matrix#granular-rbac-policy-builder');
     expect(link.getAttribute('aria-label')).toBe('Custom Governance Title');
     expect(link.textContent).toContain('Learn Governance ->');
   });
@@ -949,7 +982,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
       return (
         <div>
           <StudioDocLink
-            href="/wiki/ai-providers"
+            href="/docs/multi-provider-ai-engine-and-runners#ai-providers-and-token-caps-studio"
             title="AI Providers Guide"
             testId="panel-studio-link"
           />
@@ -976,7 +1009,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
     expect(idElem.textContent).toBe('help');
     const argElem = screen.getByTestId('help-panel-arg');
     expect(JSON.parse(argElem.textContent || '{}')).toEqual({
-      href: '/wiki/ai-providers',
+      href: '/docs/multi-provider-ai-engine-and-runners#ai-providers-and-token-caps-studio',
       title: 'AI Providers Guide',
     });
   });
@@ -987,20 +1020,20 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
 
       const { unmount } = render(
         <StudioDocLink
-          href="/wiki/security"
+          href="/docs/zero-trust-security-and-access-visibility#overview"
           title="Security Guide"
           testId={`theme-test-${theme}`}
         />,
       );
 
       const link = screen.getByTestId(`theme-test-${theme}`);
-      expect(link.getAttribute('href')).toBe('/wiki/security');
+      expect(link.getAttribute('href')).toBe('/docs/zero-trust-security-and-access-visibility#overview');
 
       act(() => {
         fireEvent.click(link);
       });
 
-      expect(link.getAttribute('href')).toBe('/wiki/security');
+      expect(link.getAttribute('href')).toBe('/docs/zero-trust-security-and-access-visibility#overview');
       unmount();
     }
     document.documentElement.removeAttribute('data-theme');
@@ -1036,7 +1069,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
         summary="Select a token scope."
         validValues={['read', 'write', 'admin']}
         example="scope:read"
-        docHref="javascript:alert(1)"
+        docHref={"javascript:alert(1)" as unknown as DocSectionHref}
         testId="kan596-help"
       />,
     );
@@ -1061,7 +1094,7 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
           controller={ctrl}
           title="Unsafe Link"
           summary="Checks docHref allowlist."
-          docHref={unsafeHref}
+          docHref={unsafeHref as unknown as DocSectionHref}
           testId="unsafe-doc-help"
         />,
       );
@@ -1069,5 +1102,39 @@ describe('StudioDocLink Component and Theme Tokens (KAN-441)', () => {
       expect(screen.queryByTestId('unsafe-doc-help-doc-link')).toBeNull();
       unmount();
     }
+  });
+
+  it('KAN-607: restores focus to linked forControlId on Escape and keeps popover open when blurring to trigger', () => {
+    const ctrl = createHintController();
+    render(
+      <div>
+        <input id="linked-api-field" type="text" aria-label="Linked field" />
+        <FieldHelpHint
+          controller={ctrl}
+          forControlId="linked-api-field"
+          title="Linked Field"
+          summary="Bound to an input control."
+          docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+          testId="linked-field-hint"
+        />
+      </div>,
+    );
+
+    const input = document.getElementById('linked-api-field') as HTMLInputElement;
+    const trigger = screen.getByTestId('linked-field-hint');
+    input.focus();
+    fireEvent.keyDown(input, { key: 'F1' });
+    expect(screen.getByTestId('linked-field-hint-popover')).toBeDefined();
+
+    // Blur from linked control directly onto trigger -> popover remains open
+    fireEvent.blur(input, { relatedTarget: trigger });
+    expect(screen.getByTestId('linked-field-hint-popover')).toBeDefined();
+
+    // Escape restores focus to linked control when focus is elsewhere
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('linked-field-hint-popover')).toBeNull();
+    expect(document.activeElement).toBe(input);
   });
 });

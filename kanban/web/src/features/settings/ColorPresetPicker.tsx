@@ -8,6 +8,7 @@
 
 import React, { type JSX } from 'react';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import type { DocSectionHref } from '../../features/docs-center/docsService';
 import './ColorPresetPicker.css';
 
 export interface ColorPreset {
@@ -48,7 +49,7 @@ export interface ColorPresetPickerProps {
   testId?: string;
   disabled?: boolean;
   defaultValue?: string;
-  docHref?: string;
+  docHref?: DocSectionHref;
   helpTitle?: string;
   helpSummary?: string;
   showHelpHint?: boolean;

@@ -221,7 +221,9 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
     expect(popover.textContent).toContain('Custom Role');
 
     const docLink = screen.getByTestId<HTMLAnchorElement>('role-label-help-doc-link');
-    expect(docLink.getAttribute('href')).toBe('/docs/custom-fields');
+    expect(docLink.getAttribute('href')).toBe(
+      '/docs/role-and-permission-matrix#granular-rbac-policy-builder',
+    );
   });
 
   it('dismisses popover on Escape key and restores focus to trigger button', async () => {
@@ -264,7 +266,7 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
         defaultValue="Guest"
         helpTitle="Role Guidance"
         helpSummary="Custom roles help summary."
-        docHref="/docs/roles"
+        docHref="/docs/role-and-permission-matrix#workspace-level-roles"
         showHelpHint={true}
       />,
     );
@@ -282,7 +284,9 @@ describe('RoleLabelPicker Component (KAN-83, KAN-502)', () => {
     expect(popover.textContent).toContain('Role Guidance');
     expect(popover.textContent).toContain('Custom roles help summary.');
     const docLink = screen.getByTestId<HTMLAnchorElement>('role-label-help-doc-link');
-    expect(docLink.getAttribute('href')).toBe('/docs/roles');
+    expect(docLink.getAttribute('href')).toBe(
+      '/docs/role-and-permission-matrix#workspace-level-roles',
+    );
 
     // Hide help hint when showHelpHint is false
     rerender(

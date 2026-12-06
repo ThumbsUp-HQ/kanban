@@ -2,13 +2,14 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { ApiProblem } from '../../api/problem';
+import { isDocSectionHref, type DocSectionHref } from '../../features/docs-center/docsService';
 
 export interface ErrorHelpEntry {
   code: string;
   title: string;
   summary: string;
   remediation: string;
-  docHref: string;
+  docHref: DocSectionHref;
   isAal2StepUp: boolean;
 }
 
@@ -48,7 +49,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     title: 'Authentication Required',
     summary: 'Your session is missing or has expired.',
     remediation: 'Please log in again to renew your session credentials.',
-    docHref: '/docs/multi-card-authentication-studio',
+    docHref: '/docs/multi-card-authentication-studio#multi-card-login-experience',
     isAal2StepUp: false,
   },
   FORBIDDEN: {
@@ -57,7 +58,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'Your account role or token lacks permission for this operation.',
     remediation:
       'Request role elevation or appropriate permissions from your workspace administrator.',
-    docHref: '/docs/role-and-permission-matrix',
+    docHref: '/docs/role-and-permission-matrix#master-capability-matrix',
     isAal2StepUp: false,
   },
   INSUFFICIENT_SCOPE: {
@@ -76,7 +77,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'Your effective role or capability bitmask does not include the required capability.',
     remediation:
       'Contact your project administrator to update your project role assignments.',
-    docHref: '/docs/role-and-permission-matrix',
+    docHref: '/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence',
     isAal2StepUp: false,
   },
   KEY_SCOPE_VIOLATION: {
@@ -105,7 +106,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'The target column has reached its Hard Work-In-Progress (WIP) limit.',
     remediation:
       'Move existing work items to Done or another column, or adjust column WIP limits in Project Settings.',
-    docHref: '/docs/enterprise-whitespace-and-kanban-board#wip-limits',
+    docHref: '/docs/enterprise-whitespace-and-kanban-board#workflow-states-and-wip-limits',
     isAal2StepUp: false,
   },
   GATE_TIMEOUT: {
@@ -115,7 +116,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'A synchronous workflow validator or transition gate exceeded its execution timeout.',
     remediation:
       'Check external webhook or custom validator script latency and retry.',
-    docHref: '/docs/scripted-workflows-and-transition-helpers',
+    docHref: '/docs/scripted-workflows-and-transition-helpers#failure-policies',
     isAal2StepUp: false,
   },
   SCRIPT_RECURSION_BLOCKED: {
@@ -125,7 +126,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'Re-entrant script call to test-execute or dry-run was blocked by recursion guard.',
     remediation:
       'Ensure custom fields or workflow scripts do not invoke nested dry-run execution.',
-    docHref: '/docs/custom-scripts-and-json-security-architecture',
+    docHref: '/docs/custom-scripts-and-json-security-architecture#re-entrancy-and-recursion-blocking',
     isAal2StepUp: false,
   },
   INVALID_UTF8_SURROGATE: {
@@ -135,7 +136,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'Payload contains invalid UTF-16 lone surrogate code points (0xD800-0xDFFF).',
     remediation:
       'Cleanse raw pasted text or binary strings of lone surrogates before submitting.',
-    docHref: '/docs/canonical-markdown-and-safe-media-pipeline',
+    docHref: '/docs/canonical-markdown-and-safe-media-pipeline#unicode-lone-surrogate-rejection',
     isAal2StepUp: false,
   },
   JSON_DEPTH_EXCEEDED: {
@@ -144,7 +145,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'JSON payload nesting depth exceeds the 32-level security limit.',
     remediation:
       'Flatten nested structures before submitting custom field values or API bodies.',
-    docHref: '/docs/custom-scripts-and-json-security-architecture',
+    docHref: '/docs/custom-scripts-and-json-security-architecture#non-recursive-iterative-structural-validation',
     isAal2StepUp: false,
   },
   JSON_KEYS_EXCEEDED: {
@@ -153,7 +154,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'JSON payload object key count exceeds the 5,000-key limit.',
     remediation:
       'Split large JSON dictionary payloads into smaller batches or files.',
-    docHref: '/docs/custom-scripts-and-json-security-architecture',
+    docHref: '/docs/custom-scripts-and-json-security-architecture#non-recursive-iterative-structural-validation',
     isAal2StepUp: false,
   },
   PAYLOAD_TOO_LARGE: {
@@ -162,7 +163,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'Request body exceeds the maximum allowed payload size limit.',
     remediation:
       'Reduce attachment size or payload body content before retrying.',
-    docHref: '/docs/custom-scripts-and-json-security-architecture',
+    docHref: '/docs/custom-scripts-and-json-security-architecture#streaming-body-size-caps',
     isAal2StepUp: false,
   },
   BLAST_RADIUS_CHANGED: {
@@ -172,7 +173,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'The entity graph changed since the deletion preview was computed.',
     remediation:
       'Re-run preview to inspect updated blast radius and confirm deletion.',
-    docHref: '/docs/production-promotion-and-backup-runbook',
+    docHref: '/docs/ticket-screen-and-work-item-features#blast-radius-deletion-warning-modal',
     isAal2StepUp: false,
   },
   MANIFEST_MISMATCH: {
@@ -182,7 +183,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'The custom field manifest SHA-256 changed since opening.',
     remediation:
       'Reload the definition to review recent changes before approving.',
-    docHref: '/docs/admin-custom-scripted-fields-and-sandbox',
+    docHref: '/docs/admin-custom-scripted-fields-and-sandbox#cryptographic-signature-integrity-requirements',
     isAal2StepUp: false,
   },
   VALIDATION_FAILED: {
@@ -192,7 +193,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'One or more request parameters or form fields failed schema validation.',
     remediation:
       'Check the highlighted fields for format errors, missing values, or range violations.',
-    docHref: '/docs/rest-api-architecture-and-openapi-guide',
+    docHref: '/docs/rest-api-architecture-and-openapi-guide#consistent-rfc-7807-error-responses',
     isAal2StepUp: false,
   },
   VALIDATION_ERROR: {
@@ -201,7 +202,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     summary: 'Request payload failed validation constraints.',
     remediation:
       'Check parameter types and constraints and correct offending values.',
-    docHref: '/docs/rest-api-architecture-and-openapi-guide',
+    docHref: '/docs/rest-api-architecture-and-openapi-guide#consistent-rfc-7807-error-responses',
     isAal2StepUp: false,
   },
   RATE_LIMITED: {
@@ -209,7 +210,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     title: 'Rate Limit Exceeded',
     summary: 'Too many requests in the current window.',
     remediation: 'Please wait a moment before retrying the operation.',
-    docHref: '/docs/zero-trust-security-and-access-visibility',
+    docHref: '/docs/zero-trust-security-and-access-visibility#stride-threat-mitigation-matrix',
     isAal2StepUp: false,
   },
   NOT_FOUND: {
@@ -219,7 +220,7 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
       'The requested resource was not found or you do not have access to view it.',
     remediation:
       'Verify the URL or identifier. If the object exists, ensure your account has read access.',
-    docHref: '/docs/zero-trust-security-and-access-visibility',
+    docHref: '/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense',
     isAal2StepUp: false,
   },
 };
@@ -230,7 +231,7 @@ export const DEFAULT_ERROR_HELP: ErrorHelpEntry = {
   summary: 'Review the error details and open the platform documentation for troubleshooting steps.',
   remediation:
     'Consult platform logs in Admin Diagnostics Studio or contact your system administrator.',
-  docHref: '/docs/admin-diagnostics-and-link-inspector-studio',
+  docHref: '/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation',
   isAal2StepUp: false,
 };
 
@@ -240,11 +241,12 @@ function catalogEntry(key: string): ErrorHelpEntry {
 
 function applyOverrides(base: ErrorHelpEntry, errorOrMessage: unknown, codeOverride?: string): ErrorHelpEntry {
   const isProb = errorOrMessage instanceof ApiProblem;
+  const probHref = isProb ? errorOrMessage.docHref : undefined;
   return {
     ...base,
     code: codeOverride ?? base.code,
     summary: isProb && errorOrMessage.helpSummary ? errorOrMessage.helpSummary : base.summary,
-    docHref: isProb && errorOrMessage.docHref ? errorOrMessage.docHref : base.docHref,
+    docHref: isDocSectionHref(probHref) ? probHref : base.docHref,
   };
 }
 

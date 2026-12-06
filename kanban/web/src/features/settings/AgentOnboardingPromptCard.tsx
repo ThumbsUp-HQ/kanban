@@ -126,7 +126,7 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         </div>
         <div className="kb-agent-onboarding-header-actions">
           <StudioDocLink
-            href="/docs/multi-provider-ai-engine-and-runners#agent-onboarding"
+            href="/docs/multi-provider-ai-engine-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt"
             title="Agent Onboarding Documentation"
             testId="agent-onboarding-doc-link"
           />

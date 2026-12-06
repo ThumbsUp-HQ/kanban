@@ -346,7 +346,7 @@ describe('DryRunDrawer (KB-P5-24)', () => {
         const docLink = screen.getByTestId('dry-run-doc-link');
         expect(docLink).toBeDefined();
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/scripted-workflows-and-transition-helpers#dry-run-simulation',
+          '/docs/scripted-workflows-and-transition-helpers#the-non-persistent-dry-run-drawer',
         );
         expect(docLink.getAttribute('aria-label')).toBe('Workflow Dry-Run Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
@@ -393,7 +393,7 @@ describe('DryRunDrawer (KB-P5-24)', () => {
 
         const panel = screen.getByTestId('in-app-help-panel');
         expect(panel.textContent).toContain(
-          '/docs/scripted-workflows-and-transition-helpers#dry-run-simulation',
+          '/docs/scripted-workflows-and-transition-helpers#the-non-persistent-dry-run-drawer',
         );
       } finally {
         unregister();
@@ -446,7 +446,7 @@ describe('DryRunDrawer (KB-P5-24)', () => {
       const docLink = popover.querySelector('a');
       expect(docLink).not.toBeNull();
       expect(docLink?.getAttribute('href')).toBe(
-        '/docs/scripted-workflows-and-transition-helpers#dry-run-simulation',
+        '/docs/scripted-workflows-and-transition-helpers#the-non-persistent-dry-run-drawer',
       );
     });
 

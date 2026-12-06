@@ -1031,7 +1031,7 @@ export function CustomFieldDefinitionEditor({
             <div>
               <strong>Standalone Mode Active:</strong> Scalar (&lt;1ms), Formula (&lt;5ms), and WebAssembly (&lt;25ms) work out of the box in Standalone mode.{' '}
               <a
-                href="/docs/Guide-Custom-Fields"
+                href="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
                 className="custom-field-callout-link"
                 data-testid="link-guide-custom-fields"
               >

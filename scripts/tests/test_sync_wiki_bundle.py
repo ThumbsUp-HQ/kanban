@@ -14,8 +14,13 @@ if TYPE_CHECKING:
 
 
 def test_slugify_and_sanitize_dashes() -> None:
-    """Verify anchor slug generation and Unicode dash sanitization."""
-    assert sync_wiki_bundle.slugify("1. Hello [World](https://example.com) `code`!") == "hello"
+    """Verify anchor slug generation (unwrapping inline code) and Unicode dash sanitization."""
+    assert sync_wiki_bundle.slugify("1. Hello [World](https://example.com) `code`!") == "hello-code"
+    assert sync_wiki_bundle.slugify("1. `text`") == "text"
+    assert (
+        sync_wiki_bundle.slugify("Envelope Encryption (`MASTER_KEK`)")
+        == "envelope-encryption-master-kek"
+    )
     assert sync_wiki_bundle.slugify("Role & Permission_Matrix") == "role-permission-matrix"
     assert sync_wiki_bundle.slugify("!!!") == "section"
     assert sync_wiki_bundle.sanitize_dashes("a\u2014b\u2013c") == "a-b-c"
@@ -50,8 +55,13 @@ def test_extract_sections_and_summary_branches() -> None:
         "# [Guide] First Title\n\n"
         "First sentence of summary\n"
         "second line of summary.\n\n"
+        "```bash\n"
+        "# Comment inside code fence must not become heading\n"
+        "## Also ignored\n"
+        "```\n"
         "# Ignored Duplicate H1\n"
         "## 1. Setup `Step`\n"
+        "### Deep Detail\n"
         "### Deep Detail\n"
         "Later paragraph ignored for summary.\n"
     )
@@ -61,6 +71,7 @@ def test_extract_sections_and_summary_branches() -> None:
     assert sections == [
         {"id": "setup-step", "title": "1. Setup Step", "level": 2},
         {"id": "deep-detail", "title": "Deep Detail", "level": 3},
+        {"id": "deep-detail-2", "title": "Deep Detail", "level": 3},
     ]
 
     md_eof_paragraph = "# Simple Title\nSummary right at EOF without blank line."

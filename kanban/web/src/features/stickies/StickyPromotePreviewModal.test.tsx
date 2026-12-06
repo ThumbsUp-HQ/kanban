@@ -365,7 +365,7 @@ describe('StickyPromotePreviewModal', () => {
 
       const docLink = screen.getByTestId('sticky-promote-doc-link');
       expect(docLink).toBeDefined();
-      expect(docLink.getAttribute('href')).toBe('/docs/hierarchical-docs-and-stickies-with-smart-promotion');
+      expect(docLink.getAttribute('href')).toBe('/docs/hierarchical-docs-and-stickies-with-smart-promotion#the-promotion-workflow-and-preview-modal');
       expect(docLink.textContent).toContain('Promotion Guide ->');
       expect(docLink.getAttribute('aria-label')).toBe('Promotion Guide ->');
 
@@ -417,7 +417,7 @@ describe('StickyPromotePreviewModal', () => {
         const helpDrawer = screen.getByTestId('in-app-help-drawer');
         expect(helpDrawer).toBeDefined();
         expect(helpDrawer.textContent).toContain(
-          '/docs/hierarchical-docs-and-stickies-with-smart-promotion',
+          '/docs/hierarchical-docs-and-stickies-with-smart-promotion#the-promotion-workflow-and-preview-modal',
         );
 
         // Modal remains open and functional
@@ -540,7 +540,7 @@ describe('StickyPromotePreviewModal', () => {
 
       // Verify StudioDocLink placement and props
       expect(content).toContain('<StudioDocLink');
-      expect(content).toContain('href="/docs/hierarchical-docs-and-stickies-with-smart-promotion"');
+      expect(content).toContain('href="/docs/hierarchical-docs-and-stickies-with-smart-promotion#the-promotion-workflow-and-preview-modal"');
       expect(content).toContain('label="Promotion Guide ->"');
       expect(content).toContain('testId="sticky-promote-doc-link"');
     });

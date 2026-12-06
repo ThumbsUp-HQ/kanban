@@ -2061,7 +2061,7 @@ export function ProjectSettingsPage(): JSX.Element {
           </p>
         </div>
         <StudioDocLink
-          href="/docs/ticket-screen-and-work-item-features"
+          href="/docs/enterprise-whitespace-and-kanban-board#project-settings-studio-10-tabs-and-governance"
           title="Project Settings Documentation"
           testId="project-settings-doc-link"
         />
@@ -2176,7 +2176,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         title="Project Name"
                         summary="Human-readable project name displayed across project boards and navigation."
                         defaultValue="My Project"
-                        docHref="/docs/ticket-screen-and-work-item-features"
+                        docHref="/docs/studio-configuration-reference#project-studio-configuration-table"
                         testId="proj-name-help"
                       />
                     </div>
@@ -2200,7 +2200,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         title="Description"
                         summary="Markdown-formatted project summary and scope guidelines."
                         defaultValue="None (blank)"
-                        docHref="/docs/ticket-screen-and-work-item-features"
+                        docHref="/docs/studio-configuration-reference#project-studio-configuration-table"
                         testId="proj-desc-help"
                       />
                     </div>
@@ -2300,7 +2300,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     title="Agent-Safe Sequence Numbering"
                     summary="Automatically skips culturally or technically ambiguous issue numbers (13, 69, 88, 404, 420, 666, 1337, 1488) in this project."
                     defaultValue="Inherits Workspace Default (Enabled)"
-                    docHref="/docs/ticket-screen-and-work-item-features"
+                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
                     testId="proj-skip-seq-help"
                   />
                 </div>
@@ -2345,7 +2345,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     defaultValue="Inherit (Agent Default)"
                     validValues={['1000 to 600000 ms (up to 10 minutes)']}
                     example="60000"
-                    docHref="/docs/scripted-workflows-and-transition-helpers"
+                    docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
                     testId="proj-default-gate-timeout-help"
                   />
                 </div>
@@ -2671,7 +2671,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         title="Sort Order"
                         summary="Numeric sequence ordering determining column position on the Kanban board (lower numbers appear first)."
                         defaultValue="Auto (+10)"
-                        docHref="/docs/studio-configuration-reference#workflow-states"
+                        docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
                         testId="state-sort-order-help"
                       />
                     </div>
@@ -2697,7 +2697,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         summary="Soft WIP limit provides a visual warning indicator when card concurrency exceeds the threshold without blocking issue transitions."
                         defaultValue="0 (unconstrained / unlimited)"
                         validValues={['0 for unlimited, or positive integer (e.g. 5)']}
-                        docHref="/docs/studio-configuration-reference#workflow-states"
+                        docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
                         testId="state-wip-soft-help"
                       />
                     </div>
@@ -2728,7 +2728,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         summary="Hard WIP limit enforces a strict concurrency gate that actively blocks transitions into this state once reached."
                         defaultValue="0 (unconstrained / unlimited)"
                         validValues={['0 for unlimited, or positive integer >= soft WIP limit']}
-                        docHref="/docs/studio-configuration-reference#workflow-states"
+                        docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
                         testId="state-wip-hard-help"
                       />
                     </div>

@@ -253,7 +253,7 @@ function DryRunDrawerInner({
           </h3>
           <div className="dry-run-header-actions">
             <StudioDocLink
-              href="/docs/scripted-workflows-and-transition-helpers#dry-run-simulation"
+              href="/docs/scripted-workflows-and-transition-helpers#the-non-persistent-dry-run-drawer"
               title="Workflow Dry-Run Documentation"
               testId="dry-run-doc-link"
             />
@@ -321,7 +321,7 @@ function DryRunDrawerInner({
                   title="Issue Key"
                   summary="Simulates workflow transition execution against an existing issue's live state without committing changes to the database, whereas sample ticket mode executes against an ephemeral synthetic payload."
                   example="KAN-142"
-                  docHref="/docs/scripted-workflows-and-transition-helpers#dry-run-simulation"
+                  docHref="/docs/scripted-workflows-and-transition-helpers#the-non-persistent-dry-run-drawer"
                   testId="dry-run-issue-key-help"
                 />
               </div>

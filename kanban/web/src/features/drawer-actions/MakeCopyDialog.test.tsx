@@ -276,7 +276,7 @@ describe('MakeCopyDialog (KB-P3-43, S7.2 8n)', () => {
       const docLink = screen.getByTestId('make-copy-doc-link');
       expect(docLink).toBeDefined();
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/ticket-screen-and-work-item-features#duplication-and-copying',
+        '/docs/ticket-screen-and-work-item-features#postgresql-issue-copy-and-deep-subtree-duplication-procedure',
       );
       expect(docLink.textContent).toContain('Duplication Guide ->');
       expect(docLink.closest('.modal-header-actions')).not.toBeNull();
@@ -340,7 +340,7 @@ describe('MakeCopyDialog (KB-P3-43, S7.2 8n)', () => {
 
       expect(panelPayload).toBeDefined();
       expect(panelPayload?.href).toBe(
-        '/docs/ticket-screen-and-work-item-features#duplication-and-copying',
+        '/docs/ticket-screen-and-work-item-features#postgresql-issue-copy-and-deep-subtree-duplication-procedure',
       );
       unregister();
     });

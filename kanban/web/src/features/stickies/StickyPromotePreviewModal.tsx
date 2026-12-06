@@ -147,7 +147,7 @@ export function StickyPromotePreviewModal({
           </h2>
           <div className="sticky-promote-modal__header-actions">
             <StudioDocLink
-              href="/docs/hierarchical-docs-and-stickies-with-smart-promotion"
+              href="/docs/hierarchical-docs-and-stickies-with-smart-promotion#the-promotion-workflow-and-preview-modal"
               label="Promotion Guide ->"
               testId="sticky-promote-doc-link"
             />

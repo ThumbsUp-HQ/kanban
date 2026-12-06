@@ -345,7 +345,7 @@ describe('CreateWorkspaceModal & suggestWorkspaceSlug', () => {
       // Verify documentation deep-link
       const docLink = popover.querySelector('a.field-help-hint-link');
       expect(docLink).not.toBeNull();
-      expect(docLink?.getAttribute('href')).toBe('/docs/studio-configuration-reference#workspaces');
+      expect(docLink?.getAttribute('href')).toBe('/docs/studio-configuration-reference#workspace-studio-configuration-table');
     });
 
     it('dismisses FieldHelpHint popover on Escape without closing parent CreateWorkspaceModal dialog', async () => {

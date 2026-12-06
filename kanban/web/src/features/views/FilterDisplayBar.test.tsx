@@ -616,7 +616,7 @@ describe('FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f)', () => {
 
       // Documentation link
       const docLink = screen.getByTestId('group-by-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board');
+      expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board#board-view-layoutboard');
 
       // Dismiss on Escape key on trigger
       fireEvent.keyDown(groupHelp, { key: 'Escape' });
@@ -662,7 +662,7 @@ describe('FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f)', () => {
 
       // Documentation link
       const docLink = screen.getByTestId('subgroup-by-help-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board');
+      expect(docLink.getAttribute('href')).toBe('/docs/enterprise-whitespace-and-kanban-board#board-view-layoutboard');
 
       // Dismiss on Escape key on trigger
       fireEvent.keyDown(subGroupHelp, { key: 'Escape' });

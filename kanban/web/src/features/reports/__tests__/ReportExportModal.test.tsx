@@ -413,7 +413,9 @@ describe('ReportTemplateStudioModal', () => {
       ),
     ).toBeDefined();
     const docLink = screen.getByText('More info ->');
-    expect(docLink.getAttribute('href')).toBe('/docs/studio-configuration-reference');
+    expect(docLink.getAttribute('href')).toBe(
+      '/docs/security-and-stride-threat-matrix#e7---media-proxy-attachments-importersexporters',
+    );
   });
 
   it('preserves manually customized slug when changing name in ReportTemplateStudioModal', () => {
@@ -875,7 +877,9 @@ describe('ReportExportModal', () => {
       });
 
       const docLink = screen.getByTestId('report-export-doc-link');
-      expect(docLink.getAttribute('href')).toBe('/docs/studio-configuration-reference');
+      expect(docLink.getAttribute('href')).toBe(
+        '/docs/ticket-screen-and-work-item-features#csv-and-password-protected-zip-aes-256-import-and-export',
+      );
       expect(docLink.textContent).toContain('Reports Documentation ->');
     });
 

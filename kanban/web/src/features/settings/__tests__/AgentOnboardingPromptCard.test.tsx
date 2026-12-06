@@ -610,7 +610,7 @@ describe('AgentOnboardingPromptCard component', () => {
         const docLink = screen.getByTestId('agent-onboarding-doc-link');
         expect(docLink).toBeDefined();
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/multi-provider-ai-engine-and-runners#agent-onboarding',
+          '/docs/multi-provider-ai-engine-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
         );
         expect(docLink.getAttribute('aria-label')).toBe('Agent Onboarding Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
@@ -655,7 +655,7 @@ describe('AgentOnboardingPromptCard component', () => {
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
         expect(helpPanel.textContent).toContain(
-          '/docs/multi-provider-ai-engine-and-runners#agent-onboarding',
+          '/docs/multi-provider-ai-engine-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
         );
         expect(helpPanel.textContent).toContain('Agent Onboarding Documentation');
 

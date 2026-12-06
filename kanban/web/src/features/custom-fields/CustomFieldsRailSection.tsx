@@ -6,6 +6,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { QueryClientContext, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import type { DocSectionHref } from '../docs-center/docsService';
 import {
   executeCustomField,
   fetchIssueCustomFields,
@@ -26,6 +27,23 @@ export interface CustomFieldsRailSectionProps {
   mode?: 'all' | 'editable' | 'scripted';
   initialValues?: Record<string, unknown> | null | undefined;
   onEditableValueChange?: ((slug: string, value: unknown) => void) | undefined;
+}
+
+const CUSTOM_FIELD_FORMAT_DOC_HREF: Readonly<Record<string, DocSectionHref>> = {
+  text: '/docs/guide-custom-fields#text',
+  number: '/docs/guide-custom-fields#number',
+  badge: '/docs/guide-custom-fields#badge',
+  severity_pill: '/docs/guide-custom-fields#severity-pill',
+  url: '/docs/guide-custom-fields#url',
+  markdown_snippet: '/docs/guide-custom-fields#markdown-snippet',
+  json_table: '/docs/guide-custom-fields#json-table',
+};
+
+const DEFAULT_SCRIPTED_FIELD_DOC_HREF: DocSectionHref =
+  '/docs/guide-custom-fields#all-seven-supported-output-formats-and-schemas';
+
+function resolveScriptedFieldDocHref(outputFormat: string): DocSectionHref {
+  return CUSTOM_FIELD_FORMAT_DOC_HREF[outputFormat] ?? DEFAULT_SCRIPTED_FIELD_DOC_HREF;
 }
 
 const ERROR_CODE_MAP: Record<string, string> = {
@@ -773,7 +791,7 @@ function CustomFieldsRailSectionInner({
                       { label: 'Type', description: def.output_format },
                       { label: 'Required', description: def.is_required ? 'Yes' : 'No' },
                     ]}
-                    docHref={`/docs/custom-fields#${def.slug}`}
+                    docHref="/docs/guide-custom-fields#editable-types"
                     testId={`rail-field-hint-${def.slug}`}
                   />
                 </div>
@@ -848,7 +866,7 @@ function CustomFieldsRailSectionInner({
                         { label: 'Scope', description: def.target_scope ?? 'PROJECT' },
                         { label: 'Mode', description: def.credential_mode ?? 'INVOKING_USER' },
                       ]}
-                      docHref={`/docs/custom-fields#${def.slug}`}
+                      docHref={resolveScriptedFieldDocHref(def.output_format)}
                       testId={`rail-field-hint-${def.slug}`}
                     />
                   </div>

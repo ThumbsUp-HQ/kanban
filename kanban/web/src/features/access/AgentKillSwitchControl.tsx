@@ -99,7 +99,7 @@ export function AgentKillSwitchControl({
             ariaLabel="Agent revocation confirmation security guide"
             summary="Immediately revokes all active agent tokens and session grants on this object. Revocation is non-reversible without explicit administrator re-grant and is recorded in the immutable security audit ledger."
             defaultValue="Active grants retained until explicit revocation"
-            docHref="/docs/zero-trust-security-and-access-visibility"
+            docHref="/docs/multi-provider-ai-engine-and-runners#agent-revocation-and-security-controls"
             testId="hint-agent-kill-switch-confirm"
           />
         </div>
@@ -143,7 +143,7 @@ export function AgentKillSwitchControl({
         ariaLabel="Agent revocation security guide"
         summary="Immediately revokes all active agent tokens and session grants on this object. Revocation is non-reversible without explicit administrator re-grant and is recorded in the immutable security audit ledger."
         defaultValue="Active grants retained until explicit revocation"
-        docHref="/docs/zero-trust-security-and-access-visibility"
+        docHref="/docs/multi-provider-ai-engine-and-runners#agent-revocation-and-security-controls"
         testId="hint-agent-kill-switch"
       />
     </div>

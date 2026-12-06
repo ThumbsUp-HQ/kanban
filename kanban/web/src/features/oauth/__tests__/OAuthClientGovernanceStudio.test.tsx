@@ -1588,7 +1588,7 @@ describe('OAuthClientGovernanceStudio', () => {
       // Verify documentation link
       const docLink = screen.getByTestId('reg-client-type-help-doc-link');
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/three-surface-mcp-server-architecture#oauth-21--pkce',
+        '/docs/three-surface-mcp-server-architecture#oauth-21-pkce',
       );
 
       // Escape closes popover
@@ -1642,7 +1642,7 @@ describe('OAuthClientGovernanceStudio', () => {
       // Verify documentation link
       const docLink = screen.getByTestId('reg-auth-method-help-doc-link');
       expect(docLink.getAttribute('href')).toBe(
-        '/docs/three-surface-mcp-server-architecture#oauth-21--pkce',
+        '/docs/three-surface-mcp-server-architecture#oauth-21-pkce',
       );
 
       // Escape closes popover

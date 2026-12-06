@@ -161,7 +161,7 @@ export function SaveViewModal({
           </h2>
           <div className="kb-save-view-header-actions">
             <StudioDocLink
-              href="/docs/enterprise-whitespace-and-kanban-board#saved-views"
+              href="/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets"
               label="Saved Views Guide ->"
               testId="save-view-doc-link"
             />
@@ -255,7 +255,7 @@ export function SaveViewModal({
                   { label: 'On', description: 'Shared view accessible to all collaborators in the workspace.' },
                 ]}
                 defaultValue="Off (Private to you)"
-                docHref="/docs/enterprise-whitespace-and-kanban-board#saved-views"
+                docHref="/docs/enterprise-whitespace-and-kanban-board#saved-views-and-custom-presets"
                 testId="save-view-shared-help"
               />
             </div>

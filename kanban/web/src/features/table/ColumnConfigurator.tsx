@@ -121,7 +121,7 @@ export function ColumnConfigurator({
             <div className="column-configurator-header-title-wrap">
               <span>Configure Columns</span>
               <StudioDocLink
-                href="/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization"
+                href="/docs/enterprise-whitespace-and-kanban-board#table-view-layouttable"
                 label="Columns Guide ->"
                 testId="column-config-doc-link"
               />
@@ -171,7 +171,7 @@ export function ColumnConfigurator({
                         { label: 'Identifier (Key)', description: 'Immutable unique project issue tracking key.' },
                         { label: 'Summary', description: 'Primary headline describing the work item.' },
                       ]}
-                      docHref="/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization"
+                      docHref="/docs/enterprise-whitespace-and-kanban-board#table-view-layouttable"
                       testId="pinned-columns-help"
                       ariaLabel="Why Key and Summary are pinned"
                     />

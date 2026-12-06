@@ -382,9 +382,14 @@ async def test_aal2_stale_human_readable_and_problem_doc_links() -> None:
 
     # 3. Verify resolve_problem_help fallback
     doc, summary = resolve_problem_help("UNKNOWN_RANDOM_CODE")
-    assert doc == "/docs/admin-diagnostics-and-link-inspector-studio"
+    assert doc == (
+        "/docs/admin-diagnostics-and-link-inspector-studio"
+        "#operational-runbooks-inspections-and-remediation"
+    )
     assert "troubleshooting steps" in summary
 
     doc_404, summary_404 = resolve_problem_help("NOT_FOUND", 404)
-    assert doc_404 == "/docs/zero-trust-security-and-access-visibility"
+    assert doc_404 == (
+        "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense"
+    )
     assert "requested resource was not found" in summary_404

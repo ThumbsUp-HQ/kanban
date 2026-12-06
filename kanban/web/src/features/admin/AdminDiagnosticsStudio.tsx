@@ -426,7 +426,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
           </button>
 
           <StudioDocLink
-            href="/docs/admin-diagnostics-and-link-inspector-studio"
+            href="/docs/admin-diagnostics-and-link-inspector-studio#executive-summary-and-architecture-overview"
             title="Admin Diagnostics and Link Inspector Documentation"
             testId="diagnostics-doc-link"
           />
@@ -449,7 +449,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
               { label: 'DOWN', description: 'Unreachable service, auth failure, or broker disconnected' },
             ]}
             caution="Remediation: Run WS Ping / Refresh Diagnostics, and check container logs & DB/Redis connectivity."
-            docHref="/docs/admin-diagnostics-and-link-inspector-studio"
+            docHref="/docs/admin-diagnostics-and-link-inspector-studio#real-time-telemetry-and-the-7-core-subsystems"
             testId="system-summary-help"
           />
         </h2>
@@ -616,7 +616,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
                 { label: 'DOWN', description: 'Unreachable service, auth failure, or broker disconnected' },
               ]}
               caution="Remediation: Run WS Ping / Refresh Diagnostics, and check container logs & DB/Redis connectivity."
-              docHref="/docs/admin-diagnostics-and-link-inspector-studio"
+              docHref="/docs/admin-diagnostics-and-link-inspector-studio#subsystem-telemetry-breakdown"
               testId="subsystem-health-help"
             />
           </h2>

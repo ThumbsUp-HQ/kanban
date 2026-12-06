@@ -359,7 +359,7 @@ export function DefaultWorkflowHooksStudio({
         </div>
         <div className="default-hooks-header-actions">
           <StudioDocLink
-            href="/docs/scripted-workflows-and-transition-helpers"
+            href="/docs/scripted-workflows-and-transition-helpers#in-transition-gate-ideas-gallery"
             title="Default Workflow Hooks Documentation"
             testId="default-workflow-hooks-doc-link"
           />

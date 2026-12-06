@@ -419,7 +419,7 @@ export function CreateWorkspaceModal({
                 title="Workspace Slug"
                 summary="Unique lowercase alphanumeric URL slug identifying this tenant partition."
                 validValues={['2 to 64 lowercase alphanumeric chars and hyphens']}
-                docHref="/docs/studio-configuration-reference#workspaces"
+                docHref="/docs/studio-configuration-reference#workspace-studio-configuration-table"
                 testId="create-ws-slug-help"
                 forControlId="kb-workspace-slug"
               />

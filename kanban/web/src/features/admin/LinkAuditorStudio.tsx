@@ -371,7 +371,7 @@ export function LinkAuditorStudio(): JSX.Element {
             {scanMutation.isPending ? '⏳ Scanning...' : '🔍 Run Integrity Scan'}
           </button>
           <StudioDocLink
-            href="/docs/universal-object-graph-and-link-auditor"
+            href="/docs/universal-object-graph-and-link-auditor#admin-link-auditor-studio-adminlink-auditor"
             title="Link Auditor Documentation"
             testId="link-auditor-doc-link"
           />
@@ -434,7 +434,7 @@ export function LinkAuditorStudio(): JSX.Element {
                 description: 'Severed entity access boundary',
               },
             ]}
-            docHref="/docs/universal-object-graph-and-link-auditor"
+            docHref="/docs/universal-object-graph-and-link-auditor#seven-class-breakdown-cards"
             testId="integrity-metrics-help"
             ariaLabel="Help: Integrity Metrics"
           />

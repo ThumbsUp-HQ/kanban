@@ -688,7 +688,7 @@ describe('IssuesWorkspaceRoute', () => {
     // KAN-463: StudioDocLink in ProjectCyclesView header
     const docLink = screen.getByTestId('cycles-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/scripted-workflows-and-transition-helpers');
+    expect(docLink.getAttribute('href')).toBe('/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules');
     expect(docLink.textContent).toContain('Cycles & Workflows Guide ->');
   });
 
@@ -1274,7 +1274,7 @@ describe('IssuesWorkspaceRoute', () => {
     const popover = screen.getByRole('region', { name: 'Local Browser Drafts' });
     expect(popover).toBeDefined();
     expect(popover.textContent).toContain('Saved locally');
-    const moreInfoLink = popover.querySelector('a[href="/docs/ticket-screen-and-work-item-features"]');
+    const moreInfoLink = popover.querySelector('a[href="/docs/ticket-screen-and-work-item-features#quick-create-work-item-modal-c"]');
     expect(moreInfoLink).not.toBeNull();
     expect(moreInfoLink?.textContent).toContain('More info');
 

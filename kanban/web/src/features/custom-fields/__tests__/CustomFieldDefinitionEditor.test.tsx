@@ -1016,7 +1016,7 @@ describe('CustomFieldDefinitionEditor', () => {
     expect(callout.textContent).toContain('Scalar (<1ms), Formula (<5ms), and WebAssembly (<25ms)');
 
     const guideLink = screen.getByTestId<HTMLAnchorElement>('link-guide-custom-fields');
-    expect(guideLink.getAttribute('href')).toBe('/docs/Guide-Custom-Fields');
+    expect(guideLink.getAttribute('href')).toBe('/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear');
 
     const promoteLink = screen.getByTestId<HTMLAnchorElement>('link-promote-multi-container');
     expect(promoteLink.getAttribute('href')).toBe('/admin/standalone');

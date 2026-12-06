@@ -499,7 +499,7 @@ export function SetupClaimPage({
                   summary="Primary break-glass local administrator password."
                   defaultValue="None (Minimum 14 characters required)"
                   validValues={['Minimum 14 characters', 'Maximum 1024 characters']}
-                  docHref="/docs/multi-card-authentication-studio#local-admin-break-glass"
+                  docHref="/docs/multi-card-authentication-studio#password-security"
                   testId="setup-password-help"
                   forControlId="setup-password"
                 />
@@ -605,7 +605,7 @@ export function SetupClaimPage({
                   defaultValue="KANBA"
                   validValues={['2 to 10 uppercase alphanumeric characters', 'Must start with A-Z']}
                   example="KANBA"
-                  docHref="/docs/multi-card-authentication-studio#initial-setup"
+                  docHref="/docs/multi-card-authentication-studio#first-boot-setup-wizard"
                   testId="setup-project-key-help"
                   forControlId="setup-project-key"
                 />
