@@ -1,15 +1,16 @@
-agent/cli_commands/validate_transition.py
-agent/tests/cli/test_validate_transition_forensics.py
-kanban/web/src/features/gates/types.ts
-kanban/web/src/features/gates/GateTranscriptModal.tsx
-kanban/web/src/features/gates/gates.css
-kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
-docs/qa/KAN-626/screenshots/01-desktop-light-1440x900.png
-docs/qa/KAN-626/screenshots/02-desktop-dark-1440x900.png
-docs/qa/KAN-626/screenshots/03-tablet-light-768x1024.png
-docs/qa/KAN-626/screenshots/04-mobile-light-390x844.png
-docs/qa/KAN-626/unit-test-results.txt
-docs/qa/KAN-626/build-or-typecheck.txt
-docs/qa/KAN-626/git-diff.patch
-docs/qa/KAN-626/changed-files-manifest.txt
-docs/qa/KAN-626/message-to-reality-checker.md
+a32a4aef1b7d2c8ddb46fb3bb4acc158faa9aab8e361adba98ea28b19a7a9ff5  agent/cli_commands/validate_transition.py
+f2fc085a2db85e820cc7337b54d07f162da1cfdc0df302c54e16cf519e989c4a  agent/schemas/kb-validate-transition-report-v1.json
+b87fa1e732e99ac7fb55029f04126035ede90a7b30c79559ab4d63319098923e  agent/tests/cli/test_validate_transition_forensics.py
+0e11a6aba44b2d95bb1e4d3ae25a75380c3bc425b628dc1e2cdbfa17f402a29e  kanban/web/src/features/gates/types.ts
+4d729a7efefe6b2f06e38bb8d8465d51daa9b112d3c0881edd4d8b036ee480e2  kanban/web/src/features/gates/GateTranscriptModal.tsx
+b287d5fe36d13a7631cc0279afa811299d7ccf82b21efe8f71f2ce2192827873  kanban/web/src/features/gates/gates.css
+8010abdeba7f6e88d83651cb924110d5bbd729605fa5bacbf7cf45c03e611f8b  kanban/web/src/features/gates/__tests__/GateTranscriptModal.test.tsx
+f38ca84ed420738b54db693e93eb473b2e65a71d359d3ca229fd8d06c877d155  docs/qa/KAN-626/screenshots/01-desktop-light-1440x900.png
+bd3c703e81a157302e8f43e6f66e7f9b21005711f09ba801ebe372c462f87faa  docs/qa/KAN-626/screenshots/02-desktop-dark-1440x900.png
+be9b0d945a958b14ab71929a4cd3398e7f86e088b74a2ba78940ddd411e9f1a4  docs/qa/KAN-626/screenshots/03-tablet-light-768x1024.png
+ccb68314ef68603032310792ee2f17699c7e26b232caf2b9c7afe1ca952f27a8  docs/qa/KAN-626/screenshots/04-mobile-light-390x844.png
+1a00ce798ab92c0aa5304f2f54e6db39abae2d57fdf417e384da5ab1c5365afc  docs/qa/KAN-626/live-inside-outside-proof.txt
+fa351cd83cb91df0d4c267123969b07cda78275ebc8939c4df5abc8a28aa2651  docs/qa/KAN-626/unit-test-results.txt
+4fbbce49db7541fb633684b5c7925fc32f09e5e992ab3566c19b5bd09dcf2ffd  docs/qa/KAN-626/build-or-typecheck.txt
+f67e331bc9bce76bbc4692de2763b1259bb09244cc5c05301da7bdf0803581a2  docs/qa/KAN-626/git-diff.patch
+1f5b8c7f8fe117c2e72b5e1e3b7fa03dc495840a176cce1c42f6226cf6dd233d  docs/qa/KAN-626/message-to-reality-checker.md

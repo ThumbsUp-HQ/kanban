@@ -148,8 +148,23 @@
               "items": {
                 "type": "string"
               }
+            },
+            "grade": {
+              "type": "string"
+            },
+            "cited_files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
+        },
+        "harness_metadata": {
+          "type": "object"
+        },
+        "delivery_verification": {
+          "type": "object"
         },
         "tool_trace": {
           "type": "array",

@@ -8,6 +8,6 @@
 5. Persisted partial timed-out transcripts on `asyncio.CancelledError` in `agent/gates/worker.py` (shielded with `asyncio.shield`) and `agent/harnesses/in_app_sdk.py`, preserved fatal error codes (`TOOL_NOT_PERMITTED`, `MCP_CALL_CAP_EXCEEDED`, `TOOL_LOOP_LIMIT_EXCEEDED`, `MODEL_INELIGIBLE_FOR_TASK`, `EGRESS_DENIED`, `REDIRECT_REFUSED`) through `GateWorker` and `_FAIL_CLOSED_SECURITY_CODES`, and resolved real `(tool_call_count, has_transcript)` in `kanban/workflows/async_gate.py`.
 
 ## Verification Evidence
-- `uv run pytest agent/tests kanban/tests/workflows -q` (with coverage): `1040 passed` (`95%` combined coverage across modified modules; see `unit-test-results.txt`).
-- `uv run ruff check agent kanban`, `uv run ruff format --check agent kanban`, and `uv run mypy agent kanban`: all passed with zero errors (see `build-or-typecheck.txt`).
+- `uv run pytest agent/tests kanban/tests/workflows -q` (with coverage across merged `main`): `1048 passed` (`95%` combined coverage across modified modules; see `unit-test-results.txt`).
+- `uv run kanban-ctl db check-migrations --static-only`, `uv run ruff check agent kanban mcp database`, `uv run ruff format --check agent kanban mcp database`, and `uv run mypy agent kanban`: all passed with zero errors (see `build-or-typecheck.txt`).
 - Dedicated KAN-625 unit tests: `agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py` and `kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py`.

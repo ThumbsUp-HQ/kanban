@@ -13,7 +13,7 @@ import subprocess
 import time
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,12 +29,19 @@ from agent.providers.base import (
     ChatToolCall,
     ChatTurnRequest,
     ChatTurnResponse,
+    CompletionRequest,
+    HealthStatus,
     LLMProvider,
     ModelContextProfile,
+    StreamChunk,
     StructuredRequest,
     StructuredResponse,
+    TaskKind,
     ToolCallingProvider,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _EXAMPLES_AGENTS = _REPO_ROOT / "examples" / "agents"
@@ -61,7 +68,9 @@ def forensics_git_repo(tmp_path: Path) -> Path:
     repo_dir = tmp_path / "forensics_repo"
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True, capture_output=True
+    )
     subprocess.run(
         ["git", "config", "user.email", "tester@example.com"],
         cwd=repo_dir,
@@ -82,14 +91,21 @@ def forensics_git_repo(tmp_path: Path) -> Path:
     (assets / "pixel.png").write_bytes(_make_1x1_png())
 
     subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "Initial forensics commit"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "Initial forensics commit"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
 
     (repo_dir / "README.md").write_text(
         "# Forensics Repo\nLine 2 updated\nSecret: ghp_1234567890abcdef1234567890abcdef1234\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "add", "README.md"], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "Update README"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "Update README"], cwd=repo_dir, check=True, capture_output=True
+    )
     return repo_dir
 
 
@@ -100,29 +116,37 @@ class _FakeToolCallingProvider(LLMProvider, ToolCallingProvider):
         self._turns = list(turns)
         self._idx = 0
 
-    async def complete(self, request: Any) -> Any:
+    @property
+    def residency_tier(self) -> str:
+        return "fixture"
+
+    def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
         raise NotImplementedError
 
-    async def stream(self, request: Any) -> Any:
+    async def generate_structured(self, req: StructuredRequest[Any]) -> StructuredResponse[Any]:
         raise NotImplementedError
 
-    async def generate_structured(self, request: StructuredRequest[Any]) -> StructuredResponse[Any]:
+    async def embed_batch(self, req: Any) -> list[list[float]]:
         raise NotImplementedError
 
-    async def embed_batch(self, request: Any) -> Any:
-        raise NotImplementedError
+    async def health_probe(self) -> HealthStatus:
+        return HealthStatus(ok=True, latency_ms=1.0)
 
-    async def health(self) -> Any:
-        raise NotImplementedError
-
-    async def probe_context_profile(self, model_name: str, *, task_kind: str = "agent_gate") -> ModelContextProfile:
+    async def resolve_context_profile(
+        self,
+        model: str,
+        *,
+        user_cap: int | None = None,
+        task_kind: TaskKind = "agent_gate",
+    ) -> ModelContextProfile:
         return ModelContextProfile(
-            model_name=model_name,
-            max_context_tokens=131_072,
+            provider_kind="openai",
+            model=model,
+            native_max_ctx_tokens=131_072,
             effective_ctx_tokens=65_536,
             max_output_tokens=8_192,
+            effective_max_output_tokens=8_192,
             supports_tools=True,
-            supports_structured_outputs=True,
             send_explicit_num_ctx=True,
         )
 
@@ -161,7 +185,10 @@ def test_direct_tool_probe_text_and_truncation_and_image(
     assert td_tree["tool"] == "repo_tree"
     assert td_tree["truncated"] is False
     assert td_tree["delivered_bytes"] == len(td_tree["delivered_output"].encode("utf-8"))
-    assert td_tree["delivered_sha256"] == hashlib.sha256(td_tree["delivered_output"].encode("utf-8")).hexdigest()
+    assert (
+        td_tree["delivered_sha256"]
+        == hashlib.sha256(td_tree["delivered_output"].encode("utf-8")).hexdigest()
+    )
     assert "UNTRUSTED_TOOL_OUTPUT from repo_tree" in td_tree["framed_output"]
     assert ".env" not in td_tree["delivered_output"]
 
@@ -290,11 +317,20 @@ def test_direct_tool_error_paths_and_legacy_invalid_arguments(
         ]
     )
     assert code_bad_tool == 2
-    assert json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "TOOL_NOT_PERMITTED"
+    assert (
+        json.loads(capsys.readouterr().out)["schema_status"]["error_code"] == "TOOL_NOT_PERMITTED"
+    )
 
     # Bad JSON / non-object JSON / missing repo / nonexistent repo -> exit 1
     for extra in (
-        ["--direct-tool", "repo_tree", "--tool-args", "{bad", "--repo-path", str(forensics_git_repo)],
+        [
+            "--direct-tool",
+            "repo_tree",
+            "--tool-args",
+            "{bad",
+            "--repo-path",
+            str(forensics_git_repo),
+        ],
         ["--direct-tool", "repo_tree", "--tool-args", "[]", "--repo-path", str(forensics_git_repo)],
         ["--direct-tool", "repo_tree"],
         ["--direct-tool", "repo_tree", "--repo-path", str(tmp_path / "nope")],
@@ -422,7 +458,10 @@ timeout_ms: 60000
         report="json",
     )
 
-    with patch("agent.cli_commands.validate_transition._build_openai_provider", return_value=(fake_prov, None)):
+    with patch(
+        "agent.cli_commands.validate_transition._build_openai_provider",
+        return_value=(fake_prov, None),
+    ):
         report, code = await handle_validate_transition(args)
 
     assert code == 0, report.schema_status.detail
@@ -431,6 +470,7 @@ timeout_ms: 60000
     assert report.transition_details["verdict"]["cited_files"] == ["README.md", "assets/pixel.png"]
     dv = report.transition_details["delivery_verification"]
     assert dv == {"verified_calls": 2, "mismatches": []}
+    assert isinstance(report.tool_trace[0].result, dict)
     assert report.tool_trace[0].result["delivered_sha256"]
     assert report.tool_trace[0].result["output_preview"]
 
@@ -466,7 +506,10 @@ timeout_ms: 60000
     turns_mismatch = [turns[0], turns[1], turns[2]]
     fake_prov_2 = _FakeToolCallingProvider(turns_mismatch)
     with (
-        patch("agent.cli_commands.validate_transition._build_openai_provider", return_value=(fake_prov_2, None)),
+        patch(
+            "agent.cli_commands.validate_transition._build_openai_provider",
+            return_value=(fake_prov_2, None),
+        ),
         patch(
             "agent.cli_commands.validate_transition._verify_tool_delivery",
             new=AsyncMock(return_value=(2, [{"call_id": "c1", "tool_name": "repo_read_file"}])),
@@ -477,7 +520,9 @@ timeout_ms: 60000
     assert rep_mm.schema_status.error_code == "TOOL_DELIVERY_MISMATCH"
 
 
-def test_openai_and_gemini_provider_builders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_openai_and_gemini_provider_builders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """--provider openai and --provider gemini wire real OpenAIProvider/GeminiProvider + Settings."""
     from agent.providers.gemini import GeminiProvider
     from agent.providers.openai_provider import OpenAIProvider
@@ -505,12 +550,18 @@ def test_openai_and_gemini_provider_builders(tmp_path: Path, monkeypatch: pytest
     cas_file = tmp_path / "http_cas.yaml"
     cas_file.write_text("cassette_version: 1\nexchanges: []\n", encoding="utf-8")
     _, rec_oai_2 = _build_openai_provider(
-        argparse.Namespace(model="gpt-4o-mini", base_url=None, record_http_cassette=str(tmp_path / "rec1.yaml")),
+        argparse.Namespace(
+            model="gpt-4o-mini", base_url=None, record_http_cassette=str(tmp_path / "rec1.yaml")
+        ),
         {},
     )
     assert rec_oai_2 is not None
     _, rec_gem_2 = _build_gemini_provider(
-        argparse.Namespace(model="gemini-2.5-flash", base_url=None, record_http_cassette=str(tmp_path / "rec2.yaml")),
+        argparse.Namespace(
+            model="gemini-2.5-flash",
+            base_url=None,
+            record_http_cassette=str(tmp_path / "rec2.yaml"),
+        ),
         {},
     )
     assert rec_gem_2 is not None
@@ -668,3 +719,197 @@ repo_access_mode: bare_git_tools
     assert hm["llm_turn_count"] == 2
     assert hm["context_budget"]["effective_num_ctx"] == 65536
     assert len(hm["compression_events"]) == 1
+
+
+async def test_provider_builders_and_verify_delivery_full_branches(
+    forensics_git_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover remaining provider builder options, _write_transcript_dump, and _verify_tool_delivery edge branches."""
+    from agent.cli_commands.validate_transition import (
+        _build_ollama_provider,
+        _enrich_transcript_tool_calls,
+        _extract_tool_error_code,
+        _resolve_head_commit,
+        _verify_tool_delivery,
+        _write_transcript_dump,
+    )
+    from agent.context.transition_context import RepoContext
+    from agent.harnesses.in_app_sdk import MAX_TURN_TOOL_OUTPUT_BYTES
+
+    # _extract_tool_error_code fallback
+    assert _extract_tool_error_code("plain failure") == "TOOL_EXECUTION_ERROR"
+
+    # _build_ollama_provider with num_ctx, max_context_tokens, api_key
+    prov_oll, _ = _build_ollama_provider(
+        argparse.Namespace(
+            model="qwen2.5-coder:7b",
+            base_url="http://127.0.0.1:11434",
+            num_ctx=16384,
+            max_context_tokens=32768,
+        ),
+        {"api_key": "tok-ollama"},
+    )
+    assert prov_oll is not None
+
+    # _build_openai_provider with http_cassette + no key (synthesizes test key) and custom base_url
+    cas_file = tmp_path / "empty_http.yaml"
+    cas_file.write_text("cassette_version: 1\nhttp_exchanges: []\n", encoding="utf-8")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    prov_oai, _ = _build_openai_provider(
+        argparse.Namespace(
+            model="gpt-4o-mini",
+            http_cassette=str(cas_file),
+            max_context_tokens=16384,
+        ),
+        {},
+    )
+    assert prov_oai is not None
+    prov_oai_compat, _ = _build_openai_provider(
+        argparse.Namespace(model="gpt-4o-mini"),
+        {
+            "base_url": "http://127.0.0.1:8080/v1",
+            "base_url_kind": "vllm",
+        },
+    )
+    assert prov_oai_compat is not None
+
+    # _build_gemini_provider with vertex_express + base_url + http_cassette fallback key
+    prov_gem_vx, _ = _build_gemini_provider(
+        argparse.Namespace(model="gemini-2.5-flash", http_cassette=str(cas_file)),
+        {
+            "api_key": "AQ.VertexExpressTestKey0000000000000000",
+            "base_url": "https://aiplatform.googleapis.com/v1",
+            "max_context_tokens": 32768,
+        },
+    )
+    assert prov_gem_vx is not None
+    prov_gem_cas, _ = _build_gemini_provider(
+        argparse.Namespace(model="gemini-2.5-flash", http_cassette=str(cas_file)),
+        {},
+    )
+    assert prov_gem_cas is not None
+
+    # _write_transcript_dump with str transcript_sha256 and None transcript_sha256
+    dump_str = tmp_path / "dump_str.json"
+    _write_transcript_dump(
+        str(dump_str),
+        execution={},
+        issue={},
+        agent_config={},
+        harness_kind="in_app_sdk",
+        collector_fields={"transcript_sha256": "ab" * 32},
+        prompt_tokens=1,
+        completion_tokens=1,
+        total_ms=1.0,
+        tool_calls_out=[],
+    )
+    assert json.loads(dump_str.read_text(encoding="utf-8"))["transcript_sha256"] == "ab" * 32
+
+    dump_none = tmp_path / "dump_none.json"
+    _write_transcript_dump(
+        str(dump_none),
+        execution={},
+        issue={},
+        agent_config={},
+        harness_kind="in_app_sdk",
+        collector_fields={"transcript_sha256": None},
+        prompt_tokens=1,
+        completion_tokens=1,
+        total_ms=1.0,
+        tool_calls_out=[],
+    )
+    assert json.loads(dump_none.read_text(encoding="utf-8"))["transcript_sha256"] is None
+
+    # _enrich_transcript_tool_calls fallback from tool_trace_raw
+    enriched_raw = _enrich_transcript_tool_calls(
+        [],
+        [],
+        [
+            {
+                "tool": "repo_read_file",
+                "args": {"path": "README.md"},
+                "output_bytes": 10,
+                "delivered_bytes": 10,
+                "delivered_sha256": "cd" * 32,
+            }
+        ],
+    )
+    assert enriched_raw[0]["delivered_sha256"] == "cd" * 32
+
+    # _verify_tool_delivery policy errors, image preview mismatch, turn budget truncation, and preview truncation
+    repo_ctx = RepoContext(
+        mount_path=str(forensics_git_repo),
+        mirror_path=str(forensics_git_repo / ".git"),
+        head_commit=_resolve_head_commit(forensics_git_repo, "HEAD"),
+    )
+    large_calls = [
+        {
+            "call_id": "img-missing",
+            "turn_index": 1,
+            "tool_name": "repo_view_image",
+            "args_redacted": {"path": "assets/missing.png"},
+            "status": "ok",
+        },
+        {
+            "call_id": "img-preview-mismatch",
+            "turn_index": 1,
+            "tool_name": "repo_view_image",
+            "args_redacted": {"path": "assets/pixel.png"},
+            "output_preview": "wrong-preview",
+            "status": "ok",
+        },
+        {
+            "call_id": "file-missing",
+            "turn_index": 1,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "nope.py", "start_line": 1, "end_line": 5},
+            "status": "ok",
+        },
+        {
+            "call_id": "read-trunc-preview",
+            "turn_index": 2,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 1, "end_line": 300},
+            "output_preview": "bogus\n...[truncated]",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-1",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 1, "end_line": 250},
+            "output_preview": "wrong",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-2",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 101, "end_line": 350},
+            "output_preview": "wrong-2",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-3",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "large.txt", "start_line": 151, "end_line": 400},
+            "output_preview": "wrong-3",
+            "status": "ok",
+        },
+        {
+            "call_id": "read-turn-cap-4",
+            "turn_index": 3,
+            "tool_name": "repo_read_file",
+            "args_redacted": {"path": "README.md", "start_line": 1, "end_line": 5},
+            "output_preview": "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]",
+            "status": "ok",
+        },
+    ]
+    assert MAX_TURN_TOOL_OUTPUT_BYTES > 0
+    verified_2, mismatches_2 = await _verify_tool_delivery(large_calls, repo_ctx)
+    assert verified_2 == 8
+    assert len(mismatches_2) >= 5

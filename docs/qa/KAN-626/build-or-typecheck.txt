@@ -1,10 +1,28 @@
-=== 1. Frontend ESLint (eslint . --max-warnings 0) ===
+$ uv run kanban-ctl db check-migrations --static-only
+OK: All 97 migrations valid. Single head: p6_34_configurable_feature_toggles
+
+$ uv run ruff check agent kanban mcp database
+All checks passed!
+
+$ uv run ruff format --check agent kanban mcp database
+1322 files already formatted
+
+$ uv run mypy agent kanban
+Success: no issues found in 899 source files
+
+$ npm --prefix kanban/web run lint
 
 > @kanban/web@0.1.0 lint
 > eslint . --max-warnings 0
 
 
-=== 2. TypeScript Project Build & Vite Production Bundle ===
+$ npm --prefix kanban/web run typecheck
+
+> @kanban/web@0.1.0 typecheck
+> tsc -b --noEmit
+
+
+$ npm --prefix kanban/web run build
 
 > @kanban/web@0.1.0 build
 > tsc -b && vite build
@@ -24,4 +42,4 @@ dist/assets/index-_gqJdVdx.js           3,518.33 kB │ gzip: 973.90 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.59s
+✓ built in 1.43s

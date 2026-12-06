@@ -146,7 +146,9 @@ def _build_openai_provider(
     from agent.providers.openai_provider import OpenAIProvider, OpenAISettings  # noqa: PLC0415
     from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
 
-    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    model = (
+        getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    )
     if not model:
         msg = "--provider openai requires --model (or agent config model_id)"
         raise ValueError(msg)
@@ -192,7 +194,9 @@ def _build_gemini_provider(
     from agent.providers.gemini import GeminiProvider, GeminiSettings  # noqa: PLC0415
     from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
 
-    model = getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    model = (
+        getattr(args, "model", None) or agent_config.get("model_id") or agent_config.get("model")
+    )
     if not model:
         msg = "--provider gemini requires --model (or agent config model_id)"
         raise ValueError(msg)
@@ -1016,8 +1020,7 @@ async def _verify_tool_delivery(
         remaining = MAX_TURN_TOOL_OUTPUT_BYTES - used_turn_bytes
         if remaining <= 0:
             capped_text = (
-                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - "
-                "narrow path/lines or continue next turn]"
+                "[TURN_TOOL_OUTPUT_BUDGET_REACHED - narrow path/lines or continue next turn]"
             )
         elif text_len > remaining:
             capped_text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
@@ -1576,7 +1579,7 @@ async def handle_validate_transition(
     verify_tool_delivery = bool(getattr(args, "verify_tool_delivery", False))
     forensics_requested = bool(verbose_tools or dump_transcript_path or verify_tool_delivery)
 
-    if getattr(ctx, "transcript_collector", None) is not None:
+    if ctx.transcript_collector is not None:
         ctx.transcript_collector.bind_secrets(
             ephemeral_token=ctx.ephemeral_token,
             verdict_nonce=ctx.verdict_nonce,
@@ -1651,8 +1654,8 @@ async def handle_validate_transition(
                 if raw_output_bytes is None:
                     raw_output_bytes = t.output_bytes
                 output_preview = str(tc_entry.get("output_preview") or "")
-                delivered_sha256 = (
-                    getattr(t, "delivered_sha256", None) or tc_entry.get("delivered_sha256")
+                delivered_sha256 = getattr(t, "delivered_sha256", None) or tc_entry.get(
+                    "delivered_sha256"
                 )
                 if delivered_sha256 is None and output_preview:
                     delivered_sha256 = hashlib.sha256(output_preview.encode("utf-8")).hexdigest()

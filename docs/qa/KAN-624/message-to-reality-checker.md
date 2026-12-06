@@ -8,6 +8,6 @@
 5. Mounted canonical `reality-checker` prompt sandwich (`REALITY_CHECKER_SLUGS`) across both tool-loop and structured single-turn branches in `agent/harnesses/in_app_sdk.py` and `agent/gates/runner.py`, stripped legacy turn-starvation lines (`legacy_turn_cap_stripped`), wrapped custom `system_instructions_md` as subordinate, appended the three non-overridable terminal invariants, and updated `.agents/agents/reality-checker.md` to calibrate `B+..D-` (`NEEDS WORK`) grades rather than collapsing all unmet DoD items to `F`.
 
 ## Verification Evidence
-- `uv run pytest agent/tests kanban/tests/workflows -q` (with coverage): `1040 passed` (`95%` combined coverage across modified modules; see `unit-test-results.txt`).
-- `uv run ruff check agent kanban`, `uv run ruff format --check agent kanban`, and `uv run mypy agent kanban`: all passed with zero errors (see `build-or-typecheck.txt`).
+- `uv run pytest agent/tests kanban/tests/workflows -q` (with coverage across merged `main`): `1048 passed` (`95%` combined coverage across modified modules; see `unit-test-results.txt`).
+- `uv run kanban-ctl db check-migrations --static-only`, `uv run ruff check agent kanban mcp database`, `uv run ruff format --check agent kanban mcp database`, and `uv run mypy agent kanban`: all passed with zero errors (see `build-or-typecheck.txt`).
 - Dedicated KAN-624 unit tests: `agent/tests/harnesses/test_gate_calibration_and_vision_retention.py`.

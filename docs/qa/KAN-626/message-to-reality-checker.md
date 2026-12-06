@@ -26,8 +26,9 @@
 3. **`gates.css`:** Set `.gate-transcript-pre` to `var(--surface-well, #f1f5f9)`, widened modal to `min(1040px, 100%)`, added all semantic badge variants, and enforced `min-height: var(--tap-min, 44px)` under `@media (max-width: 767px), (pointer: coarse)`.
 
 ## Verification Artifacts
-- Unit test results: `docs/qa/KAN-626/unit-test-results.txt` (`uv run pytest agent/tests/cli -q` -> 96 passed; `ruff check` -> passed; `GateTranscriptModal.test.tsx`, `ActivitySection.test.tsx`, `cssTokensAudit.test.ts` -> 64 passed).
-- Lint, typecheck, and build: `docs/qa/KAN-626/build-or-typecheck.txt` (`eslint . --max-warnings 0`, `tsc -b`, `vite build` all exited 0).
+- Unit test results: `docs/qa/KAN-626/unit-test-results.txt` (`uv run pytest agent/tests kanban/tests/workflows -q --cov=...` -> `1048 passed`, `95%` combined coverage; `GateTranscriptModal.test.tsx` + `ActivitySection.test.tsx` -> `56 passed`).
+- Lint, typecheck, and build: `docs/qa/KAN-626/build-or-typecheck.txt` (`check-migrations --static-only`, `ruff check`, `ruff format --check`, `mypy agent kanban`, `eslint . --max-warnings 0`, `tsc -b --noEmit`, `vite build` all exited 0).
+- Live outside-vs-inside harness forensic proof: `docs/qa/KAN-626/live-inside-outside-proof.txt` (`--direct-tool` probes on `src/gatelab/export_guard.py` lines 201-300, `repo_grep` matches and 0-match, `REPO_LINE_RANGE_INVALID`, `REPO_FILE_NOT_FOUND`, plus multi-turn `--dump-transcript` + `--verify-tool-delivery` proving byte-for-byte `delivered_sha256` parity with `mismatches: []`).
 - Visual screenshots (`docs/qa/KAN-626/screenshots/`):
   - `01-desktop-light-1440x900.png`
   - `02-desktop-dark-1440x900.png`

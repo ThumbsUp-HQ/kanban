@@ -1,46 +1,68 @@
-=== 1. Python CLI Tests (uv run pytest agent/tests/cli -q) ===
+=== 1. Python Unit & Workflow Suites + Coverage ===
+$ uv run pytest agent/tests kanban/tests/workflows -q --cov=agent.harnesses.in_app_sdk --cov=agent.harnesses.context_compressor --cov=agent.context.verdict --cov=agent.tools.mcp_read_tools --cov=agent.tools.repo_tools --cov=agent.tools.repo_path_guard --cov=agent.gates.worker --cov=agent.cli_commands.validate_transition --cov=kanban.workflows.transcript_collector --cov-report=term-missing
+........................................................................ [  6%]
+........................................................................ [ 13%]
+........................................................................ [ 20%]
+........................................................................ [ 27%]
+........................................................................ [ 34%]
+........................................................................ [ 41%]
+........................................................................ [ 48%]
+........................................................................ [ 54%]
+........................................................................ [ 61%]
+........................................................................ [ 68%]
 ........................................................................ [ 75%]
-........................                                                 [100%]
+........................................................................ [ 82%]
+........................................................................ [ 89%]
+........................................................................ [ 96%]
+........................................                                 [100%]
 =============================== warnings summary ===============================
 agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan626-e9253310/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
     raise SocketBlockedError()
 
+agent/tests/remote_runner/test_daemon_e2e.py::test_daemon_server_revocation_4003_halts_with_exit_code_78
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/websockets/exceptions.py:139: DeprecationWarning: ConnectionClosed.code is deprecated; use Protocol.close_code or ConnectionClosed.rcvd.code
+    warnings.warn(  # deprecated in 13.1 - 2024-09-21
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-96 passed, 1 warning in 6.58s
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
-=== 2. Python Ruff Check ===
-All checks passed!
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+agent/cli_commands/validate_transition.py     785     23    292     30    95%   116->119, 209->218, 226->228, 515->519, 647, 665-666, 668->exit, 677->680, 690->695, 711, 730->735, 742-744, 758->760, 772, 797->811, 810, 987->1003, 994->1003, 1009-1017, 1064->946, 1105, 1569, 1582->1588, 1603, 1609, 1611-1613, 1632, 1661, 1711->1713, 1715->1757, 1767->1771, 1818->1824, 1826-1831
+agent/context/verdict.py                      117      2     24      1    98%   197-198
+agent/gates/worker.py                         188      4     40      4    96%   189, 192, 202->204, 210-211, 302->304
+agent/harnesses/context_compressor.py         251      5    106     10    96%   153->155, 158->162, 188->190, 229, 257, 343, 349, 371->373, 381, 486->489
+agent/harnesses/in_app_sdk.py                 895     34    300     41    93%   575->578, 590->585, 651-652, 656-657, 707, 711->724, 741, 747, 920, 925-926, 1009, 1051->1070, 1119->1122, 1122->1483, 1168->1175, 1177, 1190->1212, 1215->1219, 1230->1246, 1336-1354, 1377-1378, 1413->1437, 1460->1480, 1491->1513, 1505->1513, 1519->1526, 1563->1566, 1568-1570, 1585->1592, 1610->1617, 1620-1622, 1631-1632, 1637->1645, 1852->1884, 1928->1940, 2038->2055, 2041-2042, 2043->2055, 2065, 2073->2082, 2090->2092, 2092->2094, 2095, 2097, 2131->2140, 2140->2143, 2145->2156
+agent/tools/mcp_read_tools.py                  96      1     34      2    98%   135->153, 151
+agent/tools/repo_path_guard.py                102      3     48      2    97%   109-110, 196
+agent/tools/repo_tools.py                     427     12    164     10    96%   215->242, 217, 221, 229, 418-421, 423, 627-628, 659, 665->670, 668
+kanban/workflows/transcript_collector.py      142      2     66      3    98%   82->84, 158-159, 269->267
+---------------------------------------------------------------------------------------
+TOTAL                                        3003     86   1074    103    95%
+1048 passed, 4 warnings in 152.50s (0:02:32)
 
-=== 3. Frontend Vitest (GateTranscriptModal, ActivitySection, CSS Tokens Audit) ===
-
+=== 2. Frontend Vitest Suites ===
+$ npm --prefix kanban/web test -- --run src/features/gates/__tests__/GateTranscriptModal.test.tsx src/features/activity/ActivitySection.test.tsx
 > @kanban/web@0.1.0 test
-> vitest run --run src/features/gates/__tests__/GateTranscriptModal.test.tsx src/features/activity/ActivitySection.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
+> vitest run --run src/features/gates/__tests__/GateTranscriptModal.test.tsx src/features/activity/ActivitySection.test.tsx
 
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/a27bdefe-5c76-4b23-b76f-7dcde61425fa/swarm-b-kan626-e9253310/kanban/web
+ RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
 
- ✓ src/styles/__tests__/cssTokensAudit.test.ts (8 tests) 20ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
-stderr | src/features/gates/__tests__/GateTranscriptModal.test.tsx > ActivityEventRow gate events and transcript links > KAN-580 branch coverage: covers fallback labels, SDK harness variants, pill/row event dispatch, and modal non-Escape/token branches
-An update to GateStatusPill inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/gates/__tests__/GateTranscriptModal.test.tsx (37 tests) 504ms
+ ✓ src/features/gates/__tests__/GateTranscriptModal.test.tsx (37 tests) 497ms
 Not implemented: navigation to another Document
- ✓ src/features/activity/ActivitySection.test.tsx (19 tests) 1279ms
+ ✓ src/features/activity/ActivitySection.test.tsx (19 tests) 1247ms
 
- Test Files  3 passed (3)
-      Tests  64 passed (64)
-   Start at  20:23:57
-   Duration  2.63s (environment 45%, tests 40%, import 12%, transform 2%, worker 1%)
-
+ Test Files  2 passed (2)
+      Tests  56 passed (56)
+   Start at  20:44:26
+   Duration  2.50s (tests 49%, environment 35%, import 13%, transform 3%, worker 1%)

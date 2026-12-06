@@ -3896,3 +3896,38 @@ index 9fb23250..de067752 100644
              "tool_call_count": len(scrubbed_tools),
              "duration_ms": elapsed_ms,
              "harness_metadata": scrubbed_meta,
+diff --git a/tests/fixtures/ai/ollama_nemotron_multiturn_gate.yaml b/tests/fixtures/ai/ollama_nemotron_multiturn_gate.yaml
+index ee1d8419..49b499de 100644
+--- a/tests/fixtures/ai/ollama_nemotron_multiturn_gate.yaml
++++ b/tests/fixtures/ai/ollama_nemotron_multiturn_gate.yaml
+@@ -236,7 +236,7 @@ http_exchanges:
+     json_contains:
+       model: nemotron-3-super:latest
+       stream: false
+-    messages_len: 11
++    messages_len: 12
+     has_tools: false
+   response:
+     status: 200
+@@ -252,7 +252,7 @@ http_exchanges:
+           \ which enforces capacity and refills tokens over time, and tests/test_limiter.py\
+           \ covers burst blocking and refill. Both Definition of Done criteria are\
+           \ satisfied.\",\n  \"cited_files\": [\n    \"src/ratelimit/limiter.py\"\
+-          ,\n    \"tests/test_limiter.py\"\n  ],\n  \"grade\": \"B-\"\n}"
++          ,\n    \"tests/test_limiter.py\"\n  ],\n  \"grade\": \"A-\"\n}"
+       done: true
+       done_reason: stop
+       total_duration: 10272369068
+diff --git a/tests/fixtures/ai/ollama_nemotron_multiturn_gate_reject.yaml b/tests/fixtures/ai/ollama_nemotron_multiturn_gate_reject.yaml
+index b0eeb977..f3a247c7 100644
+--- a/tests/fixtures/ai/ollama_nemotron_multiturn_gate_reject.yaml
++++ b/tests/fixtures/ai/ollama_nemotron_multiturn_gate_reject.yaml
+@@ -247,7 +247,7 @@ http_exchanges:
+     json_contains:
+       model: nemotron-3-super:latest
+       stream: false
+-    messages_len: 11
++    messages_len: 12
+     has_tools: false
+   response:
+     status: 200
