@@ -69,6 +69,7 @@ DEFAULT_EXCLUDED_PATHS: set[str] = {
     "docs/FEATURE_COMPARISON.md",
     "docs/CUTOVER.md",
     ".backup_schedule.json",
+    "TOOLS.md",
 }
 
 EXEMPT_CHAPTER_SLUGS: tuple[str, ...] = (
@@ -250,6 +251,7 @@ def collect_repo_files(repo_root: Path) -> Iterable[Path]:
         ".ruff_cache",
         ".mypy_cache",
         "thumbs-up-kanban.wiki",
+        ".local",
     }
 
     for path in repo_root.rglob("*"):

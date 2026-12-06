@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-GITHUB_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+GITHUB_WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 FORGEJO_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
 UPLOAD_DASH_SCRIPT = REPO_ROOT / "scripts" / "ci" / "upload_dash_log.sh"
 WITH_CI_BASE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "with_ci_base.sh"
@@ -90,24 +90,11 @@ FORGEJO_COV_SHARDS = [
     "py-kanban-core",
 ]
 
-GITHUB_T0_JOB_IDS = [
-    "lint-and-syntax",
-    "py-fast-smoke",
-    "web-check-build",
-    "web-unit",
-    "docker-slim-smoke",
-    "docker-standalone-smoke",
-]
-GITHUB_JOB_IDS = [
-    *GITHUB_T0_JOB_IDS,
-    "docker-publish",
-]
-
 CONTAINER_ONLY_TESTS = {
     "tests/deploy/test_standalone_container.py",
     "tests/perf/test_perf_standalone_boot.py",
 }
-IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__"}
+IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__", ".local"}
 
 USES_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 JOB_NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
@@ -130,18 +117,6 @@ def forgejo_workflow() -> dict[str, Any]:
 def forgejo_jobs(forgejo_workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Return the Forgejo job mapping."""
     return cast("dict[str, dict[str, Any]]", forgejo_workflow["jobs"])
-
-
-@pytest.fixture(scope="module")
-def github_workflow() -> dict[str, Any]:
-    """Return the parsed GitHub workflow."""
-    return _load(GITHUB_WORKFLOW)
-
-
-@pytest.fixture(scope="module")
-def github_jobs(github_workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Return the GitHub job mapping."""
-    return cast("dict[str, dict[str, Any]]", github_workflow["jobs"])
 
 
 def _run_text(job: dict[str, Any]) -> str:
@@ -460,69 +435,27 @@ def test_negative_orphan_test_file_detected(forgejo_jobs: dict[str, dict[str, An
         )
 
 
-# --- GitHub (Public Neutered Runner) Tests ---
+# --- GitHub Mirror Zero-Actions & Local Tooling Separation Tests (KAN-627) ---
 
 
-def test_github_jobs_use_ubuntu_latest(github_jobs: dict[str, dict[str, Any]]) -> None:
-    """Positive: public GitHub jobs run on ubuntu-latest at t=0, never inferrence1."""
-    assert list(github_jobs) == GITHUB_JOB_IDS
-    for name, job in github_jobs.items():
-        assert job["runs-on"] == "ubuntu-latest", f"{name} must run on ubuntu-latest"
-    for job_id in GITHUB_T0_JOB_IDS:
-        assert github_jobs[job_id].get("needs", []) == [], job_id
+def test_github_workflows_absent_and_local_tooling_gitignored() -> None:
+    """Ensure .github/workflows has zero workflows and TOOLS.md/.local are gitignored."""
+    if GITHUB_WORKFLOWS_DIR.exists():
+        found = [p.name for p in GITHUB_WORKFLOWS_DIR.iterdir() if p.is_file()]
+        assert not found, f"Unexpected GitHub workflow files: {found}"
 
+    gitignore_text = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "/TOOLS.md" in gitignore_text
+    assert "/.local/" in gitignore_text
 
-def test_github_workflow_has_zero_dash_or_inferrence_dependencies() -> None:
-    """Security: GitHub workflow must not leak or reference Dash endpoints or private runners."""
-    text = GITHUB_WORKFLOW.read_text(encoding="utf-8")
-    assert "inferrence1" not in text
-    assert "DASH_TOKEN" not in text
-    assert "dash.hackedyour.info" not in text
-    assert "upload_dash_log.sh" not in text
+    dockerignore_text = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
+    assert "TOOLS.md" in dockerignore_text
+    assert ".local" in dockerignore_text
 
-
-def test_github_permissions_are_read_only(github_workflow: dict[str, Any]) -> None:
-    """Security: GitHub top-level token permissions are contents: read only."""
-    assert github_workflow["permissions"] == {"contents": "read"}
-
-
-def test_github_every_job_has_bounded_timeout(github_jobs: dict[str, dict[str, Any]]) -> None:
-    """Boundary: every GitHub job has timeout-minutes <= 20."""
-    for name, job in github_jobs.items():
-        assert 0 < job["timeout-minutes"] <= 20, name
-
-
-def test_github_concurrency_cancels_superseded_runs(github_workflow: dict[str, Any]) -> None:
-    """Positive: GitHub workflow cancels superseded runs on the same ref."""
-    assert github_workflow["concurrency"] == {
-        "group": "ci-${{ github.ref }}",
-        "cancel-in-progress": True,
-    }
-
-
-def test_github_every_uses_is_pinned_to_a_full_commit_sha(
-    github_jobs: dict[str, dict[str, Any]],
-) -> None:
-    """Security: every `uses:` in GitHub workflow is owner/repo@<40 hex> with version comment."""
-    text = GITHUB_WORKFLOW.read_text(encoding="utf-8")
-    for job in github_jobs.values():
-        for step in job["steps"]:
-            if "uses" in step:
-                assert USES_PATTERN.match(step["uses"]), step["uses"]
-    for line in text.splitlines():
-        if "uses:" in line:
-            assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
-
-
-def test_github_docker_publish_is_non_blocking_without_secrets(
-    github_jobs: dict[str, dict[str, Any]],
-) -> None:
-    """Positive: GitHub docker-publish depends on all 6 t=0 jobs and skips if unconfigured."""
-    job = github_jobs["docker-publish"]
-    assert job["needs"] == GITHUB_T0_JOB_IDS
-    check_step = next(s for s in job["steps"] if s.get("id") == "check-auth")
-    assert "configured=true" in check_step["run"]
-    assert "configured=false" in check_step["run"]
+    agents_text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "TOOLS.md" in agents_text
+    assert "\u2014" not in agents_text
+    assert "\u2013" not in agents_text
 
 
 # --- flock Concurrency & Shell Volume Tests ---
@@ -961,7 +894,7 @@ def test_ci_doc_has_required_sections() -> None:
         "## Dash Verification",
     ):
         assert heading in text
-    for job_id in (*FORGEJO_JOB_IDS, *GITHUB_JOB_IDS):
+    for job_id in FORGEJO_JOB_IDS:
         assert job_id in text, job_id
     for token in (
         "make check-parallel",
@@ -970,5 +903,7 @@ def test_ci_doc_has_required_sections() -> None:
         "kanban-ci-cov",
         "kanban-ci-locks",
         "https://dash.hackedyour.info/llms.txt",
+        "GitHub Actions",
+        "TOOLS.md",
     ):
         assert token in text, token

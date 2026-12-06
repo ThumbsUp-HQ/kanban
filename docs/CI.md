@@ -1,11 +1,12 @@
-# CI Pipeline (KB-P0-06 / KANBA-28 / KAN-597)
+# CI Pipeline (KB-P0-06 / KANBA-28 / KAN-597 / KAN-627)
 
-The project employs a dual-workflow topology to support both internal self-hosted continuous integration and public GitHub publishing:
+Continuous integration and container publishing run exclusively on self-hosted Forgejo, while GitHub serves purely as a public source-code mirror with **GitHub Actions disabled**:
 
 1. **Self-Hosted Forgejo CI (`.forgejo/workflows/ci.yml`):** Runs on the project Forgejo runner `inferrence1`. Triggers: `push` (all branches) and `pull_request` (never `pull_request_target`). Launches 11 independent verification and build jobs at `t = 0` (`no needs:` dependencies) with bounded `-n 2 --dist=loadscope` Python workers, isolated tmpfs PostgreSQL test containers, shared `-v kanban-ci-cov:/ci-cov` coverage aggregation (`coverage-gate`), `flock` serialization via `-v kanban-ci-locks:/locks`, and `docker-push` fan-in on `main`, uploading step logs to Dash (`dash.hackedyour.info`).
-2. **Public GitHub Actions CI (`.github/workflows/ci.yml`):** Runs on standard GitHub-hosted runners (`ubuntu-latest`) for public pushes and pull requests. Launches 6 independent verification jobs at `t = 0` (`no needs:` dependencies) gating `docker-publish` without hanging on private runners or leaking internal endpoints.
+2. **Public GitHub Code-Only Mirror (`https://github.com/ThumbsUp-HQ/kanban` - Zero GitHub Actions):** `.github/workflows/` contains **zero** workflow files (enforced by `kanban/tests/ci/test_github_workflows.py` and `scripts/tests/test_ci_workflow.py`), paired with repository-level `actions/permissions` `enabled: false` on GitHub so mirrored pushes, pull requests, and forks never execute GitHub Actions.
+3. **Out-of-Repo Deployment & Mirror Tooling (`TOOLS.md`):** Environment-specific or sensitive deployment triggers and mirror helpers are kept outside version control and Docker build contexts in gitignored `./TOOLS.md` (and `/.local/`), referenced in `AGENTS.md`.
 
-Both pipelines enforce `contents: read` token permissions (or Forgejo runner scoping), bounded timeouts (`<= 20` minutes), cancel-in-progress concurrency, and fully SHA-pinned actions (`owner/repo@<40-hex> # vX.Y.Z`).
+All Forgejo pipeline jobs enforce bounded timeouts (`<= 20` minutes), cancel-in-progress concurrency, and fully SHA-pinned actions (`owner/repo@<40-hex> # vX.Y.Z`).
 
 ## Jobs
 
@@ -33,20 +34,6 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 
 - **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}` and `coverage-gate` combines and cleans them up.
 - **`kanban-ci-locks:/locks`**: Used with `flock` to serialize cold `kanban-ci-base` Docker image builds in `scripts/ci/with_ci_base.sh` and read-append-POST log updates in `scripts/ci/upload_dash_log.sh`.
-
-### GitHub Actions Pipeline (`ubuntu-latest`)
-
-All 6 verification jobs start concurrently at `t = 0` (`no needs:` dependencies):
-
-| Job id | Phase | Commands |
-| :--- | :--- | :--- |
-| `lint-and-syntax` | `t = 0` | `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check-migrations --static-only` |
-| `py-fast-smoke` | `t = 0` | `KB_TEST_SKIP_PG_CHECK=1`; `uv run pytest -n 2 --dist=loadscope` fast CI/layout/brand/wiki smoke suite |
-| `web-check-build` | `t = 0` | `pnpm --dir kanban/web lint`, `typecheck`, `check:api`, `build` |
-| `web-unit` | `t = 0` | `pnpm --dir kanban/web test:unit --maxWorkers=4` |
-| `docker-slim-smoke` | `t = 0` | `docker buildx build --target runtime-slim -t kanban:runtime-slim-${{ github.sha }} --load .` |
-| `docker-standalone-smoke` | `t = 0` | `docker buildx build --target standalone -t kanban:standalone-${{ github.sha }} --load .` |
-| `docker-publish` | Fan-in | `needs` all 6 jobs above; checks if `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are set; publishes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `sync_dockerhub_readme.py` if configured |
 
 ## Pre-Push Local Gate
 
@@ -97,11 +84,11 @@ uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.p
   scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-  -no-color .github/workflows/ci.yml .forgejo/workflows/ci.yml
+  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml
 ```
 
 The runner label `inferrence1` is declared in `.github/actionlint.yaml`.
 
 ## Updating pinned actions
 
-Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in both workflow files together, keep the `# vX.Y.Z` comment, and re-run the tests above.
+Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in `.forgejo/workflows/ci.yml`, keep the `# vX.Y.Z` comment, and re-run the tests above.

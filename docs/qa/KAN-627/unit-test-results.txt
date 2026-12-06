@@ -1,0 +1,13 @@
+......................................................                   [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                                    Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------------------
+kanban/tests/ci/test_github_workflows.py                   58      1      6      1    97%   127
+kanban/tests/platform/test_brand_terminology_audit.py     233      2     78      3    98%   141, 206, 224->227
+scripts/tests/test_ci_workflow.py                         453      8     98      5    98%   130, 146-147, 151, 169->168, 444-445, 836-837
+scripts/tests/test_sync_dockerhub_readme.py               226      2     14      0    99%   162-163
+---------------------------------------------------------------------------------------------------
+TOTAL                                                     970     13    196      9    98%
+54 passed in 13.36s

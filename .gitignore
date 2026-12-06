@@ -1,6 +1,8 @@
-# Local agent & MCP credentials (never commit live tokens)
+# Local agent, MCP & out-of-repo deployment tooling (never commit live tokens or local-only ops)
 .gemini/settings.json
 .agents/mcp_config.json
+/TOOLS.md
+/.local/
 docs/tickets/board_mapping.json
 deploy/secrets/
 .env

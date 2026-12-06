@@ -14,11 +14,13 @@ reports
 .mypy_cache
 .ruff_cache
 
-# Secrets and credentials
+# Secrets, credentials, and local-only tooling
 .env*
 *.pem
 *.key
 keyring.json
+TOOLS.md
+.local
 
 # Local artifacts
 dist

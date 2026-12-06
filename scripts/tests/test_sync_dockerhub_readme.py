@@ -103,17 +103,10 @@ def test_root_readme_has_no_stale_dash_dev_image() -> None:
 
 
 def test_ci_workflows_wire_sync_dockerhub_readme_safely() -> None:
-    """Verify both GitHub and Forgejo workflows invoke sync_dockerhub_readme.py via env secrets."""
-    gh = yaml.safe_load(GITHUB_WORKFLOW.read_text(encoding="utf-8"))
-    gh_steps = gh["jobs"]["docker-publish"]["steps"]
-    gh_sync = next(s for s in gh_steps if s.get("name") == "Sync Docker Hub README")
-    assert gh_sync["if"] == "steps.check-auth.outputs.configured == 'true'"
-    assert gh_sync["env"] == {
-        "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
-        "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
-    }
-    assert "sync_dockerhub_readme.py" in gh_sync["run"]
-    assert "secrets." not in gh_sync["run"]
+    """Verify Forgejo workflow runs sync_dockerhub_readme.py safely and GitHub CI is absent."""
+    assert not GITHUB_WORKFLOW.exists(), (
+        "Public GitHub mirror must not contain .github/workflows/ci.yml (KAN-627)"
+    )
 
     fg = yaml.safe_load(FORGEJO_WORKFLOW.read_text(encoding="utf-8"))
     fg_steps = fg["jobs"]["docker-push"]["steps"]
