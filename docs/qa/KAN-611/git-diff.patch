@@ -2467,28 +2467,27 @@ index 944d9d4f..78f0fe8d 100644
      "/api/v1/agent-runners/enroll",
  )
 diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
-index a38e5d52..bf0c76ea 100644
+index a38e5d52..6af57741 100644
 --- a/kanban/ops/compose_export.py
 +++ b/kanban/ops/compose_export.py
-@@ -187,11 +187,16 @@ def _get_compose_template() -> str:
+@@ -187,11 +187,15 @@ def _get_compose_template() -> str:
      volumes:
        - git_mirrors_data:/var/lib/kanban/data/git-mirrors
      environment:
 +      KANBAN_API_BASE_URL: "http://kanban-api:8000"
        KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
 -    command: ["python", "-m", "kanban.agent_placeholder"]
++      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
 +    command: ["kanban-agent", "run-gate-worker"]
      networks:
        - app_net
        - egress_llm_net
 +    depends_on:
 +      - kanban-api
-+    env_file:
-+      - .env.production
  
    script-sandbox:
      image: kanban:sandbox
-@@ -199,14 +204,25 @@ def _get_compose_template() -> str:
+@@ -199,14 +203,25 @@ def _get_compose_template() -> str:
        - sandbox
      restart: unless-stopped
      read_only: true
@@ -2514,7 +2513,7 @@ index a38e5d52..bf0c76ea 100644
      networks:
        - sandbox_net
  
-@@ -330,6 +346,9 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) ->
+@@ -330,27 +345,73 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) ->
  		-Server
  	}}
  
@@ -2522,8 +2521,90 @@ index a38e5d52..bf0c76ea 100644
 +	respond @internal_routes 404
 +
  	handle /.well-known/* {{
- 		reverse_proxy kanban-api:8000
+-		reverse_proxy kanban-api:8000
++		reverse_proxy kanban-api:8000 {{
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
++		}}
  	}}
+ 
+ 	handle /oauth/* {{
+-		reverse_proxy kanban-api:8000
++		reverse_proxy kanban-api:8000 {{
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
++		}}
+ 	}}
+ 
+ 	handle /api/* {{
+-		reverse_proxy kanban-api:8000
++		reverse_proxy kanban-api:8000 {{
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
++		}}
+ 	}}
+ 
+ 	handle /ws {{
+ 		reverse_proxy kanban-api:8000 {{
+ 			flush_interval -1
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
+ 		}}
+ 	}}
+ 
+ 	handle /sse* {{
+ 		reverse_proxy kanban-api:8000 {{
+ 			flush_interval -1
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
+ 		}}
+ 	}}
+ 
+@@ -358,6 +419,14 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) ->
+ 	handle @mcp {{
+ 		reverse_proxy mcp-server:8000 {{
+ 			flush_interval -1
++			header_up -X-Client-Cert-Pem
++			header_up -X-Client-Cert-Der-B64
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
++			header_up -X-KB-Service-Principal
++			header_up -X-KB-Internal-Auth
++			header_up -X-KB-Internal-Timestamp
++			header_up -X-KB-Internal-Signature
+ 		}}
+ 	}}
+ 
 diff --git a/kanban/sandbox/worker.py b/kanban/sandbox/worker.py
 index 4eab0fb5..f5562e58 100644
 --- a/kanban/sandbox/worker.py
@@ -3350,28 +3431,27 @@ index 63c6e642..56a2d1a5 100644
          return load_key_material().master_kek
      except KeyMaterialError:
 diff --git a/kanban/standalone/compose_export.py b/kanban/standalone/compose_export.py
-index d9bda917..2a9b2cf2 100644
+index d9bda917..db01448c 100644
 --- a/kanban/standalone/compose_export.py
 +++ b/kanban/standalone/compose_export.py
-@@ -190,11 +190,16 @@ def _get_compose_template() -> str:
+@@ -190,11 +190,15 @@ def _get_compose_template() -> str:
      volumes:
        - git_mirrors_data:/var/lib/kanban/data/git-mirrors
      environment:
 +      KANBAN_API_BASE_URL: "http://kanban-api:8000"
        KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
 -    command: ["python", "-m", "kanban.agent_placeholder"]
++      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
 +    command: ["kanban-agent", "run-gate-worker"]
      networks:
        - app_net
        - egress_llm_net
 +    depends_on:
 +      - kanban-api
-+    env_file:
-+      - .env.production
  
    script-sandbox:
      image: kanban:sandbox
-@@ -202,14 +207,25 @@ def _get_compose_template() -> str:
+@@ -202,14 +206,25 @@ def _get_compose_template() -> str:
        - sandbox
      restart: unless-stopped
      read_only: true
@@ -3451,10 +3531,10 @@ index 1f8b68a0..1b81f54e 100644
        - sandbox_net
  
 diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
-index 62f5e6a1..4f09276f 100644
+index 62f5e6a1..90246e3e 100644
 --- a/kanban/tests/contracts/test_storage_and_url_contracts.py
 +++ b/kanban/tests/contracts/test_storage_and_url_contracts.py
-@@ -452,7 +452,40 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
+@@ -452,7 +452,58 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
              f"{label} agent-runtime missing shared git_mirrors_data mount"
          )
          assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
@@ -3471,7 +3551,25 @@ index 62f5e6a1..4f09276f 100644
 +        agent_env = agent_svc.get("environment") or {}
 +        assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
 +        assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
-+        assert "POSTGRES_PASSWORD" not in agent_env
++        assert not agent_svc.get("env_file"), (
++            f"{label} agent-runtime must not mount .env.production via env_file "
++            "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
++        )
++        assert any(
++            k in agent_env
++            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
++        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
++        for forbidden_secret in (
++            "POSTGRES_PASSWORD",
++            "KANBAN_APP_PASSWORD",
++            "KANBAN_MIGRATOR_PASSWORD",
++            "VALKEY_PASSWORD",
++            "KB_AUTH_PEPPER_B64",
++            "KB_SESSION_HMAC_KEY_B64",
++        ):
++            assert forbidden_secret not in agent_env, (
++                f"{label} agent-runtime must not receive {forbidden_secret}"
++            )
 +        assert "postgres_password" not in set(agent_svc.get("secrets") or [])
 +
 +        # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)
@@ -3496,10 +3594,10 @@ index 62f5e6a1..4f09276f 100644
          # Zero /tmp stateful env paths
          for svc_name, svc_cfg in services.items():
 diff --git a/kanban/tests/ops/test_compose_export.py b/kanban/tests/ops/test_compose_export.py
-index 5528201d..7e3b26c3 100644
+index 5528201d..3ef66cf7 100644
 --- a/kanban/tests/ops/test_compose_export.py
 +++ b/kanban/tests/ops/test_compose_export.py
-@@ -85,9 +85,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+@@ -85,9 +85,35 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
  
      assert "agent-runtime" in services
      assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
@@ -3507,10 +3605,21 @@ index 5528201d..7e3b26c3 100644
 +    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
 +    assert "agent_placeholder" not in compose_content
 +    agent_env = services["agent-runtime"].get("environment", {})
-+    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
-+    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
-+    assert "POSTGRES_PASSWORD" not in agent_env
-+    assert ".env.production" in services["agent-runtime"].get("env_file", [])
++    assert agent_env == {
++        "KANBAN_API_BASE_URL": "http://kanban-api:8000",
++        "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
++        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
++    }
++    assert "env_file" not in services["agent-runtime"]
++    for forbidden_secret in (
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "VALKEY_PASSWORD",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++    ):
++        assert forbidden_secret not in agent_env
  
      assert "script-sandbox" in services
      assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
@@ -3524,16 +3633,19 @@ index 5528201d..7e3b26c3 100644
  
      assert "postgres" in services
      assert set(services["postgres"]["networks"]) == {"data_net"}
-@@ -103,6 +118,8 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+@@ -103,6 +129,11 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
      assert "Content-Security-Policy" in caddy_content
      assert "reverse_proxy kanban-api:8000" in caddy_content
      assert "reverse_proxy mcp-server:8000" in caddy_content
 +    assert "@internal_routes path /internal/* /api/v1/internal/*" in caddy_content
 +    assert "respond @internal_routes 404" in caddy_content
++    assert "header_up -X-KB-Service-Principal" in caddy_content
++    assert "header_up -X-KB-Internal-Auth" in caddy_content
++    assert "header_up -X-KB-Internal-Signature" in caddy_content
  
      # 3. Verify .env.production permissions and secret carryover / rotation
      assert summary.env_path.is_file()
-@@ -167,3 +184,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
+@@ -167,3 +198,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
      caddy_text = summary.caddyfile_path.read_text(encoding="utf-8")
      assert "manifest-src 'self';" in caddy_text
      assert f"connect-src 'self' wss://{domain};" in caddy_text
@@ -4189,10 +4301,10 @@ index 00000000..c9b60345
 +    probe_res = worker_live_probe.probe_tier_b()
 +    assert probe_res.available is False
 diff --git a/kanban/tests/standalone/test_compose_export.py b/kanban/tests/standalone/test_compose_export.py
-index 573e8c69..f35c0732 100644
+index 573e8c69..0e76b57d 100644
 --- a/kanban/tests/standalone/test_compose_export.py
 +++ b/kanban/tests/standalone/test_compose_export.py
-@@ -87,9 +87,24 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+@@ -87,9 +87,35 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
  
      assert "agent-runtime" in services
      assert set(services["agent-runtime"]["networks"]) == {"app_net", "egress_llm_net"}
@@ -4200,10 +4312,21 @@ index 573e8c69..f35c0732 100644
 +    assert services["agent-runtime"]["command"] == ["kanban-agent", "run-gate-worker"]
 +    assert "agent_placeholder" not in compose_content
 +    agent_env = services["agent-runtime"].get("environment", {})
-+    assert agent_env["KANBAN_API_BASE_URL"] == "http://kanban-api:8000"
-+    assert agent_env["KANBAN_REPO_MIRROR_DIR"] == "/var/lib/kanban/data/git-mirrors"
-+    assert "POSTGRES_PASSWORD" not in agent_env
-+    assert ".env.production" in services["agent-runtime"].get("env_file", [])
++    assert agent_env == {
++        "KANBAN_API_BASE_URL": "http://kanban-api:8000",
++        "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
++        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
++    }
++    assert "env_file" not in services["agent-runtime"]
++    for forbidden_secret in (
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "VALKEY_PASSWORD",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++    ):
++        assert forbidden_secret not in agent_env
  
      assert "script-sandbox" in services
      assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}

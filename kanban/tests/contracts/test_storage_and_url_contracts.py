@@ -465,7 +465,25 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
         agent_env = agent_svc.get("environment") or {}
         assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
         assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
-        assert "POSTGRES_PASSWORD" not in agent_env
+        assert not agent_svc.get("env_file"), (
+            f"{label} agent-runtime must not mount .env.production via env_file "
+            "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
+        )
+        assert any(
+            k in agent_env
+            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
+        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
+        for forbidden_secret in (
+            "POSTGRES_PASSWORD",
+            "KANBAN_APP_PASSWORD",
+            "KANBAN_MIGRATOR_PASSWORD",
+            "VALKEY_PASSWORD",
+            "KB_AUTH_PEPPER_B64",
+            "KB_SESSION_HMAC_KEY_B64",
+        ):
+            assert forbidden_secret not in agent_env, (
+                f"{label} agent-runtime must not receive {forbidden_secret}"
+            )
         assert "postgres_password" not in set(agent_svc.get("secrets") or [])
 
         # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)

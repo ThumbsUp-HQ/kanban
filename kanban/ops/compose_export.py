@@ -189,14 +189,13 @@ def _get_compose_template() -> str:
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
     command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
       - egress_llm_net
     depends_on:
       - kanban-api
-    env_file:
-      - .env.production
 
   script-sandbox:
     image: kanban:sandbox
@@ -350,26 +349,69 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 	respond @internal_routes 404
 
 	handle /.well-known/* {{
-		reverse_proxy kanban-api:8000
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
 	}}
 
 	handle /oauth/* {{
-		reverse_proxy kanban-api:8000
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
 	}}
 
 	handle /api/* {{
-		reverse_proxy kanban-api:8000
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
 	}}
 
 	handle /ws {{
 		reverse_proxy kanban-api:8000 {{
 			flush_interval -1
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
 		}}
 	}}
 
 	handle /sse* {{
 		reverse_proxy kanban-api:8000 {{
 			flush_interval -1
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
 		}}
 	}}
 
@@ -377,6 +419,14 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 	handle @mcp {{
 		reverse_proxy mcp-server:8000 {{
 			flush_interval -1
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
 		}}
 	}}
 

@@ -1,16 +1,11 @@
-$ uv run ruff check
+$ make check
+uv run ruff check .
 All checks passed!
-EXIT_CODE=0
-
-$ uv run ruff format --check
-3539 files already formatted
-EXIT_CODE=0
-
-$ uv run mypy
+uv run ruff format --check .
+3542 files already formatted
+uv run mypy
 Success: no issues found in 1516 source files
-EXIT_CODE=0
-
-$ uv run lint-imports
+uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -33,6 +28,10 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (61 ignored imports)
 
 Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan611-594b88ee/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 97 migrations valid. Single head: p6_34_configurable_feature_toggles
 EXIT_CODE=0
 
 $ docker compose -f docker-compose.yml config -q
@@ -50,8 +49,4 @@ EXIT_CODE=0
 
 $ uv run python scripts/check_compose_networks.py --compose-file deploy/compose/docker-compose.yml
 PASS: Docker Compose network isolation and hardening policies verified.
-EXIT_CODE=0
-
-$ uv run python scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/306f9853-5e96-4360-b428-3be27468e116/swarm-b-kan611-594b88ee/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT_CODE=0
