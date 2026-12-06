@@ -417,6 +417,39 @@ async def test_native_think_propagation_scrubbing_and_ollama_wire(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_ollama_gbnf_response_model_disables_think_by_default() -> None:
+    """Verify Ollama GBNF structured format turns emit think=False when req.think is None."""
+    sent_payloads: list[dict[str, Any]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        sent_payloads.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": "{}"}, "done_reason": "stop"},
+        )
+
+    oll = OllamaProvider(
+        OllamaSettings(
+            base_url=HttpUrl("http://127.0.0.1:11434"),
+            model_allowlist=("gemma4:31b",),
+            num_ctx=32_768,
+        ),
+        transport=httpx.MockTransport(_handler),
+    )
+    await oll.chat_turn(
+        ChatTurnRequest(
+            model="gemma4:31b",
+            messages=(ChatMessage(role="user", content="emit verdict"),),
+            response_model=StrictVerdictSchema,
+            max_output_tokens=2048,
+            think=None,
+        )
+    )
+    assert sent_payloads[0]["think"] is False
+    assert "format" in sent_payloads[0]
+
+
+@pytest.mark.asyncio
 async def test_inv_rc_cited_01_enforced_only_when_rc_and_repo_toolkit(tmp_path: Path) -> None:
     """Verify INV-RC-CITED-01 rejects RC repo approvals lacking >=1 ok tool and >=1 cited_files."""
     bare, sha = _create_bare_repo(tmp_path, {"src/ok.py": "x = 1\n"})

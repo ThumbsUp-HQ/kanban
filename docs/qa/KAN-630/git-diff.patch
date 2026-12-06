@@ -32,7 +32,7 @@ index 301b5c0f..7608d555 100644
              turns.append((i, j))
              i = j
 diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
-index 72e9b3cf..0b39084e 100644
+index 72e9b3cf..a5ecb7dc 100644
 --- a/agent/harnesses/in_app_sdk.py
 +++ b/agent/harnesses/in_app_sdk.py
 @@ -91,14 +91,14 @@ __all__ = [
@@ -250,20 +250,7 @@ index 72e9b3cf..0b39084e 100644
  def _build_fail_closed_verdict(
      ctx: RenderedContext, reason: str
  ) -> tuple[StrictVerdictSchema, str]:
-@@ -575,11 +655,9 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
- 
- 
- def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
--    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
-+    """Return proportional deadline reserve ms for FINAL VERDICT TURN (30%, e.g. 180s at 600s)."""
-     if cutoff_ms <= 0:
-         return 0
--    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
--        return FINAL_VERDICT_RESERVE_MS
-     return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
- 
- 
-@@ -695,6 +773,47 @@ async def _repo_blob_exists(
+@@ -695,6 +775,47 @@ async def _repo_blob_exists(
      return norm in _parse_blob_paths_from_tree(out)
  
  
@@ -311,7 +298,7 @@ index 72e9b3cf..0b39084e 100644
  async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -> str:
      """Read raw UTF-8 text of a committed blob at head_commit (supports duck-typed mocks)."""
      norm = normalize_repo_relpath(relpath)
-@@ -704,32 +823,26 @@ async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -
+@@ -704,32 +825,26 @@ async def _read_repo_blob_text(repo_toolkit: BareGitRepoToolkit, relpath: str) -
      exec_git = getattr(repo_toolkit, "_exec_git", None)
      head_commit = getattr(repo_toolkit, "head_commit", None)
      if callable(exec_git) and isinstance(head_commit, str):
@@ -363,7 +350,7 @@ index 72e9b3cf..0b39084e 100644
  
  
  async def _verify_repo_proof(
-@@ -1182,6 +1295,7 @@ class InAppSdkHarness:
+@@ -1182,6 +1297,7 @@ class InAppSdkHarness:
          watermark_tokens: int | None = None,
          started_at_s: float | None = None,
          is_rc_agent: bool | None = None,
@@ -371,7 +358,7 @@ index 72e9b3cf..0b39084e 100644
      ) -> tuple[StrictVerdictSchema, str, int, int]:
          """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
          effective_is_rc = (
-@@ -1230,7 +1344,7 @@ class InAppSdkHarness:
+@@ -1230,7 +1346,7 @@ class InAppSdkHarness:
              compressed_msgs, comp_stats = compress_older_tool_messages(
                  messages,
                  keep_recent_turns=1,
@@ -380,7 +367,7 @@ index 72e9b3cf..0b39084e 100644
                  max_digest_bytes=512,
                  delimiter=ctx.delimiter,
                  watermark_tokens=watermark_tokens,
-@@ -1252,7 +1366,7 @@ class InAppSdkHarness:
+@@ -1252,7 +1368,7 @@ class InAppSdkHarness:
                          num_ctx=num_ctx,
                          ttft_deadline_ms=turn_ttft_ms,
                          metadata=metadata,
@@ -389,7 +376,7 @@ index 72e9b3cf..0b39084e 100644
                      )
                  )
              except ProviderProtocolError as exc:
-@@ -1293,25 +1407,23 @@ class InAppSdkHarness:
+@@ -1293,25 +1409,23 @@ class InAppSdkHarness:
              calls = resp.message.tool_calls
              if collector is not None:
                  collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
@@ -428,7 +415,7 @@ index 72e9b3cf..0b39084e 100644
                  )
              if not calls:
                  finished = True
-@@ -1634,40 +1746,57 @@ class InAppSdkHarness:
+@@ -1634,40 +1748,57 @@ class InAppSdkHarness:
                      )
                  )
              if turn_images:
@@ -518,7 +505,7 @@ index 72e9b3cf..0b39084e 100644
              if turn_seen_calls:
                  seen_uncompressed_calls.update(turn_seen_calls)
              if budget_hit:
-@@ -1727,8 +1856,7 @@ class InAppSdkHarness:
+@@ -1727,8 +1858,7 @@ class InAppSdkHarness:
  
          final_prompt_msg = (
              "FINAL VERDICT TURN. Tools are disabled. Produce the final decision "
@@ -528,7 +515,7 @@ index 72e9b3cf..0b39084e 100644
          )
          messages.append(ChatMessage(role="user", content=final_prompt_msg))
          if collector is not None:
-@@ -1741,7 +1869,7 @@ class InAppSdkHarness:
+@@ -1741,7 +1871,7 @@ class InAppSdkHarness:
          compressed_final, final_comp_stats = compress_older_tool_messages(
              messages,
              keep_recent_turns=1,
@@ -537,7 +524,7 @@ index 72e9b3cf..0b39084e 100644
              max_digest_bytes=512,
              delimiter=ctx.delimiter,
              watermark_tokens=watermark_tokens,
-@@ -1766,7 +1894,7 @@ class InAppSdkHarness:
+@@ -1766,7 +1896,7 @@ class InAppSdkHarness:
                      response_model=verdict_schema,
                      max_output_tokens=max_output_tokens,
                      num_ctx=num_ctx,
@@ -546,7 +533,7 @@ index 72e9b3cf..0b39084e 100644
                      ttft_deadline_ms=final_ttft_ms,
                      metadata=metadata,
                  )
-@@ -1777,7 +1905,14 @@ class InAppSdkHarness:
+@@ -1777,7 +1907,14 @@ class InAppSdkHarness:
              raw = final.raw_content or final.message.content
              if collector is not None:
                  collector.add_tokens(final.prompt_tokens, final.completion_tokens)
@@ -562,7 +549,7 @@ index 72e9b3cf..0b39084e 100644
              parsed, norm_raw = _normalize_and_validate_verdict(
                  raw,
                  ctx,
-@@ -1818,7 +1953,7 @@ class InAppSdkHarness:
+@@ -1818,7 +1955,7 @@ class InAppSdkHarness:
                              response_model=verdict_schema,
                              max_output_tokens=max_output_tokens,
                              num_ctx=num_ctx,
@@ -571,7 +558,7 @@ index 72e9b3cf..0b39084e 100644
                              ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, int(rem_ms))),
                              metadata=metadata,
                          )
-@@ -1831,8 +1966,16 @@ class InAppSdkHarness:
+@@ -1831,8 +1968,16 @@ class InAppSdkHarness:
                          collector.add_tokens(
                              repair_resp.prompt_tokens, repair_resp.completion_tokens
                          )
@@ -589,7 +576,7 @@ index 72e9b3cf..0b39084e 100644
                          )
                      parsed, norm_raw = _normalize_and_validate_verdict(
                          repair_raw,
-@@ -1859,6 +2002,21 @@ class InAppSdkHarness:
+@@ -1859,6 +2004,21 @@ class InAppSdkHarness:
                      f"Fail-closed gate rejection: final verdict failed validation with "
                      f"insufficient time for repair ({type(first_exc).__name__}: {first_exc}).",
                  )
@@ -611,7 +598,7 @@ index 72e9b3cf..0b39084e 100644
          if collector is not None:
              collector.harness_metadata["llm_turn_count"] = llm_turn_count
              collector.harness_metadata["final_verdict"] = {
-@@ -2021,6 +2179,10 @@ class InAppSdkHarness:
+@@ -2021,6 +2181,10 @@ class InAppSdkHarness:
                  or agent_dict.get("reality_checker")
                  or agent_slug.strip().lower() in REALITY_CHECKER_SLUGS
              )
@@ -622,7 +609,7 @@ index 72e9b3cf..0b39084e 100644
              # Construct system prompt
              preamble = HARDENED_GATE_PREAMBLE.format(
                  delimiter=ctx.delimiter,
-@@ -2240,6 +2402,7 @@ class InAppSdkHarness:
+@@ -2240,6 +2404,7 @@ class InAppSdkHarness:
                          watermark_tokens=watermark_tokens,
                          started_at_s=t_start,
                          is_rc_agent=is_rc_agent,
@@ -630,7 +617,7 @@ index 72e9b3cf..0b39084e 100644
                      )
              else:
                  req = StructuredRequest(
-@@ -2249,6 +2412,7 @@ class InAppSdkHarness:
+@@ -2249,6 +2414,7 @@ class InAppSdkHarness:
                      response_model=StrictRcVerdictSchema if is_rc_agent else StrictVerdictSchema,
                      max_output_tokens=effective_max_output,
                      num_ctx=effective_num_ctx,
@@ -676,7 +663,7 @@ index 7409fe0e..7e69c820 100644
      cpu_spill_detected: bool = False
      source: str = "default"
 diff --git a/agent/providers/ollama.py b/agent/providers/ollama.py
-index 739e5857..67c7b6d0 100644
+index 739e5857..817c5b6d 100644
 --- a/agent/providers/ollama.py
 +++ b/agent/providers/ollama.py
 @@ -72,13 +72,14 @@ from kanban.ai_config.model_capabilities import (
@@ -806,7 +793,16 @@ index 739e5857..67c7b6d0 100644
              "options": options,
              "stream": False,
              "keep_alive": self._settings.keep_alive,
-@@ -952,7 +992,14 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+@@ -903,6 +943,8 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+             payload["format"] = clean_ollama_schema(req.response_model)
+         if req.think is not None:
+             payload["think"] = req.think
++        elif req.response_model is not None:
++            payload["think"] = False
+ 
+         allowed = frozenset(t.name for t in req.tools)
+         t0 = time.perf_counter()
+@@ -952,7 +994,14 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                      and (deadline_s is None or time.perf_counter() - t0 < deadline_s)
                  ):
                      retried_length = True
@@ -822,7 +818,7 @@ index 739e5857..67c7b6d0 100644
                      payload["options"]["num_predict"] = budget
                      continue
                  break
-@@ -1264,7 +1311,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+@@ -1264,7 +1313,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
              "model": req.model,
              "messages": messages,
              "format": schema,
@@ -1071,10 +1067,10 @@ index 6a3d86a4..421d0f29 100644
      with pytest.raises(RepoToolPolicyError) as exc_bin:
 diff --git a/agent/tests/harnesses/test_hydrogen_parity_harness.py b/agent/tests/harnesses/test_hydrogen_parity_harness.py
 new file mode 100644
-index 00000000..d7c1744c
+index 00000000..7ce1071f
 --- /dev/null
 +++ b/agent/tests/harnesses/test_hydrogen_parity_harness.py
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,797 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501
@@ -1494,6 +1490,39 @@ index 00000000..d7c1744c
 +
 +
 +@pytest.mark.asyncio
++async def test_ollama_gbnf_response_model_disables_think_by_default() -> None:
++    """Verify Ollama GBNF structured format turns emit think=False when req.think is None."""
++    sent_payloads: list[dict[str, Any]] = []
++
++    def _handler(request: httpx.Request) -> httpx.Response:
++        sent_payloads.append(json.loads(request.content))
++        return httpx.Response(
++            200,
++            json={"message": {"role": "assistant", "content": "{}"}, "done_reason": "stop"},
++        )
++
++    oll = OllamaProvider(
++        OllamaSettings(
++            base_url=HttpUrl("http://127.0.0.1:11434"),
++            model_allowlist=("gemma4:31b",),
++            num_ctx=32_768,
++        ),
++        transport=httpx.MockTransport(_handler),
++    )
++    await oll.chat_turn(
++        ChatTurnRequest(
++            model="gemma4:31b",
++            messages=(ChatMessage(role="user", content="emit verdict"),),
++            response_model=StrictVerdictSchema,
++            max_output_tokens=2048,
++            think=None,
++        )
++    )
++    assert sent_payloads[0]["think"] is False
++    assert "format" in sent_payloads[0]
++
++
++@pytest.mark.asyncio
 +async def test_inv_rc_cited_01_enforced_only_when_rc_and_repo_toolkit(tmp_path: Path) -> None:
 +    """Verify INV-RC-CITED-01 rejects RC repo approvals lacking >=1 ok tool and >=1 cited_files."""
 +    bare, sha = _create_bare_repo(tmp_path, {"src/ok.py": "x = 1\n"})
@@ -1859,22 +1888,9 @@ index 364704cb..fdc9273b 100644
      assert "[TRUNCATED" not in _cap_text("x" * 20_480)
  
 diff --git a/agent/tests/harnesses/test_in_app_sdk_loop.py b/agent/tests/harnesses/test_in_app_sdk_loop.py
-index 2c003244..83ed86b7 100644
+index 2c003244..ea24dc4f 100644
 --- a/agent/tests/harnesses/test_in_app_sdk_loop.py
 +++ b/agent/tests/harnesses/test_in_app_sdk_loop.py
-@@ -444,10 +444,10 @@ async def test_preloop_invalid_schema_mismatched_key_and_duck_toolkit(tmp_path:
- 
- 
- def test_compute_final_verdict_reserve_ms_scaling() -> None:
--    """FINAL_VERDICT_RESERVE_MS >= 90_000ms at >= 300_000ms and scales proportionally below."""
-+    """FINAL_VERDICT_RESERVE_MS scales proportionally at 30% across cutoff_ms budgets."""
-     assert FINAL_VERDICT_RESERVE_MS >= 90_000
-     assert compute_final_verdict_reserve_ms(300_000) == FINAL_VERDICT_RESERVE_MS
--    assert compute_final_verdict_reserve_ms(600_000) == FINAL_VERDICT_RESERVE_MS
-+    assert compute_final_verdict_reserve_ms(600_000) == 180_000
-     assert compute_final_verdict_reserve_ms(30_000) == 9_000
-     assert compute_final_verdict_reserve_ms(1_000) == 300
-     assert compute_final_verdict_reserve_ms(0) == 0
 @@ -621,7 +621,8 @@ async def test_deadline_reserve_handles_provider_timeout_inside_and_before_reser
      )
      assert len(prov_zero.requests) == 1

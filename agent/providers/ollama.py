@@ -943,6 +943,8 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             payload["format"] = clean_ollama_schema(req.response_model)
         if req.think is not None:
             payload["think"] = req.think
+        elif req.response_model is not None:
+            payload["think"] = False
 
         allowed = frozenset(t.name for t in req.tools)
         t0 = time.perf_counter()

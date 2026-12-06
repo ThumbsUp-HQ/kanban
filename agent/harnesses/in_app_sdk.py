@@ -655,9 +655,11 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
 
 
 def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
-    """Return proportional deadline reserve ms for FINAL VERDICT TURN (30%, e.g. 180s at 600s)."""
+    """Return deadline reserve ms for FINAL VERDICT TURN (>=90_000ms at >=300_000ms)."""
     if cutoff_ms <= 0:
         return 0
+    if cutoff_ms >= _RESERVE_SCALE_BASE_CUTOFF_MS:
+        return FINAL_VERDICT_RESERVE_MS
     return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
 
 

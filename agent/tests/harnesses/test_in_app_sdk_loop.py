@@ -444,10 +444,10 @@ async def test_preloop_invalid_schema_mismatched_key_and_duck_toolkit(tmp_path: 
 
 
 def test_compute_final_verdict_reserve_ms_scaling() -> None:
-    """FINAL_VERDICT_RESERVE_MS scales proportionally at 30% across cutoff_ms budgets."""
+    """FINAL_VERDICT_RESERVE_MS >= 90_000ms at >= 300_000ms and scales proportionally below."""
     assert FINAL_VERDICT_RESERVE_MS >= 90_000
     assert compute_final_verdict_reserve_ms(300_000) == FINAL_VERDICT_RESERVE_MS
-    assert compute_final_verdict_reserve_ms(600_000) == 180_000
+    assert compute_final_verdict_reserve_ms(600_000) == FINAL_VERDICT_RESERVE_MS
     assert compute_final_verdict_reserve_ms(30_000) == 9_000
     assert compute_final_verdict_reserve_ms(1_000) == 300
     assert compute_final_verdict_reserve_ms(0) == 0
