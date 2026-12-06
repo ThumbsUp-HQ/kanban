@@ -22,6 +22,8 @@ b2e70bbb22ce73954a30478ef773b216c68995f130bba42dfde3d61321c88366  docs/qa/KAN-60
 abc796ecfc8a2ee908c2b76eeec64005fab59171a03946f20ec65cfa2638a9e5  docs/qa/KAN-603/unit-test-results.txt
 68f5a7dd6ed55a3cf0a5946bf0df8775148997fce441d2531a70acc3a2adfe0c  docs/qa/KAN-603/build-check.txt
 fc4a4b9b74cece5626e19a4bb230542ad2d872b4c7924d953048f097583abfd2  docs/qa/KAN-603/message-to-reality-checker.md
+8763858a4a2ba731b998fed27f21632a2bc668032b9d1d3d2ad92cffd5f0612b  docs/qa/KAN-603/api-specialist-review.md
+f3fc2628108f18983dbf55491ead1d3fe77fdb5de8410f0e793e646916dfbe95  docs/qa/KAN-603/ui-specialist-review.md
 aaeee97fe69f697901c550b6f1e1717706c162af766bf102f4843b788dd5d596  docs/qa/KAN-603/screenshots/workspace-settings-desktop-light-1440x900.png
 602cdc22669b2be64fbb84cc1e4399be34339472fc36a981890104f4da57a419  docs/qa/KAN-603/screenshots/workspace-settings-desktop-dark-1440x900.png
 92ff287d2d9e24aadb051b69e3c3c0f6abeb9ab0ba3542b67398503211f9907e  docs/qa/KAN-603/screenshots/workspace-settings-mobile-light-390x844.png
