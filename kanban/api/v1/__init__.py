@@ -84,6 +84,7 @@ from kanban.api.v1.oauth import oauth_v1_router
 from kanban.api.v1.objects_access import router as objects_access_router
 from kanban.api.v1.project_config import router as project_config_router
 from kanban.api.v1.projects import router as projects_router
+from kanban.api.v1.public_shares import router as public_shares_router
 from kanban.api.v1.remote_runners import (
     router as remote_runners_router,
 )
@@ -117,6 +118,7 @@ def build_v1_router() -> APIRouter:  # noqa: PLR0915
     v1.include_router(media_proxy_router)
     v1.include_router(objects_access_router)
     v1.include_router(projects_router)
+    v1.include_router(public_shares_router)
     v1.include_router(project_config_router)
     v1.include_router(modules_router)
     v1.include_router(issues_router)

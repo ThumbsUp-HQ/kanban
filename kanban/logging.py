@@ -70,6 +70,9 @@ _RE_C0_C1_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _RE_SETUP_TOKEN: Final[re.Pattern[str]] = re.compile(
     r"\bkb_setup_[A-Za-z0-9_-]{16,128}(?![A-Za-z0-9_-])"
 )
+_RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])"
+)
 _RE_COOKIES: Final[re.Pattern[str]] = re.compile(
     r"\b(__Host-kb_session|kb_session|kb_csrf)=(?!\[REDACTED:)([^;\s&]+)"
 )
@@ -173,6 +176,9 @@ def scrub_log_secrets(text: str) -> str:
 
     # Redact setup tokens to explicit [REDACTED:SETUP_TOKEN]
     text = _RE_SETUP_TOKEN.sub("[REDACTED:SETUP_TOKEN]", text)
+
+    # Redact public project share tokens (shr_...)
+    text = _RE_PUBLIC_SHARE_TOKEN.sub("[REDACTED:PUBLIC_SHARE_TOKEN]", text)
 
     # Redact PostgreSQL DSN credentials before generic URI scrubber
     text = _RE_DSN_PASSWORD.sub(r"\g<1>[REDACTED:PASSWORD]\g<3>", text)
