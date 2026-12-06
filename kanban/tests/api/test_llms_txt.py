@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import json
 import tomllib
@@ -39,7 +40,25 @@ from kanban.ops.llms_txt import (
 )
 from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey
 from kanban.settings import Settings
-from mcp.surfaces.docs import DOCS_TOOL_NAMES
+
+_DOCS_INIT_PATH = Path(__file__).resolve().parents[3] / "mcp" / "surfaces" / "docs" / "__init__.py"
+
+
+def _load_docs_tool_names() -> tuple[str, ...]:
+    """Read DOCS_TOOL_NAMES from mcp/surfaces/docs/__init__.py via AST (preserves layer rules)."""
+    tree = ast.parse(_DOCS_INIT_PATH.read_text(encoding="utf-8"), filename=str(_DOCS_INIT_PATH))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "DOCS_TOOL_NAMES"
+            and node.value is not None
+        ):
+            val = ast.literal_eval(node.value)
+            if isinstance(val, tuple) and all(isinstance(item, str) for item in val):
+                return val
+    msg = f"DOCS_TOOL_NAMES tuple literal not found in {_DOCS_INIT_PATH}"
+    raise AssertionError(msg)
 
 
 @pytest.fixture
@@ -487,9 +506,10 @@ async def test_llms_txt_docs_surface_tools_parity(app: FastAPI) -> None:
         assert res.status_code == 200
         body = res.text
 
-    expected_list = ", ".join(DOCS_TOOL_NAMES)
+    docs_tool_names = _load_docs_tool_names()
+    expected_list = ", ".join(docs_tool_names)
     expected_line = (
-        f"Docs Surface (/mcp/docs): {len(DOCS_TOOL_NAMES)} knowledge tools ({expected_list})."
+        f"Docs Surface (/mcp/docs): {len(docs_tool_names)} knowledge tools ({expected_list})."
     )
     assert expected_line in body
     for stale_tool in ("search_docs", "read_doc", "manage_stickies", "promote_sticky_to_doc"):
