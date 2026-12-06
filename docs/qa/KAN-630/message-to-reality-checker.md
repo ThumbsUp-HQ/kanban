@@ -1,0 +1,14 @@
+# Verification Packet - KAN-630
+
+## Implemented Scope
+Eliminated all harness, provider, multimodal-framing, file-span, and prompt/schema handicaps in `InAppSdkHarness`, `OllamaProvider`, `BareGitRepoToolkit`, and `model_capabilities`:
+1. **Native Chain-of-Thought (`think=None`) & Assistant Wire Continuity:** Defaulted `ChatTurnRequest`/`StructuredRequest`/`ToolCallRequest` `think=None` (`effective_think` resolved from `agent_config["think"]` when explicitly boolean), round-tripped assistant `thinking` in `OllamaProvider._message_to_wire`, added `_MIN_THINKING_OUTPUT_TOKENS = 8192` retry protection on `done_reason == "length"`, and recorded secret-scrubbed `metadata["thinking"]` in `TranscriptCollector`.
+2. **Evidence-First Verdict Schema Ordering & `INV-RC-CITED-01`:** Declared `["cited_files", "reason_markdown", "grade", "decision", "add_labels"]` explicitly on `StrictVerdictSchema` and `StrictRcVerdictSchema` so constrained decoding enumerates evidence, reasoning, and diagnostic grade prior to sampling `decision`; removed contradictory `nonce = ...` text from `final_prompt_msg`; enforced `INV-RC-CITED-01` downgrading blind zero-tool/zero-citation RC approvals on repo-backed runs.
+3. **800-Line Clamped `repo_read_file` & Unstarved Budgets:** Raised `MAX_FILE_READ_LINES_SPAN = 800` (clamping wide spans `end - start + 1 > 800` to `start + 799`), raised `MAX_TOOL_OUTPUT_BYTES = 65_536` (`64 KiB`), `MAX_TURN_TOOL_OUTPUT_BYTES = 262_144` (`256 KiB`), `MAX_TOTAL_TOOL_OUTPUT_BYTES = 262_144`, `MAX_TURNS_LIMIT = 12`, and `MAX_TOOL_CALLS_LIMIT = 80`.
+4. **1:1 Per-Screenshot Carrier, `5 MiB` / `16`-Image Caps & All-Viewport Prompt Parity:** Added `_messages_to_ollama_wire` tool-image split, raised `MAX_CHAT_IMAGES = 16` / `MAX_IMAGE_READ_BYTES = 5 MiB` / `MAX_TOTAL_IMAGE_BYTES = 16 MiB` / `_TOKENS_PER_IMAGE_ESTIMATE = 512`, emitted 1:1 per-screenshot `role="user"` messages with outside-delimiter `UNTRUSTED_VISUAL_SCREENSHOT [i/N]` framing and indexed manifest, parsed `/api/show` `vision`/`thinking` capabilities, and stripped legacy rushing/under-sampling prompt phrases.
+
+## Verification Proof
+- `docs/qa/KAN-630/unit-test-results.txt`: `1,122 passed, 0 failed`, `97%` aggregate coverage across all 8 modified production modules (`schemas.py` `100%`, `base.py` `98%`, `in_app_sdk.py` `97%`, `ollama.py` `97%`, `repo_tools.py` `97%`, `context_compressor.py` `96%`, `model_capabilities.py` `96%`, `service.py` `96%`).
+- `docs/qa/KAN-630/build-or-typecheck.txt`: `make check` exited `0` (`ruff`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check-migrations`).
+- `docs/qa/KAN-630/api-specialist-review.md`: `APPROVED` by `backend-architect`.
+- `docs/qa/KAN-630/ui-specialist-review.md`: `APPROVED` by `ux-architect` (`N/A - Non-UI Ticket`, `GateTranscriptModal` compatibility verified).
