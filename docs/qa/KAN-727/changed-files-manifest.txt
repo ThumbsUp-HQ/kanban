@@ -1,0 +1,8 @@
+cee6747b6e4c8d18fc6eb7b2f344352dcbb3731c6e2f29ea66e344a247b32eb6  kanban/web_static.py
+772921a9f1af5c340d8760c74d08928df1c13e39f441d3d3b14dbaa26ba07ab7  kanban/tests/security/test_sec_perim_004.py
+5f4a5a1eceb32b5e0293974dda06f29e6ebcb48248bf1fd4b90ebcf43644de5d  docs/qa/KAN-727/git-diff.patch
+22b15da9c1e2c39b11365a44e72148562b47a4e4925fb17ad97b19c44323cca1  docs/qa/KAN-727/unit-test-results.txt
+5f3ee9d1d3c8df49d3f818bc03a7b496beb614a8db3caf26054065b84ac3e378  docs/qa/KAN-727/build-check.txt
+5f3ee9d1d3c8df49d3f818bc03a7b496beb614a8db3caf26054065b84ac3e378  docs/qa/KAN-727/build-or-typecheck.txt
+ba599c1e744e7b90958cd5f256002af2cb6349ec59ae4d48a3ddbc0c957489bc  docs/qa/KAN-727/contract-sample.json
+04c4bb77191899ddb597a62d339098a16cfb4e25e142333595dbff28faabcf2d  docs/qa/KAN-727/message-to-reality-checker.md

@@ -1,0 +1,56 @@
+{
+  "ticket": "KAN-727",
+  "requirement": "SEC-PERIM-004 (CWE-59)",
+  "authorized_happy_path": {
+    "request": {
+      "method": "GET",
+      "path": "/assets/app.js",
+      "headers": {
+        "Accept-Encoding": "br, gzip"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "text/javascript; charset=utf-8",
+        "content-encoding": "br",
+        "vary": "Accept-Encoding",
+        "cache-control": "public, max-age=31536000, immutable"
+      },
+      "body": "BR_VALID_ASSET"
+    }
+  },
+  "rejected_symlink_variant_escape": {
+    "request": {
+      "method": "GET",
+      "path": "/assets/app.js",
+      "scenario": "assets/app.js.br -> /outside/keyring.json",
+      "headers": {
+        "Accept-Encoding": "br, gzip"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "text/javascript; charset=utf-8",
+        "vary": "Accept-Encoding",
+        "content_encoding": null
+      },
+      "body_contains_secret": false,
+      "note": "Variant symlink outside dist_dir rejected fail-closed; safe in-dist identity app.js served"
+    }
+  },
+  "rejected_percent_encoded_reserved_fallback": {
+    "request": {
+      "method": "GET",
+      "path": "/%61pi/v1/secrets"
+    },
+    "response": {
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Not Found"
+    }
+  }
+}
