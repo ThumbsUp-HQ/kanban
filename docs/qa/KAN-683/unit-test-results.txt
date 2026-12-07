@@ -1,0 +1,47 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 231 items
+
+agent/tests/test_sec_agent_004.py ........                               [  3%]
+agent/tests/harnesses/test_context_compressor.py ............            [  8%]
+agent/tests/harnesses/test_gate_calibration_and_vision_retention.py .... [ 10%]
+.............                                                            [ 16%]
+agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py .... [ 17%]
+.....                                                                    [ 19%]
+agent/tests/harnesses/test_hydrogen_parity_harness.py .......            [ 22%]
+agent/tests/harnesses/test_in_app_sdk.py ...................             [ 31%]
+agent/tests/harnesses/test_in_app_sdk_clean_room_budgets.py ....         [ 32%]
+agent/tests/harnesses/test_in_app_sdk_loop.py ........                   [ 36%]
+agent/tests/harnesses/test_remote_runner_harness.py .......              [ 39%]
+agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py ........ [ 42%]
+...                                                                      [ 44%]
+agent/tests/context/test_repo_context.py .....                           [ 46%]
+agent/tests/context/test_transcript_collector.py ...                     [ 47%]
+agent/tests/context/test_transition_context.py ........                  [ 51%]
+agent/tests/context/test_transition_context_spotlighting.py ...          [ 52%]
+agent/tests/context/test_verdict.py .................                    [ 59%]
+agent/tests/cli/test_validate_transition.py .........                    [ 63%]
+agent/tests/cli/test_validate_transition_forensics.py ...............    [ 70%]
+agent/tests/gates/test_gate_runner.py ......................             [ 79%]
+agent/tests/gates/test_gate_runner_context_loading.py .......            [ 82%]
+agent/tests/gates/test_gate_runner_lease_heartbeat.py ...                [ 83%]
+agent/tests/gates/test_gate_runner_rls_session.py ......                 [ 86%]
+agent/tests/gates/test_gate_timeout_transcript_and_counts.py .........   [ 90%]
+agent/tests/gates/test_gate_worker_timeout_and_errors.py .......         [ 93%]
+agent/tests/gates/test_runner_record_failure_regression.py .             [ 93%]
+agent/tests/gates/test_runner_skip_locked.py .                           [ 94%]
+agent/tests/gates/test_worker.py ...........                             [ 99%]
+agent/tests/test_budget_real_wiring.py ..                                [100%]
+
+============================= 231 passed in 32.20s =============================
+=== Coverage Report (Statement + Branch) ===
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+agent/harnesses/in_app_sdk.py        1114     16    394     41    96%   489->494, 648->653, 652, 673->677, 675->677, 677->679, 777->780, 792->787, 898->901, 948->961, 961->exit, 1003, 1006-1007, 1137, 1160-1161, 1180, 1185-1186, 1202-1203, 1397->1879, 1492->1494, 1581->1583, 1616->1636, 1736-1737, 1875->1877, 1887->1922, 1900->1922, 1993->1995, 2058->2060, 2253->2255, 2312->2344, 2362->2411, 2388->2400, 2502->2519, 2507->2519, 2549->2558, 2570-2574, 2576->2578, 2578->2580, 2580->2582, 2582->2584, 2617->2626, 2626->2629, 2631->2642
+agent/tests/test_sec_agent_004.py     160      2     16      1    98%   329-339
+-------------------------------------------------------------------------------
+TOTAL                                1274     18    410     42    96%
