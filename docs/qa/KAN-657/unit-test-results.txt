@@ -1,0 +1,36 @@
+=== KAN-657 Security Suite (-W error, -q) ===
+....                                                                     [100%]
+4 passed in 3.83s
+=== Auth, Governance & Workload Regression + Branch Coverage Batch 1 ===
+........................................................................ [ 98%]
+.                                                                        [100%]
+=============================== warnings summary ===============================
+kanban/tests/auth/test_csrf.py: 20 warnings
+kanban/tests/auth/test_sessions.py: 1 warning
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
+kanban/tests/auth/test_sessions.py::test_case_9_security_logout
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+73 passed, 25 warnings in 54.23s
+=== OAuth 2.1 & Device Flow Regression + Branch Coverage Batch 2 ===
+........................................................................ [ 94%]
+....                                                                     [100%]
+76 passed in 50.96s
+=== Storage Contracts Suite (local isolated PG) ===
+..........                                                               [100%]
+10 passed, 1 deselected in 6.20s
+=== Combined Branch + Statement Coverage (Touched Files) ===
+Combined 2 files
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+kanban/api/v1/mcp_keys.py     265      3    102      6    97%   84->86, 125->135, 174, 457->447, 460-461, 505->508, 579->605
+kanban/api/v1/oauth.py       1019     42    332     25    95%   774-776, 800-801, 806-807, 809-810, 1060, 1090->1095, 1093-1094, 1096-1097, 1127-1129, 1192-1198, 1317, 1381->1384, 1520->1534, 1554-1560, 1616-1618, 1707-1709, 1711, 1716->1715, 1725->1758, 1737-1739, 1748-1749, 1795->1798, 1875->1890, 1896->1900, 2040, 2056, 2155, 2496->2499
+-----------------------------------------------------------------------
+TOTAL                        1284     45    434     31    95%

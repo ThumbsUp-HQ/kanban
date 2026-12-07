@@ -1,0 +1,10 @@
+91eaa9976e5ccf9ed22d1eb8768913a9e534f7c498d58f6ba58587d9c2b25b54  kanban/api/v1/oauth.py
+c759c11e471c3729c738bc7a223e7c5c6702933928598e0cf88adf28db38d4eb  kanban/api/v1/mcp_keys.py
+2017f0302cf004d3f1722159d3bf74c6062b9b167d7358029c92557b482170a2  kanban/tests/api/test_unified_mcp_keys_api.py
+4a423661ec9c10daa7cfff780ac8efa2c6ecbd352fec40bdb2c495d6a52f755b  kanban/tests/api/test_sec_auth_003.py
+bea58b3b018cbd2d335a01855a161657f384915bc37694e3656210f9537faba7  docs/qa/KAN-657/git-diff.patch
+8586e3dec33c0bdef06c98bb8483f16f42b84cd72af715e9defdc5aae7e853f0  docs/qa/KAN-657/unit-test-results.txt
+6f17ff63124bc540098e473d8e645daf13daeb60bb540622fef3cfee29431211  docs/qa/KAN-657/build-or-typecheck.txt
+6f17ff63124bc540098e473d8e645daf13daeb60bb540622fef3cfee29431211  docs/qa/KAN-657/build-check.txt
+b912cd609b2e97dcfac4a3c51c1fa234c1fbd036eb94333f208ce90372ed34ac  docs/qa/KAN-657/contract-sample.json
+a02efb0ccbb091cf201282e4bd26185f85cc971e5d03faacd0bd32b94909aef0  docs/qa/KAN-657/message-to-reality-checker.md

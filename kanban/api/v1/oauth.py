@@ -36,12 +36,13 @@ from database.models.oauth import (
 from database.models.projects import Project
 from kanban.api.deps import DenyAllResolver, PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_admin_aal2
 from kanban.auth.sessions.csrf import verify_same_origin_request
 from kanban.oauth.device import (
     activate_device_code,
     create_device_authorization,
     get_device_code_info,
+    normalize_user_code,
     poll_device_code,
 )
 from kanban.oauth.jwt import (
@@ -178,6 +179,75 @@ async def _require_admin_aal2(caller: PrincipalContext, session: AsyncSession) -
             title="Forbidden",
             detail="Caller lacks required workspace admin role.",
         )
+
+
+def _oauth_admin_error_description(err_code: str) -> str:
+    """Map internal admin OAuth denial code to canonical OAuth2 error_description."""
+    if err_code == "AAL2_STALE":
+        return "aal2_stale"
+    if err_code == "AAL2_REQUIRED":
+        return "aal2_required"
+    return "admin_role_required"
+
+
+async def _check_admin_oauth_access(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    *,
+    project_id: uuid.UUID | None = None,
+    check_role: bool = True,
+) -> tuple[str, str] | None:
+    """Enforce interactive AAL2 freshness and optional admin role for surface='admin'."""
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        return (
+            "FORBIDDEN",
+            "Authorizing admin OAuth access requires an interactive browser session.",
+        )
+
+    if caller.aal_level < _REQUIRED_AAL_LEVEL:
+        return (
+            "AAL2_REQUIRED",
+            "Admin OAuth authorization requires fresh AAL2 authentication.",
+        )
+
+    if caller.session_id is not None:
+        touch_res = await session.execute(
+            text("SELECT aal2_active FROM kb_auth.session_touch_aal2(:sid, :idle, 14400, FALSE)"),
+            {"sid": caller.session_id, "idle": ADMIN_AAL2_MAX_AGE_SECONDS},
+        )
+        row = touch_res.mappings().first()
+        if not (bool(row["aal2_active"]) if row else False):
+            return (
+                "AAL2_STALE",
+                "Your AAL2 session has expired; please re-verify MFA to continue.",
+            )
+    elif caller.aal2_verified_at is not None:
+        verified_at = caller.aal2_verified_at
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - verified_at).total_seconds() > ADMIN_AAL2_MAX_AGE_SECONDS:
+            return (
+                "AAL2_STALE",
+                "Your AAL2 session has expired; please re-verify MFA to continue.",
+            )
+
+    if check_role:
+        roles = (
+            ["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"]
+            if project_id is not None
+            else ["SERVER_ADMIN", "WORKSPACE_ADMIN"]
+        )
+        stmt_role = text("SELECT app_principal_has_role(:p_id, CAST(:roles AS text[]))")
+        is_admin = bool(
+            (await session.execute(stmt_role, {"p_id": project_id, "roles": roles})).scalar_one()
+        )
+        if not is_admin:
+            return (
+                "FORBIDDEN",
+                "Authorizing admin OAuth access requires an administrative role.",
+            )
+
+    return None
 
 
 # =========================================================================
@@ -710,7 +780,7 @@ def _infer_surface_from_scopes(scopes: list[str]) -> str:
     "/oauth/authorize",
     summary="OAuth 2.1 Interactive Authorization / Consent Screen",
 )
-async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917
     request: Request,
     session: UnauthSession,
     response_type: Annotated[str | None, Query()] = None,
@@ -806,34 +876,44 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             }
             return _redirect_with_params(redirect_uri, params)
 
-    # 9. Principal resolution
+    # 9. Principal resolution (reject unauthenticated or mfa_pending before any workspace query)
     resolver = getattr(request.app.state, "principal_resolver", DenyAllResolver())
     caller = await resolver.resolve(request)
 
-    if caller is None:
+    if caller is None or caller.mfa_pending:
         accept_hdr = request.headers.get("accept", "")
         if "application/json" in accept_hdr and "text/html" not in accept_hdr:
+            if caller is not None:
+                raise ProblemException(
+                    code="MFA_VERIFICATION_REQUIRED",
+                    status=403,
+                    title="MFA Verification Required",
+                    detail="Complete multi-factor authentication before authorizing OAuth client.",
+                )
             raise ProblemException(
                 code="AUTHENTICATION_REQUIRED",
                 status=401,
                 title="Authentication Required",
                 detail="Authentication required before authorizing OAuth client.",
             )
-        # Redirect browser to login with relative next parameter
+        # Redirect browser to login or MFA step-up with relative next parameter
         next_target = (
             f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
         )
-        login_url = f"/login?next={urllib.parse.quote(next_target, safe='')}"
+        login_prefix = "/login/mfa" if caller is not None else "/login"
+        login_url = f"{login_prefix}?next={urllib.parse.quote(next_target, safe='')}"
         return RedirectResponse(login_url, status_code=302)
 
-    # 10. Admin surface requires AAL2
-    if surface == "admin" and caller.aal_level < _REQUIRED_AAL_LEVEL:
-        params = {
-            "error": "access_denied",
-            "error_description": "aal2_required",
-            "state": state,
-        }
-        return _redirect_with_params(redirect_uri, params)
+    # 10. Admin surface requires interactive session with fresh AAL2
+    if surface == "admin":
+        pre_err = await _check_admin_oauth_access(session, caller, check_role=False)
+        if pre_err is not None:
+            params = {
+                "error": "access_denied",
+                "error_description": _oauth_admin_error_description(pre_err[0]),
+                "state": state,
+            }
+            return _redirect_with_params(redirect_uri, params)
 
     # 11. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
     await session.execute(
@@ -877,6 +957,21 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             "aal": str(caller.aal_level),
         },
     )
+    if surface == "admin":
+        target_proj_id = req_projects[0] if _scope_tier == "project" and req_projects else None
+        admin_err = await _check_admin_oauth_access(
+            session,
+            caller,
+            project_id=target_proj_id,
+            check_role=True,
+        )
+        if admin_err is not None:
+            params = {
+                "error": "access_denied",
+                "error_description": _oauth_admin_error_description(admin_err[0]),
+                "state": state,
+            }
+            return _redirect_with_params(redirect_uri, params)
     if req_projects:
         stmt_projects = select(Project.id, Project.name).where(
             Project.workspace_id == eff_ws_id,
@@ -942,7 +1037,7 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     "/oauth/authorize/decision",
     summary="Process OAuth 2.1 Consent Decision",
 )
-async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
     request: Request,
     caller: Caller,
     session: Session,
@@ -1042,14 +1137,16 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
         }
         return _redirect_with_params(redirect_uri, params)
 
-    # 6. Admin surface requires AAL2
-    if surface == "admin" and caller.aal_level < _REQUIRED_AAL_LEVEL:
-        params = {
-            "error": "access_denied",
-            "error_description": "aal2_required",
-            "state": state,
-        }
-        return _redirect_with_params(redirect_uri, params)
+    # 6. Admin surface requires interactive session with fresh AAL2
+    if surface == "admin":
+        pre_err = await _check_admin_oauth_access(session, caller, check_role=False)
+        if pre_err is not None:
+            params = {
+                "error": "access_denied",
+                "error_description": _oauth_admin_error_description(pre_err[0]),
+                "state": state,
+            }
+            return _redirect_with_params(redirect_uri, params)
 
     # 7. Handle User Deny
     if action.lower() != "approve":
@@ -1122,6 +1219,22 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
             "aal": str(caller.aal_level),
         },
     )
+
+    if surface == "admin":
+        target_proj_id = req_projects[0] if _scope_tier == "project" and req_projects else None
+        admin_err = await _check_admin_oauth_access(
+            session,
+            caller,
+            project_id=target_proj_id,
+            check_role=True,
+        )
+        if admin_err is not None:
+            params = {
+                "error": "access_denied",
+                "error_description": _oauth_admin_error_description(admin_err[0]),
+                "state": state,
+            }
+            return _redirect_with_params(redirect_uri, params)
 
     # 11. Create or lookup OAuthGrant
     grant = OAuthGrant(
@@ -2476,7 +2589,56 @@ async def activate_device(
 ) -> JSONResponse:
     """Approve or deny a device authorization request with optional scope and project narrowing."""
     client_ip = request.client.host if request.client else "unknown"
-    is_aal2 = caller.aal_level == _REQUIRED_AAL_LEVEL
+    if body.approved:
+        norm_code = normalize_user_code(body.user_code)
+        code_row = (
+            await session.execute(
+                select(OAuthDeviceCode).where(OAuthDeviceCode.user_code == norm_code)
+            )
+        ).scalar_one_or_none()
+        if (
+            code_row is not None
+            and code_row.status == "pending"
+            and code_row.expires_at > datetime.now(UTC)
+            and (code_row.surface == "admin" or "/mcp/admin" in (code_row.resource or ""))
+        ):
+            _t_surf, _t_ws, t_proj_key = parse_resource_target(code_row.resource or "")
+            eff_projs = (
+                body.allowed_projects
+                if body.allowed_projects is not None
+                else code_row.allowed_projects
+            )
+            target_proj_id: uuid.UUID | None = None
+            if t_proj_key is not None:
+                if eff_projs and len(eff_projs) == 1:
+                    target_proj_id = eff_projs[0]
+                else:
+                    target_proj_id = (
+                        await session.execute(
+                            text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+                            {"ws_id": caller.workspace_id, "ident": t_proj_key},
+                        )
+                    ).scalar_one_or_none()
+            admin_err = await _check_admin_oauth_access(
+                session,
+                caller,
+                project_id=target_proj_id,
+                check_role=True,
+            )
+            if admin_err is not None:
+                err_code, err_detail = admin_err
+                raise ProblemException(
+                    code=err_code,
+                    status=403,
+                    title="Admin Authorization Denied",
+                    detail=err_detail,
+                )
+
+    is_aal2 = (
+        caller.aal_level == _REQUIRED_AAL_LEVEL
+        and not caller.is_mcp_credential
+        and caller.credential_boundary is None
+    )
     grant = await activate_device_code(
         session,
         raw_user_code=body.user_code,

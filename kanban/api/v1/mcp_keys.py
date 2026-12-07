@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import uuid
-from datetime import datetime  # noqa: TC003  # Runtime import required for Pydantic type annotations
+from datetime import UTC, datetime  # Runtime import required for Pydantic type annotations
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -41,6 +41,55 @@ router = APIRouter(prefix="/mcp-keys", tags=["mcp-keys"])
 
 Caller = Annotated[PrincipalContext, Depends(get_principal)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
+
+
+async def _require_governance_aal2(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    *,
+    action_label: str,
+) -> None:
+    """Enforce interactive session and fresh AAL2 for MCP key governance operations."""
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Interactive Session Required",
+            detail=f"{action_label} requires an interactive browser session with fresh AAL2.",
+        )
+
+    if caller.aal_level < REQUIRED_AAL2_LEVEL:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Required",
+            detail=f"{action_label} requires fresh AAL2 authentication.",
+        )
+
+    if caller.session_id is not None:
+        touch_res = await session.execute(
+            text("SELECT aal2_active FROM kb_auth.session_touch_aal2(:sid, :idle, 14400, FALSE)"),
+            {"sid": caller.session_id, "idle": AAL2_MAX_AGE_SECONDS},
+        )
+        row = touch_res.mappings().first()
+        if not (bool(row["aal2_active"]) if row else False):
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=f"{action_label} requires a fresh AAL2 verification window.",
+            )
+    elif caller.aal2_verified_at is not None:
+        verified_at = caller.aal2_verified_at
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - verified_at).total_seconds() > AAL2_MAX_AGE_SECONDS:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=f"{action_label} requires a fresh AAL2 verification window.",
+            )
 
 
 class UnifiedMcpKeyMintRequest(BaseModel):
@@ -191,7 +240,7 @@ def _resolve_key_project_list(
     response_model=list[UnifiedMcpApiKeyResponse],
     summary="List MCP API keys (mine or governance)",
 )
-async def list_unified_mcp_keys(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+async def list_unified_mcp_keys(  # noqa: C901, PLR0912, PLR0913, PLR0917
     caller: Caller,
     session: Session,
     view: Annotated[
@@ -246,13 +295,11 @@ async def list_unified_mcp_keys(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR09
             )
     else:
         # Governance view: strictly requires fresh AAL2 + administrative role
-        if caller.aal_level < REQUIRED_AAL2_LEVEL:
-            raise ProblemException(
-                code="AAL2_REQUIRED",
-                status=403,
-                title="AAL2 Required",
-                detail="Accessing governance MCP keys requires fresh AAL2 authentication.",
-            )
+        await _require_governance_aal2(
+            session,
+            caller,
+            action_label="Accessing governance MCP keys",
+        )
 
         stmt_sa = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
         is_server_admin = bool((await session.execute(stmt_sa)).scalar_one())
@@ -515,13 +562,11 @@ async def revoke_unified_mcp_key(
     is_owner = key.principal_id == caller.principal_id
 
     if not is_owner:
-        if caller.aal_level < REQUIRED_AAL2_LEVEL:
-            raise ProblemException(
-                code="AAL2_REQUIRED",
-                status=403,
-                title="AAL2 Required",
-                detail="Revoking keys under governance requires fresh AAL2 authentication.",
-            )
+        await _require_governance_aal2(
+            session,
+            caller,
+            action_label="Revoking keys under governance",
+        )
 
         stmt_sa = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
         is_server_admin = bool((await session.execute(stmt_sa)).scalar_one())
