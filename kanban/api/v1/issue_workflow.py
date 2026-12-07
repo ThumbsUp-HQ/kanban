@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 
 from database.models.spine import ObjectRecord
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.middleware.script_depth import require_zero_script_depth
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
 from kanban.issues.lease_service import (
@@ -160,7 +161,10 @@ class LeaseHeartbeatRequest(BaseModel):
 @router.post(
     "/issues/{issue_key}/begin-work",
     summary="Atomically assign caller, attach active cycle, move to started state, and post plan",
-    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
+    dependencies=[
+        Depends(require_zero_script_depth),
+        Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key)),
+    ],
 )
 async def api_begin_work(
     issue_key: str,
@@ -236,7 +240,10 @@ async def api_begin_work(
 @router.post(
     "/issues/{issue_key}/transition",
     summary="Transition issue to intermediate workflow state",
-    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
+    dependencies=[
+        Depends(require_zero_script_depth),
+        Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key)),
+    ],
 )
 async def api_transition_ticket(  # noqa: PLR0913, PLR0917
     issue_key: str,
@@ -315,7 +322,10 @@ async def api_transition_ticket(  # noqa: PLR0913, PLR0917
 @router.post(
     "/issues/{issue_key}/complete-work",
     summary="Verify blockers and QA gate, transition to completed, and log proof",
-    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
+    dependencies=[
+        Depends(require_zero_script_depth),
+        Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key)),
+    ],
 )
 async def api_complete_work(  # noqa: PLR0913, PLR0917
     issue_key: str,

@@ -1,0 +1,76 @@
+{
+  "ticket": "KAN-758",
+  "finding_id": "SEC-SNDBX-007",
+  "non_ui_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_depth_zero_samples": [
+    {
+      "endpoint": "POST /api/v1/issues/{issue_key}/begin-work",
+      "request_headers": {
+        "X-Kanban-Script-Depth": "0"
+      },
+      "status": 200,
+      "body_excerpt": {
+        "status": "begun",
+        "to_state": {
+          "name": "In Progress"
+        }
+      }
+    },
+    {
+      "endpoint": "POST /api/v1/issues/{issue_key}/transition",
+      "request_headers": {
+        "X-Kanban-Script-Depth": "0"
+      },
+      "status": 200,
+      "body_excerpt": {
+        "status": "transitioned",
+        "workflow_status": "transitioned"
+      }
+    }
+  ],
+  "blocked_recursion_samples": [
+    {
+      "vector": "single_header_depth_1_on_composite_transition",
+      "endpoint": "POST /api/v1/issues/{issue_key}/transition",
+      "request_headers": [
+        ["X-Kanban-Script-Depth", "1"]
+      ],
+      "status": 409,
+      "body": {
+        "code": "SCRIPT_RECURSION_BLOCKED",
+        "status": 409,
+        "title": "Script Recursion Blocked",
+        "detail": "Script-initiated workflow mutations and test-execution endpoints cannot invoke script-triggering routes (recursion depth=1)."
+      }
+    },
+    {
+      "vector": "duplicate_x_kanban_script_depth_headers",
+      "endpoint": "POST /api/v1/issues/{issue_key}/begin-work",
+      "request_headers": [
+        ["X-Kanban-Script-Depth", "0"],
+        ["X-Kanban-Script-Depth", "1"]
+      ],
+      "status": 409,
+      "body": {
+        "code": "SCRIPT_RECURSION_BLOCKED",
+        "status": 409,
+        "title": "Script Recursion Blocked",
+        "detail": "Script-initiated workflow mutations and test-execution endpoints cannot invoke script-triggering routes (duplicate headers)."
+      }
+    },
+    {
+      "vector": "non_normalized_double_slash_path",
+      "endpoint": "POST //api/v1/issues/{issue_key}/complete-work",
+      "request_headers": [
+        ["X-Kanban-Script-Depth", "1"]
+      ],
+      "status": 409,
+      "body": {
+        "code": "SCRIPT_RECURSION_BLOCKED",
+        "status": 409,
+        "title": "Script Recursion Blocked",
+        "detail": "Script-initiated workflow mutations and test-execution endpoints cannot invoke script-triggering routes (recursion depth=1)."
+      }
+    }
+  ]
+}

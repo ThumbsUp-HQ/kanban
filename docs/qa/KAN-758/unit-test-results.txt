@@ -1,0 +1,25 @@
+=== Standalone KAN-758 / SEC-SNDBX-007 Suite ===
+$ uv run pytest kanban/tests/workflows/test_sec_sndbx_007.py -q -W error
+.....                                                                    [100%]
+5 passed in 2.10s
+
+=== Combined Workflow & Issue Regression Suites (branch coverage via coverage run) ===
+$ uv run coverage run --branch --include=kanban/api/middleware/script_depth.py,kanban/api/v1/issue_workflow.py,kanban/tests/workflows/test_sec_sndbx_007.py -m pytest kanban/tests/workflows/test_sec_sndbx_007.py kanban/tests/api/test_issue_workflow.py kanban/tests/api/test_gate_hold_response.py kanban/tests/issues/test_workflow_complete_work.py kanban/tests/workflows/test_rework_circuit_breaker.py kanban/tests/custom_fields/test_execution_api.py kanban/tests/custom_fields/test_manifest_and_formula_security.py -q -W error
+..........................................                               [100%]
+42 passed in 34.07s
+
+=== Sandbox & Script Depth Guard Non-Regression ===
+$ uv run coverage run --branch --append --include=kanban/api/middleware/script_depth.py,kanban/api/v1/issue_workflow.py,kanban/tests/workflows/test_sec_sndbx_007.py -m pytest kanban/tests/sandbox/ -q
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 6.50s
+
+=== Coverage Report (Branch + Statement) ===
+$ uv run coverage report -m
+Name                                           Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------
+kanban/api/middleware/script_depth.py             65      0     26      0   100%
+kanban/api/v1/issue_workflow.py                  196      4     28      6    96%   100->exit, 212->215, 272->280, 276-277, 298->301, 354->362, 358-359, 380->383
+kanban/tests/workflows/test_sec_sndbx_007.py     212      5     20      1    97%   93, 99->exit, 128, 468, 471, 503
+------------------------------------------------------------------------------------------
+TOTAL                                            473      9     74      7    97%
