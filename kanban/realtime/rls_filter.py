@@ -21,6 +21,7 @@ __all__ = [
     "NOTIFICATION_TOPICS",
     "OutboxEventLike",
     "authorize_event_recipients",
+    "authorize_principal_objects",
     "is_notification_topic",
     "redact_event_payload",
 ]
@@ -143,35 +144,116 @@ async def authorize_event_recipients(
             text("SELECT workspace_id FROM objects WHERE id = :obj_id"),
             {"obj_id": target_id},
         )
-        if ws_val is not None:
-            workspace_id = uuid.UUID(str(ws_val))
+        if ws_val is None:
+            return set()
+        workspace_id = uuid.UUID(str(ws_val))
 
-    authorized: set[uuid.UUID] = set()
-    ws_str = str(workspace_id) if workspace_id is not None else ""
+    candidates_list = list(candidates_set)
+    await session.execute(
+        text("SELECT set_config('app.workspace_id', :ws_id, true)"),
+        {"ws_id": str(workspace_id)},
+    )
+    active_pid = await session.scalar(
+        text(
+            "SELECT set_config("
+            "  'app.principal_id',"
+            "  COALESCE("
+            "    NULLIF("
+            "      CASE WHEN cardinality(app_effective_principal_set()) > 0 "
+            "           THEN current_setting('app.principal_id', true) "
+            "      END, ''"
+            "    ),"
+            "    (SELECT p_id::text "
+            "     FROM unnest(CAST(:pids AS uuid[])) AS p_id "
+            "     WHERE cardinality(app_effective_principal_set_for(p_id)) > 0 "
+            "     LIMIT 1),"
+            "    ''"
+            "  ),"
+            "  true"
+            ")"
+        ),
+        {"pids": candidates_list},
+    )
+    if not active_pid:
+        return set()
 
-    for candidate in candidates_set:
-        if ws_str:
-            await session.execute(
-                text(
-                    "SELECT set_config('app.workspace_id', :ws_id, true), "
-                    "       set_config('app.principal_id', :pid, true)"
-                ),
-                {"ws_id": ws_str, "pid": str(candidate)},
-            )
-        else:
-            await session.execute(
-                text("SELECT set_config('app.principal_id', :pid, true)"),
-                {"pid": str(candidate)},
-            )
-
-        has_view = bool(
-            await session.scalar(
-                text("SELECT app_has_object_capability(:obj_id, 1)"),
-                {"obj_id": target_id},
-            )
+    rows = (
+        await session.scalars(
+            text(
+                "SELECT DISTINCT era.principal_id "
+                "FROM effective_resource_access era "
+                "JOIN principals p ON p.id = era.principal_id "
+                "WHERE era.object_id = :obj_id "
+                "  AND era.workspace_id = :ws_id "
+                "  AND era.principal_id = ANY (CAST(:pids AS uuid[])) "
+                "  AND p.workspace_id = :ws_id "
+                "  AND p.status = 'ACTIVE' "
+                "  AND (era.allow_mask & 1) = 1 "
+                "  AND (era.deny_mask & 1) = 0 "
+                "  AND ("
+                "      COALESCE("
+                "          NULLIF("
+                "              current_setting('app.credential_capability_mask', true), ''"
+                "          )::integer,"
+                "          1"
+                "      ) & 1"
+                "  ) = 1 "
+                "  AND ("
+                "      NULLIF(current_setting('app.agent_principal_id', true), '') IS NULL "
+                "      OR EXISTS ("
+                "          SELECT 1 FROM effective_resource_access agent_era "
+                "          WHERE agent_era.object_id = era.object_id "
+                "            AND agent_era.workspace_id = :ws_id "
+                "            AND agent_era.principal_id = ANY ("
+                "                app_effective_principal_set_for("
+                "                    NULLIF("
+                "                        current_setting('app.agent_principal_id', true), ''"
+                "                    )::uuid"
+                "                )"
+                "            )"
+                "            AND (agent_era.allow_mask & 1) = 1 "
+                "            AND (agent_era.deny_mask & 1) = 0"
+                "      )"
+                "  )"
+            ),
+            {
+                "obj_id": target_id,
+                "pids": candidates_list,
+                "ws_id": workspace_id,
+            },
         )
+    ).all()
 
-        if has_view:
-            authorized.add(candidate)
+    return {uuid.UUID(str(pid)) for pid in rows}
 
-    return authorized
+
+async def authorize_principal_objects(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+    object_ids: Sequence[uuid.UUID] | AbstractSet[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Batch-verify VIEW capability for one principal across multiple object/project IDs."""
+    if not object_ids:
+        return set()
+
+    unique_ids = list(dict.fromkeys(object_ids))
+    await session.execute(
+        text(
+            "SELECT set_config('app.workspace_id', :ws_id, true), "
+            "       set_config('app.principal_id', :pid, true)"
+        ),
+        {"ws_id": str(workspace_id), "pid": str(principal_id)},
+    )
+    rows = (
+        await session.scalars(
+            text(
+                "SELECT oid "
+                "FROM unnest(CAST(:obj_ids AS uuid[])) AS oid "
+                "WHERE app_has_object_capability(oid, 1)"
+            ),
+            {"obj_ids": unique_ids},
+        )
+    ).all()
+    return {uuid.UUID(str(oid)) for oid in rows}

@@ -22,6 +22,7 @@ from kanban.realtime.replay import OutboxReplayer
 from kanban.realtime.rls_filter import (
     NOTIFICATION_TOPICS,
     authorize_event_recipients,
+    authorize_principal_objects,
 )
 
 if TYPE_CHECKING:
@@ -771,6 +772,264 @@ class RealtimeHub:
         resolved = await self.resolve_channel(session, workspace_id, principal_id, channel)
         return resolved is not None
 
+    @staticmethod
+    def _parse_channel_request(channel: str) -> tuple[str, str] | None:
+        """Split raw channel string into (kind, stripped_raw_id) or None if malformed."""
+        if ":" not in channel:
+            return None
+        kind, raw_id = channel.split(":", 1)
+        raw_id = raw_id.strip()
+        if not raw_id:
+            return None
+        return (kind, raw_id)
+
+    @staticmethod
+    def _try_parse_uuid(raw_id: str) -> uuid.UUID | None:
+        """Parse UUID string or return None."""
+        try:
+            return uuid.UUID(raw_id)
+        except ValueError:
+            return None
+
+    async def _batch_resolve_slugs_and_keys(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        workspace_slugs: dict[str, str],
+        project_keys: dict[str, str],
+    ) -> tuple[dict[str, tuple[str, uuid.UUID, str] | None], dict[str, tuple[str, uuid.UUID]]]:
+        """Batch-resolve workspace slugs and project identifier keys."""
+        resolved: dict[str, tuple[str, uuid.UUID, str] | None] = {}
+        pending_auth: dict[str, tuple[str, uuid.UUID]] = {}
+
+        if workspace_slugs:
+            slug_rows = (
+                await session.execute(
+                    text(
+                        "SELECT slug, id FROM workspaces WHERE slug = ANY(CAST(:slugs AS text[]))"
+                    ),
+                    {"slugs": list(set(workspace_slugs.values()))},
+                )
+            ).all()
+            slug_map = {str(r[0]): uuid.UUID(str(r[1])) for r in slug_rows}
+            for ch, slug in workspace_slugs.items():
+                ws_uuid = slug_map.get(slug)
+                resolved[ch] = (
+                    (f"workspace:{ws_uuid}", ws_uuid, "workspace")
+                    if ws_uuid == workspace_id
+                    else None
+                )
+
+        if project_keys:
+            proj_rows = (
+                await session.execute(
+                    text(
+                        "SELECT p.identifier, p.id FROM projects p "
+                        "JOIN objects o ON o.id = p.id "
+                        "WHERE p.workspace_id = :ws_id "
+                        "  AND p.identifier = ANY(CAST(:idents AS text[])) "
+                        "  AND o.deleted_at IS NULL"
+                    ),
+                    {"idents": list(set(project_keys.values())), "ws_id": workspace_id},
+                )
+            ).all()
+            proj_map = {str(r[0]): uuid.UUID(str(r[1])) for r in proj_rows}
+            for ch, ident in project_keys.items():
+                pid = proj_map.get(ident)
+                if pid is not None:
+                    pending_auth[ch] = ("project", pid)
+                else:
+                    resolved[ch] = None
+
+        return resolved, pending_auth
+
+    async def _batch_resolve_issue_keys(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        issue_seq_keys: dict[str, tuple[str, int, str]],
+        issue_fallback_keys: dict[str, str],
+    ) -> tuple[dict[str, tuple[str, uuid.UUID, str] | None], dict[str, tuple[str, uuid.UUID]]]:
+        """Batch-resolve human-readable issue keys (PROJ-123) and fallback object keys."""
+        resolved: dict[str, tuple[str, uuid.UUID, str] | None] = {}
+        pending_auth: dict[str, tuple[str, uuid.UUID]] = {}
+
+        if issue_seq_keys:
+            idents = list({v[0] for v in issue_seq_keys.values()})
+            seqs = list({v[1] for v in issue_seq_keys.values()})
+            seq_rows = (
+                await session.execute(
+                    text(
+                        "SELECT p.identifier, i.sequence_id, i.id FROM issues i "
+                        "JOIN projects p ON p.id = i.project_id "
+                        "JOIN objects o ON o.id = i.id "
+                        "WHERE p.identifier = ANY(CAST(:idents AS text[])) "
+                        "  AND i.sequence_id = ANY(CAST(:seqs AS integer[])) "
+                        "  AND i.workspace_id = :ws_id "
+                        "  AND o.deleted_at IS NULL"
+                    ),
+                    {"idents": idents, "seqs": seqs, "ws_id": workspace_id},
+                )
+            ).all()
+            seq_map = {(str(r[0]), int(r[1])): uuid.UUID(str(r[2])) for r in seq_rows}
+            for ch, (ident, seq_num, raw_id) in issue_seq_keys.items():
+                iid = seq_map.get((ident, seq_num))
+                if iid is not None:
+                    pending_auth[ch] = ("issue", iid)
+                else:
+                    issue_fallback_keys[ch] = raw_id
+
+        if issue_fallback_keys:
+            raw_list = list(set(issue_fallback_keys.values()))
+            obj_rows = (
+                await session.execute(
+                    text(
+                        "SELECT id, canonical_key, display_title FROM objects "
+                        "WHERE workspace_id = :ws_id "
+                        "  AND (canonical_key = ANY(CAST(:raw_ids AS text[])) "
+                        "       OR display_title = ANY(CAST(:raw_ids AS text[]))) "
+                        "  AND object_type = 'issue' AND deleted_at IS NULL"
+                    ),
+                    {"raw_ids": raw_list, "ws_id": workspace_id},
+                )
+            ).all()
+            obj_map: dict[str, uuid.UUID] = {}
+            for r in obj_rows:
+                oid = uuid.UUID(str(r[0]))
+                if r[1]:
+                    obj_map.setdefault(str(r[1]), oid)
+                if r[2]:
+                    obj_map.setdefault(str(r[2]), oid)
+            for ch, raw_id in issue_fallback_keys.items():
+                oid_match = obj_map.get(raw_id)
+                if oid_match is not None:
+                    pending_auth[ch] = ("issue", oid_match)
+                else:
+                    resolved[ch] = None
+
+        return resolved, pending_auth
+
+    @classmethod
+    def _classify_issue_or_workspace(
+        cls,
+        ch: str,
+        kind: str,
+        raw_id: str,
+        workspace_id: uuid.UUID,
+        buckets: dict[str, Any],
+    ) -> None:
+        """Classify workspace or issue channel string into batch resolution buckets."""
+        if kind == "workspace":
+            if raw_id == "stickies":
+                buckets["resolved"][ch] = ("workspace:stickies", workspace_id, "workspace")
+            elif (ws_uuid := cls._try_parse_uuid(raw_id)) is not None:
+                buckets["resolved"][ch] = (
+                    (f"workspace:{ws_uuid}", ws_uuid, "workspace")
+                    if ws_uuid == workspace_id
+                    else None
+                )
+            else:
+                buckets["workspace_slugs"][ch] = raw_id
+            return
+
+        if (issue_uuid := cls._try_parse_uuid(raw_id)) is not None:
+            buckets["pending_auth"][ch] = ("issue", issue_uuid)
+        elif "-" in raw_id and raw_id.rsplit("-", 1)[1].isdigit():
+            ident, seq_str = raw_id.rsplit("-", 1)
+            buckets["issue_seq_keys"][ch] = (ident.upper(), int(seq_str), raw_id)
+        else:
+            buckets["issue_fallback_keys"][ch] = raw_id
+
+    @classmethod
+    def _classify_channel_request(
+        cls,
+        ch: str,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+        buckets: dict[str, Any],
+    ) -> None:
+        """Classify a single channel string into immediate resolution or batch lookup buckets."""
+        parsed = cls._parse_channel_request(ch)
+        if parsed is None:
+            buckets["resolved"][ch] = None
+            return
+        kind, raw_id = parsed
+        if kind in ("notifications", "user"):
+            buckets["resolved"][ch] = cls._resolve_user_channel(principal_id, kind, raw_id)
+        elif kind in ("workspace", "issue"):
+            cls._classify_issue_or_workspace(ch, kind, raw_id, workspace_id, buckets)
+        elif kind in ("project", "doc"):
+            if (obj_uuid := cls._try_parse_uuid(raw_id)) is not None:
+                buckets["pending_auth"][ch] = (kind, obj_uuid)
+            elif kind == "project":
+                buckets["project_keys"][ch] = raw_id.upper()
+            else:
+                buckets["resolved"][ch] = None
+        else:
+            buckets["resolved"][ch] = None
+
+    async def _resolve_channels_batch(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+        channels: Sequence[str],
+    ) -> dict[str, tuple[str, uuid.UUID, str] | None]:
+        """Batch-resolve and authorize unique channel names in O(1) SQL queries."""
+        resolved: dict[str, tuple[str, uuid.UUID, str] | None] = {}
+        pending_auth: dict[str, tuple[str, uuid.UUID]] = {}
+        workspace_slugs: dict[str, str] = {}
+        project_keys: dict[str, str] = {}
+        issue_seq_keys: dict[str, tuple[str, int, str]] = {}
+        issue_fallback_keys: dict[str, str] = {}
+        buckets: dict[str, Any] = {
+            "issue_fallback_keys": issue_fallback_keys,
+            "issue_seq_keys": issue_seq_keys,
+            "pending_auth": pending_auth,
+            "project_keys": project_keys,
+            "resolved": resolved,
+            "workspace_slugs": workspace_slugs,
+        }
+
+        for ch in dict.fromkeys(channels):
+            self._classify_channel_request(ch, workspace_id, principal_id, buckets)
+
+        if workspace_slugs or project_keys or issue_seq_keys or issue_fallback_keys:
+            await session.execute(
+                text(
+                    "SELECT set_config('app.workspace_id', :ws_id, true), "
+                    "       set_config('app.principal_id', :pid, true)"
+                ),
+                {"pid": str(principal_id), "ws_id": str(workspace_id)},
+            )
+            slug_res, proj_auth = await self._batch_resolve_slugs_and_keys(
+                session, workspace_id, workspace_slugs, project_keys
+            )
+            resolved.update(slug_res)
+            pending_auth.update(proj_auth)
+
+            issue_res, issue_auth = await self._batch_resolve_issue_keys(
+                session, workspace_id, issue_seq_keys, issue_fallback_keys
+            )
+            resolved.update(issue_res)
+            pending_auth.update(issue_auth)
+
+        if pending_auth:
+            authorized_ids = await authorize_principal_objects(
+                session,
+                workspace_id=workspace_id,
+                principal_id=principal_id,
+                object_ids=[uid for _, uid in pending_auth.values()],
+            )
+            for ch, (kind, target_uuid) in pending_auth.items():
+                resolved[ch] = (
+                    (f"{kind}:{target_uuid}", target_uuid, kind)
+                    if target_uuid in authorized_ids
+                    else None
+                )
+
+        return resolved
+
     async def handle_subscribe(
         self,
         session: AsyncSession,
@@ -781,6 +1040,10 @@ class RealtimeHub:
     ) -> None:
         """Handle client subscribe request, validating limits and anti-enumeration permissions."""
         successful_channels: list[str] = []
+        newly_subscribed_channels: list[str] = []
+        resolved_map = await self._resolve_channels_batch(
+            session, conn.workspace_id, conn.principal_id, channels
+        )
 
         for ch in channels:
             if len(conn.subscribed_channels) >= MAX_CHANNELS_PER_CONNECTION:
@@ -794,7 +1057,7 @@ class RealtimeHub:
                 )
                 continue
 
-            resolved = await self.resolve_channel(session, conn.workspace_id, conn.principal_id, ch)
+            resolved = resolved_map.get(ch)
             if resolved is None:
                 await conn.send_json(
                     {
@@ -807,9 +1070,16 @@ class RealtimeHub:
                 continue
 
             canonical_ch, _, _ = resolved
+            is_new = (
+                ch not in conn.subscribed_channels and canonical_ch not in conn.subscribed_channels
+            )
             conn.subscribed_channels.add(ch)
             conn.subscribed_channels.add(canonical_ch)
             successful_channels.append(ch)
+            if is_new:
+                newly_subscribed_channels.append(ch)
+                if canonical_ch != ch:
+                    newly_subscribed_channels.append(canonical_ch)
 
         if successful_channels:
             await conn.send_json(
@@ -820,12 +1090,12 @@ class RealtimeHub:
                 }
             )
 
-        if last_event_id is not None and successful_channels:
+        if last_event_id is not None and newly_subscribed_channels:
             replay_res = await self._replayer.replay_events(
                 session,
                 workspace_id=conn.workspace_id,
                 principal_id=conn.principal_id,
-                channels=list(conn.subscribed_channels),
+                channels=newly_subscribed_channels,
                 last_event_id=last_event_id,
             )
             if replay_res.resync_required:
