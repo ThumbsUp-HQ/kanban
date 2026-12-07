@@ -59,33 +59,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@contextlib.asynccontextmanager
-async def _scoped_principal_id(
-    session: AsyncSession,
-    principal_id: uuid.UUID | None,
-) -> AsyncIterator[None]:
-    """Temporarily align app.principal_id with an authorized workflow actor during RLS writes."""
-    if principal_id is None:
-        yield
-        return
-    target = str(principal_id)
-    saved_res = await session.execute(text("SELECT current_setting('app.principal_id', true)"))
-    saved_raw = saved_res.scalar_one_or_none()
-    saved_p = saved_raw if isinstance(saved_raw, str) else ""
-    switched = saved_p != target
-    if switched:
-        await session.execute(
-            text("SELECT set_config('app.principal_id', :val, true)"),
-            {"val": target},
-        )
-    yield
-    if switched:
-        await session.execute(
-            text("SELECT set_config('app.principal_id', :val, true)"),
-            {"val": saved_p},
-        )
-
-
 async def _resolve_transcript_activity_stats(
     session: AsyncSession,
     execution_id: uuid.UUID,
@@ -301,6 +274,64 @@ async def _apply_or_revoke_ephemeral_acl(  # noqa: PLR0913
     await session.flush()
 
 
+@contextlib.asynccontextmanager
+async def _ephemeral_agent_write_scope(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    use_ephemeral_acl: bool,
+) -> AsyncIterator[None]:
+    """Run actor-scoped writes/activity with transient bit-3 ACL inside an atomic SAVEPOINT."""
+    saved_p_res = await session.execute(text("SELECT current_setting('app.principal_id', true)"))
+    saved_p = saved_p_res.scalar_one_or_none()
+    switch_needed = saved_p != str(actor_id)
+
+    needs_ephemeral_acl = False
+    prev_acl_id: uuid.UUID | None = None
+    prev_acl_mask: int | None = None
+    if use_ephemeral_acl:
+        needs_ephemeral_acl, prev_acl_id, prev_acl_mask = await _resolve_ephemeral_acl_target(
+            session, workspace_id, issue_id, actor_id
+        )
+
+    if not needs_ephemeral_acl:
+        if switch_needed:
+            await _set_app_principal(session, str(actor_id))
+        try:
+            yield
+        finally:
+            if switch_needed:
+                await _set_app_principal(session, saved_p or "")
+        return
+
+    async with session.begin_nested():
+        await _apply_or_revoke_ephemeral_acl(
+            session,
+            workspace_id=workspace_id,
+            issue_id=issue_id,
+            author_id=actor_id,
+            prev_acl_id=prev_acl_id,
+            prev_acl_mask=prev_acl_mask,
+            revoke=False,
+        )
+        if switch_needed:
+            await _set_app_principal(session, str(actor_id))
+        yield
+        if switch_needed:
+            await _set_app_principal(session, saved_p or "")
+        await _apply_or_revoke_ephemeral_acl(
+            session,
+            workspace_id=workspace_id,
+            issue_id=issue_id,
+            author_id=actor_id,
+            prev_acl_id=prev_acl_id,
+            prev_acl_mask=prev_acl_mask,
+            revoke=True,
+        )
+
+
 async def _post_agent_gate_comment(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -326,54 +357,15 @@ async def _post_agent_gate_comment(  # noqa: PLR0913
         author_id=author_id,
         body_markdown=body_markdown,
     )
-    saved_p_res = await session.execute(text("SELECT current_setting('app.principal_id', true)"))
-    saved_p = saved_p_res.scalar_one_or_none()
-    switch_needed = saved_p != str(author_id)
-
-    needs_ephemeral_acl = False
-    prev_acl_id: uuid.UUID | None = None
-    prev_acl_mask: int | None = None
-    if use_ephemeral_acl:
-        needs_ephemeral_acl, prev_acl_id, prev_acl_mask = await _resolve_ephemeral_acl_target(
-            session, workspace_id, issue_id, author_id
-        )
-
-    if not needs_ephemeral_acl:
-        if switch_needed:
-            await _set_app_principal(session, str(author_id))
-        try:
-            session.add(comment)
-            await session.flush()
-        finally:
-            if switch_needed:
-                await _set_app_principal(session, saved_p or "")
-        return comment
-
-    async with session.begin_nested():
-        await _apply_or_revoke_ephemeral_acl(
-            session,
-            workspace_id=workspace_id,
-            issue_id=issue_id,
-            author_id=author_id,
-            prev_acl_id=prev_acl_id,
-            prev_acl_mask=prev_acl_mask,
-            revoke=False,
-        )
-        if switch_needed:
-            await _set_app_principal(session, str(author_id))
+    async with _ephemeral_agent_write_scope(
+        session,
+        workspace_id=workspace_id,
+        issue_id=issue_id,
+        actor_id=author_id,
+        use_ephemeral_acl=use_ephemeral_acl,
+    ):
         session.add(comment)
         await session.flush()
-        if switch_needed:
-            await _set_app_principal(session, saved_p or "")
-        await _apply_or_revoke_ephemeral_acl(
-            session,
-            workspace_id=workspace_id,
-            issue_id=issue_id,
-            author_id=author_id,
-            prev_acl_id=prev_acl_id,
-            prev_acl_mask=prev_acl_mask,
-            revoke=True,
-        )
 
     return comment
 
@@ -860,7 +852,13 @@ class GateCoordinator:
                     inv_actor = (
                         agent_def.principal_id if agent_def else execution.invoking_principal_id
                     )
-                    async with _scoped_principal_id(session, inv_actor):
+                    async with _ephemeral_agent_write_scope(
+                        session,
+                        workspace_id=execution.workspace_id,
+                        issue_id=issue.id,
+                        actor_id=inv_actor,
+                        use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
+                    ):
                         await record_activity(
                             session=session,
                             workspace_id=execution.workspace_id,
@@ -950,8 +948,14 @@ class GateCoordinator:
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
-            async with _scoped_principal_id(session, reject_actor_id):
-                # Record GATE_REJECTED activity
+            # Record GATE_REJECTED activity
+            async with _ephemeral_agent_write_scope(
+                session,
+                workspace_id=execution.workspace_id,
+                issue_id=issue.id,
+                actor_id=reject_actor_id,
+                use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
+            ):
                 await record_activity(
                     session=session,
                     workspace_id=execution.workspace_id,
@@ -1057,7 +1061,13 @@ class GateCoordinator:
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
-            async with _scoped_principal_id(session, execution.invoking_principal_id):
+            async with _ephemeral_agent_write_scope(
+                session,
+                workspace_id=execution.workspace_id,
+                issue_id=issue.id,
+                actor_id=execution.invoking_principal_id,
+                use_ephemeral_acl=False,
+            ):
                 await record_activity(
                     session=session,
                     workspace_id=execution.workspace_id,
@@ -1230,7 +1240,13 @@ class GateCoordinator:
         tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
             session, execution.id
         )
-        async with _scoped_principal_id(session, approve_author_id):
+        async with _ephemeral_agent_write_scope(
+            session,
+            workspace_id=execution.workspace_id,
+            issue_id=issue.id,
+            actor_id=approve_author_id,
+            use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
+        ):
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
@@ -1259,7 +1275,13 @@ class GateCoordinator:
                 },
             )
 
-        async with _scoped_principal_id(session, execution.invoking_principal_id):
+        async with _ephemeral_agent_write_scope(
+            session,
+            workspace_id=execution.workspace_id,
+            issue_id=issue.id,
+            actor_id=execution.invoking_principal_id,
+            use_ephemeral_acl=False,
+        ):
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
@@ -1427,7 +1449,13 @@ class GateCoordinator:
             fail_warn_actor = (
                 agent_def.principal_id if agent_def else execution.invoking_principal_id
             )
-            async with _scoped_principal_id(session, fail_warn_actor):
+            async with _ephemeral_agent_write_scope(
+                session,
+                workspace_id=execution.workspace_id,
+                issue_id=issue.id,
+                actor_id=fail_warn_actor,
+                use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
+            ):
                 await record_activity(
                     session=session,
                     workspace_id=execution.workspace_id,
@@ -1553,8 +1581,14 @@ class GateCoordinator:
             session, execution.id
         )
 
-        # Record failure activity under actor RLS context
-        async with _scoped_principal_id(session, fail_actor_id):
+        # Record failure activity under transient actor-scoped visibility context
+        async with _ephemeral_agent_write_scope(
+            session,
+            workspace_id=execution.workspace_id,
+            issue_id=issue.id,
+            actor_id=fail_actor_id,
+            use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
+        ):
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
