@@ -108,8 +108,9 @@ def test_key_permissions_validation(tmp_path: Path) -> None:
     with pytest.raises(KeyPermissionsError, match="KEY_PERMISSIONS_TOO_OPEN"):
         validate_key_permissions(key_file)
 
-    # Non-existent file: passes (not yet created)
-    validate_key_permissions(tmp_path / "nonexistent.key")
+    # Non-existent file: fails closed (SEC-RUNNR-005)
+    with pytest.raises(KeyPermissionsError, match="KEY_FILE_MISSING"):
+        validate_key_permissions(tmp_path / "nonexistent.key")
 
 
 def test_load_runner_config(tmp_path: Path) -> None:

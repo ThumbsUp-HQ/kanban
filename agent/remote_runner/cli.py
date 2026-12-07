@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-# ruff: noqa: PTH101, PTH108, PTH110, PLR0917, F401, BLE001
+# ruff: noqa: PTH101, PTH108, PTH110, PLR0917, BLE001
 """Command-line interface for kanban-agent-runner: enroll & run subcommands (KB-P5-22b)."""
 
 from __future__ import annotations
@@ -8,11 +8,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import os
 import signal
 import socket
 import sys
 import tempfile
+import tomllib
+import uuid
 from pathlib import Path
 from typing import Any, Final
 
@@ -26,6 +29,7 @@ from cryptography.x509.oid import NameOID
 from agent.remote_runner.config import (
     KeyPermissionsError,
     RunnerConfig,
+    has_control_chars,
     load_runner_config,
     validate_key_permissions,
 )
@@ -72,19 +76,84 @@ def _generate_ecdsa_key_and_csr(hostname: str) -> tuple[bytes, str]:
     return key_pem, csr_pem
 
 
+def _toml_str(value: str) -> str:
+    """Serialize a string safely as an escaped TOML basic string literal."""
+    return json.dumps(value)
+
+
+def _resolve_absolute_wss_url(server_url: str, raw_wss_url: str) -> str:
+    """Validate and resolve a runner WebSocket URL to an absolute ws:// or wss:// URI."""
+    candidate = raw_wss_url.strip()
+    if not candidate:
+        msg = "Enrollment response missing valid wss_url"
+        raise ValueError(msg)
+    if has_control_chars(candidate):
+        msg = "Invalid control character in enrollment wss_url"
+        raise ValueError(msg)
+    if candidate.startswith("/"):
+        base = RunnerConfig._derive_ws_base(server_url)  # noqa: SLF001
+        return f"{base}{candidate}"
+    if candidate.startswith(("http://", "https://")):
+        return RunnerConfig._derive_ws_base(candidate)  # noqa: SLF001
+    if not candidate.startswith(("ws://", "wss://")):
+        msg = f"Invalid wss_url scheme in enrollment response: {candidate!r}"
+        raise ValueError(msg)
+    return candidate
+
+
+def _parse_enrollment_response(data: object, server_url: str) -> tuple[str, str, str, str]:
+    """Validate and normalize enrollment JSON fields before touching state_dir."""
+    if not isinstance(data, dict):
+        msg = "Enrollment response must be a JSON object"
+        raise TypeError(msg)
+
+    raw_runner_id = data.get("runner_id")
+    if not isinstance(raw_runner_id, str) or not raw_runner_id.strip():
+        msg = "Enrollment response missing valid runner_id UUID"
+        raise ValueError(msg)
+    try:
+        runner_id = str(uuid.UUID(raw_runner_id.strip()))
+    except (ValueError, TypeError, AttributeError) as exc:
+        msg = f"Invalid runner_id in enrollment response: {exc}"
+        raise ValueError(msg) from exc
+
+    client_cert_pem = data.get("client_cert_pem")
+    ca_cert_pem = data.get("ca_cert_pem")
+    raw_wss_url = data.get("wss_url")
+    if not isinstance(client_cert_pem, str) or not client_cert_pem.strip():
+        msg = "Enrollment response missing valid client_cert_pem"
+        raise ValueError(msg)
+    if not isinstance(ca_cert_pem, str) or not ca_cert_pem.strip():
+        msg = "Enrollment response missing valid ca_cert_pem"
+        raise ValueError(msg)
+    if not isinstance(raw_wss_url, str) or not raw_wss_url.strip():
+        msg = "Enrollment response missing valid wss_url"
+        raise ValueError(msg)
+    wss_url = _resolve_absolute_wss_url(server_url, raw_wss_url)
+    return runner_id, client_cert_pem, ca_cert_pem, wss_url
+
+
 def _write_secure_file(path: Path, data: bytes | str, mode: int = 0o600) -> None:
-    """Atomically write file with strict POSIX permissions."""
+    """Atomically write file with strict POSIX permissions using os.fchmod on fd."""
+    if path.parent.is_symlink():
+        msg = f"Refusing to write inside symlink directory: {path.parent}"
+        raise KeyPermissionsError(msg)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), prefix="tmp-key-", suffix=".tmp")
+    fd_owned = True
     try:
-        os.chmod(tmp_path, mode)
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as f:
+            fd_owned = False
             if isinstance(data, str):
                 f.write(data.encode("utf-8"))
             else:
                 f.write(data)
         Path(tmp_path).replace(path)
     except Exception:
+        if fd_owned:
+            with contextlib.suppress(OSError):
+                os.close(fd)
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
@@ -106,9 +175,11 @@ def default_runner_state_dir() -> Path:
             / "kanban-runner"
         )
 
+    if state_dir.is_symlink():
+        msg = f"Runner state directory must not be a symlink: {state_dir}"
+        raise KeyPermissionsError(msg)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with contextlib.suppress(OSError):
-        os.chmod(state_dir, 0o700)
+    os.chmod(state_dir, 0o700)
     return state_dir
 
 
@@ -145,6 +216,13 @@ def enroll_runner(  # noqa: PLR0913
     if not token:
         msg = "Enrollment token is empty"
         raise ValueError(msg)
+    RunnerConfig.validate_pool_slug(pool_slug)
+    if has_control_chars(server_url):
+        msg = "Invalid control character in server_url"
+        raise ValueError(msg)
+    if state_dir.is_symlink():
+        msg = f"Runner state directory must not be a symlink: {state_dir}"
+        raise KeyPermissionsError(msg)
 
     host = hostname or socket.gethostname()
     key_pem, csr_pem = _generate_ecdsa_key_and_csr(host)
@@ -152,7 +230,6 @@ def enroll_runner(  # noqa: PLR0913
     # Submit CSR to enrollment endpoint
     base_url = server_url.rstrip("/")
     enroll_url = f"{base_url}/api/v1/agent-runners/enroll"
-
     payload = {
         "enrollment_token": token,
         "csr_pem": csr_pem,
@@ -171,44 +248,42 @@ def enroll_runner(  # noqa: PLR0913
         msg = f"Enrollment failed with status {resp.status_code}: {resp.text}"
         raise RuntimeError(msg)
 
+    runner_id, client_cert_pem, ca_cert_pem, wss_url = _parse_enrollment_response(
+        resp.json(), server_url
+    )
+
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(state_dir, 0o700)
     key_path = state_dir / "client.key"
-    _write_secure_file(key_path, key_pem, mode=0o600)
-
-    data = resp.json()
-    runner_id = data.get("runner_id")
-    client_cert_pem = data["client_cert_pem"]
-    ca_cert_pem = data["ca_cert_pem"]
-    wss_url = data["wss_url"]
-
     cert_path = state_dir / "client.crt"
-    _write_secure_file(cert_path, client_cert_pem, mode=0o644)
-
-    # Persist ca_cert_pem to ca.pem with strict 0o600 permissions per KAN-64
     ca_pem_path = state_dir / "ca.pem"
-    _write_secure_file(ca_pem_path, ca_cert_pem, mode=0o600)
-
-    # Also persist ca.crt (0o644) for backwards compatibility
     ca_crt_path = state_dir / "ca.crt"
-    _write_secure_file(ca_crt_path, ca_cert_pem, mode=0o644)
 
-    # Generate runner.toml with required fields per KAN-64 Action 4
+    # Validate generated runner.toml before persisting any key/cert/config files.
     toml_lines = [
-        f'runner_id = "{runner_id}"',
-        f'server_url = "{server_url}"',
-        f'cert_path = "{cert_path}"',
-        f'key_path = "{key_path}"',
-        f'ca_cert_path = "{ca_pem_path}"',
+        f"runner_id = {_toml_str(runner_id)}",
+        f"server_url = {_toml_str(server_url)}",
+        f"wss_url = {_toml_str(wss_url)}",
+        f"cert_path = {_toml_str(str(cert_path))}",
+        f"key_path = {_toml_str(str(key_path))}",
+        f"ca_cert_path = {_toml_str(str(ca_pem_path))}",
         "allowed_repos = []",
-        f'pool_slug = "{pool_slug}"',
+        f"pool_slug = {_toml_str(pool_slug)}",
     ]
     toml_content = "\n".join(toml_lines) + "\n"
+    RunnerConfig.model_validate(tomllib.loads(toml_content))
+
+    _write_secure_file(key_path, key_pem, mode=0o600)
+    _write_secure_file(cert_path, client_cert_pem, mode=0o644)
+    _write_secure_file(ca_pem_path, ca_cert_pem, mode=0o600)
+    _write_secure_file(ca_crt_path, ca_cert_pem, mode=0o644)
+
     runner_toml_path = state_dir / "runner.toml"
     _write_secure_file(runner_toml_path, toml_content, mode=0o600)
 
-    # Also generate config.yaml for backwards compatibility
+    # Also generate config.yaml for backwards compatibility with runner_id & absolute wss_url
     config_dict = {
+        "runner_id": runner_id,
         "server_url": server_url,
         "pool_slug": pool_slug,
         "client_cert_path": str(cert_path),
@@ -220,9 +295,7 @@ def enroll_runner(  # noqa: PLR0913
         "capabilities": {},
         "repo_mounts": {},
     }
-    config_path = state_dir / "config.yaml"
-    _write_secure_file(config_path, yaml.safe_dump(config_dict), mode=0o600)
-
+    _write_secure_file(state_dir / "config.yaml", yaml.safe_dump(config_dict), mode=0o600)
     return runner_toml_path
 
 
