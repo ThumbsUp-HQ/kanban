@@ -1,0 +1,22 @@
+=== pytest kanban/tests/api/test_sec_domain_003.py -W error -q ===
+....                                                                     [100%]
+4 passed in 5.16s
+EXIT_CODE=0
+
+=== pytest kanban/tests/api/test_sec_domain_003.py kanban/tests/test_jinja_reports.py kanban/tests/sandbox/ -q ===
+........................................................................ [ 58%]
+....................................................                     [100%]
+124 passed in 21.75s
+EXIT_CODE=0
+
+=== coverage run + report ===
+................................                                         [100%]
+32 passed in 28.20s
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/reports.py                    303      1     90      7    98%   97->105, 101, 109->112, 267->272, 528->530, 699->702, 786->789
+kanban/reports/sandbox.py                   327      0     84      3    99%   466->464, 475->478, 524->526
+kanban/tests/api/test_sec_domain_003.py     285      1      6      0    99%   696
+-------------------------------------------------------------------------------------
+TOTAL                                       915      2    180     10    99%
+EXIT_CODE=0
