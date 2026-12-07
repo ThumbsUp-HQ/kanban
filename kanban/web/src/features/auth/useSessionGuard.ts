@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { setCsrfToken } from '../../api/client';
+import { isStoryEnabled } from '../../config/storyMode';
 import { resolveSafeNext } from './authApi';
 
 export interface SetupStatusPayload {
@@ -50,7 +51,6 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/setup',
   '/activate',
   '/oauth/device',
-  '/__dev',
   '/docs',
   '/help',
   '/share',
@@ -97,7 +97,16 @@ if (typeof window !== 'undefined') {
 }
 /* v8 ignore stop */
 
-export function isPublicPath(pathname: string): boolean {
+export function isPublicPath(
+  pathname: string,
+  storyEnabled: boolean = isStoryEnabled(
+    import.meta.env.DEV,
+    import.meta.env.VITE_ENABLE_STORY,
+  ),
+): boolean {
+  if (storyEnabled && (pathname === '/__dev' || pathname.startsWith('/__dev/'))) {
+    return true;
+  }
   return PUBLIC_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
@@ -184,10 +193,11 @@ export function useSessionGuard(
     if (cachedVerifiedSession) {
       return cachedVerifiedSession;
     }
+    const testMode = isTestEnvironment();
     return {
-      status: isTestEnvironment() ? 'authenticated' : 'checking',
+      status: testMode ? 'authenticated' : 'checking',
       initialized: null,
-      authenticated: null,
+      authenticated: testMode ? true : null,
       csrfToken: null,
       principalId: null,
       workspaceId: null,

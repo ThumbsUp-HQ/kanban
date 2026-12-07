@@ -11,21 +11,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RealtimeProvider } from './realtime';
 import { ShellPanelsProvider } from './app/shellPanels';
 import { GlobalErrorBoundary } from './components/error/AppErrorModal';
+import { isStoryEnabled } from './config/storyMode';
 import './App.css';
+
+export { isStoryEnabled };
 
 const appQueryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
-
-/**
- * Checks whether development story pages are enabled.
- */
-export function isStoryEnabled(devMode: boolean, storyEnv?: string): boolean {
-  if (devMode) {
-    return true;
-  }
-  return storyEnv === '1';
-}
 
 function AppContent(): JSX.Element {
   const isEnabled = isStoryEnabled(
@@ -62,7 +55,10 @@ function AppContent(): JSX.Element {
       );
     }
     if (window.location.pathname.startsWith('/__dev/drawer')) {
-      const router = createAppRouter([window.location.pathname + window.location.search]);
+      const router = createAppRouter(
+        [window.location.pathname + window.location.search],
+        isEnabled,
+      );
       return (
         <QueryClientProvider client={appQueryClient}>
           <RealtimeProvider>
@@ -88,7 +84,7 @@ function AppContent(): JSX.Element {
     );
   }
 
-  const router = createAppRouter();
+  const router = createAppRouter(undefined, isEnabled);
   return (
     <div data-testid="app-root">
       <QueryClientProvider client={appQueryClient}>

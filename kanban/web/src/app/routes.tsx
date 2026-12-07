@@ -22,6 +22,7 @@ import {
 import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { qk } from '../api/queryKeys';
 import { announce } from '../api/RealtimeStatus';
+import { isStoryEnabled } from '../config/storyMode';
 import {
   WorkspaceProjectCard,
   WORKSPACE_PROJECT_CARD_DND_TYPE,
@@ -2096,6 +2097,9 @@ export function ProjectDocPageRoute(): JSX.Element {
 
 export function DevStoryRoute(): JSX.Element {
   const loc = useLocation();
+  if (!isStoryEnabled(import.meta.env.DEV, import.meta.env.VITE_ENABLE_STORY)) {
+    return <NotFoundView />;
+  }
   if (loc.pathname === '/__dev/tokens') return <TokenStory />;
   if (loc.pathname === '/__dev/emoji') return <EmojiStory />;
   if (loc.pathname === '/__dev/editor') return <EditorStory />;
@@ -2613,11 +2617,20 @@ const projectRouteChildren: RouteObject[] = [
   },
 ];
 
-export const appRoutes: RouteObject[] = [
-  {
-    path: '/',
-    errorElement: <RouteErrorBoundary />,
-    children: [
+/**
+ * Builds the application route table, gating `__dev/*` story routes strictly to dev/story builds.
+ */
+export function buildAppRoutes(
+  storyEnabled: boolean = isStoryEnabled(
+    import.meta.env.DEV,
+    import.meta.env.VITE_ENABLE_STORY,
+  ),
+): RouteObject[] {
+  return [
+    {
+      path: '/',
+      errorElement: <RouteErrorBoundary />,
+      children: [
       {
         path: 'projects/:projectKey',
         element: <ProjectRouteContainer />,
@@ -2680,6 +2693,14 @@ export const appRoutes: RouteObject[] = [
         path: 'share/:token/*',
         element: <PublicShareShellRoute />,
       },
+      ...(storyEnabled
+        ? [
+            {
+              path: '__dev/*',
+              element: <DevStoryRoute />,
+            },
+          ]
+        : []),
       {
         element: <RootShellLayout />,
         children: [
@@ -2871,10 +2892,6 @@ export const appRoutes: RouteObject[] = [
             ],
           },
           {
-            path: '__dev/*',
-            element: <DevStoryRoute />,
-          },
-          {
             path: '*',
             element: <NotFoundView />,
           },
@@ -2882,15 +2899,23 @@ export const appRoutes: RouteObject[] = [
       },
     ],
   },
-];
+  ];
+}
+
+export const appRoutes: RouteObject[] = buildAppRoutes();
 
 export function createAppRouter(
   initialEntries?: string[],
+  storyEnabled: boolean = isStoryEnabled(
+    import.meta.env.DEV,
+    import.meta.env.VITE_ENABLE_STORY,
+  ),
 ): ReturnType<typeof createBrowserRouter | typeof createMemoryRouter> {
+  const routes = buildAppRoutes(storyEnabled);
   if (initialEntries && initialEntries.length > 0) {
-    return createMemoryRouter(appRoutes, { initialEntries });
+    return createMemoryRouter(routes, { initialEntries });
   }
-  return createBrowserRouter(appRoutes);
+  return createBrowserRouter(routes);
 }
 
 /**
