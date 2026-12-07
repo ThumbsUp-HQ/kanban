@@ -658,10 +658,16 @@ async def test_case_6_coverage_and_edge_cases(  # noqa: PLR0915
     client = as_principal(admin)
     ws_id = api_env.workspace_id
 
-    # 1. Custom signing key in env
-    monkeypatch.delenv("SESSION_SECRET", raising=False)
-    monkeypatch.setenv("SECRET_KEY", "custom-secret-key-12345")
-    assert _get_signing_key() == "custom-secret-key-12345"
+    # 1. Custom signing key derived from platform SESSION_HMAC_KEY via HKDF
+    raw_secret = b"S" * 32
+    b64_key = base64.urlsafe_b64encode(raw_secret).decode("ascii").rstrip("=")
+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", b64_key)
+    signing_key = _get_signing_key()
+    assert isinstance(signing_key, bytes)
+    assert len(signing_key) == len(raw_secret)
+    assert signing_key != raw_secret
 
     # 2. Tampered HMAC signature in decode_search_cursor
     tampered_packet = {"v": "1.0", "i": str(uuid.uuid4()), "q": "abc", "s": "bad_sig_hex"}

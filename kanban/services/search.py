@@ -13,7 +13,6 @@ import hashlib
 import hmac
 import importlib
 import json
-import os
 import re
 import uuid
 from dataclasses import dataclass
@@ -61,6 +60,7 @@ from kanban.api.v1.schemas.search import (
     SearchResponse,
 )
 from kanban.services.projects import get_project_or_404
+from kanban.services.query_engine import resolve_cursor_hmac_key
 from kanban.services.snippets import build_anchored_snippet
 from kanban.services.synaptic_rescorer import (
     SynapticSeed,
@@ -93,7 +93,6 @@ __all__ = [
 
 _CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f]")
 _ISSUE_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$")
-_DEFAULT_CURSOR_KEY: Final[str] = "kanban-search-cursor-secret-signing-key"
 
 _SIM_THRESHOLD: Final[float] = 0.25
 _MIN_TRIGRAM_CHARS: Final[int] = 3
@@ -122,9 +121,9 @@ _PRIORITY_RANK_MAP: Final[dict[str, int]] = {
 }
 
 
-def _get_signing_key() -> str:
-    """Retrieve secret key for HMAC cursor signing."""
-    return os.environ.get("SESSION_SECRET") or os.environ.get("SECRET_KEY") or _DEFAULT_CURSOR_KEY
+def _get_signing_key() -> bytes:
+    """Retrieve HKDF-derived secret key for search HMAC cursor signing."""
+    return resolve_cursor_hmac_key(purpose="cursor/search-v1")
 
 
 def validate_query(raw_query: str) -> str:
@@ -187,7 +186,7 @@ def encode_search_cursor(score: float, item_id: uuid.UUID, q_hash: str) -> str:
     score_str = repr(float(score))
     id_str = str(item_id)
     raw = f"{score_str}|{id_str}|{q_hash}"
-    sig = hmac.new(key.encode(), raw.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()
     packet = {
         "v": score_str,
         "i": id_str,
@@ -232,7 +231,7 @@ def decode_search_cursor(cursor: str, expected_q_hash: str) -> tuple[float, uuid
         ) from exc
 
     expected_sig = hmac.new(
-        key.encode(),
+        key,
         f"{score_str}|{id_str}|{q_hash}".encode(),
         hashlib.sha256,
     ).hexdigest()
@@ -267,7 +266,7 @@ def _encode_board_scan_cursor(
     sort_json = json.dumps(sort_list, separators=(",", ":"))
     raw = f"{sort_json}|{id_str}|{q_hash}"
     sig = (
-        base64.urlsafe_b64encode(hmac.new(key.encode(), raw.encode(), hashlib.sha256).digest()[:16])
+        base64.urlsafe_b64encode(hmac.new(key, raw.encode(), hashlib.sha256).digest()[:16])
         .decode("ascii")
         .rstrip("=")
     )
@@ -332,7 +331,7 @@ def _decode_board_scan_cursor(
     expected_sig = (
         base64.urlsafe_b64encode(
             hmac.new(
-                key.encode(),
+                key,
                 f"{sort_json}|{id_str}|{q_hash}".encode(),
                 hashlib.sha256,
             ).digest()[:16]

@@ -1,0 +1,20 @@
+=== Standalone KAN-829 suite (pytest -q -W error) ===
+....                                                                     [100%]
+4 passed in 3.51s
+
+=== Predicate compiler timing-sensitive suite (pytest -q -W error) ===
+............                                                             [100%]
+12 passed in 0.74s
+
+=== Combined query/search/activity regression suite + branch coverage (pytest -q -W error) ===
+.......................................................                  [100%]
+55 passed in 77.10s (0:01:17)
+
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/services/activity_feed.py            395      5    148     11    97%   190, 282->291, 310-311, 318-319, 360->363, 366->350, 428->439, 558->545, 596->607, 774->761, 818->830
+kanban/services/query_engine.py             237      3     76      5    97%   316->313, 417, 466, 597->608, 665
+kanban/services/search.py                   659     19    236     20    95%   369-372, 586->589, 650->653, 654, 659-661, 679-680, 723-724, 866, 885->883, 1010->1017, 1023->1030, 1135, 1149-1150, 1289->1392, 1319, 1323, 1349->1344, 1474->1471, 1553, 1593->1638, 1596
+kanban/tests/api/test_sec_domain_010.py     215      0      6      0   100%
+-------------------------------------------------------------------------------------
+TOTAL                                      1506     27    466     36    97%

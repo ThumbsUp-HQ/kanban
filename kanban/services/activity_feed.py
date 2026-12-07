@@ -8,7 +8,6 @@ import base64
 import contextlib
 import hashlib
 import hmac
-import os
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -42,6 +41,7 @@ from kanban.services.activity import (
 )
 from kanban.services.issue_keys import resolve_issue_ref
 from kanban.services.projects import get_project_or_404
+from kanban.services.query_engine import resolve_cursor_hmac_key
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,17 +55,13 @@ __all__ = [
     "get_project_activity",
 ]
 
-_DEFAULT_CURSOR_SECRET: Final[bytes] = b"kanban-activity-cursor-hmac-secret-v1"
 _COMMENT_DELETED_STR: Final[str] = ActivityEventType.COMMENT_DELETED.value
 _CURSOR_SEGMENTS: Final[int] = 5
 
 
 def _get_cursor_secret() -> bytes:
-    """Return HMAC secret key for cursor signing."""
-    val = os.environ.get("KB_CURSOR_SECRET")
-    if val:
-        return val.encode("utf-8")
-    return _DEFAULT_CURSOR_SECRET
+    """Return HKDF-derived HMAC secret key for activity feed cursor signing."""
+    return resolve_cursor_hmac_key(purpose="cursor/activity-feed-v1")
 
 
 def encode_activity_cursor(
