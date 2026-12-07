@@ -31,6 +31,7 @@ from kanban.realtime.hub import (
     RealtimeHub,
     WebSocketConnection,
 )
+from kanban.security.scrubber import contains_lone_surrogates
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
@@ -248,6 +249,9 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
     mcp_session_id = websocket.headers.get("x-kb-mcp-session") or websocket.query_params.get(
         "mcp_session"
     )
+    if mcp_session_id and contains_lone_surrogates(mcp_session_id):
+        await websocket.close(code=WS_CLOSE_UNAUTHENTICATED, reason="INVALID_UTF8_SURROGATE")
+        return
     conn = WebSocketConnection(
         id=uuid.uuid4(),
         websocket=websocket,
@@ -282,6 +286,16 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
             text_payload = message.get("text")
             bytes_payload = message.get("bytes")
 
+            if text_payload is not None and contains_lone_surrogates(text_payload):
+                await conn.send_json(
+                    {
+                        "code": "INVALID_UTF8_SURROGATE",
+                        "message": "WebSocket frame contains forbidden UTF-16 lone surrogate",
+                        "type": "error",
+                    }
+                )
+                continue
+
             raw_bytes = (
                 text_payload.encode("utf-8") if text_payload is not None else (bytes_payload or b"")
             )
@@ -302,6 +316,19 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
                 await conn.send_json(
                     {"code": "INVALID_JSON", "message": "Malformed JSON frame", "type": "error"}
                 )
+                continue
+
+            if contains_lone_surrogates(data):
+                err_frame: dict[str, Any] = {
+                    "code": "INVALID_UTF8_SURROGATE",
+                    "message": "JSON payload contains forbidden UTF-16 lone surrogate",
+                    "type": "error",
+                }
+                if isinstance(data, dict):
+                    raw_req_id = data.get("req_id")
+                    if isinstance(raw_req_id, str) and not contains_lone_surrogates(raw_req_id):
+                        err_frame["req_id"] = raw_req_id
+                await conn.send_json(err_frame)
                 continue
 
             if not isinstance(data, dict):
