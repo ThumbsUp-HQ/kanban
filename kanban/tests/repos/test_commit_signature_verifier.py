@@ -260,7 +260,7 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
-    """Sigstore verification matches OIDC issuer and subject claims in commit header."""
+    """Sigstore verification fails closed with UNSUPPORTED_SIGNATURE_SCHEME without Fulcio/Rekor."""
     repo_dir = tmp_path / "sigstore_repo"
     repo_dir.mkdir()
 
@@ -279,7 +279,7 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
         }
     ]
 
-    # 1. Matching identity
+    # 1. Sigstore bundle fails closed without cryptographic Fulcio/Rekor verification
     runner_match = FakeGitCommandRunner(
         responses=[GitResult(returncode=0, stdout=commit_payload, stderr="")]
     )
@@ -289,11 +289,11 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
         commit_sha="c" * 40,
         sigstore_trusted_identities=trusted,
     )
-    assert res_match.verified is True
+    assert res_match.verified is False
     assert res_match.sig_scheme == "sigstore"
-    assert "github.com/example/kanban" in res_match.signer_identity
+    assert res_match.error_code == "UNSUPPORTED_SIGNATURE_SCHEME"
 
-    # 2. Untrusted identity
+    # 2. Untrusted identity also fails closed
     untrusted = [{"issuer": "https://token.actions.githubusercontent.com", "subject": "malicious"}]
     runner_untrusted = FakeGitCommandRunner(
         responses=[GitResult(returncode=0, stdout=commit_payload, stderr="")]
@@ -305,7 +305,7 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
         sigstore_trusted_identities=untrusted,
     )
     assert res_untrusted.verified is False
-    assert res_untrusted.error_code == "UNTRUSTED_SIGNER"
+    assert res_untrusted.error_code == "UNSUPPORTED_SIGNATURE_SCHEME"
 
 
 @pytest.mark.asyncio

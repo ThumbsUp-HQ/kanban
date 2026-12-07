@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (KAN-770 / SEC-CNTWEB-003 hardens CommitSignatureVerifier subprocess git verification in kanban/repos/signature_verifier.py only; zero UI or frontend component changes).

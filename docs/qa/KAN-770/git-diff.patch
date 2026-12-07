@@ -1,0 +1,807 @@
+diff --git a/kanban/repos/signature_verifier.py b/kanban/repos/signature_verifier.py
+index 1224d024..ea3cc209 100644
+--- a/kanban/repos/signature_verifier.py
++++ b/kanban/repos/signature_verifier.py
+@@ -12,7 +12,6 @@ Supports:
+ from __future__ import annotations
+ 
+ import asyncio
+-import os
+ import re
+ import tempfile
+ from dataclasses import dataclass
+@@ -39,6 +38,55 @@ _RE_GPG_VALIDSIG: Final[re.Pattern[str]] = re.compile(
+ _RE_GPG_GOODSIG: Final[re.Pattern[str]] = re.compile(
+     r"\[GNUPG:\] GOODSIG (?P<keyid>[0-9A-Fa-f]+) (?P<identity>.+)"
+ )
++_RE_GPG_BAD_STATUS: Final[re.Pattern[str]] = re.compile(
++    r"\[GNUPG:\] (?:BADSIG|ERRSIG|REVKEYSIG|EXPSIG)\b"
++)
++_SANITIZED_PATH: Final[str] = "/usr/local/bin:/usr/bin:/bin"
++_CTL_OR_SPACE_MAX: Final[int] = 32
++_DEL_CODE_POINT: Final[int] = 127
++_TAG_FORBIDDEN_RE: Final[re.Pattern[str]] = re.compile(r"(\.\.|@\{|//)")
++_TAG_FORBIDDEN_CHARS: Final[frozenset[str]] = frozenset({"~", "^", ":", "?", "*", "[", "\\"})
++
++
++def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
++    """Build minimal replaced env for git/gpg subprocesses without inheriting os.environ."""
++    env: dict[str, str] = {
++        "GIT_CONFIG_NOSYSTEM": "1",
++        "GIT_CONFIG_GLOBAL": "/dev/null",
++        "GIT_TERMINAL_PROMPT": "0",
++        "PATH": _SANITIZED_PATH,
++        "LC_ALL": "C",
++    }
++    if extra:
++        env.update(extra)
++    return env
++
++
++def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
++    """Construct hardened git argv prefix disabling hooks and fsmonitor."""
++    argv = [
++        "git",
++        "-C",
++        str(repo_dir),
++        "-c",
++        "core.hooksPath=/dev/null",
++        "-c",
++        "core.fsmonitor=false",
++    ]
++    for cfg in extra_configs:
++        argv.extend(["-c", cfg])
++    return argv
++
++
++def _is_valid_tag_name(tag_name: str) -> bool:
++    """Validate git tag name, rejecting option injection, control chars, and ref traversal."""
++    if not tag_name or tag_name.startswith(("-", "/")) or tag_name.endswith(("/", ".")):
++        return False
++    if any(ord(ch) <= _CTL_OR_SPACE_MAX or ord(ch) == _DEL_CODE_POINT for ch in tag_name):
++        return False
++    if any(ch in _TAG_FORBIDDEN_CHARS for ch in tag_name):
++        return False
++    return _TAG_FORBIDDEN_RE.search(tag_name) is None
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -93,9 +141,15 @@ class CommitSignatureVerifier:
+             )
+ 
+         # 1. Inspect commit buffer to determine signature scheme
+-        cat_argv = ["git", "-C", str(repo_dir), "cat-file", "-p", clean_sha]
++        cat_argv = [
++            *_hardened_git_prefix(repo_dir),
++            "cat-file",
++            "-p",
++            "--end-of-options",
++            clean_sha,
++        ]
+         try:
+-            cat_res = await self._runner.run(cat_argv, env=os.environ)
++            cat_res = await self._runner.run(cat_argv, env=_build_sanitized_git_env())
+         except Exception as exc:  # noqa: BLE001
+             return SignatureVerificationResult(
+                 verified=False,
+@@ -117,13 +171,16 @@ class CommitSignatureVerifier:
+             )
+ 
+         commit_text = cat_res.stdout
+-        is_ssh = "BEGIN SSH SIGNATURE" in commit_text
+-        is_gpg = "BEGIN PGP SIGNATURE" in commit_text or "BEGIN PGP MESSAGE" in commit_text
+-        is_sigstore = "sigstore" in commit_text.lower() or (
+-            sigstore_trusted_identities and not (is_ssh or is_gpg) and "gpgsig" in commit_text
++        header_section = commit_text.split("\n\n", 1)[0]
++        is_ssh = "BEGIN SSH SIGNATURE" in header_section
++        is_gpg = "BEGIN PGP SIGNATURE" in header_section or "BEGIN PGP MESSAGE" in header_section
++        is_sigstore = "BEGIN SIGSTORE BUNDLE" in header_section or (
++            bool(sigstore_trusted_identities)
++            and not (is_ssh or is_gpg)
++            and "gpgsig" in header_section
+         )
+ 
+-        if not (is_ssh or is_gpg or is_sigstore or "gpgsig" in commit_text):
++        if not (is_ssh or is_gpg or is_sigstore or "gpgsig" in header_section):
+             return SignatureVerificationResult(
+                 verified=False,
+                 sig_scheme="none",
+@@ -141,7 +198,7 @@ class CommitSignatureVerifier:
+         if is_gpg:
+             return await self._verify_gpg(repo_dir, clean_sha, gpg_trusted_armored_keys)
+ 
+-        # 4. Verify Sigstore / Identity bundle
++        # 4. Verify Sigstore / Identity bundle (fails closed until Fulcio/Rekor verification)
+         if sigstore_trusted_identities:
+             return await self._verify_sigstore(clean_sha, commit_text, sigstore_trusted_identities)
+ 
+@@ -165,18 +222,37 @@ class CommitSignatureVerifier:
+         """Verify cryptographic signature on annotated tag."""
+         del sigstore_trusted_identities
+         repo_dir = Path(repo_path)
++        if not repo_dir.exists():  # noqa: ASYNC240
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="none",
++                commit_sha="",
++                error_code="REPO_PATH_INVALID",
++                error_detail=f"Repository path does not exist: {repo_dir}",
++            )
++
+         clean_tag = tag_name.strip()
++        if not _is_valid_tag_name(clean_tag):
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="none",
++                commit_sha="",
++                error_code="TAG_NAME_INVALID",
++                error_detail=f"Invalid tag name syntax: {clean_tag}",
++            )
++
++        tag_ref = f"refs/tags/{clean_tag}"
++        sanitized_env = _build_sanitized_git_env()
+ 
+         # Resolve tag object
+         rev_argv = [
+-            "git",
+-            "-C",
+-            str(repo_dir),
++            *_hardened_git_prefix(repo_dir),
+             "rev-parse",
+             "--verify",
+-            f"refs/tags/{clean_tag}",
++            "--end-of-options",
++            tag_ref,
+         ]
+-        rev_res = await self._runner.run(rev_argv, env=os.environ)
++        rev_res = await self._runner.run(rev_argv, env=sanitized_env)
+         if rev_res.returncode != 0:
+             return SignatureVerificationResult(
+                 verified=False,
+@@ -188,8 +264,14 @@ class CommitSignatureVerifier:
+         target_sha = rev_res.stdout.strip()
+ 
+         # Check if tag object itself has signature
+-        cat_argv = ["git", "-C", str(repo_dir), "cat-file", "-p", f"refs/tags/{clean_tag}"]
+-        cat_res = await self._runner.run(cat_argv, env=os.environ)
++        cat_argv = [
++            *_hardened_git_prefix(repo_dir),
++            "cat-file",
++            "-p",
++            "--end-of-options",
++            tag_ref,
++        ]
++        cat_res = await self._runner.run(cat_argv, env=sanitized_env)
+         tag_text = cat_res.stdout
+         is_ssh = "-----BEGIN SSH SIGNATURE-----" in tag_text
+         is_gpg = "-----BEGIN PGP SIGNATURE-----" in tag_text
+@@ -232,18 +314,18 @@ class CommitSignatureVerifier:
+             signers_file.write_text(ssh_allowed_signers.strip() + "\n", encoding="utf-8")
+             signers_file.chmod(0o600)
+ 
++            verify_target = f"refs/tags/{commit_sha}" if is_tag else commit_sha
+             argv = [
+-                "git",
+-                "-C",
+-                str(repo_dir),
+-                "-c",
+-                "gpg.format=ssh",
+-                "-c",
+-                f"gpg.ssh.allowedSignersFile={signers_file}",
++                *_hardened_git_prefix(
++                    repo_dir,
++                    "gpg.format=ssh",
++                    f"gpg.ssh.allowedSignersFile={signers_file}",
++                ),
+                 "verify-tag" if is_tag else "verify-commit",
+-                commit_sha,
++                "--end-of-options",
++                verify_target,
+             ]
+-            res = await self._runner.run(argv, env=os.environ)
++            res = await self._runner.run(argv, env=_build_sanitized_git_env({"HOME": tmp_dir}))
+             combined_output = f"{res.stdout}\n{res.stderr}".strip()
+ 
+             if res.returncode == 0:
+@@ -302,6 +384,8 @@ class CommitSignatureVerifier:
+             key_file.write_text(gpg_trusted_armored_keys.strip() + "\n", encoding="utf-8")
+             key_file.chmod(0o600)
+ 
++            env = _build_sanitized_git_env({"HOME": tmp_dir, "GNUPGHOME": str(gnupg_home)})
++
+             import_proc = await asyncio.create_subprocess_exec(
+                 "gpg",
+                 "--homedir",
+@@ -310,30 +394,33 @@ class CommitSignatureVerifier:
+                 "--yes",
+                 "--import",
+                 str(key_file),
++                env=env,
+                 stdout=asyncio.subprocess.PIPE,
+                 stderr=asyncio.subprocess.PIPE,
+             )
+             await import_proc.communicate()
+ 
+-            env = dict(os.environ)
+-            env["GNUPGHOME"] = str(gnupg_home)
+-
++            verify_target = f"refs/tags/{commit_sha}" if is_tag else commit_sha
+             argv = [
+-                "git",
+-                "-C",
+-                str(repo_dir),
+-                "-c",
+-                "gpg.program=gpg",
+-                "-c",
+-                "gpg.format=openpgp",
++                *_hardened_git_prefix(
++                    repo_dir,
++                    "gpg.program=gpg",
++                    "gpg.format=openpgp",
++                ),
+                 "verify-tag" if is_tag else "verify-commit",
+                 "--raw",
+-                commit_sha,
++                "--end-of-options",
++                verify_target,
+             ]
+             res = await self._runner.run(argv, env=env)
+             combined_output = f"{res.stdout}\n{res.stderr}".strip()
+ 
+-            if res.returncode == 0 or "VALIDSIG" in combined_output:
++            if (
++                res.returncode == 0
++                and _RE_GPG_BAD_STATUS.search(combined_output) is None
++                and _RE_GPG_VALIDSIG.search(combined_output) is not None
++                and _RE_GPG_GOODSIG.search(combined_output) is not None
++            ):
+                 fp_match = _RE_GPG_VALIDSIG.search(combined_output)
+                 id_match = _RE_GPG_GOODSIG.search(combined_output)
+                 fingerprint = fp_match.group("fingerprint") if fp_match else ""
+@@ -349,8 +436,6 @@ class CommitSignatureVerifier:
+ 
+             if "NO_PUBKEY" in combined_output or "public key not found" in combined_output:
+                 err_code = "UNTRUSTED_SIGNER"
+-            elif "BADSIG" in combined_output:
+-                err_code = "SIGNATURE_INVALID"
+             else:
+                 err_code = "SIGNATURE_INVALID"
+ 
+@@ -369,33 +454,17 @@ class CommitSignatureVerifier:
+         commit_text: str,
+         sigstore_trusted_identities: list[dict[str, Any]],
+     ) -> SignatureVerificationResult:
+-        """Verify Sigstore/OIDC identity claims against trusted identities allowlist."""
+-        matched_identity: dict[str, Any] | None = None
+-        for trusted in sigstore_trusted_identities:
+-            expected_issuer = str(trusted.get("issuer", ""))
+-            expected_subject = str(trusted.get("subject", ""))
+-            if (expected_issuer in commit_text or not expected_issuer) and (
+-                expected_subject in commit_text or not expected_subject
+-            ):
+-                matched_identity = trusted
+-                break
+-
+-        if matched_identity is not None:
+-            return SignatureVerificationResult(
+-                verified=True,
+-                sig_scheme="sigstore",
+-                signer_identity=str(matched_identity.get("subject", "")),
+-                key_fingerprint=str(matched_identity.get("issuer", "")),
+-                commit_sha=commit_sha,
+-                raw_output=commit_text,
+-            )
+-
++        """Fail closed on Sigstore bundles until cryptographic verification is enabled."""
++        del sigstore_trusted_identities
+         return SignatureVerificationResult(
+             verified=False,
+             sig_scheme="sigstore",
+             commit_sha=commit_sha,
+-            error_code="UNTRUSTED_SIGNER",
+-            error_detail="Sigstore signer identity does not match configured trusted identities",
++            error_code="UNSUPPORTED_SIGNATURE_SCHEME",
++            error_detail=(
++                "Cryptographic Sigstore/Fulcio/Rekor verification is not enabled; "
++                "failing closed rather than trusting unverified commit metadata"
++            ),
+             raw_output=commit_text,
+         )
+ 
+diff --git a/kanban/tests/api/test_sec_cntweb_003.py b/kanban/tests/api/test_sec_cntweb_003.py
+new file mode 100644
+index 00000000..c2f857d2
+--- /dev/null
++++ b/kanban/tests/api/test_sec_cntweb_003.py
+@@ -0,0 +1,445 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-CNTWEB-003 (KAN-770).
++
++Covers:
++1. Authorized happy-path non-regression (SSH/GPG commit and tag verification + git hardening).
++2. Exploit / bypass closure:
++   - Sigstore commit-message spoofing and unverified bundle fail-closed behavior.
++   - GPG non-zero exit code with VALIDSIG / missing GOODSIG / REVKEYSIG / EXPSIG rejection.
++   - Git tag option injection (-/--/traversal/metacharacters) rejection before git exec.
++   - Minimal sanitized subprocess env (no host os.environ secret/LD_PRELOAD inheritance).
++3. Environment & mode compatibility parity (SHA-1/SHA-256, wrappers, SSH/GPG tags).
++4. Resource, concurrency & boundary limits (SHA length bounds, missing paths, runner errors).
++"""
++
++from __future__ import annotations
++
++import os
++import subprocess
++from typing import TYPE_CHECKING, Any
++from unittest.mock import patch
++
++import pytest
++
++from kanban.repos.mirror import FakeGitCommandRunner, GitResult
++from kanban.repos.signature_verifier import (
++    CommitSignatureVerifier,
++    _build_sanitized_git_env,
++    _hardened_git_prefix,
++    _is_valid_tag_name,
++    verify_commit_signature,
++    verify_tag_signature,
++)
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++@pytest.fixture
++def ssh_signed_repo(tmp_path: Path) -> tuple[Path, str, str, str]:
++    """Create a hermetic Git repo with an Ed25519 SSH-signed commit and signed tag."""
++    key_dir = tmp_path / "ssh_keys"
++    key_dir.mkdir(mode=0o700)
++    key_path = key_dir / "id_ed25519"
++    subprocess.run(
++        ["ssh-keygen", "-t", "ed25519", "-f", str(key_path), "-N", "", "-C", "sec@example.com"],
++        check=True,
++        capture_output=True,
++    )
++    pub_key = (key_dir / "id_ed25519.pub").read_text(encoding="utf-8").strip()
++    allowed_signers = f"sec@example.com {pub_key}\n"
++
++    repo_dir = tmp_path / "repo"
++    repo_dir.mkdir()
++
++    def git(*args: str) -> str:
++        res = subprocess.run(
++            ["git", *args],
++            cwd=repo_dir,
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        return res.stdout.strip()
++
++    git("init")
++    git("config", "user.name", "Sec Lead")
++    git("config", "user.email", "sec@example.com")
++    git("config", "gpg.format", "ssh")
++    git("config", "user.signingkey", str(key_path))
++    (repo_dir / "README.md").write_text("# Signed\n", encoding="utf-8")
++    git("add", "README.md")
++    git("commit", "-S", "-m", "feat: signed commit")
++    signed_sha = git("rev-parse", "HEAD")
++    git("tag", "-s", "-m", "release tag", "release/v1.0.0-rc1")
++    return repo_dir, signed_sha, "release/v1.0.0-rc1", allowed_signers
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
++    ssh_signed_repo: tuple[Path, str, str, str],
++    tmp_path: Path,
++) -> None:
++    """Valid SSH and GPG commit/tag signatures verify with hardened git flags and env."""
++    repo_dir, signed_sha, tag_name, allowed_signers = ssh_signed_repo
++
++    # 1. Real SSH-signed commit and slash-namespaced tag verify cleanly
++    res_commit = await verify_commit_signature(
++        repo_path=repo_dir,
++        commit_sha=signed_sha,
++        ssh_allowed_signers=allowed_signers,
++    )
++    assert res_commit.verified is True
++    assert res_commit.sig_scheme == "ssh"
++    assert res_commit.signer_identity == "sec@example.com"
++
++    res_tag = await verify_tag_signature(
++        repo_path=repo_dir,
++        tag_name=tag_name,
++        ssh_allowed_signers=allowed_signers,
++    )
++    assert res_tag.verified is True
++    assert res_tag.sig_scheme == "ssh"
++    assert res_tag.signer_identity == "sec@example.com"
++
++    # 2. Fake runner confirms exact hardened argv and --end-of-options for SSH & GPG tags
++    fake_gpg_dir = tmp_path / "gpg_repo"
++    fake_gpg_dir.mkdir()
++    gpg_tag_cat = "object 111\ntag v1.0\n-----BEGIN PGP SIGNATURE-----\n..."
++    gpg_ok = (
++        "[GNUPG:] GOODSIG 1234567890ABCDEF Release <rel@example.com>\n"
++        "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899 2026-12-07 ...\n"
++    )
++    runner = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout="a" * 40 + "\n", stderr=""),
++            GitResult(returncode=0, stdout=gpg_tag_cat, stderr=""),
++            GitResult(returncode=0, stdout=gpg_ok, stderr=""),
++        ]
++    )
++    res_gpg_tag = await verify_tag_signature(
++        repo_path=fake_gpg_dir,
++        tag_name="v1.0",
++        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n",
++        runner=runner,
++    )
++    assert res_gpg_tag.verified is True
++    assert res_gpg_tag.sig_scheme == "gpg"
++    assert res_gpg_tag.signer_identity == "Release <rel@example.com>"
++    assert res_gpg_tag.key_fingerprint == "AABBCCDDEEFF00112233445566778899"
++
++    for argv, _env in runner.calls:
++        assert "core.hooksPath=/dev/null" in argv
++        assert "core.fsmonitor=false" in argv
++        assert "--end-of-options" in argv
++        assert "refs/tags/v1.0" in argv
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-CNTWEB-003 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_2a_sigstore_message_spoofing_and_bundle_bypass_closed(tmp_path: Path) -> None:
++    """Commit message substrings and unverified Sigstore bundles fail closed."""
++    repo_dir = tmp_path / "sigstore_spoof"
++    repo_dir.mkdir()
++    trusted = [
++        {
++            "issuer": "https://token.actions.githubusercontent.com",
++            "subject": "https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main",
++        }
++    ]
++
++    # 1. Unsigned commit with 'sigstore' + issuer + subject + fake BEGIN markers in message body
++    spoofed_msg_commit = (
++        "tree 1111111111111111111111111111111111111111\n"
++        "author Evil <evil@example.com> 1700000000 +0000\n"
++        "\n"
++        "sigstore\n"
++        "BEGIN SSH SIGNATURE\n"
++        "BEGIN PGP SIGNATURE\n"
++        "issuer: https://token.actions.githubusercontent.com\n"
++        "subject: https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main\n"
++    )
++    runner_msg = FakeGitCommandRunner(
++        responses=[GitResult(returncode=0, stdout=spoofed_msg_commit, stderr="")]
++    )
++    v_msg = CommitSignatureVerifier(runner=runner_msg)
++    res_msg = await v_msg.verify_commit(
++        repo_dir,
++        "a" * 40,
++        ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++        sigstore_trusted_identities=trusted,
++    )
++    assert res_msg.verified is False
++    assert res_msg.sig_scheme == "none"
++    assert res_msg.error_code == "SIGNATURE_NOT_FOUND"
++
++    # 2. Commit with BEGIN SIGSTORE BUNDLE header fails closed with UNSUPPORTED_SIGNATURE_SCHEME
++    sigstore_header_commit = (
++        "tree 2222222222222222222222222222222222222222\n"
++        "gpgsig -----BEGIN SIGSTORE BUNDLE-----\n"
++        " issuer: https://token.actions.githubusercontent.com\n"
++        " subject: https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main\n"
++        " -----END SIGSTORE BUNDLE-----\n"
++        "\n"
++        "Signed via sigstore\n"
++    )
++    runner_bundle = FakeGitCommandRunner(
++        responses=[GitResult(returncode=0, stdout=sigstore_header_commit, stderr="")]
++    )
++    v_bundle = CommitSignatureVerifier(runner=runner_bundle)
++    res_bundle = await v_bundle.verify_commit(
++        repo_dir,
++        "b" * 40,
++        sigstore_trusted_identities=trusted,
++    )
++    assert res_bundle.verified is False
++    assert res_bundle.sig_scheme == "sigstore"
++    assert res_bundle.error_code == "UNSUPPORTED_SIGNATURE_SCHEME"
++
++
++@pytest.mark.asyncio
++async def test_2b_gpg_nonzero_exit_and_missing_goodsig_bypass_closed(tmp_path: Path) -> None:
++    """GPG rejects non-zero exit codes with VALIDSIG, missing GOODSIG, and REVKEYSIG/EXPSIG."""
++    repo_dir = tmp_path / "gpg_bypass"
++    repo_dir.mkdir()
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    armored = "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n"
++
++    # 1. Non-zero exit code with VALIDSIG + GOODSIG MUST fail closed (was verified=True via OR bug)
++    runner_rc1 = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++            GitResult(
++                returncode=1,
++                stdout=(
++                    "[GNUPG:] GOODSIG 1234567890ABCDEF Attacker <a@example.com>\n"
++                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
++                ),
++                stderr="expired or revoked",
++            ),
++        ]
++    )
++    res_rc1 = await CommitSignatureVerifier(runner=runner_rc1).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++    )
++    assert res_rc1.verified is False
++    assert res_rc1.error_code == "SIGNATURE_INVALID"
++
++    # 2. Exit 0 with VALIDSIG but missing GOODSIG fails closed
++    runner_no_goodsig = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++            GitResult(returncode=0, stdout="[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n", stderr=""),
++        ]
++    )
++    res_no_goodsig = await CommitSignatureVerifier(runner=runner_no_goodsig).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++    )
++    assert res_no_goodsig.verified is False
++    assert res_no_goodsig.error_code == "SIGNATURE_INVALID"
++
++    # 3. REVKEYSIG / EXPSIG / ERRSIG alongside VALIDSIG fails closed even if returncode=0
++    runner_revoked = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++            GitResult(
++                returncode=0,
++                stdout=(
++                    "[GNUPG:] REVKEYSIG 1234567890ABCDEF Revoked <r@example.com>\n"
++                    "[GNUPG:] GOODSIG 1234567890ABCDEF Revoked <r@example.com>\n"
++                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
++                ),
++                stderr="",
++            ),
++        ]
++    )
++    res_rev = await CommitSignatureVerifier(runner=runner_revoked).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++    )
++    assert res_rev.verified is False
++    assert res_rev.error_code == "SIGNATURE_INVALID"
++
++    # 4. NO_PUBKEY maps to UNTRUSTED_SIGNER
++    runner_nopub = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++            GitResult(returncode=2, stdout="[GNUPG:] NO_PUBKEY 12345678\n", stderr=""),
++        ]
++    )
++    res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++    )
++    assert res_nopub.verified is False
++    assert res_nopub.error_code == "UNTRUSTED_SIGNER"
++
++
++@pytest.mark.asyncio
++async def test_2c_tag_option_injection_and_sanitized_subprocess_env(tmp_path: Path) -> None:
++    """Option-like tag names fail before git exec and git never inherits os.environ secrets."""
++    repo_dir = tmp_path / "opt_inj"
++    repo_dir.mkdir()
++    runner = FakeGitCommandRunner()
++    verifier = CommitSignatureVerifier(runner=runner)
++
++    for bad_tag in (
++        "--upload-pack=/tmp/evil",
++        "-h",
++        "-c",
++        "",
++        "   ",
++        "/leading-slash",
++        "trailing-slash/",
++        "trailing-dot.",
++        "v1..v2",
++        "tag@{0}",
++        "tag//name",
++        "tag with space",
++        "tag\nline",
++        "tag\x7f",
++        "tag~1",
++        "tag^2",
++        "tag:bad",
++        "tag*",
++        "tag?",
++        "tag[0]",
++        "tag\\bad",
++    ):
++        res = await verifier.verify_tag(repo_dir, bad_tag)
++        assert res.verified is False
++        assert res.error_code == "TAG_NAME_INVALID"
++    assert runner.calls == []
++
++    # Verify host os.environ secrets and hijack variables are NEVER forwarded to git runner
++    poisoned_env = {
++        "KANBAN_MASTER_KEK": "super-secret-kek",
++        "LD_PRELOAD": "/tmp/evil.so",
++        "GIT_CONFIG_PARAMETERS": "'core.fsmonitor=evil'",
++        "GIT_SSH_COMMAND": "/tmp/evil_ssh",
++        "GIT_EXEC_PATH": "/tmp/evil_exec",
++    }
++    commit_runner = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout="tree 1\nBEGIN SSH SIGNATURE\n", stderr=""),
++            GitResult(returncode=1, stdout="", stderr="failed signature"),
++        ]
++    )
++    with patch.dict(os.environ, poisoned_env, clear=False):
++        res_env = await CommitSignatureVerifier(runner=commit_runner).verify_commit(
++            repo_dir,
++            "d" * 40,
++            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++        )
++    assert res_env.verified is False
++    assert res_env.error_code == "SIGNATURE_INVALID"
++    assert len(commit_runner.calls) == 2
++    for argv, env_passed in commit_runner.calls:
++        assert "core.hooksPath=/dev/null" in argv
++        assert "core.fsmonitor=false" in argv
++        assert "--end-of-options" in argv
++        for secret_key in poisoned_env:
++            assert secret_key not in env_passed
++        assert env_passed["GIT_CONFIG_NOSYSTEM"] == "1"
++        assert env_passed["GIT_CONFIG_GLOBAL"] == "/dev/null"
++        assert env_passed["GIT_TERMINAL_PROMPT"] == "0"
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_3_sha256_mode_and_tag_parity(tmp_path: Path) -> None:
++    """SHA-256 commit hashes, SSH tags, and missing repo_path on verify_tag behave consistently."""
++    repo_dir = tmp_path / "parity_repo"
++    repo_dir.mkdir()
++
++    # 1. Missing repo path on verify_tag returns REPO_PATH_INVALID
++    res_missing_repo = await verify_tag_signature(tmp_path / "missing", "v1.0.0")
++    assert res_missing_repo.verified is False
++    assert res_missing_repo.error_code == "REPO_PATH_INVALID"
++
++    # 2. 64-hex SHA-256 commit hash accepted and verified
++    sha256_commit = "a" * 64
++    ssh_cat = "tree 1\nBEGIN SSH SIGNATURE\n"
++    ssh_good = 'Good "git" signature for dev@example.com with ED25519 key SHA256:xyz123\n'
++    runner = FakeGitCommandRunner(
++        responses=[
++            GitResult(returncode=0, stdout=ssh_cat, stderr=""),
++            GitResult(returncode=0, stdout=ssh_good, stderr=""),
++        ]
++    )
++    res_256 = await verify_commit_signature(
++        repo_dir,
++        sha256_commit,
++        ssh_allowed_signers="dev@example.com ssh-ed25519 AAAA",
++        runner=runner,
++    )
++    assert res_256.verified is True
++    assert res_256.commit_sha == sha256_commit
++    assert res_256.signer_identity == "dev@example.com"
++    assert res_256.key_fingerprint == "SHA256:xyz123"
++
++    # 3. Missing ssh_allowed_signers returns UNTRUSTED_SIGNER
++    runner_no_ssh_key = FakeGitCommandRunner(
++        responses=[GitResult(returncode=0, stdout=ssh_cat, stderr="")]
++    )
++    res_no_ssh_key = await verify_commit_signature(
++        repo_dir,
++        sha256_commit,
++        ssh_allowed_signers="   ",
++        runner=runner_no_ssh_key,
++    )
++    assert res_no_ssh_key.verified is False
++    assert res_no_ssh_key.error_code == "UNTRUSTED_SIGNER"
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_4_boundary_limits_and_helper_contracts(tmp_path: Path) -> None:
++    """SHA length boundaries, tag syntax helpers, and runner errors fail deterministically."""
++    repo_dir = tmp_path / "bounds"
++    repo_dir.mkdir()
++    verifier = CommitSignatureVerifier()
++
++    for bad_sha in ("a" * 39, "a" * 41, "a" * 63, "a" * 65, "z" * 40):
++        res = await verifier.verify_commit(repo_dir, bad_sha)
++        assert res.verified is False
++        assert res.error_code == "COMMIT_SHA_INVALID"
++
++    assert _is_valid_tag_name("v1.2.3-rc_1") is True
++    assert _is_valid_tag_name("--evil") is False
++    assert _hardened_git_prefix(repo_dir, "gpg.format=ssh")[:6] == [
++        "git",
++        "-C",
++        str(repo_dir),
++        "-c",
++        "core.hooksPath=/dev/null",
++        "-c",
++    ]
++    assert _build_sanitized_git_env()["LC_ALL"] == "C"
++
++    class _ExplodingRunner:
++        async def run(self, *_args: Any, **_kw: Any) -> GitResult:  # noqa: ANN401
++            msg = "unexpected exec failure"
++            raise RuntimeError(msg)
++
++    res_boom = await CommitSignatureVerifier(runner=_ExplodingRunner()).verify_commit(
++        repo_dir, "f" * 40
++    )
++    assert res_boom.verified is False
++    assert res_boom.error_code == "EXECUTION_ERROR"
+diff --git a/kanban/tests/repos/test_commit_signature_verifier.py b/kanban/tests/repos/test_commit_signature_verifier.py
+index e331c726..699e03e6 100644
+--- a/kanban/tests/repos/test_commit_signature_verifier.py
++++ b/kanban/tests/repos/test_commit_signature_verifier.py
+@@ -260,7 +260,7 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+ 
+ @pytest.mark.asyncio
+ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
+-    """Sigstore verification matches OIDC issuer and subject claims in commit header."""
++    """Sigstore verification fails closed with UNSUPPORTED_SIGNATURE_SCHEME without Fulcio/Rekor."""
+     repo_dir = tmp_path / "sigstore_repo"
+     repo_dir.mkdir()
+ 
+@@ -279,7 +279,7 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
+         }
+     ]
+ 
+-    # 1. Matching identity
++    # 1. Sigstore bundle fails closed without cryptographic Fulcio/Rekor verification
+     runner_match = FakeGitCommandRunner(
+         responses=[GitResult(returncode=0, stdout=commit_payload, stderr="")]
+     )
+@@ -289,11 +289,11 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
+         commit_sha="c" * 40,
+         sigstore_trusted_identities=trusted,
+     )
+-    assert res_match.verified is True
++    assert res_match.verified is False
+     assert res_match.sig_scheme == "sigstore"
+-    assert "github.com/example/kanban" in res_match.signer_identity
++    assert res_match.error_code == "UNSUPPORTED_SIGNATURE_SCHEME"
+ 
+-    # 2. Untrusted identity
++    # 2. Untrusted identity also fails closed
+     untrusted = [{"issuer": "https://token.actions.githubusercontent.com", "subject": "malicious"}]
+     runner_untrusted = FakeGitCommandRunner(
+         responses=[GitResult(returncode=0, stdout=commit_payload, stderr="")]
+@@ -305,7 +305,7 @@ async def test_sigstore_oidc_identity_verification(tmp_path: Path) -> None:
+         sigstore_trusted_identities=untrusted,
+     )
+     assert res_untrusted.verified is False
+-    assert res_untrusted.error_code == "UNTRUSTED_SIGNER"
++    assert res_untrusted.error_code == "UNSUPPORTED_SIGNATURE_SCHEME"
+ 
+ 
+ @pytest.mark.asyncio
