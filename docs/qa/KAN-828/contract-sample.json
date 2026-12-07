@@ -1,0 +1,83 @@
+{
+  "ticket_id": "KAN-828",
+  "finding_id": "SEC-DOMAIN-009",
+  "cwe": "CWE-862",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "create_issue_with_issue_create": {
+      "method": "POST",
+      "path": "/api/v1/projects/DOM9A/issues",
+      "caller_role": "MEMBER (or custom RBAC role with issue:create)",
+      "response_status": 201
+    },
+    "create_issue_tree_with_issue_create": {
+      "method": "POST",
+      "path": "/api/v1/projects/DOM9A/issue-trees",
+      "response_status": 201,
+      "response_excerpt": {
+        "created": 2
+      }
+    },
+    "create_and_patch_module_sanitized": {
+      "method": "POST",
+      "path": "/api/v1/projects/DOM9A/modules",
+      "request_body": {
+        "name": "Auth Module",
+        "description_markdown": "# Overview\n\nClean text."
+      },
+      "response_status": 201
+    }
+  },
+  "rejected_and_redacted_vectors": {
+    "custom_role_with_edit_missing_issue_create": {
+      "method": "POST",
+      "paths": [
+        "/api/v1/projects/DOM9B/issues",
+        "/api/v1/projects/DOM9B/issue-trees"
+      ],
+      "caller_permissions": [
+        "issue:view",
+        "field:modify_summary"
+      ],
+      "response_status": 403,
+      "response_body": {
+        "type": "urn:kanban:problem:INSUFFICIENT_PERMISSION",
+        "title": "Insufficient Permission",
+        "status": 403,
+        "code": "INSUFFICIENT_PERMISSION",
+        "detail": "Missing required permission(s): issue:create",
+        "missing_permissions": [
+          "issue:create"
+        ]
+      }
+    },
+    "batch_list_and_report_secret_redaction": {
+      "endpoints": [
+        "GET /api/v1/projects/DOM9B/issues?lod=full",
+        "GET /api/v1/projects/DOM9C/issues?lod=summary",
+        "POST /api/v1/projects/DOM9B/reports/generate"
+      ],
+      "scrubbed_fields": [
+        "IssueResponse.summary",
+        "IssueResponse.parent.summary",
+        "IssueResponse.description_markdown",
+        "ReportIssueRow.summary",
+        "ReportIssueRow.description_markdown"
+      ],
+      "raw_token_leaked": false
+    },
+    "module_description_hostile_html_and_lone_surrogate": {
+      "script_sanitization": "<script>alert(1)</script> stripped by normalize_module_description + push protection redacts secrets on create_module/patch_module",
+      "lone_surrogate_response": {
+        "status": 422,
+        "code": "INVALID_CONTENT",
+        "title": "Invalid Content"
+      },
+      "oversized_description_response": {
+        "status": 422,
+        "code": "DESCRIPTION_TOO_LARGE",
+        "title": "Description Too Large"
+      }
+    }
+  }
+}

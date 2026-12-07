@@ -41,6 +41,7 @@ from kanban.reports.sandbox import (
     render_sandboxed_template_async,
 )
 from kanban.reports.zip_packaging import create_aes256_zip
+from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.settings import get_settings
 
@@ -341,8 +342,10 @@ async def _fetch_issue_rows(
                 id=str(r.id),
                 key=identifier,
                 sequence_number=r.sequence_id,
-                summary=r.summary,
-                description_markdown=r.description_markdown or "",
+                summary=scrub_text(r.summary) if r.summary else r.summary,
+                description_markdown=(
+                    scrub_text(r.description_markdown) if r.description_markdown else ""
+                ),
                 state=r.state_name or "Backlog",
                 priority=r.priority_label or "Normal",
                 assignees=(),

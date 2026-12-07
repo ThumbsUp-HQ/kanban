@@ -35,6 +35,7 @@ from kanban.content import (
     normalize_plain_text,
     normalize_to_markdown,
 )
+from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.activity import ActivityEventType, record_activity
@@ -291,6 +292,14 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
     """Create an issue tree hierarchy atomically inside a single database transaction."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.EDIT)
+    await require_permissions(
+        session,
+        caller,
+        project.workspace_id,
+        {GranularPermission.ISSUE_CREATE.value},
+        project_id=project.id,
+        object_readable=True,
+    )
 
     total_nodes = count_nodes(tree)
     if total_nodes > MAX_NODES_PER_CALL:

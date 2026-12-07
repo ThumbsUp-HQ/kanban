@@ -20,9 +20,12 @@ from kanban.api.v1.schemas.modules import (
     ModuleLeadSummary,
     ModulePatch,
     ModuleResponse,
+    normalize_module_description,
 )
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
+from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
+from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.features import get_project_effective_features
 from kanban.services.issue_keys import resolve_issue_ref
@@ -34,6 +37,19 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 MODULES_DISABLED_CODE: Final[str] = "MODULES_DISABLED"
+
+
+def _protect_module_description(raw: str) -> str:
+    """Normalize Markdown and enforce secret push protection on module descriptions."""
+    normalized = normalize_module_description(raw)
+    return (
+        enforce_secret_push_protection(
+            normalized,
+            field="description_markdown",
+            mode=PushProtectionMode.REDACT_ON_WRITE,
+        )
+        or ""
+    )
 
 
 async def _require_modules_enabled(session: AsyncSession, project: Project) -> None:
@@ -168,7 +184,11 @@ async def _serialize_module(
         name=module.name,
         status=module.status,
         lead=lead_summary,
-        description_markdown=module.description_markdown,
+        description_markdown=(
+            scrub_text(module.description_markdown)
+            if module.description_markdown
+            else module.description_markdown
+        ),
         start_date=module.start_date,
         target_date=module.target_date,
         issue_count=counts_row["total_count"],
@@ -256,12 +276,14 @@ async def create_module(
         },
     )
 
+    clean_description = _protect_module_description(body.description_markdown)
+
     new_mod = Module(
         id=module_id,
         workspace_id=caller.workspace_id,
         project_id=project.id,
         name=body.name,
-        description_markdown=body.description_markdown,
+        description_markdown=clean_description,
         lead_principal_id=body.lead_principal_id,
         status=body.status,
         start_date=body.start_date,
@@ -365,16 +387,16 @@ async def patch_module(  # noqa: C901
             {"ckey": new_ckey, "title": body.name, "id": mod.id},
         )
 
-    if (
-        "description_markdown" in body.model_fields_set
-        and body.description_markdown is not None
-        and body.description_markdown != mod.description_markdown
-    ):
-        changes["description_markdown"] = {
-            "old": mod.description_markdown,
-            "new": body.description_markdown,
-        }
-        mod.description_markdown = body.description_markdown
+    if "description_markdown" in body.model_fields_set and body.description_markdown is not None:
+        clean_description = _protect_module_description(body.description_markdown)
+        if clean_description != mod.description_markdown:
+            changes["description_markdown"] = {
+                "old": scrub_text(mod.description_markdown)
+                if mod.description_markdown
+                else mod.description_markdown,
+                "new": clean_description,
+            }
+            mod.description_markdown = clean_description
 
     if (
         "lead_principal_id" in body.model_fields_set

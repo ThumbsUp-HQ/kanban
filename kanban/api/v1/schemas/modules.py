@@ -11,13 +11,40 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from kanban.api.problems import ProblemException
-from kanban.content import normalize_to_markdown
+from kanban.content import ContentNormalizeError, normalize_to_markdown
 
 MAX_MODULE_NAME_LENGTH: Final[int] = 120
 MAX_DESCRIPTION_BYTES: Final[int] = 65536
 MAX_MODULES_PER_ISSUE: Final[int] = 10
 
 MODULE_STATUSES = Literal["backlog", "planned", "in_progress", "paused", "completed", "cancelled"]
+
+
+def normalize_module_description(value: str) -> str:
+    """Validate byte size, reject invalid surrogates, and normalize module description."""
+    try:
+        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
+            raise ProblemException(
+                code="DESCRIPTION_TOO_LARGE",
+                status=422,
+                title="Description Too Large",
+                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
+            )
+        return normalize_to_markdown(value, max_input_bytes=MAX_DESCRIPTION_BYTES)
+    except (ContentNormalizeError, UnicodeEncodeError) as exc:
+        if isinstance(exc, ContentNormalizeError) and exc.code == "CONTENT_TOO_LARGE":
+            raise ProblemException(
+                code="DESCRIPTION_TOO_LARGE",
+                status=422,
+                title="Description Too Large",
+                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
+            ) from exc
+        raise ProblemException(
+            code="INVALID_CONTENT",
+            status=422,
+            title="Invalid Content",
+            detail="Module description contains invalid encoding or markup",
+        ) from exc
 
 
 class ModuleLeadSummary(BaseModel):
@@ -59,14 +86,7 @@ class ModuleCreate(BaseModel):
     @field_validator("description_markdown", mode="after")
     @classmethod
     def _validate_description(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
-            raise ProblemException(
-                code="DESCRIPTION_TOO_LARGE",
-                status=422,
-                title="Description Too Large",
-                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
-            )
-        return normalize_to_markdown(value)
+        return normalize_module_description(value)
 
     @model_validator(mode="after")
     def _validate_dates(self) -> ModuleCreate:
@@ -112,14 +132,7 @@ class ModulePatch(BaseModel):
     def _validate_description(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
-            raise ProblemException(
-                code="DESCRIPTION_TOO_LARGE",
-                status=422,
-                title="Description Too Large",
-                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
-            )
-        return normalize_to_markdown(value)
+        return normalize_module_description(value)
 
 
 class ModuleResponse(BaseModel):
