@@ -286,6 +286,19 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         and body.trash_retention_days != settings.trash_retention_days
     )
     if retention_changed:
+        if (
+            "session" not in caller.token_scopes
+            or caller.is_mcp_credential
+            or caller.credential_boundary is not None
+        ):
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="Interactive AAL2 Session Required",
+                detail=(
+                    "Updating trash_retention_days requires an interactive fresh AAL2 session."
+                ),
+            )
         if caller.aal_level < _AAL2_MIN_LEVEL:
             raise ProblemException(
                 code="AAL2_REQUIRED",
@@ -293,38 +306,37 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
                 title="AAL2 Required",
                 detail="Updating trash_retention_days requires AAL2 authentication.",
             )
-        if "session" in caller.token_scopes:
-            verified_at = caller.aal2_verified_at
-            if verified_at is None:
-                raise ProblemException(
-                    code="AAL2_STALE",
-                    status=403,
-                    title="AAL2 Session Stale",
-                    detail=(
-                        "AAL2 verification timestamp is missing or stale. "
-                        "Your 15-minute Admin 2FA security window "
-                        "(Authenticator Assurance Level 2) requires re-verification "
-                        "with your Passkey or Authenticator app (TOTP) to continue."
-                    ),
-                )
-            now_utc = datetime.now(UTC)
-            if verified_at.tzinfo is None:
-                verified_at = verified_at.replace(tzinfo=UTC)
-            age_sec = (now_utc - verified_at).total_seconds()
-            if age_sec > _AAL2_FRESHNESS_MAX_AGE_SECONDS:
-                stale_msg = (
-                    f"AAL2 verification is stale ({int(age_sec)}s > "
-                    f"{_AAL2_FRESHNESS_MAX_AGE_SECONDS}s). "
+        verified_at = caller.aal2_verified_at
+        if verified_at is None:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=(
+                    "AAL2 verification timestamp is missing or stale. "
                     "Your 15-minute Admin 2FA security window "
-                    "(Authenticator Assurance Level 2) has expired; please re-verify "
+                    "(Authenticator Assurance Level 2) requires re-verification "
                     "with your Passkey or Authenticator app (TOTP) to continue."
-                )
-                raise ProblemException(
-                    code="AAL2_STALE",
-                    status=403,
-                    title="AAL2 Session Stale",
-                    detail=stale_msg,
-                )
+                ),
+            )
+        now_utc = datetime.now(UTC)
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        age_sec = (now_utc - verified_at).total_seconds()
+        if age_sec > _AAL2_FRESHNESS_MAX_AGE_SECONDS:
+            stale_msg = (
+                f"AAL2 verification is stale ({int(age_sec)}s > "
+                f"{_AAL2_FRESHNESS_MAX_AGE_SECONDS}s). "
+                "Your 15-minute Admin 2FA security window "
+                "(Authenticator Assurance Level 2) has expired; please re-verify "
+                "with your Passkey or Authenticator app (TOTP) to continue."
+            )
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=stale_msg,
+            )
 
     before: dict[str, Any] = {
         "name": ws.name if ws is not None else "Workspace",

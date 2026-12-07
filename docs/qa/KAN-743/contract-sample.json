@@ -1,0 +1,61 @@
+{
+  "ticket": "KAN-743",
+  "finding_id": "SEC-RBAC-010",
+  "cwe": "CWE-636",
+  "authorized_happy_path_samples": {
+    "interactive_fresh_aal2_trash_retention_update": {
+      "endpoint": "PATCH /api/v1/admin/workspace-settings",
+      "caller_auth": "interactive session (token_scopes=['session'], aal_level=2, age<=900s)",
+      "request": {
+        "trash_retention_days": 21
+      },
+      "status_code": 200,
+      "response_excerpt": {
+        "trash_retention_days": 21
+      }
+    },
+    "admin_api_key_non_retention_update": {
+      "endpoint": "PATCH /api/v1/admin/workspace-settings",
+      "caller_auth": "admin API key (surface='admin', has_aal2_provenance=true, token_scopes=['admin:write'])",
+      "request": {
+        "display_name": "API Key Updated Name"
+      },
+      "status_code": 200,
+      "response_excerpt": {
+        "display_name": "API Key Updated Name"
+      }
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "missing_client_ip_with_cidr_allowlist": {
+      "method": "CredentialBoundary(allowed_cidrs=('10.0.0.0/8',)).allows_ip(None)",
+      "result": false,
+      "http_validate_request_status": 403,
+      "body": {
+        "code": "CIDR_NOT_ALLOWED",
+        "status": 403,
+        "title": "CIDR Not Allowed",
+        "detail": "Client IP 'None' is outside allowed CIDRs."
+      }
+    },
+    "project_scoped_boundary_accessing_workspace_object": {
+      "method": "evaluate_capabilities(session, project_scoped_ctx, workspace_view_or_sticky_id)",
+      "result": "Capability.NONE (0)"
+    },
+    "admin_api_key_trash_retention_bypass_attempt": {
+      "endpoint": "PATCH /api/v1/admin/workspace-settings",
+      "caller_auth": "admin API key (has_aal2_provenance=true, is_mcp_credential=true, token_scopes=['admin:write'])",
+      "request": {
+        "trash_retention_days": 7
+      },
+      "status_code": 403,
+      "body": {
+        "code": "AAL2_REQUIRED",
+        "status": 403,
+        "title": "Interactive AAL2 Session Required",
+        "detail": "Updating trash_retention_days requires an interactive fresh AAL2 session."
+      }
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

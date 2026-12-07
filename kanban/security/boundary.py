@@ -168,10 +168,12 @@ class CredentialBoundary:
 
     def allows_ip(self, client_ip: str | None) -> bool:
         """Check whether the client IP address is allowed under the CIDR allowlist."""
-        if not self.allowed_cidrs or not client_ip:
+        if not self.allowed_cidrs:
             return True
+        if not client_ip or not client_ip.strip():
+            return False
         try:
-            ip = ipaddress.ip_address(client_ip)
+            ip = ipaddress.ip_address(client_ip.strip())
             return any(
                 ip in ipaddress.ip_network(cidr, strict=False) for cidr in self.allowed_cidrs
             )
