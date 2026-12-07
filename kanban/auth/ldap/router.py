@@ -23,6 +23,7 @@ from kanban.api.deps import PrincipalContext  # noqa: TC001
 from kanban.api.problems import ProblemException
 from kanban.api.request_id import bind_request_log_user, format_log_actor
 from kanban.api.timing import timing_floor
+from kanban.auth.cards.repository import admin_get
 from kanban.auth.ldap.client import (
     LdapBindError,
     LdapError,
@@ -31,7 +32,7 @@ from kanban.auth.ldap.client import (
 )
 from kanban.auth.ldap.config import LdapCardConfig
 from kanban.auth.ldap.service import LdapAuthService
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.mfa.policy import require_server_admin_aal2
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
 )
@@ -264,7 +265,7 @@ async def ldap_card_login_alias(
 async def ldap_test_connection(  # noqa: C901, PLR0912, PLR0915
     card_id: uuid.UUID,
     request: Request,
-    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
+    principal: Annotated[PrincipalContext, Depends(require_server_admin_aal2)],
 ) -> JSONResponse:
     """Test LDAP/StartTLS handshake, CA trust, SPKI pinning, and optional service bind."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
@@ -281,9 +282,7 @@ async def ldap_test_connection(  # noqa: C901, PLR0912, PLR0915
 
     async with timing_floor(floor_ms=25.0):
         async with session_factory.session(rls_ctx) as session:
-            stmt = select(AuthProviderCard).where(AuthProviderCard.id == card_id)
-            res = await session.execute(stmt)
-            card = res.scalars().first()
+            card = await admin_get(session, card_id)
 
         if card is None or card.provider_kind != "LDAP":
             raise ProblemException(

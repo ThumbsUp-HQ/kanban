@@ -1,0 +1,1276 @@
+diff --git a/kanban/api/v1/admin/workload_identities.py b/kanban/api/v1/admin/workload_identities.py
+index c50419d5..84fea9a8 100644
+--- a/kanban/api/v1/admin/workload_identities.py
++++ b/kanban/api/v1/admin/workload_identities.py
+@@ -5,31 +5,149 @@
+ from __future__ import annotations
+ 
+ import fnmatch
++import ipaddress
+ import re
+-import uuid  # noqa: TC003
++import uuid
+ from datetime import datetime  # noqa: TC003
+-from typing import Annotated, Any, Literal
++from typing import Annotated, Any, Final, Literal
+ 
+ from fastapi import APIRouter, Depends, Query, Response, status
+ from pydantic import BaseModel, ConfigDict, Field, field_validator
+-from sqlalchemy import select
++from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from database.models.workload_identity import WorkloadIdentityPolicy
+ from kanban.api.deps import PrincipalContext, get_rls_session
+-from kanban.api.problems import not_found
+-from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.api.problems import ProblemException, not_found
++from kanban.auth.mfa.policy import (
++    require_admin_aal2,
++    require_workspace_or_server_admin_aal2,
++)
++from kanban.security.mcp_keys import SURFACE_ALLOWED_SCOPES
++
++MAX_POLICY_SCOPES: Final[int] = 16
++MAX_SCOPE_LEN: Final[int] = 64
++MAX_ALLOWED_CIDRS: Final[int] = 64
++MAX_ALLOWED_PROJECT_IDS: Final[int] = 256
++MAX_REQUIRED_CLAIMS_KEYS: Final[int] = 64
+ 
+ router = APIRouter(
+     prefix="/admin/workload-identities",
+     tags=["admin-workload-identities"],
+-    dependencies=[Depends(require_admin_aal2)],
++    dependencies=[
++        Depends(require_admin_aal2),
++        Depends(require_workspace_or_server_admin_aal2),
++    ],
+ )
+ 
+-Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
++Caller = Annotated[PrincipalContext, Depends(require_workspace_or_server_admin_aal2)]
+ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+ 
+ 
++def _validate_https_issuer(v: str) -> str:
++    """Validate that workload identity issuer uses HTTPS scheme with a non-empty host."""
++    v_strip = v.strip()
++    if not v_strip.startswith("https://") or len(v_strip) <= len("https://"):
++        msg = "Workload identity issuer must use HTTPS scheme."
++        raise ValueError(msg)
++    return v_strip
++
++
++def _validate_glob_pattern(v: str) -> str:
++    """Validate that subject pattern compiles as valid glob/regex."""
++    v_strip = v.strip()
++    try:
++        re.compile(fnmatch.translate(v_strip))
++    except Exception as e:
++        msg = f"Invalid subject pattern: {e}"
++        raise ValueError(msg) from e
++    return v_strip
++
++
++def _validate_cidr_list(v: list[str] | None) -> list[str] | None:
++    """Validate bounded list of CIDR blocks."""
++    if v is None:
++        return None
++    if len(v) > MAX_ALLOWED_CIDRS:
++        msg = f"Too many CIDR blocks (maximum {MAX_ALLOWED_CIDRS})."
++        raise ValueError(msg)
++    normalized: list[str] = []
++    for raw in v:
++        cidr = raw.strip()
++        try:
++            ipaddress.ip_network(cidr, strict=False)
++        except ValueError as exc:
++            msg = f"Invalid CIDR block: {raw}"
++            raise ValueError(msg) from exc
++        normalized.append(cidr)
++    return normalized
++
++
++def _validate_project_id_list(v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
++    """Validate bounded list of allowed project UUIDs."""
++    if v is not None and len(v) > MAX_ALLOWED_PROJECT_IDS:
++        msg = f"Too many allowed project IDs (maximum {MAX_ALLOWED_PROJECT_IDS})."
++        raise ValueError(msg)
++    return v
++
++
++def _validate_claims_dict(v: dict[str, Any] | None) -> dict[str, Any] | None:
++    """Validate bounded required claims dictionary."""
++    if v is not None and len(v) > MAX_REQUIRED_CLAIMS_KEYS:
++        msg = f"Too many required claims keys (maximum {MAX_REQUIRED_CLAIMS_KEYS})."
++        raise ValueError(msg)
++    return v
++
++
++def _validate_policy_scopes(surface: str, scopes: list[str]) -> list[str]:
++    """Validate workload policy scopes against SURFACE_ALLOWED_SCOPES."""
++    if surface not in ("agent", "docs") or surface not in SURFACE_ALLOWED_SCOPES:
++        raise ProblemException(
++            code="INVALID_SURFACE",
++            status=422,
++            title="Invalid Surface",
++            detail=f"Workload policy surface {surface!r} is not allowed.",
++        )
++    if len(scopes) > MAX_POLICY_SCOPES:
++        raise ProblemException(
++            code="INVALID_SCOPE",
++            status=422,
++            title="Invalid Scope",
++            detail=f"Too many scopes specified (maximum {MAX_POLICY_SCOPES}).",
++        )
++    allowed_scopes = SURFACE_ALLOWED_SCOPES[surface]
++    invalid_scopes = [
++        s[:MAX_SCOPE_LEN] for s in scopes if len(s) > MAX_SCOPE_LEN or s not in allowed_scopes
++    ]
++    if invalid_scopes:
++        preview = invalid_scopes[:5]
++        raise ProblemException(
++            code="INVALID_SCOPE",
++            status=422,
++            title="Invalid Scope",
++            detail=f"Scopes {preview} not allowed for surface {surface!r}.",
++        )
++    return list(dict.fromkeys(scopes))
++
++
++async def _resolve_effective_workspace_id(
++    session: AsyncSession,
++    caller: PrincipalContext,
++) -> uuid.UUID:
++    """Resolve active RLS workspace ID, falling back to caller.workspace_id."""
++    res = await session.execute(text("SELECT app_current_workspace_id()"))
++    ws_val = res.scalar_one_or_none()
++    if isinstance(ws_val, uuid.UUID):
++        return ws_val
++    return caller.workspace_id
++
++
++async def _caller_is_server_admin(session: AsyncSession) -> bool:
++    """Return True if active RLS caller possesses SERVER_ADMIN role."""
++    stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
++    return bool((await session.execute(stmt)).scalar_one())
++
++
+ class WorkloadPolicyCreateRequest(BaseModel):
+     """Payload for creating a workload identity policy."""
+ 
+@@ -53,23 +171,32 @@ class WorkloadPolicyCreateRequest(BaseModel):
+     @classmethod
+     def validate_issuer_https(cls, v: str) -> str:
+         """Validate that workload identity issuer uses HTTPS scheme."""
+-        v_strip = v.strip()
+-        if not v_strip.startswith("https://"):
+-            msg = "Workload identity issuer must use HTTPS scheme."
+-            raise ValueError(msg)
+-        return v_strip
++        return _validate_https_issuer(v)
+ 
+     @field_validator("subject_pattern")
+     @classmethod
+     def validate_subject_pattern(cls, v: str) -> str:
+         """Validate that subject pattern compiles as valid glob/regex."""
+-        v_strip = v.strip()
+-        try:
+-            re.compile(fnmatch.translate(v_strip))
+-        except Exception as e:
+-            msg = f"Invalid subject pattern: {e}"
+-            raise ValueError(msg) from e
+-        return v_strip
++        return _validate_glob_pattern(v)
++
++    @field_validator("allowed_cidrs")
++    @classmethod
++    def validate_allowed_cidrs(cls, v: list[str] | None) -> list[str] | None:
++        """Validate that allowed CIDRs are well-formed IP networks."""
++        return _validate_cidr_list(v)
++
++    @field_validator("allowed_project_ids")
++    @classmethod
++    def validate_allowed_project_ids(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
++        """Validate allowed project IDs count bound."""
++        return _validate_project_id_list(v)
++
++    @field_validator("required_claims_json")
++    @classmethod
++    def validate_required_claims_json(cls, v: dict[str, Any]) -> dict[str, Any]:
++        """Validate required claims dictionary bound."""
++        validated = _validate_claims_dict(v)
++        return validated if validated is not None else {}
+ 
+ 
+ class WorkloadPolicyUpdateRequest(BaseModel):
+@@ -95,27 +222,31 @@ class WorkloadPolicyUpdateRequest(BaseModel):
+     @classmethod
+     def validate_issuer_https(cls, v: str | None) -> str | None:
+         """Validate that workload identity issuer uses HTTPS scheme."""
+-        if v is not None:
+-            v_strip = v.strip()
+-            if not v_strip.startswith("https://"):
+-                msg = "Workload identity issuer must use HTTPS scheme."
+-                raise ValueError(msg)
+-            return v_strip
+-        return v
++        return _validate_https_issuer(v) if v is not None else None
+ 
+     @field_validator("subject_pattern")
+     @classmethod
+     def validate_subject_pattern(cls, v: str | None) -> str | None:
+         """Validate that subject pattern compiles as valid glob/regex."""
+-        if v is not None:
+-            v_strip = v.strip()
+-            try:
+-                re.compile(fnmatch.translate(v_strip))
+-            except Exception as e:
+-                msg = f"Invalid subject pattern: {e}"
+-                raise ValueError(msg) from e
+-            return v_strip
+-        return v
++        return _validate_glob_pattern(v) if v is not None else None
++
++    @field_validator("allowed_cidrs")
++    @classmethod
++    def validate_allowed_cidrs(cls, v: list[str] | None) -> list[str] | None:
++        """Validate that allowed CIDRs are well-formed IP networks."""
++        return _validate_cidr_list(v)
++
++    @field_validator("allowed_project_ids")
++    @classmethod
++    def validate_allowed_project_ids(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
++        """Validate allowed project IDs count bound."""
++        return _validate_project_id_list(v)
++
++    @field_validator("required_claims_json")
++    @classmethod
++    def validate_required_claims_json(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
++        """Validate required claims dictionary bound."""
++        return _validate_claims_dict(v)
+ 
+ 
+ class WorkloadPolicyResponse(BaseModel):
+@@ -177,11 +308,25 @@ async def list_workload_policies(
+     workspace_id: Annotated[uuid.UUID | None, Query()] = None,
+ ) -> list[WorkloadPolicyResponse]:
+     """Retrieve workload federation policies visible to administrator."""
+-    ws = workspace_id or caller.workspace_id
+-    stmt = select(WorkloadIdentityPolicy)
+-    if ws is not None:
+-        stmt = stmt.where(WorkloadIdentityPolicy.workspace_id == ws)
+-    stmt = stmt.order_by(WorkloadIdentityPolicy.created_at.desc())
++    effective_ws = await _resolve_effective_workspace_id(session, caller)
++    if (
++        workspace_id is not None
++        and workspace_id != effective_ws
++        and not await _caller_is_server_admin(session)
++    ):
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Operation requires SERVER_ADMIN role to query another workspace.",
++        )
++
++    ws = workspace_id or effective_ws
++    stmt = (
++        select(WorkloadIdentityPolicy)
++        .where(WorkloadIdentityPolicy.workspace_id == ws)
++        .order_by(WorkloadIdentityPolicy.created_at.desc())
++    )
+ 
+     result = await session.execute(stmt)
+     policies = result.scalars().all()
+@@ -200,8 +345,10 @@ async def create_workload_policy(
+     session: Session,
+ ) -> WorkloadPolicyResponse:
+     """Create a new workload federation policy bound to caller's workspace."""
++    validated_scopes = _validate_policy_scopes(body.surface, body.scopes)
++    effective_ws = await _resolve_effective_workspace_id(session, caller)
+     policy = WorkloadIdentityPolicy(
+-        workspace_id=caller.workspace_id,
++        workspace_id=effective_ws,
+         name=body.name,
+         description=body.description,
+         issuer=body.issuer,
+@@ -209,7 +356,7 @@ async def create_workload_policy(
+         subject_pattern=body.subject_pattern,
+         required_claims_json=body.required_claims_json,
+         surface=body.surface,
+-        scopes=body.scopes,
++        scopes=validated_scopes,
+         allowed_project_ids=body.allowed_project_ids,
+         capability_mask=body.capability_mask,
+         allowed_cidrs=body.allowed_cidrs,
+@@ -230,10 +377,15 @@ async def create_workload_policy(
+ )
+ async def get_workload_policy(
+     policy_id: uuid.UUID,
++    caller: Caller,
+     session: Session,
+ ) -> WorkloadPolicyResponse:
+     """Retrieve single workload policy by ID."""
+-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
++    effective_ws = await _resolve_effective_workspace_id(session, caller)
++    stmt = select(WorkloadIdentityPolicy).where(
++        WorkloadIdentityPolicy.id == policy_id,
++        WorkloadIdentityPolicy.workspace_id == effective_ws,
++    )
+     policy = (await session.execute(stmt)).scalar_one_or_none()
+     if policy is None:
+         raise not_found()
+@@ -248,15 +400,31 @@ async def get_workload_policy(
+ async def update_workload_policy(
+     policy_id: uuid.UUID,
+     body: WorkloadPolicyUpdateRequest,
++    caller: Caller,
+     session: Session,
+ ) -> WorkloadPolicyResponse:
+     """Update fields on an existing workload federation policy."""
+-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
++    effective_ws = await _resolve_effective_workspace_id(session, caller)
++    stmt = select(WorkloadIdentityPolicy).where(
++        WorkloadIdentityPolicy.id == policy_id,
++        WorkloadIdentityPolicy.workspace_id == effective_ws,
++    )
+     policy = (await session.execute(stmt)).scalar_one_or_none()
+     if policy is None:
+         raise not_found()
+ 
+     update_data = body.model_dump(exclude_unset=True)
++    if "surface" in update_data or "scopes" in update_data:
++        effective_surface = str(update_data.get("surface") or policy.surface)
++        raw_scopes = (
++            update_data["scopes"]
++            if "scopes" in update_data and update_data["scopes"] is not None
++            else (policy.scopes or [])
++        )
++        validated_scopes = _validate_policy_scopes(effective_surface, raw_scopes)
++        if "scopes" in update_data:
++            update_data["scopes"] = validated_scopes
++
+     for field, value in update_data.items():
+         setattr(policy, field, value)
+ 
+@@ -272,10 +440,15 @@ async def update_workload_policy(
+ )
+ async def delete_workload_policy(
+     policy_id: uuid.UUID,
++    caller: Caller,
+     session: Session,
+ ) -> Response:
+     """Delete a workload federation policy and all associated replay records."""
+-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
++    effective_ws = await _resolve_effective_workspace_id(session, caller)
++    stmt = select(WorkloadIdentityPolicy).where(
++        WorkloadIdentityPolicy.id == policy_id,
++        WorkloadIdentityPolicy.workspace_id == effective_ws,
++    )
+     policy = (await session.execute(stmt)).scalar_one_or_none()
+     if policy is None:
+         raise not_found()
+diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
+index fff8c914..78eb25d3 100644
+--- a/kanban/auth/ldap/router.py
++++ b/kanban/auth/ldap/router.py
+@@ -23,6 +23,7 @@ from kanban.api.deps import PrincipalContext  # noqa: TC001
+ from kanban.api.problems import ProblemException
+ from kanban.api.request_id import bind_request_log_user, format_log_actor
+ from kanban.api.timing import timing_floor
++from kanban.auth.cards.repository import admin_get
+ from kanban.auth.ldap.client import (
+     LdapBindError,
+     LdapError,
+@@ -31,7 +32,7 @@ from kanban.auth.ldap.client import (
+ )
+ from kanban.auth.ldap.config import LdapCardConfig
+ from kanban.auth.ldap.service import LdapAuthService
+-from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.auth.mfa.policy import require_server_admin_aal2
+ from kanban.auth.sessions.cookies import (
+     attach_session_and_csrf_cookies,
+ )
+@@ -264,7 +265,7 @@ async def ldap_card_login_alias(
+ async def ldap_test_connection(  # noqa: C901, PLR0912, PLR0915
+     card_id: uuid.UUID,
+     request: Request,
+-    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
++    principal: Annotated[PrincipalContext, Depends(require_server_admin_aal2)],
+ ) -> JSONResponse:
+     """Test LDAP/StartTLS handshake, CA trust, SPKI pinning, and optional service bind."""
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+@@ -281,9 +282,7 @@ async def ldap_test_connection(  # noqa: C901, PLR0912, PLR0915
+ 
+     async with timing_floor(floor_ms=25.0):
+         async with session_factory.session(rls_ctx) as session:
+-            stmt = select(AuthProviderCard).where(AuthProviderCard.id == card_id)
+-            res = await session.execute(stmt)
+-            card = res.scalars().first()
++            card = await admin_get(session, card_id)
+ 
+         if card is None or card.provider_kind != "LDAP":
+             raise ProblemException(
+diff --git a/kanban/auth/mfa/policy.py b/kanban/auth/mfa/policy.py
+index bbb03233..fbcaf4fd 100644
+--- a/kanban/auth/mfa/policy.py
++++ b/kanban/auth/mfa/policy.py
+@@ -7,7 +7,7 @@ from __future__ import annotations
+ import uuid
+ from dataclasses import replace
+ from datetime import UTC, datetime
+-from typing import Annotated, Final, Literal, cast
++from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
+ 
+ from fastapi import Depends
+ from sqlalchemy import text
+@@ -17,6 +17,9 @@ from database.session import RLSContext
+ from kanban.api.deps import PrincipalContext, get_principal
+ from kanban.api.problems import ProblemException
+ 
++if TYPE_CHECKING:
++    from database.session import RLSSessionFactory
++
+ AAL2_LEVEL: Final[int] = 2
+ ADMIN_AAL2_MAX_AGE_SECONDS: Final[int] = 900
+ 
+@@ -25,6 +28,8 @@ __all__ = [
+     "assert_admin_routes_protected",
+     "require_aal2",
+     "require_admin_aal2",
++    "require_server_admin_aal2",
++    "require_workspace_or_server_admin_aal2",
+ ]
+ 
+ 
+@@ -382,6 +387,113 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
+     return principal
+ 
+ 
++async def _resolve_admin_target_workspace(
++    request: Request,
++    principal: PrincipalContext,
++    session_factory: RLSSessionFactory,
++) -> uuid.UUID:
++    """Resolve target workspace from X-KB-Scope-Workspace and enforce credential boundary."""
++    target_ws_id = principal.workspace_id
++    scope_ws = request.headers.get("x-kb-scope-workspace")
++    if scope_ws:
++        scope_ws_clean = scope_ws.strip()
++        try:
++            target_ws_id = uuid.UUID(scope_ws_clean)
++        except ValueError:
++            lookup_ctx = RLSContext(
++                principal_id=principal.principal_id,
++                workspace_id=uuid.UUID(int=0),
++                token_scopes=("auth",),
++                aal_level=1,
++            )
++            async with session_factory.session(lookup_ctx) as lookup_session:
++                res_ws = (
++                    await lookup_session.execute(
++                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
++                        {"ident": scope_ws_clean},
++                    )
++                ).scalar_one_or_none()
++                if isinstance(res_ws, uuid.UUID):
++                    target_ws_id = res_ws
++
++    if (
++        principal.credential_boundary is not None
++        and not principal.credential_boundary.allows_workspace(target_ws_id)
++    ):
++        raise ProblemException(
++            code="CREDENTIAL_SCOPE_VIOLATION",
++            status=403,
++            title="Credential Scope Violation",
++            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
++        )
++    return target_ws_id
++
++
++async def _require_admin_roles_aal2(
++    request: Request,
++    principal: PrincipalContext,
++    *,
++    allowed_roles: tuple[str, ...],
++    detail: str,
++) -> PrincipalContext:
++    """Enforce that an AAL2-verified admin holds one of the allowed roles in target workspace."""
++    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
++    if session_factory is None:
++        msg = "Session factory is not configured on app.state.session_factory"
++        raise RuntimeError(msg)
++
++    target_ws_id = await _resolve_admin_target_workspace(request, principal, session_factory)
++    rls_ctx = RLSContext(
++        principal_id=principal.principal_id,
++        workspace_id=target_ws_id,
++        token_scopes=principal.token_scopes,
++        aal_level=cast("Literal[1, 2]", principal.aal_level),
++        agent_principal_id=principal.agent_principal_id,
++        ephemeral_project_id=principal.ephemeral_project_id,
++        credential_boundary=getattr(principal, "credential_boundary", None),
++    )
++
++    async with session_factory.session(rls_ctx) as db_session:
++        stmt = text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))")
++        has_role = bool(
++            (await db_session.execute(stmt, {"roles": list(allowed_roles)})).scalar_one()
++        )
++    if not has_role:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail=detail,
++        )
++    return principal
++
++
++async def require_workspace_or_server_admin_aal2(
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
++) -> PrincipalContext:
++    """Enforce AAL2 plus SERVER_ADMIN or WORKSPACE_ADMIN role in the target workspace."""
++    return await _require_admin_roles_aal2(
++        request,
++        principal,
++        allowed_roles=("SERVER_ADMIN", "WORKSPACE_ADMIN"),
++        detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
++    )
++
++
++async def require_server_admin_aal2(
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
++) -> PrincipalContext:
++    """Enforce AAL2 plus SERVER_ADMIN role."""
++    return await _require_admin_roles_aal2(
++        request,
++        principal,
++        allowed_roles=("SERVER_ADMIN",),
++        detail="Operation requires SERVER_ADMIN role.",
++    )
++
++
+ def _has_dependency(dependant: object, target: object) -> bool:
+     """Recursively check whether target callable is present in dependant tree."""
+     if getattr(dependant, "call", None) == target:
+diff --git a/kanban/tests/api/test_sec_auth_001.py b/kanban/tests/api/test_sec_auth_001.py
+new file mode 100644
+index 00000000..5d935431
+--- /dev/null
++++ b/kanban/tests/api/test_sec_auth_001.py
+@@ -0,0 +1,710 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security and non-regression tests for KAN-655 (SEC-AUTH-001).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive):
++   - WORKSPACE_ADMIN and SERVER_ADMIN (AAL2) CRUD on /api/v1/admin/workload-identities*
++   - SERVER_ADMIN (AAL2) on POST /api/v1/admin/auth-cards/{card_id}/ldap-test
++   - PROJECT_ADMIN (AAL2) continues to pass require_admin_aal2 on project-admin routes
++2. Exploit / Bypass Closure (SEC-AUTH-001 Negative Security Invariant):
++   - PROJECT_ADMIN (AAL2) rejected 403 INSUFFICIENT_CAPABILITY on all workload-identity routes
++   - PROJECT_ADMIN (AAL2) and WORKSPACE_ADMIN (AAL2) rejected 403 INSUFFICIENT_CAPABILITY
++     on POST /api/v1/admin/auth-cards/{card_id}/ldap-test before any card lookup or LDAP I/O
++   - Cross-workspace WORKSPACE_ADMIN rejected 403 INSUFFICIENT_CAPABILITY via query or header
++   - Out-of-scope / admin / cross-surface scopes rejected 422 INVALID_SCOPE on POST & PATCH
++3. Environment & Mode Compatibility Parity:
++   - Headless MCP admin credential boundaries with allowed_workspaces enforcement
++   - Missing session_factory guard and X-KB-Scope-Workspace slug/UUID resolution
++   - Legacy empty scopes=[] UI payload compatibility (McpUnifiedStudio)
++4. Resource, Concurrency & Boundary Limits:
++   - Oversized scopes (>16), oversized scope strings (>64 chars), invalid CIDRs, >64 CIDRs,
++     >256 project IDs, >64 required_claims_json keys, invalid HTTPS issuer, invalid globs
++   - 404 anti-enumeration on missing or cross-workspace workload policies
++"""
++
++from __future__ import annotations
++
++import base64
++import json
++import uuid
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++from fastapi import FastAPI
++from sqlalchemy import text
++from starlette.requests import Request
++
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.admin.workload_identities import (
++    WorkloadPolicyCreateRequest,
++    WorkloadPolicyUpdateRequest,
++    _caller_is_server_admin,
++    _resolve_effective_workspace_id,
++    _validate_policy_scopes,
++)
++from kanban.auth.cards.repository import admin_upsert
++from kanban.auth.ldap.client import LdapTlsError
++from kanban.auth.ldap.router import get_ldap_service, ldap_test_connection
++from kanban.auth.mfa.policy import (
++    require_admin_aal2,
++    require_server_admin_aal2,
++    require_workspace_or_server_admin_aal2,
++)
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.envelope import StaticKekProvider, seal_card_secret
++from kanban.tests.fixtures.fake_ldap import FakeLdapServer, generate_ldap_test_certs
++from kanban.tests.security.helpers import add_role_binding, create_user, create_workspace
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _b64(b: bytes) -> str:
++    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
++
++
++@pytest.fixture(autouse=True)
++def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure test key material and private egress for local LDAP sockets."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KANBAN_AUTH_EGRESS_ALLOW_PRIVATE", "true")
++
++
++async def _enroll_totp(session: AsyncSession, user_id: uuid.UUID) -> None:
++    """Enroll and confirm a TOTP factor so require_admin_aal2 accepts AAL2."""
++    await session.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++        {
++            "p_id": user_id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await session.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": user_id},
++    )
++    p_row = res.mappings().first()
++    if p_row:
++        await session.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": p_row["id"]},
++        )
++    await session.commit()
++
++
++async def _seed_ldap_card_for_api(
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    server_admin_id: uuid.UUID,
++    ldap_certs: Any,  # noqa: ANN401
++    slug: str,
++) -> uuid.UUID:
++    """Seed an LDAP auth card under server_admin RLS context."""
++    card_id = uuid.uuid4()
++    kek_provider = StaticKekProvider({"test-kid-1": b"k" * 32}, current="test-kid-1")
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true), "
++            "set_config('app.aal_level', '2', true)"
++        ),
++        {"p_id": str(server_admin_id), "w_id": str(ws_id)},
++    )
++    secret_bytes = json.dumps({"bind_dn_password": "SvcSecretPassword123!"}).encode("utf-8")
++    sealed = seal_card_secret(card_id, "LDAP", secret_bytes, kek_provider)
++    public_config: dict[str, Any] = {
++        "kind": "LDAP",
++        "url": "ldaps://localhost:636",
++        "transport_mode": "ldaps",
++        "ca_cert_pem": ldap_certs.ca_pem,
++        "spki_sha256_pins": [ldap_certs.spki_sha256],
++        "service_bind_dn": "cn=svc-kanban,ou=services,dc=corp,dc=example",
++        "base_dn": "ou=users,dc=corp,dc=example",
++        "user_search_filter": "(&(objectClass=person)(uid={username}))",
++        "subject_attribute": "objectGUID",
++        "email_attribute": "mail",
++        "display_name_attribute": "cn",
++        "member_of_attribute": "memberOf",
++        "group_dn_map": {"cn=core-backend,ou=groups,dc=corp,dc=example": "Core Backend"},
++        "timeout_seconds": 5.0,
++    }
++    created_id = await admin_upsert(
++        session,
++        card_id=card_id,
++        workspace_id=ws_id,
++        provider_kind="LDAP",
++        slug=slug,
++        display_name="SEC-AUTH-001 LDAP Card",
++        is_enabled=True,
++        sort_rank="0001",
++        public_config=public_config,
++        encrypted_secret_blob=sealed.encrypted_secret_blob,
++        wrapped_dek=sealed.wrapped_dek,
++        dek_kid=sealed.dek_kid,
++    )
++    await session.commit()
++    return created_id
++
++
++def _valid_policy_payload(**overrides: object) -> dict[str, Any]:
++    """Return a baseline valid WorkloadPolicyCreateRequest JSON payload."""
++    payload: dict[str, Any] = {
++        "name": "GitHub Actions CI",
++        "description": "CI workflow identity",
++        "issuer": "https://token.actions.githubusercontent.com",
++        "client_id": "kanban-mcp",
++        "subject_pattern": "repo:org/repo:*",
++        "required_claims_json": {"repository_owner": "org"},
++        "surface": "agent",
++        "scopes": ["agent:read", "agent:write"],
++        "capability_mask": 31,
++        "allowed_cidrs": ["10.0.0.0/8"],
++        "max_ttl_seconds": 3600,
++        "is_enabled": True,
++    }
++    payload.update(overrides)
++    return payload
++
++
++async def _verify_ldap_test_happy_path(
++    client: httpx.AsyncClient,
++    api_env: ApiEnv,
++    server_admin: SeededUser,
++) -> None:
++    """Seed an LDAP card and verify SERVER_ADMIN (AAL2) probe succeeds."""
++    ldap_certs = generate_ldap_test_certs()
++    kek_provider = StaticKekProvider({"test-kid-1": b"k" * 32}, current="test-kid-1")
++    card_id = await _seed_ldap_card_for_api(
++        api_env.seed,
++        ws_id=api_env.workspace_id,
++        server_admin_id=server_admin.id,
++        ldap_certs=ldap_certs,
++        slug="sec-auth-001-ldap",
++    )
++
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    app.state.kek_provider = kek_provider
++    async with FakeLdapServer(ldap_certs, mode="ldaps") as server:
++        server.directory.passwords["cn=svc-kanban,ou=services,dc=corp,dc=example"] = (
++            "SvcSecretPassword123!"
++        )
++        app.state.ldap_unix_socket_path = server.sock_path
++        ldap_res = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
++        assert ldap_res.status_code == 200, ldap_res.text
++        ldap_body = ldap_res.json()
++        assert ldap_body["success"] is True
++        assert ldap_body["transport_mode"] == "ldaps"
++        assert ldap_body["spki_sha256"] == ldap_certs.spki_sha256
++        assert "latency_ms" in ldap_body
++
++        # Exercise branch without kek_provider on app.state (skips service bind)
++        app.state.kek_provider = None
++        no_kek_res = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
++        assert no_kek_res.status_code == 200
++        assert no_kek_res.json()["success"] is True
++
++    # Exercise SPKI_PIN_MISMATCH, TLS_HANDSHAKE_FAILED, and TIMEOUT branches
++    for exc_obj, expected_code in (
++        (LdapTlsError("SPKI_PIN_MISMATCH: mismatch"), "SPKI_PIN_MISMATCH"),
++        (LdapTlsError("certificate verify failed"), "TLS_HANDSHAKE_FAILED"),
++        (TimeoutError("connect timed out"), "TIMEOUT"),
++    ):
++        with patch("kanban.auth.ldap.router.LdapTlsHardClient.connect", side_effect=exc_obj):
++            err_res = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
++            assert err_res.status_code == 200
++            err_data = err_res.json()
++            assert err_data["success"] is False
++            assert err_data["error_code"] == expected_code
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_001_authorized_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Authorized callers retain full workload-identity, LDAP test, and AAL2 workflows."""
++    server_admin = await make_user("sec_srv_admin", workspace_role="SERVER_ADMIN")
++    ws_admin = await make_user("sec_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_admin = await make_user("sec_proj_admin")
++    proj_id = await make_project(
++        "SEC1",
++        created_by=ws_admin,
++        roles={proj_admin: "PROJECT_ADMIN"},
++    )
++    for user in (server_admin, ws_admin, proj_admin):
++        await _enroll_totp(api_env.seed, user.id)
++
++    # 1. WORKSPACE_ADMIN (AAL2) performs full CRUD on /api/v1/admin/workload-identities
++    client = as_principal(ws_admin, aal_level=2)
++    create_res = await client.post(
++        "/api/v1/admin/workload-identities",
++        json=_valid_policy_payload(scopes=["agent:read", "agent:read", "agent:write"]),
++    )
++    assert create_res.status_code == 201, create_res.text
++    created = create_res.json()
++    pol_id = created["id"]
++    assert created["workspace_id"] == str(api_env.workspace_id)
++    assert created["scopes"] == ["agent:read", "agent:write"]
++
++    list_res = await client.get("/api/v1/admin/workload-identities")
++    assert list_res.status_code == 200
++    assert any(p["id"] == pol_id for p in list_res.json())
++
++    get_res = await client.get(f"/api/v1/admin/workload-identities/{pol_id}")
++    assert get_res.status_code == 200
++    assert get_res.json()["id"] == pol_id
++
++    # Patch switching surface + scopes together succeeds
++    patch_res = await client.patch(
++        f"/api/v1/admin/workload-identities/{pol_id}",
++        json={"surface": "docs", "scopes": ["docs:read", "docs:write"], "name": "Docs Reader"},
++    )
++    assert patch_res.status_code == 200, patch_res.text
++    assert patch_res.json()["surface"] == "docs"
++    assert patch_res.json()["scopes"] == ["docs:read", "docs:write"]
++
++    # Patch non-scope fields only preserves existing functionality
++    patch_name_res = await client.patch(
++        f"/api/v1/admin/workload-identities/{pol_id}",
++        json={"is_enabled": False},
++    )
++    assert patch_name_res.status_code == 200
++    assert patch_name_res.json()["is_enabled"] is False
++
++    del_res = await client.delete(f"/api/v1/admin/workload-identities/{pol_id}")
++    assert del_res.status_code == 204
++
++    # 2. SERVER_ADMIN (AAL2) can manage workload policies and run LDAP test endpoint
++    client = as_principal(server_admin, aal_level=2)
++    srv_create = await client.post(
++        "/api/v1/admin/workload-identities",
++        json=_valid_policy_payload(
++            name="Server Admin Policy",
++            surface="docs",
++            scopes=["docs:read"],
++        ),
++    )
++    assert srv_create.status_code == 201, srv_create.text
++    srv_pol_id = srv_create.json()["id"]
++    del_srv = await client.delete(f"/api/v1/admin/workload-identities/{srv_pol_id}")
++    assert del_srv.status_code == 204
++
++    await _verify_ldap_test_happy_path(client, api_env, server_admin)
++
++    # 3. PROJECT_ADMIN (AAL2) still passes require_admin_aal2 on project-scoped routes
++    client = as_principal(proj_admin, aal_level=2)
++    shares_res = await client.get(f"/api/v1/projects/{proj_id}/public-shares")
++    assert shares_res.status_code == 200, shares_res.text
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_001_exploit_and_bypass_closure(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: PROJECT_ADMIN and unauthorized workspace/scope escalations fail closed."""
++    server_admin = await make_user("sec2_srv_admin", workspace_role="SERVER_ADMIN")
++    ws_admin_a = await make_user("sec2_ws_admin_a", workspace_role="WORKSPACE_ADMIN")
++    proj_admin = await make_user("sec2_proj_admin")
++    await make_project("SEC2", created_by=ws_admin_a, roles={proj_admin: "PROJECT_ADMIN"})
++
++    # Create secondary workspace B + user in B
++    ws_b_id = await create_workspace(api_env.seed, name="Secondary WS")
++    ws_b_slug_res = await api_env.seed.execute(
++        text("SELECT slug FROM workspaces WHERE id = :ws_id"),
++        {"ws_id": ws_b_id},
++    )
++    ws_b_slug = ws_b_slug_res.scalar_one()
++    user_b = await create_user(api_env.seed, ws_b_id, handle="@sec2_ws_b", display_name="WS B User")
++    await add_role_binding(
++        api_env.seed, ws_b_id, user_b, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await api_env.seed.commit()
++
++    for user in (server_admin, ws_admin_a, proj_admin):
++        await _enroll_totp(api_env.seed, user.id)
++
++    # Seed legitimate policy and LDAP card as privileged admins
++    ws_client = as_principal(ws_admin_a, aal_level=2)
++    seed_res = await ws_client.post(
++        "/api/v1/admin/workload-identities",
++        json=_valid_policy_payload(name="Target Policy"),
++    )
++    assert seed_res.status_code == 201
++    pol_id = seed_res.json()["id"]
++
++    ldap_certs = generate_ldap_test_certs()
++    card_id = await _seed_ldap_card_for_api(
++        api_env.seed,
++        ws_id=api_env.workspace_id,
++        server_admin_id=server_admin.id,
++        ldap_certs=ldap_certs,
++        slug="sec2-ldap-card",
++    )
++
++    # Attack A: PROJECT_ADMIN (AAL2) attempts every workload-identity endpoint -> 403
++    pa_client = as_principal(proj_admin, aal_level=2)
++    for method, url, kwargs in (
++        ("GET", "/api/v1/admin/workload-identities", {}),
++        (
++            "POST",
++            "/api/v1/admin/workload-identities",
++            {"json": _valid_policy_payload(allowed_project_ids=None, capability_mask=255)},
++        ),
++        ("GET", f"/api/v1/admin/workload-identities/{pol_id}", {}),
++        ("PATCH", f"/api/v1/admin/workload-identities/{pol_id}", {"json": {"name": "Pwned"}}),
++        ("DELETE", f"/api/v1/admin/workload-identities/{pol_id}", {}),
++    ):
++        resp = await pa_client.request(method, url, **kwargs)
++        assert resp.status_code == 403, f"{method} {url} unexpectedly returned {resp.status_code}"
++        assert resp.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Attack B: PROJECT_ADMIN (AAL2) & WORKSPACE_ADMIN (AAL2) attempt LDAP test endpoint -> 403
++    for non_server_user in (proj_admin, ws_admin_a):
++        c = as_principal(non_server_user, aal_level=2)
++        resp_ldap = await c.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
++        assert resp_ldap.status_code == 403
++        assert resp_ldap.json()["code"] == "INSUFFICIENT_CAPABILITY"
++        # Ensure even non-existent card returns 403 (no card-existence oracle)
++        resp_ldap_missing = await c.post(f"/api/v1/admin/auth-cards/{uuid.uuid4()}/ldap-test")
++        assert resp_ldap_missing.status_code == 403
++        assert resp_ldap_missing.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Attack C: WORKSPACE_ADMIN of WS-A attempts cross-workspace access to WS-B -> 403
++    ws_client = as_principal(ws_admin_a, aal_level=2)
++    r_cross_q = await ws_client.get(
++        "/api/v1/admin/workload-identities",
++        params={"workspace_id": str(ws_b_id)},
++    )
++    assert r_cross_q.status_code == 403
++    assert r_cross_q.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    r_cross_hdr_uuid = await ws_client.post(
++        "/api/v1/admin/workload-identities",
++        headers={"X-KB-Scope-Workspace": str(ws_b_id)},
++        json=_valid_policy_payload(name="Cross WS Attack"),
++    )
++    assert r_cross_hdr_uuid.status_code == 403
++    assert r_cross_hdr_uuid.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    r_cross_hdr_slug = await ws_client.get(
++        "/api/v1/admin/workload-identities",
++        headers={"X-KB-Scope-Workspace": ws_b_slug},
++    )
++    assert r_cross_hdr_slug.status_code == 403
++    assert r_cross_hdr_slug.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Attack D: Hostile / out-of-scope / cross-surface / admin scopes rejected -> 422 INVALID_SCOPE
++    bad_scope_cases: list[tuple[str, list[str]]] = [
++        ("agent", ["admin:destructive"]),
++        ("agent", ["admin:read"]),
++        ("agent", ["docs:read"]),
++        ("agent", ["*"]),
++        ("agent", [""]),
++        ("docs", ["agent:write"]),
++        ("docs", ["admin:write"]),
++    ]
++    for surface, bad_scopes in bad_scope_cases:
++        r_bad = await ws_client.post(
++            "/api/v1/admin/workload-identities",
++            json=_valid_policy_payload(surface=surface, scopes=bad_scopes),
++        )
++        assert r_bad.status_code == 422, f"{surface} {bad_scopes} -> {r_bad.status_code}"
++        assert r_bad.json()["code"] == "INVALID_SCOPE"
++
++    # Attack E: PATCH invalid scopes or cross-surface mismatch leaves policy untouched
++    r_patch_bad_scope = await ws_client.patch(
++        f"/api/v1/admin/workload-identities/{pol_id}",
++        json={"scopes": ["docs:write"]},
++    )
++    assert r_patch_bad_scope.status_code == 422
++    assert r_patch_bad_scope.json()["code"] == "INVALID_SCOPE"
++
++    r_patch_surface_mismatch = await ws_client.patch(
++        f"/api/v1/admin/workload-identities/{pol_id}",
++        json={"surface": "docs"},
++    )
++    assert r_patch_surface_mismatch.status_code == 422
++    assert r_patch_surface_mismatch.json()["code"] == "INVALID_SCOPE"
++
++    # Verify policy state was NOT mutated by rejected PATCH requests
++    r_verify = await ws_client.get(f"/api/v1/admin/workload-identities/{pol_id}")
++    assert r_verify.status_code == 200
++    assert r_verify.json()["surface"] == "agent"
++    assert r_verify.json()["scopes"] == ["agent:read", "agent:write"]
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_001_environment_and_mode_compatibility(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3: Mode parity for UI empty scopes, headless admin credentials, and scoped headers."""
++    server_admin = await make_user("sec3_srv_admin", workspace_role="SERVER_ADMIN")
++    ws_admin = await make_user("sec3_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    for user in (server_admin, ws_admin):
++        await _enroll_totp(api_env.seed, user.id)
++
++    ws_b_id = await create_workspace(api_env.seed, name="Mode Parity WS B")
++    await api_env.seed.commit()
++
++    # 1. UI flow (McpUnifiedStudio.tsx) omits scopes -> defaults to [] and succeeds
++    client = as_principal(ws_admin, aal_level=2)
++    ui_payload = _valid_policy_payload(name="UI Created Policy")
++    ui_payload.pop("scopes")
++    r_ui = await client.post("/api/v1/admin/workload-identities", json=ui_payload)
++    assert r_ui.status_code == 201, r_ui.text
++    assert r_ui.json()["scopes"] == []
++
++    # Switching surface when scopes is [] succeeds
++    ui_id = r_ui.json()["id"]
++    r_ui_patch = await client.patch(
++        f"/api/v1/admin/workload-identities/{ui_id}",
++        json={"surface": "docs"},
++    )
++    assert r_ui_patch.status_code == 200
++    assert r_ui_patch.json()["surface"] == "docs"
++
++    # 2. SERVER_ADMIN cross-workspace operations using X-KB-Scope-Workspace & ?workspace_id
++    srv_client = as_principal(server_admin, aal_level=2)
++    r_srv_ws_b = await srv_client.post(
++        "/api/v1/admin/workload-identities",
++        headers={"X-KB-Scope-Workspace": str(ws_b_id)},
++        json=_valid_policy_payload(name="WS B Policy via Server Admin"),
++    )
++    assert r_srv_ws_b.status_code == 201, r_srv_ws_b.text
++    assert r_srv_ws_b.json()["workspace_id"] == str(ws_b_id)
++
++    # SERVER_ADMIN querying ?workspace_id=ws_b_id passes authorization check
++    r_srv_list_b = await srv_client.get(
++        "/api/v1/admin/workload-identities",
++        params={"workspace_id": str(ws_b_id)},
++    )
++    assert r_srv_list_b.status_code == 200
++
++    # 3. Headless admin credential boundary + missing session_factory unit checks
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    boundary_ok = CredentialBoundary(
++        scope_tier="workspace",
++        surface="admin",
++        has_aal2_provenance=True,
++        workspace_allowlist=frozenset({api_env.workspace_id}),
++    )
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=server_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("admin:read", "admin:write"),
++        aal_level=2,
++        is_mcp_credential=True,
++        credential_boundary=boundary_ok,
++        aal2_verified_at=datetime.now(UTC),
++    )
++    r_headless_ok = await api_env.client.get("/api/v1/admin/workload-identities")
++    assert r_headless_ok.status_code == 200
++
++    # Headless admin credential targeting out-of-boundary workspace -> 403
++    r_headless_oob = await api_env.client.get(
++        "/api/v1/admin/workload-identities",
++        headers={"X-KB-Scope-Workspace": str(ws_b_id)},
++    )
++    assert r_headless_oob.status_code == 403
++    assert r_headless_oob.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++
++    # Unknown non-UUID workspace slug falls back to principal.workspace_id cleanly
++    r_unknown_slug = await api_env.client.get(
++        "/api/v1/admin/workload-identities",
++        headers={"X-KB-Scope-Workspace": "nonexistent-ws-slug"},
++    )
++    assert r_unknown_slug.status_code == 200
++
++    # Direct unit test: missing session_factory raises RuntimeError on role-scoped AAL2 guards
++    req_no_factory = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/admin/workload-identities",
++            "headers": [],
++            "app": FastAPI(),
++        }
++    )
++    principal_ctx = PrincipalContext(
++        principal_id=server_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++    )
++    with pytest.raises(RuntimeError, match="Session factory is not configured"):
++        await require_workspace_or_server_admin_aal2(req_no_factory, principal_ctx)
++    with pytest.raises(RuntimeError, match="Session factory is not configured"):
++        await require_server_admin_aal2(req_no_factory, principal_ctx)
++    with pytest.raises(RuntimeError, match="No session_factory configured"):
++        await ldap_test_connection(uuid.uuid4(), req_no_factory, principal_ctx)
++
++    # Construct LdapAuthService from fresh app.state without cached key_material
++    fresh_req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/auth/ldap/test/login",
++            "headers": [],
++            "app": FastAPI(),
++        }
++    )
++    assert get_ldap_service(fresh_req) is not None
++
++    # Direct unit test: credential boundary violation inside policy helper
++    req_with_factory = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/admin/workload-identities",
++            "headers": [(b"x-kb-scope-workspace", str(ws_b_id).encode("ascii"))],
++            "app": app,
++        }
++    )
++    principal_bounded = PrincipalContext(
++        principal_id=server_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        credential_boundary=boundary_ok,
++    )
++    with pytest.raises(ProblemException) as exc_bound:
++        await require_workspace_or_server_admin_aal2(req_with_factory, principal_bounded)
++    assert exc_bound.value.code == "CREDENTIAL_SCOPE_VIOLATION"
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_001_resource_and_boundary_limits(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: Deterministic 422/404 boundary validation and unit helper coverage."""
++    ws_admin = await make_user("sec4_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, ws_admin.id)
++    client = as_principal(ws_admin, aal_level=2)
++
++    # 1. Invalid / oversized fields return 422 with zero 500s
++    invalid_payloads: list[dict[str, Any]] = [
++        _valid_policy_payload(scopes=["agent:read"] * 17),
++        _valid_policy_payload(scopes=["a" * 65]),
++        _valid_policy_payload(issuer="http://insecure.example.com"),
++        _valid_policy_payload(issuer="https://"),
++        _valid_policy_payload(allowed_cidrs=["not-a-cidr"]),
++        _valid_policy_payload(allowed_cidrs=["10.0.0.0/8"] * 65),
++        _valid_policy_payload(allowed_project_ids=[str(uuid.uuid4())] * 257),
++        _valid_policy_payload(required_claims_json={f"k{i}": "v" for i in range(65)}),
++        _valid_policy_payload(surface="admin"),
++        _valid_policy_payload(capability_mask=256),
++        _valid_policy_payload(max_ttl_seconds=59),
++    ]
++    for bad_payload in invalid_payloads:
++        resp = await client.post("/api/v1/admin/workload-identities", json=bad_payload)
++        assert resp.status_code == 422, f"Expected 422, got {resp.status_code}: {resp.text}"
++
++    # 2. Boundary success at exact max thresholds (64 CIDRs, max TTL, min capability)
++    exact_64_cidrs = [f"10.0.{i}.0/24" for i in range(64)]
++    resp_ok_bound = await client.post(
++        "/api/v1/admin/workload-identities",
++        json=_valid_policy_payload(
++            name="Boundary Max Policy",
++            allowed_cidrs=exact_64_cidrs,
++            allowed_project_ids=[str(uuid.uuid4())],
++            required_claims_json={"env": "prod"},
++            max_ttl_seconds=86400,
++            capability_mask=0,
++        ),
++    )
++    assert resp_ok_bound.status_code == 201, resp_ok_bound.text
++    pol_id = resp_ok_bound.json()["id"]
++
++    # Update with invalid CIDR / invalid issuer -> 422
++    assert (
++        await client.patch(
++            f"/api/v1/admin/workload-identities/{pol_id}",
++            json={"allowed_cidrs": ["bad-cidr"]},
++        )
++    ).status_code == 422
++    assert (
++        await client.patch(
++            f"/api/v1/admin/workload-identities/{pol_id}",
++            json={"issuer": "https://"},
++        )
++    ).status_code == 422
++
++    # 3. Non-existent policy ID returns 404 across GET / PATCH / DELETE
++    missing_id = uuid.uuid4()
++    assert (await client.get(f"/api/v1/admin/workload-identities/{missing_id}")).status_code == 404
++    assert (
++        await client.patch(
++            f"/api/v1/admin/workload-identities/{missing_id}",
++            json={"name": "Nope"},
++        )
++    ).status_code == 404
++    assert (
++        await client.delete(f"/api/v1/admin/workload-identities/{missing_id}")
++    ).status_code == 404
++
++    # 4. Direct unit checks for defensive branches in workload_identities.py
++    with pytest.raises(ProblemException) as exc_surf:
++        _validate_policy_scopes("admin", ["admin:read"])
++    assert exc_surf.value.code == "INVALID_SURFACE"
++
++    with pytest.raises(ProblemException) as exc_many:
++        _validate_policy_scopes("agent", ["agent:read"] * 17)
++    assert exc_many.value.code == "INVALID_SCOPE"
++
++    req_model = WorkloadPolicyCreateRequest(
++        name="Direct Model",
++        issuer="https://idp.example.com",
++        client_id="c1",
++        subject_pattern="sub:*",
++        required_claims_json={},
++        surface="agent",
++        allowed_cidrs=None,
++        allowed_project_ids=None,
++    )
++    assert req_model.allowed_cidrs is None
++
++    mock_session = MagicMock()
++    mock_res = MagicMock()
++    mock_res.scalar_one_or_none.return_value = None
++    mock_res.scalar_one.return_value = False
++    mock_session.execute = AsyncMock(return_value=mock_res)
++    fallback_ctx = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++    )
++    upd_model = WorkloadPolicyUpdateRequest(
++        allowed_project_ids=[uuid.uuid4()],
++        required_claims_json={"env": "staging"},
++    )
++    assert upd_model.allowed_project_ids is not None
++    assert upd_model.required_claims_json == {"env": "staging"}
++
++    assert await _resolve_effective_workspace_id(mock_session, fallback_ctx) == api_env.workspace_id
++    assert await _caller_is_server_admin(mock_session) is False
++    # Touch require_admin_aal2 symbol so import stays intentionally exercised
++    assert callable(require_admin_aal2)

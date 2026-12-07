@@ -5,29 +5,147 @@
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import re
-import uuid  # noqa: TC003
+import uuid
 from datetime import datetime  # noqa: TC003
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models.workload_identity import WorkloadIdentityPolicy
 from kanban.api.deps import PrincipalContext, get_rls_session
-from kanban.api.problems import not_found
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.api.problems import ProblemException, not_found
+from kanban.auth.mfa.policy import (
+    require_admin_aal2,
+    require_workspace_or_server_admin_aal2,
+)
+from kanban.security.mcp_keys import SURFACE_ALLOWED_SCOPES
+
+MAX_POLICY_SCOPES: Final[int] = 16
+MAX_SCOPE_LEN: Final[int] = 64
+MAX_ALLOWED_CIDRS: Final[int] = 64
+MAX_ALLOWED_PROJECT_IDS: Final[int] = 256
+MAX_REQUIRED_CLAIMS_KEYS: Final[int] = 64
 
 router = APIRouter(
     prefix="/admin/workload-identities",
     tags=["admin-workload-identities"],
-    dependencies=[Depends(require_admin_aal2)],
+    dependencies=[
+        Depends(require_admin_aal2),
+        Depends(require_workspace_or_server_admin_aal2),
+    ],
 )
 
-Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
+Caller = Annotated[PrincipalContext, Depends(require_workspace_or_server_admin_aal2)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
+
+
+def _validate_https_issuer(v: str) -> str:
+    """Validate that workload identity issuer uses HTTPS scheme with a non-empty host."""
+    v_strip = v.strip()
+    if not v_strip.startswith("https://") or len(v_strip) <= len("https://"):
+        msg = "Workload identity issuer must use HTTPS scheme."
+        raise ValueError(msg)
+    return v_strip
+
+
+def _validate_glob_pattern(v: str) -> str:
+    """Validate that subject pattern compiles as valid glob/regex."""
+    v_strip = v.strip()
+    try:
+        re.compile(fnmatch.translate(v_strip))
+    except Exception as e:
+        msg = f"Invalid subject pattern: {e}"
+        raise ValueError(msg) from e
+    return v_strip
+
+
+def _validate_cidr_list(v: list[str] | None) -> list[str] | None:
+    """Validate bounded list of CIDR blocks."""
+    if v is None:
+        return None
+    if len(v) > MAX_ALLOWED_CIDRS:
+        msg = f"Too many CIDR blocks (maximum {MAX_ALLOWED_CIDRS})."
+        raise ValueError(msg)
+    normalized: list[str] = []
+    for raw in v:
+        cidr = raw.strip()
+        try:
+            ipaddress.ip_network(cidr, strict=False)
+        except ValueError as exc:
+            msg = f"Invalid CIDR block: {raw}"
+            raise ValueError(msg) from exc
+        normalized.append(cidr)
+    return normalized
+
+
+def _validate_project_id_list(v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+    """Validate bounded list of allowed project UUIDs."""
+    if v is not None and len(v) > MAX_ALLOWED_PROJECT_IDS:
+        msg = f"Too many allowed project IDs (maximum {MAX_ALLOWED_PROJECT_IDS})."
+        raise ValueError(msg)
+    return v
+
+
+def _validate_claims_dict(v: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate bounded required claims dictionary."""
+    if v is not None and len(v) > MAX_REQUIRED_CLAIMS_KEYS:
+        msg = f"Too many required claims keys (maximum {MAX_REQUIRED_CLAIMS_KEYS})."
+        raise ValueError(msg)
+    return v
+
+
+def _validate_policy_scopes(surface: str, scopes: list[str]) -> list[str]:
+    """Validate workload policy scopes against SURFACE_ALLOWED_SCOPES."""
+    if surface not in ("agent", "docs") or surface not in SURFACE_ALLOWED_SCOPES:
+        raise ProblemException(
+            code="INVALID_SURFACE",
+            status=422,
+            title="Invalid Surface",
+            detail=f"Workload policy surface {surface!r} is not allowed.",
+        )
+    if len(scopes) > MAX_POLICY_SCOPES:
+        raise ProblemException(
+            code="INVALID_SCOPE",
+            status=422,
+            title="Invalid Scope",
+            detail=f"Too many scopes specified (maximum {MAX_POLICY_SCOPES}).",
+        )
+    allowed_scopes = SURFACE_ALLOWED_SCOPES[surface]
+    invalid_scopes = [
+        s[:MAX_SCOPE_LEN] for s in scopes if len(s) > MAX_SCOPE_LEN or s not in allowed_scopes
+    ]
+    if invalid_scopes:
+        preview = invalid_scopes[:5]
+        raise ProblemException(
+            code="INVALID_SCOPE",
+            status=422,
+            title="Invalid Scope",
+            detail=f"Scopes {preview} not allowed for surface {surface!r}.",
+        )
+    return list(dict.fromkeys(scopes))
+
+
+async def _resolve_effective_workspace_id(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> uuid.UUID:
+    """Resolve active RLS workspace ID, falling back to caller.workspace_id."""
+    res = await session.execute(text("SELECT app_current_workspace_id()"))
+    ws_val = res.scalar_one_or_none()
+    if isinstance(ws_val, uuid.UUID):
+        return ws_val
+    return caller.workspace_id
+
+
+async def _caller_is_server_admin(session: AsyncSession) -> bool:
+    """Return True if active RLS caller possesses SERVER_ADMIN role."""
+    stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+    return bool((await session.execute(stmt)).scalar_one())
 
 
 class WorkloadPolicyCreateRequest(BaseModel):
@@ -53,23 +171,32 @@ class WorkloadPolicyCreateRequest(BaseModel):
     @classmethod
     def validate_issuer_https(cls, v: str) -> str:
         """Validate that workload identity issuer uses HTTPS scheme."""
-        v_strip = v.strip()
-        if not v_strip.startswith("https://"):
-            msg = "Workload identity issuer must use HTTPS scheme."
-            raise ValueError(msg)
-        return v_strip
+        return _validate_https_issuer(v)
 
     @field_validator("subject_pattern")
     @classmethod
     def validate_subject_pattern(cls, v: str) -> str:
         """Validate that subject pattern compiles as valid glob/regex."""
-        v_strip = v.strip()
-        try:
-            re.compile(fnmatch.translate(v_strip))
-        except Exception as e:
-            msg = f"Invalid subject pattern: {e}"
-            raise ValueError(msg) from e
-        return v_strip
+        return _validate_glob_pattern(v)
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def validate_allowed_cidrs(cls, v: list[str] | None) -> list[str] | None:
+        """Validate that allowed CIDRs are well-formed IP networks."""
+        return _validate_cidr_list(v)
+
+    @field_validator("allowed_project_ids")
+    @classmethod
+    def validate_allowed_project_ids(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        """Validate allowed project IDs count bound."""
+        return _validate_project_id_list(v)
+
+    @field_validator("required_claims_json")
+    @classmethod
+    def validate_required_claims_json(cls, v: dict[str, Any]) -> dict[str, Any]:
+        """Validate required claims dictionary bound."""
+        validated = _validate_claims_dict(v)
+        return validated if validated is not None else {}
 
 
 class WorkloadPolicyUpdateRequest(BaseModel):
@@ -95,27 +222,31 @@ class WorkloadPolicyUpdateRequest(BaseModel):
     @classmethod
     def validate_issuer_https(cls, v: str | None) -> str | None:
         """Validate that workload identity issuer uses HTTPS scheme."""
-        if v is not None:
-            v_strip = v.strip()
-            if not v_strip.startswith("https://"):
-                msg = "Workload identity issuer must use HTTPS scheme."
-                raise ValueError(msg)
-            return v_strip
-        return v
+        return _validate_https_issuer(v) if v is not None else None
 
     @field_validator("subject_pattern")
     @classmethod
     def validate_subject_pattern(cls, v: str | None) -> str | None:
         """Validate that subject pattern compiles as valid glob/regex."""
-        if v is not None:
-            v_strip = v.strip()
-            try:
-                re.compile(fnmatch.translate(v_strip))
-            except Exception as e:
-                msg = f"Invalid subject pattern: {e}"
-                raise ValueError(msg) from e
-            return v_strip
-        return v
+        return _validate_glob_pattern(v) if v is not None else None
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def validate_allowed_cidrs(cls, v: list[str] | None) -> list[str] | None:
+        """Validate that allowed CIDRs are well-formed IP networks."""
+        return _validate_cidr_list(v)
+
+    @field_validator("allowed_project_ids")
+    @classmethod
+    def validate_allowed_project_ids(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        """Validate allowed project IDs count bound."""
+        return _validate_project_id_list(v)
+
+    @field_validator("required_claims_json")
+    @classmethod
+    def validate_required_claims_json(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Validate required claims dictionary bound."""
+        return _validate_claims_dict(v)
 
 
 class WorkloadPolicyResponse(BaseModel):
@@ -177,11 +308,25 @@ async def list_workload_policies(
     workspace_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[WorkloadPolicyResponse]:
     """Retrieve workload federation policies visible to administrator."""
-    ws = workspace_id or caller.workspace_id
-    stmt = select(WorkloadIdentityPolicy)
-    if ws is not None:
-        stmt = stmt.where(WorkloadIdentityPolicy.workspace_id == ws)
-    stmt = stmt.order_by(WorkloadIdentityPolicy.created_at.desc())
+    effective_ws = await _resolve_effective_workspace_id(session, caller)
+    if (
+        workspace_id is not None
+        and workspace_id != effective_ws
+        and not await _caller_is_server_admin(session)
+    ):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Operation requires SERVER_ADMIN role to query another workspace.",
+        )
+
+    ws = workspace_id or effective_ws
+    stmt = (
+        select(WorkloadIdentityPolicy)
+        .where(WorkloadIdentityPolicy.workspace_id == ws)
+        .order_by(WorkloadIdentityPolicy.created_at.desc())
+    )
 
     result = await session.execute(stmt)
     policies = result.scalars().all()
@@ -200,8 +345,10 @@ async def create_workload_policy(
     session: Session,
 ) -> WorkloadPolicyResponse:
     """Create a new workload federation policy bound to caller's workspace."""
+    validated_scopes = _validate_policy_scopes(body.surface, body.scopes)
+    effective_ws = await _resolve_effective_workspace_id(session, caller)
     policy = WorkloadIdentityPolicy(
-        workspace_id=caller.workspace_id,
+        workspace_id=effective_ws,
         name=body.name,
         description=body.description,
         issuer=body.issuer,
@@ -209,7 +356,7 @@ async def create_workload_policy(
         subject_pattern=body.subject_pattern,
         required_claims_json=body.required_claims_json,
         surface=body.surface,
-        scopes=body.scopes,
+        scopes=validated_scopes,
         allowed_project_ids=body.allowed_project_ids,
         capability_mask=body.capability_mask,
         allowed_cidrs=body.allowed_cidrs,
@@ -230,10 +377,15 @@ async def create_workload_policy(
 )
 async def get_workload_policy(
     policy_id: uuid.UUID,
+    caller: Caller,
     session: Session,
 ) -> WorkloadPolicyResponse:
     """Retrieve single workload policy by ID."""
-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
+    effective_ws = await _resolve_effective_workspace_id(session, caller)
+    stmt = select(WorkloadIdentityPolicy).where(
+        WorkloadIdentityPolicy.id == policy_id,
+        WorkloadIdentityPolicy.workspace_id == effective_ws,
+    )
     policy = (await session.execute(stmt)).scalar_one_or_none()
     if policy is None:
         raise not_found()
@@ -248,15 +400,31 @@ async def get_workload_policy(
 async def update_workload_policy(
     policy_id: uuid.UUID,
     body: WorkloadPolicyUpdateRequest,
+    caller: Caller,
     session: Session,
 ) -> WorkloadPolicyResponse:
     """Update fields on an existing workload federation policy."""
-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
+    effective_ws = await _resolve_effective_workspace_id(session, caller)
+    stmt = select(WorkloadIdentityPolicy).where(
+        WorkloadIdentityPolicy.id == policy_id,
+        WorkloadIdentityPolicy.workspace_id == effective_ws,
+    )
     policy = (await session.execute(stmt)).scalar_one_or_none()
     if policy is None:
         raise not_found()
 
     update_data = body.model_dump(exclude_unset=True)
+    if "surface" in update_data or "scopes" in update_data:
+        effective_surface = str(update_data.get("surface") or policy.surface)
+        raw_scopes = (
+            update_data["scopes"]
+            if "scopes" in update_data and update_data["scopes"] is not None
+            else (policy.scopes or [])
+        )
+        validated_scopes = _validate_policy_scopes(effective_surface, raw_scopes)
+        if "scopes" in update_data:
+            update_data["scopes"] = validated_scopes
+
     for field, value in update_data.items():
         setattr(policy, field, value)
 
@@ -272,10 +440,15 @@ async def update_workload_policy(
 )
 async def delete_workload_policy(
     policy_id: uuid.UUID,
+    caller: Caller,
     session: Session,
 ) -> Response:
     """Delete a workload federation policy and all associated replay records."""
-    stmt = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.id == policy_id)
+    effective_ws = await _resolve_effective_workspace_id(session, caller)
+    stmt = select(WorkloadIdentityPolicy).where(
+        WorkloadIdentityPolicy.id == policy_id,
+        WorkloadIdentityPolicy.workspace_id == effective_ws,
+    )
     policy = (await session.execute(stmt)).scalar_one_or_none()
     if policy is None:
         raise not_found()

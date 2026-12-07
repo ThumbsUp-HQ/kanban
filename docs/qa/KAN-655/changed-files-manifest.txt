@@ -1,0 +1,10 @@
+bec345a0eb5a3f080e2d9959a95d03d74866f04621bf49a1025766f4e9d410e1  kanban/api/v1/admin/workload_identities.py
+410e3dfdaeeae7a8917be0dde1cba985be1663ffab89ef155f0d2d46bbe6658d  kanban/auth/ldap/router.py
+ed99de118a6e7fcc59077084e989c5d69cdb69fd176d1fbff2c1b4d0b0922d5b  kanban/auth/mfa/policy.py
+b4020e8b3c92eb9253e58818d4647d2be0c062ab2f799701832e1a960ebda996  kanban/tests/api/test_sec_auth_001.py
+7aa632e602d79158b97f6598c276de6563b8cbc4c4eecd6d502cfb9aff0fe791  docs/qa/KAN-655/build-check.txt
+7aa632e602d79158b97f6598c276de6563b8cbc4c4eecd6d502cfb9aff0fe791  docs/qa/KAN-655/build-or-typecheck.txt
+70a5ce5defcc6ddcbff1c3326146689aefcab1057c3602652bc7403ce1d19bcb  docs/qa/KAN-655/contract-sample.json
+5a0ecefb171994e2419ac119a1b94b706dda3959b5d17819b555eabfb7927af5  docs/qa/KAN-655/git-diff.patch
+d2ee373d3395d5bddc899c1b9aeb1e0e89a220279a3064e209744436be8f8780  docs/qa/KAN-655/message-to-reality-checker.md
+1605641bd1b53fc1d722346e42322e2d78f02fc17f6c2168d4c0e9f919b5f5e8  docs/qa/KAN-655/unit-test-results.txt
