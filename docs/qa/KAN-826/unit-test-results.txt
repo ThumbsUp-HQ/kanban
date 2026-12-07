@@ -1,0 +1,28 @@
+=== test_sec_domain_007.py (isolated -W error) ===
+....                                                                     [100%]
+4 passed in 4.78s
+=== test_storage_and_url_contracts.py ===
+...........                                                              [100%]
+11 passed in 4.79s
+=== Combined module regression & branch coverage ===
+........................................................................ [ 69%]
+...............................                                          [100%]
+103 passed in 142.97s (0:02:22)
+=== Branch & Statement Coverage Report (Touched Files) ===
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/issue_archive.py               34      0      0      0   100%
+kanban/api/v1/issue_delete.py                44      0      0      0   100%
+kanban/api/v1/issue_move.py                  21      0      0      0   100%
+kanban/api/v1/issue_workpad.py               46      0      4      1    98%   47->49
+kanban/api/v1/issues.py                     100      2     38      3    96%   48->51, 80, 188
+kanban/api/v1/schemas/issue_move.py          29      0      0      0   100%
+kanban/api/v1/schemas/issues.py             179      1     30      2    99%   363->367, 369
+kanban/issues/lease_service.py              100      1     32      3    97%   110->114, 184, 284->exit
+kanban/issues/workpad_service.py             62      2     14      0    97%   123-124
+kanban/services/issue_archive.py             62      1     16      1    97%   181
+kanban/services/issue_delete.py             169      3     42      7    95%   142, 256, 342->352, 344->352, 353->361, 355->361, 480
+kanban/services/issue_move.py               127      5     40      2    95%   363-371, 398->408
+kanban/tests/api/test_sec_domain_007.py     237      0      6      0   100%
+-------------------------------------------------------------------------------------
+TOTAL                                      1210     15    222     19    97%

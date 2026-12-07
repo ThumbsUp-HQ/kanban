@@ -11,6 +11,7 @@ from database.models import Issue, ObjectRecord, Project, WorkflowState
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.issue_move import IssueMoveRequest, IssueMoveResponse, WipWarning
 from kanban.content.normalize import normalize_plain_text
+from kanban.issues.lease_service import resolve_fencing_token, validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
@@ -270,13 +271,14 @@ async def _enforce_wip_limits(
     return wip_warning, wip_overridden, clean_override_reason, resulting_count
 
 
-async def move_issue(
+async def move_issue(  # noqa: PLR0913
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
     req: IssueMoveRequest,
     *,
     response: Response | None = None,
+    fencing_token: int | None = None,
 ) -> IssueMoveResponse:
     """Move an issue to a new board position or column in a single-row mutation."""
     issue = await resolve_issue_ref(session, caller, issue_ref)
@@ -302,6 +304,8 @@ async def move_issue(
         issue.project_id,
         is_cross_column=is_cross_column,
     )
+    eff_token = resolve_fencing_token(req.fencing_token, fencing_token)
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=eff_token)
 
     # 2. State validation and locking
     target_state = await _lock_and_validate_target_state(session, issue.project_id, target_state_id)

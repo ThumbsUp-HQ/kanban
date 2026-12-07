@@ -28,6 +28,7 @@ from kanban.api.v1.schemas.issue_delete import (
     TrashedObjectList,
 )
 from kanban.api.v1.schemas.issues import IssueResponse, PrioritySummary, StateSummary
+from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import (
     Capability,
@@ -194,6 +195,8 @@ async def trash_issue(
     caller: PrincipalContext,
     issue_ref: str,
     blast_hash_header: str | None,
+    *,
+    fencing_token: int | None = None,
 ) -> IssueDeleteResponse:
     """Soft-delete an issue into trash after validating blast radius concurrency."""
     if not blast_hash_header or not blast_hash_header.strip():
@@ -224,6 +227,7 @@ async def trash_issue(
         project_id=issue.project_id,
         object_readable=True,
     )
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     blast = await compute_blast_radius(session, issue.id, for_update=True)
     if blast_hash_header.strip().lower() != blast.blast_hash.lower():
@@ -377,6 +381,8 @@ async def restore_issue(
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
+    *,
+    fencing_token: int | None = None,
 ) -> IssueResponse:
     """Restore a soft-deleted issue from trash back to active state."""
     issue = await resolve_issue_ref(session, caller, issue_ref, include_deleted=True)
@@ -389,6 +395,7 @@ async def restore_issue(
         project_id=issue.project_id,
         object_readable=True,
     )
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     obj = await session.get(ObjectRecord, issue.id)
     if obj is None or obj.deleted_at is None:

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from database.models.issue_workpad import IssueWorkpad
 from kanban.api.problems import ProblemException
 from kanban.content.normalize import ContentNormalizeError, normalize_to_markdown
+from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.issue_keys import resolve_issue_ref
 
@@ -85,6 +86,7 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
     body_markdown: str,
     expected_revision: int | None = None,
     if_match_revision: int | None = None,
+    fencing_token: int | None = None,
 ) -> IssueWorkpad:
     """Create or update silent agent workpad slot with CAS revision protection."""
     target_rev = expected_revision if expected_revision is not None else if_match_revision
@@ -95,6 +97,7 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
         issue.id,
         Capability.VIEW | Capability.COMMENT | Capability.EDIT,
     )
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     # Validate UTF-8 byte length
     try:

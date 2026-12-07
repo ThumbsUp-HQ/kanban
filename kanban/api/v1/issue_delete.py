@@ -16,6 +16,7 @@ from kanban.api.v1.schemas.issue_delete import (
     TrashedObjectList,
 )
 from kanban.api.v1.schemas.issues import IssueResponse
+from kanban.issues.lease_service import resolve_fencing_token
 from kanban.security.permissions import Capability, require_capability
 from kanban.services import issue_delete as svc
 from kanban.services.issue_keys import resolve_issue_ref
@@ -67,15 +68,20 @@ async def delete_preview(
         }
     },
 )
-async def delete_issue(
+async def delete_issue(  # noqa: PLR0913, PLR0917
     issue_ref: str,
     caller: Caller,
     session: Session,
     kb_blast_hash: Annotated[str | None, Header(alias="Kb-Blast-Hash")] = None,
+    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
+    fencing_token: Annotated[int | None, Query()] = None,
 ) -> IssueDeleteResponse:
     """Soft-delete an issue into trash guarded by blast-radius hash concurrency check."""
     async with timing_floor(floor_ms=25.0):
-        res = await svc.trash_issue(session, caller, issue_ref, kb_blast_hash)
+        eff_token = resolve_fencing_token(x_kanban_fencing_token, fencing_token)
+        res = await svc.trash_issue(
+            session, caller, issue_ref, kb_blast_hash, fencing_token=eff_token
+        )
         await session.commit()
         return res
 
@@ -125,9 +131,12 @@ async def restore_issue(
     issue_ref: str,
     caller: Caller,
     session: Session,
+    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
+    fencing_token: Annotated[int | None, Query()] = None,
 ) -> IssueResponse:
     """Restore a soft-deleted issue from trash back into active state."""
     async with timing_floor(floor_ms=25.0):
-        res = await svc.restore_issue(session, caller, issue_ref)
+        eff_token = resolve_fencing_token(x_kanban_fencing_token, fencing_token)
+        res = await svc.restore_issue(session, caller, issue_ref, fencing_token=eff_token)
         await session.commit()
         return res

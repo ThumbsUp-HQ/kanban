@@ -1068,6 +1068,7 @@ class GateCoordinator:
             lease_caller = PrincipalContext(
                 principal_id=execution.invoking_principal_id,
                 workspace_id=execution.workspace_id,
+                token_scopes=("session",),
                 is_server_admin=True,
             )
             try:

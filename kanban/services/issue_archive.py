@@ -11,6 +11,7 @@ from sqlalchemy import select
 from database.models import Issue as IssueModel
 from database.models import ObjectRecord, Project, WorkflowState
 from kanban.api.problems import ProblemException, not_found
+from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
 from kanban.services.activity import ActivityEventType, JSONValue, record_activity
@@ -33,6 +34,8 @@ async def archive_issue(
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
+    *,
+    fencing_token: int | None = None,
 ) -> IssueResponse:
     """Archive an issue enforcing completion rules and checking for open sub-issues.
 
@@ -55,6 +58,7 @@ async def archive_issue(
         project_id=issue.project_id,
         object_readable=True,
     )
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     obj = await session.get(ObjectRecord, issue.id)
     if obj is None:  # pragma: no cover
@@ -128,13 +132,14 @@ async def archive_issue(
     return await serialize_issue(session, caller, issue)
 
 
-async def unarchive_issue(
+async def unarchive_issue(  # noqa: PLR0913
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
     *,
     reason: str | None = None,
     admin_override: bool = False,
+    fencing_token: int | None = None,
 ) -> IssueResponse:
     """Unarchive an issue.
 
@@ -155,6 +160,7 @@ async def unarchive_issue(
         project_id=issue.project_id,
         object_readable=True,
     )
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     obj = await session.get(ObjectRecord, issue.id)
     if obj is None or obj.archived_at is None:

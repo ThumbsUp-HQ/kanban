@@ -8,11 +8,12 @@ import datetime as dt
 import uuid  # noqa: TC003
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from database.models.issue_lease import IssueLease
-from database.models.issues import Issue  # noqa: TC001
+from database.models.issues import Issue
 from kanban.api.problems import ProblemException
+from kanban.security.permissions import Capability, require_capability
 from kanban.services.issue_keys import resolve_issue_ref
 
 if TYPE_CHECKING:
@@ -28,8 +29,27 @@ __all__ = [
     "get_active_lease",
     "heartbeat_issue_lease",
     "release_issue_lease",
+    "resolve_fencing_token",
     "validate_caller_lease_and_fencing",
 ]
+
+
+def resolve_fencing_token(*tokens: int | None) -> int | None:
+    """Return a single consistent fencing_token across body/header/query inputs."""
+    provided = [t for t in tokens if t is not None]
+    if not provided:
+        return None
+    first = provided[0]
+    if any(t != first for t in provided[1:]):
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="Conflicting fencing_token values provided across request inputs",
+            field="fencing_token",
+        )
+    return first
+
 
 DEFAULT_LEASE_TTL_SECONDS: Final[int] = 900
 MIN_LEASE_TTL_SECONDS: Final[int] = 60
@@ -75,10 +95,22 @@ async def acquire_or_renew_issue_lease(
 ) -> IssueLease:
     """Atomically acquire or renew exclusive issue lease under row lock and bump fencing token."""
     _validate_ttl(ttl_seconds)
+    await require_capability(session, caller, issue.id, Capability.EDIT)
     now = dt.datetime.now(dt.UTC)
     expires_at = now + dt.timedelta(seconds=ttl_seconds)
 
-    # 1. Lock existing lease row for this issue if present
+    # 1. Lock parent Issue row FOR UPDATE before reading/incrementing fencing_token
+    issue_stmt = (
+        select(Issue)
+        .where(Issue.id == issue.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked_issue = (await session.execute(issue_stmt)).scalars().first()
+    if locked_issue is not None:
+        issue = locked_issue
+
+    # 2. Lock existing lease row for this issue if present
     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
     existing_lease = (await session.execute(lease_stmt)).scalars().first()
 
@@ -142,6 +174,7 @@ async def heartbeat_issue_lease(
     """Extend lease expiration for active lease held by caller."""
     _validate_ttl(ttl_seconds)
     issue = await resolve_issue_ref(session, caller, issue_ref)
+    await require_capability(session, caller, issue.id, Capability.EDIT)
     now = dt.datetime.now(dt.UTC)
 
     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
@@ -191,19 +224,21 @@ async def release_issue_lease(
 ) -> bool:
     """Release active lease on an issue held by caller or admin."""
     issue = await resolve_issue_ref(session, caller, issue_ref)
+    await require_capability(session, caller, issue.id, Capability.EDIT)
     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
     lease = (await session.execute(lease_stmt)).scalars().first()
     if lease is None:
         return False
 
-    is_admin = bool(
-        getattr(caller, "is_server_admin", False)
-        or (hasattr(caller, "token_scopes") and "admin" in caller.token_scopes)
-        or (
-            hasattr(caller, "roles")
-            and any(r in ("SERVER_ADMIN", "WORKSPACE_ADMIN") for r in caller.roles)
+    is_admin = bool(getattr(caller, "is_server_admin", False))
+    if not is_admin:
+        role_stmt = text(
+            "SELECT app_principal_has_role("
+            ":project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])"
         )
-    )
+        is_admin = bool(
+            (await session.execute(role_stmt, {"project_id": issue.project_id})).scalar()
+        )
 
     if lease.principal_id != caller.principal_id and not is_admin:
         raise ProblemException(
