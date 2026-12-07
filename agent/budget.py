@@ -152,27 +152,48 @@ class BudgetEnforcer:
 
         daily_start, monthly_start = get_current_period_dates(now_dt)
 
-        # Query active ledger rows matching the provider and period windows
-        query_sql = text(
-            "SELECT id, period_kind, token_cap, tokens_reserved, tokens_used "
-            "FROM ai_token_ledgers "
-            "WHERE workspace_id = :ws_id "
-            "  AND (project_id IS NOT DISTINCT FROM :proj_id) "
-            "  AND provider_config_id = :cfg_id "
-            "  AND ( "
-            "      (period_kind = 'daily' AND period_start = :daily_start) "
-            "      OR "
-            "      (period_kind = 'monthly' AND period_start = :monthly_start) "
-            "  ) "
-            "ORDER BY period_kind ASC"
-        )
-        params = {
-            "ws_id": workspace_id,
-            "proj_id": project_id,
-            "cfg_id": provider_config_id,
-            "daily_start": daily_start,
-            "monthly_start": monthly_start,
-        }
+        # Query active workspace-wide and project-scoped ledger rows atomically
+        if project_id is not None:
+            query_sql = text(
+                "SELECT id, period_kind, token_cap, tokens_reserved, tokens_used "
+                "FROM ai_token_ledgers "
+                "WHERE workspace_id = :ws_id "
+                "  AND (project_id IS NULL OR project_id = :proj_id) "
+                "  AND provider_config_id = :cfg_id "
+                "  AND ( "
+                "      (period_kind = 'daily' AND period_start = :daily_start) "
+                "      OR "
+                "      (period_kind = 'monthly' AND period_start = :monthly_start) "
+                "  ) "
+                "ORDER BY project_id NULLS FIRST, period_kind ASC, id ASC"
+            )
+            params: dict[str, object] = {
+                "ws_id": workspace_id,
+                "proj_id": project_id,
+                "cfg_id": provider_config_id,
+                "daily_start": daily_start,
+                "monthly_start": monthly_start,
+            }
+        else:
+            query_sql = text(
+                "SELECT id, period_kind, token_cap, tokens_reserved, tokens_used "
+                "FROM ai_token_ledgers "
+                "WHERE workspace_id = :ws_id "
+                "  AND project_id IS NULL "
+                "  AND provider_config_id = :cfg_id "
+                "  AND ( "
+                "      (period_kind = 'daily' AND period_start = :daily_start) "
+                "      OR "
+                "      (period_kind = 'monthly' AND period_start = :monthly_start) "
+                "  ) "
+                "ORDER BY project_id NULLS FIRST, period_kind ASC, id ASC"
+            )
+            params = {
+                "ws_id": workspace_id,
+                "cfg_id": provider_config_id,
+                "daily_start": daily_start,
+                "monthly_start": monthly_start,
+            }
 
         async with self._scoped_session(session, workspace_id) as sess:
             res = await sess.execute(query_sql, params)

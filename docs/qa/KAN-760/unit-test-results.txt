@@ -1,0 +1,59 @@
+=== Standalone KAN-760 Suite (W=error) ===
+....                                                                     [100%]
+4 passed in 2.60s
+=== CLI Smoke Checks (kanban-agent validate-tool-call & validate-sticky-promo) ===
+usage: kanban-agent validate-tool-call [-h]
+                                       [--provider {fixture,ollama,gemini,openai,router,cli_pipe}]
+                                       [--route ROUTE] [--air-gap]
+                                       [--model MODEL] [--cassette CASSETTE]
+                                       [--http-cassette HTTP_CASSETTE]
+usage: kanban-agent validate-sticky-promo [-h] --sticky-file STICKY_FILE
+                                          [--provider {gemini,ollama,openai,fixture,router}]
+                                          [--model MODEL]
+                                          [--cassette CASSETTE]
+                                          [--http-cassette HTTP_CASSETTE]
+=== Kanban Sticky Promo, Agent Validation & Harness Suites (W=error) ===
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
+167 passed in 24.29s
+=== Full agent/tests Non-Regression + Branch Coverage on All KAN-760 Targets ===
+........................................................................ [  5%]
+........................................................................ [ 11%]
+........................................................................ [ 17%]
+........................................................................ [ 23%]
+........................................................................ [ 29%]
+........................................................................ [ 35%]
+........................................................................ [ 41%]
+........................................................................ [ 46%]
+........................................................................ [ 52%]
+........................................................................ [ 58%]
+........................................................................ [ 64%]
+........................................................................ [ 70%]
+........................................................................ [ 76%]
+........................................................................ [ 82%]
+........................................................................ [ 87%]
+........................................................................ [ 93%]
+........................................................................ [ 99%]
+....                                                                     [100%]
+=============================== warnings summary ===============================
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1228 passed, 3 warnings in 147.58s (0:02:27)
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+agent/budget.py                            123      0     38      0   100%
+agent/harnesses/in_app_sdk.py             1121     10    396     36    97%   489->494, 648->653, 652, 673->677, 675->677, 677->679, 777->780, 792->787, 898->901, 948->961, 961->exit, 1003, 1006-1007, 1137, 1180, 1185-1186, 1397->1879, 1492->1494, 1581->1583, 1616->1636, 1875->1877, 1887->1922, 1900->1922, 1993->1995, 2058->2060, 2266->2268, 2325->2357, 2401->2413, 2515->2532, 2520->2532, 2583-2587, 2589->2591, 2591->2593, 2593->2595, 2595->2597, 2630->2639, 2639->2642, 2644->2655
+agent/validation/service.py                422      4    110      7    98%   290, 420->422, 462, 472, 1014->1047, 1055->1061, 1149
+kanban/api/v1/sticky_promo_ai.py           159      2     50      3    98%   129, 179->182, 276
+kanban/tests/api/test_sec_agent_011.py     314      1     14      2    99%   96->117, 118->140, 364
+------------------------------------------------------------------------------------
+TOTAL                                     2139     17    608     48    98%
