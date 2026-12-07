@@ -2269,7 +2269,10 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
     it('covers keyboard navigation and bulk state/priority updates', async () => {
       render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board']}>
+          {/* ListView exposes row selection checkboxes for BulkActionBar; previously ?layout=board
+              fell back to list only because IssuesWorkspaceRoute ignored MemoryRouter query params
+              until KAN-632 synced ?layout= via RouterPeekSync. */}
+          <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list']}>
             <IssuesWorkspaceRoute
               projectKey="KAN"
               initialIssues={FIXTURE_12_ISSUES}
@@ -2278,7 +2281,7 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
         </QueryClientProvider>,
       );
 
-      // Click checkbox on first card to trigger selection
+      // Click checkbox on first row to trigger selection
       const firstCheckbox = screen.getAllByRole('checkbox')[0];
       if (firstCheckbox) {
         fireEvent.click(firstCheckbox);
