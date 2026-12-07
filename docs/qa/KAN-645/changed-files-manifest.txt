@@ -7,9 +7,11 @@ aa51d516270f10190f39c8667ed90dc7b881a194dd84533a80b5736a90ccb3a9  kanban/auth/se
 d5c4a910cc0dd91cb01c45a81cb3bf1c1297e9bffdef4c80b36a1bafc0847604  kanban/tests/realtime/test_hub_unit.py
 d0183bdbafc1a1a0c91aaa26dbe42a128faf82d5a3d0913b02cef1798113f295  kanban/tests/realtime/test_sec_rltime_001.py
 37c14af4c5aafee16db492886442f2a9bdd4cbc7493a0534acac9af329329524  kanban/tests/realtime/test_sec_rltime_007.py
+bce9e00334555327b77456cbc8484f40dda841f379a5d35d86bcff0d05c21649  docs/qa/KAN-645/api-specialist-review.md
 0d822cded32839cf270600a1684fbaefeac93983952208a97f60cf4af0679654  docs/qa/KAN-645/build-check.txt
 0d822cded32839cf270600a1684fbaefeac93983952208a97f60cf4af0679654  docs/qa/KAN-645/build-or-typecheck.txt
 11dbeb966db1369570d161d6ad2432e0988e88dc260e2c1fbe33de42739976a6  docs/qa/KAN-645/contract-sample.json
 308daf6cdd5cdd3ea22375fe59ff3c2c4b1b1a21d143f38d5f8eab2c8fc15c85  docs/qa/KAN-645/git-diff.patch
 acc3956b7806273c6157f767eec9806609a238689ed301a471f710013851525d  docs/qa/KAN-645/message-to-reality-checker.md
+d072fdcd6e079d7f4ceefd23a466bdfe62caab75bd2ca33b151b2b223c99a186  docs/qa/KAN-645/ui-specialist-review.md
 3c904a6b5a1b92a73acd863e37b1aaa3b009e335fa5f451cd7566540009a0c16  docs/qa/KAN-645/unit-test-results.txt
