@@ -1,0 +1,7 @@
+c85be0fd061efa2b0a7395e7adf1330139c63baa4247fe6c5f3b52d4921808f6  kanban/services/public_share_service.py
+7ed10a181a71999adde448f879898d0e3b9415a5b0c5d20cf2e3e617f70868fc  kanban/tests/api/test_sec_pubshr_004.py
+f959342e1454fb2cfecf63cff7940a82b50e35fe43bf5bb26206ec1338aab142  docs/qa/KAN-817/unit-test-results.txt
+7509dbc52590e4bec769b1e68a7e7b9270ba7ec73617f31b379b35f32fa1ce8e  docs/qa/KAN-817/build-check.txt
+7687e667781e7ce3fb50791937f457477cb1620d0feadb0aa7b113987381da27  docs/qa/KAN-817/contract-sample.json
+f1ef070046dba5d1e2ef837cf00fd9b901dc837bff9ff4707b897ff7b155d574  docs/qa/KAN-817/message-to-reality-checker.md
+0a85559d15fc71ced790b3a1c69017d2752a0d6d08ac42bf5831defc0b801fc7  docs/qa/KAN-817/git-diff.patch

@@ -1,0 +1,117 @@
+{
+  "ticket": "KAN-817",
+  "control_id": "SEC-PUBSHR-004",
+  "title": "Analytics-Only Public Shares Redact Individual Issue Keys and Titles",
+  "authorized_issue_bearing_analytics_request": {
+    "method": "GET",
+    "path": "/api/v1/public/shares/<redacted_token>/analytics?trials=20&seed=42",
+    "effective_views": ["list", "analytics"]
+  },
+  "authorized_issue_bearing_analytics_response": {
+    "status": 200,
+    "headers": {
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body_excerpt": {
+      "project_key": "AN01",
+      "cycle_lead_time": {
+        "total_completed_in_window": 2,
+        "points": [
+          {
+            "issue_key": "AN01-1",
+            "title": "Launch Payment Key Rotation",
+            "cycle_time_days": 0.0,
+            "lead_time_days": 0.0
+          },
+          {
+            "issue_key": "AN01-2",
+            "title": "Migrate Billing Vault Secrets",
+            "cycle_time_days": 0.0,
+            "lead_time_days": 0.0
+          }
+        ]
+      },
+      "aging_wip": {
+        "total_active_wip": 2,
+        "active_issues": [
+          {
+            "issue_key": "AN01-3",
+            "title": "Audit OAuth Client Rotation",
+            "state_name": "In Progress"
+          },
+          {
+            "issue_key": "AN01-4",
+            "title": "Patch Production Firewall Rule",
+            "state_name": "In Progress"
+          }
+        ]
+      }
+    }
+  },
+  "analytics_only_redacted_request": {
+    "method": "GET",
+    "path": "/api/v1/public/shares/<redacted_token>/analytics?trials=20&seed=42",
+    "effective_views": ["analytics"]
+  },
+  "analytics_only_redacted_response": {
+    "status": 200,
+    "headers": {
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body_excerpt": {
+      "project_key": "AN01",
+      "cycle_lead_time": {
+        "total_completed_in_window": 2,
+        "points": [
+          {
+            "issue_key": "Completed #1",
+            "title": "Redacted",
+            "cycle_time_days": 0.0,
+            "lead_time_days": 0.0
+          },
+          {
+            "issue_key": "Completed #2",
+            "title": "Redacted",
+            "cycle_time_days": 0.0,
+            "lead_time_days": 0.0
+          }
+        ]
+      },
+      "aging_wip": {
+        "total_active_wip": 2,
+        "active_issues": [
+          {
+            "issue_key": "WIP #1",
+            "title": "Redacted",
+            "state_name": "In Progress"
+          },
+          {
+            "issue_key": "WIP #2",
+            "title": "Redacted",
+            "state_name": "In Progress"
+          }
+        ]
+      }
+    }
+  },
+  "analytics_only_issues_endpoint_blocked": {
+    "method": "GET",
+    "path": "/api/v1/public/shares/<redacted_token>/issues",
+    "status": 404,
+    "headers": {
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "code": "NOT_FOUND",
+      "status": 404,
+      "title": "Not Found"
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
