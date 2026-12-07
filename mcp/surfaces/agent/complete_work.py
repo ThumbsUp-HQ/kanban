@@ -22,6 +22,7 @@ from mcp.surfaces.agent.proof import (
 )
 
 if TYPE_CHECKING:
+    from mcp.context import McpRequestContext
     from mcp.internal_client import KanbanApiClient
 
 __all__ = [
@@ -208,12 +209,24 @@ def _batch_identifiers(arguments: dict[str, Any]) -> list[str] | None:
     return out
 
 
+def _enforce_complete_work_scope(arguments: dict[str, Any]) -> McpRequestContext | None:
+    """Enforce project-pinned connection scope when an active MCP context exists."""
+    ctx = get_current_mcp_context()
+    if ctx is not None and ctx.connection_scope is not None:
+        from mcp.scoping import enforce_connection_scope_on_tool_call  # noqa: PLC0415
+
+        enforce_connection_scope_on_tool_call("complete_work", arguments, ctx.connection_scope)
+    return ctx
+
+
 async def complete_work(
     arguments: dict[str, Any],
     *,
     client: KanbanApiClient | None = None,
 ) -> dict[str, Any]:
     """Complete one ticket (identifier) or a batch (identifiers) via the server gate."""
+    _enforce_complete_work_scope(arguments)
+
     ids = _batch_identifiers(arguments)
     if ids is None:
         if arguments.get("identifier") is None:
@@ -272,7 +285,7 @@ async def _complete_single(  # noqa: C901
     proof_obj = _validate_complete_work_arguments(arguments)
     identifier = arguments["identifier"].strip()
 
-    ctx = get_current_mcp_context()
+    ctx = _enforce_complete_work_scope(arguments)
     active_client = client or (ctx.client if ctx else None)
     if active_client is None:
         msg = "MCP request context or client unavailable"

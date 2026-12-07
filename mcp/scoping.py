@@ -11,7 +11,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from enum import IntFlag, StrEnum
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from mcp.errors import KbMcpError, McpErrorCode
 
@@ -536,6 +536,131 @@ def _tool_accepts_project(
     return True
 
 
+_MUTATING_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "create",
+        "update",
+        "create_ticket",
+        "update_ticket",
+        "delete_ticket",
+        "transition_ticket",
+        "begin_work",
+        "complete_work",
+        "manage_stickies",
+        "upsert_doc",
+        "architect_project",
+        "update_workpad",
+        "add_comment",
+        "link_objects",
+        "link_knowledge",
+        "promote_sticky_to_doc",
+        "override_ticket_provenance",
+        "destructive_lifecycle",
+        "create_doc",
+        "update_doc",
+    }
+)
+_TARGET_SCALAR_FIELDS: Final[tuple[str, ...]] = (
+    "identifier",
+    "parent",
+    "ticket",
+    "id",
+    "source",
+    "target",
+    "issue",
+    "issue_key",
+)
+
+
+def _raise_pinned_scope_violation(scope: ConnectionScope, attempted: str) -> NoReturn:
+    """Raise canonical CONNECTION_SCOPE_VIOLATION for a cross-project mutation attempt."""
+    msg = (
+        f"Connection is strictly pinned to project '{scope.project_key}'. "
+        f"Mutation targeting foreign project '{attempted}' was blocked."
+    )
+    raise KbMcpError(
+        McpErrorCode.CONNECTION_SCOPE_VIOLATION,
+        msg,
+        extra={
+            "pinned_scope": {
+                "workspace": scope.workspace_slug,
+                "project": scope.project_key,
+            },
+            "attempted_target": attempted,
+        },
+        hint=(
+            f"Connect to /mcp/agent/w/{scope.workspace_slug}/p/{attempted} "
+            "or run in Global mode (/mcp/agent) to operate across projects."
+        ),
+    )
+
+
+def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
+    """Validate that an issue key or prefixed reference belongs to scope.project_key."""
+    if not isinstance(raw_ref, str) or not scope.project_key:
+        return
+    cleaned = raw_ref.strip()
+    if not cleaned:
+        return
+    lowered = cleaned.lower()
+    if lowered.startswith("project:"):
+        proj_ref = cleaned[len("project:") :].strip()
+        if proj_ref and _as_uuid(proj_ref) is None and proj_ref.upper() != scope.project_key:
+            _raise_pinned_scope_violation(scope, proj_ref.upper())
+        return
+    if lowered.startswith("issue:"):
+        cleaned = cleaned[len("issue:") :].strip()
+    match = _ISSUE_KEY_REGEX.match(cleaned.upper())
+    if match:
+        target_proj = match.group(1).upper()
+        if target_proj != scope.project_key:
+            _raise_pinned_scope_violation(scope, target_proj)
+
+
+def _enforce_children_targets(children: object, scope: ConnectionScope) -> None:
+    """Validate project overrides and nested references inside create_ticket children."""
+    if not isinstance(children, (list, tuple)):
+        return
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        child_proj = child.get("project")
+        if (
+            child_proj is not None
+            and str(child_proj).strip() != ""
+            and str(child_proj).strip().upper() != scope.project_key
+        ):
+            _raise_pinned_scope_violation(scope, str(child_proj).strip())
+        _enforce_nested_targets(child, scope)
+
+
+def _enforce_nested_targets(
+    arguments: dict[str, Any],
+    scope: ConnectionScope,
+    *,
+    skip_fields: frozenset[str] = frozenset(),
+) -> None:
+    """Validate all target-bearing fields, batch lists, children, and link targets."""
+    for field in _TARGET_SCALAR_FIELDS:
+        if field in skip_fields:
+            continue
+        if field in arguments:
+            _validate_pinned_issue_ref(arguments.get(field), scope)
+
+    identifiers = arguments.get("identifiers")
+    if isinstance(identifiers, (list, tuple)):
+        for item in identifiers:
+            _validate_pinned_issue_ref(item, scope)
+
+    links = arguments.get("links")
+    if isinstance(links, (list, tuple)):
+        for link in links:
+            if isinstance(link, dict):
+                _validate_pinned_issue_ref(link.get("target"), scope)
+
+    _enforce_children_targets(arguments.get("children"), scope)
+
+
 def enforce_connection_scope_on_tool_call(
     tool_name: str,
     arguments: dict[str, Any],
@@ -554,81 +679,23 @@ def enforce_connection_scope_on_tool_call(
 
     val = arguments.get("project")
     if val is not None and str(val).strip() != "":
-        if str(val).upper() != scope.project_key:
-            attempted = str(val)
-            msg = (
-                f"Connection is strictly pinned to project '{scope.project_key}'. "
-                f"Mutation targeting foreign project '{attempted}' was blocked."
-            )
-            raise KbMcpError(
-                McpErrorCode.CONNECTION_SCOPE_VIOLATION,
-                msg,
-                extra={
-                    "pinned_scope": {
-                        "workspace": scope.workspace_slug,
-                        "project": scope.project_key,
-                    },
-                    "attempted_target": attempted,
-                },
-                hint=(
-                    f"Connect to /mcp/agent/w/{scope.workspace_slug}/p/{attempted} "
-                    "or run in Global mode (/mcp/agent) to operate across projects."
-                ),
-            )
-        return
-
-    if _tool_accepts_project(tool_name, tool_spec, input_schema):
+        if str(val).strip().upper() != scope.project_key:
+            _raise_pinned_scope_violation(scope, str(val).strip())
+        if _tool_accepts_project(tool_name, tool_spec, input_schema):
+            arguments["project"] = scope.project_key
+    elif _tool_accepts_project(tool_name, tool_spec, input_schema):
         arguments["project"] = scope.project_key
 
-    # Check issue key identifier for mutating tools
-    mutating_tools: Final[frozenset[str]] = frozenset(
-        {
-            "create",
-            "update",
-            "create_ticket",
-            "update_ticket",
-            "delete_ticket",
-            "transition_ticket",
-            "begin_work",
-            "complete_work",
-            "manage_stickies",
-            "upsert_doc",
-            "architect_project",
-            "update_workpad",
-            "add_comment",
-            "link_objects",
-        }
-    )
-    ident = (
-        arguments.get("identifier")
-        or arguments.get("parent")
-        or arguments.get("ticket")
-        or arguments.get("id")
-    )
-    if ident and isinstance(ident, str) and tool_name in mutating_tools:
-        match = _ISSUE_KEY_REGEX.match(ident)
-        if match:
-            target_proj = match.group(1).upper()
-            if target_proj != scope.project_key:
-                msg = (
-                    f"Connection is strictly pinned to project '{scope.project_key}'. "
-                    f"Mutation targeting foreign project '{target_proj}' was blocked."
-                )
-                raise KbMcpError(
-                    McpErrorCode.CONNECTION_SCOPE_VIOLATION,
-                    msg,
-                    extra={
-                        "pinned_scope": {
-                            "workspace": scope.workspace_slug,
-                            "project": scope.project_key,
-                        },
-                        "attempted_target": target_proj,
-                    },
-                    hint=(
-                        f"Connect to /mcp/agent/w/{scope.workspace_slug}/p/{target_proj} "
-                        "or run in Global mode (/mcp/agent) to operate across projects."
-                    ),
-                )
+    if tool_name in _MUTATING_SCOPED_TOOLS:
+        # link_knowledge.source is always a doc slug/UUID (e.g. 'doc-1'), never an issue key.
+        skip = frozenset({"source"}) if tool_name == "link_knowledge" else frozenset()
+        _enforce_nested_targets(arguments, scope, skip_fields=skip)
+        if arguments.get("target_kind") == "project" and isinstance(arguments.get("target"), str):
+            t_val = arguments["target"].strip()
+            if t_val.lower().startswith("project:"):
+                t_val = t_val[len("project:") :].strip()
+            if t_val and _as_uuid(t_val) is None and t_val.upper() != scope.project_key:
+                _raise_pinned_scope_violation(scope, t_val.upper())
 
 
 TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
