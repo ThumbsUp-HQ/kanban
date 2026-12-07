@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from database.models import (
     ActivityRecord,
@@ -1013,6 +1014,7 @@ async def open_public_share_session(
                 .where(
                     Project.id == share.project_id,
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
             )
         ).scalar_one_or_none()
@@ -1217,6 +1219,7 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
                     ObjectRecord.id.in_(parent_ids),
                     ObjectRecord.project_id == project.id,
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
             )
         ).all()
@@ -1235,6 +1238,7 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
                     .where(
                         Cycle.id.in_(cycle_ids),
                         ObjectRecord.deleted_at.is_(None),
+                        ObjectRecord.archived_at.is_(None),
                     )
                 )
             ).all()
@@ -1252,6 +1256,7 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
                 .where(
                     IssueModule.issue_id.in_(issue_ids),
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .order_by(Module.name.asc())
             )
@@ -1424,6 +1429,7 @@ async def _resolve_public_issue_or_404(
                 Issue.project_id == bundle.project.id,
                 ObjectRecord.canonical_key == clean_key,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
         )
     ).first()
@@ -1659,6 +1665,7 @@ async def _load_history_cycle_names(
                 Cycle.project_id == bundle.project.id,
                 Cycle.id.in_(needed_cids),
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
         )
     ).all()
@@ -1793,6 +1800,7 @@ async def list_public_cycles(
                 .where(
                     Cycle.project_id == bundle.project.id,
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .order_by(Cycle.start_date.asc().nulls_last(), Cycle.name.asc(), Cycle.id.asc())
                 .limit(limit)
@@ -1818,6 +1826,7 @@ async def list_public_cycles(
                 .where(
                     Issue.cycle_id.in_(cycle_ids),
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .group_by(Issue.cycle_id)
             )
@@ -1863,6 +1872,7 @@ async def list_public_modules(
             .where(
                 Module.project_id == bundle.project.id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .order_by(Module.name.asc(), Module.id.asc())
             .limit(limit)
@@ -1888,6 +1898,7 @@ async def list_public_modules(
                 .where(
                     IssueModule.module_id.in_(mod_ids),
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .group_by(IssueModule.module_id)
             )
@@ -1939,6 +1950,7 @@ async def list_public_docs(
             .where(
                 Doc.project_id == bundle.project.id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .order_by(Doc.title.asc(), Doc.id.asc())
             .limit(limit)
@@ -1956,6 +1968,7 @@ async def list_public_docs(
                 .where(
                     Page.doc_id.in_(doc_ids),
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .order_by(Page.sort_rank.asc(), Page.title.asc(), Page.id.asc())
                 .limit(PUBLIC_SHARE_DOC_PAGES_MAX_PER_REQUEST)
@@ -2005,6 +2018,7 @@ async def list_public_stickies(
             .where(
                 Sticky.project_id == bundle.project.id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .order_by(Sticky.sort_rank.asc(), ObjectRecord.created_at.asc(), Sticky.id.asc())
             .limit(limit)
@@ -2047,6 +2061,7 @@ async def list_public_views(
                     View.project_id == bundle.project.id,
                     View.visibility != "private",
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
                 .order_by(View.sort_rank.asc(), View.name.asc(), View.id.asc())
                 .limit(limit)
@@ -2181,6 +2196,7 @@ async def get_public_analytics(  # noqa: PLR0913
                     .where(
                         Issue.project_id == bundle.project.id,
                         ObjectRecord.deleted_at.is_(None),
+                        ObjectRecord.archived_at.is_(None),
                         ObjectRecord.canonical_key.in_(candidate_keys),
                     )
                 )
@@ -2254,6 +2270,7 @@ async def _has_live_attachment_source(
                 Issue.id.in_(refs_by_type["issue"]),
                 Issue.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .limit(1)
         )
@@ -2266,6 +2283,7 @@ async def _has_live_attachment_source(
                 IssueComment.id.in_(refs_by_type["issue_comment"]),
                 Issue.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
                 IssueComment.deleted_at.is_(None),
             )
             .limit(1)
@@ -2278,18 +2296,24 @@ async def _has_live_attachment_source(
                 Doc.id.in_(refs_by_type["doc"]),
                 Doc.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .limit(1)
         )
     if "page" in refs_by_type:
+        doc_obj = aliased(ObjectRecord)
         surface_queries["page"] = (
             select(Page.id)
             .join(Doc, Doc.id == Page.doc_id)
+            .join(doc_obj, doc_obj.id == Doc.id)
             .join(ObjectRecord, ObjectRecord.id == Page.id)
             .where(
                 Page.id.in_(refs_by_type["page"]),
                 Doc.project_id == project_id,
+                doc_obj.deleted_at.is_(None),
+                doc_obj.archived_at.is_(None),
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .limit(1)
         )
@@ -2301,6 +2325,7 @@ async def _has_live_attachment_source(
                 Sticky.id.in_(refs_by_type["sticky"]),
                 Sticky.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
             )
             .limit(1)
         )
@@ -2332,6 +2357,7 @@ async def _is_attachment_actively_referenced(
                     Issue.id == attachment.issue_id,
                     Issue.project_id == project_id,
                     ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
                 )
             )
         ).scalar_one_or_none()
