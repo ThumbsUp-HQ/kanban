@@ -21,7 +21,6 @@ from database.models.projects import Cycle, ProjectLabel, ProjectPriority
 from kanban.api.problems import ProblemException
 from kanban.content.unicode_guard import ContentNormalizeError
 from kanban.custom_fields.output_formats import check_no_surrogates
-from kanban.custom_fields.values_service import IssueCustomFieldValueService
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -450,6 +449,10 @@ async def _apply_custom_fields_updates(
 
     if not editable_values:
         return {}
+
+    from kanban.custom_fields.values_service import (  # noqa: PLC0415
+        IssueCustomFieldValueService,
+    )
 
     applied = await IssueCustomFieldValueService.apply_to_issue_in_tx(
         session,
