@@ -53,6 +53,11 @@ from agent.providers.errors import (
     ProviderTimeout,
     ProviderUnavailable,
 )
+from agent.providers.net_guard import (
+    EgressPolicy,
+    build_pinned_transport,
+    unwrap_provider_error,
+)
 from agent.providers.schema_utils import (
     dereference_json_schema,
     extract_first_json_object,
@@ -80,7 +85,10 @@ from kanban.ai_config.net_guard import (
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
+    from ipaddress import IPv4Network, IPv6Network
+
+    from agent.providers.net_guard import Resolver
 
 __all__ = [
     "OpenAIProvider",
@@ -235,7 +243,7 @@ def _validate_openai_base_url(url: HttpUrl) -> bool:
         msg = "base_url must not contain fragment"
         raise ValueError(msg)
 
-    host = (url.host or "").strip("[]").lower()
+    host = (url.host or "").strip("[]").rstrip(".").lower()
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -311,10 +319,13 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         settings: OpenAISettings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        resolver: Resolver | None = None,
+        allowed_cidrs: Sequence[IPv4Network | IPv6Network] | None = None,
+        allow_private_ips: bool | None = None,
     ) -> None:
-        """Initialize provider with validated settings and optional HTTP transport."""
+        """Initialize provider with validated settings and pinned HTTP transport."""
         self._settings: OpenAISettings = settings
-        self._transport: httpx.AsyncBaseTransport | None = transport
+        self._resolver: Resolver | None = resolver
         self._has_custom_transport: bool = transport is not None
         self._probe_cache: dict[tuple[str, str], _OpenAIRawProbe] = {}
         self._oom_ceiling: dict[tuple[str, str], int] = {}
@@ -328,8 +339,19 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         elif settings.base_url_kind == "openwebui" and not stripped.endswith("/v1"):
             base_url_str = f"{stripped}/api/v1"
         self._raw_base_url: str = raw_base_url
-        self._http_client: httpx.AsyncClient = httpx.AsyncClient(
+        effective_transport = build_pinned_transport(
+            raw_base_url=raw_base_url,
             transport=transport,
+            resolver=resolver,
+            resolver_getter=lambda: self._resolver,
+            policy=EgressPolicy(
+                allowed_cidrs=allowed_cidrs,
+                allow_private_ips=allow_private_ips,
+            ),
+        )
+        self._transport: httpx.AsyncBaseTransport | None = effective_transport
+        self._http_client: httpx.AsyncClient = httpx.AsyncClient(
+            transport=effective_transport,
             trust_env=False,
             follow_redirects=False,
             event_hooks={"response": [enforce_response_cap]},
@@ -807,13 +829,11 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             text = text.replace(key, "[REDACTED]")
         return scrub_text(text)[:_MAX_ERROR_CHARS]
 
-    def _map_and_raise(self, exc: Exception) -> NoReturn:  # noqa: C901
+    def _map_and_raise(self, exc: Exception) -> NoReturn:
         """Map upstream OpenAI SDK and HTTPX exceptions to typed ProviderError hierarchy."""
-        if isinstance(exc, ProviderError):
-            raise exc
-        cause = exc.__cause__
-        if isinstance(cause, ProviderError):
-            raise cause from exc
+        unwrapped = unwrap_provider_error(exc)
+        if unwrapped is not None:
+            raise unwrapped
         if isinstance(exc, TimeoutError):
             raise ProviderTimeout(self._scrub(str(exc)), code="TIMEOUT") from exc
 
