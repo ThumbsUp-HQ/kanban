@@ -164,7 +164,9 @@ def test_sec_infra_003_mtls_port_and_internal_header_stripping_parity() -> None:
         "header_up -X-KB-Internal-Timestamp",
         "header_up -X-KB-Internal-Signature",
     ):
-        assert content.count(hdr) >= 8, f"Expected internal header strip {hdr!r} on all routes"
+        assert hdr in content, f"Missing {hdr!r} in (strip_internal_headers)"
+        assert hdr in mtls_section, f"Missing {hdr!r} on :8444 reverse_proxy"
+    assert content.count("import strip_internal_headers") >= 8
 
 
 # -----------------------------------------------------------------------------

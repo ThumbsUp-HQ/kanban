@@ -1,7 +1,19 @@
 {
+	admin off
 	servers {
 		protocols h1 h2 h3
 	}
+}
+
+(strip_internal_headers) {
+	header_up -X-Client-Cert-Pem
+	header_up -X-Client-Cert-Der-B64
+	header_up -X-Client-Cert-CN
+	header_up -X-SSL-Client-Cert
+	header_up -X-KB-Service-Principal
+	header_up -X-KB-Internal-Auth
+	header_up -X-KB-Internal-Timestamp
+	header_up -X-KB-Internal-Signature
 }
 
 {$KB_DOMAIN:localhost} {
@@ -24,86 +36,46 @@
 	}
 
 	handle /llms* {
-		reverse_proxy kanban-api:8000
+		reverse_proxy kanban-api:8000 {
+			import strip_internal_headers
+		}
 	}
 
 	handle /.well-known/oauth-* {
 		reverse_proxy kanban-api:8000 {
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
 	handle /.well-known/openid-configuration* {
 		reverse_proxy kanban-api:8000 {
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
 	handle /oauth/* {
 		reverse_proxy kanban-api:8000 {
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
 	handle /api/* {
 		reverse_proxy kanban-api:8000 {
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
 	handle /ws {
 		reverse_proxy kanban-api:8000 {
 			flush_interval -1
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
 	handle /sse* {
 		reverse_proxy kanban-api:8000 {
 			flush_interval -1
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
@@ -111,14 +83,7 @@
 	handle @mcp {
 		reverse_proxy mcp-server:8000 {
 			flush_interval -1
-			header_up -X-Client-Cert-Pem
-			header_up -X-Client-Cert-Der-B64
-			header_up -X-Client-Cert-CN
-			header_up -X-SSL-Client-Cert
-			header_up -X-KB-Service-Principal
-			header_up -X-KB-Internal-Auth
-			header_up -X-KB-Internal-Timestamp
-			header_up -X-KB-Internal-Signature
+			import strip_internal_headers
 		}
 	}
 
@@ -135,24 +100,38 @@
 	}
 }
 
-:8444 {
+{$KB_DOMAIN:localhost}:8444 {
 	tls {
 		protocols tls1.3
 		client_auth {
-			mode require
+			mode require_and_verify
+			# To pin a shared runner root CA bundle at the edge, mount the PEM and uncomment:
+			# trust_pool file {
+			# 	pem_file /etc/caddy/runner-ca.pem
+			# }
 		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
 	}
 
 	@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*
 	handle @runner_ws {
 		reverse_proxy kanban-api:8000 {
 			flush_interval -1
-			header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}
-			header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
 			header_up -X-KB-Service-Principal
 			header_up -X-KB-Internal-Auth
 			header_up -X-KB-Internal-Timestamp
 			header_up -X-KB-Internal-Signature
+			header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}
+			header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}
 		}
 	}
 
