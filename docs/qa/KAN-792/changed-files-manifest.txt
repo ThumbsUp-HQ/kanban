@@ -1,0 +1,11 @@
+796bc0fc92c8ab9fcb0f9b22d065fc7c9f58a95b721e33e31b79138be1470971  kanban/workflows/engine.py
+a01e0125ed6e6413d7e5b61fdb7ee6b2c78e52fdc72aaae48bf5df8f8b457eab  kanban/api/v1/transitions.py
+3c3e8a32f4fafa32b17174e925dbe7693cd29c12390803d59b1b75c0b374dd85  kanban/api/v1/issue_workflow.py
+479427035cf5142ba85c1c8ff2000f94942091148a7660d3ed12f976306ab4e6  kanban/tests/workflows/test_sec_sndbx_009.py
+d20a85ebd1995fdabdf8a11bc94709e2b8049d875d6a4838b171758622851631  docs/qa/KAN-792/git-diff.patch
+a3f222482125b23a936bbe25d66eef9631ce0a025c528375ccf2f2fbbac1184c  docs/qa/KAN-792/unit-test-results.txt
+fd84a93a98d077b3676f6f31b7af30de0e447a2a21a658851c6052375e38f730  docs/qa/KAN-792/coverage-report.txt
+20d3202c8e6cac3342e597e6af8f152f7d50f2bbe9fb5886308ffb77778fdaef  docs/qa/KAN-792/static-gates.txt
+20d3202c8e6cac3342e597e6af8f152f7d50f2bbe9fb5886308ffb77778fdaef  docs/qa/KAN-792/build-check.txt
+aa38166b109d29f7db8aea57af50cded294e051ac7d345f85c6cdf8e47131b7d  docs/qa/KAN-792/contract-sample.json
+f2316be6c72c2007d2f7f21c5209e8a2ffa1a02e4bc79ebfda91efa175649948  docs/qa/KAN-792/message-to-reality-checker.md

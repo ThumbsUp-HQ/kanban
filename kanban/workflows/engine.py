@@ -51,6 +51,19 @@ logger = logging.getLogger(__name__)
 
 SYNC_TOTAL_BUDGET_MS: float = 25.0
 MAX_TRANSITION_HOP_DEPTH: Final[int] = 3
+COMMITTABLE_GATE_REJECTION_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "TRANSITION_REJECTED_BY_HOOK",
+        "PROVENANCE_ATTESTATION_FAILED",
+        "AIR_GAP_EGRESS_BLOCKED",
+        "HOOK_MANIFEST_MISMATCH",
+        "SYNC_HOOK_BUDGET_EXCEEDED",
+        "SYNC_HOOK_OUTPUT_INVALID",
+        "HOOK_MUTATION_FORBIDDEN_FIELD",
+        "HOOK_MUTATION_NOT_ALLOWED",
+        "AGENT_GATE_NOT_CONFIGURED",
+    }
+)
 
 
 @dataclass(slots=True)
@@ -397,6 +410,8 @@ class TransitionEngine:
 
         # Execute Tier A synchronous hook pipeline within 25ms cumulative Wasm execution budget
         cumulative_wasm_ms: float = 0.0
+        # Buffer validated sync_mutator updates until all sync & async gates approve (SEC-SNDBX-009)
+        pending_mutator_updates: list[dict[str, Any]] = []
 
         for hook in sync_hooks:
             # Recompute manifest SHA-256 for runtime tamper check
@@ -630,7 +645,7 @@ class TransitionEngine:
                         await session.flush()
                         raise
 
-                    await apply_field_updates(session, issue, field_updates, actor)
+                    pending_mutator_updates.append(dict(field_updates))
                     await self._record_invocation(
                         session=session,
                         workspace_id=issue.workspace_id,
@@ -642,6 +657,12 @@ class TransitionEngine:
                     )
                     continue
 
+            # Strip any unsolicited field_updates from non-mutator outputs before persisting
+            recorded_output = (
+                {k: v for k, v in output_json.items() if k != "field_updates"}
+                if hook.hook_kind != "sync_mutator" and "field_updates" in output_json
+                else output_json
+            )
             # Standard allowed validator/mutator outcome
             await self._record_invocation(
                 session=session,
@@ -649,7 +670,7 @@ class TransitionEngine:
                 execution_id=execution.id,
                 hook=hook,
                 status="allowed",
-                output_json=output_json,
+                output_json=recorded_output,
                 duration_us=duration_us,
             )
 
@@ -659,7 +680,14 @@ class TransitionEngine:
         if agent_hooks:
             return await self.async_dispatcher.dispatch(session, execution, agent_hooks, actor)
 
-        # 7. No async gates: commit state change
+        # 7. No async gates: apply buffered mutator updates atomically and commit state change
+        applied_field_updates: dict[str, Any] = {}
+        if pending_mutator_updates:
+            async with session.begin_nested():
+                for buffered_updates in pending_mutator_updates:
+                    await apply_field_updates(session, issue, buffered_updates, actor)
+                    applied_field_updates.update(buffered_updates)
+
         old_state_id = issue.state_id
         issue.state_id = target_state.id
         execution.status = "approved"
@@ -725,6 +753,7 @@ class TransitionEngine:
             to_state_id=target_state.id,
             from_state_id=old_state_id,
             sync_duration_ms=sync_duration_ms,
+            field_updates=applied_field_updates,
         )
 
     async def _resolve_target_state(

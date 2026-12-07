@@ -1,0 +1,27 @@
+=== Standalone KAN-792 / SEC-SNDBX-009 Suite ===
+$ uv run pytest kanban/tests/workflows/test_sec_sndbx_009.py -q -W error
+.....                                                                    [100%]
+5 passed in 3.40s
+
+=== Combined TransitionEngine, AsyncGate & Workflow Regression Suites (branch coverage) ===
+$ uv run coverage run --branch --include=kanban/workflows/engine.py,kanban/api/v1/transitions.py,kanban/api/v1/issue_workflow.py,kanban/tests/workflows/test_sec_sndbx_009.py -m pytest kanban/tests/workflows/test_sec_sndbx_009.py kanban/tests/workflows/test_transition_engine.py kanban/tests/workflows/test_async_gate.py kanban/tests/workflows/test_mutations.py kanban/tests/workflows/test_dry_run.py kanban/tests/workflows/test_sec_sndbx_001.py kanban/tests/workflows/test_sec_sndbx_002.py kanban/tests/workflows/test_sec_sndbx_003.py kanban/tests/workflows/test_sec_sndbx_007.py kanban/tests/workflows/test_sec_sndbx_008.py kanban/tests/workflows/test_rework_circuit_breaker.py kanban/tests/api/test_issue_workflow.py kanban/tests/api/test_gate_hold_response.py kanban/tests/issues/test_workflow_complete_work.py kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py kanban/tests/workflows/test_gate_transcripts.py kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py -q -W error
+........................................................................ [ 60%]
+...............................................                          [100%]
+119 passed in 120.27s (0:02:00)
+
+=== Sandbox Non-Regression ===
+$ uv run pytest kanban/tests/sandbox/ -q
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 5.05s
+
+=== Coverage Report (Branch + Statement) ===
+$ uv run coverage report -m
+Name                                           Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------
+kanban/api/v1/issue_workflow.py                  204      0     28      5    98%   58->exit, 105->exit, 217->220, 296->299, 371->374
+kanban/api/v1/transitions.py                      98      0     16      4    96%   87->exit, 136->138, 151->154, 161->163
+kanban/tests/workflows/test_sec_sndbx_009.py     271      0      4      0   100%
+kanban/workflows/engine.py                       444      5    122     14    97%   156->160, 218, 287, 358, 607->661, 703->712, 768->788, 770->788, 775->780, 803, 900->exit, 908->exit, 1021, 1346->1059
+------------------------------------------------------------------------------------------
+TOTAL                                           1017      5    170     23    98%

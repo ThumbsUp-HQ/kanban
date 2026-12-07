@@ -1,0 +1,77 @@
+{
+  "ticket": "KAN-792",
+  "finding_id": "SEC-SNDBX-009",
+  "non_ui_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path_samples": [
+    {
+      "endpoint": "POST /api/v1/issues/{issue_key}/transitions",
+      "pipeline": ["sync_mutator (priority=high, labels=[sync-ok])", "sync_validator (allow)"],
+      "status": 200,
+      "body_excerpt": {
+        "status": "approved",
+        "state": "In Progress"
+      },
+      "side_effect": "sync_mutator field_updates applied atomically inside Section 7 SAVEPOINT and persisted with approved state transition"
+    },
+    {
+      "endpoint": "POST /api/v1/issues/{issue_key}/transitions",
+      "pipeline": ["sync_mutator (priority=urgent, labels=[async-approved])", "agent_interceptor (pending_async -> approved)"],
+      "initial_status": 202,
+      "while_pending_db_state": {
+        "priority": "high",
+        "labels": ["sync-ok"]
+      },
+      "after_gate_approve_db_state": {
+        "priority": "urgent",
+        "labels": ["async-approved"]
+      }
+    }
+  ],
+  "rejected_hostile_samples": [
+    {
+      "vector": "sync_mutator_before_rejecting_sync_validator",
+      "endpoint": "POST /api/v1/issues/{issue_key}/transitions",
+      "status": 422,
+      "body": {
+        "code": "TRANSITION_REJECTED_BY_HOOK",
+        "status": 422,
+        "title": "Transition Rejected by Hook",
+        "detail": "Blocked by later sync validator"
+      },
+      "db_state_after": {
+        "priority": "none",
+        "labels": [],
+        "start_date": null,
+        "state": "Backlog",
+        "project_label_rogue_pwn_exists": false
+      }
+    },
+    {
+      "vector": "sync_mutator_before_cancelled_or_vetoed_async_gate",
+      "endpoints": [
+        "POST /api/v1/issues/{issue_key}/transitions (202)",
+        "DELETE /api/v1/transitions/{execution_id} (200 cancelled)"
+      ],
+      "db_state_after": {
+        "priority": "none",
+        "labels": [],
+        "state": "Backlog"
+      }
+    },
+    {
+      "vector": "savepoint_rollback_on_mid_apply_failure",
+      "endpoint": "POST /api/v1/issues/{issue_key}/transitions",
+      "status": 422,
+      "body": {
+        "code": "VALIDATION_FAILED",
+        "status": 422,
+        "title": "Mid-apply failure",
+        "detail": "Simulated savepoint rollback"
+      },
+      "db_state_after": {
+        "priority": "none",
+        "labels": []
+      }
+    }
+  ]
+}

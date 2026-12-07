@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
-from kanban.workflows.engine import TransitionEngine
+from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES, TransitionEngine
 from kanban.workflows.transcripts import GateTranscriptResponse, get_gate_transcript
 
 logger = logging.getLogger(__name__)
@@ -119,13 +119,13 @@ async def post_issue_transition(
         )
     except ProblemException as exc:
         if session.is_active:
-            if exc.code == "TRANSITION_PENDING":
-                await session.rollback()
-            else:
+            if exc.code in COMMITTABLE_GATE_REJECTION_CODES:
                 try:
                     await session.commit()
                 except SQLAlchemyError:
                     await session.rollback()
+            else:
+                await session.rollback()
         raise
 
     if outcome.execution_id is None or outcome.state is None:
