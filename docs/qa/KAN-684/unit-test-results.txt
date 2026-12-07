@@ -1,0 +1,15 @@
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-cntweb KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-cntweb uv run coverage run --branch -m pytest -q -W error kanban/tests/content/test_sec_cntweb_010.py kanban/tests/content/
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+........                                                                 [100%]
+224 passed in 13.03s
+
+$ uv run coverage report --include='kanban/content/hidden_dom.py,kanban/content/normalize.py,kanban/tests/content/test_sec_cntweb_010.py' --show-missing
+Name                                          Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------------
+kanban/content/hidden_dom.py                    307      2    150      9    98%   260->exit, 261->260, 268, 283, 316->323, 325->330, 399->403, 406->403, 420->424, 455->458
+kanban/content/normalize.py                     403      7    154     11    97%   153->exit, 154->153, 180, 183->exit, 387, 438, 460, 517, 564, 711
+kanban/tests/content/test_sec_cntweb_010.py     145      0     10      0   100%
+-----------------------------------------------------------------------------------------
+TOTAL                                           855      9    314     20    98%

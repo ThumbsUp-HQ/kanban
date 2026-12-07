@@ -94,16 +94,34 @@ HEX_LEN_6 = 6
 HEX_LEN_8 = 8
 
 
+_UNICODE_MAX = 0x10FFFF
+_SURROGATE_MIN = 0xD800
+_SURROGATE_MAX = 0xDFFF
+_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
+_SCALE_ZERO_RE = re.compile(
+    r"\bscale(?:x|y|3d)?\(\s*(?:"
+    r"0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*"
+    r"|[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*"
+    r"|[-+]?[0-9]*\.?[0-9]+\s*,\s*[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?"
+    r")\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _decode_css_hex_match(match: re.Match[str]) -> str:
+    """Decode bounded CSS hex escape, returning U+FFFD for out-of-range/surrogate values."""
+    cp = int(match.group(1), 16)
+    if 0 < cp <= _UNICODE_MAX and not (_SURROGATE_MIN <= cp <= _SURROGATE_MAX):
+        return chr(cp)
+    return "\ufffd"
+
+
 def decode_css_escapes(css: str) -> str:
     """Strip CSS comments and decode CSS hex escapes and punctuation escapes."""
     # 1. Strip CSS comments /* ... */
     css = re.sub(r"/\*.*?\*/", " ", css, flags=re.DOTALL)
-    # 2. Decode hex escapes: \h{1,6}\s?
-    css = re.sub(
-        r"\\([0-9a-fA-F]{1,6})\s?",
-        lambda m: chr(int(m.group(1), 16)),
-        css,
-    )
+    # 2. Decode hex escapes: \h{1,6}\s? safely bounded to valid Unicode scalar values
+    css = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", _decode_css_hex_match, css)
     # 3. Decode escaped punctuation and characters
     return re.sub(r"\\([^0-9a-fA-F\r\n\f])", r"\1", css)
 
@@ -142,6 +160,14 @@ def _parse_hex_color(h: str) -> tuple[int, int, int] | None:
     return None
 
 
+def _parse_rgb_channel(token: str) -> int:
+    """Parse an integer or percentage RGB channel token into 0..255."""
+    if token.endswith("%"):
+        pct = min(100.0, max(0.0, float(token[:-1])))
+        return round((pct / 100.0) * 255.0)
+    return min(255, max(0, round(float(token))))
+
+
 def parse_css_color(color_str: str) -> tuple[int, int, int] | None:
     """Parse CSS color string to (r, g, b) tuple or None if unsupported/transparent."""
     raw = color_str.strip().lower()
@@ -155,17 +181,16 @@ def parse_css_color(color_str: str) -> tuple[int, int, int] | None:
     if hex_match:
         return _parse_hex_color(hex_match.group(1))
 
-    # Handle rgb and rgba syntax
+    # Handle rgb/rgba with comma or CSS Color 4 space syntax (integers or percentages)
     rgb_match = re.match(
-        r"^rgba?\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})",
+        r"^rgba?\(\s*([0-9]+(?:\.[0-9]+)?%?)\s*[\s,]\s*"
+        r"([0-9]+(?:\.[0-9]+)?%?)\s*[\s,]\s*([0-9]+(?:\.[0-9]+)?%?)",
         raw,
     )
     if rgb_match:
-        r, g, b = (
-            min(255, int(rgb_match.group(1))),
-            min(255, int(rgb_match.group(2))),
-            min(255, int(rgb_match.group(3))),
-        )
+        r = _parse_rgb_channel(rgb_match.group(1))
+        g = _parse_rgb_channel(rgb_match.group(2))
+        b = _parse_rgb_channel(rgb_match.group(3))
         return (r, g, b)
 
     return None
@@ -214,9 +239,13 @@ class HiddenDomTreeBuilder(HTMLParser):
             raise ContentNormalizeError(err_code)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Handle opening HTML tag."""
+        """Handle opening HTML tag decoding entity charrefs and honoring first-attribute-wins."""
         t = tag.lower()
-        attr_dict = {k.lower(): (v or "") for k, v in attrs}
+        attr_dict: dict[str, str] = {}
+        for k, v in attrs:
+            lk = k.lower()
+            if lk not in attr_dict:
+                attr_dict[lk] = html.unescape(v or "")
         is_void = t in VOID_TAGS
         self.check_limits(additional_depth=0 if is_void else 1)
 
@@ -234,12 +263,24 @@ class HiddenDomTreeBuilder(HTMLParser):
                 break
 
     def handle_data(self, data: str) -> None:
-        """Handle text data."""
+        """Handle text data, merging adjacent #text siblings."""
         if not data:
+            return
+        children = self.stack[-1].children
+        if children and children[-1].tag == "#text" and children[-1].text_content is not None:
+            children[-1].text_content += data
             return
         self.check_limits(additional_depth=0)
         node = DomNode(tag="#text", attrs={}, text_content=data)
-        self.stack[-1].children.append(node)
+        children.append(node)
+
+    def handle_entityref(self, name: str) -> None:
+        """Preserve named HTML character references inside text nodes."""
+        self.handle_data(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        """Preserve numeric HTML character references inside text nodes."""
+        self.handle_data(f"&#{name};")
 
     def handle_comment(self, _data: str) -> None:
         """Handle HTML comment: drop immediately per Rule 1."""
@@ -247,15 +288,24 @@ class HiddenDomTreeBuilder(HTMLParser):
 
 
 def parse_inline_style_declarations(style_val: str) -> dict[str, str]:
-    """Parse inline style attribute into a dictionary of property -> value."""
+    """Parse inline style attribute into a dict of property -> value (stripping !important)."""
     decoded = decode_css_escapes(style_val)
     decls: dict[str, str] = {}
+    important_props: set[str] = set()
     for raw_part in decoded.split(";"):
         part = raw_part.strip()
         if not part or ":" not in part:
             continue
-        prop, val = part.split(":", 1)
-        decls[prop.strip().lower()] = val.strip().lower()
+        prop_raw, val_raw = part.split(":", 1)
+        prop = prop_raw.strip().lower()
+        val_lower = val_raw.strip().lower()
+        is_important = bool(_IMPORTANT_RE.search(val_lower))
+        cleaned_val = _IMPORTANT_RE.sub("", val_lower).strip()
+        if prop in important_props and not is_important:
+            continue
+        if is_important:
+            important_props.add(prop)
+        decls[prop] = cleaned_val
     return decls
 
 
@@ -280,22 +330,52 @@ def _check_opacity_and_font(decls: dict[str, str]) -> tuple[bool, str]:
     return False, ""
 
 
+def _is_low_alpha_color(col: str) -> tuple[bool, str]:
+    """Detect transparent, 4/8-digit hex alpha, comma rgba/hsla, and CSS Color 4 slash alpha."""
+    if col == "transparent":
+        return True, "color:transparent"
+
+    hex_alpha_match = re.match(r"^#([0-9a-f]{4}|[0-9a-f]{8})$", col)
+    if hex_alpha_match:
+        h = hex_alpha_match.group(1)
+        alpha = int(h[3] * 2, 16) / 255.0 if len(h) == HEX_LEN_4 else int(h[6:8], 16) / 255.0
+        if alpha <= OPACITY_THRESHOLD:
+            return True, "color:hex-alpha<=0.05"
+
+    comma_match = re.match(
+        r"^(?:rgba?|hsla?)\([^)]*,\s*([0-9]*\.?[0-9]+)(%?)\s*\)$",
+        col,
+    )
+    if comma_match:
+        alpha = float(comma_match.group(1))
+        if comma_match.group(2) == "%":
+            alpha /= 100.0
+        if alpha <= OPACITY_THRESHOLD:
+            return True, "color:rgba-alpha<=0.05"
+
+    slash_match = re.match(
+        r"^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*/\s*([0-9]*\.?[0-9]+)(%?)\s*\)$",
+        col,
+    )
+    if slash_match:
+        alpha = float(slash_match.group(1))
+        if slash_match.group(2) == "%":
+            alpha /= 100.0
+        if alpha <= OPACITY_THRESHOLD:
+            return True, "color:alpha<=0.05"
+
+    return False, ""
+
+
 def _check_color_and_clip(decls: dict[str, str]) -> tuple[bool, str]:
-    """Check transparent color, alpha, and clipping rules."""
+    """Check transparent color, hex/Color4 alpha, transform scale(0), and clipping rules."""
     if "color" in decls:
-        col = decls["color"]
-        if col == "transparent":
-            return True, "color:transparent"
-        rgba_match = re.match(
-            r"^rgba?\(\s*[0-9]+\s*,\s*[0-9]+\s*,\s*[0-9]+\s*,\s*([0-9]*\.?[0-9]+)%?\)",
-            col,
-        )
-        if rgba_match:
-            alpha = float(rgba_match.group(1))
-            if "%" in col:
-                alpha /= 100.0
-            if alpha <= OPACITY_THRESHOLD:
-                return True, "color:rgba-alpha<=0.05"
+        is_alpha_hidden, alpha_reason = _is_low_alpha_color(decls["color"])
+        if is_alpha_hidden:
+            return True, alpha_reason
+
+    if "transform" in decls and _SCALE_ZERO_RE.search(decls["transform"]):
+        return True, "transform:scale(0)"
 
     if "clip" in decls and re.search(
         r"rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)",
