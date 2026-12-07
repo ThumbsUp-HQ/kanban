@@ -136,21 +136,17 @@ async def _add_principal_assignee(
     if p_row is None:
         _assignee_not_eligible()
 
-    # Check effective_resource_access for project VIEW bit set and DENY bit clear
+    # Check capability-gated helper for project VIEW bit set and DENY bit clear
     era_row = (
         await session.execute(
             text(
-                "SELECT 1 FROM effective_resource_access "
-                "WHERE object_id = :project_id "
-                "  AND principal_id = :principal_id "
-                "  AND workspace_id = :workspace_id "
-                "  AND (allow_mask & 1) = 1 "
-                "  AND (deny_mask & 1) = 0"
+                "SELECT 1 FROM filter_principals_with_object_view("
+                "  :project_id, ARRAY[:principal_id]::uuid[]"
+                ")"
             ),
             {
                 "project_id": issue.project_id,
                 "principal_id": target_id,
-                "workspace_id": caller.workspace_id,
             },
         )
     ).first()
@@ -421,61 +417,25 @@ async def get_assignee_suggestions(
         )
 
     clamped_limit = max(1, min(MAX_SUGGESTION_LIMIT, limit))
-    params: dict[str, Any] = {
-        "project_id": project.id,
-        "workspace_id": caller.workspace_id,
-        "limit": clamped_limit,
-    }
-    if q:
-        escaped_q = escape_like(q)
-        params["pattern"] = f"{escaped_q}%"
-        query_sql = (
-            "SELECT "
-            "  p.id AS id, "
-            "  o.canonical_key AS handle, "
-            "  p.display_name AS display_name, "
-            "  p.principal_type AS type "
-            "FROM principals p "
-            "JOIN objects o ON o.id = p.id "
-            "JOIN effective_resource_access era ON era.principal_id = p.id "
-            "WHERE era.object_id = :project_id "
-            "  AND era.workspace_id = :workspace_id "
-            "  AND (era.allow_mask & 1) = 1 "
-            "  AND (era.deny_mask & 1) = 0 "
-            "  AND p.workspace_id = :workspace_id "
-            "  AND p.status = 'ACTIVE' "
-            "  AND p.principal_type IN ('USER', 'AGENT') "
-            "  AND ( "
-            "    o.canonical_key ILIKE :pattern ESCAPE '\\' "
-            "    OR p.display_name ILIKE :pattern ESCAPE '\\' "
-            "  ) "
-            "ORDER BY p.display_name ASC, o.canonical_key ASC "
-            "LIMIT :limit"
+    pattern: str | None = f"{escape_like(q)}%" if q else None
+    stmt = text(
+        "SELECT id, handle, display_name, type "
+        "FROM list_project_assignee_suggestions(:project_id, :pattern, :limit)"
+    )
+    rows = (
+        (
+            await session.execute(
+                stmt,
+                {
+                    "project_id": project.id,
+                    "pattern": pattern,
+                    "limit": clamped_limit,
+                },
+            )
         )
-    else:
-        query_sql = (
-            "SELECT "
-            "  p.id AS id, "
-            "  o.canonical_key AS handle, "
-            "  p.display_name AS display_name, "
-            "  p.principal_type AS type "
-            "FROM principals p "
-            "JOIN objects o ON o.id = p.id "
-            "JOIN effective_resource_access era ON era.principal_id = p.id "
-            "WHERE era.object_id = :project_id "
-            "  AND era.workspace_id = :workspace_id "
-            "  AND (era.allow_mask & 1) = 1 "
-            "  AND (era.deny_mask & 1) = 0 "
-            "  AND p.workspace_id = :workspace_id "
-            "  AND p.status = 'ACTIVE' "
-            "  AND p.principal_type IN ('USER', 'AGENT') "
-            "ORDER BY p.display_name ASC, o.canonical_key ASC "
-            "LIMIT :limit"
-        )
-
-    stmt = text(query_sql)
-
-    rows = (await session.execute(stmt, params)).mappings().all()
+        .mappings()
+        .all()
+    )
 
     items = [
         AssigneeSuggestionItem(

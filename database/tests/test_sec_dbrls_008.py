@@ -151,6 +151,7 @@ async def _seed_workspace_bundle(session: AsyncSession, slug_prefix: str) -> dic
         {"ws": ws_id},
     )
     assert isinstance(role_id, uuid.UUID)
+    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
     await session.execute(
         text(
             "INSERT INTO principal_role_labels (workspace_id, principal_id, role_id) "
@@ -158,6 +159,7 @@ async def _seed_workspace_bundle(session: AsyncSession, slug_prefix: str) -> dic
         ),
         {"ws": ws_id, "pid": member_id, "rid": role_id},
     )
+    await session.execute(text("RESET SESSION AUTHORIZATION"))
 
     # 7-12. OAuth tables
     oauth_client_uuid = uuid.uuid4()
