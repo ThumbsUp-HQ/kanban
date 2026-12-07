@@ -275,6 +275,11 @@ class ProviderRouter:
             required_residency_tier=required_residency_tier,
         )
 
+    @staticmethod
+    async def _close_stream_iter(stream_iter: AsyncIterator[StreamChunk]) -> None:
+        if hasattr(stream_iter, "aclose"):
+            await stream_iter.aclose()
+
     async def _try_get_first_chunk(
         self,
         stream_iter: AsyncIterator[StreamChunk],
@@ -286,22 +291,21 @@ class ProviderRouter:
                 async with asyncio.timeout(timeout_s):
                     return await anext(stream_iter)
             except TimeoutError as err:
-                if hasattr(stream_iter, "aclose"):
-                    await stream_iter.aclose()
+                await self._close_stream_iter(stream_iter)
                 msg = f"TTFT SLA breached ({ttft_deadline_ms}ms)"
                 raise ProviderTimeout(msg, code="TIMEOUT") from err
         return await anext(stream_iter)
 
-    @staticmethod
+    @classmethod
     async def _stream_tail(
+        cls,
         stream_iter: AsyncIterator[StreamChunk],
     ) -> AsyncIterator[StreamChunk]:
         try:
             async for chunk in stream_iter:
                 yield chunk
-        except Exception:
-            if hasattr(stream_iter, "aclose"):
-                await stream_iter.aclose()
+        except BaseException:
+            await cls._close_stream_iter(stream_iter)
             raise
 
     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
@@ -312,41 +316,61 @@ class ProviderRouter:
 
         for candidate in eligible:
             cid = candidate.provider_config_id
-            if not self._is_candidate_available(cid):
-                continue
+            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
+                if not allowed:
+                    continue
 
-            stream_iter = candidate.provider.stream_complete(req)
-            try:
-                first_chunk = await self._try_get_first_chunk(stream_iter, req.ttft_deadline_ms)
-            except StopAsyncIteration:
+                stream_iter = candidate.provider.stream_complete(req)
+                first_chunk, empty_stream, err = await self._probe_stream_first_chunk(
+                    cid, stream_iter, req.ttft_deadline_ms
+                )
+            if empty_stream:
+                return
+            if err is not None:
+                last_err = err
+                continue
+            if first_chunk is not None:
                 self._breakers.record_success(self.workspace_id, cid)
                 st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "success", st.value)
+                self._record_trace(cid, "success", st.value, first_chunk.ttft_ms)
+                yield first_chunk
+                async for chunk in self._stream_tail(stream_iter):
+                    yield chunk
                 return
-            except Exception as err:
-                last_err = err
-                st = self._breakers.get_state(self.workspace_id, cid)
-                if not is_availability_failure(err):
-                    self._record_trace(cid, "policy_or_content_error", st.value)
-                    raise
-                self._breakers.record_failure(self.workspace_id, cid, err)
-                new_st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "failure", new_st.value)
-                continue
-
-            self._breakers.record_success(self.workspace_id, cid)
-            st = self._breakers.get_state(self.workspace_id, cid)
-            self._record_trace(cid, "success", st.value, first_chunk.ttft_ms)
-            yield first_chunk
-
-            async for chunk in self._stream_tail(stream_iter):
-                yield chunk
-            return
 
         msg = "All candidate providers failed in residency tier"
         if last_err is not None:
             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER") from last_err
         raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+
+    async def _probe_stream_first_chunk(
+        self,
+        cid: UUID,
+        stream_iter: AsyncIterator[StreamChunk],
+        ttft_deadline_ms: int | None,
+    ) -> tuple[StreamChunk | None, bool, BaseException | None]:
+        try:
+            first_chunk = await self._try_get_first_chunk(stream_iter, ttft_deadline_ms)
+        except StopAsyncIteration:
+            self._breakers.record_success(self.workspace_id, cid)
+            st = self._breakers.get_state(self.workspace_id, cid)
+            self._record_trace(cid, "success", st.value)
+            return None, True, None
+        except Exception as err:
+            st = self._breakers.get_state(self.workspace_id, cid)
+            if not is_availability_failure(err):
+                self._record_trace(cid, "policy_or_content_error", st.value)
+                await self._close_stream_iter(stream_iter)
+                raise
+            self._breakers.record_failure(self.workspace_id, cid, err)
+            new_st = self._breakers.get_state(self.workspace_id, cid)
+            self._record_trace(cid, "failure", new_st.value)
+            await self._close_stream_iter(stream_iter)
+            return None, False, err
+        except BaseException:
+            await self._close_stream_iter(stream_iter)
+            raise
+        return first_chunk, False, None
 
     async def generate_structured[TModel: BaseModel](
         self, req: StructuredRequest[TModel]
@@ -358,35 +382,36 @@ class ProviderRouter:
 
         for candidate in eligible:
             cid = candidate.provider_config_id
-            if not self._is_candidate_available(cid):
-                continue
+            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
+                if not allowed:
+                    continue
 
-            try:
-                if req.ttft_deadline_ms is not None:
-                    timeout_s = req.ttft_deadline_ms / 1000.0
-                    try:
-                        async with asyncio.timeout(timeout_s):
-                            resp = await candidate.provider.generate_structured(req)
-                    except TimeoutError as err:
-                        msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
-                        raise ProviderTimeout(msg, code="TIMEOUT") from err
-                else:
-                    resp = await candidate.provider.generate_structured(req)
-            except Exception as err:
-                last_err = err
+                try:
+                    if req.ttft_deadline_ms is not None:
+                        timeout_s = req.ttft_deadline_ms / 1000.0
+                        try:
+                            async with asyncio.timeout(timeout_s):
+                                resp = await candidate.provider.generate_structured(req)
+                        except TimeoutError as err:
+                            msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
+                            raise ProviderTimeout(msg, code="TIMEOUT") from err
+                    else:
+                        resp = await candidate.provider.generate_structured(req)
+                except Exception as err:
+                    last_err = err
+                    st = self._breakers.get_state(self.workspace_id, cid)
+                    if not is_availability_failure(err):
+                        self._record_trace(cid, "policy_or_content_error", st.value)
+                        raise
+                    self._breakers.record_failure(self.workspace_id, cid, err)
+                    new_st = self._breakers.get_state(self.workspace_id, cid)
+                    self._record_trace(cid, "failure", new_st.value)
+                    continue
+
+                self._breakers.record_success(self.workspace_id, cid)
                 st = self._breakers.get_state(self.workspace_id, cid)
-                if not is_availability_failure(err):
-                    self._record_trace(cid, "policy_or_content_error", st.value)
-                    raise
-                self._breakers.record_failure(self.workspace_id, cid, err)
-                new_st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "failure", new_st.value)
-                continue
-
-            self._breakers.record_success(self.workspace_id, cid)
-            st = self._breakers.get_state(self.workspace_id, cid)
-            self._record_trace(cid, "success", st.value, resp.ttft_ms)
-            return resp
+                self._record_trace(cid, "success", st.value, resp.ttft_ms)
+                return resp
 
         msg = "All candidate providers failed in residency tier"
         if last_err is not None:
@@ -402,40 +427,41 @@ class ProviderRouter:
 
         for candidate in eligible:
             cid = candidate.provider_config_id
-            if not self._is_candidate_available(cid):
-                continue
-            if not isinstance(candidate.provider, ToolProbingProvider):
-                st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "skipped_unsupported", st.value)
-                continue
+            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
+                if not allowed:
+                    continue
+                if not isinstance(candidate.provider, ToolProbingProvider):
+                    st = self._breakers.get_state(self.workspace_id, cid)
+                    self._record_trace(cid, "skipped_unsupported", st.value)
+                    continue
 
-            saw_probing_candidate = True
-            try:
-                if req.ttft_deadline_ms is not None:
-                    timeout_s = req.ttft_deadline_ms / 1000.0
-                    try:
-                        async with asyncio.timeout(timeout_s):
-                            resp = await candidate.provider.probe_tool_call(req)
-                    except TimeoutError as err:
-                        msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
-                        raise ProviderTimeout(msg, code="TIMEOUT") from err
-                else:
-                    resp = await candidate.provider.probe_tool_call(req)
-            except Exception as err:
-                last_err = err
-                st = self._breakers.get_state(self.workspace_id, cid)
-                if not is_availability_failure(err):
-                    self._record_trace(cid, "policy_or_content_error", st.value)
-                    raise
-                self._breakers.record_failure(self.workspace_id, cid, err)
-                new_st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "failure", new_st.value)
-                continue
+                saw_probing_candidate = True
+                try:
+                    if req.ttft_deadline_ms is not None:
+                        timeout_s = req.ttft_deadline_ms / 1000.0
+                        try:
+                            async with asyncio.timeout(timeout_s):
+                                resp = await candidate.provider.probe_tool_call(req)
+                        except TimeoutError as err:
+                            msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
+                            raise ProviderTimeout(msg, code="TIMEOUT") from err
+                    else:
+                        resp = await candidate.provider.probe_tool_call(req)
+                except Exception as err:
+                    last_err = err
+                    st = self._breakers.get_state(self.workspace_id, cid)
+                    if not is_availability_failure(err):
+                        self._record_trace(cid, "policy_or_content_error", st.value)
+                        raise
+                    self._breakers.record_failure(self.workspace_id, cid, err)
+                    new_st = self._breakers.get_state(self.workspace_id, cid)
+                    self._record_trace(cid, "failure", new_st.value)
+                    continue
 
-            self._breakers.record_success(self.workspace_id, cid)
-            st = self._breakers.get_state(self.workspace_id, cid)
-            self._record_trace(cid, "success", st.value, resp.ttft_ms)
-            return resp
+                self._breakers.record_success(self.workspace_id, cid)
+                st = self._breakers.get_state(self.workspace_id, cid)
+                self._record_trace(cid, "success", st.value, resp.ttft_ms)
+                return resp
 
         if not saw_probing_candidate and last_err is None:
             msg = "No eligible candidate provider implements ToolProbingProvider"
@@ -454,26 +480,27 @@ class ProviderRouter:
 
         for candidate in eligible:
             cid = candidate.provider_config_id
-            if not self._is_candidate_available(cid):
-                continue
+            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
+                if not allowed:
+                    continue
 
-            try:
-                vectors = await candidate.provider.embed_batch(req)
-            except Exception as err:
-                last_err = err
+                try:
+                    vectors = await candidate.provider.embed_batch(req)
+                except Exception as err:
+                    last_err = err
+                    st = self._breakers.get_state(self.workspace_id, cid)
+                    if not is_availability_failure(err):
+                        self._record_trace(cid, "policy_or_content_error", st.value)
+                        raise
+                    self._breakers.record_failure(self.workspace_id, cid, err)
+                    new_st = self._breakers.get_state(self.workspace_id, cid)
+                    self._record_trace(cid, "failure", new_st.value)
+                    continue
+
+                self._breakers.record_success(self.workspace_id, cid)
                 st = self._breakers.get_state(self.workspace_id, cid)
-                if not is_availability_failure(err):
-                    self._record_trace(cid, "policy_or_content_error", st.value)
-                    raise
-                self._breakers.record_failure(self.workspace_id, cid, err)
-                new_st = self._breakers.get_state(self.workspace_id, cid)
-                self._record_trace(cid, "failure", new_st.value)
-                continue
-
-            self._breakers.record_success(self.workspace_id, cid)
-            st = self._breakers.get_state(self.workspace_id, cid)
-            self._record_trace(cid, "success", st.value, None)
-            return vectors
+                self._record_trace(cid, "success", st.value, None)
+                return vectors
 
         msg = "All candidate providers failed in residency tier"
         if last_err is not None:
@@ -485,13 +512,14 @@ class ProviderRouter:
         eligible = await self._get_air_gap_eligible_candidates()
         for candidate in eligible:
             cid = candidate.provider_config_id
-            if not self._is_candidate_available(cid):
-                continue
-            try:
-                status = await candidate.provider.health_probe()
-                if status.ok:
-                    self._breakers.record_success(self.workspace_id, cid)
-                    return status
-            except Exception as err:  # noqa: BLE001
-                _logger.debug("Candidate health probe failed: %s", err)
+            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
+                if not allowed:
+                    continue
+                try:
+                    status = await candidate.provider.health_probe()
+                    if status.ok:
+                        self._breakers.record_success(self.workspace_id, cid)
+                        return status
+                except Exception as err:  # noqa: BLE001
+                    _logger.debug("Candidate health probe failed: %s", err)
         return HealthStatus(ok=False, latency_ms=0.0, detail="All providers unhealthy")

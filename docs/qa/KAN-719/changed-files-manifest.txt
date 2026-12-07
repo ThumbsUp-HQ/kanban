@@ -1,0 +1,9 @@
+aa0c73dce55a67cd213784307b42995b3b4ad2fd478a1d085ba6d0faa0f85a5d  agent/providers/circuit_breaker.py
+931340729854b100802f716381b69f2971f83d26c6a69a923e554ac573f89dfe  agent/providers/router.py
+ffd54f360064d264f3b2e89117a874e4eaf33cf2eff9046785514e39886f5650  agent/tests/test_sec_agent_005.py
+539e2943079334e1fcf24616b6bddb5a2ac6ac05c8f70adc5850a7c8d95d758e  docs/qa/KAN-719/api-specialist-review.md
+7dfb400a4263a136bd66698abcfac09b93142b5a78af60b3d3b62a54c3704749  docs/qa/KAN-719/build-check.txt
+58239aade2f3c0416121a9f9db57b273c7ba1fef0514b4a3609a955fe558746a  docs/qa/KAN-719/git-diff.patch
+0131a26e0f3a4647ef81f9e1942f3986d668e9ee0623f0f0ae7ade126829455f  docs/qa/KAN-719/message-to-reality-checker.md
+8a1eafa6af9cdb73b8016b89301f2dec750f6e572cec3c2c9f07e97757221b54  docs/qa/KAN-719/ui-specialist-review.md
+14cb992c2f00fbd3323d4d86e0a2a9c9b34506cc3c21a0dbe3acdaef6fbb38ad  docs/qa/KAN-719/unit-test-results.txt

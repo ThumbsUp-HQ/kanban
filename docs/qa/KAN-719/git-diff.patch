@@ -1,0 +1,1053 @@
+diff --git a/agent/providers/circuit_breaker.py b/agent/providers/circuit_breaker.py
+index 04adec54..1116ce0f 100644
+--- a/agent/providers/circuit_breaker.py
++++ b/agent/providers/circuit_breaker.py
+@@ -5,6 +5,8 @@ from __future__ import annotations
+ 
+ import logging
+ import time
++from collections import deque
++from contextlib import contextmanager
+ from dataclasses import dataclass
+ from enum import StrEnum
+ from typing import TYPE_CHECKING
+@@ -20,12 +22,14 @@ from agent.providers.errors import (
+ )
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Callable
++    from collections.abc import Callable, Iterator
+     from uuid import UUID
+ 
+ __all__ = [
+     "DEFAULT_FAILURE_THRESHOLD",
++    "DEFAULT_MAX_TRANSITION_LOG",
+     "DEFAULT_OPEN_COOLDOWN_S",
++    "DEFAULT_PROBE_DEADLINE_S",
+     "MAX_COOLDOWN_S",
+     "CircuitBreaker",
+     "CircuitBreakerEntry",
+@@ -37,6 +41,8 @@ _logger = logging.getLogger(__name__)
+ 
+ DEFAULT_FAILURE_THRESHOLD: int = 5
+ DEFAULT_OPEN_COOLDOWN_S: float = 30.0
++DEFAULT_PROBE_DEADLINE_S: float = 120.0
++DEFAULT_MAX_TRANSITION_LOG: int = 1000
+ MAX_COOLDOWN_S: float = 300.0
+ 
+ _HTTP_STATUS_TOO_MANY_REQUESTS: int = 429
+@@ -88,6 +94,7 @@ class CircuitBreakerEntry:
+     opened_at: float = 0.0
+     cooldown_until: float = 0.0
+     probe_in_flight: bool = False
++    probe_started_at: float | None = None
+ 
+ 
+ class CircuitBreaker:
+@@ -98,21 +105,31 @@ class CircuitBreaker:
+     Clock is injected (Callable[[], float]) so tests never sleep.
+     """
+ 
+-    def __init__(
++    def __init__(  # noqa: PLR0913
+         self,
+         *,
+         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
+         open_cooldown_s: float = DEFAULT_OPEN_COOLDOWN_S,
+         max_cooldown_s: float = MAX_COOLDOWN_S,
++        probe_deadline_s: float = DEFAULT_PROBE_DEADLINE_S,
++        max_transition_log: int = DEFAULT_MAX_TRANSITION_LOG,
+         clock: Callable[[], float] = time.monotonic,
+     ) -> None:
+-        """Initialize circuit breaker registry with configurable thresholds and clock."""
++        """Initialize circuit breaker registry with configurable thresholds, deadline, and clock."""
++        if probe_deadline_s <= 0.0:
++            msg = "probe_deadline_s must be positive"
++            raise ValueError(msg)
++        if max_transition_log < 1:
++            msg = "max_transition_log must be >= 1"
++            raise ValueError(msg)
+         self.failure_threshold: int = failure_threshold
+         self.open_cooldown_s: float = open_cooldown_s
+         self.max_cooldown_s: float = max_cooldown_s
++        self.probe_deadline_s: float = probe_deadline_s
++        self.max_transition_log: int = max_transition_log
+         self._clock: Callable[[], float] = clock
+         self._entries: dict[tuple[UUID, UUID], CircuitBreakerEntry] = {}
+-        self._transition_log: list[dict[str, object]] = []
++        self._transition_log: deque[dict[str, object]] = deque(maxlen=max_transition_log)
+ 
+     @property
+     def transition_log(self) -> list[dict[str, object]]:
+@@ -157,6 +174,23 @@ class CircuitBreaker:
+             reason,
+         )
+ 
++    def _expire_stale_probe(self, entry: CircuitBreakerEntry, now: float) -> None:
++        """Release a HALF_OPEN probe slot if its execution deadline has elapsed."""
++        if entry.state != CircuitBreakerState.HALF_OPEN or not entry.probe_in_flight:
++            return
++        if entry.probe_started_at is None:
++            entry.probe_started_at = now
++            return
++        if (now - entry.probe_started_at) >= self.probe_deadline_s:
++            entry.probe_in_flight = False
++            entry.probe_started_at = None
++            self._log_transition(
++                entry,
++                CircuitBreakerState.HALF_OPEN,
++                CircuitBreakerState.HALF_OPEN,
++                f"Half-open probe exceeded {self.probe_deadline_s:.1f}s deadline; slot released",
++            )
++
+     def get_state(self, workspace_id: UUID, provider_config_id: UUID) -> CircuitBreakerState:
+         """Return current state, advancing from OPEN to HALF_OPEN if cooldown elapsed."""
+         entry = self._get_entry(workspace_id, provider_config_id)
+@@ -165,7 +199,10 @@ class CircuitBreaker:
+             old_state = entry.state
+             entry.state = CircuitBreakerState.HALF_OPEN
+             entry.probe_in_flight = False
++            entry.probe_started_at = None
+             self._log_transition(entry, old_state, entry.state, "Cooldown elapsed, ready to probe")
++        else:
++            self._expire_stale_probe(entry, now)
+         return entry.state
+ 
+     def can_attempt(self, workspace_id: UUID, provider_config_id: UUID) -> bool:
+@@ -177,6 +214,7 @@ class CircuitBreaker:
+                 old_state = entry.state
+                 entry.state = CircuitBreakerState.HALF_OPEN
+                 entry.probe_in_flight = True
++                entry.probe_started_at = now
+                 self._log_transition(
+                     entry,
+                     old_state,
+@@ -187,19 +225,39 @@ class CircuitBreaker:
+             return False
+ 
+         if entry.state == CircuitBreakerState.HALF_OPEN:
++            self._expire_stale_probe(entry, now)
+             if not entry.probe_in_flight:
+                 entry.probe_in_flight = True
++                entry.probe_started_at = now
+                 return True
+             return False
+ 
+         return True
+ 
++    def release_probe(self, workspace_id: UUID, provider_config_id: UUID) -> None:
++        """Clear an active HALF_OPEN probe slot on cancellation or unsettled exit."""
++        entry = self._entries.get((workspace_id, provider_config_id))
++        if entry is not None and entry.probe_in_flight:
++            entry.probe_in_flight = False
++            entry.probe_started_at = None
++
++    @contextmanager
++    def probe_slot(self, workspace_id: UUID, provider_config_id: UUID) -> Iterator[bool]:
++        """Context manager admitting 1 HALF_OPEN probe and releasing it on any unsettled exit."""
++        allowed = self.can_attempt(workspace_id, provider_config_id)
++        try:
++            yield allowed
++        finally:
++            if allowed:
++                self.release_probe(workspace_id, provider_config_id)
++
+     def record_success(self, workspace_id: UUID, provider_config_id: UUID) -> None:
+         """Record successful invocation, resetting failure count and closing breaker."""
+         entry = self._get_entry(workspace_id, provider_config_id)
+         old_state = entry.state
+         entry.consecutive_failures = 0
+         entry.probe_in_flight = False
++        entry.probe_started_at = None
+         if old_state != CircuitBreakerState.CLOSED:
+             entry.state = CircuitBreakerState.CLOSED
+             self._log_transition(
+@@ -219,6 +277,7 @@ class CircuitBreaker:
+     ) -> None:
+         """Record invocation failure; trips to OPEN if threshold reached or probe failed."""
+         if err is not None and not is_availability_failure(err):
++            self.release_probe(workspace_id, provider_config_id)
+             return
+ 
+         entry = self._get_entry(workspace_id, provider_config_id)
+@@ -238,6 +297,7 @@ class CircuitBreaker:
+             entry.opened_at = now
+             entry.cooldown_until = now + cooldown
+             entry.probe_in_flight = False
++            entry.probe_started_at = None
+             self._log_transition(
+                 entry,
+                 old_state,
+@@ -252,6 +312,7 @@ class CircuitBreaker:
+             entry.opened_at = now
+             entry.cooldown_until = now + cooldown
+             entry.probe_in_flight = False
++            entry.probe_started_at = None
+             self._log_transition(
+                 entry,
+                 old_state,
+diff --git a/agent/providers/router.py b/agent/providers/router.py
+index 75d38cde..3b2b6cd8 100644
+--- a/agent/providers/router.py
++++ b/agent/providers/router.py
+@@ -275,6 +275,11 @@ class ProviderRouter:
+             required_residency_tier=required_residency_tier,
+         )
+ 
++    @staticmethod
++    async def _close_stream_iter(stream_iter: AsyncIterator[StreamChunk]) -> None:
++        if hasattr(stream_iter, "aclose"):
++            await stream_iter.aclose()
++
+     async def _try_get_first_chunk(
+         self,
+         stream_iter: AsyncIterator[StreamChunk],
+@@ -286,22 +291,21 @@ class ProviderRouter:
+                 async with asyncio.timeout(timeout_s):
+                     return await anext(stream_iter)
+             except TimeoutError as err:
+-                if hasattr(stream_iter, "aclose"):
+-                    await stream_iter.aclose()
++                await self._close_stream_iter(stream_iter)
+                 msg = f"TTFT SLA breached ({ttft_deadline_ms}ms)"
+                 raise ProviderTimeout(msg, code="TIMEOUT") from err
+         return await anext(stream_iter)
+ 
+-    @staticmethod
++    @classmethod
+     async def _stream_tail(
++        cls,
+         stream_iter: AsyncIterator[StreamChunk],
+     ) -> AsyncIterator[StreamChunk]:
+         try:
+             async for chunk in stream_iter:
+                 yield chunk
+-        except Exception:
+-            if hasattr(stream_iter, "aclose"):
+-                await stream_iter.aclose()
++        except BaseException:
++            await cls._close_stream_iter(stream_iter)
+             raise
+ 
+     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
+@@ -312,42 +316,62 @@ class ProviderRouter:
+ 
+         for candidate in eligible:
+             cid = candidate.provider_config_id
+-            if not self._is_candidate_available(cid):
++            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
++                if not allowed:
++                    continue
++
++                stream_iter = candidate.provider.stream_complete(req)
++                first_chunk, empty_stream, err = await self._probe_stream_first_chunk(
++                    cid, stream_iter, req.ttft_deadline_ms
++                )
++            if empty_stream:
++                return
++            if err is not None:
++                last_err = err
+                 continue
+-
+-            stream_iter = candidate.provider.stream_complete(req)
+-            try:
+-                first_chunk = await self._try_get_first_chunk(stream_iter, req.ttft_deadline_ms)
+-            except StopAsyncIteration:
++            if first_chunk is not None:
+                 self._breakers.record_success(self.workspace_id, cid)
+                 st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "success", st.value)
++                self._record_trace(cid, "success", st.value, first_chunk.ttft_ms)
++                yield first_chunk
++                async for chunk in self._stream_tail(stream_iter):
++                    yield chunk
+                 return
+-            except Exception as err:
+-                last_err = err
+-                st = self._breakers.get_state(self.workspace_id, cid)
+-                if not is_availability_failure(err):
+-                    self._record_trace(cid, "policy_or_content_error", st.value)
+-                    raise
+-                self._breakers.record_failure(self.workspace_id, cid, err)
+-                new_st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "failure", new_st.value)
+-                continue
+-
+-            self._breakers.record_success(self.workspace_id, cid)
+-            st = self._breakers.get_state(self.workspace_id, cid)
+-            self._record_trace(cid, "success", st.value, first_chunk.ttft_ms)
+-            yield first_chunk
+-
+-            async for chunk in self._stream_tail(stream_iter):
+-                yield chunk
+-            return
+ 
+         msg = "All candidate providers failed in residency tier"
+         if last_err is not None:
+             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER") from last_err
+         raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+ 
++    async def _probe_stream_first_chunk(
++        self,
++        cid: UUID,
++        stream_iter: AsyncIterator[StreamChunk],
++        ttft_deadline_ms: int | None,
++    ) -> tuple[StreamChunk | None, bool, BaseException | None]:
++        try:
++            first_chunk = await self._try_get_first_chunk(stream_iter, ttft_deadline_ms)
++        except StopAsyncIteration:
++            self._breakers.record_success(self.workspace_id, cid)
++            st = self._breakers.get_state(self.workspace_id, cid)
++            self._record_trace(cid, "success", st.value)
++            return None, True, None
++        except Exception as err:
++            st = self._breakers.get_state(self.workspace_id, cid)
++            if not is_availability_failure(err):
++                self._record_trace(cid, "policy_or_content_error", st.value)
++                await self._close_stream_iter(stream_iter)
++                raise
++            self._breakers.record_failure(self.workspace_id, cid, err)
++            new_st = self._breakers.get_state(self.workspace_id, cid)
++            self._record_trace(cid, "failure", new_st.value)
++            await self._close_stream_iter(stream_iter)
++            return None, False, err
++        except BaseException:
++            await self._close_stream_iter(stream_iter)
++            raise
++        return first_chunk, False, None
++
+     async def generate_structured[TModel: BaseModel](
+         self, req: StructuredRequest[TModel]
+     ) -> StructuredResponse[TModel]:
+@@ -358,35 +382,36 @@ class ProviderRouter:
+ 
+         for candidate in eligible:
+             cid = candidate.provider_config_id
+-            if not self._is_candidate_available(cid):
+-                continue
++            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
++                if not allowed:
++                    continue
+ 
+-            try:
+-                if req.ttft_deadline_ms is not None:
+-                    timeout_s = req.ttft_deadline_ms / 1000.0
+-                    try:
+-                        async with asyncio.timeout(timeout_s):
+-                            resp = await candidate.provider.generate_structured(req)
+-                    except TimeoutError as err:
+-                        msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
+-                        raise ProviderTimeout(msg, code="TIMEOUT") from err
+-                else:
+-                    resp = await candidate.provider.generate_structured(req)
+-            except Exception as err:
+-                last_err = err
+-                st = self._breakers.get_state(self.workspace_id, cid)
+-                if not is_availability_failure(err):
+-                    self._record_trace(cid, "policy_or_content_error", st.value)
+-                    raise
+-                self._breakers.record_failure(self.workspace_id, cid, err)
+-                new_st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "failure", new_st.value)
+-                continue
++                try:
++                    if req.ttft_deadline_ms is not None:
++                        timeout_s = req.ttft_deadline_ms / 1000.0
++                        try:
++                            async with asyncio.timeout(timeout_s):
++                                resp = await candidate.provider.generate_structured(req)
++                        except TimeoutError as err:
++                            msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
++                            raise ProviderTimeout(msg, code="TIMEOUT") from err
++                    else:
++                        resp = await candidate.provider.generate_structured(req)
++                except Exception as err:
++                    last_err = err
++                    st = self._breakers.get_state(self.workspace_id, cid)
++                    if not is_availability_failure(err):
++                        self._record_trace(cid, "policy_or_content_error", st.value)
++                        raise
++                    self._breakers.record_failure(self.workspace_id, cid, err)
++                    new_st = self._breakers.get_state(self.workspace_id, cid)
++                    self._record_trace(cid, "failure", new_st.value)
++                    continue
+ 
+-            self._breakers.record_success(self.workspace_id, cid)
+-            st = self._breakers.get_state(self.workspace_id, cid)
+-            self._record_trace(cid, "success", st.value, resp.ttft_ms)
+-            return resp
++                self._breakers.record_success(self.workspace_id, cid)
++                st = self._breakers.get_state(self.workspace_id, cid)
++                self._record_trace(cid, "success", st.value, resp.ttft_ms)
++                return resp
+ 
+         msg = "All candidate providers failed in residency tier"
+         if last_err is not None:
+@@ -402,40 +427,41 @@ class ProviderRouter:
+ 
+         for candidate in eligible:
+             cid = candidate.provider_config_id
+-            if not self._is_candidate_available(cid):
+-                continue
+-            if not isinstance(candidate.provider, ToolProbingProvider):
+-                st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "skipped_unsupported", st.value)
+-                continue
++            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
++                if not allowed:
++                    continue
++                if not isinstance(candidate.provider, ToolProbingProvider):
++                    st = self._breakers.get_state(self.workspace_id, cid)
++                    self._record_trace(cid, "skipped_unsupported", st.value)
++                    continue
++
++                saw_probing_candidate = True
++                try:
++                    if req.ttft_deadline_ms is not None:
++                        timeout_s = req.ttft_deadline_ms / 1000.0
++                        try:
++                            async with asyncio.timeout(timeout_s):
++                                resp = await candidate.provider.probe_tool_call(req)
++                        except TimeoutError as err:
++                            msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
++                            raise ProviderTimeout(msg, code="TIMEOUT") from err
++                    else:
++                        resp = await candidate.provider.probe_tool_call(req)
++                except Exception as err:
++                    last_err = err
++                    st = self._breakers.get_state(self.workspace_id, cid)
++                    if not is_availability_failure(err):
++                        self._record_trace(cid, "policy_or_content_error", st.value)
++                        raise
++                    self._breakers.record_failure(self.workspace_id, cid, err)
++                    new_st = self._breakers.get_state(self.workspace_id, cid)
++                    self._record_trace(cid, "failure", new_st.value)
++                    continue
+ 
+-            saw_probing_candidate = True
+-            try:
+-                if req.ttft_deadline_ms is not None:
+-                    timeout_s = req.ttft_deadline_ms / 1000.0
+-                    try:
+-                        async with asyncio.timeout(timeout_s):
+-                            resp = await candidate.provider.probe_tool_call(req)
+-                    except TimeoutError as err:
+-                        msg = f"TTFT SLA breached ({req.ttft_deadline_ms}ms)"
+-                        raise ProviderTimeout(msg, code="TIMEOUT") from err
+-                else:
+-                    resp = await candidate.provider.probe_tool_call(req)
+-            except Exception as err:
+-                last_err = err
++                self._breakers.record_success(self.workspace_id, cid)
+                 st = self._breakers.get_state(self.workspace_id, cid)
+-                if not is_availability_failure(err):
+-                    self._record_trace(cid, "policy_or_content_error", st.value)
+-                    raise
+-                self._breakers.record_failure(self.workspace_id, cid, err)
+-                new_st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "failure", new_st.value)
+-                continue
+-
+-            self._breakers.record_success(self.workspace_id, cid)
+-            st = self._breakers.get_state(self.workspace_id, cid)
+-            self._record_trace(cid, "success", st.value, resp.ttft_ms)
+-            return resp
++                self._record_trace(cid, "success", st.value, resp.ttft_ms)
++                return resp
+ 
+         if not saw_probing_candidate and last_err is None:
+             msg = "No eligible candidate provider implements ToolProbingProvider"
+@@ -454,26 +480,27 @@ class ProviderRouter:
+ 
+         for candidate in eligible:
+             cid = candidate.provider_config_id
+-            if not self._is_candidate_available(cid):
+-                continue
++            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
++                if not allowed:
++                    continue
+ 
+-            try:
+-                vectors = await candidate.provider.embed_batch(req)
+-            except Exception as err:
+-                last_err = err
+-                st = self._breakers.get_state(self.workspace_id, cid)
+-                if not is_availability_failure(err):
+-                    self._record_trace(cid, "policy_or_content_error", st.value)
+-                    raise
+-                self._breakers.record_failure(self.workspace_id, cid, err)
+-                new_st = self._breakers.get_state(self.workspace_id, cid)
+-                self._record_trace(cid, "failure", new_st.value)
+-                continue
++                try:
++                    vectors = await candidate.provider.embed_batch(req)
++                except Exception as err:
++                    last_err = err
++                    st = self._breakers.get_state(self.workspace_id, cid)
++                    if not is_availability_failure(err):
++                        self._record_trace(cid, "policy_or_content_error", st.value)
++                        raise
++                    self._breakers.record_failure(self.workspace_id, cid, err)
++                    new_st = self._breakers.get_state(self.workspace_id, cid)
++                    self._record_trace(cid, "failure", new_st.value)
++                    continue
+ 
+-            self._breakers.record_success(self.workspace_id, cid)
+-            st = self._breakers.get_state(self.workspace_id, cid)
+-            self._record_trace(cid, "success", st.value, None)
+-            return vectors
++                self._breakers.record_success(self.workspace_id, cid)
++                st = self._breakers.get_state(self.workspace_id, cid)
++                self._record_trace(cid, "success", st.value, None)
++                return vectors
+ 
+         msg = "All candidate providers failed in residency tier"
+         if last_err is not None:
+@@ -485,13 +512,14 @@ class ProviderRouter:
+         eligible = await self._get_air_gap_eligible_candidates()
+         for candidate in eligible:
+             cid = candidate.provider_config_id
+-            if not self._is_candidate_available(cid):
+-                continue
+-            try:
+-                status = await candidate.provider.health_probe()
+-                if status.ok:
+-                    self._breakers.record_success(self.workspace_id, cid)
+-                    return status
+-            except Exception as err:  # noqa: BLE001
+-                _logger.debug("Candidate health probe failed: %s", err)
++            with self._breakers.probe_slot(self.workspace_id, cid) as allowed:
++                if not allowed:
++                    continue
++                try:
++                    status = await candidate.provider.health_probe()
++                    if status.ok:
++                        self._breakers.record_success(self.workspace_id, cid)
++                        return status
++                except Exception as err:  # noqa: BLE001
++                    _logger.debug("Candidate health probe failed: %s", err)
+         return HealthStatus(ok=False, latency_ms=0.0, detail="All providers unhealthy")
+diff --git a/agent/tests/test_sec_agent_005.py b/agent/tests/test_sec_agent_005.py
+new file mode 100644
+index 00000000..4e837777
+--- /dev/null
++++ b/agent/tests/test_sec_agent_005.py
+@@ -0,0 +1,518 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & exploit suite for KAN-719 / SEC-AGENT-005 HALF_OPEN circuit breaker wedge."""
++
++from __future__ import annotations
++
++import asyncio
++from typing import TYPE_CHECKING, cast
++from uuid import UUID, uuid4
++
++import pytest
++from pydantic import BaseModel
++
++from agent.providers.base import (
++    CompletionRequest,
++    EmbedBatchRequest,
++    HealthStatus,
++    LLMProvider,
++    StreamChunk,
++    StructuredRequest,
++    StructuredResponse,
++    ToolCallRequest,
++    ToolDefinition,
++    ToolProbeResult,
++)
++from agent.providers.circuit_breaker import (
++    CircuitBreaker,
++    CircuitBreakerState,
++)
++from agent.providers.errors import (
++    AllProvidersUnavailable,
++    ProviderHTTPError,
++    ProviderPolicyError,
++    ProviderRefusal,
++    ProviderSafetyBlock,
++    ProviderSchemaError,
++)
++from agent.providers.router import ProviderRouter, RouteCandidate
++from agent.testing.fixtures import FixtureLLMProvider, load_cassette
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Awaitable, Callable
++
++
++class _FakeClock:
++    def __init__(self, initial: float = 100.0) -> None:
++        self._now = initial
++
++    def __call__(self) -> float:
++        return self._now
++
++    def advance(self, delta: float) -> None:
++        self._now += delta
++
++
++class _OkModel(BaseModel):
++    ok: bool = True
++
++
++class _ControllableProvider:
++    kind = "ollama"
++
++    def __init__(self) -> None:
++        self.stream_mode: str = "ok"
++        self.struct_mode: str = "ok"
++        self.probe_mode: str = "ok"
++        self.embed_mode: str = "ok"
++        self.health_mode: str = "ok"
++        self.aclosed_count: int = 0
++        self.stream_started = asyncio.Event()
++        self.struct_started = asyncio.Event()
++        self.probe_started = asyncio.Event()
++        self.embed_started = asyncio.Event()
++        self.health_started = asyncio.Event()
++
++    @property
++    def residency_tier(self) -> str:
++        return "local"
++
++    def stream_complete(self, _req: CompletionRequest) -> AsyncIterator[StreamChunk]:
++        outer = self
++
++        class _Gen:
++            def __init__(self) -> None:
++                self._step = 0
++
++            def __aiter__(self) -> _Gen:
++                return self
++
++            async def __anext__(self) -> StreamChunk:
++                if outer.stream_mode == "hang":
++                    outer.stream_started.set()
++                    await asyncio.sleep(10.0)
++                if outer.stream_mode == "safety":
++                    msg = "safety block"
++                    raise ProviderSafetyBlock(msg)
++                if outer.stream_mode == "hang_tail":
++                    if self._step == 0:
++                        self._step = 1
++                        return StreamChunk(delta="first", index=0, ttft_ms=1.0)
++                    outer.stream_started.set()
++                    await asyncio.sleep(10.0)
++                if self._step == 0:
++                    self._step = 1
++                    return StreamChunk(delta="ok", index=0, ttft_ms=1.0)
++                raise StopAsyncIteration
++
++            async def aclose(self) -> None:
++                outer.aclosed_count += 1
++
++        return _Gen()
++
++    async def generate_structured[TModel: BaseModel](
++        self, req: StructuredRequest[TModel]
++    ) -> StructuredResponse[TModel]:
++        if self.struct_mode == "hang":
++            self.struct_started.set()
++            await asyncio.sleep(10.0)
++        if self.struct_mode == "refusal":
++            msg = "model refused"
++            raise ProviderRefusal(msg)
++        if self.struct_mode == "schema":
++            msg = "bad schema"
++            raise ProviderSchemaError(msg)
++        parsed = req.response_model.model_validate({"ok": True})
++        return StructuredResponse(
++            parsed=parsed,
++            raw_json='{"ok": true}',
++            ttft_ms=1.0,
++            total_latency_ms=1.0,
++            prompt_tokens=1,
++            completion_tokens=1,
++        )
++
++    async def probe_tool_call(self, _req: ToolCallRequest) -> ToolProbeResult:
++        if self.probe_mode == "hang":
++            self.probe_started.set()
++            await asyncio.sleep(10.0)
++        if self.probe_mode == "policy":
++            msg = "policy error"
++            raise ProviderPolicyError(msg)
++        return ToolProbeResult(tool_calls=(), ttft_ms=1.0, total_latency_ms=1.0)
++
++    async def embed_batch(self, _req: EmbedBatchRequest) -> list[list[float]]:
++        if self.embed_mode == "hang":
++            self.embed_started.set()
++            await asyncio.sleep(10.0)
++        if self.embed_mode == "policy":
++            msg = "policy error"
++            raise ProviderPolicyError(msg)
++        return [[0.5, 0.5]]
++
++    async def health_probe(self) -> HealthStatus:
++        if self.health_mode == "hang":
++            self.health_started.set()
++            await asyncio.sleep(10.0)
++        if self.health_mode == "unhealthy":
++            return HealthStatus(ok=False, latency_ms=2.0, detail="degraded")
++        if self.health_mode == "exc":
++            msg = "probe socket crash"
++            raise RuntimeError(msg)
++        return HealthStatus(ok=True, latency_ms=1.0, detail="ok")
++
++
++class _NoToolProbe:
++    kind = "ollama"
++
++    @property
++    def residency_tier(self) -> str:
++        return "local"
++
++    def stream_complete(self, _req: CompletionRequest) -> AsyncIterator[StreamChunk]:
++        msg = "unused"
++        raise NotImplementedError(msg)
++
++    async def generate_structured[TModel: BaseModel](
++        self, _req: StructuredRequest[TModel]
++    ) -> StructuredResponse[TModel]:
++        msg = "unused"
++        raise NotImplementedError(msg)
++
++    async def embed_batch(self, _req: EmbedBatchRequest) -> list[list[float]]:
++        return []
++
++    async def health_probe(self) -> HealthStatus:
++        return HealthStatus(ok=True, latency_ms=1.0, detail="ok")
++
++
++def _trip_to_half_open(clock: _FakeClock) -> tuple[CircuitBreaker, UUID, UUID]:
++    ws_id = uuid4()
++    cid = uuid4()
++    breaker = CircuitBreaker(failure_threshold=1, open_cooldown_s=10.0, clock=clock)
++    breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.OPEN
++    clock.advance(10.0)
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.HALF_OPEN
++    return breaker, ws_id, cid
++
++
++# ---------------------------------------------------------------------------
++# 1. Positive Cases: Authorized HALF_OPEN Recovery & Concurrent Slot Isolation
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_005_positive_half_open_probe_and_fixture_parity() -> None:
++    """Positive: HALF_OPEN admits 1 probe, closes on success, and keeps Fixture parity."""
++    clock = _FakeClock()
++    breaker, ws_id, cid = _trip_to_half_open(clock)
++    prov = _ControllableProvider()
++    router = ProviderRouter(
++        ws_id, [RouteCandidate(cid, cast("LLMProvider", prov), "local", 0)], breakers=breaker
++    )
++
++    chunks = [c async for c in router.stream_complete(CompletionRequest(model="m", prompt="hi"))]
++    assert [c.delta for c in chunks] == ["ok"]
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.CLOSED
++    assert router._is_candidate_available(cid) is True  # noqa: SLF001
++
++    breaker2, ws2, cid2 = _trip_to_half_open(clock)
++    with breaker2.probe_slot(ws2, cid2) as first_allowed:
++        assert first_allowed is True
++        with breaker2.probe_slot(ws2, cid2) as second_allowed:
++            assert second_allowed is False
++        assert breaker2.can_attempt(ws2, cid2) is False
++    assert breaker2.can_attempt(ws2, cid2) is True
++
++    cas = load_cassette("tests/fixtures/ai/router_primary_ok.yaml")
++    fix_router = ProviderRouter(
++        uuid4(),
++        [RouteCandidate(uuid4(), FixtureLLMProvider([cas]), "fixture", 0)],
++        air_gap_mode=True,
++    )
++    fix_chunks = [
++        c
++        async for c in fix_router.stream_complete(
++            CompletionRequest(model="fixture-echo-v1", prompt="Hello Sparkle")
++        )
++    ]
++    assert len(fix_chunks) >= 1
++
++
++# ---------------------------------------------------------------------------
++# 2. Negative Exploit Cases: Non-Availability Errors, CancelledError, & health_probe
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_005_negative_non_availability_errors_never_wedge_half_open() -> None:
++    """Negative: refusal/safety/schema/policy errors in HALF_OPEN clear probe_in_flight."""
++    clock = _FakeClock()
++    breaker, ws_id, cid = _trip_to_half_open(clock)
++
++    assert breaker.can_attempt(ws_id, cid) is True
++    assert breaker.can_attempt(ws_id, cid) is False
++    breaker.record_failure(ws_id, cid, ProviderSafetyBlock("blocked"))
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.HALF_OPEN
++    assert breaker.can_attempt(ws_id, cid) is True
++    breaker.release_probe(ws_id, cid)
++
++    prov = _ControllableProvider()
++    router = ProviderRouter(
++        ws_id, [RouteCandidate(cid, cast("LLMProvider", prov), "local", 0)], breakers=breaker
++    )
++
++    prov.stream_mode = "safety"
++    with pytest.raises(ProviderSafetyBlock):
++        async for _ in router.stream_complete(CompletionRequest(model="m", prompt="bad")):
++            pass
++    prov.stream_mode = "ok"
++    recovered = [c async for c in router.stream_complete(CompletionRequest(model="m", prompt="ok"))]
++    assert [c.delta for c in recovered] == ["ok"]
++
++    breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++    clock.advance(10.0)
++    prov.struct_mode = "refusal"
++    with pytest.raises(ProviderRefusal):
++        await router.generate_structured(
++            StructuredRequest(model="m", prompt="bad", response_model=_OkModel)
++        )
++    prov.struct_mode = "ok"
++    res = await router.generate_structured(
++        StructuredRequest(model="m", prompt="ok", response_model=_OkModel)
++    )
++    assert res.parsed.ok is True
++
++    breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++    clock.advance(10.0)
++    prov.probe_mode = "policy"
++    tool_req = ToolCallRequest(
++        model="m",
++        prompt="ping",
++        tools=(ToolDefinition(name="p", description="p", parameters={"type": "object"}),),
++    )
++    with pytest.raises(ProviderPolicyError):
++        await router.probe_tool_call(tool_req)
++    prov.probe_mode = "ok"
++    probe_res = await router.probe_tool_call(tool_req)
++    assert probe_res.ttft_ms == 1.0
++
++    breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++    clock.advance(10.0)
++    prov.embed_mode = "policy"
++    with pytest.raises(ProviderPolicyError):
++        await router.embed_batch(EmbedBatchRequest(model="m", inputs=("x",)))
++    prov.embed_mode = "ok"
++    assert await router.embed_batch(EmbedBatchRequest(model="m", inputs=("x",))) == [[0.5, 0.5]]
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_005_negative_cancellation_and_health_probe_never_wedge() -> None:
++    """Negative: CancelledError and failing health_probe never leave probe_in_flight wedged."""
++    clock = _FakeClock()
++    breaker, ws_id, cid = _trip_to_half_open(clock)
++    prov = _ControllableProvider()
++    router = ProviderRouter(
++        ws_id, [RouteCandidate(cid, cast("LLMProvider", prov), "local", 0)], breakers=breaker
++    )
++
++    prov.stream_mode = "hang"
++
++    async def _consume_stream() -> None:
++        async for _ in router.stream_complete(CompletionRequest(model="m", prompt="hi")):
++            pass
++
++    task = asyncio.create_task(_consume_stream())
++    await prov.stream_started.wait()
++    task.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await task
++    assert prov.aclosed_count >= 1
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.HALF_OPEN
++    prov.stream_mode = "ok"
++    assert [
++        c.delta async for c in router.stream_complete(CompletionRequest(model="m", prompt="hi"))
++    ] == ["ok"]
++
++    calls: list[tuple[str, asyncio.Event, Callable[[], Awaitable[object]]]] = [
++        (
++            "struct_mode",
++            prov.struct_started,
++            lambda: router.generate_structured(
++                StructuredRequest(model="m", prompt="hi", response_model=_OkModel)
++            ),
++        ),
++        (
++            "probe_mode",
++            prov.probe_started,
++            lambda: router.probe_tool_call(
++                ToolCallRequest(
++                    model="m",
++                    prompt="p",
++                    tools=(
++                        ToolDefinition(name="p", description="p", parameters={"type": "object"}),
++                    ),
++                )
++            ),
++        ),
++        (
++            "embed_mode",
++            prov.embed_started,
++            lambda: router.embed_batch(EmbedBatchRequest(model="m", inputs=("a",))),
++        ),
++    ]
++
++    async def _run_coro(fn: Callable[[], Awaitable[object]]) -> object:
++        return await fn()
++
++    for mode_attr, evt, coro_fn in calls:
++        breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++        clock.advance(10.0)
++        evt.clear()
++        setattr(prov, mode_attr, "hang")
++        t: asyncio.Task[object] = asyncio.create_task(_run_coro(coro_fn))
++        await evt.wait()
++        t.cancel()
++        with pytest.raises(asyncio.CancelledError):
++            await t
++        setattr(prov, mode_attr, "ok")
++        assert breaker.can_attempt(ws_id, cid) is True
++        breaker.release_probe(ws_id, cid)
++
++    breaker.record_failure(ws_id, cid, ProviderHTTPError("503", status=503))
++    clock.advance(10.0)
++    prov.health_mode = "unhealthy"
++    assert (await router.health_probe()).ok is False
++    prov.health_mode = "exc"
++    assert (await router.health_probe()).ok is False
++    prov.health_mode = "hang"
++    prov.health_started.clear()
++    ht = asyncio.create_task(router.health_probe())
++    await prov.health_started.wait()
++    ht.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await ht
++    prov.health_mode = "ok"
++    assert (await router.health_probe()).ok is True
++    assert breaker.get_state(ws_id, cid) == CircuitBreakerState.CLOSED
++
++
++# ---------------------------------------------------------------------------
++# 3 & 4. Parity, Probe Deadline TTL, Bounded Transition Log, & Concurrency
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_005_parity_deadline_and_bounded_log() -> None:
++    """Parity + Boundary: probe deadline expiry, bounded transition_log, and tenant isolation."""
++    with pytest.raises(ValueError, match="probe_deadline_s"):
++        CircuitBreaker(probe_deadline_s=0.0)
++    with pytest.raises(ValueError, match="max_transition_log"):
++        CircuitBreaker(max_transition_log=0)
++
++    clock = _FakeClock()
++    breaker = CircuitBreaker(
++        failure_threshold=1,
++        open_cooldown_s=5.0,
++        probe_deadline_s=20.0,
++        max_transition_log=10,
++        clock=clock,
++    )
++    ws_a, ws_b, cid = uuid4(), uuid4(), uuid4()
++    breaker.release_probe(ws_a, cid)
++
++    breaker.record_failure(ws_a, cid, ProviderHTTPError("503", status=503))
++    clock.advance(5.0)
++    assert breaker.can_attempt(ws_a, cid) is True
++    assert breaker.can_attempt(ws_a, cid) is False
++    assert breaker.can_attempt(ws_b, cid) is True
++
++    clock.advance(20.0)
++    assert breaker.get_state(ws_a, cid) == CircuitBreakerState.HALF_OPEN
++    assert breaker.can_attempt(ws_a, cid) is True
++
++    # Manually flagged probe_in_flight without probe_started_at preserves slot until deadline
++    manual_entry = breaker._get_entry(ws_a, cid)  # noqa: SLF001
++    manual_entry.probe_started_at = None
++    assert breaker.can_attempt(ws_a, cid) is False
++    clock.advance(20.0)
++    assert breaker.can_attempt(ws_a, cid) is True
++
++    breaker.record_success(ws_a, cid)
++    for _ in range(25):
++        breaker.record_failure(ws_a, cid, ProviderHTTPError("503", status=503))
++        clock.advance(5.0)
++        assert breaker.can_attempt(ws_a, cid) is True
++        breaker.record_success(ws_a, cid)
++    assert len(breaker.transition_log) == 10
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_005_concurrency_and_unsupported_probe_slot() -> None:
++    """Boundary: tail cancellation aclose, unsupported probe_tool_call, and HALF_OPEN race."""
++    clock = _FakeClock()
++    breaker, ws_a, cid = _trip_to_half_open(clock)
++    prov = _ControllableProvider()
++    prov.stream_mode = "hang_tail"
++    router = ProviderRouter(
++        ws_a, [RouteCandidate(cid, cast("LLMProvider", prov), "local", 0)], breakers=breaker
++    )
++
++    async def _tail_cancel() -> None:
++        async for _ in router.stream_complete(CompletionRequest(model="m", prompt="hi")):
++            pass
++
++    tail_task = asyncio.create_task(_tail_cancel())
++    await prov.stream_started.wait()
++    tail_task.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await tail_task
++    assert prov.aclosed_count >= 1
++
++    cb_skip = CircuitBreaker(failure_threshold=1, open_cooldown_s=5.0, clock=clock)
++    skip_id = uuid4()
++    cb_skip.record_failure(ws_a, skip_id, ProviderHTTPError("503", status=503))
++    clock.advance(5.0)
++    r_skip = ProviderRouter(
++        ws_a,
++        [RouteCandidate(skip_id, cast("LLMProvider", _NoToolProbe()), "local", 0)],
++        breakers=cb_skip,
++    )
++    with pytest.raises(ProviderPolicyError):
++        await r_skip.probe_tool_call(
++            ToolCallRequest(
++                model="m",
++                prompt="p",
++                tools=(ToolDefinition(name="p", description="p", parameters={"type": "object"}),),
++            )
++        )
++    assert cb_skip.can_attempt(ws_a, skip_id) is True
++
++    prov_conc = _ControllableProvider()
++    prov_conc.struct_mode = "hang"
++    cb_conc, ws_c, cid_c = _trip_to_half_open(clock)
++    r_conc = ProviderRouter(
++        ws_c,
++        [RouteCandidate(cid_c, cast("LLMProvider", prov_conc), "local", 0)],
++        breakers=cb_conc,
++    )
++    t_first = asyncio.create_task(
++        r_conc.generate_structured(
++            StructuredRequest(model="m", prompt="1", response_model=_OkModel)
++        )
++    )
++    await prov_conc.struct_started.wait()
++    with pytest.raises(AllProvidersUnavailable):
++        await r_conc.generate_structured(
++            StructuredRequest(model="m", prompt="2", response_model=_OkModel)
++        )
++    t_first.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await t_first
++    prov_conc.struct_mode = "ok"
++    assert (
++        await r_conc.generate_structured(
++            StructuredRequest(model="m", prompt="3", response_model=_OkModel)
++        )
++    ).parsed.ok is True
