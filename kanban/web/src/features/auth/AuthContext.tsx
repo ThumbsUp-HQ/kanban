@@ -49,6 +49,7 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/login',
   '/setup',
   '/activate',
+  '/oauth/device',
   '/__dev',
 ];
 

@@ -27,6 +27,8 @@ describe('AuthContext and isPublicAuthPath', () => {
       expect(isPublicAuthPath('/setup/step-1')).toBe(true);
       expect(isPublicAuthPath('/activate')).toBe(true);
       expect(isPublicAuthPath('/activate/invite')).toBe(true);
+      expect(isPublicAuthPath('/oauth/device')).toBe(true);
+      expect(isPublicAuthPath('/oauth/device/callback')).toBe(true);
       expect(isPublicAuthPath('/__dev')).toBe(true);
       expect(isPublicAuthPath('/__dev/mock')).toBe(true);
       expect(isPublicAuthPath('/workspaces')).toBe(false);

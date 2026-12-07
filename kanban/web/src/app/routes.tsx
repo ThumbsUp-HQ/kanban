@@ -2440,6 +2440,37 @@ export function DraftsWorkspaceRouteGuard(): JSX.Element {
   return <DraftsWorkspaceView />;
 }
 
+/**
+ * Enforces active session verification before rendering RFC 8628 device activation UI.
+ */
+export function DeviceActivationRouteGuard({
+  children,
+}: { children?: React.ReactNode } = {}): JSX.Element {
+  const sessionGuard = useSessionGuard({ enabled: true, requireSession: true });
+  const isAuthorized =
+    sessionGuard.status === 'authenticated' &&
+    sessionGuard.authenticated !== false &&
+    !sessionGuard.mfaPending &&
+    sessionGuard.initialized !== false;
+
+  if (!isAuthorized) {
+    return (
+      <main
+        id="main"
+        tabIndex={-1}
+        className="kb-device-activate-layout"
+        data-testid="device-activate-session-guard"
+      >
+        <div className="kb-device-activate-card">
+          <p className="kb-device-activate-subtitle">Verifying your authenticated session...</p>
+        </div>
+      </main>
+    );
+  }
+
+  return <>{children ?? <Outlet />}</>;
+}
+
 export function RootShellLayout(): JSX.Element {
   return <AppShell projectKey={undefined} projectId={undefined} />;
 }
@@ -2632,11 +2663,19 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: 'activate',
-        element: <DeviceActivatePage />,
+        element: (
+          <DeviceActivationRouteGuard>
+            <DeviceActivatePage />
+          </DeviceActivationRouteGuard>
+        ),
       },
       {
         path: 'oauth/device',
-        element: <DeviceActivatePage />,
+        element: (
+          <DeviceActivationRouteGuard>
+            <DeviceActivatePage />
+          </DeviceActivationRouteGuard>
+        ),
       },
       {
         path: 'login',

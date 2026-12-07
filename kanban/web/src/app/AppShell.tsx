@@ -235,7 +235,8 @@ export function AppShell({
   const isPublicRoute =
     location.pathname.startsWith('/login') ||
     location.pathname.startsWith('/setup') ||
-    location.pathname.startsWith('/activate');
+    location.pathname.startsWith('/activate') ||
+    location.pathname.startsWith('/oauth/device');
 
   const shellTitle =
     location.pathname === '/'

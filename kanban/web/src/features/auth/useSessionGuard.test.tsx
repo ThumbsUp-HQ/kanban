@@ -37,10 +37,26 @@ describe('useSessionGuard & CSRF bootstrap', () => {
       expect(isPublicPath('/login/callback')).toBe(true);
       expect(isPublicPath('/setup')).toBe(true);
       expect(isPublicPath('/activate')).toBe(true);
+      expect(isPublicPath('/oauth/device')).toBe(true);
+      expect(isPublicPath('/oauth/device/verify')).toBe(true);
       expect(isPublicPath('/__dev')).toBe(true);
       expect(isPublicPath('/')).toBe(false);
       expect(isPublicPath('/projects')).toBe(false);
       expect(isPublicPath('/projects/KAN/issues')).toBe(false);
+    });
+
+    it('supports options object defaults for enabled and requireSession', () => {
+      function OptionsGuardComponent({ options }: { options: { enabled?: boolean; requireSession?: boolean } }) {
+        const guard = useSessionGuard(options);
+        return <span data-testid="opt-status">{guard.status}</span>;
+      }
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/activate']}>
+          <OptionsGuardComponent options={{}} />
+        </MemoryRouter>,
+      );
+      expect(screen.getByTestId('opt-status').textContent).toBe('authenticated');
+      unmount();
     });
   });
 

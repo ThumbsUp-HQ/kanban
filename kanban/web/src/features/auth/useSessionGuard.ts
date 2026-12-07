@@ -40,10 +40,16 @@ export interface SessionGuardState {
   readonly mfaPending: boolean;
 }
 
+export interface UseSessionGuardOptions {
+  readonly enabled?: boolean;
+  readonly requireSession?: boolean;
+}
+
 const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/login',
   '/setup',
   '/activate',
+  '/oauth/device',
   '/__dev',
   '/docs',
   '/help',
@@ -54,6 +60,7 @@ const AUTH_RESET_PATH_PREFIXES: readonly string[] = [
   '/login',
   '/setup',
   '/activate',
+  '/oauth/device',
 ];
 
 let cachedVerifiedSession: SessionGuardState | null = null;
@@ -67,10 +74,20 @@ export function resetSessionGuardCache(): void {
   cachedVerifiedSession = null;
 }
 
-function isAuthResetPath(pathname: string): boolean {
+export function isAuthResetPath(pathname: string): boolean {
   return AUTH_RESET_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
+}
+
+function buildSafeNextTarget(pathname: string, search: string): string {
+  if (!search) {
+    return pathname;
+  }
+  const params = new URLSearchParams(search);
+  params.delete('user_code');
+  const cleanSearch = params.toString();
+  return cleanSearch ? `${pathname}?${cleanSearch}` : pathname;
 }
 
 /* v8 ignore start */
@@ -128,7 +145,17 @@ function isTestEnvironment(): boolean {
   return typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
 }
 
-export function useSessionGuard(enabled = true): SessionGuardState {
+export function useSessionGuard(
+  enabledOrOptions: boolean | UseSessionGuardOptions = true,
+): SessionGuardState {
+  const enabled =
+    typeof enabledOrOptions === 'boolean'
+      ? enabledOrOptions
+      : (enabledOrOptions.enabled ?? true);
+  const requireSession =
+    typeof enabledOrOptions === 'boolean'
+      ? false
+      : (enabledOrOptions.requireSession ?? false);
   const loc = useLocation();
   const navFn = useNavigate();
   const pathname = loc.pathname;
@@ -142,7 +169,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
     if (isAuthResetPath(pathname)) {
       resetSessionGuardCache();
     }
-    if (!enabled || isPublicPath(pathname)) {
+    if (!enabled || (!requireSession && isPublicPath(pathname))) {
       return {
         status: 'authenticated',
         initialized: null,
@@ -173,7 +200,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
     if (isAuthResetPath(pathname)) {
       resetSessionGuardCache();
     }
-    if (!enabled || isPublicPath(pathname)) {
+    if (!enabled || (!requireSession && isPublicPath(pathname))) {
       return;
     }
 
@@ -231,7 +258,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
             window.dispatchEvent(new CustomEvent('kb:auth-logout'));
           }
           /* v8 ignore stop */
-          const currentFullUrl = `${pathname}${searchRef.current}`;
+          const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
           const safeNext = resolveSafeNext(currentFullUrl);
           const loginTarget =
             safeNext && safeNext !== '/'
@@ -264,7 +291,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
               window.dispatchEvent(new CustomEvent('kb:auth-logout'));
             }
             /* v8 ignore stop */
-            const currentFullUrl = `${pathname}${searchRef.current}`;
+            const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
             const safeNext = resolveSafeNext(currentFullUrl);
             const loginTarget =
               safeNext && safeNext !== '/'
@@ -318,7 +345,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
     return () => {
       controller.abort();
     };
-  }, [enabled, pathname, navFn]);
+  }, [enabled, requireSession, pathname, navFn]);
 
   return state;
 }

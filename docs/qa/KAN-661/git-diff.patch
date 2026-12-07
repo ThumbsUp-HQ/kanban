@@ -1,0 +1,1497 @@
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 7f2dd095..1a0c26dd 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -235,7 +235,8 @@ export function AppShell({
+   const isPublicRoute =
+     location.pathname.startsWith('/login') ||
+     location.pathname.startsWith('/setup') ||
+-    location.pathname.startsWith('/activate');
++    location.pathname.startsWith('/activate') ||
++    location.pathname.startsWith('/oauth/device');
+ 
+   const shellTitle =
+     location.pathname === '/'
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index a99592d2..ecb5fa18 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -2411,6 +2411,37 @@ export function DraftsWorkspaceRouteGuard(): JSX.Element {
+   return <DraftsWorkspaceView />;
+ }
+ 
++/**
++ * Enforces active session verification before rendering RFC 8628 device activation UI.
++ */
++export function DeviceActivationRouteGuard({
++  children,
++}: { children?: React.ReactNode } = {}): JSX.Element {
++  const sessionGuard = useSessionGuard({ enabled: true, requireSession: true });
++  const isAuthorized =
++    sessionGuard.status === 'authenticated' &&
++    sessionGuard.authenticated !== false &&
++    !sessionGuard.mfaPending &&
++    sessionGuard.initialized !== false;
++
++  if (!isAuthorized) {
++    return (
++      <main
++        id="main"
++        tabIndex={-1}
++        className="kb-device-activate-layout"
++        data-testid="device-activate-session-guard"
++      >
++        <div className="kb-device-activate-card">
++          <p className="kb-device-activate-subtitle">Verifying your authenticated session...</p>
++        </div>
++      </main>
++    );
++  }
++
++  return <>{children ?? <Outlet />}</>;
++}
++
+ export function RootShellLayout(): JSX.Element {
+   return <AppShell projectKey={undefined} projectId={undefined} />;
+ }
+@@ -2603,11 +2634,19 @@ export const appRoutes: RouteObject[] = [
+       },
+       {
+         path: 'activate',
+-        element: <DeviceActivatePage />,
++        element: (
++          <DeviceActivationRouteGuard>
++            <DeviceActivatePage />
++          </DeviceActivationRouteGuard>
++        ),
+       },
+       {
+         path: 'oauth/device',
+-        element: <DeviceActivatePage />,
++        element: (
++          <DeviceActivationRouteGuard>
++            <DeviceActivatePage />
++          </DeviceActivationRouteGuard>
++        ),
+       },
+       {
+         path: 'login',
+diff --git a/kanban/web/src/features/auth/AuthContext.test.tsx b/kanban/web/src/features/auth/AuthContext.test.tsx
+index b406518b..be7ffbdf 100644
+--- a/kanban/web/src/features/auth/AuthContext.test.tsx
++++ b/kanban/web/src/features/auth/AuthContext.test.tsx
+@@ -27,6 +27,8 @@ describe('AuthContext and isPublicAuthPath', () => {
+       expect(isPublicAuthPath('/setup/step-1')).toBe(true);
+       expect(isPublicAuthPath('/activate')).toBe(true);
+       expect(isPublicAuthPath('/activate/invite')).toBe(true);
++      expect(isPublicAuthPath('/oauth/device')).toBe(true);
++      expect(isPublicAuthPath('/oauth/device/callback')).toBe(true);
+       expect(isPublicAuthPath('/__dev')).toBe(true);
+       expect(isPublicAuthPath('/__dev/mock')).toBe(true);
+       expect(isPublicAuthPath('/workspaces')).toBe(false);
+diff --git a/kanban/web/src/features/auth/AuthContext.tsx b/kanban/web/src/features/auth/AuthContext.tsx
+index 39509dde..3ad5cc0f 100644
+--- a/kanban/web/src/features/auth/AuthContext.tsx
++++ b/kanban/web/src/features/auth/AuthContext.tsx
+@@ -49,6 +49,7 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
+   '/login',
+   '/setup',
+   '/activate',
++  '/oauth/device',
+   '/__dev',
+ ];
+ 
+diff --git a/kanban/web/src/features/auth/useSessionGuard.test.tsx b/kanban/web/src/features/auth/useSessionGuard.test.tsx
+index 6b8102e6..c5b2a622 100644
+--- a/kanban/web/src/features/auth/useSessionGuard.test.tsx
++++ b/kanban/web/src/features/auth/useSessionGuard.test.tsx
+@@ -37,11 +37,27 @@ describe('useSessionGuard & CSRF bootstrap', () => {
+       expect(isPublicPath('/login/callback')).toBe(true);
+       expect(isPublicPath('/setup')).toBe(true);
+       expect(isPublicPath('/activate')).toBe(true);
++      expect(isPublicPath('/oauth/device')).toBe(true);
++      expect(isPublicPath('/oauth/device/verify')).toBe(true);
+       expect(isPublicPath('/__dev')).toBe(true);
+       expect(isPublicPath('/')).toBe(false);
+       expect(isPublicPath('/projects')).toBe(false);
+       expect(isPublicPath('/projects/KAN/issues')).toBe(false);
+     });
++
++    it('supports options object defaults for enabled and requireSession', () => {
++      function OptionsGuardComponent({ options }: { options: { enabled?: boolean; requireSession?: boolean } }) {
++        const guard = useSessionGuard(options);
++        return <span data-testid="opt-status">{guard.status}</span>;
++      }
++      const { unmount } = render(
++        <MemoryRouter initialEntries={['/activate']}>
++          <OptionsGuardComponent options={{}} />
++        </MemoryRouter>,
++      );
++      expect(screen.getByTestId('opt-status').textContent).toBe('authenticated');
++      unmount();
++    });
+   });
+ 
+   describe('ensureSessionCsrfToken', () => {
+diff --git a/kanban/web/src/features/auth/useSessionGuard.ts b/kanban/web/src/features/auth/useSessionGuard.ts
+index 4b45028d..ab015aa2 100644
+--- a/kanban/web/src/features/auth/useSessionGuard.ts
++++ b/kanban/web/src/features/auth/useSessionGuard.ts
+@@ -40,10 +40,16 @@ export interface SessionGuardState {
+   readonly mfaPending: boolean;
+ }
+ 
++export interface UseSessionGuardOptions {
++  readonly enabled?: boolean;
++  readonly requireSession?: boolean;
++}
++
+ const PUBLIC_PATH_PREFIXES: readonly string[] = [
+   '/login',
+   '/setup',
+   '/activate',
++  '/oauth/device',
+   '/__dev',
+   '/docs',
+   '/help',
+@@ -54,6 +60,7 @@ const AUTH_RESET_PATH_PREFIXES: readonly string[] = [
+   '/login',
+   '/setup',
+   '/activate',
++  '/oauth/device',
+ ];
+ 
+ let cachedVerifiedSession: SessionGuardState | null = null;
+@@ -67,12 +74,22 @@ export function resetSessionGuardCache(): void {
+   cachedVerifiedSession = null;
+ }
+ 
+-function isAuthResetPath(pathname: string): boolean {
++export function isAuthResetPath(pathname: string): boolean {
+   return AUTH_RESET_PATH_PREFIXES.some(
+     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+   );
+ }
+ 
++function buildSafeNextTarget(pathname: string, search: string): string {
++  if (!search) {
++    return pathname;
++  }
++  const params = new URLSearchParams(search);
++  params.delete('user_code');
++  const cleanSearch = params.toString();
++  return cleanSearch ? `${pathname}?${cleanSearch}` : pathname;
++}
++
+ /* v8 ignore start */
+ if (typeof window !== 'undefined') {
+   window.addEventListener('kb:auth-logout', resetSessionGuardCache);
+@@ -128,7 +145,17 @@ function isTestEnvironment(): boolean {
+   return typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
+ }
+ 
+-export function useSessionGuard(enabled = true): SessionGuardState {
++export function useSessionGuard(
++  enabledOrOptions: boolean | UseSessionGuardOptions = true,
++): SessionGuardState {
++  const enabled =
++    typeof enabledOrOptions === 'boolean'
++      ? enabledOrOptions
++      : (enabledOrOptions.enabled ?? true);
++  const requireSession =
++    typeof enabledOrOptions === 'boolean'
++      ? false
++      : (enabledOrOptions.requireSession ?? false);
+   const loc = useLocation();
+   const navFn = useNavigate();
+   const pathname = loc.pathname;
+@@ -142,7 +169,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+     if (isAuthResetPath(pathname)) {
+       resetSessionGuardCache();
+     }
+-    if (!enabled || isPublicPath(pathname)) {
++    if (!enabled || (!requireSession && isPublicPath(pathname))) {
+       return {
+         status: 'authenticated',
+         initialized: null,
+@@ -173,7 +200,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+     if (isAuthResetPath(pathname)) {
+       resetSessionGuardCache();
+     }
+-    if (!enabled || isPublicPath(pathname)) {
++    if (!enabled || (!requireSession && isPublicPath(pathname))) {
+       return;
+     }
+ 
+@@ -231,7 +258,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+             window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+           }
+           /* v8 ignore stop */
+-          const currentFullUrl = `${pathname}${searchRef.current}`;
++          const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
+           const safeNext = resolveSafeNext(currentFullUrl);
+           const loginTarget =
+             safeNext && safeNext !== '/'
+@@ -264,7 +291,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+               window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+             }
+             /* v8 ignore stop */
+-            const currentFullUrl = `${pathname}${searchRef.current}`;
++            const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
+             const safeNext = resolveSafeNext(currentFullUrl);
+             const loginTarget =
+               safeNext && safeNext !== '/'
+@@ -318,7 +345,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+     return () => {
+       controller.abort();
+     };
+-  }, [enabled, pathname, navFn]);
++  }, [enabled, requireSession, pathname, navFn]);
+ 
+   return state;
+ }
+diff --git a/kanban/web/src/features/oauth/DeviceActivatePage.css b/kanban/web/src/features/oauth/DeviceActivatePage.css
+index d1639667..79042c88 100644
+--- a/kanban/web/src/features/oauth/DeviceActivatePage.css
++++ b/kanban/web/src/features/oauth/DeviceActivatePage.css
+@@ -277,6 +277,71 @@
+   font-size: 0.875rem;
+ }
+ 
++.kb-device-session-checking {
++  background-color: rgba(88, 166, 255, 0.08);
++  border: 1px solid var(--border-subtle, #30363d);
++  color: var(--fg-secondary);
++}
++
++.kb-device-prefill-notice {
++  margin-bottom: 14px;
++  padding: 10px 14px;
++  border-radius: 6px;
++  background-color: rgba(88, 166, 255, 0.1);
++  border: 1px solid rgba(88, 166, 255, 0.35);
++  color: var(--fg-primary);
++  font-size: 0.8125rem;
++  line-height: 1.45;
++}
++
++.kb-device-least-privilege-note {
++  margin: 0;
++  font-size: 0.8125rem;
++  line-height: 1.4;
++  color: var(--fg-secondary);
++}
++
++.kb-device-group-header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.kb-device-group-actions {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.kb-device-chip-button {
++  padding: 3px 10px;
++  border-radius: 999px;
++  border: 1px solid var(--border-subtle, #30363d);
++  background-color: transparent;
++  color: var(--fg-secondary);
++  font-size: 0.75rem;
++  font-weight: 500;
++  cursor: pointer;
++}
++
++.kb-device-chip-button:hover {
++  border-color: #58a6ff;
++  color: var(--fg-primary);
++}
++
++.kb-device-scope-badge-sensitive {
++  margin-left: auto;
++  padding: 2px 8px;
++  border-radius: 999px;
++  font-size: 0.7rem;
++  font-weight: 600;
++  background-color: rgba(210, 153, 34, 0.18);
++  border: 1px solid rgba(210, 153, 34, 0.45);
++  color: #d29922;
++}
++
+ @media (max-width: 480px) {
+   .kb-device-activate-layout {
+     padding: 12px 8px;
+diff --git a/kanban/web/src/features/oauth/DeviceActivatePage.tsx b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+index cb776824..77aad03b 100644
+--- a/kanban/web/src/features/oauth/DeviceActivatePage.tsx
++++ b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+@@ -2,7 +2,7 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import React, { useState, useEffect, useRef, type JSX, type ChangeEvent } from 'react';
+-import { useSearchParams } from 'react-router';
++import { useLocation, useSearchParams } from 'react-router';
+ import {
+   fetchDeviceCodeInfo,
+   submitDeviceActivation,
+@@ -13,12 +13,16 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+ import { isAal2StepUpCode } from '../../api/problem';
+ import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
++import { useSessionGuard } from '../auth/useSessionGuard';
+ import './DeviceActivatePage.css';
+ 
+ const BASE20_CHARS = 'BCDFGHJKLMNPQRSTVWXZ';
++const MAX_USER_CODE_RAW_LEN = 64;
+ 
++/** Formats raw input into consonant-only XXXX-XXXX device code format. */
+ export function formatUserCodeInput(raw: string): string {
+-  const cleaned = raw
++  const bounded = raw.slice(0, MAX_USER_CODE_RAW_LEN);
++  const cleaned = bounded
+     .toUpperCase()
+     .split('')
+     .filter((ch) => BASE20_CHARS.includes(ch))
+@@ -29,6 +33,17 @@ export function formatUserCodeInput(raw: string): string {
+   return `${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
+ }
+ 
++/**
++ * Identifies privileged or state-mutating OAuth scopes that must stay opt-in.
++ */
++export function isSensitiveScope(scope: string): boolean {
++  const normalized = scope.trim().toLowerCase();
++  if (normalized === 'read') {
++    return false;
++  }
++  return !(normalized.endsWith(':read') && !normalized.startsWith('admin:'));
++}
++
+ export interface WorkspaceProject {
+   id: string;
+   identifier: string;
+@@ -65,10 +80,20 @@ async function fetchWorkspaceProjects(): Promise<WorkspaceProject[]> {
+ 
+ export function DeviceActivatePage(): JSX.Element {
+   useDocumentTitle(formatDocumentTitle(['Device Activation']));
+-  const [searchParams] = useSearchParams();
++  const sessionGuard = useSessionGuard({ enabled: true, requireSession: true });
++  const isSessionAuthorized =
++    sessionGuard.status === 'authenticated' &&
++    sessionGuard.authenticated !== false &&
++    !sessionGuard.mfaPending &&
++    sessionGuard.initialized !== false;
++  const location = useLocation();
++  const [searchParams, setSearchParams] = useSearchParams();
+   const [userCode, setUserCode] = useState<string>(() =>
+     formatUserCodeInput(searchParams.get('user_code') ?? ''),
+   );
++  const [hasUrlPrefillNotice, setHasUrlPrefillNotice] = useState<boolean>(
++    () => formatUserCodeInput(searchParams.get('user_code') ?? '').length > 0,
++  );
+   const [info, setInfo] = useState<DeviceCodeInfoResponse | null>(null);
+   const [loading, setLoading] = useState<boolean>(false);
+   const [submitting, setSubmitting] = useState<boolean>(false);
+@@ -81,65 +106,51 @@ export function DeviceActivatePage(): JSX.Element {
+   useEffect(() => {
+     workspaceProjectsRef.current = workspaceProjects;
+   }, [workspaceProjects]);
++  const isMountedRef = useRef<boolean>(true);
++  useEffect(() => {
++    isMountedRef.current = true;
++    return () => {
++      isMountedRef.current = false;
++    };
++  }, []);
+   const [invalidCharNotice, setInvalidCharNotice] = useState<string | null>(null);
+ 
++  // Security Invariant (SEC-WEBAUTH-002): Scrub ?user_code= from URL history
++  // immediately on load and never auto-trigger consent lookup without explicit user click.
+   useEffect(() => {
+-    const codeParam = searchParams.get('user_code');
+-    if (!codeParam) {
+-      return;
+-    }
+-    const formatted = formatUserCodeInput(codeParam);
+-    if (formatted.length !== 9) {
++    if (!searchParams.has('user_code')) {
+       return;
+     }
+ 
+-    const isMounted = { current: true };
+-    void (async () => {
+-      try {
+-        const cachedProjects = workspaceProjectsRef.current;
+-        const [data, wsProjects] = await Promise.all([
+-          fetchDeviceCodeInfo(formatted),
+-          cachedProjects.length > 0
+-            ? Promise.resolve(cachedProjects)
+-            : fetchWorkspaceProjects(),
+-        ]);
+-        if (isMounted.current) {
+-          if (cachedProjects.length === 0 && wsProjects.length > 0) {
+-            setWorkspaceProjects(wsProjects);
+-          }
+-          setInfo(data);
+-          setSelectedScopes(data.requested_scopes);
+-          const effectiveProjects =
+-            data.allowed_projects && data.allowed_projects.length > 0
+-              ? data.allowed_projects
+-              : wsProjects.map((p) => p.id);
+-          setSelectedProjects(effectiveProjects);
+-        }
+-      } catch (err: unknown) {
+-        if (isMounted.current) {
+-          const errObj = err as { code?: string; message?: string };
+-          if (errObj.code === 'RATE_LIMIT_EXCEEDED') {
+-            setErrorMessage('Too many attempts. Please wait 5 minutes before trying again.');
+-          } else if (errObj.code === 'EXPIRED_CODE') {
+-            setErrorMessage('This user code has expired. Please initiate device login again.');
+-          } else if (errObj.code === 'ALREADY_PROCESSED') {
+-            setErrorMessage('This device code has already been approved or denied.');
+-          } else {
+-            setErrorMessage(errObj.message ?? 'Invalid code or code not found.');
+-          }
+-          setInfo(null);
+-        }
+-      }
+-    })();
++    const nextParams = new URLSearchParams(searchParams);
++    nextParams.delete('user_code');
++    const nextQuery = nextParams.toString();
+ 
+-    return () => {
+-      isMounted.current = false;
+-    };
+-  }, [searchParams]);
++    /* v8 ignore start */
++    if (typeof window !== 'undefined' && typeof window.history.replaceState === 'function') {
++      const currentUrl = new URL(window.location.href);
++      if (currentUrl.searchParams.has('user_code')) {
++        currentUrl.searchParams.delete('user_code');
++        const scrubbedBrowserUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
++        window.history.replaceState(window.history.state, '', scrubbedBrowserUrl);
++      } else {
++        const cleanQuery = nextQuery ? `?${nextQuery}` : '';
++        const scrubbedRouteUrl = `${location.pathname}${cleanQuery}${location.hash}`;
++        window.history.replaceState(window.history.state, '', scrubbedRouteUrl);
++      }
++    }
++    /* v8 ignore stop */
++    setSearchParams(nextQuery ? nextParams : {}, { replace: true });
++  }, [location.hash, location.pathname, searchParams, setSearchParams]);
+ 
+   const handleLookup = async (codeToLookup: string): Promise<void> => {
++    /* v8 ignore next 3 - unreachable defensive guard when lookup UI is hidden by session guard */
++    if (!isSessionAuthorized) {
++      return;
++    }
+     setLoading(true);
+     setErrorMessage(null);
++    setHasUrlPrefillNotice(false);
+     try {
+       const cachedProjects = workspaceProjectsRef.current;
+       const [data, wsProjects] = await Promise.all([
+@@ -148,17 +159,20 @@ export function DeviceActivatePage(): JSX.Element {
+           ? Promise.resolve(cachedProjects)
+           : fetchWorkspaceProjects(),
+       ]);
++      if (!isMountedRef.current) {
++        return;
++      }
+       if (cachedProjects.length === 0 && wsProjects.length > 0) {
+         setWorkspaceProjects(wsProjects);
+       }
+       setInfo(data);
+-      setSelectedScopes(data.requested_scopes);
+-      const effectiveProjects =
+-        data.allowed_projects && data.allowed_projects.length > 0
+-          ? data.allowed_projects
+-          : wsProjects.map((p) => p.id);
+-      setSelectedProjects(effectiveProjects);
++      // Strict least-privilege: do not blindly pre-select sensitive scopes or workspace projects.
++      setSelectedScopes([]);
++      setSelectedProjects([]);
+     } catch (err: unknown) {
++      if (!isMountedRef.current) {
++        return;
++      }
+       const errObj = err as { code?: string; message?: string };
+       if (errObj.code === 'RATE_LIMIT_EXCEEDED') {
+         setErrorMessage('Too many attempts. Please wait 5 minutes before trying again.');
+@@ -171,7 +185,9 @@ export function DeviceActivatePage(): JSX.Element {
+       }
+       setInfo(null);
+     } finally {
+-      setLoading(false);
++      if (isMountedRef.current) {
++        setLoading(false);
++      }
+     }
+   };
+ 
+@@ -191,8 +207,8 @@ export function DeviceActivatePage(): JSX.Element {
+   };
+ 
+   const handleDecision = async (approved: boolean): Promise<void> => {
+-    /* v8 ignore next 3 - unreachable defensive guard when no info is rendered */
+-    if (!info) {
++    /* v8 ignore next 3 - unreachable defensive guard when no info or unauthenticated */
++    if (!info || !isSessionAuthorized) {
+       return;
+     }
+     setSubmitting(true);
+@@ -204,8 +220,13 @@ export function DeviceActivatePage(): JSX.Element {
+         scopes: approved ? selectedScopes : undefined,
+         allowed_projects: approved ? selectedProjects : undefined,
+       });
+-      setCompletionStatus(res.status);
++      if (isMountedRef.current) {
++        setCompletionStatus(res.status);
++      }
+     } catch (err: unknown) {
++      if (!isMountedRef.current) {
++        return;
++      }
+       const errObj = err as { code?: string; message?: string };
+       if (isAal2StepUpCode(errObj.code)) {
+         setErrorMessage(
+@@ -215,7 +236,9 @@ export function DeviceActivatePage(): JSX.Element {
+         setErrorMessage(errObj.message ?? 'An error occurred while processing approval.');
+       }
+     } finally {
+-      setSubmitting(false);
++      if (isMountedRef.current) {
++        setSubmitting(false);
++      }
+     }
+   };
+ 
+@@ -259,14 +282,24 @@ export function DeviceActivatePage(): JSX.Element {
+           </p>
+         </header>
+ 
+-        {errorMessage && (
++        {!isSessionAuthorized && (
++          <div
++            className="kb-device-status-box kb-device-session-checking"
++            role="status"
++            data-testid="session-guard-pending"
++          >
++            <p>Verifying your authenticated session...</p>
++          </div>
++        )}
++
++        {isSessionAuthorized && errorMessage && (
+           <div className="kb-device-error-banner" role="alert" data-testid="error-banner">
+             <span>{errorMessage}</span>
+             <ErrorHelpHint error={errorMessage} />
+           </div>
+         )}
+ 
+-        {completionStatus === 'approved' && (
++        {isSessionAuthorized && completionStatus === 'approved' && (
+           <div
+             className="kb-device-status-box kb-device-status-success"
+             data-testid="completion-approved"
+@@ -276,7 +309,7 @@ export function DeviceActivatePage(): JSX.Element {
+           </div>
+         )}
+ 
+-        {completionStatus === 'denied' && (
++        {isSessionAuthorized && completionStatus === 'denied' && (
+           <div
+             className="kb-device-status-box kb-device-status-denied"
+             data-testid="completion-denied"
+@@ -286,8 +319,17 @@ export function DeviceActivatePage(): JSX.Element {
+           </div>
+         )}
+ 
+-        {!completionStatus && !info && (
++        {isSessionAuthorized && !completionStatus && !info && (
+           <div className="kb-device-input-group">
++            {hasUrlPrefillNotice && (
++              <div
++                className="kb-device-prefill-notice"
++                role="status"
++                data-testid="prefill-confirmation-notice"
++              >
++                Code pre-filled from link and scrubbed from browser history. Verify it matches your terminal prompt, then click Verify &amp; Continue.
++              </div>
++            )}
+             <label htmlFor="user-code-input" className="kb-device-input-label">
+               Enter 8-Character Device Code:
+             </label>
+@@ -325,12 +367,12 @@ export function DeviceActivatePage(): JSX.Element {
+                 void handleLookup(userCode);
+               }}
+             >
+-              {loading ? 'Verifying...' : 'Continue'}
++              {loading ? 'Verifying...' : 'Verify & Continue'}
+             </button>
+           </div>
+         )}
+ 
+-        {!completionStatus && info && (
++        {isSessionAuthorized && !completionStatus && info && (
+           <section className="kb-device-consent-section" data-testid="consent-section">
+             <div className="kb-device-app-info">
+               <div className="kb-device-app-row">
+@@ -368,22 +410,65 @@ export function DeviceActivatePage(): JSX.Element {
+               </div>
+             )}
+ 
+-            <div className="kb-device-scopes-group">
+-              <div className="kb-device-group-title">Requested Scopes:</div>
+-              {info.requested_scopes.map((scope) => (
+-                <label key={scope} className="kb-device-checkbox-label">
+-                  <input
+-                    type="checkbox"
+-                    checked={selectedScopes.includes(scope)}
+-                    onChange={() => {
+-                      toggleScope(scope);
+-                    }}
+-                    data-testid={`scope-checkbox-${scope}`}
+-                  />
+-                  <span>{scope}</span>
+-                </label>
+-              ))}
+-            </div>
++            <p className="kb-device-least-privilege-note" data-testid="least-privilege-notice">
++              Scopes and projects start unselected by default. Select only what this CLI requires.
++            </p>
++
++            {(() => {
++              const readOnlyScopes = info.requested_scopes.filter((s) => !isSensitiveScope(s));
++              const allScopesSelected =
++                info.requested_scopes.length > 0 &&
++                info.requested_scopes.every((s) => selectedScopes.includes(s));
++              return (
++                <div className="kb-device-scopes-group">
++                  <div className="kb-device-group-header">
++                    <div className="kb-device-group-title">Requested Scopes:</div>
++                    {info.requested_scopes.length > 0 && (
++                      <div className="kb-device-group-actions">
++                        {readOnlyScopes.length > 0 && (
++                          <button
++                            type="button"
++                            className="kb-device-chip-button"
++                            data-testid="select-readonly-scopes-button"
++                            onClick={() => {
++                              setSelectedScopes(readOnlyScopes);
++                            }}
++                          >
++                            Read-Only
++                          </button>
++                        )}
++                        <button
++                          type="button"
++                          className="kb-device-chip-button"
++                          data-testid="select-all-scopes-button"
++                          onClick={() => {
++                            setSelectedScopes(allScopesSelected ? [] : [...info.requested_scopes]);
++                          }}
++                        >
++                          {allScopesSelected ? 'Clear' : 'Select All'}
++                        </button>
++                      </div>
++                    )}
++                  </div>
++                  {info.requested_scopes.map((scope) => (
++                    <label key={scope} className="kb-device-checkbox-label">
++                      <input
++                        type="checkbox"
++                        checked={selectedScopes.includes(scope)}
++                        onChange={() => {
++                          toggleScope(scope);
++                        }}
++                        data-testid={`scope-checkbox-${scope}`}
++                      />
++                      <span>{scope}</span>
++                      {isSensitiveScope(scope) && (
++                        <span className="kb-device-scope-badge-sensitive">Elevated</span>
++                      )}
++                    </label>
++                  ))}
++                </div>
++              );
++            })()}
+ 
+             {(() => {
+               const displayProjects: WorkspaceProject[] =
+@@ -396,9 +481,27 @@ export function DeviceActivatePage(): JSX.Element {
+               if (displayProjects.length === 0) {
+                 return null;
+               }
++              const displayProjectIds = displayProjects.map((p) => p.id);
++              const allProjectsSelected = displayProjectIds.every((id) =>
++                selectedProjects.includes(id),
++              );
+               return (
+                 <div className="kb-device-projects-group">
+-                  <div className="kb-device-group-title">Project Narrowing:</div>
++                  <div className="kb-device-group-header">
++                    <div className="kb-device-group-title">Project Narrowing:</div>
++                    <div className="kb-device-group-actions">
++                      <button
++                        type="button"
++                        className="kb-device-chip-button"
++                        data-testid="select-all-projects-button"
++                        onClick={() => {
++                          setSelectedProjects(allProjectsSelected ? [] : displayProjectIds);
++                        }}
++                      >
++                        {allProjectsSelected ? 'Clear' : 'Select All'}
++                      </button>
++                    </div>
++                  </div>
+                   {displayProjects.map((proj) => (
+                     <label key={proj.id} className="kb-device-checkbox-label">
+                       <input
+diff --git a/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx b/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
+index 03a71e09..4c7e557c 100644
+--- a/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
++++ b/kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx
+@@ -65,24 +65,28 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+     expect(screen.getByTestId('verified-code').textContent).toContain('WDJB-MJHT');
+     expect(screen.getByTestId('resource-target').textContent).toContain('/mcp/agent');
+ 
+-    // Narrow scopes and projects
+-    const scopeWrite = screen.getByTestId('scope-checkbox-agent:write');
+-    const scopeRead = screen.getByTestId('scope-checkbox-agent:read');
+-    fireEvent.click(scopeWrite); // Uncheck write
+-    fireEvent.click(scopeWrite); // Re-check write
+-    fireEvent.click(scopeWrite); // Uncheck write again
+-
+-    // Uncheck read to test empty scopes disabling approve button
+-    fireEvent.click(scopeRead);
++    // Least-privilege invariant: sensitive scopes and projects start unchecked
++    const scopeWrite = screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:write');
++    const scopeRead = screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:read');
++    const projBox = screen.getByTestId<HTMLInputElement>(`project-checkbox-${PROJECT_UUID}`);
+     const approveBtn = screen.getByTestId<HTMLButtonElement>('approve-button');
++
++    expect(scopeWrite.checked).toBe(false);
++    expect(scopeRead.checked).toBe(false);
++    expect(projBox.checked).toBe(false);
++    expect(approveBtn.disabled).toBe(true);
++
++    // Explicit opt-in of read-only scope and project
++    fireEvent.click(scopeRead);
++    expect(approveBtn.disabled).toBe(false);
++    fireEvent.click(scopeRead); // Uncheck read to confirm approve disables again
+     expect(approveBtn.disabled).toBe(true);
+     fireEvent.click(scopeRead); // Re-check read
+     expect(approveBtn.disabled).toBe(false);
+ 
+     // Toggle project using valid UUID
+-    const projBox = screen.getByTestId(`project-checkbox-${PROJECT_UUID}`);
+-    fireEvent.click(projBox); // Uncheck project
+-    fireEvent.click(projBox); // Check project back
++    fireEvent.click(projBox); // Check project
++    expect(projBox.checked).toBe(true);
+ 
+     fireEvent.click(approveBtn);
+ 
+@@ -129,7 +133,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+     expect(input.value).toBe('BCDF');
+   });
+ 
+-  it('auto-loads device info when pre-filled via query parameter', async () => {
++  it('scrubs ?user_code= from history and requires explicit Verify click when pre-filled', async () => {
+     const mockInfo: oauthApi.DeviceCodeInfoResponse = {
+       user_code: 'BCDF-GHJK',
+       client_name: 'Claude Code',
+@@ -141,7 +145,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       expires_at: new Date().toISOString(),
+     };
+ 
+-    vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(mockInfo);
++    const lookupSpy = vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(mockInfo);
++    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+ 
+     render(
+       <MemoryRouter initialEntries={['/activate?user_code=bcdfghjk']}>
+@@ -149,13 +154,21 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    expect(replaceSpy).toHaveBeenCalled();
++    expect(screen.getByTestId<HTMLInputElement>('user-code-input').value).toBe('BCDF-GHJK');
++    expect(screen.getByTestId('prefill-confirmation-notice')).not.toBeNull();
++    expect(lookupSpy).not.toHaveBeenCalled();
++    expect(screen.queryByTestId('consent-section')).toBeNull();
++
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       expect(screen.getByTestId('consent-section')).not.toBeNull();
+       expect(screen.getByTestId('client-name').textContent).toContain('Claude Code');
+     });
+   });
+ 
+-  it('handles query param with short code or failed auto-lookup', async () => {
++  it('handles query param with short code or failed manual verification lookup', async () => {
+     // 1. Short code query param
+     const { unmount } = render(
+       <MemoryRouter initialEntries={['/activate?user_code=short']}>
+@@ -165,7 +178,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+     expect(screen.getByTestId('user-code-input')).not.toBeNull();
+     unmount();
+ 
+-    // 2. Failed auto-lookup via query param (expired)
++    // 2. Failed verification lookup after pre-fill (expired)
+     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
+       code: 'EXPIRED_CODE',
+     });
+@@ -175,6 +188,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('error-banner').textContent).toContain(
+@@ -183,7 +197,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+     });
+     unmount2();
+ 
+-    // 3. Failed auto-lookup via query param (rate limited)
++    // 3. Failed verification lookup after pre-fill (rate limited)
+     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
+       code: 'RATE_LIMIT_EXCEEDED',
+     });
+@@ -192,12 +206,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('error-banner').textContent).toContain('Too many attempts.');
+     });
+     unmount3();
+ 
+-    // 4. Failed auto-lookup via query param (already processed)
++    // 4. Failed verification lookup after pre-fill (already processed)
+     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
+       code: 'ALREADY_PROCESSED',
+     });
+@@ -206,18 +221,20 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('error-banner').textContent).toContain('already been approved');
+     });
+     unmount4();
+ 
+-    // 5. Failed auto-lookup via query param (generic error)
++    // 5. Failed verification lookup after pre-fill (generic error)
+     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce(new Error('Unknown failure'));
+     render(
+       <MemoryRouter initialEntries={['/activate?user_code=bcdfghjk']}>
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('error-banner').textContent).toContain('Unknown failure');
+     });
+@@ -244,6 +261,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       expect(screen.getByTestId('deny-button')).not.toBeNull();
+     });
+@@ -285,10 +304,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       expect(screen.getByTestId('aal2-banner')).not.toBeNull();
+     });
+ 
++    fireEvent.click(screen.getByTestId('scope-checkbox-admin:read'));
+     fireEvent.click(screen.getByTestId('approve-button'));
+ 
+     await waitFor(() => {
+@@ -377,10 +399,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       expect(screen.getByTestId('approve-button')).not.toBeNull();
+     });
+ 
++    fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
+     fireEvent.click(screen.getByTestId('approve-button'));
+ 
+     await waitFor(() => {
+@@ -390,7 +415,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+     });
+   });
+ 
+-  it('does not set state if unmounted during query param auto-lookup', () => {
++  it('does not set state if unmounted during manual verification lookup', async () => {
+     let resolvePromise!: (val: oauthApi.DeviceCodeInfoResponse) => void;
+     let rejectPromise!: (err: unknown) => void;
+ 
+@@ -407,6 +432,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     unmount1();
+     resolvePromise({
+       user_code: 'BCDF-GHJK',
+@@ -418,6 +444,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       allowed_projects: null,
+       expires_at: new Date().toISOString(),
+     });
++    await Promise.resolve();
+ 
+     // 2. Reject after unmount
+     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockReturnValueOnce(
+@@ -432,8 +459,10 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     unmount2();
+     rejectPromise(new Error('Rejected after unmount'));
++    await Promise.resolve();
+   });
+ 
+   it('renders hostile client names strictly as escaped text nodes (Anti-XSS)', async () => {
+@@ -457,6 +486,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       const clientNameEl = screen.getByTestId('client-name');
+       expect(clientNameEl.textContent).toBe(hostileName);
+@@ -503,6 +534,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+       </MemoryRouter>,
+     );
+ 
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
+     await waitFor(() => {
+       expect(screen.getByTestId(`project-checkbox-${KAN_UUID}`)).not.toBeNull();
+       expect(screen.getByTestId(`project-checkbox-${OPS_UUID}`)).not.toBeNull();
+@@ -562,6 +595,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('client-name')).not.toBeNull();
+     });
+@@ -574,6 +608,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('client-name')).not.toBeNull();
+     });
+@@ -615,6 +650,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
+         <DeviceActivatePage />
+       </MemoryRouter>,
+     );
++    fireEvent.click(screen.getByTestId('lookup-button'));
+     await waitFor(() => {
+       expect(screen.getByTestId('error-banner').textContent).toContain(
+         'Invalid code or code not found.',
+diff --git a/kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx b/kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx
+new file mode 100644
+index 00000000..b990990f
+--- /dev/null
++++ b/kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx
+@@ -0,0 +1,458 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { DeviceActivatePage, formatUserCodeInput, isSensitiveScope } from '../DeviceActivatePage';
++import * as oauthApi from '../oauthApi';
++import { DeviceActivationRouteGuard, appRoutes } from '../../../app/routes';
++import {
++  isAuthResetPath,
++  isPublicPath,
++  resetSessionGuardCache,
++} from '../../auth/useSessionGuard';
++import { isPublicAuthPath } from '../../auth/AuthContext';
++
++function LocationSpy(): React.JSX.Element {
++  const loc = useLocation();
++  return (
++    <div data-testid="location-spy">
++      {loc.pathname}
++      {loc.search}
++    </div>
++  );
++}
++
++function makeDeviceInfo(
++  overrides: Partial<oauthApi.DeviceCodeInfoResponse> = {},
++): oauthApi.DeviceCodeInfoResponse {
++  return {
++    user_code: 'BCDF-GHJK',
++    client_name: 'Legit CLI Client',
++    client_id: 'client_legit',
++    resource: 'https://kanban.example.com/mcp/agent',
++    surface: 'agent',
++    requested_scopes: ['agent:read', 'agent:write', 'admin:write'],
++    allowed_projects: null,
++    expires_at: new Date(Date.now() + 600_000).toISOString(),
++    ...overrides,
++  };
++}
++
++describe('SEC-WEBAUTH-002 RFC 8628 Device Activation Hardening (KAN-661)', () => {
++  const originalLocation = window.location;
++
++  beforeEach(() => {
++    resetSessionGuardCache();
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    resetSessionGuardCache();
++    vi.unstubAllGlobals();
++    vi.restoreAllMocks();
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      value: originalLocation,
++    });
++  });
++
++  it('1. Authorized Happy-Path Non-Regression (Positive): manual verify, explicit read-only / select-all UX, and narrowed submission', async () => {
++    const KAN_UUID = '01a1f738-f55e-77f8-94bd-4a5c7960f807';
++    const OPS_UUID = '01a1f738-f55e-77f8-94bd-4a5c7960f808';
++
++    vi.stubGlobal(
++      'fetch',
++      vi.fn((url: string) => {
++        if (url.includes('/api/v1/setup/status')) {
++          return Promise.resolve({
++            ok: true,
++            json: () => Promise.resolve({ initialized: true }),
++          });
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () =>
++              Promise.resolve({
++                authenticated: true,
++                principal_id: 'user-1',
++                workspace_id: 'ws-1',
++                aal_level: 1,
++                mfa_pending: false,
++                csrf_token: 'csrf-valid-1',
++              }),
++          });
++        }
++        if (url.includes('/api/v1/projects')) {
++          return Promise.resolve({
++            ok: true,
++            json: () =>
++              Promise.resolve({
++                items: [
++                  { id: KAN_UUID, identifier: 'KAN' },
++                  { id: OPS_UUID, identifier: 'OPS' },
++                ],
++              }),
++          });
++        }
++        return Promise.reject(new Error(`Unexpected URL: ${url}`));
++      }),
++    );
++
++    vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(makeDeviceInfo());
++    const submitSpy = vi
++      .spyOn(oauthApi, 'submitDeviceActivation')
++      .mockResolvedValue({ status: 'approved', grant_id: 'grant-1' });
++
++    render(
++      <MemoryRouter initialEntries={['/oauth/device']}>
++        <Routes>
++          <Route
++            path="/oauth/device"
++            element={
++              <DeviceActivationRouteGuard>
++                <DeviceActivatePage />
++              </DeviceActivationRouteGuard>
++            }
++          />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const input = await screen.findByTestId<HTMLInputElement>('user-code-input');
++    fireEvent.change(input, { target: { value: 'bcdfghjk' } });
++    expect(input.value).toBe('BCDF-GHJK');
++
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
++    await waitFor(() => {
++      expect(screen.getByTestId('consent-section')).not.toBeNull();
++    });
++
++    // Click explicit Read-Only 1-click helper and select only KAN project
++    fireEvent.click(screen.getByTestId('select-readonly-scopes-button'));
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:read').checked).toBe(true);
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:write').checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-admin:write').checked).toBe(false);
++
++    // Exercise 1-click Select All & Clear projects UX
++    fireEvent.click(screen.getByTestId('select-all-projects-button'));
++    expect(screen.getByTestId<HTMLInputElement>(`project-checkbox-${KAN_UUID}`).checked).toBe(true);
++    expect(screen.getByTestId<HTMLInputElement>(`project-checkbox-${OPS_UUID}`).checked).toBe(true);
++    fireEvent.click(screen.getByTestId('select-all-projects-button'));
++    expect(screen.getByTestId<HTMLInputElement>(`project-checkbox-${KAN_UUID}`).checked).toBe(false);
++
++    // Select single project and exercise Select All Scopes toggle + Read-Only narrow
++    fireEvent.click(screen.getByTestId('select-all-scopes-button'));
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-admin:write').checked).toBe(true);
++    fireEvent.click(screen.getByTestId('select-all-scopes-button'));
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:read').checked).toBe(false);
++    fireEvent.click(screen.getByTestId('select-readonly-scopes-button'));
++    fireEvent.click(screen.getByTestId(`project-checkbox-${KAN_UUID}`));
++
++    fireEvent.click(screen.getByTestId('approve-button'));
++
++    await waitFor(() => {
++      expect(submitSpy).toHaveBeenCalledWith({
++        user_code: 'BCDF-GHJK',
++        approved: true,
++        scopes: ['agent:read'],
++        allowed_projects: [KAN_UUID],
++      });
++      expect(screen.getByTestId('completion-approved')).not.toBeNull();
++    });
++  });
++
++  it('2a. Exploit Closure: scrubs ?user_code= via history.replaceState, blocks auto-lookup, and enforces least-privilege defaults', async () => {
++    const KAN_UUID = '01a1f738-f55e-77f8-94bd-4a5c7960f807';
++    const OPS_UUID = '01a1f738-f55e-77f8-94bd-4a5c7960f808';
++
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      value: new URL('https://kanban.example.com/oauth/device?user_code=BCDF-GHJK'),
++    });
++    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
++
++    const lookupSpy = vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(
++      makeDeviceInfo({
++        requested_scopes: ['agent:read', 'agent:write', 'admin:read', 'admin:write'],
++      }),
++    );
++
++    const fetchMock = vi.fn((url: string) => {
++      if (url.includes('/api/v1/setup/status')) {
++        return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve({
++          ok: true,
++          status: 200,
++          json: () => Promise.resolve({ authenticated: true, mfa_pending: false }),
++        });
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve({
++          ok: true,
++          json: () =>
++            Promise.resolve({
++              items: [
++                { id: KAN_UUID, identifier: 'KAN' },
++                { id: OPS_UUID, identifier: 'OPS' },
++              ],
++            }),
++        });
++      }
++      return Promise.reject(new Error(`Unexpected URL: ${url}`));
++    });
++    vi.stubGlobal('fetch', fetchMock);
++
++    render(
++      <MemoryRouter initialEntries={['/oauth/device?user_code=BCDF-GHJK']}>
++        <LocationSpy />
++        <DeviceActivatePage />
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(replaceStateSpy).toHaveBeenCalled();
++      expect(replaceStateSpy.mock.calls.some((call) => call[2] === '/oauth/device')).toBe(true);
++      expect(screen.getByTestId('location-spy').textContent).toBe('/oauth/device');
++    });
++
++    // Must NOT auto-lookup device info or fetch workspace projects before user clicks Verify & Continue
++    expect(lookupSpy).not.toHaveBeenCalled();
++    expect(screen.queryByTestId('consent-section')).toBeNull();
++    expect(screen.getByTestId('prefill-confirmation-notice')).not.toBeNull();
++
++    // Explicit click verifies code and enters consent with ZERO pre-selected scopes/projects
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
++    await waitFor(() => {
++      expect(screen.getByTestId('consent-section')).not.toBeNull();
++    });
++
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:read').checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:write').checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-admin:read').checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>('scope-checkbox-admin:write').checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>(`project-checkbox-${KAN_UUID}`).checked).toBe(false);
++    expect(screen.getByTestId<HTMLInputElement>(`project-checkbox-${OPS_UUID}`).checked).toBe(false);
++    expect(screen.getByTestId<HTMLButtonElement>('approve-button').disabled).toBe(true);
++  });
++
++  it('2b. Exploit Closure: enforces useSessionGuard fail-closed across unauthenticated, MFA-pending, and /oauth/device route parity', async () => {
++    expect(isPublicPath('/oauth/device')).toBe(true);
++    expect(isAuthResetPath('/oauth/device')).toBe(true);
++    expect(isPublicAuthPath('/oauth/device')).toBe(true);
++
++    // Ensure appRoutes wraps both activate and oauth/device in DeviceActivationRouteGuard
++    const rootChildren = appRoutes[0]?.children ?? [];
++    const activateRoute = rootChildren.find((r) => r.path === 'activate');
++    const oauthDeviceRoute = rootChildren.find((r) => r.path === 'oauth/device');
++    expect(activateRoute?.element).toBeDefined();
++    expect(oauthDeviceRoute?.element).toBeDefined();
++    expect((activateRoute?.element as React.ReactElement).type).toBe(DeviceActivationRouteGuard);
++    expect((oauthDeviceRoute?.element as React.ReactElement).type).toBe(DeviceActivationRouteGuard);
++
++    const lookupSpy = vi.spyOn(oauthApi, 'fetchDeviceCodeInfo');
++
++    // Case A: 401 unauthenticated redirects to /login without leaking user_code in next param
++    vi.stubGlobal(
++      'fetch',
++      vi.fn((url: string) => {
++        if (url.includes('/api/v1/setup/status')) {
++          return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve({ ok: false, status: 401, json: () => Promise.resolve({}) });
++        }
++        return Promise.reject(new Error(`Unexpected URL: ${url}`));
++      }),
++    );
++
++    const { unmount } = render(
++      <MemoryRouter initialEntries={['/oauth/device?source=cli&user_code=BCDF-GHJK']}>
++        <Routes>
++          <Route
++            path="/oauth/device"
++            element={
++              <DeviceActivationRouteGuard>
++                <DeviceActivatePage />
++              </DeviceActivationRouteGuard>
++            }
++          />
++          <Route path="/login" element={<LocationSpy />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      const locText = screen.getByTestId('location-spy').textContent;
++      expect(locText).toContain('/login?next=%2Foauth%2Fdevice');
++      expect(locText).not.toContain('BCDF');
++      expect(locText).not.toContain('user_code');
++    });
++    expect(lookupSpy).not.toHaveBeenCalled();
++    unmount();
++
++    // Case B: authenticated with mfa_pending=true fails closed on DeviceActivatePage directly
++    resetSessionGuardCache();
++    vi.stubGlobal(
++      'fetch',
++      vi.fn((url: string) => {
++        if (url.includes('/api/v1/setup/status')) {
++          return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () => Promise.resolve({ authenticated: true, mfa_pending: true }),
++          });
++        }
++        return Promise.reject(new Error(`Unexpected URL: ${url}`));
++      }),
++    );
++
++    render(
++      <MemoryRouter initialEntries={['/activate?user_code=BCDF-GHJK']}>
++        <Routes>
++          <Route path="/activate" element={<DeviceActivatePage />} />
++          <Route path="/login" element={<LocationSpy />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('location-spy').textContent).toBe('/login');
++    });
++    expect(screen.queryByTestId('consent-section')).toBeNull();
++    expect(lookupSpy).not.toHaveBeenCalled();
++  });
++
++  it('3. Environment & Mode Parity: preserves non-sensitive query params on scrub and supports sensitivity classification + Guard wrapper children', async () => {
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    expect(isSensitiveScope('read')).toBe(false);
++    expect(isSensitiveScope('agent:read')).toBe(false);
++    expect(isSensitiveScope('docs:read')).toBe(false);
++    expect(isSensitiveScope('admin:read')).toBe(true);
++    expect(isSensitiveScope('agent:write')).toBe(true);
++    expect(isSensitiveScope('admin:write')).toBe(true);
++
++    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
++
++    vi.stubGlobal(
++      'fetch',
++      vi.fn((url: string) => {
++        if (url.includes('/api/v1/setup/status')) {
++          return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () => Promise.resolve({ authenticated: true, mfa_pending: false }),
++          });
++        }
++        return Promise.reject(new Error(`Unexpected URL: ${url}`));
++      }),
++    );
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/oauth/device?source=cli&user_code=WDJBMJHT']}>
++          <LocationSpy />
++          <DeviceActivationRouteGuard>
++            <DeviceActivatePage />
++          </DeviceActivationRouteGuard>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('location-spy').textContent).toBe('/oauth/device?source=cli');
++      expect(
++        replaceStateSpy.mock.calls.some((call) => call[2] === '/oauth/device?source=cli'),
++      ).toBe(true);
++    });
++    expect(screen.getByTestId<HTMLInputElement>('user-code-input').value).toBe('WDJB-MJHT');
++  });
++
++  it('4. Resource, Concurrency & Boundary Limits: bounds oversized ?user_code= payloads and prevents post-unmount approval mutations', async () => {
++    const giantPayload = `${'BCDFGHJK'.repeat(50)}<script>alert(1)</script>`;
++    expect(formatUserCodeInput(giantPayload)).toBe('BCDF-GHJK');
++    expect(formatUserCodeInput('A'.repeat(100_000))).toBe('');
++
++    let resolveSubmit!: (val: oauthApi.DeviceActivateResponse) => void;
++    let rejectSubmit!: (err: unknown) => void;
++
++    vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(
++      makeDeviceInfo({ requested_scopes: ['agent:read'] }),
++    );
++    vi.spyOn(oauthApi, 'submitDeviceActivation')
++      .mockImplementationOnce(
++        () =>
++          new Promise((resolve) => {
++            resolveSubmit = resolve;
++          }),
++      )
++      .mockImplementationOnce(
++        () =>
++          new Promise((_resolve, reject) => {
++            rejectSubmit = reject;
++          }),
++      );
++
++    // 1. Resolve submitDeviceActivation after unmount
++    const { unmount: u1 } = render(
++      <MemoryRouter initialEntries={[`/oauth/device?user_code=${encodeURIComponent(giantPayload)}`]}>
++        <DeviceActivatePage />
++      </MemoryRouter>,
++    );
++
++    expect(screen.getByTestId<HTMLInputElement>('user-code-input').value).toBe('BCDF-GHJK');
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
++    await waitFor(() => {
++      expect(screen.getByTestId('consent-section')).not.toBeNull();
++    });
++    fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
++    fireEvent.click(screen.getByTestId('approve-button'));
++
++    u1();
++    await act(async () => {
++      resolveSubmit({ status: 'approved' });
++      await Promise.resolve();
++    });
++
++    // 2. Reject submitDeviceActivation after unmount
++    const { unmount: u2 } = render(
++      <MemoryRouter initialEntries={['/oauth/device']}>
++        <DeviceActivatePage />
++      </MemoryRouter>,
++    );
++
++    fireEvent.change(screen.getByTestId('user-code-input'), { target: { value: 'BCDFGHJK' } });
++    fireEvent.click(screen.getByTestId('lookup-button'));
++
++    await waitFor(() => {
++      expect(screen.getByTestId('consent-section')).not.toBeNull();
++    });
++    fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
++    fireEvent.click(screen.getByTestId('approve-button'));
++
++    u2();
++    await act(async () => {
++      rejectSubmit(new Error('Post-unmount submit failure'));
++      await Promise.resolve();
++    });
++  });
++});
+diff --git a/kanban/web/src/realtime/context.tsx b/kanban/web/src/realtime/context.tsx
+index 5ec290df..b5c82664 100644
+--- a/kanban/web/src/realtime/context.tsx
++++ b/kanban/web/src/realtime/context.tsx
+@@ -47,6 +47,8 @@ function isPublicAuthRoute(): boolean {
+     path.startsWith('/setup/') ||
+     path === '/activate' ||
+     path.startsWith('/activate/') ||
++    path === '/oauth/device' ||
++    path.startsWith('/oauth/device/') ||
+     path === '/share' ||
+     path.startsWith('/share/')
+   );
