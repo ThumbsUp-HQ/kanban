@@ -4,11 +4,11 @@ a318e86d4d10a07b4690b8742aafab24ebf0ad836c84f888231841d8120c6d34  kanban/repos/m
 7d904b11f5473e88987d39b926459dca24923d47905ab7ae07b32b4002d9c70c  kanban/api/v1/repo_bindings.py
 15923df25b652e1e56a2b62d8816eae9a3be51ebb7ef1a05529bc1b939d94644  kanban/tests/repos/test_mirror_manager.py
 05ed3cf74405f4f2a12f619bd5c0b991cd1c0d62b154f89609eb8c0b062cc489  kanban/tests/api/test_sec_cntweb_006.py
-59b9bdf69fccc05193b527ea937d846b14776ae6f3aa4d83d6774d71bc030bf8  docs/qa/KAN-650/git-diff.patch
-7f9814cc75360b69d293845325b104e04bf7cfd88e462371d8ecc2df2f57a57a  docs/qa/KAN-650/unit-test-results.txt
+1af535ea4660d486111c333b5e400554d69f63c11910592bc76d3a21c4f63740  docs/qa/KAN-650/api-specialist-review.md
 dc217274717b6924903c2e0a26e166885cfafc27cfe37907175d0be0fd2e5d4f  docs/qa/KAN-650/build-check.txt
 dc217274717b6924903c2e0a26e166885cfafc27cfe37907175d0be0fd2e5d4f  docs/qa/KAN-650/build-or-typecheck.txt
 dacee4ac006701abc81274af5f25cb8391903257286d34dcfb8c18669e880e46  docs/qa/KAN-650/contract-sample.json
-721209c69590e672a26ced0c44cba14de6d70a9f83637e53f4c5f6a5a8784fa3  docs/qa/KAN-650/ui-specialist-review.md
-758b3a0e70161fa0776e906766db1206b1213b69640e245d320b2eca1893870c  docs/qa/KAN-650/api-specialist-review.md
+59b9bdf69fccc05193b527ea937d846b14776ae6f3aa4d83d6774d71bc030bf8  docs/qa/KAN-650/git-diff.patch
 c17efa46339a1bc2f5c20041ee0487d865ccce63b45353405fd95f1b6976ff6f  docs/qa/KAN-650/message-to-reality-checker.md
+bb1e97a2c23cc10a130aa91dbf627d9129f9eb25d59675b05b3703940e4cda7c  docs/qa/KAN-650/ui-specialist-review.md
+7f9814cc75360b69d293845325b104e04bf7cfd88e462371d8ecc2df2f57a57a  docs/qa/KAN-650/unit-test-results.txt
