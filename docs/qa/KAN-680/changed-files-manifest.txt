@@ -4,9 +4,11 @@
 8979c7f06019c1cb80eff1d483da97aa23e7ba931b4f9bb50b555df3e912d70c  mcp/tests/test_sec_mcp_004.py
 ee933b60a1ff0a3a44b6a4f5876cd9143dd9271a03fd04f8266ffc3417921c79  mcp/tests/test_lod_help.py
 1ff7352082f2f6831cd97fa05cdc51f8efc9cc4403ec1eb2ccfee98f11739a08  mcp/tests/test_protocol.py
+16ffb3ee0efddfc28ea0a442ab954980ff5fdcacc77c95e672ad4c7278203af7  docs/qa/KAN-680/api-specialist-review.md
 1f68737d28d6444c490415002cd3d30e882c91044c58d61050c7a5689ff2ad54  docs/qa/KAN-680/build-check.txt
 1f68737d28d6444c490415002cd3d30e882c91044c58d61050c7a5689ff2ad54  docs/qa/KAN-680/build-or-typecheck.txt
 1855cbf936c1c4a1ff754147ccbfb089add0df0c513ee513a7d22402661aba87  docs/qa/KAN-680/contract-sample.json
 e2dab20d28bd33b6a60bd80072d223b7c45242027fbec72d74d01427e45f7cc2  docs/qa/KAN-680/git-diff.patch
 30da513294bc98948dc7e811e06f2a80c81e94aaa289d11a5005fdfc5a2427f8  docs/qa/KAN-680/message-to-reality-checker.md
+32f2e10a58828230ef5ad14fa50ed4800058b3ca01fc5174719ada8e3e509bac  docs/qa/KAN-680/ui-specialist-review.md
 af374629309ea3e5df7cba7a66cb2a3d047d2f81bd0d0935faa165879763f389  docs/qa/KAN-680/unit-test-results.txt

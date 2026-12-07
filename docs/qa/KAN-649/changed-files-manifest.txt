@@ -5,10 +5,10 @@ b80f21e38e4685cbcaf837af03ec71534fda3734964a04de1831f5e8935d3eb1  kanban/api/v1/
 8897c4c4a8c643387bfbe8fe4872a9ca7b2b1daf3d94fd26ca557ed3e46268d0  kanban/tests/repos/test_mirror_manager.py
 1ae5b8112aa7c3d9954b4e052846f5c415c0cec7b1e0d28bf3b7ddbdda03ff3c  mcp/tests/admin/test_bind_project_repo.py
 40b1d72d408a143049e5a8c1398611ba55792daafc0e580a5e64f46400ed0ddc  kanban/tests/api/test_sec_cntweb_005.py
-9e148a69a1d640ee30485866ebdda2fcc9b039adcf109096e82ca771261f5f09  docs/qa/KAN-649/git-diff.patch
-ee250a1950aa9aaf183cc3ab40ab5b1a6ee74ff4564552942b99ae32e7db5200  docs/qa/KAN-649/unit-test-results.txt
+ca69501c2f3e187035e4f5bfe65fe36d1ef9d3e773590643727492f653b4e919  docs/qa/KAN-649/api-specialist-review.md
 cedb4e905b3905fafe215a84e4999605f9a45be82e8536e98e1190fd6570f698  docs/qa/KAN-649/build-check.txt
 cedb4e905b3905fafe215a84e4999605f9a45be82e8536e98e1190fd6570f698  docs/qa/KAN-649/build-or-typecheck.txt
-ddba0e966a190e76534dbcfca3009ba9a4a538bc77955054385ac98ebf45f13e  docs/qa/KAN-649/ui-specialist-review.md
-4292591393ac9170a7dce61fa5d0a62802c09a9a906584e8e40b5700ff75872c  docs/qa/KAN-649/api-specialist-review.md
+9e148a69a1d640ee30485866ebdda2fcc9b039adcf109096e82ca771261f5f09  docs/qa/KAN-649/git-diff.patch
 034f7436f7684b7b5b9539e9661fddb3c73f7a24a38c7673a6f20242f8023483  docs/qa/KAN-649/message-to-reality-checker.md
+9af5efb3d73e43cac399ce3c1b3772f60f173f09248984b095ff3c20c5fe2eab  docs/qa/KAN-649/ui-specialist-review.md
+ee250a1950aa9aaf183cc3ab40ab5b1a6ee74ff4564552942b99ae32e7db5200  docs/qa/KAN-649/unit-test-results.txt
