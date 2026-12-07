@@ -699,7 +699,12 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) -> 
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockGitLabSuccess)
-    res_ok = await verify_live_ci_check_run(gl_url, head_sha, auth_token="glpat-token")
+    res_ok = await verify_live_ci_check_run(
+        gl_url,
+        head_sha,
+        auth_token="glpat-token",
+        allowed_repo_urls=["https://gitlab.com/group/project.git"],
+    )
     assert res_ok.verified is True
     assert res_ok.provider == "gitlab"
 
@@ -725,7 +730,11 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) -> 
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockGitLabMismatch)
-    res_mismatch = await verify_live_ci_check_run(gl_url, head_sha)
+    res_mismatch = await verify_live_ci_check_run(
+        gl_url,
+        head_sha,
+        allowed_repo_urls=["https://gitlab.com/group/project.git"],
+    )
     assert res_mismatch.verified is False
     assert "does not match" in str(res_mismatch.error_detail)
 
@@ -751,7 +760,11 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) -> 
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockGitLabFail)
-    res_fail = await verify_live_ci_check_run(gl_url, head_sha)
+    res_fail = await verify_live_ci_check_run(
+        gl_url,
+        head_sha,
+        allowed_repo_urls=["https://gitlab.com/group/project.git"],
+    )
     assert res_fail.verified is False
 
 
@@ -783,12 +796,16 @@ async def test_forgejo_commit_status_verification(monkeypatch: pytest.MonkeyPatc
         async def get(self, url: str, **kw: Any) -> httpx.Response:
             return httpx.Response(
                 200,
-                json=[{"state": "success", "context": "ci/test"}],
+                json=[{"state": "success", "context": "ci/test", "sha": head_sha}],
                 request=httpx.Request("GET", url),
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockForgejoSuccess)
-    res_ok = await verify_live_ci_check_run(fj_url, head_sha)
+    res_ok = await verify_live_ci_check_run(
+        fj_url,
+        head_sha,
+        allowed_repo_urls=["https://code.example.com/org/repo.git"],
+    )
     assert res_ok.verified is True
     assert res_ok.provider == "forgejo"
 
@@ -809,12 +826,16 @@ async def test_forgejo_commit_status_verification(monkeypatch: pytest.MonkeyPatc
         async def get(self, url: str, **kw: Any) -> httpx.Response:
             return httpx.Response(
                 200,
-                json=[{"state": "failure", "context": "ci/lint"}],
+                json=[{"state": "failure", "context": "ci/lint", "sha": head_sha}],
                 request=httpx.Request("GET", url),
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockForgejoFail)
-    res_fail = await verify_live_ci_check_run(fj_url, head_sha)
+    res_fail = await verify_live_ci_check_run(
+        fj_url,
+        head_sha,
+        allowed_repo_urls=["https://code.example.com/org/repo.git"],
+    )
     assert res_fail.verified is False
 
 
@@ -831,7 +852,11 @@ async def test_ci_check_run_ssrf_and_http_errors(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(
         "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip", mock_private_ip
     )
-    res_ssrf = await verify_live_ci_check_run(ci_url, head_sha)
+    res_ssrf = await verify_live_ci_check_run(
+        ci_url,
+        head_sha,
+        allowed_repo_urls=["https://github.com/example/kanban.git"],
+    )
     assert res_ssrf.verified is False
     assert res_ssrf.error_code == "SSRF_TARGET_BLOCKED"
 
@@ -860,7 +885,11 @@ async def test_ci_check_run_ssrf_and_http_errors(monkeypatch: pytest.MonkeyPatch
             return httpx.Response(500, request=httpx.Request("GET", url))
 
     monkeypatch.setattr("httpx.AsyncClient", MockHttpErrorClient)
-    res_http = await verify_live_ci_check_run(ci_url, head_sha)
+    res_http = await verify_live_ci_check_run(
+        ci_url,
+        head_sha,
+        allowed_repo_urls=["https://github.com/example/kanban.git"],
+    )
     assert res_http.verified is False
     assert res_http.error_code == "CI_CHECK_RUN_FAILED"
     assert "HTTP 500" in str(res_http.error_detail)
@@ -973,7 +1002,11 @@ async def test_ci_check_run_additional_error_paths(monkeypatch: pytest.MonkeyPat
             )
 
     monkeypatch.setattr("httpx.AsyncClient", MockGhMismatch)
-    res_mismatch = await verify_live_ci_check_run(ci_url, head_sha)
+    res_mismatch = await verify_live_ci_check_run(
+        ci_url,
+        head_sha,
+        allowed_repo_urls=["https://github.com/example/kanban.git"],
+    )
     assert res_mismatch.verified is False
     assert "does not match" in str(res_mismatch.error_detail)
 
@@ -995,7 +1028,11 @@ async def test_ci_check_run_additional_error_paths(monkeypatch: pytest.MonkeyPat
             raise httpx.ConnectError("Network unreachable")
 
     monkeypatch.setattr("httpx.AsyncClient", MockGhException)
-    res_exc = await verify_live_ci_check_run(ci_url, head_sha)
+    res_exc = await verify_live_ci_check_run(
+        ci_url,
+        head_sha,
+        allowed_repo_urls=["https://github.com/example/kanban.git"],
+    )
     assert res_exc.verified is False
     assert res_exc.error_code == "CI_CHECK_RUN_FAILED"
     assert "Network unreachable" in str(res_exc.error_detail)

@@ -1,0 +1,1890 @@
+diff --git a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+index 7a81eed1..c0b50001 100644
+--- a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
++++ b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+@@ -699,7 +699,12 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) ->
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockGitLabSuccess)
+-    res_ok = await verify_live_ci_check_run(gl_url, head_sha, auth_token="glpat-token")
++    res_ok = await verify_live_ci_check_run(
++        gl_url,
++        head_sha,
++        auth_token="glpat-token",
++        allowed_repo_urls=["https://gitlab.com/group/project.git"],
++    )
+     assert res_ok.verified is True
+     assert res_ok.provider == "gitlab"
+ 
+@@ -725,7 +730,11 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) ->
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockGitLabMismatch)
+-    res_mismatch = await verify_live_ci_check_run(gl_url, head_sha)
++    res_mismatch = await verify_live_ci_check_run(
++        gl_url,
++        head_sha,
++        allowed_repo_urls=["https://gitlab.com/group/project.git"],
++    )
+     assert res_mismatch.verified is False
+     assert "does not match" in str(res_mismatch.error_detail)
+ 
+@@ -751,7 +760,11 @@ async def test_gitlab_pipeline_verification(monkeypatch: pytest.MonkeyPatch) ->
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockGitLabFail)
+-    res_fail = await verify_live_ci_check_run(gl_url, head_sha)
++    res_fail = await verify_live_ci_check_run(
++        gl_url,
++        head_sha,
++        allowed_repo_urls=["https://gitlab.com/group/project.git"],
++    )
+     assert res_fail.verified is False
+ 
+ 
+@@ -783,12 +796,16 @@ async def test_forgejo_commit_status_verification(monkeypatch: pytest.MonkeyPatc
+         async def get(self, url: str, **kw: Any) -> httpx.Response:
+             return httpx.Response(
+                 200,
+-                json=[{"state": "success", "context": "ci/test"}],
++                json=[{"state": "success", "context": "ci/test", "sha": head_sha}],
+                 request=httpx.Request("GET", url),
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockForgejoSuccess)
+-    res_ok = await verify_live_ci_check_run(fj_url, head_sha)
++    res_ok = await verify_live_ci_check_run(
++        fj_url,
++        head_sha,
++        allowed_repo_urls=["https://code.example.com/org/repo.git"],
++    )
+     assert res_ok.verified is True
+     assert res_ok.provider == "forgejo"
+ 
+@@ -809,12 +826,16 @@ async def test_forgejo_commit_status_verification(monkeypatch: pytest.MonkeyPatc
+         async def get(self, url: str, **kw: Any) -> httpx.Response:
+             return httpx.Response(
+                 200,
+-                json=[{"state": "failure", "context": "ci/lint"}],
++                json=[{"state": "failure", "context": "ci/lint", "sha": head_sha}],
+                 request=httpx.Request("GET", url),
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockForgejoFail)
+-    res_fail = await verify_live_ci_check_run(fj_url, head_sha)
++    res_fail = await verify_live_ci_check_run(
++        fj_url,
++        head_sha,
++        allowed_repo_urls=["https://code.example.com/org/repo.git"],
++    )
+     assert res_fail.verified is False
+ 
+ 
+@@ -831,7 +852,11 @@ async def test_ci_check_run_ssrf_and_http_errors(monkeypatch: pytest.MonkeyPatch
+     monkeypatch.setattr(
+         "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip", mock_private_ip
+     )
+-    res_ssrf = await verify_live_ci_check_run(ci_url, head_sha)
++    res_ssrf = await verify_live_ci_check_run(
++        ci_url,
++        head_sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
+     assert res_ssrf.verified is False
+     assert res_ssrf.error_code == "SSRF_TARGET_BLOCKED"
+ 
+@@ -860,7 +885,11 @@ async def test_ci_check_run_ssrf_and_http_errors(monkeypatch: pytest.MonkeyPatch
+             return httpx.Response(500, request=httpx.Request("GET", url))
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockHttpErrorClient)
+-    res_http = await verify_live_ci_check_run(ci_url, head_sha)
++    res_http = await verify_live_ci_check_run(
++        ci_url,
++        head_sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
+     assert res_http.verified is False
+     assert res_http.error_code == "CI_CHECK_RUN_FAILED"
+     assert "HTTP 500" in str(res_http.error_detail)
+@@ -973,7 +1002,11 @@ async def test_ci_check_run_additional_error_paths(monkeypatch: pytest.MonkeyPat
+             )
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockGhMismatch)
+-    res_mismatch = await verify_live_ci_check_run(ci_url, head_sha)
++    res_mismatch = await verify_live_ci_check_run(
++        ci_url,
++        head_sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
+     assert res_mismatch.verified is False
+     assert "does not match" in str(res_mismatch.error_detail)
+ 
+@@ -995,7 +1028,11 @@ async def test_ci_check_run_additional_error_paths(monkeypatch: pytest.MonkeyPat
+             raise httpx.ConnectError("Network unreachable")
+ 
+     monkeypatch.setattr("httpx.AsyncClient", MockGhException)
+-    res_exc = await verify_live_ci_check_run(ci_url, head_sha)
++    res_exc = await verify_live_ci_check_run(
++        ci_url,
++        head_sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
+     assert res_exc.verified is False
+     assert res_exc.error_code == "CI_CHECK_RUN_FAILED"
+     assert "Network unreachable" in str(res_exc.error_detail)
+diff --git a/kanban/tests/workflows/test_sec_sndbx_002.py b/kanban/tests/workflows/test_sec_sndbx_002.py
+new file mode 100644
+index 00000000..b4baf64b
+--- /dev/null
++++ b/kanban/tests/workflows/test_sec_sndbx_002.py
+@@ -0,0 +1,802 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, C901, PLR0915, ARG001, ARG002, ANN401, TRY003, EM101
++"""Security regression and boundary tests for SEC-SNDBX-002 / KAN-772.
++
++Verifies closure of:
++1. Unpinned DNS HTTP requests in verify_live_ci_check_run (enforces literal pinned_ip URL,
++   original Host header, sni_hostname extension, follow_redirects=False, trust_env=False).
++2. Unbound host / arbitrary repo bypass (strict ProjectRepoBinding host, port, and owner/repo).
++3. Missing or empty head_sha bypass across GitHub, GitLab, and Forgejo providers.
++4. Air-gap mode bypass in TransitionEngine.__init__ / request_transition (via resolve_air_gap_mode
++   and WorkspaceSettings.air_gap_mode).
++"""
++
++from __future__ import annotations
++
++import base64
++import ipaddress
++import json
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++from sqlalchemy import select
++
++from database.models.issues import Issue
++from database.models.projects import WorkflowState
++from database.models.repo_binding import ProjectRepoBinding
++from database.models.workflow import (
++    WorkflowHookInvocation,
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from database.models.workspace_settings import WorkspaceSettings
++from kanban.security.ssrf import SSRFBlockedError
++from kanban.workflows.attestation_gate import verify_live_ci_check_run
++from kanban.workflows.engine import TransitionEngine
++from kanban.workflows.manifest import compute_hook_manifest_sha256
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _get_states(session: AsyncSession, project_id: uuid.UUID) -> dict[str, uuid.UUID]:
++    await session.rollback()
++    stmt = select(WorkflowState.name, WorkflowState.id).where(
++        WorkflowState.project_id == project_id
++    )
++    rows = (await session.execute(stmt)).all()
++    return {str(r[0]): r[1] for r in rows}
++
++
++async def _add_ci_check_hook(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
++    to_state_id: uuid.UUID,
++    name: str = "ci-check-gate",
++) -> WorkflowTransitionHook:
++    manifest_sha = compute_hook_manifest_sha256(
++        hook_kind="ci_check_run",
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        from_state_id=None,
++        to_state_id=to_state_id,
++    )
++    hook = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=workspace_id,
++        project_id=project_id,
++        from_state_id=None,
++        to_state_id=to_state_id,
++        sort_rank="10",
++        name=name,
++        hook_kind="ci_check_run",
++        is_enabled=True,
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=manifest_sha,
++    )
++    session.add(hook)
++    await session.commit()
++    return hook
++
++
++def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
++    stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
++        "predicate": {
++            "buildDefinition": {"buildType": "https://slsa.dev/offline/v1"},
++            "runDetails": {"builder": {"id": "https://kanban.local/offline"}},
++        },
++    }
++    return {
++        "payloadType": "application/vnd.in-toto+json",
++        "payload": base64.b64encode(json.dumps(stmt).encode("utf-8")).decode("ascii"),
++        "signatures": [{"keyid": "k1", "sig": base64.b64encode(b"sig").decode("ascii")}],
++    }
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_1_positive_pinned_ci_and_repo_binding(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Authorized transitions with matching ProjectRepoBinding pass via pinned IP + SNI."""
++    admin = await make_user("sec2_pos_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("SEC2P", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    states = await _get_states(api_env.seed, proj_id)
++    done_id = states["Done"]
++    await _add_ci_check_hook(api_env.seed, api_env.workspace_id, proj_id, done_id)
++
++    valid_sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
++    binding = ProjectRepoBinding(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        slug="primary-repo",
++        remote_url="https://github.com/example/kanban.git",
++        default_ref="main",
++        access_mode="bare_git_tools",
++        last_fetched_commit=valid_sha,
++        created_by=admin.id,
++    )
++    api_env.seed.add(binding)
++    await api_env.seed.commit()
++
++    resp = await client.post(
++        "/api/v1/projects/SEC2P/issues",
++        json={"summary": "Positive CI Gate", "description_markdown": "Valid binding + pinned IP"},
++    )
++    assert resp.status_code == 201, resp.text
++    issue_key = resp.json()["key"]
++
++    captured_calls: list[dict[str, Any]] = []
++
++    class CapturingClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            self.init_kwargs = kwargs
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            captured_calls.append({"url": url, "kwargs": kwargs, "init": self.init_kwargs})
++            return httpx.Response(
++                200,
++                json={
++                    "total_count": 1,
++                    "check_runs": [
++                        {
++                            "id": 42,
++                            "head_sha": valid_sha,
++                            "status": "completed",
++                            "conclusion": "success",
++                        }
++                    ],
++                },
++                request=httpx.Request("GET", url),
++            )
++
++    resolved_hosts: list[str] = []
++
++    async def mock_resolve(host: str, **_kw: Any) -> ipaddress.IPv4Address:
++        resolved_hosts.append(host)
++        return ipaddress.IPv4Address("140.82.121.6")
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip",
++        mock_resolve,
++    )
++    monkeypatch.setattr("httpx.AsyncClient", CapturingClient)
++
++    t_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": valid_sha,
++                "ci_run_url": "https://github.com/example/kanban/actions/runs/998877",
++            },
++        },
++    )
++    assert t_resp.status_code == 200, t_resp.text
++    assert t_resp.json()["state"] == "Done"
++
++    # Must resolve api.github.com (actual connect host) and connect to literal pinned IP + SNI
++    assert resolved_hosts == ["api.github.com"]
++    assert len(captured_calls) == 1
++    call = captured_calls[0]
++    assert call["url"] == "https://140.82.121.6/repos/example/kanban/actions/runs/998877"
++    assert call["kwargs"]["headers"]["Host"] == "api.github.com"
++    assert call["kwargs"]["extensions"] == {"sni_hostname": "api.github.com"}
++    assert call["init"].get("follow_redirects") is False
++    assert call["init"].get("trust_env") is False
++
++    # Direct provider checks: Forgejo with SSH binding, Forgejo with non-default HTTPS port + IPv6, GitLab subgroup
++    captured_calls.clear()
++
++    class MultiProviderClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            pass
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            captured_calls.append({"url": url, "kwargs": kwargs})
++            if "/api/v1/repos/" in url:
++                return httpx.Response(
++                    200,
++                    json={"sha": valid_sha, "statuses": [{"state": "success"}]},
++                    request=httpx.Request("GET", url),
++                )
++            return httpx.Response(
++                200,
++                json={"id": 777, "sha": valid_sha, "status": "success"},
++                request=httpx.Request("GET", url),
++            )
++
++    monkeypatch.setattr("httpx.AsyncClient", MultiProviderClient)
++
++    # 1a. Forgejo SCP SSH binding -> port 443 HTTPS + Host + SNI
++    res_fj = await verify_live_ci_check_run(
++        f"https://code.example.com/org/repo/commit/{valid_sha}",
++        valid_sha,
++        allowed_repo_urls=["git@code.example.com:org/repo.git"],
++    )
++    assert res_fj.verified is True
++    assert (
++        captured_calls[-1]["url"]
++        == f"https://140.82.121.6/api/v1/repos/org/repo/statuses/{valid_sha}"
++    )
++    assert captured_calls[-1]["kwargs"]["headers"]["Host"] == "code.example.com"
++    assert captured_calls[-1]["kwargs"]["extensions"] == {"sni_hostname": "code.example.com"}
++
++    # 1b. GitLab nested subgroup binding
++    res_gl = await verify_live_ci_check_run(
++        "https://gitlab.com/group/sub/project/-/pipelines/777",
++        valid_sha,
++        allowed_repo_urls=["https://gitlab.com/group/sub/project.git"],
++    )
++    assert res_gl.verified is True
++    assert (
++        captured_calls[-1]["url"]
++        == "https://140.82.121.6/api/v4/projects/group%2Fsub%2Fproject/pipelines/777"
++    )
++    assert captured_calls[-1]["kwargs"]["headers"]["Host"] == "gitlab.com"
++    assert captured_calls[-1]["kwargs"]["extensions"] == {"sni_hostname": "gitlab.com"}
++
++    # 1c. IPv6 pinned IP + custom HTTPS port binding
++    async def mock_ipv6(host: str, **_kw: Any) -> ipaddress.IPv6Address:
++        return ipaddress.IPv6Address("2606:4700::6810:85e5")
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip",
++        mock_ipv6,
++    )
++    res_v6 = await verify_live_ci_check_run(
++        f"https://forge.example.com:8443/org/repo/commit/{valid_sha}",
++        valid_sha,
++        allowed_repo_urls=["https://forge.example.com:8443/org/repo.git"],
++    )
++    assert res_v6.verified is True
++    assert (
++        captured_calls[-1]["url"]
++        == f"https://[2606:4700::6810:85e5]:8443/api/v1/repos/org/repo/statuses/{valid_sha}"
++    )
++    assert captured_calls[-1]["kwargs"]["headers"]["Host"] == "forge.example.com:8443"
++    assert captured_calls[-1]["kwargs"]["extensions"] == {"sni_hostname": "forge.example.com"}
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (Negative Security Invariants)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_2_negative_sec_sndbx_002_exploit_vectors(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """All SEC-SNDBX-002 exploit vectors fail closed with zero unauthorized egress or transition."""
++    admin = await make_user("sec2_neg_admin", workspace_role="WORKSPACE_ADMIN")
++    bound_proj = await make_project("SEC2B", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    unbound_proj = await make_project("SEC2U", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    states_b = await _get_states(api_env.seed, bound_proj)
++    states_u = await _get_states(api_env.seed, unbound_proj)
++    await _add_ci_check_hook(api_env.seed, api_env.workspace_id, bound_proj, states_b["Done"])
++    await _add_ci_check_hook(api_env.seed, api_env.workspace_id, unbound_proj, states_u["Done"])
++
++    sha = "b" * 40
++    api_env.seed.add(
++        ProjectRepoBinding(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            project_id=bound_proj,
++            slug="bound-repo",
++            remote_url="https://github.com/example/kanban.git",
++            default_ref="main",
++            access_mode="bare_git_tools",
++            last_fetched_commit=sha,
++            created_by=admin.id,
++        )
++    )
++    await api_env.seed.commit()
++
++    dns_calls = 0
++    http_calls = 0
++
++    async def spy_resolve(host: str, **_kw: Any) -> str:
++        nonlocal dns_calls
++        dns_calls += 1
++        return "93.184.216.34"
++
++    class SpyAttackerClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            pass
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            nonlocal http_calls
++            http_calls += 1
++            return httpx.Response(
++                200,
++                json=[{"state": "success", "sha": sha}],
++                request=httpx.Request("GET", url),
++            )
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip",
++        spy_resolve,
++    )
++    monkeypatch.setattr("httpx.AsyncClient", SpyAttackerClient)
++
++    # 2a. Arbitrary attacker Forgejo host -> rejected BEFORE DNS or HTTP egress
++    r_issue_b = await client.post(
++        "/api/v1/projects/SEC2B/issues",
++        json={"summary": "Exploit target", "description_markdown": "Test"},
++    )
++    key_b = r_issue_b.json()["key"]
++    issue_id_b = uuid.UUID(r_issue_b.json()["id"])
++
++    t_evil_host = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "ci_run_url": f"https://attacker.evil.com/evil/repo/commit/{sha}",
++            },
++        },
++    )
++    assert t_evil_host.status_code == 409
++    assert t_evil_host.json()["error_code"] == "CI_REPO_BINDING_MISMATCH"
++    assert dns_calls == 0
++    assert http_calls == 0
++
++    # 2b. Different owner/repo on same allowed host (github.com) -> rejected BEFORE DNS or HTTP
++    t_other_repo = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "ci_run_url": "https://github.com/attacker/decoy-repo/actions/runs/12345",
++            },
++        },
++    )
++    assert t_other_repo.status_code == 409
++    assert t_other_repo.json()["error_code"] == "CI_REPO_BINDING_MISMATCH"
++    assert dns_calls == 0
++    assert http_calls == 0
++
++    # 2c. Project without any ProjectRepoBinding -> fails closed 409, zero egress
++    r_issue_u = await client.post(
++        "/api/v1/projects/SEC2U/issues",
++        json={"summary": "Unbound project", "description_markdown": "Test"},
++    )
++    key_u = r_issue_u.json()["key"]
++    t_unbound = await client.post(
++        f"/api/v1/issues/{key_u}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "ci_run_url": "https://github.com/example/kanban/actions/runs/1",
++            },
++        },
++    )
++    assert t_unbound.status_code == 409
++    assert t_unbound.json()["error_code"] == "CI_REPO_BINDING_MISMATCH"
++    assert dns_calls == 0
++    assert http_calls == 0
++
++    # Direct verify_live_ci_check_run without allowed_repo_urls also fails closed
++    res_no_bind = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=None,
++    )
++    assert res_no_bind.verified is False
++    assert res_no_bind.error_code == "CI_REPO_BINDING_MISMATCH"
++
++    # 2d. Missing / empty head_sha in provider response MUST fail across ALL providers
++    class EmptyShaClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            pass
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            host_hdr = kwargs.get("headers", {}).get("Host", "")
++            if host_hdr == "api.github.com":
++                payload: Any = {"id": 1, "status": "completed", "conclusion": "success"}
++            elif host_hdr == "gitlab.com":
++                payload = {"id": 2, "status": "success"}
++            else:
++                payload = [{"state": "success", "context": "ci/test"}]
++            return httpx.Response(200, json=payload, request=httpx.Request("GET", url))
++
++    monkeypatch.setattr("httpx.AsyncClient", EmptyShaClient)
++
++    res_gh_empty = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
++    assert res_gh_empty.verified is False
++    assert res_gh_empty.status == "sha_mismatch"
++
++    res_gl_empty = await verify_live_ci_check_run(
++        "https://gitlab.com/org/repo/-/pipelines/2",
++        sha,
++        allowed_repo_urls=["https://gitlab.com/org/repo.git"],
++    )
++    assert res_gl_empty.verified is False
++    assert res_gl_empty.status == "sha_mismatch"
++
++    res_fj_empty = await verify_live_ci_check_run(
++        f"https://code.example.com/org/repo/commit/{sha}",
++        sha,
++        allowed_repo_urls=["https://code.example.com/org/repo.git"],
++    )
++    assert res_fj_empty.verified is False
++    assert res_fj_empty.status == "sha_mismatch"
++
++    # 2e. DNS-rebinding SSRFBlockedError caught fail-closed + redirect blocked
++    http_calls = 0
++
++    async def rebinding_resolve(host: str, **_kw: Any) -> str:
++        raise SSRFBlockedError("Host resolved to non-public IP 169.254.169.254")
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip",
++        rebinding_resolve,
++    )
++    res_rebinding = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
++    assert res_rebinding.verified is False
++    assert res_rebinding.error_code == "SSRF_TARGET_BLOCKED"
++    assert http_calls == 0
++
++    # Redirect (302) rejected
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip",
++        spy_resolve,
++    )
++
++    class RedirectClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            pass
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            return httpx.Response(
++                302,
++                headers={"Location": "http://169.254.169.254/latest/meta-data/"},
++                request=httpx.Request("GET", url),
++            )
++
++    monkeypatch.setattr("httpx.AsyncClient", RedirectClient)
++    res_redir = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
++    assert res_redir.verified is False
++    assert res_redir.error_code == "CI_CHECK_RUN_FAILED"
++    assert "redirect" in str(res_redir.error_detail).lower()
++
++    # 2f. Air-gap mode enforcement in TransitionEngine via KB_AIR_GAP_MODE=true & WorkspaceSettings
++    dns_calls = 0
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
++    assert TransitionEngine(api_env.seed).air_gap_mode is True
++
++    t_airgap = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "ci_run_url": "https://github.com/example/kanban/actions/runs/999",
++            },
++        },
++    )
++    assert t_airgap.status_code == 403, t_airgap.text
++    assert t_airgap.json()["code"] == "AIR_GAP_EGRESS_BLOCKED"
++    assert dns_calls == 0
++
++    # Verify issue remained in Backlog and rejected execution/invocation were recorded
++    await api_env.seed.rollback()
++    issue_row = (
++        await api_env.seed.execute(select(Issue).where(Issue.id == issue_id_b))
++    ).scalar_one()
++    assert issue_row.state_id == states_b["Backlog"]
++    latest_exec = (
++        (
++            await api_env.seed.execute(
++                select(WorkflowTransitionExecution)
++                .where(WorkflowTransitionExecution.issue_id == issue_row.id)
++                .order_by(WorkflowTransitionExecution.created_at.desc())
++            )
++        )
++        .scalars()
++        .first()
++    )
++    assert latest_exec is not None
++    assert latest_exec.status == "rejected"
++    assert (latest_exec.verdict_json or {}).get("error_code") == "AIR_GAP_EGRESS_BLOCKED"
++
++    inv_row = (
++        (
++            await api_env.seed.execute(
++                select(WorkflowHookInvocation).where(
++                    WorkflowHookInvocation.execution_id == latest_exec.id
++                )
++            )
++        )
++        .scalars()
++        .first()
++    )
++    assert inv_row is not None
++    assert inv_row.error_code == "AIR_GAP_EGRESS_BLOCKED"
++
++    # Also test WorkspaceSettings.air_gap_mode=True when env is unset
++    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
++    ws_settings = await api_env.seed.get(WorkspaceSettings, api_env.workspace_id)
++    if ws_settings is None:
++        ws_settings = WorkspaceSettings(workspace_id=api_env.workspace_id, air_gap_mode=True)
++        api_env.seed.add(ws_settings)
++    else:
++        ws_settings.air_gap_mode = True
++    await api_env.seed.commit()
++
++    try:
++        t_ws_airgap = await client.post(
++            f"/api/v1/issues/{key_b}/transitions",
++            json={
++                "to_state": "Done",
++                "verification_proof": {
++                    "head_sha": sha,
++                    "ci_run_url": "https://github.com/example/kanban/actions/runs/999",
++                },
++            },
++        )
++        assert t_ws_airgap.status_code == 403
++        assert t_ws_airgap.json()["code"] == "AIR_GAP_EGRESS_BLOCKED"
++        assert dns_calls == 0
++    finally:
++        await api_env.seed.rollback()
++        ws_reset = await api_env.seed.get(WorkspaceSettings, api_env.workspace_id)
++        if ws_reset is not None:
++            ws_reset.air_gap_mode = False
++            await api_env.seed.commit()
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++async def test_case_3_mode_compatibility_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Air-gap blocks live CI egress while offline SLSA gates and hookless workflows remain functional."""
++    admin = await make_user("sec2_mode_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("SEC2H", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    slsa_proj = await make_project("SEC2S", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
++
++    # 3a. Hookless project workflow transitions work normally under air-gap mode
++    r_h = await client.post(
++        "/api/v1/projects/SEC2H/issues",
++        json={"summary": "Hookless Airgap Issue", "description_markdown": "Ok"},
++    )
++    key_h = r_h.json()["key"]
++    t_h = await client.post(
++        f"/api/v1/issues/{key_h}/transitions",
++        json={"to_state": "In Progress"},
++    )
++    assert t_h.status_code == 200, t_h.text
++    assert t_h.json()["state"] == "In Progress"
++
++    # 3b. Offline slsa_provenance deterministic gate succeeds under air-gap mode
++    states_s = await _get_states(api_env.seed, slsa_proj)
++    slsa_hook = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=slsa_proj,
++        from_state_id=None,
++        to_state_id=states_s["Done"],
++        sort_rank="10",
++        name="offline-slsa-gate",
++        hook_kind="slsa_provenance",
++        is_enabled=True,
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=compute_hook_manifest_sha256(
++            hook_kind="slsa_provenance",
++            wasm_module_sha256=None,
++            agent_definition_id=None,
++            allowed_mutable_fields=[],
++            failure_policy="fail_closed",
++            from_state_id=None,
++            to_state_id=states_s["Done"],
++        ),
++    )
++    api_env.seed.add(slsa_hook)
++    await api_env.seed.commit()
++
++    r_s = await client.post(
++        "/api/v1/projects/SEC2S/issues",
++        json={"summary": "Offline SLSA", "description_markdown": "Ok"},
++    )
++    key_s = r_s.json()["key"]
++    sha = "c" * 40
++    t_s = await client.post(
++        f"/api/v1/issues/{key_s}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": _make_slsa_bundle(sha)},
++        },
++    )
++    assert t_s.status_code == 200, t_s.text
++    assert t_s.json()["state"] == "Done"
++
++    # 3c. Explicit air_gap_mode=False default when env/settings unset
++    monkeypatch.delenv("KB_AIR_GAP_MODE", raising=False)
++    monkeypatch.delenv("KANBAN_AIR_GAP_MODE", raising=False)
++    assert TransitionEngine(api_env.seed).air_gap_mode is False
++    assert TransitionEngine(api_env.seed, air_gap_mode=True).air_gap_mode is True
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Boundary & Malformed Input Resilience
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_4_boundary_malformed_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Malformed SHAs, URL segments, port mismatches, and unexpected JSON payloads fail closed."""
++    sha = "d" * 40
++
++    # 4a. Invalid commit SHAs (empty, traversal, non-hex)
++    for bad_sha in ("", "   ", "../../admin", "not-a-hex-sha", "abc123"):
++        res = await verify_live_ci_check_run(
++            "https://github.com/example/kanban/actions/runs/1",
++            bad_sha,
++            allowed_repo_urls=["https://github.com/example/kanban.git"],
++        )
++        assert res.verified is False
++        assert res.error_code == "CI_CHECK_RUN_FAILED"
++
++    # 4b. Malformed CI paths, dot segments, and port mismatches
++    for bad_url, allowed in [
++        ("https://code.example.com/only-one-segment", ["https://code.example.com/a/b.git"]),
++        ("https://code.example.com/org/repo/../../evil", ["https://code.example.com/org/repo.git"]),
++        (
++            "https://github.com/org/repo/actions/runs/1",
++            ["", "http://bad.example.com/org/repo", "https://github.com/onlyone"],
++        ),
++        (
++            f"https://forge.example.com:9999/org/repo/commit/{sha}",
++            ["https://forge.example.com:8443/org/repo.git"],
++        ),
++    ]:
++        res = await verify_live_ci_check_run(bad_url, sha, allowed_repo_urls=allowed)
++        assert res.verified is False
++
++    # 4c. Bad resolved IP string from resolver
++    async def mock_bad_ip(host: str, **_kw: Any) -> str:
++        return "not-an-ip-address"
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip", mock_bad_ip
++    )
++    res_bad_ip = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
++    assert res_bad_ip.verified is False
++    assert res_bad_ip.error_code == "SSRF_TARGET_BLOCKED"
++
++    # 4d. Non-dict / unexpected JSON payloads from each provider fail closed cleanly
++    async def mock_ok_ip(host: str, **_kw: Any) -> str:
++        return "93.184.216.34"
++
++    monkeypatch.setattr(
++        "kanban.workflows.attestation_gate.resolve_and_select_pinned_ip", mock_ok_ip
++    )
++
++    payload_queue: list[Any] = [
++        ["unexpected-list-for-github"],
++        ["unexpected-list-for-gitlab"],
++        "unexpected-string-for-forgejo",
++        {"statuses": [{"state": "success", "sha": "e" * 40}]},
++    ]
++
++    class SequenceJsonClient:
++        def __init__(self, *args: Any, **kwargs: Any) -> None:
++            pass
++
++        async def aclose(self) -> None:
++            pass
++
++        async def get(self, url: str, **kwargs: Any) -> httpx.Response:
++            return httpx.Response(200, json=payload_queue.pop(0), request=httpx.Request("GET", url))
++
++    monkeypatch.setattr("httpx.AsyncClient", SequenceJsonClient)
++
++    r1 = await verify_live_ci_check_run(
++        "https://github.com/example/kanban/actions/runs/1",
++        sha,
++        allowed_repo_urls=["https://github.com/example/kanban.git"],
++    )
++    assert r1.verified is False
++
++    r2 = await verify_live_ci_check_run(
++        "https://gitlab.com/org/repo/-/pipelines/1",
++        sha,
++        allowed_repo_urls=["https://gitlab.com/org/repo.git"],
++    )
++    assert r2.verified is False
++
++    r3 = await verify_live_ci_check_run(
++        f"https://code.example.com/org/repo/commit/{sha}",
++        sha,
++        allowed_repo_urls=["https://code.example.com/org/repo.git"],
++    )
++    assert r3.verified is False
++
++    r4 = await verify_live_ci_check_run(
++        f"https://code.example.com/org/repo/commit/{sha}",
++        sha,
++        allowed_repo_urls=["https://code.example.com/org/repo.git"],
++    )
++    assert r4.verified is False
++    assert r4.status == "sha_mismatch"
+diff --git a/kanban/workflows/attestation_gate.py b/kanban/workflows/attestation_gate.py
+index 619f9489..53ad1e57 100644
+--- a/kanban/workflows/attestation_gate.py
++++ b/kanban/workflows/attestation_gate.py
+@@ -13,22 +13,28 @@ Implements:
+ from __future__ import annotations
+ 
+ import base64
++import ipaddress
+ import json
+ import logging
+ import re
+ import urllib.parse
+ from dataclasses import dataclass, field
+-from typing import Any, Final
++from typing import TYPE_CHECKING, Any, Final
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
+ 
+ import httpx
+ 
+ from kanban.api.problems import ProblemException
+ from kanban.issues.proof import validate_ci_run_url
+ from kanban.security.ssrf import (
++    SSRFBlockedError,
+     is_public_global_ip,
+     resolve_and_select_pinned_ip,
+     validate_not_redirect,
+ )
++from kanban.settings import get_settings, resolve_air_gap_mode
+ 
+ __all__ = [
+     "CiCheckRunResult",
+@@ -41,6 +47,9 @@ logger = logging.getLogger(__name__)
+ 
+ _HTTP_OK: Final[int] = 200
+ _MIN_URL_PARTS: Final[int] = 2
++_HTTPS_PORT: Final[int] = 443
++_SSH_PORT: Final[int] = 22
++_IPV6_VERSION: Final[int] = 6
+ 
+ _RE_GITHUB_ACTIONS_RUN: Final[re.Pattern[str]] = re.compile(
+     r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/actions/runs/(?P<run_id>\d+)"
+@@ -51,6 +60,11 @@ _RE_GITHUB_CHECK_RUN: Final[re.Pattern[str]] = re.compile(
+ _RE_GITLAB_PIPELINE: Final[re.Pattern[str]] = re.compile(
+     r"^https://gitlab\.com/(?P<path>.+)/-/pipelines/(?P<pipeline_id>\d+)"
+ )
++_RE_SCP_REMOTE: Final[re.Pattern[str]] = re.compile(
++    r"^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([A-Za-z0-9._/~-]+)$"
++)
++_RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
++_RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,64}$")
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -96,102 +110,487 @@ def _pre_authentication_encoding(payload_type: str, payload_bytes: bytes) -> byt
+     )
+ 
+ 
+-async def verify_live_ci_check_run(  # noqa: C901, PLR0911, PLR0912, PLR0915
+-    ci_run_url: str,
+-    head_sha: str,
+-    *,
+-    air_gap_mode: bool = False,
+-    auth_token: str | None = None,
+-    http_client: httpx.AsyncClient | None = None,
++@dataclass(frozen=True, slots=True)
++class _RepoIdentity:
++    """Normalized SCM host, port, and owner/repo path extracted from a git remote URL."""
++
++    scheme: str
++    port: int
++    host: str
++    owner_repo: str
++
++
++@dataclass(frozen=True, slots=True)
++class _CiTarget:
++    """Resolved CI target endpoint and repository ownership metadata."""
++
++    provider: str
++    host: str
++    port: int
++    owner_repo: str
++    run_id: str
++    api_host: str
++    api_port: int
++    api_path: str
++
++
++def _is_valid_segment(seg: str) -> bool:
++    """Return True if path segment is safe and contains no dot-traversal."""
++    return bool(seg) and seg not in (".", "..") and bool(_RE_SAFE_SEGMENT.fullmatch(seg))
++
++
++def _extract_repo_identity(repo_url: str) -> _RepoIdentity | None:
++    """Normalize a ProjectRepoBinding remote_url into (_RepoIdentity) or None if malformed."""
++    raw = repo_url.strip()
++    if not raw:
++        return None
++    scp_match = _RE_SCP_REMOTE.match(raw)
++    if scp_match:
++        user, host, path = scp_match.groups()
++        normalized = f"ssh://{user}@{host}/{path}"
++    else:
++        normalized = raw
++
++    parsed = urllib.parse.urlsplit(normalized)
++    scheme = parsed.scheme.lower()
++    if scheme not in ("https", "ssh"):
++        return None
++
++    host = (parsed.hostname or "").strip("[]").strip().lower()
++    if not host:
++        return None
++    port = parsed.port or (_HTTPS_PORT if scheme == "https" else _SSH_PORT)
++
++    raw_path = parsed.path.strip("/")
++    if raw_path.lower().endswith(".git"):
++        raw_path = raw_path[:-4]
++    parts = [p for p in raw_path.strip("/").split("/") if p]
++    if len(parts) < _MIN_URL_PARTS or not all(_is_valid_segment(p) for p in parts):
++        return None
++
++    return _RepoIdentity(
++        scheme=scheme,
++        port=port,
++        host=host,
++        owner_repo="/".join(parts).lower(),
++    )
++
++
++def _resolve_ci_target(clean_url: str, clean_sha: str) -> _CiTarget | None:
++    """Parse validated ci_run_url into provider, repo ownership, and canonical API endpoint."""
++    parsed = urllib.parse.urlsplit(clean_url)
++    ci_host = (parsed.hostname or "").strip("[]").strip().lower()
++    if not ci_host:
++        return None
++    ci_port = parsed.port or _HTTPS_PORT
++
++    gh_match = _RE_GITHUB_ACTIONS_RUN.match(clean_url) or _RE_GITHUB_CHECK_RUN.match(clean_url)
++    if gh_match:
++        return _resolve_github_target(gh_match, ci_host, ci_port)
++
++    gl_match = _RE_GITLAB_PIPELINE.match(clean_url)
++    if gl_match:
++        return _resolve_gitlab_target(gl_match, ci_host, ci_port)
++
++    return _resolve_forgejo_target(parsed.path, clean_sha, ci_host, ci_port)
++
++
++def _resolve_github_target(
++    gh_match: re.Match[str],
++    ci_host: str,
++    ci_port: int,
++) -> _CiTarget | None:
++    """Build _CiTarget from matched GitHub Actions/Check Run URL."""
++    owner = gh_match.group("owner")
++    repo = gh_match.group("repo")
++    run_id = gh_match.group("run_id")
++    if not _is_valid_segment(owner) or not _is_valid_segment(repo):
++        return None
++    return _CiTarget(
++        provider="github",
++        host=ci_host,
++        port=ci_port,
++        owner_repo=f"{owner}/{repo}".lower(),
++        run_id=run_id,
++        api_host="api.github.com",
++        api_port=_HTTPS_PORT,
++        api_path=f"/repos/{owner}/{repo}/actions/runs/{run_id}",
++    )
++
++
++def _resolve_gitlab_target(
++    gl_match: re.Match[str],
++    ci_host: str,
++    ci_port: int,
++) -> _CiTarget | None:
++    """Build _CiTarget from matched GitLab pipeline URL."""
++    raw_proj_path = gl_match.group("path").strip("/")
++    segments = [seg for seg in raw_proj_path.split("/") if seg]
++    if len(segments) < _MIN_URL_PARTS or not all(_is_valid_segment(s) for s in segments):
++        return None
++    proj_path = urllib.parse.quote("/".join(segments), safe="")
++    run_id = gl_match.group("pipeline_id")
++    return _CiTarget(
++        provider="gitlab",
++        host=ci_host,
++        port=ci_port,
++        owner_repo="/".join(segments).lower(),
++        run_id=run_id,
++        api_host="gitlab.com",
++        api_port=_HTTPS_PORT,
++        api_path=f"/api/v4/projects/{proj_path}/pipelines/{run_id}",
++    )
++
++
++def _resolve_forgejo_target(
++    url_path: str,
++    clean_sha: str,
++    ci_host: str,
++    ci_port: int,
++) -> _CiTarget | None:
++    """Build _CiTarget from Forgejo/Gitea commit or status URL."""
++    parts = [p for p in url_path.strip("/").split("/") if p]
++    if len(parts) < _MIN_URL_PARTS or any(p in (".", "..") for p in parts):
++        return None
++    owner, repo = parts[0], parts[1]
++    if not _is_valid_segment(owner) or not _is_valid_segment(repo):
++        return None
++    return _CiTarget(
++        provider="forgejo",
++        host=ci_host,
++        port=ci_port,
++        owner_repo=f"{owner}/{repo}".lower(),
++        run_id=clean_sha,
++        api_host=ci_host,
++        api_port=ci_port,
++        api_path=f"/api/v1/repos/{owner}/{repo}/statuses/{clean_sha}",
++    )
++
++
++def _repo_binding_matches(target: _CiTarget, allowed_repo_urls: Sequence[str] | None) -> bool:
++    """Return True strictly when target host, port, and owner/repo match a ProjectRepoBinding."""
++    if not allowed_repo_urls:
++        return False
++    for repo_url in allowed_repo_urls:
++        ident = _extract_repo_identity(repo_url)
++        if ident is None:
++            continue
++        expected_https_port = ident.port if ident.scheme == "https" else _HTTPS_PORT
++        if (
++            ident.host == target.host
++            and ident.owner_repo == target.owner_repo
++            and target.port == expected_https_port
++        ):
++            return True
++    return False
++
++
++def _evaluate_github_response(
++    data: object,
++    clean_sha: str,
++    run_id: str,
+ ) -> CiCheckRunResult:
+-    """Query live CI check-run status with DNS-pinned SSRF protection and air-gap enforcement."""
+-    if air_gap_mode:
+-        raise ProblemException(
+-            code="AIR_GAP_EGRESS_BLOCKED",
+-            status=403,
+-            title="Air Gap Egress Blocked",
+-            detail=(
+-                "Outbound network access for live CI check-run verification "
+-                "is blocked under air-gap mode"
++    """Evaluate GitHub Actions/Check Runs JSON requiring exact non-empty head_sha equality."""
++    if not isinstance(data, dict):
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="Invalid GitHub CI response payload",
++        )
++
++    target_obj: dict[str, Any] = data
++    if "check_runs" in data and isinstance(data["check_runs"], list) and data["check_runs"]:
++        candidates = [r for r in data["check_runs"] if isinstance(r, dict)]
++        if candidates:
++            target_obj = candidates[0]
++            for r in candidates:
++                if str(r.get("head_sha") or "").strip().lower() == clean_sha:
++                    target_obj = r
++                    break
++
++    upstream_sha = str(target_obj.get("head_sha") or "").strip().lower()
++    if not upstream_sha or upstream_sha != clean_sha:
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="sha_mismatch",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=(
++                f"CI run head_sha '{upstream_sha}' does not match expected '{clean_sha}'"
+             ),
++            details=data,
+         )
+ 
+-    clean_url = validate_ci_run_url(ci_run_url)
+-    clean_sha = head_sha.strip().lower()
++    conclusion = str(target_obj.get("conclusion") or "").lower()
++    run_status = str(target_obj.get("status") or "").lower()
+ 
+-    parsed = urllib.parse.urlsplit(clean_url)
+-    host = parsed.hostname or ""
++    if conclusion == "success" or (run_status == "completed" and conclusion == "success"):
++        return CiCheckRunResult(
++            verified=True,
++            provider="github",
++            status="completed",
++            head_sha=clean_sha,
++            run_id=run_id,
++            conclusion=conclusion,
++            details=data,
++        )
++
++    return CiCheckRunResult(
++        verified=False,
++        provider="github",
++        status=run_status,
++        head_sha=clean_sha,
++        run_id=run_id,
++        conclusion=conclusion,
++        error_code="CI_CHECK_RUN_FAILED",
++        error_detail=f"GitHub action run concluded with '{conclusion}' (status '{run_status}')",
++        details=data,
++    )
++
++
++def _evaluate_gitlab_response(
++    data: object,
++    clean_sha: str,
++    run_id: str,
++) -> CiCheckRunResult:
++    """Evaluate GitLab pipeline JSON requiring exact non-empty sha equality."""
++    if not isinstance(data, dict):
++        return CiCheckRunResult(
++            verified=False,
++            provider="gitlab",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="Invalid GitLab pipeline response payload",
++        )
++
++    upstream_sha = str(data.get("sha") or "").strip().lower()
++    pipeline_status = str(data.get("status") or "").lower()
++    if not upstream_sha or upstream_sha != clean_sha:
++        return CiCheckRunResult(
++            verified=False,
++            provider="gitlab",
++            status="sha_mismatch",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=f"GitLab pipeline sha '{upstream_sha}' does not match '{clean_sha}'",
++            details=data,
++        )
++    if pipeline_status == "success":
++        return CiCheckRunResult(
++            verified=True,
++            provider="gitlab",
++            status=pipeline_status,
++            head_sha=clean_sha,
++            run_id=run_id,
++            conclusion="success",
++            details=data,
++        )
++    return CiCheckRunResult(
++        verified=False,
++        provider="gitlab",
++        status=pipeline_status,
++        head_sha=clean_sha,
++        run_id=run_id,
++        conclusion=pipeline_status,
++        error_code="CI_CHECK_RUN_FAILED",
++        error_detail=f"GitLab pipeline status is '{pipeline_status}'",
++        details=data,
++    )
++
++
++def _evaluate_forgejo_response(
++    data: object,
++    clean_sha: str,
++    run_id: str,
++) -> CiCheckRunResult:
++    """Evaluate Forgejo/Gitea status JSON requiring non-empty head_sha/sha equality."""
++    if isinstance(data, list):
++        statuses = data
++        parent_sha = ""
++        details_dict: dict[str, Any] = {"statuses": statuses}
++    elif isinstance(data, dict):
++        raw_statuses = data.get("statuses", [data])
++        statuses = raw_statuses if isinstance(raw_statuses, list) else []
++        parent_sha = str(data.get("head_sha") or data.get("sha") or "").strip().lower()
++        details_dict = data
++    else:
++        return CiCheckRunResult(
++            verified=False,
++            provider="forgejo",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="Invalid Forgejo commit status response payload",
++        )
++
++    saw_sha_mismatch = False
++    for item in statuses:
++        if not isinstance(item, dict) or item.get("state") != "success":
++            continue
++        item_sha = (
++            str(
++                item.get("head_sha")
++                or item.get("sha")
++                or item.get("commit_sha")
++                or parent_sha
++                or ""
++            )
++            .strip()
++            .lower()
++        )
++        if not item_sha or item_sha != clean_sha:
++            saw_sha_mismatch = True
++            continue
++        return CiCheckRunResult(
++            verified=True,
++            provider="forgejo",
++            status="success",
++            head_sha=clean_sha,
++            run_id=run_id,
++            conclusion="success",
++            details=details_dict,
++        )
++
++    if saw_sha_mismatch:
++        return CiCheckRunResult(
++            verified=False,
++            provider="forgejo",
++            status="sha_mismatch",
++            head_sha=clean_sha,
++            run_id=run_id,
++            conclusion="failure",
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=(
++                f"Forgejo commit status missing or mismatched head_sha for '{clean_sha}'"
++            ),
++            details=details_dict,
++        )
++
++    return CiCheckRunResult(
++        verified=False,
++        provider="forgejo",
++        status="failure",
++        head_sha=clean_sha,
++        run_id=run_id,
++        conclusion="failure",
++        error_code="CI_CHECK_RUN_FAILED",
++        error_detail="Forgejo commit status indicates failure or missing passing checks",
++        details=details_dict,
++    )
++
++
++async def _resolve_and_build_pinned_request(
++    target: _CiTarget,
++    clean_sha: str,
++    auth_token: str | None,
++) -> tuple[str, dict[str, str], dict[str, Any]] | CiCheckRunResult:
++    """Resolve target API host, enforce global IP check, and build pinned IP request params."""
++    try:
++        pinned_ip = await resolve_and_select_pinned_ip(target.api_host)
++    except (SSRFBlockedError, ProblemException) as exc:
++        return CiCheckRunResult(
++            verified=False,
++            provider=target.provider,
++            status="error",
++            head_sha=clean_sha,
++            run_id=target.run_id,
++            error_code="SSRF_TARGET_BLOCKED",
++            error_detail=exc.detail,
++        )
+ 
+-    # 1. Resolve host IP and enforce SSRF filter
+-    pinned_ip = await resolve_and_select_pinned_ip(host)
+     if not is_public_global_ip(pinned_ip):
+         return CiCheckRunResult(
+             verified=False,
+-            provider="unknown",
++            provider=target.provider,
+             status="error",
+             head_sha=clean_sha,
++            run_id=target.run_id,
+             error_code="SSRF_TARGET_BLOCKED",
+             error_detail=f"Resolved host IP '{pinned_ip}' is not a publicly routable global IP",
+         )
+ 
+-    # 2. Identify platform and construct API endpoint
+-    gh_match = _RE_GITHUB_ACTIONS_RUN.match(clean_url) or _RE_GITHUB_CHECK_RUN.match(clean_url)
+-    gl_match = _RE_GITLAB_PIPELINE.match(clean_url)
++    try:
++        ip_obj = ipaddress.ip_address(str(pinned_ip).strip("[]"))
++    except ValueError:
++        return CiCheckRunResult(
++            verified=False,
++            provider=target.provider,
++            status="error",
++            head_sha=clean_sha,
++            run_id=target.run_id,
++            error_code="SSRF_TARGET_BLOCKED",
++            error_detail=f"Resolved host IP '{pinned_ip}' is invalid",
++        )
+ 
+-    if gh_match:
+-        provider = "github"
+-        owner = gh_match.group("owner")
+-        repo = gh_match.group("repo")
+-        run_id = gh_match.group("run_id")
+-        api_url = f"https://api.github.com/repos/{owner}/{repo}/actions/runs/{run_id}"
+-    elif gl_match:
+-        provider = "gitlab"
+-        proj_path = urllib.parse.quote(gl_match.group("path"), safe="")
+-        run_id = gl_match.group("pipeline_id")
+-        api_url = f"https://gitlab.com/api/v4/projects/{proj_path}/pipelines/{run_id}"
+-    else:
+-        # Forgejo / Gitea / Custom SCM status endpoint
+-        provider = "forgejo"
+-        run_id = clean_sha
+-        parts = [p for p in parsed.path.strip("/").split("/") if p]
+-        if len(parts) >= _MIN_URL_PARTS:
+-            owner, repo = parts[0], parts[1]
+-            api_url = f"{parsed.scheme}://{parsed.netloc}/api/v1/repos/{owner}/{repo}/statuses/{clean_sha}"
+-        else:
+-            api_url = clean_url
++    ip_host_repr = f"[{ip_obj}]" if ip_obj.version == _IPV6_VERSION else str(ip_obj)
++    port_suffix = f":{target.api_port}" if target.api_port != _HTTPS_PORT else ""
++    pinned_api_url = f"https://{ip_host_repr}{port_suffix}{target.api_path}"
+ 
++    host_in_header = (
++        f"[{target.api_host}]"
++        if ":" in target.api_host and not target.api_host.startswith("[")
++        else target.api_host
++    )
++    host_header = (
++        f"{host_in_header}:{target.api_port}" if target.api_port != _HTTPS_PORT else host_in_header
++    )
+     headers = {
+         "Accept": "application/json",
++        "Host": host_header,
+         "User-Agent": "kanban-attestation-gate/1.0",
+     }
+     if auth_token:
+         headers["Authorization"] = f"Bearer {auth_token}"
+-
+-    client = http_client or httpx.AsyncClient(timeout=10.0)
++    return pinned_api_url, headers, {"sni_hostname": target.api_host}
++
++
++async def _fetch_ci_json(
++    pinned_req: tuple[str, dict[str, str], dict[str, Any]],
++    target: _CiTarget,
++    clean_sha: str,
++    http_client: httpx.AsyncClient | None,
++) -> tuple[object, None] | tuple[None, CiCheckRunResult]:
++    """Execute pinned HTTP GET against CI API and decode JSON, failing closed on error."""
++    pinned_api_url, headers, extensions = pinned_req
++    client = http_client or httpx.AsyncClient(
++        timeout=10.0,
++        follow_redirects=False,
++        trust_env=False,
++    )
+     try:
+-        resp = await client.get(api_url, headers=headers)
+-        validate_not_redirect(resp.status_code)
++        resp = await client.get(pinned_api_url, headers=headers, extensions=extensions)
++        validate_not_redirect(resp.status_code, original_host=target.api_host)
+ 
+         if resp.status_code != _HTTP_OK:
+-            return CiCheckRunResult(
++            return None, CiCheckRunResult(
+                 verified=False,
+-                provider=provider,
++                provider=target.provider,
+                 status="http_error",
+                 head_sha=clean_sha,
+-                run_id=run_id,
++                run_id=target.run_id,
+                 error_code="CI_CHECK_RUN_FAILED",
+                 error_detail=f"Upstream CI returned HTTP {resp.status_code}",
+                 details={"http_status": resp.status_code},
+             )
+ 
+-        data = resp.json()
++        return resp.json(), None
+     except Exception as exc:  # noqa: BLE001
+-        return CiCheckRunResult(
++        return None, CiCheckRunResult(
+             verified=False,
+-            provider=provider,
++            provider=target.provider,
+             status="error",
+             head_sha=clean_sha,
+-            run_id=run_id,
++            run_id=target.run_id,
+             error_code="CI_CHECK_RUN_FAILED",
+             error_detail=f"Failed to query CI check run: {exc}",
+         )
+@@ -199,118 +598,95 @@ async def verify_live_ci_check_run(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         if http_client is None:
+             await client.aclose()
+ 
+-    # 3. Evaluate provider status and conclusion
+-    if provider == "github":
+-        target_obj = data
+-        if "check_runs" in data and isinstance(data["check_runs"], list) and data["check_runs"]:
+-            target_obj = data["check_runs"][0]
+-            for r in data["check_runs"]:
+-                if str(r.get("head_sha", "")).strip().lower() == clean_sha:
+-                    target_obj = r
+-                    break
+-
+-        upstream_sha = str(target_obj.get("head_sha", "")).strip().lower()
+-        if upstream_sha and upstream_sha != clean_sha:
+-            return CiCheckRunResult(
+-                verified=False,
+-                provider=provider,
+-                status="sha_mismatch",
+-                head_sha=clean_sha,
+-                run_id=run_id,
+-                error_code="CI_CHECK_RUN_FAILED",
+-                error_detail=(
+-                    f"CI run head_sha '{upstream_sha}' does not match expected '{clean_sha}'"
+-                ),
+-                details=data,
+-            )
+-
+-        conclusion = str(target_obj.get("conclusion") or "").lower()
+-        run_status = str(target_obj.get("status") or "").lower()
+-
+-        if conclusion == "success" or (run_status == "completed" and conclusion == "success"):
+-            return CiCheckRunResult(
+-                verified=True,
+-                provider=provider,
+-                status="completed",
+-                head_sha=clean_sha,
+-                run_id=run_id,
+-                conclusion=conclusion,
+-                details=data,
+-            )
+ 
++def _validate_target_and_binding(
++    ci_run_url: str,
++    head_sha: str,
++    allowed_repo_urls: Sequence[str] | None,
++) -> tuple[str, _CiTarget] | CiCheckRunResult:
++    """Validate URL, commit SHA format, and strict ProjectRepoBinding ownership."""
++    clean_url = validate_ci_run_url(ci_run_url)
++    clean_sha = head_sha.strip().lower()
++    if not _RE_COMMIT_SHA.fullmatch(clean_sha):
+         return CiCheckRunResult(
+             verified=False,
+-            provider=provider,
+-            status=run_status,
++            provider="unknown",
++            status="error",
+             head_sha=clean_sha,
+-            run_id=run_id,
+-            conclusion=conclusion,
+             error_code="CI_CHECK_RUN_FAILED",
+-            error_detail=f"GitHub action run concluded with '{conclusion}' (status '{run_status}')",
+-            details=data,
++            error_detail="head_sha must be a 7-to-64 character hexadecimal commit SHA",
+         )
+ 
+-    if provider == "gitlab":
+-        upstream_sha = str(data.get("sha", "")).strip().lower()
+-        pipeline_status = str(data.get("status") or "").lower()
+-        if upstream_sha and upstream_sha != clean_sha:
+-            return CiCheckRunResult(
+-                verified=False,
+-                provider=provider,
+-                status="sha_mismatch",
+-                head_sha=clean_sha,
+-                run_id=run_id,
+-                error_code="CI_CHECK_RUN_FAILED",
+-                error_detail=f"GitLab pipeline sha '{upstream_sha}' does not match '{clean_sha}'",
+-                details=data,
+-            )
+-        if pipeline_status == "success":
+-            return CiCheckRunResult(
+-                verified=True,
+-                provider=provider,
+-                status=pipeline_status,
+-                head_sha=clean_sha,
+-                run_id=run_id,
+-                conclusion="success",
+-                details=data,
+-            )
++    target = _resolve_ci_target(clean_url, clean_sha)
++    if target is None:
+         return CiCheckRunResult(
+             verified=False,
+-            provider=provider,
+-            status=pipeline_status,
++            provider="unknown",
++            status="error",
+             head_sha=clean_sha,
+-            run_id=run_id,
+-            conclusion=pipeline_status,
+             error_code="CI_CHECK_RUN_FAILED",
+-            error_detail=f"GitLab pipeline status is '{pipeline_status}'",
+-            details=data,
++            error_detail="Malformed CI run URL path",
+         )
+ 
+-    # Forgejo / custom
+-    statuses = data if isinstance(data, list) else data.get("statuses", [data])
+-    for item in statuses:
+-        if isinstance(item, dict) and item.get("state") == "success":
+-            return CiCheckRunResult(
+-                verified=True,
+-                provider=provider,
+-                status="success",
+-                head_sha=clean_sha,
+-                run_id=run_id,
+-                conclusion="success",
+-                details=data if isinstance(data, dict) else {"statuses": statuses},
+-            )
++    if not _repo_binding_matches(target, allowed_repo_urls):
++        return CiCheckRunResult(
++            verified=False,
++            provider=target.provider,
++            status="repo_mismatch",
++            head_sha=clean_sha,
++            run_id=target.run_id,
++            error_code="CI_REPO_BINDING_MISMATCH",
++            error_detail=(
++                f"CI run URL '{clean_url}' is not bound to an allowed ProjectRepoBinding"
++            ),
++        )
+ 
+-    return CiCheckRunResult(
+-        verified=False,
+-        provider=provider,
+-        status="failure",
+-        head_sha=clean_sha,
+-        run_id=run_id,
+-        conclusion="failure",
+-        error_code="CI_CHECK_RUN_FAILED",
+-        error_detail="Forgejo commit status indicates failure or missing passing checks",
+-        details=data if isinstance(data, dict) else {"statuses": statuses},
++    return clean_sha, target
++
++
++async def verify_live_ci_check_run(  # noqa: PLR0913
++    ci_run_url: str,
++    head_sha: str,
++    *,
++    air_gap_mode: bool | None = None,
++    auth_token: str | None = None,
++    http_client: httpx.AsyncClient | None = None,
++    allowed_repo_urls: Sequence[str] | None = None,
++) -> CiCheckRunResult:
++    """Query live CI check-run with repo binding, pinned TLS/SNI, and air-gap enforcement."""
++    if bool(air_gap_mode) or resolve_air_gap_mode(get_settings()):
++        raise ProblemException(
++            code="AIR_GAP_EGRESS_BLOCKED",
++            status=403,
++            title="Air Gap Egress Blocked",
++            detail=(
++                "Outbound network access for live CI check-run verification "
++                "is blocked under air-gap mode"
++            ),
++        )
++
++    validated = _validate_target_and_binding(ci_run_url, head_sha, allowed_repo_urls)
++    if isinstance(validated, CiCheckRunResult):
++        return validated
++    clean_sha, target = validated
++
++    pinned_req = await _resolve_and_build_pinned_request(target, clean_sha, auth_token)
++    if isinstance(pinned_req, CiCheckRunResult):
++        return pinned_req
++    data, err_res = await _fetch_ci_json(
++        pinned_req,
++        target,
++        clean_sha,
++        http_client,
+     )
++    if err_res is not None:
++        return err_res
++
++    if target.provider == "github":
++        return _evaluate_github_response(data, clean_sha, target.run_id)
++    if target.provider == "gitlab":
++        return _evaluate_gitlab_response(data, clean_sha, target.run_id)
++    return _evaluate_forgejo_response(data, clean_sha, target.run_id)
+ 
+ 
+ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+diff --git a/kanban/workflows/engine.py b/kanban/workflows/engine.py
+index 666c6cb0..a1c6aba4 100644
+--- a/kanban/workflows/engine.py
++++ b/kanban/workflows/engine.py
+@@ -33,6 +33,7 @@ from kanban.security.granular_permissions import GranularPermission, require_per
+ from kanban.security.permissions import Capability, evaluate_capabilities
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.issue_keys import resolve_issue_ref
++from kanban.settings import get_settings, resolve_air_gap_mode
+ from kanban.workflows.manifest import compute_hook_manifest_sha256
+ from kanban.workflows.mutations import apply_field_updates, validate_field_updates
+ 
+@@ -134,7 +135,7 @@ class TransitionEngine:
+         *,
+         wasm_runner: WasmRunnerProtocol | None = None,
+         async_dispatcher: AsyncGateDispatcher | None = None,
+-        air_gap_mode: bool = False,
++        air_gap_mode: bool | None = None,
+     ) -> None:
+         """Initialize TransitionEngine bound to session."""
+         self.session = session
+@@ -144,7 +145,7 @@ class TransitionEngine:
+ 
+             async_dispatcher = AgentGateDispatcher()
+         self.async_dispatcher: AsyncGateDispatcher = async_dispatcher
+-        self.air_gap_mode = air_gap_mode
++        self.air_gap_mode = bool(air_gap_mode) or resolve_air_gap_mode(get_settings())
+ 
+     @classmethod
+     async def request_transition(  # noqa: PLR0913, PLR0917
+@@ -161,7 +162,7 @@ class TransitionEngine:
+         is_complete_work: bool = False,
+         wasm_runner: WasmRunnerProtocol | None = None,
+         async_dispatcher: AsyncGateDispatcher | None = None,
+-        air_gap_mode: bool = False,
++        air_gap_mode: bool | None = None,
+     ) -> TransitionOutcome:
+         """Delegate to TransitionEngine instance."""
+         engine = cls(
+@@ -1015,7 +1016,7 @@ class TransitionEngine:
+             },
+         }
+ 
+-    async def _evaluate_deterministic_gates(  # noqa: C901, PLR0915
++    async def _evaluate_deterministic_gates(  # noqa: C901, PLR0912, PLR0915
+         self,
+         session: AsyncSession,
+         issue: Issue,
+@@ -1296,6 +1297,8 @@ class TransitionEngine:
+                 execution.verdict_json = cur_verdict
+ 
+             elif hook.hook_kind == "ci_check_run":
++                from database.models.repo_binding import ProjectRepoBinding  # noqa: PLC0415
++                from database.models.workspace_settings import WorkspaceSettings  # noqa: PLC0415
+                 from kanban.workflows.attestation_gate import (  # noqa: PLC0415
+                     verify_live_ci_check_run,
+                 )
+@@ -1330,11 +1333,91 @@ class TransitionEngine:
+                         extra={"gate": "ci_check_run"},
+                     )
+ 
+-                ci_res = await verify_live_ci_check_run(
+-                    str(ci_run_url),
+-                    str(head_sha),
+-                    air_gap_mode=self.air_gap_mode,
++                repo_urls_stmt = select(ProjectRepoBinding.remote_url).where(
++                    ProjectRepoBinding.project_id == issue.project_id
+                 )
++                allowed_repo_urls = [
++                    str(u) for u in (await session.execute(repo_urls_stmt)).scalars().all() if u
++                ]
++                if not allowed_repo_urls:
++                    dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
++                    await self._record_invocation(
++                        session=session,
++                        workspace_id=issue.workspace_id,
++                        execution_id=execution.id,
++                        hook=hook,
++                        status="rejected",
++                        error_code="PROVENANCE_ATTESTATION_FAILED",
++                        output_json={
++                            "decision": "reject",
++                            "error_code": "CI_REPO_BINDING_MISMATCH",
++                            "reason": "Missing ProjectRepoBinding for ci_check_run gate",
++                        },
++                        duration_us=dur_us,
++                    )
++                    execution.status = "rejected"
++                    execution.verdict_json = {
++                        "decision": "reject",
++                        "gate": "ci_check_run",
++                        "error_code": "CI_REPO_BINDING_MISMATCH",
++                        "reason": "Missing ProjectRepoBinding for ci_check_run gate",
++                    }
++                    execution.completed_at = dt.datetime.now(dt.UTC)
++                    await session.flush()
++                    raise ProblemException(
++                        code="PROVENANCE_ATTESTATION_FAILED",
++                        status=409,
++                        title="Provenance Attestation Failed",
++                        detail="Missing ProjectRepoBinding for ci_check_run gate",
++                        extra={"gate": "ci_check_run", "error_code": "CI_REPO_BINDING_MISMATCH"},
++                    )
++
++                ws_air_gap = bool(
++                    (
++                        await session.execute(
++                            select(WorkspaceSettings.air_gap_mode).where(
++                                WorkspaceSettings.workspace_id == issue.workspace_id
++                            )
++                        )
++                    ).scalar_one_or_none()
++                )
++                effective_air_gap = (
++                    self.air_gap_mode or resolve_air_gap_mode(get_settings()) or ws_air_gap
++                )
++
++                try:
++                    ci_res = await verify_live_ci_check_run(
++                        str(ci_run_url),
++                        str(head_sha),
++                        air_gap_mode=effective_air_gap,
++                        allowed_repo_urls=allowed_repo_urls,
++                    )
++                except ProblemException as exc:
++                    dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
++                    await self._record_invocation(
++                        session=session,
++                        workspace_id=issue.workspace_id,
++                        execution_id=execution.id,
++                        hook=hook,
++                        status="rejected",
++                        error_code=exc.code,
++                        output_json={
++                            "decision": "reject",
++                            "error_code": exc.code,
++                            "reason": exc.detail,
++                        },
++                        duration_us=dur_us,
++                    )
++                    execution.status = "rejected"
++                    execution.verdict_json = {
++                        "decision": "reject",
++                        "gate": "ci_check_run",
++                        "error_code": exc.code,
++                        "reason": exc.detail,
++                    }
++                    execution.completed_at = dt.datetime.now(dt.UTC)
++                    await session.flush()
++                    raise
+                 dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
+ 
+                 if not ci_res.verified:
