@@ -12,7 +12,7 @@ import re
 import urllib.parse
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import text
@@ -122,72 +122,118 @@ def _extract_event_type(provider: str, request: Request) -> str:
     return "unknown"
 
 
+_HOST_PROVIDER_HINTS: Final[tuple[tuple[str, str], ...]] = (
+    ("github", "github"),
+    ("gitlab", "gitlab"),
+    ("forgejo", "forgejo"),
+    ("gitea", "forgejo"),
+    ("codeberg.org", "forgejo"),
+)
+
+
+def _raise_invalid_signature() -> NoReturn:
+    """Raise uniform HTTP 401 INVALID_SIGNATURE to prevent binding/secret enumeration."""
+    msg = "Webhook authentication failed"
+    raise ProblemException(
+        code="INVALID_SIGNATURE",
+        status=401,
+        title="Invalid Signature",
+        detail=msg,
+    )
+
+
+def _extract_remote_host(remote_url: str) -> str:
+    """Extract lowercase hostname from HTTPS, SSH, or SCP-style repository remote URLs."""
+    trimmed = remote_url.strip()
+    if not trimmed:
+        return ""
+    if "://" in trimmed:
+        return (urllib.parse.urlsplit(trimmed).hostname or "").lower()
+    if ":" in trimmed:
+        user_host = trimmed.split(":", 1)[0]
+        if "@" in user_host:
+            return user_host.split("@", 1)[1].lower()
+    return ""
+
+
+def _resolve_binding_provider(binding_row: dict[str, Any]) -> str | None:
+    """Infer canonical SCM forge provider configured for a repository binding."""
+    explicit = binding_row.get("provider")
+    if isinstance(explicit, str) and explicit.strip():
+        norm = explicit.strip().lower()
+        return "forgejo" if norm == "gitea" else norm
+
+    remote_url = binding_row.get("remote_url")
+    if isinstance(remote_url, str):
+        host = _extract_remote_host(remote_url)
+        for needle, provider_name in _HOST_PROVIDER_HINTS:
+            if needle in host:
+                return provider_name
+
+    slug = binding_row.get("slug")
+    if isinstance(slug, str):
+        slug_lower = slug.lower()
+        for needle, provider_name in _HOST_PROVIDER_HINTS:
+            if needle in slug_lower:
+                return provider_name
+
+    return None
+
+
+def _verify_binding_provider(canonical_provider: str, binding_row: dict[str, Any]) -> None:
+    """Reject cross-provider webhook calls against a binding for a different forge."""
+    configured_provider = _resolve_binding_provider(binding_row)
+    if configured_provider is not None and canonical_provider != configured_provider:
+        _raise_invalid_signature()
+
+
+def _verify_hmac_sha256(
+    secret_bytes: bytes,
+    raw_body: bytes,
+    header_sig: str | None,
+    *,
+    require_sha256_prefix: bool,
+) -> None:
+    """Verify HMAC-SHA256 webhook signature in constant time, failing closed 401."""
+    if not header_sig:
+        _raise_invalid_signature()
+    computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
+    expected = f"sha256={computed}" if require_sha256_prefix else computed
+    candidate = header_sig if require_sha256_prefix else header_sig.removeprefix("sha256=")
+    if not hmac.compare_digest(expected, candidate):
+        _raise_invalid_signature()
+
+
 def _verify_signature(
     provider: str,
     request: Request,
     raw_body: bytes,
     secret_bytes: bytes,
 ) -> None:
-    """Verify cryptographic HMAC signature from Git forge provider."""
+    """Verify cryptographic HMAC signature or exact token from Git forge provider."""
+    if not secret_bytes or not secret_bytes.strip():
+        _raise_invalid_signature()
+
     headers = request.headers
     if provider == "github":
-        header_sig = headers.get("x-hub-signature-256")
-        if not header_sig:
-            msg = "Missing X-Hub-Signature-256 header"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
-        computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(f"sha256={computed}", header_sig):
-            msg = "X-Hub-Signature-256 verification failed"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
+        _verify_hmac_sha256(
+            secret_bytes,
+            raw_body,
+            headers.get("x-hub-signature-256"),
+            require_sha256_prefix=True,
+        )
     elif provider in ("forgejo", "gitea"):
         header_sig = headers.get("x-forgejo-signature") or headers.get("x-gitea-signature")
-        if not header_sig:
-            msg = "Missing X-Forgejo-Signature or X-Gitea-Signature header"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
-        computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
-        clean_sig = header_sig.removeprefix("sha256=")
-        if not hmac.compare_digest(computed, clean_sig):
-            msg = "Forgejo signature verification failed"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
+        _verify_hmac_sha256(secret_bytes, raw_body, header_sig, require_sha256_prefix=False)
     elif provider == "gitlab":
         header_token = headers.get("x-gitlab-token")
-        if not header_token:
-            msg = "Missing X-Gitlab-Token header"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
-        secret_str = secret_bytes.decode("utf-8", errors="replace").strip()
-        if not hmac.compare_digest(secret_str, header_token.strip()):
-            msg = "X-Gitlab-Token verification failed"
-            raise ProblemException(
-                code="INVALID_SIGNATURE",
-                status=401,
-                title="Invalid Signature",
-                detail=msg,
-            )
+        if not header_token or not header_token.strip():
+            _raise_invalid_signature()
+        secret_str = secret_bytes.decode("utf-8", errors="replace")
+        if not hmac.compare_digest(secret_str, header_token):
+            _raise_invalid_signature()
+    else:
+        _raise_invalid_signature()
 
 
 def _extract_repo_patterns(request: Request, payload: dict[str, Any]) -> list[str]:
@@ -246,50 +292,66 @@ async def _lookup_repo_binding(
                     break
 
     if binding_row is None:
-        msg = "No repository binding found for webhook"
-        raise ProblemException(
-            code="REPO_BINDING_NOT_FOUND",
-            status=404,
-            title="Repo Binding Not Found",
-            detail=msg,
-        )
+        _raise_invalid_signature()
     return dict(binding_row)
 
 
 def _unseal_webhook_secret(binding_row: dict[str, Any], request: Request) -> bytes:
-    """Unseal envelope-encrypted webhook secret for repository binding."""
+    """Unseal envelope-encrypted webhook secret for repository binding fail-closed."""
     wrapped_secret = binding_row.get("wrapped_webhook_secret")
     secret_dek_kid = binding_row.get("webhook_secret_dek_kid")
     if wrapped_secret is None or secret_dek_kid is None:
-        msg = "Repository binding does not have a webhook secret configured"
-        raise ProblemException(
-            code="WEBHOOK_SECRET_NOT_CONFIGURED",
-            status=400,
-            title="Webhook Secret Not Configured",
-            detail=msg,
-        )
+        _raise_invalid_signature()
 
     kek = _get_kek(request)
     binding_id = binding_row["id"]
     project_id = binding_row["project_id"]
     aad = f"kanban/repo-binding/v1|{binding_id}|{project_id}".encode()
     raw_s = bytes(wrapped_secret)
-    if len(raw_s) > ENVELOPE_HEADER_SIZE:
-        w_len = int.from_bytes(raw_s[:ENVELOPE_HEADER_SIZE], "big")
-        w_dek = raw_s[ENVELOPE_HEADER_SIZE : ENVELOPE_HEADER_SIZE + w_len]
-        s_blob = raw_s[ENVELOPE_HEADER_SIZE + w_len :]
-        sealed = SealedSecret(
-            encrypted_secret_blob=s_blob,
-            wrapped_dek=w_dek,
-            dek_kid=str(secret_dek_kid),
+    if len(raw_s) <= ENVELOPE_HEADER_SIZE:
+        logger.error("Malformed webhook secret envelope header for binding %s", binding_id)
+        err_msg = "Unable to unseal webhook verification secret"
+        raise ProblemException(
+            code="WEBHOOK_SECRET_UNSEAL_FAILED",
+            status=500,
+            title="Webhook Secret Error",
+            detail=err_msg,
         )
-        try:
-            ba = open_bound(sealed, aad, kek)
-            return bytes(ba)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to open webhook secret: %s", exc)
-            return raw_s
-    return raw_s
+
+    w_len = int.from_bytes(raw_s[:ENVELOPE_HEADER_SIZE], "big")
+    if w_len <= 0 or ENVELOPE_HEADER_SIZE + w_len >= len(raw_s):
+        logger.error("Corrupted webhook secret envelope length for binding %s", binding_id)
+        err_msg = "Unable to unseal webhook verification secret"
+        raise ProblemException(
+            code="WEBHOOK_SECRET_UNSEAL_FAILED",
+            status=500,
+            title="Webhook Secret Error",
+            detail=err_msg,
+        )
+
+    w_dek = raw_s[ENVELOPE_HEADER_SIZE : ENVELOPE_HEADER_SIZE + w_len]
+    s_blob = raw_s[ENVELOPE_HEADER_SIZE + w_len :]
+    sealed = SealedSecret(
+        encrypted_secret_blob=s_blob,
+        wrapped_dek=w_dek,
+        dek_kid=str(secret_dek_kid),
+    )
+    try:
+        ba = open_bound(sealed, aad, kek)
+        secret_bytes = bytes(ba)
+    except Exception as exc:
+        logger.exception("Failed to open webhook secret for binding %s", binding_id)
+        err_msg = "Unable to unseal webhook verification secret"
+        raise ProblemException(
+            code="WEBHOOK_SECRET_UNSEAL_FAILED",
+            status=500,
+            title="Webhook Secret Error",
+            detail=err_msg,
+        ) from exc
+
+    if not secret_bytes or not secret_bytes.strip():
+        _raise_invalid_signature()
+    return secret_bytes
 
 
 def _extract_issue_keys(*texts: str, limit: int = MAX_KEYS_PER_ARTIFACT) -> list[str]:
@@ -851,48 +913,54 @@ async def receive_scm_webhook(
             err_msg = "RLSSessionFactory not configured on app.state"
             raise RuntimeError(err_msg)
 
-        # 1. Lookup binding & unseal secret
+        # 1. Lookup binding, verify provider, unseal secret, & verify signature
         binding_row = await _lookup_repo_binding(request, payload, session_factory)
         binding_id = uuid.UUID(str(binding_row["id"]))
         workspace_id = uuid.UUID(str(binding_row["workspace_id"]))
         project_id = uuid.UUID(str(binding_row["project_id"]))
         creator_id = uuid.UUID(str(binding_row["created_by"]))
 
+        _verify_binding_provider(canonical_provider, binding_row)
         secret_bytes = _unseal_webhook_secret(binding_row, request)
         _verify_signature(canonical_provider, request, raw_body, secret_bytes)
 
-        # 2. Replay deduplication
+        # 2. Extract artifacts & perform atomic deduplication + DB mutation in a single transaction
+        artifacts = _extract_artifacts(payload)
+        sha256_hash = hashlib.sha256(raw_body).hexdigest()
         proc_ctx = RLSContext(
             principal_id=creator_id,
             workspace_id=workspace_id,
             token_scopes=("system", "webhook"),
         )
-        async with session_factory.session(proc_ctx) as dedup_session:
-            res_dedup = await dedup_session.execute(
+
+        async with session_factory.session(proc_ctx) as proc_session:
+            await proc_session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                {"lock_key": f"scm-webhook:{binding_id}"},
+            )
+            dup_hash_res = await proc_session.execute(
                 text(
                     "SELECT 1 FROM scm_webhook_deliveries "
-                    "WHERE repo_binding_id = :repo_id AND delivery_id = :del_id"
+                    "WHERE repo_binding_id = :repo_id AND payload_sha256 = :sha "
+                    "LIMIT 1"
                 ),
-                {"repo_id": binding_id, "del_id": delivery_id},
+                {"repo_id": binding_id, "sha": sha256_hash},
             )
-            if res_dedup.scalar_one_or_none() is not None:
+            if dup_hash_res.scalar_one_or_none() is not None:
                 return {
                     "status": "duplicate_ignored",
                     "delivery_id": delivery_id,
                     "message": "Delivery already processed",
                 }
 
-        # 3. Extract artifacts & apply DB changes
-        artifacts = _extract_artifacts(payload)
-        sha256_hash = hashlib.sha256(raw_body).hexdigest()
-
-        async with session_factory.session(proc_ctx) as proc_session:
-            await proc_session.execute(
+            ins_res = await proc_session.execute(
                 text(
                     "INSERT INTO scm_webhook_deliveries ("
                     "  id, workspace_id, repo_binding_id, provider, "
                     "  delivery_id, event_type, payload_sha256"
-                    ") VALUES (:id, :ws, :repo, :prov, :del_id, :event, :sha)"
+                    ") VALUES (:id, :ws, :repo, :prov, :del_id, :event, :sha) "
+                    "ON CONFLICT (repo_binding_id, delivery_id) DO NOTHING "
+                    "RETURNING id"
                 ),
                 {
                     "id": uuid.uuid4(),
@@ -904,6 +972,12 @@ async def receive_scm_webhook(
                     "sha": sha256_hash,
                 },
             )
+            if ins_res.scalar_one_or_none() is None:
+                return {
+                    "status": "duplicate_ignored",
+                    "delivery_id": delivery_id,
+                    "message": "Delivery already processed",
+                }
 
             proc_ctx_obj = _WebhookProcessingContext(
                 workspace_id=workspace_id,
