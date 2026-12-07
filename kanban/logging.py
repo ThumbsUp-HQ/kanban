@@ -96,7 +96,7 @@ _COOKIE_ATTR_NAMES: Final[frozenset[str]] = frozenset(
     {"path", "domain", "expires", "max-age", "samesite", "partitioned"}
 )
 _RE_DSN_PASSWORD: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:]+:)(?!\[REDACTED:)([^@\s]+)(@)"
+    r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:\s@]+:)(?!\[REDACTED:)([^@\s]+)(@)"
 )
 _RE_KV_SECRETS: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|"

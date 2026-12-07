@@ -54,7 +54,8 @@ _RE_JWT: Final[re.Pattern[str]] = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,512}\.eyJ[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{16,1024}\b"
 )
 _RE_CONNECTION_URI_PASSWORD: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:\s@]*+:)((?:[^/@\s]|/(?!/))++)@"
+    r"((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
 )
 
 
