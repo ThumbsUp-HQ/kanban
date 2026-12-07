@@ -50,12 +50,16 @@ hadolint:
 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
 
 compose-check:
-	@created_dir=0; created_pg=0; created_kek=0; \
+	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_kek=0; \
 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
+	if [ ! -f deploy/secrets/kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/kanban_migrator_password.txt; chmod 0600 deploy/secrets/kanban_migrator_password.txt; created_mig=1; fi; \
 	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
 	cleanup() { \
 		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
+		[ "$$created_mig" -eq 1 ] && rm -f deploy/secrets/kanban_migrator_password.txt || true; \
 		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
 		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
 	}; \
