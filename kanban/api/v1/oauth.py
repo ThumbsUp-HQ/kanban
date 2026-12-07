@@ -77,6 +77,16 @@ from kanban.security.keys import KeyMaterialError, load_key_material
 from kanban.services.activity import ActivityEventType, record_activity
 
 
+def _parse_uuid_param(raw_value: str, *, param_name: str) -> uuid.UUID:
+    """Parse a UUID parameter or fail closed with OAuth2Error(invalid_request)."""
+    try:
+        return uuid.UUID(raw_value)
+    except ValueError as exc:
+        err = "invalid_request"
+        desc = f"Invalid {param_name} UUID"
+        raise OAuth2Error(err, desc, 400) from exc
+
+
 def _check_no_token_in_query(request: Request) -> None:
     """Verify that access_token is not present in URL query parameters."""
     if "access_token" in request.query_params:
@@ -1256,14 +1266,18 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
         }
         return _redirect_with_params(redirect_uri, params)
 
-    # 9. Project narrowing
+    # 9. Project narrowing (fail closed on malformed UUID instead of widening to all projects)
+    parsed_form_project = (
+        _parse_uuid_param(allowed_project_id, param_name="allowed_project_id")
+        if allowed_project_id and allowed_project_id != "__ALL__"
+        else None
+    )
     if req_projects:
         allowed_projects = req_projects
+    elif parsed_form_project is not None:
+        allowed_projects = [parsed_form_project]
     else:
         allowed_projects = None
-        if allowed_project_id and allowed_project_id != "__ALL__":
-            with contextlib.suppress(ValueError):
-                allowed_projects = [uuid.UUID(allowed_project_id)]
 
     # 10. Bind effective target workspace & principal RLS context on session
     await session.execute(
@@ -1925,8 +1939,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         eff_policy_id = form.get("policy_id")
         pol_uuid: uuid.UUID | None = None
         if eff_policy_id:
-            with contextlib.suppress(ValueError):
-                pol_uuid = uuid.UUID(str(eff_policy_id))
+            pol_uuid = _parse_uuid_param(str(eff_policy_id), param_name="policy_id")
 
         if _is_real_pg_session(session):
             pol_rows = (

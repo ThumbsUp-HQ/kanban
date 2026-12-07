@@ -87,6 +87,28 @@ DISPLAY_HINT_LENGTH: Final[int] = 4
 INTERNAL_AUTH_DRIFT_SECONDS: Final[int] = 300
 
 
+def _parse_optional_uuid_claim(value: object) -> tuple[bool, uuid.UUID | None]:
+    """Parse an optional JWT UUID claim, failing closed on malformed non-empty values."""
+    if value is None or value == "":
+        return True, None
+    try:
+        return True, uuid.UUID(str(value))
+    except ValueError:
+        return False, None
+
+
+def _parse_uuid_list_claim(raw_value: object) -> tuple[bool, list[uuid.UUID] | None]:
+    """Parse an optional JWT list of project UUIDs, failing closed on empty or invalid entries."""
+    if raw_value is None:
+        return True, None
+    if not isinstance(raw_value, list) or not raw_value:
+        return False, None
+    try:
+        return True, [uuid.UUID(str(item).strip()) for item in raw_value]
+    except ValueError:
+        return False, None
+
+
 @dataclass(frozen=True, slots=True)
 class McpIntrospectionResult:
     """Introspection payload returned to MCP protocol handlers and gateways."""
@@ -872,11 +894,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 if token_aud != expected_wl_aud:
                     return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
-        jti_str = claims.get("jti")
-        jti_uuid: uuid.UUID | None = None
-        if jti_str:
-            with contextlib.suppress(ValueError):
-                jti_uuid = uuid.UUID(str(jti_str))
+        jti_ok, jti_uuid = _parse_optional_uuid_claim(claims.get("jti"))
+        if not jti_ok:
+            return McpIntrospectionResult(active=False)
 
         if claims.get("token_kind") == "workload":
             if token_surface not in ("agent", "docs"):
@@ -913,25 +933,13 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 except ValueError:
                     return McpIntrospectionResult(active=False)
 
-            allowed_projects_raw = claims.get("allowed_project_ids") or claims.get(
-                "allowed_projects"
-            )
-            wl_allowed_projects: list[uuid.UUID] | None = None
+            allowed_projects_raw = claims.get("allowed_project_ids")
+            if allowed_projects_raw is None:
+                allowed_projects_raw = claims.get("allowed_projects")
+            wl_proj_ok, wl_allowed_projects = _parse_uuid_list_claim(allowed_projects_raw)
+            if not wl_proj_ok:
+                return McpIntrospectionResult(active=False)
             workload_proj_keys: list[str] = []
-            if allowed_projects_raw and isinstance(allowed_projects_raw, list):
-                parsed_proj_uuids: list[uuid.UUID] = []
-                for proj_item in allowed_projects_raw:
-                    proj_str = str(proj_item).strip()
-                    if not proj_str:
-                        continue
-                    try:
-                        parsed_proj_uuids.append(uuid.UUID(proj_str))
-                    except ValueError:
-                        key_upper = proj_str.upper()
-                        if key_upper not in workload_proj_keys:
-                            workload_proj_keys.append(key_upper)
-                if parsed_proj_uuids:
-                    wl_allowed_projects = parsed_proj_uuids
 
             scope_str = str(claims.get("scope") or "")
             scopes_list = scope_str.split() if scope_str else []
@@ -996,11 +1004,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
 
         # Check JTI revocation, Grant revocation, and Principal status via
         # SECURITY DEFINER helper check_oauth_token_status
-        grant_id_str = claims.get("grant_id")
-        grant_uuid: uuid.UUID | None = None
-        if grant_id_str:
-            with contextlib.suppress(ValueError):
-                grant_uuid = uuid.UUID(grant_id_str)
+        grant_ok, grant_uuid = _parse_optional_uuid_claim(claims.get("grant_id"))
+        if not grant_ok:
+            return McpIntrospectionResult(active=False)
 
         principal_id_str = claims.get("sub")
         if not principal_id_str:
@@ -1061,10 +1067,11 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         scope_str = claims.get("scope", "")
         scopes_list = scope_str.split() if scope_str else []
         allowed_projects_raw = claims.get("allowed_projects")
-        allowed_projects: list[uuid.UUID] | None = None
-        if allowed_projects_raw and isinstance(allowed_projects_raw, list):
-            with contextlib.suppress(ValueError):
-                allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
+        if allowed_projects_raw is None:
+            allowed_projects_raw = claims.get("allowed_project_ids")
+        proj_ok, allowed_projects = _parse_uuid_list_claim(allowed_projects_raw)
+        if not proj_ok:
+            return McpIntrospectionResult(active=False)
 
         # Enforce authoritative grant scope_tier/workspace/projects when backed by DB AsyncSession
         if grant_uuid is not None and isinstance(session, AsyncSession):
