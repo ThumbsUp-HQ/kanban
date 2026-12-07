@@ -458,6 +458,7 @@ describe('Topbar', () => {
   });
 
   it('renders avatar image with fallback alt and handles logout network failure', async () => {
+    document.cookie = 'kb_csrf=valid-test-csrf-token; path=/';
     const fetchSpy = vi.spyOn(window, 'fetch').mockRejectedValue(new Error('Logout network drop'));
 
     render(
@@ -502,7 +503,7 @@ describe('Topbar', () => {
   });
 
   it('sends X-CSRF-Token during logout when csrfToken is present', async () => {
-    document.cookie = 'csrf_token=valid-test-csrf-token; path=/';
+    document.cookie = 'kb_csrf=valid-test-csrf-token; path=/';
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
@@ -536,7 +537,7 @@ describe('Topbar', () => {
     const callOptions = logoutCall?.[1];
     const callHeaders = callOptions?.headers as Record<string, string> | undefined;
     expect(callHeaders?.['X-CSRF-Token']).toBeDefined();
-    document.cookie = 'csrf_token=; Max-Age=0; path=/';
+    document.cookie = 'kb_csrf=; Max-Age=0; path=/';
   });
 
   describe('resolveDisplayHandle and user profile rendering (KANBA-210)', () => {

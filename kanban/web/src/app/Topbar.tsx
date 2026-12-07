@@ -23,7 +23,7 @@ import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featu
 import { NotificationsBell } from '../features/notifications/NotificationsBell';
 import { useTheme, type Theme } from '../theme/ThemeProvider';
 import { type SystemStatus } from './useSystemStatus';
-import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+import { apiFetch, setCsrfToken } from '../api/client';
 import type { EntityIconType } from '../components/entity/EntityAvatar';
 import { UserAvatar } from '../components/user/UserAvatar';
 import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
@@ -251,29 +251,35 @@ export function Topbar({
     }
   };
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleAuthTeardown = (): void => {
+      setCsrfToken(null);
+      queryClient.clear();
+    };
+    window.addEventListener('kb:auth-logout', handleAuthTeardown);
+    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    return () => {
+      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
+      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    };
+  }, [queryClient]);
+
   const handleLogout = async (): Promise<void> => {
     try {
-      const csrfToken = await ensureSessionCsrfToken();
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-      };
-      if (csrfToken) {
-        headers['X-CSRF-Token'] = csrfToken;
-      }
-      await fetch('/api/v1/auth/logout', {
-        method: 'POST',
-        headers,
-        credentials: 'same-origin',
-      });
+      await apiFetch('POST', '/api/v1/auth/logout');
     } catch {
-      // Proceed to login redirect even if network request fails
+      // Proceed to client teardown and login redirect even if network request fails
     } finally {
+      setCsrfToken(null);
+      queryClient.clear();
+      setAvatarMenuOpen(false);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+        window.location.assign('/login?logged_out=1');
       }
-      void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
-      setAvatarMenuOpen(false);
-      void navigate('/login', { replace: true });
     }
   };
 

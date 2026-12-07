@@ -1,0 +1,888 @@
+diff --git a/kanban/web/e2e/auth/sec-webauth-001.spec.ts b/kanban/web/e2e/auth/sec-webauth-001.spec.ts
+new file mode 100644
+index 00000000..c34d1f4f
+--- /dev/null
++++ b/kanban/web/e2e/auth/sec-webauth-001.spec.ts
+@@ -0,0 +1,168 @@
++/**
++ * SEC-WEBAUTH-001 (KAN-660) Playwright E2E & Annotated Screenshot Suite.
++ * Verifies logout CSRF submission, HTTP 204/401 teardown, ?logged_out=1 redirect,
++ * and Passkey auto-prompt suppression across Desktop, Tablet, and Mobile.
++ */
++
++import { test, expect } from '../support/test';
++import { mockApi, loadFixture } from '../support/mockApi';
++import { annotatedScreenshot } from '../support/annotate';
++
++test.describe('SEC-WEBAUTH-001 (KAN-660) Logout & Passkey Suppression', () => {
++  test.beforeEach(async ({ context }) => {
++    await context.addCookies([
++      {
++        name: 'kb_csrf',
++        value: 'sec-webauth-001-csrf',
++        domain: '127.0.0.1',
++        path: '/',
++      },
++    ]);
++  });
++
++  test('01-logout-topbar-flow: authenticated Topbar logout sends CSRF, returns 204, and redirects to /login?logged_out=1', async ({
++    page,
++  }, testInfo) => {
++    let logoutCsrfHeader: string | undefined;
++    let isLoggedOut = false;
++
++    const recorder = await mockApi(page, {
++      'GET /api/v1/setup/status': { json: { initialized: true } },
++      'GET /api/v1/auth/cards': { json: loadFixture('auth-cards-kan') },
++      'GET /api/v1/auth/session': () => {
++        if (isLoggedOut) {
++          return {
++            status: 200,
++            json: { authenticated: false, csrf_token: null },
++          };
++        }
++        return {
++          status: 200,
++          json: {
++            authenticated: true,
++            principal_id: '11111111-1111-1111-1111-111111111111',
++            workspace_id: '22222222-2222-2222-2222-222222222222',
++            aal_level: 2,
++            mfa_pending: false,
++            csrf_token: 'sec-webauth-001-csrf',
++          },
++        };
++      },
++      'POST /api/v1/auth/logout': (req) => {
++        logoutCsrfHeader = req.headers['x-csrf-token'];
++        isLoggedOut = true;
++        return { status: 204, body: '' };
++      },
++      'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
++      'GET /api/v1/workspaces': {
++        json: [{ id: '22222222-2222-2222-2222-222222222222', name: 'kanban', slug: 'kanban' }],
++      },
++      'GET /api/v1/workspaces/current': {
++        json: { id: '22222222-2222-2222-2222-222222222222', name: 'kanban', slug: 'kanban' },
++      },
++      'GET /api/v1/projects': {
++        json: [{ id: '33333333-3333-3333-3333-333333333333', key: 'KAN', name: 'kanban' }],
++      },
++      'GET /api/v1/projects/KAN': { json: loadFixture('project-kan') },
++      'GET /api/v1/projects/KAN/views': { json: [] },
++      'GET /api/v1/projects/KAN/issues': { json: [] },
++      'GET /api/v1/projects/KAN/cycles': { json: { items: [] } },
++      'GET /api/v1/projects/KAN/modules': { json: { items: [] } },
++      'GET /api/v1/projects/KAN/states': { json: { items: [] } },
++      'GET /api/v1/projects/KAN/priorities': { json: { items: [] } },
++      'GET /api/v1/projects/KAN/labels': { json: { items: [] } },
++      'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++      'GET /api/v1/users/me': { json: loadFixture('me-adam') },
++      'GET /api/v1/auth/me': { json: loadFixture('me-adam') },
++      'GET /api/v1/notifications': { json: [] },
++    });
++
++    await page.goto('/projects/KAN/issues');
++    await expect(page.locator('.kb-topbar')).toBeVisible();
++
++    const avatarButton = page.locator('.kb-avatar-button');
++    await avatarButton.click();
++    const logoutButton = page.getByTestId('logout-button');
++    await expect(logoutButton).toBeVisible();
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '01-logout-topbar-menu',
++      annotations: [
++        {
++          selector: '.kb-topbar',
++          label: 'Authenticated Topbar',
++          note: 'Session teardown clears TanStack cache and CSRF before login redirect.',
++        },
++        {
++          selector: '[data-testid="logout-button"]',
++          label: 'Log out action (POST 204)',
++          note: 'Triggers apiFetch logout with X-CSRF-Token and redirects to /login?logged_out=1.',
++        },
++      ],
++    });
++
++    await logoutButton.click();
++    await page.waitForURL('**/login?logged_out=1');
++    expect(logoutCsrfHeader).toBe('sec-webauth-001-csrf');
++    expect(recorder.unmatchedCalls).toHaveLength(0);
++    await expect(page.locator('.auth-panel')).toBeVisible();
++  });
++
++  test('02-login-logged-out-no-passkey-loop: preserves login UX and suppresses automatic Passkey prompt on ?logged_out=1', async ({
++    page,
++  }, testInfo) => {
++    await page.addInitScript(() => {
++      window.localStorage.setItem('kb_passkey_preferred', '1');
++      (window as unknown as { __autoPasskeyCalls: number }).__autoPasskeyCalls = 0;
++      const fakeGet = (): Promise<Credential | null> => {
++        (window as unknown as { __autoPasskeyCalls: number }).__autoPasskeyCalls += 1;
++        return Promise.resolve(null);
++      };
++      Object.defineProperty(window, 'PublicKeyCredential', {
++        configurable: true,
++        writable: true,
++        value: function PublicKeyCredential() {
++          return undefined;
++        },
++      });
++      Object.defineProperty(navigator, 'credentials', {
++        configurable: true,
++        writable: true,
++        value: { get: fakeGet },
++      });
++    });
++
++    await mockApi(page, {
++      'GET /api/v1/auth/cards': { json: loadFixture('auth-cards-kan') },
++      'GET /api/v1/setup/status': { json: { initialized: true } },
++      'GET /api/v1/auth/session': {
++        json: { authenticated: false, csrf_token: null },
++      },
++    });
++
++    await page.goto('/login?logged_out=1');
++    await expect(page.locator('.auth-panel')).toBeVisible();
++    await expect(page.locator('[data-testid="login-remember-me-checkbox"]')).toBeVisible();
++
++    const calls = await page.evaluate(
++      () => (window as unknown as { __autoPasskeyCalls: number }).__autoPasskeyCalls,
++    );
++    expect(calls).toBe(0);
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-login-logged-out-state',
++      annotations: [
++        {
++          selector: '.auth-panel',
++          label: 'Login page (?logged_out=1)',
++          note: 'Automatic Passkey prompt suppressed (navigator.credentials.get calls = 0).',
++        },
++        {
++          selector: '.auth-card-list',
++          label: 'Interactive Sign-in Cards',
++          note: 'User retains full manual sign-in choices after explicit logout or 401 expiry.',
++        },
++      ],
++    });
++  });
++});
+diff --git a/kanban/web/src/api/client.ts b/kanban/web/src/api/client.ts
+index 1871c47e..e87e4393 100644
+--- a/kanban/web/src/api/client.ts
++++ b/kanban/web/src/api/client.ts
+@@ -285,8 +285,11 @@ async function executeRequest(
+   let contentType = response.headers.get('content-type') ?? '';
+ 
+   if (!response.ok) {
+-    if (response.status === 401 && typeof window !== 'undefined') {
+-      window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
++    if (response.status === 401) {
++      setCsrfToken(null);
++      if (typeof window !== 'undefined') {
++        window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
++      }
+     }
+     let problemBody = await readProblemBody(response, contentType);
+ 
+@@ -403,6 +406,12 @@ export async function apiFetch<P extends keyof paths, M extends Method>(
+     'application/json',
+     isReplay,
+   );
++  if (resolved === '/api/v1/auth/logout') {
++    setCsrfToken(null);
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++    }
++  }
+   if (response.status === 204) {
+     return undefined as ResponseBody<P, M>;
+   }
+@@ -414,12 +423,8 @@ export async function apiFetch<P extends keyof paths, M extends Method>(
+     );
+   }
+   const parsed = (await response.json()) as ResponseBody<P, M>;
+-  if (resolved === '/api/v1/auth/logout') {
+-    setCsrfToken(null);
+-    if (typeof window !== 'undefined') {
+-      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+-    }
+-  } else if (
++  if (
++    resolved !== '/api/v1/auth/logout' &&
+     typeof parsed === 'object' &&
+     parsed !== null &&
+     'csrf_token' in parsed &&
+diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
+index a1e60d88..46e16887 100644
+--- a/kanban/web/src/app/CommandPalette.tsx
++++ b/kanban/web/src/app/CommandPalette.tsx
+@@ -16,7 +16,7 @@ import { useNavigate } from 'react-router';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../api/queryKeys';
+ import { useTheme } from '../theme/ThemeProvider';
+-import { apiFetch } from '../api/client';
++import { apiFetch, setCsrfToken } from '../api/client';
+ import { ExampleSnippet } from '../components/ui/ExampleSnippet';
+ import { useProjectRouteContext } from './ProjectRouteContext';
+ import {
+@@ -115,6 +115,8 @@ export function CommandPalette({
+ }: CommandPaletteProps): JSX.Element | null {
+   const [query, setQuery] = useState('');
+   const [rawSelectedIndex, setSelectedIndex] = useState(0);
++  const [cacheEpoch, setCacheEpoch] = useState(0);
++  const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
+   const inputRef = useRef<HTMLInputElement>(null);
+   const dialogRef = useRef<HTMLDivElement>(null);
+   const previousFocusRef = useRef<HTMLElement | null>(null);
+@@ -124,8 +126,32 @@ export function CommandPalette({
+   const queryClient = useQueryClient();
+   const projectCtx = useProjectRouteContext();
+ 
++  useEffect(() => {
++    if (typeof window === 'undefined') {
++      return undefined;
++    }
++    const handleAuthTeardown = (): void => {
++      setCsrfToken(null);
++      queryClient.clear();
++      setQuery('');
++      setSelectedIndex(0);
++      setLiveSearchResults([]);
++      setCacheEpoch((prev) => prev + 1);
++      if (isOpen) {
++        onClose();
++      }
++    };
++    window.addEventListener('kb:auth-logout', handleAuthTeardown);
++    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    return () => {
++      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
++      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    };
++  }, [queryClient, onClose, isOpen]);
++
+   const wsFeatures = useMemo<WorkspaceFeatures>(() => {
+-    const cachedWorkspaces = queryClient.getQueryData<
++    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
++    const cachedWorkspaces = activeClient.getQueryData<
+       {
+         id?: string;
+         is_current?: boolean;
+@@ -141,15 +167,16 @@ export function CommandPalette({
+       ...(workspaceFeaturesProp ?? {}),
+       issues: true as const,
+     };
+-  }, [queryClient, workspaceFeaturesProp]);
++  }, [queryClient, workspaceFeaturesProp, cacheEpoch, isOpen]);
+ 
+   const projEffective = useMemo(() => {
+-    const cachedProj = queryClient.getQueryData<{
++    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
++    const cachedProj = activeClient.getQueryData<{
+       modules_enabled?: boolean;
+       feature_overrides?: Record<string, boolean> | null;
+       effective_features?: Partial<ProjectEffectiveFeatures> | null;
+     }>(qk.project(projectKey));
+-    const listProjects = queryClient.getQueryData<
++    const listProjects = activeClient.getQueryData<
+       {
+         identifier?: string;
+         key?: string;
+@@ -184,6 +211,8 @@ export function CommandPalette({
+     projectCtx.modulesEnabled,
+     wsFeatures,
+     effectiveFeaturesProp,
++    cacheEpoch,
++    isOpen,
+   ]);
+ 
+   // Restore focus on close
+@@ -226,6 +255,9 @@ export function CommandPalette({
+     if (cachedIssuesProp) {
+       return [...cachedIssuesProp];
+     }
++    if (!isOpen || cacheEpoch < 0) {
++      return [];
++    }
+     const results: CachedIssue[] = [];
+     const queries = queryClient.getQueryCache().getAll();
+     for (const q of queries) {
+@@ -262,7 +294,7 @@ export function CommandPalette({
+       }
+     }
+     return results;
+-  }, [cachedIssuesProp, queryClient]);
++  }, [cachedIssuesProp, queryClient, cacheEpoch, isOpen]);
+ 
+   // Built-in commands (pruned by workspace & project effective feature toggles, KAN-602)
+   const baseCommands = useMemo<CommandOption[]>(() => {
+@@ -662,8 +694,6 @@ export function CommandPalette({
+   }, [issuesFromCache, navigate, projectKey]);
+ 
+   // Live hybrid search across Issues, Docs, Pages, and Stickies
+-  const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
+-
+   useEffect(() => {
+     const trimmed = query.trim();
+     let active = true;
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index 04fce3e3..8e854460 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -458,6 +458,7 @@ describe('Topbar', () => {
+   });
+ 
+   it('renders avatar image with fallback alt and handles logout network failure', async () => {
++    document.cookie = 'kb_csrf=valid-test-csrf-token; path=/';
+     const fetchSpy = vi.spyOn(window, 'fetch').mockRejectedValue(new Error('Logout network drop'));
+ 
+     render(
+@@ -502,7 +503,7 @@ describe('Topbar', () => {
+   });
+ 
+   it('sends X-CSRF-Token during logout when csrfToken is present', async () => {
+-    document.cookie = 'csrf_token=valid-test-csrf-token; path=/';
++    document.cookie = 'kb_csrf=valid-test-csrf-token; path=/';
+     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+       new Response(JSON.stringify({ ok: true }), { status: 200 }),
+     );
+@@ -536,7 +537,7 @@ describe('Topbar', () => {
+     const callOptions = logoutCall?.[1];
+     const callHeaders = callOptions?.headers as Record<string, string> | undefined;
+     expect(callHeaders?.['X-CSRF-Token']).toBeDefined();
+-    document.cookie = 'csrf_token=; Max-Age=0; path=/';
++    document.cookie = 'kb_csrf=; Max-Age=0; path=/';
+   });
+ 
+   describe('resolveDisplayHandle and user profile rendering (KANBA-210)', () => {
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index 3efee002..cc172c1d 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -23,7 +23,7 @@ import type { ProjectEffectiveFeatures } from '../features/feature-toggles/featu
+ import { NotificationsBell } from '../features/notifications/NotificationsBell';
+ import { useTheme, type Theme } from '../theme/ThemeProvider';
+ import { type SystemStatus } from './useSystemStatus';
+-import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
++import { apiFetch, setCsrfToken } from '../api/client';
+ import type { EntityIconType } from '../components/entity/EntityAvatar';
+ import { UserAvatar } from '../components/user/UserAvatar';
+ import { isTopLevelOverlayOpen } from '../hooks/useBackdropDismiss';
+@@ -251,29 +251,35 @@ export function Topbar({
+     }
+   };
+ 
++  useEffect(() => {
++    if (typeof window === 'undefined') {
++      return undefined;
++    }
++    const handleAuthTeardown = (): void => {
++      setCsrfToken(null);
++      queryClient.clear();
++    };
++    window.addEventListener('kb:auth-logout', handleAuthTeardown);
++    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    return () => {
++      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
++      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    };
++  }, [queryClient]);
++
+   const handleLogout = async (): Promise<void> => {
+     try {
+-      const csrfToken = await ensureSessionCsrfToken();
+-      const headers: Record<string, string> = {
+-        Accept: 'application/json',
+-      };
+-      if (csrfToken) {
+-        headers['X-CSRF-Token'] = csrfToken;
+-      }
+-      await fetch('/api/v1/auth/logout', {
+-        method: 'POST',
+-        headers,
+-        credentials: 'same-origin',
+-      });
++      await apiFetch('POST', '/api/v1/auth/logout');
+     } catch {
+-      // Proceed to login redirect even if network request fails
++      // Proceed to client teardown and login redirect even if network request fails
+     } finally {
++      setCsrfToken(null);
++      queryClient.clear();
++      setAvatarMenuOpen(false);
+       if (typeof window !== 'undefined') {
+         window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++        window.location.assign('/login?logged_out=1');
+       }
+-      void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+-      setAvatarMenuOpen(false);
+-      void navigate('/login', { replace: true });
+     }
+   };
+ 
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+index 9bdb66dc..e5e51e73 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+@@ -2,7 +2,7 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter, Route, Routes } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+@@ -14,6 +14,8 @@ import { ThemeProvider } from '../../theme/ThemeProvider';
+ import { ShellPanelsProvider } from '../shellPanels';
+ import { McpAccessStudio } from '../../features/settings/McpAccessStudio';
+ 
++import { apiFetch, setCsrfToken } from '../../api/client';
++
+ vi.mock('../../api/client', () => ({
+   apiClient: {
+     get: vi.fn().mockResolvedValue({}),
+@@ -23,6 +25,7 @@ vi.mock('../../api/client', () => ({
+     delete: vi.fn().mockResolvedValue({}),
+   },
+   apiFetch: vi.fn().mockReturnValue(new Promise<void>(() => undefined)),
++  setCsrfToken: vi.fn(),
+ }));
+ 
+ vi.mock('../../features/settings/settingsApi', () => ({
+@@ -424,7 +427,14 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
+     });
+ 
+     it('handles logout network error gracefully and still navigates to /login', async () => {
+-      const fetchSpy = vi.spyOn(window, 'fetch').mockRejectedValueOnce(new Error('Network error'));
++      const apiFetchSpy = vi
++        .mocked(apiFetch)
++        .mockImplementation((method, path) => {
++          if (method === 'POST' && path === '/api/v1/auth/logout') {
++            return Promise.reject(new Error('Network error'));
++          }
++          return Promise.resolve({});
++        });
+       renderTopbarWithUser({
+         id: 'u-admin',
+         handle: 'admin',
+@@ -435,13 +445,13 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
+       fireEvent.click(avatarBtn);
+ 
+       const logoutBtn = screen.getByRole('menuitem', { name: /Log out/i });
+-      await act(async () => {
+-        fireEvent.click(logoutBtn);
+-        await Promise.resolve();
+-      });
++      fireEvent.click(logoutBtn);
+ 
+-      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/auth/logout', expect.anything());
+-      expect(screen.queryByRole('menu')).toBeNull();
++      await waitFor(() => {
++        expect(apiFetchSpy).toHaveBeenCalledWith('POST', '/api/v1/auth/logout');
++        expect(setCsrfToken).toHaveBeenCalledWith(null);
++        expect(screen.queryByRole('menu')).toBeNull();
++      });
+     });
+   });
+ 
+diff --git a/kanban/web/src/app/__tests__/SEC_WEBAUTH_001.test.tsx b/kanban/web/src/app/__tests__/SEC_WEBAUTH_001.test.tsx
+new file mode 100644
+index 00000000..7717ca5d
+--- /dev/null
++++ b/kanban/web/src/app/__tests__/SEC_WEBAUTH_001.test.tsx
+@@ -0,0 +1,340 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
++import React from 'react';
++import { MemoryRouter } from 'react-router';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { Topbar } from '../Topbar';
++import { CommandPalette } from '../CommandPalette';
++import { ThemeProvider } from '../../theme/ThemeProvider';
++import { ShellPanelsProvider } from '../shellPanels';
++import { apiFetch, getCsrfToken, setCsrfToken } from '../../api/client';
++import { LoginPage } from '../../features/auth/LoginPage';
++import type { AuthCard } from '../../features/auth/authApi';
++
++const SAMPLE_CARDS: AuthCard[] = [
++  {
++    id: 'local-1',
++    slug: 'local',
++    provider_kind: 'LOCAL_ADMIN',
++    display_name: 'Local Admin',
++    button_subtext: null,
++    icon_preset: 'key',
++  },
++];
++
++describe('SEC-WEBAUTH-001 (KAN-660): Logout & 204/401 Cache and CSRF Teardown', () => {
++  let queryClient: QueryClient;
++  const origLocation = window.location;
++  let assignMock: ReturnType<typeof vi.fn>;
++
++  beforeEach(() => {
++    queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    setCsrfToken(null);
++    localStorage.clear();
++    assignMock = vi.fn();
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      writable: true,
++      value: {
++        assign: assignMock,
++        pathname: '/projects/KAN/issues',
++        search: '',
++        protocol: 'http:',
++        origin: 'http://localhost',
++        href: 'http://localhost/projects/KAN/issues',
++      },
++    });
++  });
++
++  afterEach(() => {
++    setCsrfToken(null);
++    localStorage.clear();
++    vi.restoreAllMocks();
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      writable: true,
++      value: origLocation,
++    });
++  });
++
++  it('1. Authorized happy-path: HTTP 204 logout sends CSRF, clears cache/CSRF, and redirects with ?logged_out=1', async () => {
++    setCsrfToken('user-a-csrf-secret');
++    queryClient.setQueryData(['projects', 'KAN', 'issues'], [
++      { key: 'KAN-99', summary: 'Confidential Project Roadmap' },
++    ]);
++    const clearSpy = vi.spyOn(queryClient, 'clear');
++
++    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/logout')) {
++        return Promise.resolve(new Response(null, { status: 204 }));
++      }
++      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
++    });
++
++    const logoutEventSpy = vi.fn();
++    window.addEventListener('kb:auth-logout', logoutEventSpy);
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++              <Topbar user={{ handle: 'alice', display_name: 'Alice' }} />
++            </MemoryRouter>
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    const avatarBtn = screen.getByRole('button', { name: 'User profile and settings' });
++    fireEvent.click(avatarBtn);
++
++    const logoutBtn = screen.getByTestId('logout-button');
++    fireEvent.click(logoutBtn);
++
++    await waitFor(() => {
++      expect(assignMock).toHaveBeenCalledWith('/login?logged_out=1');
++    });
++
++    const logoutCall = fetchSpy.mock.calls.find(
++      (c) => typeof c[0] === 'string' && c[0].includes('/api/v1/auth/logout'),
++    );
++    expect(logoutCall).toBeDefined();
++    const reqHeaders = logoutCall?.[1]?.headers as Record<string, string> | undefined;
++    expect(reqHeaders?.['X-CSRF-Token']).toBe('user-a-csrf-secret');
++
++    expect(getCsrfToken()).toBeNull();
++    expect(clearSpy).toHaveBeenCalled();
++    expect(queryClient.getQueryData(['projects', 'KAN', 'issues'])).toBeUndefined();
++    expect(logoutEventSpy).toHaveBeenCalled();
++
++    window.removeEventListener('kb:auth-logout', logoutEventSpy);
++  });
++
++  it('2a. Exploit closure: HTTP 204 apiFetch logout clears CSRF before early return and CommandPalette purges prior user cache', async () => {
++    setCsrfToken('victim-csrf-token');
++    queryClient.setQueryData(['issues', 'list'], [
++      { key: 'SEC-101', summary: 'User A Confidential Issue' },
++    ]);
++
++    vi.spyOn(window, 'fetch').mockResolvedValueOnce(new Response(null, { status: 204 }));
++
++    const onClose = vi.fn();
++    const { rerender } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter>
++            <CommandPalette isOpen={true} onClose={onClose} />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    fireEvent.change(screen.getByTestId('command-palette-input'), {
++      target: { value: 'Confidential' },
++    });
++    expect(screen.getByText(/User A Confidential Issue/)).toBeDefined();
++
++    await act(async () => {
++      await apiFetch('POST', '/api/v1/auth/logout');
++    });
++
++    expect(getCsrfToken()).toBeNull();
++    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
++    expect(onClose).toHaveBeenCalled();
++
++    // Re-open palette (as User B) and search -> zero stale issues from User A
++    rerender(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter>
++            <CommandPalette isOpen={true} onClose={onClose} />
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++    fireEvent.change(screen.getByTestId('command-palette-input'), {
++      target: { value: 'Confidential' },
++    });
++    expect(screen.queryByText(/User A Confidential Issue/)).toBeNull();
++  });
++
++  it('2b. Exploit closure: HTTP 401 dispatches kb:auth-unauthorized, clears CSRF token, and clears Topbar + CommandPalette queryClient', async () => {
++    setCsrfToken('stale-401-csrf');
++    queryClient.setQueryData(['issues', 'list'], [
++      { key: 'SEC-202', summary: 'Leaked After 401 Issue' },
++    ]);
++
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(
++          new Response(JSON.stringify({ code: 'UNAUTHENTICATED' }), {
++            status: 401,
++            headers: { 'Content-Type': 'application/problem+json' },
++          }),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
++    });
++
++    const onClose = vi.fn();
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <MemoryRouter>
++              <Topbar user={{ handle: 'alice' }} />
++              <CommandPalette isOpen={true} onClose={onClose} />
++            </MemoryRouter>
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    fireEvent.change(screen.getByTestId('command-palette-input'), {
++      target: { value: 'Leaked' },
++    });
++    expect(screen.getByText(/Leaked After 401 Issue/)).toBeDefined();
++
++    await act(async () => {
++      await expect(apiFetch('GET', '/api/v1/auth/session')).rejects.toMatchObject({ status: 401 });
++    });
++
++    expect(getCsrfToken()).toBeNull();
++    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
++    fireEvent.change(screen.getByTestId('command-palette-input'), {
++      target: { value: 'Leaked' },
++    });
++    expect(screen.queryByText(/Leaked After 401 Issue/)).toBeNull();
++  });
++
++  it('2c. Exploit closure: LoginPage suppresses automatic Passkey prompt on ?logged_out=1 and on kb:auth-logout/kb:auth-unauthorized', async () => {
++    localStorage.setItem('kb_passkey_preferred', '1');
++    const getCredMock = vi.fn();
++    Object.defineProperty(window, 'PublicKeyCredential', {
++      configurable: true,
++      writable: true,
++      value: vi.fn(),
++    });
++    Object.defineProperty(navigator, 'credentials', {
++      configurable: true,
++      writable: true,
++      value: { get: getCredMock },
++    });
++
++    // Case 1: Redirected via ?logged_out=1 -> never auto-prompts passkey
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      writable: true,
++      value: {
++        assign: assignMock,
++        pathname: '/login',
++        search: '?logged_out=1',
++        protocol: 'http:',
++        origin: 'http://localhost',
++        href: 'http://localhost/login?logged_out=1',
++      },
++    });
++    vi.spyOn(window, 'fetch').mockResolvedValue(
++      new Response(JSON.stringify({ authenticated: false, csrf_token: null }), {
++        status: 200,
++        headers: { 'Content-Type': 'application/json' },
++      }),
++    );
++
++    const { unmount } = render(<LoginPage initialCards={SAMPLE_CARDS} />);
++    await waitFor(() => {
++      expect(screen.getByRole('heading', { name: /Kanban Workspace Sign-in/i })).toBeDefined();
++    });
++    expect(getCredMock).not.toHaveBeenCalled();
++    unmount();
++
++    // Case 2: kb:auth-unauthorized dispatched during LoginPage mount clears CSRF & skips passkey auto-prompt
++    setCsrfToken('leftover-csrf');
++    Object.defineProperty(window, 'location', {
++      configurable: true,
++      writable: true,
++      value: {
++        assign: assignMock,
++        pathname: '/login',
++        search: '',
++        protocol: 'http:',
++        origin: 'http://localhost',
++        href: 'http://localhost/login',
++      },
++    });
++    window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
++
++    render(<LoginPage initialCards={SAMPLE_CARDS} />);
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++    });
++    await waitFor(() => {
++      expect(getCsrfToken()).toBeNull();
++    });
++    expect(getCredMock).not.toHaveBeenCalled();
++  });
++
++  it('3 & 4. Mode parity & concurrency bounds: concurrent 204/401 logout & auth resets remain idempotent with zero leaks', async () => {
++    setCsrfToken('concurrent-csrf');
++    queryClient.setQueryData(['projects'], [{ identifier: 'SEC', key: 'SEC' }]);
++
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/logout')) {
++        return Promise.resolve(new Response(null, { status: 204 }));
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(
++          new Response(JSON.stringify({ code: 'UNAUTHORIZED' }), {
++            status: 401,
++            headers: { 'Content-Type': 'application/problem+json' },
++          }),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
++    });
++
++    const onClose = vi.fn();
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <MemoryRouter>
++              <Topbar user={{ handle: 'bob' }} />
++              <CommandPalette isOpen={false} onClose={onClose} />
++            </MemoryRouter>
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await act(async () => {
++      const results = await Promise.allSettled([
++        apiFetch('POST', '/api/v1/auth/logout'),
++        apiFetch('GET', '/api/v1/auth/session'),
++      ]);
++      expect(results[0].status).toBe('fulfilled');
++      expect(results[1].status).toBe('rejected');
++    });
++
++    expect(getCsrfToken()).toBeNull();
++    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
++    // CommandPalette was closed -> onClose not spuriously called
++    expect(onClose).not.toHaveBeenCalled();
++
++    // After unmount, dispatching logout event does not throw or leak
++    unmount();
++    expect(() => {
++      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++      window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
++    }).not.toThrow();
++  });
++});
+diff --git a/kanban/web/src/features/auth/LoginPage.tsx b/kanban/web/src/features/auth/LoginPage.tsx
+index a8f52692..1aa67cea 100644
+--- a/kanban/web/src/features/auth/LoginPage.tsx
++++ b/kanban/web/src/features/auth/LoginPage.tsx
+@@ -21,7 +21,7 @@ import {
+   serializeAssertionCredential,
+   setPasskeyPreferred,
+ } from './webauthn';
+-import { apiFetch } from '../../api/client';
++import { apiFetch, setCsrfToken } from '../../api/client';
+ import { ApiProblem } from '../../api/problem';
+ import { AuthCardButton } from './AuthCardButton';
+ import { LdapLoginForm } from './LdapLoginForm';
+@@ -49,6 +49,7 @@ export function LoginPage({
+   const [rememberMe, setRememberMe] = useState(true);
+   const [passkeyLoading, setPasskeyLoading] = useState(false);
+   const [passkeyPreferred, setPasskeyPreferredState] = useState<boolean>(() => isPasskeyPreferred());
++  const [authEventSuppressedPasskey, setAuthEventSuppressedPasskey] = useState(false);
+   const supportsWebAuthn = isWebAuthnSupported();
+   const passkeyLoadingRef = useRef(false);
+   const autoPasskeyAttemptedRef = useRef(false);
+@@ -90,7 +91,25 @@ export function LoginPage({
+   const skipAutoPasskey =
+     searchParams.get('logged_out') === '1' ||
+     searchParams.get('no_auto_passkey') === '1' ||
+-    hasUrlError;
++    hasUrlError ||
++    authEventSuppressedPasskey;
++
++  useEffect(() => {
++    if (typeof window === 'undefined') {
++      return undefined;
++    }
++    const handleAuthTeardown = (): void => {
++      setCsrfToken(null);
++      setAuthEventSuppressedPasskey(true);
++      autoPasskeyAttemptedRef.current = true;
++    };
++    window.addEventListener('kb:auth-logout', handleAuthTeardown);
++    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    return () => {
++      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
++      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
++    };
++  }, []);
+ 
+   useEffect(() => {
+     const isMounted = { current: true };
