@@ -946,3 +946,49 @@ async def test_case_7_edge_cases_and_branch_coverage(db_session: AsyncSession) -
             headers={"Content-Type": "application/json", "X-KB-Internal-Auth": mint_hmac},
         )
         assert res_mint_cert.status_code == 201
+
+
+async def test_ephemeral_introspect_binds_unbound_session(db_session: AsyncSession) -> None:
+    """Introspecting on an unbound kanban_app session resolves and binds tenant GUCs via RPC."""
+    ws_id = await create_workspace(db_session, name="WS-Eph-Unbound")
+    adam_id = await create_user(db_session, ws_id, handle="@adam-ub", display_name="Adam UB")
+    agent_id = await create_agent(db_session, ws_id, display_name="agy-ub")
+    proj_id = await create_project(db_session, ws_id, identifier="KUB", name="Kanban UB")
+    exec_id = await seed_bound_execution(
+        db_session,
+        ws_id=ws_id,
+        proj_id=proj_id,
+        invoking_principal_id=adam_id,
+        agent_principal_id=agent_id,
+    )
+    _, token = await mint_ephemeral_token(
+        db_session,
+        workspace_id=ws_id,
+        execution_id=exec_id,
+        invoking_principal_id=adam_id,
+        agent_principal_id=agent_id,
+        project_id=proj_id,
+        allowed_tools=["read_ticket"],
+        ttl_seconds=60,
+        max_calls=2,
+    )
+    await db_session.commit()
+
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+    await db_session.execute(
+        text(
+            "SELECT set_config('app.workspace_id', '', true), "
+            "set_config('app.principal_id', '', true)"
+        )
+    )
+    intro = await introspect_and_consume_ephemeral_token(
+        db_session,
+        token=token,
+        surface="agent",
+        consume_call=False,
+    )
+    assert intro.active is True
+    assert intro.workspace_id == ws_id
+    assert intro.principal_id == adam_id
+    bound_ws = await db_session.scalar(text("SELECT current_setting('app.workspace_id', true)"))
+    assert bound_ws == str(ws_id)

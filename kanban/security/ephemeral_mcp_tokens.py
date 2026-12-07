@@ -7,9 +7,9 @@ from __future__ import annotations
 import base64
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import CursorResult, select, text
+from sqlalchemy import select, text
 
 from database.models.mcp_ephemeral_token import McpEphemeralToken
 from database.models.principals import Principal
@@ -313,19 +313,34 @@ async def mint_ephemeral_token(  # noqa: PLR0913
     return record, token
 
 
+async def _bind_ephemeral_principal_workspace(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+) -> None:
+    """Bind transaction-local workspace/principal GUCs when session is unbound."""
+    cur_ws = (
+        await session.execute(text("SELECT NULLIF(current_setting('app.workspace_id', true), '')"))
+    ).scalar_one_or_none()
+    if not cur_ws:
+        await session.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws, true), "
+                "set_config('app.principal_id', :pid, true)"
+            ),
+            {"ws": str(workspace_id), "pid": str(principal_id)},
+        )
+
+
 async def revoke_ephemeral_tokens_by_execution(
     session: AsyncSession,
     *,
     execution_id: uuid.UUID,
 ) -> int:
     """Revoke all active ephemeral MCP tokens bound to execution_id."""
-    stmt = text(
-        "UPDATE mcp_ephemeral_tokens "
-        "SET revoked_at = clock_timestamp() "
-        "WHERE execution_id = :exec_id AND revoked_at IS NULL"
-    )
+    stmt = text("SELECT revoke_ephemeral_mcp_tokens_by_execution(:exec_id)")
     result = await session.execute(stmt, {"exec_id": execution_id})
-    return int(cast("CursorResult[Any]", result).rowcount)
+    return int(result.scalar_one() or 0)
 
 
 async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR0912
@@ -358,8 +373,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             "SELECT id, workspace_id, execution_id, invoking_principal_id, "
             "agent_principal_id, project_id, allowed_tools, max_calls, calls_used, "
             "expires_at, revoked_at "
-            "FROM mcp_ephemeral_tokens "
-            "WHERE token_sha256 = :digest"
+            "FROM introspect_ephemeral_mcp_token(:digest)"
         )
         row = (await session.execute(stmt, {"digest": digest})).first()
         if row is None:
@@ -393,7 +407,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
                 execution_id=execution_id,
             )
 
-        # Check principal status
+        # Check principal status (bind workspace/principal GUCs when session is unbound)
+        await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
         invoker_status = (
             await session.execute(
                 select(Principal.status).where(Principal.id == invoking_principal_id)
@@ -447,23 +462,11 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     if tool_name not in ALLOWED_EPHEMERAL_TOOLS or tool_name not in surface_allowed_set:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
 
-    # Atomic call budget decrement
+    # Atomic call budget decrement via narrowly keyed SECURITY DEFINER RPC
     update_stmt = text(
-        "UPDATE mcp_ephemeral_tokens "
-        "SET calls_used = calls_used + 1 "
-        "WHERE token_sha256 = :digest "
-        "  AND revoked_at IS NULL "
-        "  AND expires_at > clock_timestamp() "
-        "  AND calls_used < max_calls "
-        "  AND ("
-        "       :tool_name = ANY(allowed_tools) "
-        "       OR (:tool_name = 'search' AND ("
-        "            'search_knowledge' = ANY(allowed_tools) "
-        "            OR 'read_doc' = ANY(allowed_tools)"
-        "       ))"
-        "  ) "
-        "RETURNING id, workspace_id, execution_id, invoking_principal_id, "
-        "agent_principal_id, project_id, allowed_tools, max_calls, calls_used, expires_at"
+        "SELECT id, workspace_id, execution_id, invoking_principal_id, "
+        "agent_principal_id, project_id, allowed_tools, max_calls, calls_used, expires_at "
+        "FROM consume_ephemeral_mcp_token(:digest, :tool_name)"
     )
     updated_row = (
         await session.execute(update_stmt, {"digest": digest, "tool_name": tool_name})
@@ -483,7 +486,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             expires_at,
         ) = updated_row
 
-        # Verify active principals
+        # Verify active principals (bind workspace/principal GUCs when session is unbound)
+        await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
         invoker_status = (
             await session.execute(
                 select(Principal.status).where(Principal.id == invoking_principal_id)
@@ -529,7 +533,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     inspect_stmt = text(
         "SELECT calls_used, max_calls, expires_at, revoked_at, allowed_tools, "
         "workspace_id, project_id, execution_id "
-        "FROM mcp_ephemeral_tokens WHERE token_sha256 = :digest"
+        "FROM introspect_ephemeral_mcp_token(:digest)"
     )
     rec = (await session.execute(inspect_stmt, {"digest": digest})).first()
     if rec is None:

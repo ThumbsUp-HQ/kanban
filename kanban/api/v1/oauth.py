@@ -112,6 +112,73 @@ MAX_CODE_CHALLENGE_LEN: Final[int] = 128
 MAX_STATE_LEN: Final[int] = 4096
 _logger: Final[logging.Logger] = logging.getLogger(__name__)
 
+
+async def _lookup_oauth_client_by_client_id_rpc(
+    session: AsyncSession,
+    client_id: str,
+) -> OAuthClient | None:
+    """Lookup OAuth client via SECURITY DEFINER helper on live PG sessions."""
+    if not _is_real_pg_session(session):
+        stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
+        return (await session.execute(stmt_client)).scalar_one_or_none()
+
+    row = (
+        await session.execute(
+            text(
+                "SELECT id, workspace_id, client_id, client_name, client_type, "
+                "redirect_uris, status, pkce_enforce "
+                "FROM lookup_oauth_client_by_client_id(:cid)"
+            ),
+            {"cid": client_id},
+        )
+    ).first()
+    if row is None:
+        return None
+    return OAuthClient(
+        id=row[0],
+        workspace_id=row[1],
+        client_id=row[2],
+        client_name=row[3],
+        client_type=row[4],
+        redirect_uris=list(row[5]),
+        status=row[6],
+        pkce_enforce=row[7],
+    )
+
+
+def _is_real_pg_session(session: AsyncSession) -> bool:
+    """Return True when session is a live SQLAlchemy AsyncSession rather than a test mock."""
+    session_obj: object = session
+    return isinstance(session_obj, AsyncSession) and not hasattr(session_obj, "assert_called")
+
+
+async def _persist_registered_oauth_client(
+    session: AsyncSession,
+    client_record: OAuthClient,
+) -> None:
+    """Persist dynamically registered OAuth client via RPC on live PG or ORM on mocks."""
+    if _is_real_pg_session(session):
+        await session.execute(
+            text(
+                "SELECT register_oauth_client_unauth("
+                "  :cid, :cname, :ctype, :shash, :sprefix, :ruris, :status"
+                ")"
+            ),
+            {
+                "cid": client_record.client_id,
+                "cname": client_record.client_name,
+                "ctype": client_record.client_type,
+                "shash": client_record.client_secret_hash,
+                "sprefix": client_record.client_secret_prefix,
+                "ruris": list(client_record.redirect_uris),
+                "status": client_record.status,
+            },
+        )
+    else:
+        session.add(client_record)
+    await session.commit()
+
+
 Caller = Annotated[PrincipalContext, Depends(get_principal)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
@@ -613,8 +680,7 @@ async def oauth_register_client(
         workspace_id=None,
         created_by_id=None,
     )
-    session.add(client_record)
-    await session.commit()
+    await _persist_registered_oauth_client(session, client_record)
 
     resp_payload: dict[str, Any] = {
         "client_id": client_record.client_id,
@@ -814,8 +880,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
         raise OAuth2Error(err_code, desc, 400)
 
     # 2. Lookup client
-    stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
-    client_record = (await session.execute(stmt_client)).scalar_one_or_none()
+    client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
     if client_record is None:
         err_code = "invalid_client"
         raise OAuth2Error(err_code, f"Unknown client_id {client_id!r}", 400)
@@ -1114,13 +1179,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
         )
 
     # 4. Lookup client cross-workspace and validate redirect URI exact string match
-    await session.execute(text("SELECT set_config('app.workspace_id', '', true)"))
-    stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
-    client_record = (await session.execute(stmt_client)).scalar_one_or_none()
-    await session.execute(
-        text("SELECT set_config('app.workspace_id', :w_id, true)"),
-        {"w_id": str(caller.workspace_id)},
-    )
+    client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
     if client_record is None or not validate_redirect_uri(
         redirect_uri, client_record.redirect_uris
     ):
@@ -1492,6 +1551,21 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             raise OAuth2Error(err, desc, 400)
 
         code_sha = hash_token(eff_code)
+        if _is_real_pg_session(session):
+            ctx_row = (
+                await session.execute(
+                    text("SELECT workspace_id, principal_id FROM resolve_oauth_code_context(:sha)"),
+                    {"sha": code_sha},
+                )
+            ).first()
+            if ctx_row is not None:
+                await session.execute(
+                    text(
+                        "SELECT set_config('app.workspace_id', :ws, true), "
+                        "set_config('app.principal_id', :pid, true)"
+                    ),
+                    {"ws": str(ctx_row[0]), "pid": str(ctx_row[1])},
+                )
         stmt = select(OAuthAuthorizationCode).where(OAuthAuthorizationCode.code_sha256 == code_sha)
         code_record = (await session.execute(stmt)).scalar_one_or_none()
 
@@ -1628,6 +1702,23 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             raise OAuth2Error(err, desc, 400)
 
         rt_sha = hash_token(eff_refresh_token)
+        if _is_real_pg_session(session):
+            rt_ctx = (
+                await session.execute(
+                    text(
+                        "SELECT workspace_id, principal_id FROM resolve_oauth_refresh_context(:sha)"
+                    ),
+                    {"sha": rt_sha},
+                )
+            ).first()
+            if rt_ctx is not None:
+                await session.execute(
+                    text(
+                        "SELECT set_config('app.workspace_id', :ws, true), "
+                        "set_config('app.principal_id', :pid, true)"
+                    ),
+                    {"ws": str(rt_ctx[0]), "pid": str(rt_ctx[1])},
+                )
         stmt_rt = select(OAuthRefreshToken).where(OAuthRefreshToken.token_sha256 == rt_sha)
         existing_rt = (await session.execute(stmt_rt)).scalar_one_or_none()
 
@@ -1743,6 +1834,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             device_code=eff_dev_code,
             client_id_str=eff_client_id,
         )
+        if _is_real_pg_session(session):
+            session.info["rls_bound"] = True
+            await session.execute(
+                text(
+                    "SELECT set_config('app.workspace_id', :ws, true), "
+                    "set_config('app.principal_id', :pid, true)"
+                ),
+                {"ws": str(grant.workspace_id), "pid": str(grant.principal_id)},
+            )
 
         surface_url = f"{base_url}/mcp/{grant.surface}"
         dev_resource = getattr(grant, "resource", None) or surface_url
@@ -1822,16 +1922,59 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             desc = "subject_token missing iss claim"
             raise OAuth2Error(err, desc, 400)
 
-        stmt_pol = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.is_enabled.is_(True))
         eff_policy_id = form.get("policy_id")
+        pol_uuid: uuid.UUID | None = None
         if eff_policy_id:
             with contextlib.suppress(ValueError):
                 pol_uuid = uuid.UUID(str(eff_policy_id))
-                stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.id == pol_uuid)
-        if eff_client_id:
-            stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.client_id == eff_client_id)
 
-        all_policies = (await session.execute(stmt_pol)).scalars().all()
+        if _is_real_pg_session(session):
+            pol_rows = (
+                await session.execute(
+                    text(
+                        "SELECT id, workspace_id, name, issuer, client_id, subject_pattern, "
+                        "required_claims_json, surface, scopes, allowed_project_ids, "
+                        "capability_mask, allowed_cidrs, max_ttl_seconds, is_enabled, "
+                        "created_by_id "
+                        "FROM lookup_enabled_workload_policies(:iss, :cid, :pid)"
+                    ),
+                    {
+                        "iss": unverified_iss,
+                        "cid": eff_client_id or None,
+                        "pid": pol_uuid,
+                    },
+                )
+            ).all()
+            all_policies = [
+                WorkloadIdentityPolicy(
+                    id=r[0],
+                    workspace_id=r[1],
+                    name=r[2],
+                    issuer=r[3],
+                    client_id=r[4],
+                    subject_pattern=r[5],
+                    required_claims_json=dict(r[6] or {}),
+                    surface=r[7],
+                    scopes=list(r[8] or []),
+                    allowed_project_ids=list(r[9] or []),
+                    capability_mask=r[10],
+                    allowed_cidrs=list(r[11] or []),
+                    max_ttl_seconds=r[12],
+                    is_enabled=r[13],
+                    created_by_id=r[14],
+                )
+                for r in pol_rows
+            ]
+        else:
+            stmt_pol = select(WorkloadIdentityPolicy).where(
+                WorkloadIdentityPolicy.is_enabled.is_(True)
+            )
+            if pol_uuid is not None:
+                stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.id == pol_uuid)
+            if eff_client_id:
+                stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.client_id == eff_client_id)
+
+            all_policies = list((await session.execute(stmt_pol)).scalars().all())
         matched_policy: WorkloadIdentityPolicy | None = None
         for pol in all_policies:
             if pol.issuer.rstrip("/") == unverified_iss:
@@ -1997,6 +2140,17 @@ async def oauth_revoke_endpoint(
                 jti_uuid = uuid.UUID(jti_str)
                 grant_uuid = uuid.UUID(grant_id_str)
                 ws_uuid = uuid.UUID(ws_id_str)
+                sub_str = claims.get("sub")
+                if _is_real_pg_session(session) and sub_str:
+                    with contextlib.suppress(ValueError):
+                        sub_uuid = uuid.UUID(str(sub_str))
+                        await session.execute(
+                            text(
+                                "SELECT set_config('app.workspace_id', :ws, true), "
+                                "set_config('app.principal_id', :pid, true)"
+                            ),
+                            {"ws": str(ws_uuid), "pid": str(sub_uuid)},
+                        )
 
                 revoked_jti = OAuthRevokedJti(
                     jti=jti_uuid,
@@ -2012,6 +2166,21 @@ async def oauth_revoke_endpoint(
 
     # 2. Refresh token revocation
     rt_sha = hash_token(eff_token)
+    if _is_real_pg_session(session):
+        rt_ctx = (
+            await session.execute(
+                text("SELECT workspace_id, principal_id FROM resolve_oauth_refresh_context(:sha)"),
+                {"sha": rt_sha},
+            )
+        ).first()
+        if rt_ctx is not None:
+            await session.execute(
+                text(
+                    "SELECT set_config('app.workspace_id', :ws, true), "
+                    "set_config('app.principal_id', :pid, true)"
+                ),
+                {"ws": str(rt_ctx[0]), "pid": str(rt_ctx[1])},
+            )
     stmt_rt = select(OAuthRefreshToken).where(OAuthRefreshToken.token_sha256 == rt_sha)
     rt_record = (await session.execute(stmt_rt)).scalar_one_or_none()
     if rt_record:

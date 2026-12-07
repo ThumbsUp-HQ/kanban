@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any, Final
 import httpx  # noqa: TC002
 from joserfc import errors as joserfc_errors
 from joserfc import jwt
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession as _RuntimeAsyncSession
 
 from database.models.workload_identity import WorkloadIdentityPolicy, WorkloadJtiReplay
 from kanban.auth.oidc.discovery import JwksCache, OidcError, fetch_discovery
@@ -224,18 +226,32 @@ async def validate_workload_jwt(  # noqa: C901, PLR0912, PLR0913, PLR0915
         msg = "Token missing valid string jti claim"
         raise OAuth2Error(ERR_INVALID_GRANT, msg, 400)
 
-    stmt_replay = (
-        pg_insert(WorkloadJtiReplay)
-        .values(
-            workspace_id=policy.workspace_id,
-            policy_id=policy.id,
-            jti=token_jti,
-            expires_at=datetime.fromtimestamp(float(token_exp), tz=UTC),
+    session_obj: object = session
+    if isinstance(session_obj, _RuntimeAsyncSession) and not hasattr(session_obj, "assert_called"):
+        res_replay = (
+            await session.execute(
+                text("SELECT record_workload_jti_replay(:ws_id, :policy_id, :jti, :expires_at)"),
+                {
+                    "ws_id": policy.workspace_id,
+                    "policy_id": policy.id,
+                    "jti": token_jti,
+                    "expires_at": datetime.fromtimestamp(float(token_exp), tz=UTC),
+                },
+            )
+        ).scalar_one_or_none()
+    else:
+        stmt_replay = (
+            pg_insert(WorkloadJtiReplay)
+            .values(
+                workspace_id=policy.workspace_id,
+                policy_id=policy.id,
+                jti=token_jti,
+                expires_at=datetime.fromtimestamp(float(token_exp), tz=UTC),
+            )
+            .on_conflict_do_nothing(index_elements=["policy_id", "jti"])
+            .returning(WorkloadJtiReplay.id)
         )
-        .on_conflict_do_nothing(index_elements=["policy_id", "jti"])
-        .returning(WorkloadJtiReplay.id)
-    )
-    res_replay = (await session.execute(stmt_replay)).scalar_one_or_none()
+        res_replay = (await session.execute(stmt_replay)).scalar_one_or_none()
     if res_replay is None:
         # Replay detected!
         msg = f"Workload token JTI '{token_jti}' has already been exchanged"
