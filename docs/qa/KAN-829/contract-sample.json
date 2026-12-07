@@ -1,0 +1,52 @@
+{
+  "ticket_id": "KAN-829",
+  "finding": "SEC-DOMAIN-010",
+  "cwe": "CWE-798",
+  "cursor_hmac_kdf": {
+    "root_key": "SESSION_HMAC_KEY",
+    "kdf": "HKDF-SHA256",
+    "purposes": {
+      "query_engine": "cursor/query-engine-v1",
+      "search": "cursor/search-v1",
+      "activity_feed": "cursor/activity-feed-v1"
+    },
+    "hardcoded_defaults_removed": [
+      "kb-query-engine-signer-v1",
+      "kanban-search-cursor-secret-signing-key",
+      "kanban-activity-cursor-hmac-secret-v1"
+    ]
+  },
+  "authorized_happy_path_samples": {
+    "post_project_issues_query_group_by_assignee": {
+      "request": {
+        "group_by": "assignee",
+        "limit": 1,
+        "sort_by": "sequence_id",
+        "sort_dir": "asc"
+      },
+      "status": 200,
+      "bucket_filtering": "ACTIVE USER/AGENT principals holding Capability.VIEW on target project + assignee:unassigned",
+      "next_cursor": "HKDF-SHA256 signed base64url token"
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "forged_legacy_hardcoded_cursor": {
+      "request": "POST /api/v1/projects/D10P/issues:query (cursor signed with kb-query-engine-signer-v1)",
+      "status": 422,
+      "code": "INVALID_CURSOR",
+      "title": "Invalid Cursor",
+      "detail": "Cursor signature verification failed"
+    },
+    "missing_platform_session_hmac_key_outside_pytest": {
+      "status": 500,
+      "code": "KEY_MATERIAL_UNAVAILABLE",
+      "title": "Server Configuration Error",
+      "detail": "Platform session HMAC key material is not configured."
+    },
+    "excluded_principals_from_assignee_buckets": [
+      "users without Capability.VIEW on target project",
+      "principals with status = 'DISABLED'",
+      "GROUP principals"
+    ]
+  }
+}

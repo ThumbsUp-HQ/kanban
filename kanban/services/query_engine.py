@@ -7,6 +7,8 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import os
+import secrets
 import uuid
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -14,6 +16,7 @@ from sqlalchemy import desc, func, select
 
 from database.models import (
     Cycle,
+    EffectiveResourceAccess,
     Issue,
     IssueAssignee,
     IssueLabel,
@@ -39,6 +42,12 @@ from kanban.api.v1.schemas.views import (
     ViewQueryResponse,
     WipStatus,
 )
+from kanban.security.keys import (
+    KeyMaterialError,
+    _decode_b64url_key,
+    derive_subkey,
+    load_key_material,
+)
 from kanban.services.issues import serialize_issue
 from kanban.services.view_dsl import (
     compile_issue_filter_predicates,
@@ -52,7 +61,54 @@ if TYPE_CHECKING:
 
     from kanban.api.deps import PrincipalContext
 
-_DEFAULT_SIGNING_KEY = "kb-query-engine-signer-v1"
+_PYTEST_EPHEMERAL_CURSOR_ROOT: bytes | None = None
+_VIEW_CAPABILITY_BIT = 1
+
+
+def resolve_cursor_hmac_key(
+    secret_key: str | bytes | None = None,
+    *,
+    purpose: str = "cursor/query-engine-v1",
+) -> bytes:
+    """Resolve an HKDF-derived cursor HMAC key from platform key material (fail-closed)."""
+    if secret_key is not None:
+        return secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+
+    root_key: bytes | None = None
+    try:
+        root_key = load_key_material().session_hmac_key
+    except (KeyMaterialError, KeyError, ValueError, OSError, RuntimeError):
+        env_val = (
+            os.environ.get("KANBAN_SESSION_HMAC_KEY")
+            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
+            or os.environ.get("KB_SESSION_HMAC_KEY")
+        )
+        if env_val:
+            try:
+                root_key = _decode_b64url_key(env_val, "KANBAN_SESSION_HMAC_KEY")
+            except KeyMaterialError as exc:
+                raise ProblemException(
+                    code="KEY_MATERIAL_UNAVAILABLE",
+                    status=500,
+                    title="Server Configuration Error",
+                    detail="Platform session HMAC key material is invalid.",
+                ) from exc
+
+    if root_key is None:
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            global _PYTEST_EPHEMERAL_CURSOR_ROOT  # noqa: PLW0603
+            if _PYTEST_EPHEMERAL_CURSOR_ROOT is None:
+                _PYTEST_EPHEMERAL_CURSOR_ROOT = secrets.token_bytes(32)
+            root_key = _PYTEST_EPHEMERAL_CURSOR_ROOT
+        else:
+            raise ProblemException(
+                code="KEY_MATERIAL_UNAVAILABLE",
+                status=500,
+                title="Server Configuration Error",
+                detail="Platform session HMAC key material is not configured.",
+            )
+
+    return derive_subkey(root_key, purpose)
 
 
 class _IssueContext(NamedTuple):
@@ -75,14 +131,14 @@ def encode_query_cursor(
     sort_value: object,
     issue_id: uuid.UUID,
     query_hash: str,
-    secret_key: str | None = None,
+    secret_key: str | bytes | None = None,
 ) -> str:
     """Generate tamper-proof base64url cursor bound to the specific query hash."""
-    key = secret_key or _DEFAULT_SIGNING_KEY
+    key = resolve_cursor_hmac_key(secret_key, purpose="cursor/query-engine-v1")
     val_str = str(sort_value) if sort_value is not None else ""
     id_str = str(issue_id)
     raw_payload = f"{val_str}|{id_str}|{query_hash}"
-    sig = hmac.new(key.encode(), raw_payload.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(key, raw_payload.encode(), hashlib.sha256).hexdigest()
     packet = {
         "v": val_str,
         "i": id_str,
@@ -106,10 +162,10 @@ def _invalid_cursor(detail: str) -> ProblemException:
 def decode_query_cursor(
     cursor: str,
     expected_query_hash: str,
-    secret_key: str | None = None,
+    secret_key: str | bytes | None = None,
 ) -> tuple[str, uuid.UUID]:
     """Decode and cryptographically verify query cursor, raising 422 INVALID_CURSOR on mismatch."""
-    key = secret_key or _DEFAULT_SIGNING_KEY
+    key = resolve_cursor_hmac_key(secret_key, purpose="cursor/query-engine-v1")
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
         raw_bytes = base64.urlsafe_b64decode(padded)
@@ -123,7 +179,7 @@ def decode_query_cursor(
         raise _invalid_cursor(msg) from exc
 
     expected_sig = hmac.new(
-        key.encode(),
+        key,
         f"{val_str}|{id_str}|{q_hash}".encode(),
         hashlib.sha256,
     ).hexdigest()
@@ -554,15 +610,27 @@ async def _fetch_module_buckets(
 
 
 async def _fetch_assignee_buckets(
-    session: AsyncSession, workspace_id: uuid.UUID
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
 ) -> list[tuple[str, str, Any, bool, int | None, int | None]]:
-    """Fetch assignee buckets."""
+    """Fetch assignee buckets restricted to active USER/AGENT principals with VIEW on project."""
     rows = (
         (
             await session.execute(
                 select(Principal)
-                .where(Principal.workspace_id == workspace_id)
-                .order_by(Principal.display_name)
+                .join(EffectiveResourceAccess, EffectiveResourceAccess.principal_id == Principal.id)
+                .where(
+                    EffectiveResourceAccess.object_id == project_id,
+                    EffectiveResourceAccess.workspace_id == workspace_id,
+                    EffectiveResourceAccess.allow_mask.op("&")(_VIEW_CAPABILITY_BIT)
+                    == _VIEW_CAPABILITY_BIT,
+                    EffectiveResourceAccess.deny_mask.op("&")(_VIEW_CAPABILITY_BIT) == 0,
+                    Principal.workspace_id == workspace_id,
+                    Principal.status == "ACTIVE",
+                    Principal.principal_type.in_(("USER", "AGENT")),
+                )
+                .order_by(Principal.display_name, Principal.id)
             )
         )
         .scalars()
@@ -587,7 +655,9 @@ async def _fetch_axis_buckets(
         GroupAxis.CYCLE: lambda: _fetch_cycle_buckets(session, project.id),
         GroupAxis.LABEL: lambda: _fetch_label_buckets(session, project.id),
         GroupAxis.MODULE: lambda: _fetch_module_buckets(session, project),
-        GroupAxis.ASSIGNEE: lambda: _fetch_assignee_buckets(session, project.workspace_id),
+        GroupAxis.ASSIGNEE: lambda: _fetch_assignee_buckets(
+            session, project.workspace_id, project.id
+        ),
     }
     fetcher = fetch_map.get(axis)
     if fetcher:

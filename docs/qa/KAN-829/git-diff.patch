@@ -1,0 +1,830 @@
+diff --git a/kanban/services/activity_feed.py b/kanban/services/activity_feed.py
+index 9c714730..1e1c94e6 100644
+--- a/kanban/services/activity_feed.py
++++ b/kanban/services/activity_feed.py
+@@ -8,7 +8,6 @@ import base64
+ import contextlib
+ import hashlib
+ import hmac
+-import os
+ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Any, Final
+@@ -42,6 +41,7 @@ from kanban.services.activity import (
+ )
+ from kanban.services.issue_keys import resolve_issue_ref
+ from kanban.services.projects import get_project_or_404
++from kanban.services.query_engine import resolve_cursor_hmac_key
+ 
+ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+@@ -55,17 +55,13 @@ __all__ = [
+     "get_project_activity",
+ ]
+ 
+-_DEFAULT_CURSOR_SECRET: Final[bytes] = b"kanban-activity-cursor-hmac-secret-v1"
+ _COMMENT_DELETED_STR: Final[str] = ActivityEventType.COMMENT_DELETED.value
+ _CURSOR_SEGMENTS: Final[int] = 5
+ 
+ 
+ def _get_cursor_secret() -> bytes:
+-    """Return HMAC secret key for cursor signing."""
+-    val = os.environ.get("KB_CURSOR_SECRET")
+-    if val:
+-        return val.encode("utf-8")
+-    return _DEFAULT_CURSOR_SECRET
++    """Return HKDF-derived HMAC secret key for activity feed cursor signing."""
++    return resolve_cursor_hmac_key(purpose="cursor/activity-feed-v1")
+ 
+ 
+ def encode_activity_cursor(
+diff --git a/kanban/services/query_engine.py b/kanban/services/query_engine.py
+index 63382d48..015102a4 100644
+--- a/kanban/services/query_engine.py
++++ b/kanban/services/query_engine.py
+@@ -7,6 +7,8 @@ import datetime as dt
+ import hashlib
+ import hmac
+ import json
++import os
++import secrets
+ import uuid
+ from typing import TYPE_CHECKING, Any, NamedTuple
+ 
+@@ -14,6 +16,7 @@ from sqlalchemy import desc, func, select
+ 
+ from database.models import (
+     Cycle,
++    EffectiveResourceAccess,
+     Issue,
+     IssueAssignee,
+     IssueLabel,
+@@ -39,6 +42,12 @@ from kanban.api.v1.schemas.views import (
+     ViewQueryResponse,
+     WipStatus,
+ )
++from kanban.security.keys import (
++    KeyMaterialError,
++    _decode_b64url_key,
++    derive_subkey,
++    load_key_material,
++)
+ from kanban.services.issues import serialize_issue
+ from kanban.services.view_dsl import (
+     compile_issue_filter_predicates,
+@@ -52,7 +61,54 @@ if TYPE_CHECKING:
+ 
+     from kanban.api.deps import PrincipalContext
+ 
+-_DEFAULT_SIGNING_KEY = "kb-query-engine-signer-v1"
++_PYTEST_EPHEMERAL_CURSOR_ROOT: bytes | None = None
++_VIEW_CAPABILITY_BIT = 1
++
++
++def resolve_cursor_hmac_key(
++    secret_key: str | bytes | None = None,
++    *,
++    purpose: str = "cursor/query-engine-v1",
++) -> bytes:
++    """Resolve an HKDF-derived cursor HMAC key from platform key material (fail-closed)."""
++    if secret_key is not None:
++        return secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
++
++    root_key: bytes | None = None
++    try:
++        root_key = load_key_material().session_hmac_key
++    except (KeyMaterialError, KeyError, ValueError, OSError, RuntimeError):
++        env_val = (
++            os.environ.get("KANBAN_SESSION_HMAC_KEY")
++            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
++            or os.environ.get("KB_SESSION_HMAC_KEY")
++        )
++        if env_val:
++            try:
++                root_key = _decode_b64url_key(env_val, "KANBAN_SESSION_HMAC_KEY")
++            except KeyMaterialError as exc:
++                raise ProblemException(
++                    code="KEY_MATERIAL_UNAVAILABLE",
++                    status=500,
++                    title="Server Configuration Error",
++                    detail="Platform session HMAC key material is invalid.",
++                ) from exc
++
++    if root_key is None:
++        if os.environ.get("PYTEST_CURRENT_TEST"):
++            global _PYTEST_EPHEMERAL_CURSOR_ROOT  # noqa: PLW0603
++            if _PYTEST_EPHEMERAL_CURSOR_ROOT is None:
++                _PYTEST_EPHEMERAL_CURSOR_ROOT = secrets.token_bytes(32)
++            root_key = _PYTEST_EPHEMERAL_CURSOR_ROOT
++        else:
++            raise ProblemException(
++                code="KEY_MATERIAL_UNAVAILABLE",
++                status=500,
++                title="Server Configuration Error",
++                detail="Platform session HMAC key material is not configured.",
++            )
++
++    return derive_subkey(root_key, purpose)
+ 
+ 
+ class _IssueContext(NamedTuple):
+@@ -75,14 +131,14 @@ def encode_query_cursor(
+     sort_value: object,
+     issue_id: uuid.UUID,
+     query_hash: str,
+-    secret_key: str | None = None,
++    secret_key: str | bytes | None = None,
+ ) -> str:
+     """Generate tamper-proof base64url cursor bound to the specific query hash."""
+-    key = secret_key or _DEFAULT_SIGNING_KEY
++    key = resolve_cursor_hmac_key(secret_key, purpose="cursor/query-engine-v1")
+     val_str = str(sort_value) if sort_value is not None else ""
+     id_str = str(issue_id)
+     raw_payload = f"{val_str}|{id_str}|{query_hash}"
+-    sig = hmac.new(key.encode(), raw_payload.encode(), hashlib.sha256).hexdigest()
++    sig = hmac.new(key, raw_payload.encode(), hashlib.sha256).hexdigest()
+     packet = {
+         "v": val_str,
+         "i": id_str,
+@@ -106,10 +162,10 @@ def _invalid_cursor(detail: str) -> ProblemException:
+ def decode_query_cursor(
+     cursor: str,
+     expected_query_hash: str,
+-    secret_key: str | None = None,
++    secret_key: str | bytes | None = None,
+ ) -> tuple[str, uuid.UUID]:
+     """Decode and cryptographically verify query cursor, raising 422 INVALID_CURSOR on mismatch."""
+-    key = secret_key or _DEFAULT_SIGNING_KEY
++    key = resolve_cursor_hmac_key(secret_key, purpose="cursor/query-engine-v1")
+     try:
+         padded = cursor + "=" * (-len(cursor) % 4)
+         raw_bytes = base64.urlsafe_b64decode(padded)
+@@ -123,7 +179,7 @@ def decode_query_cursor(
+         raise _invalid_cursor(msg) from exc
+ 
+     expected_sig = hmac.new(
+-        key.encode(),
++        key,
+         f"{val_str}|{id_str}|{q_hash}".encode(),
+         hashlib.sha256,
+     ).hexdigest()
+@@ -554,15 +610,27 @@ async def _fetch_module_buckets(
+ 
+ 
+ async def _fetch_assignee_buckets(
+-    session: AsyncSession, workspace_id: uuid.UUID
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
+ ) -> list[tuple[str, str, Any, bool, int | None, int | None]]:
+-    """Fetch assignee buckets."""
++    """Fetch assignee buckets restricted to active USER/AGENT principals with VIEW on project."""
+     rows = (
+         (
+             await session.execute(
+                 select(Principal)
+-                .where(Principal.workspace_id == workspace_id)
+-                .order_by(Principal.display_name)
++                .join(EffectiveResourceAccess, EffectiveResourceAccess.principal_id == Principal.id)
++                .where(
++                    EffectiveResourceAccess.object_id == project_id,
++                    EffectiveResourceAccess.workspace_id == workspace_id,
++                    EffectiveResourceAccess.allow_mask.op("&")(_VIEW_CAPABILITY_BIT)
++                    == _VIEW_CAPABILITY_BIT,
++                    EffectiveResourceAccess.deny_mask.op("&")(_VIEW_CAPABILITY_BIT) == 0,
++                    Principal.workspace_id == workspace_id,
++                    Principal.status == "ACTIVE",
++                    Principal.principal_type.in_(("USER", "AGENT")),
++                )
++                .order_by(Principal.display_name, Principal.id)
+             )
+         )
+         .scalars()
+@@ -587,7 +655,9 @@ async def _fetch_axis_buckets(
+         GroupAxis.CYCLE: lambda: _fetch_cycle_buckets(session, project.id),
+         GroupAxis.LABEL: lambda: _fetch_label_buckets(session, project.id),
+         GroupAxis.MODULE: lambda: _fetch_module_buckets(session, project),
+-        GroupAxis.ASSIGNEE: lambda: _fetch_assignee_buckets(session, project.workspace_id),
++        GroupAxis.ASSIGNEE: lambda: _fetch_assignee_buckets(
++            session, project.workspace_id, project.id
++        ),
+     }
+     fetcher = fetch_map.get(axis)
+     if fetcher:
+diff --git a/kanban/services/search.py b/kanban/services/search.py
+index dbc8f479..502b62d5 100644
+--- a/kanban/services/search.py
++++ b/kanban/services/search.py
+@@ -13,7 +13,6 @@ import hashlib
+ import hmac
+ import importlib
+ import json
+-import os
+ import re
+ import uuid
+ from dataclasses import dataclass
+@@ -61,6 +60,7 @@ from kanban.api.v1.schemas.search import (
+     SearchResponse,
+ )
+ from kanban.services.projects import get_project_or_404
++from kanban.services.query_engine import resolve_cursor_hmac_key
+ from kanban.services.snippets import build_anchored_snippet
+ from kanban.services.synaptic_rescorer import (
+     SynapticSeed,
+@@ -93,7 +93,6 @@ __all__ = [
+ 
+ _CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f]")
+ _ISSUE_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$")
+-_DEFAULT_CURSOR_KEY: Final[str] = "kanban-search-cursor-secret-signing-key"
+ 
+ _SIM_THRESHOLD: Final[float] = 0.25
+ _MIN_TRIGRAM_CHARS: Final[int] = 3
+@@ -122,9 +121,9 @@ _PRIORITY_RANK_MAP: Final[dict[str, int]] = {
+ }
+ 
+ 
+-def _get_signing_key() -> str:
+-    """Retrieve secret key for HMAC cursor signing."""
+-    return os.environ.get("SESSION_SECRET") or os.environ.get("SECRET_KEY") or _DEFAULT_CURSOR_KEY
++def _get_signing_key() -> bytes:
++    """Retrieve HKDF-derived secret key for search HMAC cursor signing."""
++    return resolve_cursor_hmac_key(purpose="cursor/search-v1")
+ 
+ 
+ def validate_query(raw_query: str) -> str:
+@@ -187,7 +186,7 @@ def encode_search_cursor(score: float, item_id: uuid.UUID, q_hash: str) -> str:
+     score_str = repr(float(score))
+     id_str = str(item_id)
+     raw = f"{score_str}|{id_str}|{q_hash}"
+-    sig = hmac.new(key.encode(), raw.encode(), hashlib.sha256).hexdigest()
++    sig = hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()
+     packet = {
+         "v": score_str,
+         "i": id_str,
+@@ -232,7 +231,7 @@ def decode_search_cursor(cursor: str, expected_q_hash: str) -> tuple[float, uuid
+         ) from exc
+ 
+     expected_sig = hmac.new(
+-        key.encode(),
++        key,
+         f"{score_str}|{id_str}|{q_hash}".encode(),
+         hashlib.sha256,
+     ).hexdigest()
+@@ -267,7 +266,7 @@ def _encode_board_scan_cursor(
+     sort_json = json.dumps(sort_list, separators=(",", ":"))
+     raw = f"{sort_json}|{id_str}|{q_hash}"
+     sig = (
+-        base64.urlsafe_b64encode(hmac.new(key.encode(), raw.encode(), hashlib.sha256).digest()[:16])
++        base64.urlsafe_b64encode(hmac.new(key, raw.encode(), hashlib.sha256).digest()[:16])
+         .decode("ascii")
+         .rstrip("=")
+     )
+@@ -332,7 +331,7 @@ def _decode_board_scan_cursor(
+     expected_sig = (
+         base64.urlsafe_b64encode(
+             hmac.new(
+-                key.encode(),
++                key,
+                 f"{sort_json}|{id_str}|{q_hash}".encode(),
+                 hashlib.sha256,
+             ).digest()[:16]
+diff --git a/kanban/tests/api/test_activity_feed.py b/kanban/tests/api/test_activity_feed.py
+index 4f1227cd..a14f1d59 100644
+--- a/kanban/tests/api/test_activity_feed.py
++++ b/kanban/tests/api/test_activity_feed.py
+@@ -611,10 +611,17 @@ async def test_case_6_edge_cases_and_branch_coverage(
+     proj_id = await make_project("EDGE", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+     client = as_principal(admin)
+ 
+-    # 1. Cursor secret from environment
+-    monkeypatch.setenv("KB_CURSOR_SECRET", "custom-secret-key-12345")
+-    assert _get_cursor_secret() == b"custom-secret-key-12345"
+-    monkeypatch.delenv("KB_CURSOR_SECRET", raising=False)
++    # 1. Cursor secret derived from platform SESSION_HMAC_KEY via HKDF
++    raw_secret = b"A" * 32
++    b64_key = base64.urlsafe_b64encode(raw_secret).decode("ascii").rstrip("=")
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", b64_key)
++    cursor_key = _get_cursor_secret()
++    assert isinstance(cursor_key, bytes)
++    assert len(cursor_key) == 32
++    assert cursor_key != raw_secret
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
+ 
+     # 2. Cursor unit validation branches
+     scope = uuid.uuid4()
+diff --git a/kanban/tests/api/test_search.py b/kanban/tests/api/test_search.py
+index eac4ba5e..37494884 100644
+--- a/kanban/tests/api/test_search.py
++++ b/kanban/tests/api/test_search.py
+@@ -658,10 +658,16 @@ async def test_case_6_coverage_and_edge_cases(  # noqa: PLR0915
+     client = as_principal(admin)
+     ws_id = api_env.workspace_id
+ 
+-    # 1. Custom signing key in env
+-    monkeypatch.delenv("SESSION_SECRET", raising=False)
+-    monkeypatch.setenv("SECRET_KEY", "custom-secret-key-12345")
+-    assert _get_signing_key() == "custom-secret-key-12345"
++    # 1. Custom signing key derived from platform SESSION_HMAC_KEY via HKDF
++    raw_secret = b"S" * 32
++    b64_key = base64.urlsafe_b64encode(raw_secret).decode("ascii").rstrip("=")
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", b64_key)
++    signing_key = _get_signing_key()
++    assert isinstance(signing_key, bytes)
++    assert len(signing_key) == len(raw_secret)
++    assert signing_key != raw_secret
+ 
+     # 2. Tampered HMAC signature in decode_search_cursor
+     tampered_packet = {"v": "1.0", "i": str(uuid.uuid4()), "q": "abc", "s": "bad_sig_hex"}
+diff --git a/kanban/tests/api/test_sec_domain_010.py b/kanban/tests/api/test_sec_domain_010.py
+new file mode 100644
+index 00000000..5bb63260
+--- /dev/null
++++ b/kanban/tests/api/test_sec_domain_010.py
+@@ -0,0 +1,483 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-829 (SEC-DOMAIN-010).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive): active USER/AGENT principals with
++   VIEW on the target project appear in assignee view buckets; query/search/activity
++   cursor pagination succeeds cleanly with HKDF-derived SESSION_HMAC_KEY subkeys.
++2. Exploit / Bypass Closure (CWE-798 / principal enumeration):
++   - _fetch_assignee_buckets excludes non-project users, non-ACTIVE principals, and GROUPs.
++   - Legacy hardcoded cursor secrets ('kb-query-engine-signer-v1',
++     'kanban-search-cursor-secret-signing-key', b'kanban-activity-cursor-hmac-secret-v1')
++     fail closed with 422 INVALID_CURSOR.
++   - Missing key material outside PYTEST_CURRENT_TEST fails closed with 500
++     KEY_MATERIAL_UNAVAILABLE.
++3. Environment & Mode Compatibility Parity: keyring file, env var, standalone, and
++   production ASGI parity produce deterministic HKDF-separated subkeys.
++4. Resource & Boundary Limits: malformed env key rejection (500), cross-purpose HKDF
++   isolation, descending/ascending query cursor boundaries, and removal of defaults.
++"""
++
++from __future__ import annotations
++
++import base64
++import hashlib
++import hmac
++import json
++import os
++import stat
++import uuid
++from datetime import UTC, datetime
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++
++import httpx
++import pytest
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
++
++from database.session import RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.activity import ActivityItemResponse
++from kanban.app import create_app
++from kanban.security.keys import derive_subkey
++from kanban.security.ratelimit.decorator import build_rate_limiter
++from kanban.services import activity_feed, query_engine, search
++from kanban.services.activity import ActivityCategory, ActivityEventType, record_activity
++from kanban.settings import Settings
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_role_binding,
++    create_agent,
++    create_group,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++    from pathlib import Path
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _b64(raw: bytes) -> str:
++    """Encode raw bytes as unpadded base64url."""
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def _mint_raw_query_cursor(sort_val: str, issue_id: uuid.UUID, q_hash: str, secret: str) -> str:
++    """Forge a query cursor signed with an explicit plaintext secret string."""
++    raw = f"{sort_val}|{issue_id}|{q_hash}"
++    sig = hmac.new(secret.encode(), raw.encode(), hashlib.sha256).hexdigest()
++    pkt = {"v": sort_val, "i": str(issue_id), "q": q_hash, "s": sig}
++    return (
++        base64.urlsafe_b64encode(json.dumps(pkt, separators=(",", ":")).encode())
++        .decode("ascii")
++        .rstrip("=")
++    )
++
++
++async def test_sec_domain_010_authorized_happy_path_assignee_buckets_and_cursors(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 1: Authorized assignee buckets and cursor pagination work across all 3 services."""
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"H" * 32))
++    admin = await make_user("dom10_adm", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("dom10_mem")
++    proj_id = await make_project(
++        "D10H", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    agent_id = await create_agent(api_env.seed, api_env.workspace_id, display_name="Dom10 Agent")
++    await add_role_binding(
++        api_env.seed, api_env.workspace_id, agent_id, "MEMBER", project_id=proj_id
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    client = as_principal(member)
++    created_issues: list[tuple[str, uuid.UUID]] = []
++    for title in ("First queryable item", "Second queryable item"):
++        r_iss = await client.post(
++            "/api/v1/projects/D10H/issues",
++            json={"summary": title, "priority": "low"},
++        )
++        assert r_iss.status_code == 201
++        created_issues.append((r_iss.json()["key"], uuid.UUID(r_iss.json()["id"])))
++
++    r_q1 = await client.post(
++        "/api/v1/projects/D10H/issues:query",
++        json={"group_by": "assignee", "limit": 1, "sort_by": "sequence_id", "sort_dir": "asc"},
++    )
++    assert r_q1.status_code == 200, r_q1.text
++    q1 = r_q1.json()
++    bucket_keys = {b["key"] for b in q1["groups"]}
++    assert f"assignee:{member.id}" in bucket_keys
++    assert f"assignee:{agent_id}" in bucket_keys
++    assert "assignee:unassigned" in bucket_keys
++    assert q1["next_cursor"]
++
++    r_q2 = await client.post(
++        "/api/v1/projects/D10H/issues:query",
++        json={
++            "group_by": "assignee",
++            "limit": 1,
++            "sort_by": "sequence_id",
++            "sort_dir": "asc",
++            "cursor": q1["next_cursor"],
++        },
++    )
++    assert r_q2.status_code == 200
++
++    # Search & activity feed pagination work end-to-end with HKDF keys
++    r_search = await client.get("/api/v1/search?q=queryable&limit=1")
++    assert r_search.status_code == 200
++    assert r_search.json()["next_cursor"]
++    r_search2 = await client.get(
++        f"/api/v1/search?q=queryable&limit=1&cursor={r_search.json()['next_cursor']}"
++    )
++    assert r_search2.status_code == 200
++
++    r_act = await client.get("/api/v1/projects/D10H/activity?limit=1")
++    assert r_act.status_code == 200
++    assert r_act.json()["next_cursor"]
++
++    await _assert_activity_feed_edge_paths(
++        api_env, client, admin, member, proj_id, created_issues[0], monkeypatch
++    )
++
++
++async def _assert_activity_feed_edge_paths(  # noqa: PLR0913, PLR0917
++    api_env: ApiEnv,
++    client: httpx.AsyncClient,
++    admin: SeededUser,
++    member: SeededUser,
++    proj_id: uuid.UUID,
++    issue_info: tuple[str, uuid.UUID],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exercise encrypted activity payloads, creator override labels, and cursor error paths."""
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"M" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"P" * 32))
++    issue_key, issue_id = issue_info
++    async with api_env.seed.begin_nested():
++        await record_activity(
++            api_env.seed,
++            workspace_id=api_env.workspace_id,
++            object_id=issue_id,
++            actor_principal_id=admin.id,
++            event_type=ActivityEventType.COMMENT_CREATED,
++            payload={"comment_id": str(uuid.uuid4())},
++            encrypt_payload=True,
++        )
++    await api_env.seed.commit()
++    assert (await client.get(f"/api/v1/issues/{issue_key}/activity")).status_code == 200
++    assert (await client.get("/api/v1/projects/D10H/activity")).status_code == 200
++
++    override_payload: dict[str, object] = {
++        "old_created_by_id": str(admin.id),
++        "new_created_by_id": str(uuid.uuid4()),
++    }
++    await activity_feed._enrich_creator_override_payload(  # noqa: SLF001
++        api_env.seed,
++        PrincipalContext(principal_id=member.id, workspace_id=member.workspace_id),
++        override_payload,
++        {},
++        proj_id,
++    )
++    assert "old_created_by" in override_payload
++    assert override_payload["new_created_by"] == "1 External Collaborator"
++
++    monkeypatch.setattr(
++        activity_feed,
++        "_parse_cursor",
++        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("corrupt")),
++    )
++    with pytest.raises(ProblemException) as exc_parse:
++        activity_feed.decode_activity_cursor("bad", proj_id, "all", "desc")
++    assert exc_parse.value.code == "INVALID_CURSOR"
++    await _assert_gate_transcript_hydration(issue_id)
++
++
++async def _assert_gate_transcript_hydration(issue_id: uuid.UUID) -> None:
++    """Verify _hydrate_gate_transcripts handling for matched, missing, and bad IDs."""
++    exec_id = uuid.uuid4()
++    missing_exec_id = uuid.uuid4()
++
++    class _FakeTranscriptSession:
++        async def execute(self, stmt: object) -> object:
++            del stmt
++            return SimpleNamespace(all=lambda: [(exec_id, 4, issue_id)])
++
++    now = datetime.now(UTC)
++    items = [
++        ActivityItemResponse(
++            id=uuid.uuid4(),
++            category=ActivityCategory.AGENT_GATE,
++            event_type="WORKFLOW_GATE_PASSED",
++            created_at=now,
++            payload={"execution_id": str(exec_id)},
++        ),
++        ActivityItemResponse(
++            id=uuid.uuid4(),
++            category=ActivityCategory.AGENT_GATE,
++            event_type="WORKFLOW_GATE_PASSED",
++            created_at=now,
++            payload={"transition_execution_id": str(missing_exec_id)},
++        ),
++        ActivityItemResponse(
++            id=uuid.uuid4(),
++            category=ActivityCategory.AGENT_GATE,
++            event_type="WORKFLOW_GATE_PASSED",
++            created_at=now,
++            payload={"execution_id": "not-a-uuid"},
++        ),
++        ActivityItemResponse(
++            id=uuid.uuid4(),
++            category=ActivityCategory.AGENT_GATE,
++            event_type="WORKFLOW_GATE_PASSED",
++            created_at=now,
++            payload={},
++        ),
++    ]
++    await activity_feed._hydrate_gate_transcripts(  # noqa: SLF001
++        _FakeTranscriptSession(),  # type: ignore[arg-type]
++        items,
++    )
++    assert items[0].payload["has_transcript"] is True
++    assert items[0].payload["tool_call_count"] == 4
++    assert items[1].payload["has_transcript"] is False
++
++
++async def test_sec_domain_010_exploit_closure_principal_enum_and_hardcoded_cursor(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 2: Close cross-project principal enumeration, legacy cursors, and missing keys."""
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"X" * 32))
++    admin = await make_user("dom10_sec_adm", workspace_role="WORKSPACE_ADMIN")
++    pub_viewer = await make_user("dom10_pub_view")
++    priv_only = await make_user("dom10_priv_only")
++    inactive_user = await make_user("dom10_inactive")
++
++    pub_proj = await make_project("D10P", created_by=admin, roles={pub_viewer: "VIEWER"})
++    await make_project("D10X", created_by=admin, roles={priv_only: "PROJECT_ADMIN"})
++
++    # Add suspended user and a GROUP principal with VIEW on pub_proj
++    await add_role_binding(
++        api_env.seed, api_env.workspace_id, inactive_user.id, "MEMBER", project_id=pub_proj
++    )
++    await api_env.seed.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :pid"),
++        {"pid": inactive_user.id},
++    )
++    grp_id = await create_group(
++        api_env.seed,
++        api_env.workspace_id,
++        "Hidden Group Principal",
++    )
++    await add_acl_entry(api_env.seed, api_env.workspace_id, pub_proj, grp_id, capability_mask=1)
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # Create one issue so query endpoint has project access
++    admin_client = as_principal(admin)
++    assert (
++        await admin_client.post("/api/v1/projects/D10P/issues", json={"summary": "Public Issue"})
++    ).status_code == 201
++
++    viewer_client = as_principal(pub_viewer)
++    r_buckets = await viewer_client.post(
++        "/api/v1/projects/D10P/issues:query",
++        json={"group_by": "assignee"},
++    )
++    assert r_buckets.status_code == 200
++    keys = {b["key"] for b in r_buckets.json()["groups"]}
++    assert f"assignee:{pub_viewer.id}" in keys
++    assert f"assignee:{priv_only.id}" not in keys
++    assert f"assignee:{inactive_user.id}" not in keys
++    assert f"assignee:{grp_id}" not in keys
++
++    # Forge query cursor with legacy hardcoded secret -> rejected 422 INVALID_CURSOR
++    await _assert_legacy_cursors_and_missing_keys_fail_closed(viewer_client, monkeypatch)
++
++
++async def _assert_legacy_cursors_and_missing_keys_fail_closed(
++    viewer_client: httpx.AsyncClient,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Assert legacy hardcoded cursor secrets and missing keyring fail closed."""
++    forged_q = _mint_raw_query_cursor("1", uuid.uuid4(), "0" * 64, "kb-query-engine-signer-v1")
++    with pytest.raises(ProblemException) as exc_q:
++        query_engine.decode_query_cursor(forged_q, "0" * 64)
++    assert exc_q.value.code == "INVALID_CURSOR"
++
++    r_forged_api = await viewer_client.post(
++        "/api/v1/projects/D10P/issues:query",
++        json={"cursor": forged_q},
++    )
++    assert r_forged_api.status_code == 422
++    assert r_forged_api.json()["code"] == "INVALID_CURSOR"
++
++    forged_s = _mint_raw_query_cursor(
++        "1.0", uuid.uuid4(), "abc", "kanban-search-cursor-secret-signing-key"
++    )
++    with pytest.raises(ProblemException) as exc_s:
++        search.decode_search_cursor(forged_s, "abc")
++    assert exc_s.value.code == "INVALID_CURSOR"
++
++    raw_a = f"{uuid.uuid4()}:all:desc:1700000000:{uuid.uuid4()}".encode("ascii")
++    sig_a = (
++        hmac.new(b"kanban-activity-cursor-hmac-secret-v1", raw_a, hashlib.sha256)
++        .hexdigest()
++        .encode("ascii")
++    )
++    forged_a = base64.urlsafe_b64encode(raw_a + b"." + sig_a).decode("ascii").rstrip("=")
++    with pytest.raises(ProblemException) as exc_a:
++        activity_feed.decode_activity_cursor(forged_a, uuid.uuid4(), "all", "desc")
++    assert exc_a.value.code == "INVALID_CURSOR"
++
++    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KB_SESSION_HMAC_KEY_B64", raising=False)
++    monkeypatch.delenv("KB_SESSION_HMAC_KEY", raising=False)
++    for fn in (
++        query_engine.resolve_cursor_hmac_key,
++        search._get_signing_key,  # noqa: SLF001
++        activity_feed._get_cursor_secret,  # noqa: SLF001
++    ):
++        with pytest.raises(ProblemException) as exc_km:
++            fn()
++        assert exc_km.value.status == 500
++        assert exc_km.value.code == "KEY_MATERIAL_UNAVAILABLE"
++
++
++async def test_sec_domain_010_mode_parity_keyring_and_env_sources(
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 3: Keyring file vs env parity and standalone/production ASGI execution."""
++    root_hmac = b"K" * 32
++    keyring_path = tmp_path / "keyring.json"
++    keyring_path.write_text(
++        json.dumps(
++            {
++                "MASTER_KEK": _b64(b"M" * 32),
++                "KB_AUTH_PEPPER": _b64(b"P" * 32),
++                "SESSION_HMAC_KEY": _b64(root_hmac),
++                "MASTER_KEK_KID": "kek-dom10",
++            }
++        ),
++        encoding="utf-8",
++    )
++    keyring_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
++
++    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(keyring_path))
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    kr_query = query_engine.resolve_cursor_hmac_key()
++    kr_search = search._get_signing_key()  # noqa: SLF001
++    kr_act = activity_feed._get_cursor_secret()  # noqa: SLF001
++
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(root_hmac))
++    assert kr_query == derive_subkey(root_hmac, "cursor/query-engine-v1")
++    assert kr_search == derive_subkey(root_hmac, "cursor/search-v1")
++    assert kr_act == derive_subkey(root_hmac, "cursor/activity-feed-v1")
++    assert query_engine.resolve_cursor_hmac_key() == kr_query
++    assert len({kr_query, kr_search, kr_act}) == 3
++
++    admin = await make_user("dom10_m_adm", workspace_role="WORKSPACE_ADMIN")
++    await make_project("D10M", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++
++    class _StaticResolver:
++        def __init__(self, principal: PrincipalContext) -> None:
++            self.principal = principal
++
++        async def resolve(self, request: object) -> PrincipalContext:
++            del request
++            return self.principal
++
++    db_name = pg_worker_db.url.database or "kanban_test_master"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app")
++    )
++    try:
++        for mode in ("standalone", "production"):
++            app = create_app(
++                Settings(
++                    deployment_mode=mode,
++                    public_base_url="https://kanban.example",
++                    standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "testserver"}),
++                )
++            )
++            app.state.session_factory = RLSSessionFactory(app_engine)
++            app.state.rate_limiter = build_rate_limiter(engine=app_engine)
++            app.state.principal_resolver = _StaticResolver(
++                PrincipalContext(
++                    principal_id=admin.id,
++                    workspace_id=admin.workspace_id,
++                    token_scopes=("session",),
++                )
++            )
++            async with httpx.AsyncClient(
++                transport=httpx.ASGITransport(app=app),
++                base_url="http://testserver",
++            ) as client:
++                r = await client.post(
++                    "/api/v1/projects/D10M/issues:query",
++                    headers={"X-KB-Internal-Auth": "1"},
++                    json={"group_by": "assignee"},
++                )
++                assert r.status_code in (200, 403)
++    finally:
++        await app_engine.dispose()
++
++
++def test_sec_domain_010_boundaries_invalid_keys_and_no_hardcoded_defaults(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 4: Invalid env keys fail closed and hardcoded fallback constants are removed."""
++    assert not hasattr(query_engine, "_DEFAULT_SIGNING_KEY")
++    assert not hasattr(search, "_DEFAULT_CURSOR_KEY")
++    assert not hasattr(activity_feed, "_DEFAULT_CURSOR_SECRET")
++
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", "too-short-key")
++    with pytest.raises(ProblemException) as exc_bad:
++        query_engine.resolve_cursor_hmac_key()
++    assert exc_bad.value.status == 500
++    assert exc_bad.value.code == "KEY_MATERIAL_UNAVAILABLE"
++
++    # Explicit byte secret override + HKDF cross-purpose isolation check
++    c_query = query_engine.encode_query_cursor("5", uuid.uuid4(), "qh1", secret_key=b"b" * 32)
++    with pytest.raises(ProblemException) as exc_cross:
++        query_engine.decode_query_cursor(c_query, "qh1", secret_key=b"c" * 32)
++    assert exc_cross.value.code == "INVALID_CURSOR"
++
++    # Ephemeral pytest fallback produces valid non-deterministic subkeys when env is cleared
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.setenv("PYTEST_CURRENT_TEST", "test_sec_domain_010_boundaries")
++    query_engine._PYTEST_EPHEMERAL_CURSOR_ROOT = None  # noqa: SLF001
++    k_ephem = query_engine.resolve_cursor_hmac_key()
++    assert len(k_ephem) == 32
++    assert query_engine.resolve_cursor_hmac_key() == k_ephem

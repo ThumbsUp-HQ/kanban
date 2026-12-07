@@ -611,10 +611,17 @@ async def test_case_6_edge_cases_and_branch_coverage(
     proj_id = await make_project("EDGE", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = as_principal(admin)
 
-    # 1. Cursor secret from environment
-    monkeypatch.setenv("KB_CURSOR_SECRET", "custom-secret-key-12345")
-    assert _get_cursor_secret() == b"custom-secret-key-12345"
-    monkeypatch.delenv("KB_CURSOR_SECRET", raising=False)
+    # 1. Cursor secret derived from platform SESSION_HMAC_KEY via HKDF
+    raw_secret = b"A" * 32
+    b64_key = base64.urlsafe_b64encode(raw_secret).decode("ascii").rstrip("=")
+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", b64_key)
+    cursor_key = _get_cursor_secret()
+    assert isinstance(cursor_key, bytes)
+    assert len(cursor_key) == 32
+    assert cursor_key != raw_secret
+    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
 
     # 2. Cursor unit validation branches
     scope = uuid.uuid4()
