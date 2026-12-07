@@ -591,9 +591,14 @@ async def test_hardened_gate_preamble_contract_and_system_prompt_composition() -
                 decision="approve",
                 reason_markdown="Gate criteria satisfied",
             )
+            import re as _re
+
+            prompt_txt = request.system_prompt or ""
+            m_nonce = _re.search(r"nonce = '([^']+)'", prompt_txt)
+            echoed_nonce = m_nonce.group(1) if m_nonce else nonce
             raw = (
                 f'{{"decision": "approve", "reason_markdown": "Gate criteria satisfied", '
-                f'"nonce": "{nonce}"}}'
+                f'"nonce": "{echoed_nonce}"}}'
             )
             return StructuredResponse[StrictVerdictSchema](
                 parsed=verdict,

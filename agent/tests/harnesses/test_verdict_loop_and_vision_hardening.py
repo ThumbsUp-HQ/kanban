@@ -302,7 +302,7 @@ async def test_harness_rc_paths_use_strict_rc_schema_and_preserve_pre_final_cite
         "cited_files": ["a.py"],
     }
 
-    # Repair turn ALSO uses StrictRcVerdictSchema and receives fallback_cited_files
+    # Repair turn ALSO uses StrictRcVerdictSchema; RC approvals do NOT auto-populate cited_files (SEC-AGENT-004)
     repair_reqs: list[ChatTurnRequest] = []
     ctx_rep = build_transition_context(
         {"id": "exec-rc-rep", "project_key": "KAN", "from_state": "In Review", "to_state": "Done"},
@@ -353,7 +353,7 @@ async def test_harness_rc_paths_use_strict_rc_schema_and_preserve_pre_final_cite
     )
     parsed_rep = parse_verdict_output(out_rep, ctx_rep)
     assert parsed_rep.verdict.decision == "approve"
-    assert parsed_rep.verdict.cited_files == ["src/from_draft.py"]
+    assert parsed_rep.verdict.cited_files == []
     assert repair_reqs[-1].response_model is StrictRcVerdictSchema
 
     # Single-turn StructuredRequest uses StrictRcVerdictSchema and downgrades grade=None

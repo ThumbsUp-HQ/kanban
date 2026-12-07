@@ -146,7 +146,6 @@ async def test_in_app_sdk_tool_loop_captures_transcript() -> None:
                 "decision": "approve",
                 "grade": "A",
                 "reason_markdown": "Verified",
-                "nonce": "will-be-replaced",
             }
             raw = json.dumps(verdict)
             return ChatTurnResponse(

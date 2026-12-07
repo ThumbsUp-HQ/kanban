@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -38,7 +39,7 @@ from agent.providers.errors import (
     ProviderSchemaError,
     ProviderTimeout,
 )
-from agent.providers.schema_utils import extract_first_json_object
+from agent.providers.schema_utils import extract_first_json_object, strip_think_tags
 from agent.testing.fixtures import FixtureLLMProvider
 from agent.tools.mcp_read_tools import (
     ALLOWED_MCP_READ_TOOLS,
@@ -497,18 +498,72 @@ def _apply_rc_grade_policy(normalized: dict[str, Any], *, require_passing_grade:
     normalized["reason_markdown"] = normalized["reason_markdown"][:max_base] + downgrade_note
 
 
+_RE_OUTER_VERDICT_WRAPPER: Final[re.Pattern[str]] = re.compile(
+    r"^<verdict>\s*(.*?)\s*</verdict>$",
+    re.DOTALL | re.IGNORECASE,
+)
+_RE_OUTER_FENCE: Final[re.Pattern[str]] = re.compile(
+    r"^```(?:json)?\s*\n?(.*?)\n?\s*```$",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _extract_exact_verdict_json(raw_text: str) -> dict[str, Any]:
+    """Require an exact single JSON object on the final verdict turn without surrounding prose."""
+    cleaned = strip_think_tags(raw_text).strip()
+    m_tag = _RE_OUTER_VERDICT_WRAPPER.fullmatch(cleaned)
+    if m_tag:
+        cleaned = m_tag.group(1).strip()
+    m_fence = _RE_OUTER_FENCE.fullmatch(cleaned)
+    if m_fence:
+        cleaned = m_fence.group(1).strip()
+    if not cleaned:
+        msg = "Empty final verdict output"
+        raise ValueError(msg)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as err:
+        msg = f"Final verdict must be a single exact JSON object without surrounding prose: {err}"
+        raise ValueError(msg) from err
+    if not isinstance(parsed, dict):
+        msg = "Final verdict JSON must decode to a JSON object"
+        raise TypeError(msg)
+    return parsed
+
+
+def _verify_verdict_nonce(
+    extracted: dict[str, Any],
+    ctx: RenderedContext,
+    *,
+    require_nonce_echo: bool = False,
+) -> None:
+    """Verify model-echoed verdict nonce via hmac.compare_digest; reject forged values."""
+    raw_nonce = extracted.get("nonce")
+    if raw_nonce is None:
+        if require_nonce_echo:
+            msg = "Missing required verdict nonce echo"
+            raise ValueError(msg)
+        return
+    if (
+        not isinstance(raw_nonce, str)
+        or not ctx.verdict_nonce
+        or not hmac.compare_digest(raw_nonce, ctx.verdict_nonce)
+    ):
+        msg = "Verdict nonce mismatch: echoed nonce failed constant-time verification"
+        raise ValueError(msg)
+
+
 def _normalize_and_validate_verdict(
     raw_text: str,
     ctx: RenderedContext,
     *,
     require_passing_grade: bool = False,
     fallback_cited_files: Sequence[str] | None = None,
+    require_nonce_echo: bool = False,
 ) -> tuple[StrictVerdictSchema, str]:
-    """Extract, normalize recoverable quirks, and validate final verdict JSON."""
-    extracted = extract_first_json_object(raw_text)
-    if extracted is None:
-        msg = "No balanced JSON object found in final verdict output"
-        raise ValueError(msg)
+    """Extract, verify nonce echo, normalize recoverable quirks, and validate final verdict JSON."""
+    extracted = _extract_exact_verdict_json(raw_text)
+    _verify_verdict_nonce(extracted, ctx, require_nonce_echo=require_nonce_echo)
 
     normalized: dict[str, Any] = {k: v for k, v in extracted.items() if k in _VERDICT_ALLOWED_KEYS}
     raw_dec = str(normalized.get("decision", "")).strip().lower()
@@ -552,7 +607,11 @@ def _normalize_and_validate_verdict(
         if isinstance(raw_cited, list)
         else []
     )
-    if not clean_cited and fallback_cited_files:
+    if (
+        not clean_cited
+        and fallback_cited_files
+        and not (require_passing_grade and normalized.get("decision") == "approve")
+    ):
         clean_cited = list(dict.fromkeys(x for x in fallback_cited_files if x.strip()))
     normalized["cited_files"] = clean_cited
     normalized["schema"] = "kb-transition-verdict/v1"
@@ -1632,8 +1691,12 @@ class InAppSdkHarness:
                     dur_ms = (time.perf_counter() - t0) * 1000.0
                     err_code = getattr(exc, "code", type(exc).__name__)
                     err_msg = getattr(exc, "message", str(exc))
+                    is_fatal = isinstance(exc, RepoToolPolicyError) and (
+                        exc.code in FATAL_POLICY_CODES
+                    )
+                    err_prefix = "FATAL_TOOL_ERROR" if is_fatal else "TOOL_ERROR"
                     err_text = scrub_text(
-                        f"TOOL_ERROR {err_code}: {err_msg} (allowed tools: {allowed_str})"
+                        f"{err_prefix} {err_code}: {err_msg} (allowed tools: {allowed_str})"
                     )
                     self._record_tool_error(
                         ctx,
@@ -1646,6 +1709,8 @@ class InAppSdkHarness:
                         dur_ms=dur_ms,
                         messages=messages,
                     )
+                    if is_fatal:
+                        raise
                     continue
                 if not (call.name == "repo_view_image" and img_status == "deduplicated"):
                     turn_all_short_circuited = False
@@ -2469,7 +2534,12 @@ class InAppSdkHarness:
                         }
                 except ProviderTimeout:
                     raise
-                except (ProviderProtocolError, ProviderSchemaError, ValueError) as struct_exc:
+                except (
+                    ProviderProtocolError,
+                    ProviderSchemaError,
+                    ValueError,
+                    TypeError,
+                ) as struct_exc:
                     p_tok = c_tok = 0
                     parsed_obj, raw_json_s = _build_fail_closed_verdict(
                         ctx,
@@ -2490,8 +2560,18 @@ class InAppSdkHarness:
                 await budget_enforcer.settle(reservation, actual_tokens, session=self.session)
                 reservation = None  # Settled cleanly
 
-            # Ensure final verdict conforms to canonical kb-transition-verdict/v1 with nonce
+            # Ensure verdict conforms to canonical kb-transition-verdict/v1 with verified nonce
             raw_dict = json.loads(raw_json_s) if raw_json_s else {}
+            if "nonce" in raw_dict and (
+                not isinstance(raw_dict["nonce"], str)
+                or not ctx.verdict_nonce
+                or not hmac.compare_digest(raw_dict["nonce"], ctx.verdict_nonce)
+            ):
+                parsed_obj, raw_json_s = _build_fail_closed_verdict(
+                    ctx,
+                    "Fail-closed gate rejection: verdict nonce verification failed.",
+                )
+                raw_dict = json.loads(raw_json_s)
             raw_dict.setdefault("schema", "kb-transition-verdict/v1")
             if hasattr(parsed_obj, "decision"):
                 raw_dict["decision"] = parsed_obj.decision
