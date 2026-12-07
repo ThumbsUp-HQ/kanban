@@ -32,6 +32,7 @@ from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
 from kanban.services import issues as svc
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.workflows.async_gate import wait_for_gate_execution
+from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -50,17 +51,18 @@ async def _principal_rate_key(request: Request) -> list[str]:
 
 _MAX_GATE_WAIT_MS = 120_000
 _DEFAULT_GATE_WAIT_MS = 60_000
-_COMMITTABLE_GATE_REJECTION_CODES = frozenset(
-    {
-        "TRANSITION_REJECTED_BY_HOOK",
-        "PROVENANCE_ATTESTATION_FAILED",
-        "HOOK_MANIFEST_MISMATCH",
-        "SYNC_HOOK_BUDGET_EXCEEDED",
-        "SYNC_HOOK_OUTPUT_INVALID",
-        "HOOK_MUTATION_FORBIDDEN_FIELD",
-        "HOOK_MUTATION_NOT_ALLOWED",
-    }
-)
+
+
+async def _handle_workflow_problem(session: AsyncSession, exc: ProblemException) -> None:
+    """Commit telemetry only for gate rejections; roll back all other ProblemExceptions."""
+    if session.is_active:
+        if exc.code in COMMITTABLE_GATE_REJECTION_CODES:
+            try:
+                await session.commit()
+            except SQLAlchemyError:
+                await session.rollback()
+        else:
+            await session.rollback()
 
 
 @dataclass(frozen=True)
@@ -272,14 +274,7 @@ async def api_transition_ticket(  # noqa: PLR0913, PLR0917
                 lease_action=body.lease_action,
             )
         except ProblemException as exc:
-            if session.is_active:
-                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
-                    try:
-                        await session.commit()
-                    except SQLAlchemyError:
-                        await session.rollback()
-                else:
-                    await session.rollback()
+            await _handle_workflow_problem(session, exc)
             raise
 
         if gate_hold is not None:
@@ -354,14 +349,7 @@ async def api_complete_work(  # noqa: PLR0913, PLR0917
                 lease_action=body.lease_action,
             )
         except ProblemException as exc:
-            if session.is_active:
-                if exc.code in _COMMITTABLE_GATE_REJECTION_CODES:
-                    try:
-                        await session.commit()
-                    except SQLAlchemyError:
-                        await session.rollback()
-                else:
-                    await session.rollback()
+            await _handle_workflow_problem(session, exc)
             raise
 
         if gate_hold is not None:
