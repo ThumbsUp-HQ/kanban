@@ -6,3 +6,5 @@
 ed99764676c90d8c7aecf7fd434783e4c8ba9752d294538218d5f84ef02e6147  docs/qa/KAN-693/git-diff.patch
 b632bc354e94607c99ec2b4f5020912852df423b5fb087daf2ca5a44e4b3735e  docs/qa/KAN-693/message-to-reality-checker.md
 f5dce301f23a7dd1c6e943ec7091c2922e196222aea52f77b3f0fa0eb26feab6  docs/qa/KAN-693/unit-test-results.txt
+2fb0d1e43d7a63905e659aa5098d57366ed2357ae4ae54ad27b037154362bd91  docs/qa/KAN-693/api-specialist-review.md
+9723b8066c4d882bb15167548ff5edbfaeb925b9bc87152b89ca365256eec788  docs/qa/KAN-693/ui-specialist-review.md
