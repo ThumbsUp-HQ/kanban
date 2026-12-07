@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from starlette.responses import JSONResponse, Response
 
+from kanban.security.ratelimit.base import RateLimiter, RateLimitPolicy
 from mcp.auth import (
     RESERVED_VALIDATION_PREFIX,
     SCOPE_REQUIREMENTS,
@@ -48,17 +49,33 @@ if TYPE_CHECKING:
     from mcp.settings import McpSettings
 
 __all__ = [
+    "DEFAULT_MAX_SESSIONS_PER_PRINCIPAL",
     "KANBAN_VALIDATION_PING_SPEC",
+    "MCP_INITIALIZE_RATE_LIMIT",
     "PROTOCOL_VERSION",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "VALIDATION_CANARY_TOOL_NAME",
     "InMemorySessionStore",
     "McpProtocolHandler",
     "Session",
+    "SessionQuotaExceededError",
     "SessionStore",
     "format_cli_example",
     "validate_tool_arguments_schema",
 ]
+
+DEFAULT_MAX_SESSIONS_PER_PRINCIPAL: Final[int] = 32
+MCP_INITIALIZE_RATE_LIMIT: Final[RateLimitPolicy] = RateLimitPolicy(
+    name="mcp_initialize_rate_limit",
+    limit=30,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+
+class SessionQuotaExceededError(Exception):
+    """Raised when an authenticated principal or client IP exceeds session quota."""
+
 
 PROTOCOL_VERSION: Final[str] = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS: Final[frozenset[str]] = frozenset(
@@ -178,6 +195,7 @@ class Session:
     token_sha256: bytes | None = None
     scope_fingerprint: bytes | None = None
     protocol_version: str = PROTOCOL_VERSION
+    principal_key: str | None = None
 
 
 def _resolve_mcp_session_hmac_key() -> bytes:
@@ -248,9 +266,11 @@ class InMemorySessionStore:
         clock: Callable[[], float] | None = None,
         hmac_key: bytes | None = None,
         stateless_max_age_s: float = 86400.0,
+        max_sessions_per_principal: int = DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
     ) -> None:
         """Initialize session store with eviction constraints and HMAC signing key."""
         self._max_sessions: Final[int] = max_sessions
+        self._max_sessions_per_principal: Final[int] = max_sessions_per_principal
         self._idle_ttl_s: Final[float] = ttl_s if ttl_s is not None else idle_ttl_s
         self._stateless_max_age_s: Final[float] = stateless_max_age_s
         self._time_provider: Final[Callable[[], float]] = (
@@ -260,6 +280,7 @@ class InMemorySessionStore:
             hmac_key if hmac_key is not None else _resolve_mcp_session_hmac_key()
         )
         self._sessions: OrderedDict[str, Session] = OrderedDict()
+        self._principal_sessions: dict[str, OrderedDict[str, None]] = {}
         self._terminated: OrderedDict[str, float] = OrderedDict()
         self._local_evicted: OrderedDict[str, float] = OrderedDict()
 
@@ -373,6 +394,32 @@ class InMemorySessionStore:
         store[key] = value
         store.move_to_end(key)
 
+    def _drop_principal_index(self, session_id: str, session: Session | None) -> None:
+        """Remove session_id from per-principal tracking index if tracked."""
+        if session is None or session.principal_key is None:
+            return
+        bucket = self._principal_sessions.get(session.principal_key)
+        if bucket is not None:
+            bucket.pop(session_id, None)
+            if not bucket:
+                self._principal_sessions.pop(session.principal_key, None)
+
+    def _prune_expired_principal_sessions(self, principal_key: str, now: float) -> None:
+        """Evict idle-expired sessions for principal_key before enforcing quota."""
+        bucket = self._principal_sessions.get(principal_key)
+        if not bucket:
+            return
+        for sid in list(bucket):
+            sess = self._sessions.get(sid)
+            if sess is None:
+                bucket.pop(sid, None)
+            elif (now - sess.last_seen_s) > self._idle_ttl_s:
+                self._sessions.pop(sid, None)
+                self._record_bounded(self._local_evicted, sid, now)
+                bucket.pop(sid, None)
+        if not bucket:
+            self._principal_sessions.pop(principal_key, None)
+
     def create_session(
         self,
         surface: Surface,
@@ -380,9 +427,23 @@ class InMemorySessionStore:
         token_sha256: bytes | None = None,
         scope_fingerprint: bytes | None = None,
         protocol_version: str = PROTOCOL_VERSION,
+        principal_key: str | None = None,
     ) -> Session:
-        """Create and store a new session with HMAC-signed ID, evicting oldest if full."""
+        """Create and store a new session with HMAC-signed ID, enforcing per-principal quota."""
         now = self._time_provider()
+        if principal_key is not None:
+            self._prune_expired_principal_sessions(principal_key, now)
+            active_for_principal = self._principal_sessions.get(principal_key)
+            if (
+                active_for_principal is not None
+                and len(active_for_principal) >= self._max_sessions_per_principal
+            ):
+                msg = (
+                    "Active MCP session quota exceeded for caller "
+                    f"(limit={self._max_sessions_per_principal})"
+                )
+                raise SessionQuotaExceededError(msg)
+
         session_id = self._mint_session_id(
             surface=surface,
             protocol_version=protocol_version,
@@ -398,14 +459,18 @@ class InMemorySessionStore:
             token_sha256=token_sha256,
             scope_fingerprint=scope_fingerprint,
             protocol_version=protocol_version,
+            principal_key=principal_key,
         )
 
         # LRU eviction: if full, evict oldest session (first in OrderedDict)
         if len(self._sessions) >= self._max_sessions:
-            evicted_id, _ = self._sessions.popitem(last=False)
+            evicted_id, evicted_sess = self._sessions.popitem(last=False)
+            self._drop_principal_index(evicted_id, evicted_sess)
             self._record_bounded(self._local_evicted, evicted_id, now)
 
         self._sessions[session_id] = session
+        if principal_key is not None:
+            self._principal_sessions.setdefault(principal_key, OrderedDict())[session_id] = None
         return session
 
     def get_session(self, session_id: str) -> Session | None:
@@ -420,7 +485,8 @@ class InMemorySessionStore:
             if recovered is None:
                 return None
             if len(self._sessions) >= self._max_sessions:
-                evicted_id, _ = self._sessions.popitem(last=False)
+                evicted_id, evicted_sess = self._sessions.popitem(last=False)
+                self._drop_principal_index(evicted_id, evicted_sess)
                 self._record_bounded(self._local_evicted, evicted_id, now)
             self._sessions[session_id] = recovered
             return recovered
@@ -428,6 +494,7 @@ class InMemorySessionStore:
         if (now - session.last_seen_s) > self._idle_ttl_s:
             # Expired
             self._sessions.pop(session_id, None)
+            self._drop_principal_index(session_id, session)
             self._record_bounded(self._local_evicted, session_id, now)
             return None
 
@@ -449,7 +516,9 @@ class InMemorySessionStore:
         if session_id in self._terminated:
             return False
         now = self._time_provider()
-        existed = self._sessions.pop(session_id, None) is not None
+        popped = self._sessions.pop(session_id, None)
+        existed = popped is not None
+        self._drop_principal_index(session_id, popped)
         if not existed:
             existed = (
                 session_id not in self._local_evicted
@@ -479,13 +548,20 @@ class McpProtocolHandler:
         self.internal_client: Final[KanbanApiClient | None] = internal_client
         self._fallback_rate_limit_hmac_key: bytes | None = None
 
+    @staticmethod
+    def _get_request_app_state(request: Request) -> object:
+        """Safely retrieve request.app.state without failing on scope missing 'app'."""
+        scope = getattr(request, "scope", None)
+        if isinstance(scope, dict):
+            app = scope.get("app")
+            return getattr(app, "state", None) if app is not None else None
+        app = getattr(request, "app", None)
+        return getattr(app, "state", None) if app is not None else None
+
     def _resolve_rate_limit_hmac_key(self, request: Request) -> bytes:
         """Resolve key material or HKDF-derived session HMAC key for rate-limit bucketing."""
-        km = (
-            getattr(request.app.state, "key_material", None)
-            if hasattr(request, "app") and hasattr(request.app, "state")
-            else None
-        )
+        app_state = self._get_request_app_state(request)
+        km = getattr(app_state, "key_material", None) if app_state is not None else None
         hmac_k = getattr(km, "session_hmac_key", None) if km else None
         if isinstance(hmac_k, bytes) and hmac_k:
             return hmac_k
@@ -568,6 +644,95 @@ class McpProtocolHandler:
 
         return payload, None
 
+    async def _read_bounded_body(self, request: Request) -> tuple[bytes | None, Response | None]:
+        """Enforce Content-Length pre-check and streaming byte cap before buffering RAM."""
+        limit = self.settings.request_body_limit_bytes
+        raw_cl = request.headers.get("content-length")
+        if raw_cl is not None:
+            try:
+                cl_val = int(raw_cl.strip())
+            except ValueError:
+                return None, Response("Invalid Content-Length", status_code=400)
+            if cl_val < 0:
+                return None, Response("Invalid Content-Length", status_code=400)
+            if cl_val > limit:
+                return None, Response("Payload Too Large", status_code=413)
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total_bytes += len(chunk)
+            if total_bytes > limit:
+                return None, Response("Payload Too Large", status_code=413)
+            chunks.append(chunk)
+        return b"".join(chunks), None
+
+    def _resolve_active_rate_limiter(self, request: Request) -> RateLimiter | None:
+        """Resolve attached rate limiter or construct engine-backed limiter if configured."""
+        from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
+
+        app_state = self._get_request_app_state(request)
+        if app_state is not None:
+            active_limiter = getattr(app_state, "rate_limiter", None)
+            if active_limiter is not None:
+                return active_limiter  # type: ignore[no-any-return]
+            sf_obj = getattr(app_state, "session_factory", None)
+            engine = (
+                (getattr(sf_obj, "engine", None) or getattr(sf_obj, "_engine", None))
+                if sf_obj is not None
+                else None
+            )
+            if engine is not None:
+                return build_rate_limiter(app_state, engine=engine)
+        return None
+
+    async def _enforce_rate_limit(
+        self,
+        request: Request,
+        policy: RateLimitPolicy,
+        key_id: str,
+    ) -> Response | None:
+        """Check rate limiter decision for policy/key_id and return 429/503 on denial."""
+        active_limiter = self._resolve_active_rate_limiter(request)
+        if active_limiter is None:
+            return None
+
+        from kanban.security.ratelimit import make_key  # noqa: PLC0415
+
+        hmac_k = self._resolve_rate_limit_hmac_key(request)
+        rl_key = make_key(policy, key_id, session_hmac_key=hmac_k)
+        try:
+            rl_decision = await active_limiter.hit(policy, rl_key)
+        except Exception:  # noqa: BLE001
+            if policy.fail_mode == "closed":
+                return JSONResponse(
+                    {
+                        "type": "about:blank",
+                        "title": "Rate Limiter Unavailable",
+                        "status": 503,
+                        "detail": "Rate limiting backend is temporarily unavailable",
+                        "code": "RATE_LIMIT_UNAVAILABLE",
+                    },
+                    status_code=503,
+                )
+            return None
+
+        if not rl_decision.allowed:
+            return JSONResponse(
+                {
+                    "type": "about:blank",
+                    "title": "Rate Limit Exceeded",
+                    "status": 429,
+                    "detail": f"Rate limit exceeded for policy '{policy.name}'",
+                    "code": "RATE_LIMITED",
+                },
+                status_code=429,
+                headers={"Retry-After": str(rl_decision.retry_after_seconds)},
+            )
+        return None
+
     async def handle_request(self, request: Request) -> Response:
         """Route incoming HTTP request according to Streamable HTTP 2025-06-18 spec."""
         precondition_err = self._check_request_preconditions(request)
@@ -577,9 +742,9 @@ class McpProtocolHandler:
         if request.method == "DELETE":
             return self._handle_delete_session(request)
 
-        body_bytes = await request.body()
-        if len(body_bytes) > self.settings.request_body_limit_bytes:
-            return Response("Payload Too Large", status_code=413)
+        body_bytes, body_err = await self._read_bounded_body(request)
+        if body_bytes is None:
+            return body_err or Response("Payload Too Large", status_code=413)
 
         payload, parse_err = self._parse_jsonrpc_payload(body_bytes)
         if parse_err is not None:
@@ -723,63 +888,16 @@ class McpProtocolHandler:
                     auth_context = replace(auth_context, aal_level=header_aal)
 
         if method == "tools/call":
-            from kanban.security.ratelimit import MCP_TOOLS_CALL_RATE_LIMIT, make_key  # noqa: PLC0415
-            from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
+            from kanban.security.ratelimit import MCP_TOOLS_CALL_RATE_LIMIT  # noqa: PLC0415
 
-            active_limiter = None
-            if hasattr(request, "app") and hasattr(request.app, "state"):
-                active_limiter = getattr(request.app.state, "rate_limiter", None)
-            if active_limiter is None:
-                sf = getattr(getattr(request, "app", None), "state", None)
-                sf_obj = getattr(sf, "session_factory", None) if sf else None
-                engine = (
-                    (getattr(sf_obj, "engine", None) or getattr(sf_obj, "_engine", None))
-                    if sf_obj
-                    else None
-                )
-                if engine is not None:
-                    active_limiter = build_rate_limiter(
-                        getattr(getattr(request, "app", None), "state", None),
-                        engine=engine,
-                    )
-
-            if active_limiter is not None:
-                key_id = (
-                    (current_token_sha256.hex() if current_token_sha256 else None)
-                    or session_id
-                    or (request.client.host if request.client else "unknown")
-                )
-                hmac_k = self._resolve_rate_limit_hmac_key(request)
-                rl_key = make_key(MCP_TOOLS_CALL_RATE_LIMIT, key_id, session_hmac_key=hmac_k)
-                try:
-                    rl_decision = await active_limiter.hit(MCP_TOOLS_CALL_RATE_LIMIT, rl_key)
-                    if not rl_decision.allowed:
-                        return JSONResponse(
-                            {
-                                "type": "about:blank",
-                                "title": "Rate Limit Exceeded",
-                                "status": 429,
-                                "detail": (
-                                    "Rate limit exceeded for policy "
-                                    f"'{MCP_TOOLS_CALL_RATE_LIMIT.name}'"
-                                ),
-                                "code": "RATE_LIMITED",
-                            },
-                            status_code=429,
-                            headers={"Retry-After": str(rl_decision.retry_after_seconds)},
-                        )
-                except Exception:  # noqa: BLE001
-                    if MCP_TOOLS_CALL_RATE_LIMIT.fail_mode == "closed":
-                        return JSONResponse(
-                            {
-                                "type": "about:blank",
-                                "title": "Rate Limiter Unavailable",
-                                "status": 503,
-                                "detail": "Rate limiting backend is temporarily unavailable",
-                                "code": "RATE_LIMIT_UNAVAILABLE",
-                            },
-                            status_code=503,
-                        )
+            key_id = (
+                (current_token_sha256.hex() if current_token_sha256 else None)
+                or session_id
+                or (request.client.host if request.client else "unknown")
+            )
+            rl_err = await self._enforce_rate_limit(request, MCP_TOOLS_CALL_RATE_LIMIT, key_id)
+            if rl_err is not None:
+                return rl_err
 
         return await self._dispatch_method(
             method,
@@ -800,70 +918,69 @@ class McpProtocolHandler:
             return Response("Session not found", status_code=404)
         return Response(status_code=204)
 
-    async def _handle_initialize(  # noqa: C901
-        self,
-        req_id: object,
-        *,
-        params: dict[str, Any] | None = None,
-        request: Request | None = None,
-    ) -> Response:
-        token_sha256: bytes | None = None
-        conn_scope = None
-        if request is not None:
-            token_sha256 = getattr(request.state, "mcp_token_sha256", None)
-            if token_sha256 is None:
-                raw_auth = request.headers.get("x-kb-subject-token") or request.headers.get(
-                    "authorization"
-                )
-                subject_token: str | None = None
-                if raw_auth:
-                    parts = raw_auth.strip().split(maxsplit=1)
-                    if len(parts) == 2 and parts[0].lower() == "bearer":  # noqa: PLR2004
-                        subject_token = parts[1].strip()
-                    else:
-                        subject_token = raw_auth.strip()
-                if subject_token:
-                    token_sha256 = hash_mcp_api_key(subject_token)
+    @staticmethod
+    def _resolve_initialize_principal_key(
+        request: Request, token_sha256: bytes | None
+    ) -> str | None:
+        """Compute stable caller principal/token/IP identifier for init throttling and quotas."""
+        mcp_auth = getattr(request.state, "mcp_auth", None)
+        auth_pid = getattr(mcp_auth, "principal_id", None) if mcp_auth else None
+        if auth_pid:
+            return f"principal:{auth_pid}"
+        if token_sha256 is not None:
+            return f"token:{token_sha256.hex()}"
+        if request.client and request.client.host:
+            return f"ip:{request.client.host}"
+        return None
 
-            conn_scope = getattr(request.state, "connection_scope", None)
-            if conn_scope is None:
-                from mcp.scoping import parse_connection_scope  # noqa: PLC0415
-
-                try:
-                    conn_scope = parse_connection_scope(request.url.path, request.headers)
-                except KbMcpError as exc:
-                    return JSONResponse(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": {"code": -32602, "message": exc.message},
-                        },
-                        status_code=400,
-                    )
-
-        scope_fingerprint: bytes | None = None
-        if token_sha256 is not None and conn_scope is not None:
-            from mcp.scoping import compute_session_fingerprint  # noqa: PLC0415
-
-            scope_fingerprint = compute_session_fingerprint(
-                token_sha256,
-                conn_scope.workspace_id or conn_scope.workspace_slug,
-                conn_scope.project_id or conn_scope.project_key,
-            )
-
-        req_proto = params.get("protocolVersion") if isinstance(params, dict) else None
-        negotiated_proto = (
-            req_proto
-            if isinstance(req_proto, str) and req_proto in SUPPORTED_PROTOCOL_VERSIONS
-            else PROTOCOL_VERSION
+    @staticmethod
+    def _resolve_initialize_token_sha256(request: Request) -> bytes | None:
+        """Resolve subject token SHA-256 digest from state or headers for initialize."""
+        token_sha256: bytes | None = getattr(request.state, "mcp_token_sha256", None)
+        if token_sha256 is not None:
+            return token_sha256
+        raw_auth = request.headers.get("x-kb-subject-token") or request.headers.get("authorization")
+        if not raw_auth:
+            return None
+        parts = raw_auth.strip().split(maxsplit=1)
+        subject_token = (
+            parts[1].strip()
+            if len(parts) == 2 and parts[0].lower() == "bearer"  # noqa: PLR2004
+            else raw_auth.strip()
         )
+        return hash_mcp_api_key(subject_token) if subject_token else None
 
-        session = self.session_store.create_session(
+    def _create_bounded_session(
+        self,
+        *,
+        token_sha256: bytes | None,
+        scope_fingerprint: bytes | None,
+        protocol_version: str,
+        principal_key: str | None,
+    ) -> Session:
+        """Create a session passing principal_key when backed by InMemorySessionStore."""
+        if isinstance(self.session_store, InMemorySessionStore):
+            return self.session_store.create_session(
+                self.surface,
+                token_sha256=token_sha256,
+                scope_fingerprint=scope_fingerprint,
+                protocol_version=protocol_version,
+                principal_key=principal_key,
+            )
+        return self.session_store.create_session(
             self.surface,
             token_sha256=token_sha256,
             scope_fingerprint=scope_fingerprint,
-            protocol_version=negotiated_proto,
+            protocol_version=protocol_version,
         )
+
+    def _build_initialize_result(
+        self,
+        *,
+        negotiated_proto: str,
+        params: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Build the MCP initialize response payload for the active surface."""
         list_changed = True
         if params is not None and isinstance(params, dict):
             client_info = params.get("clientInfo")
@@ -898,6 +1015,86 @@ class McpProtocolHandler:
                 "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
                 "avoid bulk standard searches."
             )
+        return result
+
+    async def _handle_initialize(
+        self,
+        req_id: object,
+        *,
+        params: dict[str, Any] | None = None,
+        request: Request | None = None,
+    ) -> Response:
+        token_sha256: bytes | None = None
+        conn_scope = None
+        if request is not None:
+            token_sha256 = self._resolve_initialize_token_sha256(request)
+            conn_scope = getattr(request.state, "connection_scope", None)
+            if conn_scope is None:
+                from mcp.scoping import parse_connection_scope  # noqa: PLC0415
+
+                try:
+                    conn_scope = parse_connection_scope(request.url.path, request.headers)
+                except KbMcpError as exc:
+                    return JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": exc.message},
+                        },
+                        status_code=400,
+                    )
+
+        scope_fingerprint: bytes | None = None
+        if token_sha256 is not None and conn_scope is not None:
+            from mcp.scoping import compute_session_fingerprint  # noqa: PLC0415
+
+            scope_fingerprint = compute_session_fingerprint(
+                token_sha256,
+                conn_scope.workspace_id or conn_scope.workspace_slug,
+                conn_scope.project_id or conn_scope.project_key,
+            )
+
+        principal_key: str | None = None
+        if request is not None:
+            principal_key = self._resolve_initialize_principal_key(request, token_sha256)
+            rl_init_err = await self._enforce_rate_limit(
+                request,
+                MCP_INITIALIZE_RATE_LIMIT,
+                principal_key or "unknown",
+            )
+            if rl_init_err is not None:
+                return rl_init_err
+
+        req_proto = params.get("protocolVersion") if isinstance(params, dict) else None
+        negotiated_proto = (
+            req_proto
+            if isinstance(req_proto, str) and req_proto in SUPPORTED_PROTOCOL_VERSIONS
+            else PROTOCOL_VERSION
+        )
+
+        try:
+            session = self._create_bounded_session(
+                token_sha256=token_sha256,
+                scope_fingerprint=scope_fingerprint,
+                protocol_version=negotiated_proto,
+                principal_key=principal_key,
+            )
+        except SessionQuotaExceededError as exc:
+            return JSONResponse(
+                {
+                    "type": "about:blank",
+                    "title": "Session Quota Exceeded",
+                    "status": 429,
+                    "detail": str(exc),
+                    "code": "SESSION_QUOTA_EXCEEDED",
+                },
+                status_code=429,
+                headers={"Retry-After": "60"},
+            )
+        result = self._build_initialize_result(
+            negotiated_proto=negotiated_proto,
+            params=params,
+        )
         return JSONResponse(
             {"jsonrpc": "2.0", "id": req_id, "result": result},
             headers={"Mcp-Session-Id": session.session_id},
