@@ -21,7 +21,11 @@ from agent.context.transition_context import (
 from agent.harnesses.in_app_sdk import InAppSdkHarness
 from agent.remote_runner.config import RunnerConfig
 from agent.runners.cli_pipe import CliPipeHarness
-from agent.runners.repo_snapshot import RepoSnapshotError, validate_execution_id
+from agent.runners.repo_snapshot import (
+    RepoSnapshotError,
+    validate_execution_id,
+    validate_head_commit,
+)
 from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
 from kanban.runners.hub import (
     JobDispatchFrame,
@@ -148,12 +152,18 @@ class RunnerJobExecutor:
                 or "<<<UNTRUSTED_TICKET_DATA>>>"
             )
 
+            safe_head_commit = (
+                validate_head_commit(dispatch.head_commit)
+                if dispatch.head_commit is not None
+                else "HEAD"
+            )
+
             repo_ctx_model: RepoContext | None = None
             if resolved_repo_path is not None:
                 repo_ctx_model = RepoContext(
                     mount_path=str(resolved_repo_path),
                     access="read-only",
-                    head_commit=dispatch.head_commit or "HEAD",
+                    head_commit=safe_head_commit,
                     mirror_path=str(resolved_repo_path),
                 )
 
@@ -192,7 +202,7 @@ class RunnerJobExecutor:
                 repo_dict = (
                     {
                         "mirror_path": str(git_dir),
-                        "head_commit": dispatch.head_commit or "HEAD",
+                        "head_commit": safe_head_commit,
                     }
                     if resolved_repo_path is not None
                     else None

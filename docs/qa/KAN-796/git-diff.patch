@@ -1,0 +1,684 @@
+diff --git a/agent/remote_runner/executor.py b/agent/remote_runner/executor.py
+index 02350530..291add84 100644
+--- a/agent/remote_runner/executor.py
++++ b/agent/remote_runner/executor.py
+@@ -21,7 +21,11 @@ from agent.context.transition_context import (
+ from agent.harnesses.in_app_sdk import InAppSdkHarness
+ from agent.remote_runner.config import RunnerConfig
+ from agent.runners.cli_pipe import CliPipeHarness
+-from agent.runners.repo_snapshot import RepoSnapshotError, validate_execution_id
++from agent.runners.repo_snapshot import (
++    RepoSnapshotError,
++    validate_execution_id,
++    validate_head_commit,
++)
+ from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
+ from kanban.runners.hub import (
+     JobDispatchFrame,
+@@ -148,12 +152,18 @@ class RunnerJobExecutor:
+                 or "<<<UNTRUSTED_TICKET_DATA>>>"
+             )
+ 
++            safe_head_commit = (
++                validate_head_commit(dispatch.head_commit)
++                if dispatch.head_commit is not None
++                else "HEAD"
++            )
++
+             repo_ctx_model: RepoContext | None = None
+             if resolved_repo_path is not None:
+                 repo_ctx_model = RepoContext(
+                     mount_path=str(resolved_repo_path),
+                     access="read-only",
+-                    head_commit=dispatch.head_commit or "HEAD",
++                    head_commit=safe_head_commit,
+                     mirror_path=str(resolved_repo_path),
+                 )
+ 
+@@ -192,7 +202,7 @@ class RunnerJobExecutor:
+                 repo_dict = (
+                     {
+                         "mirror_path": str(git_dir),
+-                        "head_commit": dispatch.head_commit or "HEAD",
++                        "head_commit": safe_head_commit,
+                     }
+                     if resolved_repo_path is not None
+                     else None
+diff --git a/agent/runners/repo_snapshot.py b/agent/runners/repo_snapshot.py
+index b8083c18..085b25fc 100644
+--- a/agent/runners/repo_snapshot.py
++++ b/agent/runners/repo_snapshot.py
+@@ -18,21 +18,186 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+ __all__ = [
++    "GIT_ARCHIVE_BIN",
++    "GIT_ARCHIVE_TIMEOUT_S",
++    "MAX_ARCHIVE_BYTES",
++    "MAX_GIT_STDERR_BYTES",
+     "MAX_WHITEOUT_MOUNTS",
+     "RepoSnapshotError",
+     "RepoWhiteoutLimitExceededError",
+     "RoRepoSnapshotManager",
+     "discover_whiteout_targets",
+     "validate_execution_id",
++    "validate_head_commit",
+     "validate_pbtxt_path",
+ ]
+ 
+ MAX_WHITEOUT_MOUNTS: Final[int] = 256
++MAX_ARCHIVE_BYTES: Final[int] = 104_857_600  # 100 MiB
++MAX_GIT_STDERR_BYTES: Final[int] = 65_536  # 64 KiB
++GIT_ARCHIVE_TIMEOUT_S: Final[float] = 30.0
++GIT_ARCHIVE_BIN: Final[str] = "/usr/bin/git"
++_ARCHIVE_READ_CHUNK_BYTES: Final[int] = 65_536
+ _STATIC_GIT_WHITEOUTS: Final[frozenset[str]] = frozenset({".git/config", ".git/hooks"})
+ _FORBIDDEN_PBTXT_CHARS: Final[frozenset[str]] = frozenset({'"', "'", "\\"})
+ _ASCII_SPACE: Final[int] = 0x20
+ _ASCII_DEL: Final[int] = 0x7F
+ _RE_SAFE_EXECUTION_ID: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
++_RE_VALID_HEAD_COMMIT: Final[re.Pattern[str]] = re.compile(
++    r"^(HEAD|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
++)
++
++
++def validate_head_commit(head_commit: object) -> str:
++    """Strictly validate commit ref against HEAD, 40-hex SHA-1, or 64-hex SHA-256."""
++    if not isinstance(head_commit, str) or not _RE_VALID_HEAD_COMMIT.match(head_commit):
++        raise RepoSnapshotError(
++            code="INVALID_HEAD_COMMIT",
++            detail="head_commit must be 'HEAD' or a 40/64-char hexadecimal commit SHA",
++        )
++    return head_commit
++
++
++def _build_git_archive_env() -> dict[str, str]:
++    """Return scrubbed minimal environment for host git archive invocation."""
++    return {
++        "PATH": "/usr/bin:/bin",
++        "LC_ALL": "C.UTF-8",
++        "LANG": "C.UTF-8",
++        "GIT_CONFIG_NOSYSTEM": "1",
++        "GIT_CONFIG_GLOBAL": "/dev/null",
++        "GIT_TERMINAL_PROMPT": "0",
++    }
++
++
++async def _read_bounded_stream(
++    stream: asyncio.StreamReader | None,
++    max_bytes: int,
++    *,
++    error_code: str,
++    label: str,
++) -> bytes:
++    """Read subprocess stream in chunks, failing closed immediately if max_bytes is exceeded."""
++    if stream is None:
++        return b""
++    buf = bytearray()
++    while True:
++        chunk = await stream.read(_ARCHIVE_READ_CHUNK_BYTES)
++        if not chunk:
++            break
++        if len(buf) + len(chunk) > max_bytes:
++            raise RepoSnapshotError(
++                code=error_code,
++                detail=f"git archive {label} exceeded maximum allowed {max_bytes} bytes",
++            )
++        buf.extend(chunk)
++    return bytes(buf)
++
++
++async def _terminate_subprocess(proc: asyncio.subprocess.Process) -> None:
++    """Forcibly kill an unfinished subprocess and reap its exit status."""
++    if proc.returncode is None:
++        try:
++            proc.kill()
++        except ProcessLookupError:
++            return
++        await proc.wait()
++
++
++async def _collect_archive_outputs(
++    proc: asyncio.subprocess.Process,
++    *,
++    max_bytes: int,
++) -> tuple[bytes, bytes]:
++    """Read stdout and stderr from git archive process with strict size caps."""
++    has_streams = (
++        getattr(proc, "stdout", None) is not None or getattr(proc, "stderr", None) is not None
++    )
++    if has_streams:
++        stdout, stderr = await asyncio.gather(
++            _read_bounded_stream(
++                proc.stdout,
++                max_bytes,
++                error_code="GIT_ARCHIVE_TOO_LARGE",
++                label="stdout",
++            ),
++            _read_bounded_stream(
++                proc.stderr,
++                MAX_GIT_STDERR_BYTES,
++                error_code="GIT_ARCHIVE_STDERR_TOO_LARGE",
++                label="stderr",
++            ),
++        )
++        await proc.wait()
++        return stdout, stderr
++
++    stdout, stderr = await proc.communicate()
++    if len(stdout) > max_bytes:
++        raise RepoSnapshotError(
++            code="GIT_ARCHIVE_TOO_LARGE",
++            detail=f"git archive stdout exceeded maximum allowed {max_bytes} bytes",
++        )
++    if len(stderr) > MAX_GIT_STDERR_BYTES:
++        raise RepoSnapshotError(
++            code="GIT_ARCHIVE_STDERR_TOO_LARGE",
++            detail=f"git archive stderr exceeded maximum allowed {MAX_GIT_STDERR_BYTES} bytes",
++        )
++    return stdout, stderr
++
++
++async def _run_git_archive(
++    mirror_path: object,
++    head_commit: str,
++    *,
++    max_bytes: int,
++    timeout_s: float,
++) -> bytes:
++    """Execute hardened /usr/bin/git archive with scrubbed env, -- separator, and caps."""
++    mirror_str = str(mirror_path)
++    if not mirror_str or "\x00" in mirror_str:
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_PATH",
++            detail="mirror_path must be a non-empty path without null bytes",
++        )
++
++    cmd = [
++        GIT_ARCHIVE_BIN,
++        "-c",
++        "core.hooksPath=/dev/null",
++        "-c",
++        "core.fsmonitor=false",
++        f"--git-dir={mirror_str}",
++        "archive",
++        "--format=tar",
++        "--",
++        head_commit,
++    ]
++    proc = await asyncio.create_subprocess_exec(
++        *cmd,
++        stdout=asyncio.subprocess.PIPE,
++        stderr=asyncio.subprocess.PIPE,
++        env=_build_git_archive_env(),
++    )
++    try:
++        async with asyncio.timeout(timeout_s):
++            stdout, stderr = await _collect_archive_outputs(proc, max_bytes=max_bytes)
++    except TimeoutError as exc:
++        await _terminate_subprocess(proc)
++        raise RepoSnapshotError(
++            code="GIT_ARCHIVE_TIMEOUT",
++            detail=f"git archive timed out after {timeout_s}s",
++        ) from exc
++    except BaseException:
++        await _terminate_subprocess(proc)
++        raise
++
++    if proc.returncode != 0:
++        err_msg = stderr.decode("utf-8", errors="replace").strip()
++        raise RepoSnapshotError(
++            code="GIT_ARCHIVE_FAILED",
++            detail=f"git archive failed with exit code {proc.returncode}: {err_msg}",
++        )
++    return stdout
+ 
+ 
+ def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
+@@ -336,6 +501,8 @@ class RoRepoSnapshotManager:
+     execution_id: str
+     repo_context: Any = None
+     base_dir: Path | None = None
++    max_archive_bytes: int = MAX_ARCHIVE_BYTES
++    git_timeout_s: float = GIT_ARCHIVE_TIMEOUT_S
+ 
+     def __post_init__(self) -> None:
+         """Initialize default snapshot directories and whiteout target tracking."""
+@@ -367,6 +534,8 @@ class RoRepoSnapshotManager:
+         if not mirror_path or not head_commit:
+             return None
+ 
++        safe_head_commit = validate_head_commit(head_commit)
++
+         staging_dir = _prepare_staging_dir(self.base_dir, self.execution_id)
+         if staging_dir.exists():
+             self.staging_dir = staging_dir
+@@ -375,26 +544,12 @@ class RoRepoSnapshotManager:
+         self.staging_dir = staging_dir
+         self.staging_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+ 
+-        # Run git archive
+-        cmd = [
+-            "git",
+-            f"--git-dir={mirror_path}",
+-            "archive",
+-            "--format=tar",
+-            str(head_commit),
+-        ]
+-        proc = await asyncio.create_subprocess_exec(
+-            *cmd,
+-            stdout=asyncio.subprocess.PIPE,
+-            stderr=asyncio.subprocess.PIPE,
++        stdout = await _run_git_archive(
++            mirror_path,
++            safe_head_commit,
++            max_bytes=self.max_archive_bytes,
++            timeout_s=self.git_timeout_s,
+         )
+-        stdout, stderr = await proc.communicate()
+-        if proc.returncode != 0:
+-            err_msg = stderr.decode("utf-8", errors="replace").strip()
+-            raise RepoSnapshotError(
+-                code="GIT_ARCHIVE_FAILED",
+-                detail=f"git archive failed with exit code {proc.returncode}: {err_msg}",
+-            )
+ 
+         # Extract archive safely rejecting symlinks and intra-archive hardlinks
+         _extract_tar_snapshot(stdout, self.staging_dir)
+@@ -402,7 +557,7 @@ class RoRepoSnapshotManager:
+         # Create stub .git/HEAD, .git/config, and .git/hooks directory
+         git_dir = self.staging_dir / ".git"
+         git_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+-        (git_dir / "HEAD").write_text(f"{head_commit}\n", encoding="utf-8")
++        (git_dir / "HEAD").write_text(f"{safe_head_commit}\n", encoding="utf-8")
+         (git_dir / "config").write_text("", encoding="utf-8")
+         (git_dir / "hooks").mkdir(parents=True, exist_ok=True, mode=0o755)
+ 
+diff --git a/agent/tests/test_sec_runnr_008.py b/agent/tests/test_sec_runnr_008.py
+new file mode 100644
+index 00000000..839190a8
+--- /dev/null
++++ b/agent/tests/test_sec_runnr_008.py
+@@ -0,0 +1,382 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security & regression tests for KAN-796 (SEC-RUNNR-008): hardened git archive execution."""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import os
++import subprocess
++import uuid
++from pathlib import Path
++from typing import Any
++
++import pytest
++import yaml
++
++from agent.remote_runner.config import RunnerConfig
++from agent.remote_runner.executor import RunnerJobExecutor
++from agent.runners.repo_snapshot import (
++    GIT_ARCHIVE_BIN,
++    MAX_GIT_STDERR_BYTES,
++    RepoSnapshotError,
++    RoRepoSnapshotManager,
++    validate_head_commit,
++)
++from agent.testing.fixtures import FixtureCLIRunner, FixtureLLMProvider
++from kanban.runners.hub import JobDispatchFrame
++
++_REPO_ROOT = Path(__file__).resolve().parents[2]
++
++
++def _build_bare_repo(tmp_path: Path, name: str = "bare.git") -> tuple[Path, str]:
++    """Create a real bare git repository with one commit."""
++    work = tmp_path / f"work-{name}"
++    work.mkdir()
++    subprocess.run(["git", "init", str(work)], check=True, capture_output=True)
++    subprocess.run(
++        ["git", "-C", str(work), "config", "user.email", "test@kanban.local"],
++        check=True,
++        capture_output=True,
++    )
++    subprocess.run(
++        ["git", "-C", str(work), "config", "user.name", "Test"],
++        check=True,
++        capture_output=True,
++    )
++    (work / "app.py").write_text("print('safe')\n", encoding="utf-8")
++    subprocess.run(["git", "-C", str(work), "add", "app.py"], check=True, capture_output=True)
++    subprocess.run(
++        ["git", "-C", str(work), "commit", "-m", "initial"],
++        check=True,
++        capture_output=True,
++    )
++    sha = subprocess.run(
++        ["git", "-C", str(work), "rev-parse", "HEAD"],
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout.strip()
++    bare = tmp_path / name
++    subprocess.run(
++        ["git", "clone", "--bare", str(work), str(bare)],
++        check=True,
++        capture_output=True,
++    )
++    return bare, sha
++
++
++async def test_sec_runnr_008_positive_hardened_git_archive_and_executor(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Git archive runs via /usr/bin/git with scrubbed env, -- separator, and hook disable."""
++    bare, head_sha = _build_bare_repo(tmp_path)
++    monkeypatch.setenv("KANBAN_SECRET_LEAK", "super_secret_should_not_inherit")
++    monkeypatch.setenv("GIT_SSH_COMMAND", "echo evil")
++
++    captured_calls: list[tuple[tuple[Any, ...], dict[str, str]]] = []
++    orig_exec = asyncio.create_subprocess_exec
++
++    async def _spy_exec(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:  # noqa: ANN401
++        captured_calls.append((args, dict(kwargs.get("env") or {})))
++        return await orig_exec(*args, **kwargs)
++
++    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spy_exec)
++
++    base_dir = tmp_path / "snaps"
++    mgr = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": str(bare), "head_commit": head_sha},
++        base_dir=base_dir,
++    )
++    async with mgr:
++        assert mgr.staging_dir is not None
++        assert (mgr.staging_dir / "app.py").is_file()
++
++    assert len(captured_calls) == 1
++    argv, env = captured_calls[0]
++    assert argv[0] == GIT_ARCHIVE_BIN
++    assert "-c" in argv
++    assert "core.hooksPath=/dev/null" in argv
++    assert "core.fsmonitor=false" in argv
++    assert "--" in argv
++    dash_idx = argv.index("--")
++    assert argv[dash_idx + 1] == head_sha
++    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
++    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
++    assert env["GIT_TERMINAL_PROMPT"] == "0"
++    assert "KANBAN_SECRET_LEAK" not in env
++    assert "GIT_SSH_COMMAND" not in env
++
++    # Valid 64-hex SHA-256 and HEAD accepted by validate_head_commit
++    assert validate_head_commit("HEAD") == "HEAD"
++    assert validate_head_commit("a" * 64) == "a" * 64
++
++    # RunnerJobExecutor validates and forwards dispatch.head_commit
++    key_file = tmp_path / "client.key"
++    key_file.write_text("k", encoding="utf-8")
++    key_file.chmod(0o600)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal",
++        pool_slug="exec-pool",
++        client_cert_path=tmp_path / "c.crt",
++        client_key_path=key_file,
++        ca_cert_path=tmp_path / "ca.pem",
++        repo_mounts={"repo": bare},
++    )
++    seen_heads: list[object] = []
++
++    class _MockCliHarness:
++        async def run(
++            self,
++            _ctx: object,
++            _agent_spec: object,
++            *,
++            repo_context: dict[str, Any] | None = None,
++        ) -> bytes:
++            seen_heads.append((repo_context or {}).get("head_commit"))
++            return b'{"decision":"approve"}'
++
++    class _RoStat:
++        f_flag = os.ST_RDONLY
++
++    monkeypatch.setattr(os, "statvfs", lambda _p: _RoStat())
++    executor = RunnerJobExecutor(cfg, cli_pipe_harness_factory=_MockCliHarness)
++
++    b64_ctx = base64.b64encode(yaml.safe_dump({"verdict_nonce": "00" * 16}).encode()).decode()
++    dispatch = JobDispatchFrame(
++        job_id="job-sha-1",
++        execution_id=str(uuid.uuid4()),
++        agent_spec={
++            "slug": "cli",
++            "harness_kind": "cli_pipe",
++            "repo_access_mode": "ro_vfs_mount",
++            "repo_slug": "repo",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args_json": ["-p"],
++        },
++        context_yaml_b64=b64_ctx,
++        ephemeral_mcp_token="kb_agt_eph_valid",  # noqa: S106
++        head_commit=head_sha,
++    )
++    res = await executor.execute_job(dispatch)
++    assert res.status == "ok"
++    assert seen_heads == [head_sha]
++
++
++@pytest.mark.parametrize(
++    "bad_ref",
++    [
++        "--output=/tmp/should_not_exist",
++        "--add-file=/var/lib/kanban-runner/client.key",
++        "-x",
++        "-c",
++        "HEAD~1",
++        "refs/heads/main",
++        "main",
++        "deadbeef",
++        "a" * 39,
++        "a" * 41,
++        "g" * 40,
++        "HEAD\n--output=/tmp/x",
++        "HEAD ",
++        12345,
++    ],
++)
++async def test_sec_runnr_008_flag_injection_and_invalid_refs_blocked(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    bad_ref: object,
++) -> None:
++    """Option flags, non-SHA refs, and control chars fail closed before spawning git."""
++    bare, _ = _build_bare_repo(tmp_path)
++    spawned = False
++
++    async def _never_spawn(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401
++        nonlocal spawned
++        spawned = True
++        raise AssertionError
++
++    monkeypatch.setattr(asyncio, "create_subprocess_exec", _never_spawn)
++
++    mgr = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": str(bare), "head_commit": bad_ref},
++        base_dir=tmp_path / "snaps",
++    )
++    with pytest.raises(RepoSnapshotError, match="INVALID_HEAD_COMMIT"):
++        await mgr.materialize()
++    assert spawned is False
++    assert not await asyncio.to_thread(Path("/tmp/should_not_exist").exists)
++
++    # Null byte in mirror_path rejected cleanly
++    mgr_null = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": "/tmp/evil\x00git", "head_commit": "HEAD"},
++        base_dir=tmp_path / "snaps",
++    )
++    with pytest.raises(RepoSnapshotError, match="INVALID_MIRROR_PATH"):
++        await mgr_null.materialize()
++
++
++async def test_sec_runnr_008_executor_rejects_malicious_head_commit(tmp_path: Path) -> None:
++    """RunnerJobExecutor rejects flag-injected dispatch.head_commit and wipes token."""
++    key_file = tmp_path / "c.key"
++    key_file.write_text("k", encoding="utf-8")
++    key_file.chmod(0o600)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal",
++        pool_slug="exec-pool",
++        client_cert_path=tmp_path / "c.crt",
++        client_key_path=key_file,
++        ca_cert_path=tmp_path / "ca.pem",
++    )
++    executor = RunnerJobExecutor(cfg)
++    b64_ctx = base64.b64encode(yaml.safe_dump({"verdict_nonce": "00" * 16}).encode()).decode()
++    dispatch = JobDispatchFrame(
++        job_id="job-flag-inject",
++        execution_id=str(uuid.uuid4()),
++        agent_spec={
++            "slug": "cli",
++            "harness_kind": "cli_pipe",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args_json": ["-p"],
++        },
++        context_yaml_b64=b64_ctx,
++        ephemeral_mcp_token="kb_agt_eph_secret",  # noqa: S106
++        head_commit="--output=/tmp/runner_pwned.tar",
++    )
++    res = await executor.execute_job(dispatch)
++    assert res.status == "error"
++    assert res.error_code == "INVALID_HEAD_COMMIT"
++
++
++async def test_sec_runnr_008_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
++    """Default HEAD mode when dispatch.head_commit is None and offline fixtures retain parity."""
++    bare, _ = _build_bare_repo(tmp_path)
++    mgr_head = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": str(bare), "head_commit": "HEAD"},
++        base_dir=tmp_path / "snaps-head",
++    )
++    async with mgr_head:
++        assert mgr_head.staging_dir is not None
++        assert (mgr_head.staging_dir / "app.py").is_file()
++
++    cli_fixture = FixtureCLIRunner(
++        _REPO_ROOT / "tests" / "fixtures" / "ai" / "cli_agy_approve.yaml"
++    )
++    llm_fixture = FixtureLLMProvider(
++        _REPO_ROOT / "tests" / "fixtures" / "ai" / "gate_approve_simple.yaml"
++    )
++    assert cli_fixture is not None
++    assert llm_fixture is not None
++
++
++class _FakeStream:
++    """Minimal asyncio.StreamReader stand-in for deterministic cap/timeout tests."""
++
++    def __init__(self, chunks: list[bytes], *, delay_s: float = 0.0) -> None:
++        self._chunks = list(chunks)
++        self._delay_s = delay_s
++
++    async def read(self, _n: int) -> bytes:
++        if self._delay_s > 0:
++            await asyncio.sleep(self._delay_s)
++        if not self._chunks:
++            return b""
++        return self._chunks.pop(0)
++
++
++class _FakeProc:
++    """Minimal Process stand-in tracking kill/wait on error or timeout."""
++
++    def __init__(self, stdout: _FakeStream, stderr: _FakeStream) -> None:
++        self.stdout = stdout
++        self.stderr = stderr
++        self.returncode: int | None = None
++        self.killed = False
++
++    async def wait(self) -> int:
++        self.returncode = -9 if self.killed else 0
++        return self.returncode
++
++    def kill(self) -> None:
++        self.killed = True
++
++
++async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Bounded streaming enforces stdout/stderr caps and timeouts with process cleanup."""
++    # 1. Oversize stdout triggers GIT_ARCHIVE_TOO_LARGE and kills subprocess
++    oversize_proc = _FakeProc(_FakeStream([b"x" * 2048]), _FakeStream([]))
++
++    async def _spawn_oversize(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401
++        return oversize_proc
++
++    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_oversize)
++    mgr_big = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        base_dir=tmp_path / "big",
++        max_archive_bytes=1024,
++    )
++    with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TOO_LARGE"):
++        await mgr_big.materialize()
++    assert oversize_proc.killed is True
++    mgr_big.cleanup()
++
++    # 2. Oversize stderr triggers GIT_ARCHIVE_STDERR_TOO_LARGE and kills subprocess
++    big_err_proc = _FakeProc(_FakeStream([]), _FakeStream([b"e" * (MAX_GIT_STDERR_BYTES + 10)]))
++
++    async def _spawn_big_err(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401
++        return big_err_proc
++
++    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_big_err)
++    mgr_err = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        base_dir=tmp_path / "err",
++    )
++    with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_STDERR_TOO_LARGE"):
++        await mgr_err.materialize()
++    assert big_err_proc.killed is True
++    mgr_err.cleanup()
++
++    # 3. Slow git archive triggers GIT_ARCHIVE_TIMEOUT and kills subprocess
++    slow_proc = _FakeProc(_FakeStream([b"late"], delay_s=1.0), _FakeStream([]))
++
++    async def _spawn_slow(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401
++        return slow_proc
++
++    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_slow)
++    mgr_slow = RoRepoSnapshotManager(
++        execution_id=str(uuid.uuid4()),
++        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        base_dir=tmp_path / "slow",
++        git_timeout_s=0.05,
++    )
++    with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TIMEOUT"):
++        await mgr_slow.materialize()
++    assert slow_proc.killed is True
++    mgr_slow.cleanup()
++
++    # 4. Real concurrent materializations succeed cleanly
++    monkeypatch.undo()
++    bare, head_sha = _build_bare_repo(tmp_path)
++    conc_base = tmp_path / "conc"
++
++    async def _run_conc() -> bool:
++        m = RoRepoSnapshotManager(
++            execution_id=str(uuid.uuid4()),
++            repo_context={"mirror_path": str(bare), "head_commit": head_sha},
++            base_dir=conc_base,
++        )
++        async with m:
++            return m.staging_dir is not None and (m.staging_dir / "app.py").is_file()
++
++    assert await asyncio.gather(*[_run_conc() for _ in range(4)]) == [True, True, True, True]
