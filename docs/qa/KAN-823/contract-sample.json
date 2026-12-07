@@ -1,0 +1,26 @@
+{
+  "ticket": "KAN-823",
+  "title": "[SEC-AUTH-008][HIGH] Stale AAL2 Factor Overwrite in enroll_totp and Concurrent Last-Factor Deletion Race for Admins",
+  "base_commit": "40e445b4",
+  "contracts": {
+    "enroll_and_confirm_totp": {
+      "endpoints": [
+        "POST /api/v1/auth/mfa/totp/enroll",
+        "POST /api/v1/auth/totp/enroll",
+        "POST /api/v1/auth/mfa/totp/confirm"
+      ],
+      "initial_enrollment_when_inactive": "200 OK (preserves allow_mfa_pending when has_active_factor == False)",
+      "fresh_aal2_overwrite": "200 OK when aal_level == 2, mfa_pending == False, and aal2_verified_at <= 900s",
+      "stale_aal2_overwrite": "403 AAL2_STALE when has_active_factor == True and (aal2_verified_at is None or age > 900s), returning enrolled methods + preferred_method",
+      "un_elevated_overwrite": "403 AAL2_REQUIRED when has_active_factor == True and (mfa_pending == True or aal_level < 2)"
+    },
+    "concurrent_last_factor_deletion": {
+      "endpoints": [
+        "DELETE /api/v1/auth/mfa/totp",
+        "DELETE /api/v1/auth/webauthn/credentials/{credential_id}"
+      ],
+      "serialization": "SELECT pg_advisory_xact_lock(hashtext('mfa_factor_delete:' || principal_id)) in both auth_mfa.delete_totp and WebauthnService.delete_credential",
+      "concurrent_race_outcome": "First request commits (200); second request observes updated kb_auth.mfa_status and rejects with 409 LAST_FACTOR"
+    }
+  }
+}

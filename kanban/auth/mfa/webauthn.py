@@ -809,6 +809,10 @@ class WebauthnService:
         workspace_id: uuid.UUID | None = None,
     ) -> None:
         """Delete a registered WebAuthn credential, checking admin last-factor invariants."""
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": f"mfa_factor_delete:{principal_id}"},
+        )
         if is_admin:
             status_res = await session.execute(
                 text("SELECT * FROM kb_auth.mfa_status(:p_id)"),

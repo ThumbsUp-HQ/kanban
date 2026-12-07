@@ -1,0 +1,9 @@
+8c48af8c42ccbc6af03becb411856797201ca289f3e4057388f11824622754e3  kanban/api/v1/auth_mfa.py
+cfac16b45b3dba1e0510e26c78c4bbfaf99b23e8c3654de3f38afc1f424d7960  kanban/auth/mfa/webauthn.py
+d8486102b6859380b70cebf7689e9a37d89a5ee2890082e70bd411ca784ecb25  kanban/tests/api/test_sec_auth_008.py
+d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-check.txt
+d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-or-typecheck.txt
+99a537746a1ea2e3060137fe96f721d5d31280ce2b09ff5260dbed764fb759d7  docs/qa/KAN-823/contract-sample.json
+6a91d91d0131d56fab905ba4b9f8fad104d4f1c5efc2c3bc0047ef89eaec1311  docs/qa/KAN-823/git-diff.patch
+cb9ea99a5b1a448f55a84d89e23ccfc945b743f52e04eb6d7587340fedc2262e  docs/qa/KAN-823/message-to-reality-checker.md
+2fdd99c1c57a8c9f3eac47b0f98b2daaa911d24a4090ddbe4a1ffcd483ab5151  docs/qa/KAN-823/unit-test-results.txt

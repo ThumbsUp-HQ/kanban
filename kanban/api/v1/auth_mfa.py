@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
 
 from fastapi import APIRouter, Depends, status
@@ -18,7 +19,7 @@ from database.session import RLSContext
 from kanban.achievements.evaluator import record_totp_confirm_metric
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException
-from kanban.auth.mfa.policy import require_aal2
+from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2
 from kanban.auth.mfa.recovery import RecoveryCodeService
 from kanban.auth.mfa.totp import TotpService
 from kanban.auth.sessions.cookies import (
@@ -136,6 +137,87 @@ def _get_rate_limiter(request: Request) -> RateLimiter:
     return built
 
 
+async def _enrolled_methods_from_session(
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+) -> tuple[list[str], str]:
+    """Query enrolled MFA methods and preferred method using an existing session."""
+    status_res = await session.execute(
+        text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+        {"p_id": principal_id},
+    )
+    status_row = status_res.mappings().first()
+    if not status_row:
+        return [], "totp"
+    methods: list[str] = []
+    if int(status_row.get("webauthn_credential_count", 0)) > 0:
+        methods.append("webauthn")
+    if bool(status_row.get("has_active_totp", False)):
+        methods.append("totp")
+    if int(status_row.get("unused_recovery_codes", 0)) > 0:
+        methods.append("recovery")
+    preferred = "webauthn" if "webauthn" in methods else "totp"
+    return methods, preferred
+
+
+async def _assert_fresh_aal2_for_totp_overwrite(
+    session: AsyncSession,
+    service: TotpService,
+    principal: PrincipalContext,
+) -> None:
+    """Deny active TOTP overwrite unless caller holds a fresh, non-pending AAL2 session."""
+    has_active = await service.has_active_factor(session, principal.principal_id)
+    if not has_active:
+        return
+
+    if getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=status.HTTP_403_FORBIDDEN,
+            title="MFA Factor Overwrite Denied",
+            detail=(
+                "Cannot overwrite or re-enroll MFA factor from an MFA-pending "
+                "or un-elevated session when MFA is already active."
+            ),
+        )
+
+    verified_at = getattr(principal, "aal2_verified_at", None)
+    if verified_at is None:
+        methods, preferred = await _enrolled_methods_from_session(session, principal.principal_id)
+        raise ProblemException(
+            code="AAL2_STALE",
+            status=status.HTTP_403_FORBIDDEN,
+            title="AAL2 Session Stale",
+            detail=(
+                "AAL2 verification timestamp is missing or stale. "
+                "Your 15-minute Admin 2FA security window "
+                "(Authenticator Assurance Level 2) requires re-verification "
+                "with your Passkey or Authenticator app (TOTP) to continue."
+            ),
+            methods=methods,
+            preferred_method=preferred,
+        )
+
+    if verified_at.tzinfo is None:
+        verified_at = verified_at.replace(tzinfo=UTC)
+    age = (datetime.now(UTC) - verified_at).total_seconds()
+    if age > ADMIN_AAL2_MAX_AGE_SECONDS:
+        methods, preferred = await _enrolled_methods_from_session(session, principal.principal_id)
+        raise ProblemException(
+            code="AAL2_STALE",
+            status=status.HTTP_403_FORBIDDEN,
+            title="AAL2 Session Stale",
+            detail=(
+                f"AAL2 verification is stale ({int(age)}s > {ADMIN_AAL2_MAX_AGE_SECONDS}s). "
+                "Your 15-minute Admin 2FA security window "
+                "(Authenticator Assurance Level 2) has expired; please re-verify "
+                "with your Passkey or Authenticator app (TOTP) to continue."
+            ),
+            methods=methods,
+            preferred_method=preferred,
+        )
+
+
 @router.post("/totp/enroll")
 async def enroll_totp(
     request: Request,
@@ -158,20 +240,8 @@ async def enroll_totp(
     )
 
     async with session_factory.session(rls_ctx) as session:
-        # KAN-333: Deny factor overwrite from MFA-pending or non-AAL2 sessions if active
-        has_active = await service.has_active_factor(session, principal.principal_id)
-        if has_active and (
-            getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL
-        ):
-            raise ProblemException(
-                code="AAL2_REQUIRED",
-                status=status.HTTP_403_FORBIDDEN,
-                title="MFA Factor Overwrite Denied",
-                detail=(
-                    "Cannot overwrite or re-enroll MFA factor from an MFA-pending "
-                    "or un-elevated session when MFA is already active."
-                ),
-            )
+        # KAN-333 & KAN-823: Deny factor overwrite from pending, AAL1, or stale AAL2 sessions
+        await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
 
         username: str | None = None
         try:
@@ -230,6 +300,7 @@ async def confirm_totp(
     recovery_codes: list[str] | None = None
 
     async with session_factory.session(rls_ctx) as session:
+        await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
         confirmed = await service.confirm(session, principal.principal_id, body.code)
         if confirmed:
             await record_totp_confirm_metric(session, principal=principal)
@@ -360,6 +431,10 @@ async def delete_totp(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": f"mfa_factor_delete:{principal.principal_id}"},
+        )
         is_admin = bool(getattr(principal, "is_server_admin", False))
         if not is_admin:
             admin_res = await session.execute(
