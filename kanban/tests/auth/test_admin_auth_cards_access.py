@@ -642,8 +642,9 @@ async def test_credential_projects_boundary_blocks_server_admin(
     )
     assert res_blocked.scalar_one() is False
 
-    # 3. Server/Global check without project (p_project_id IS NULL): passes
+    # 3. Server/Global check without project (p_project_id IS NULL):
+    #    fails closed under project-scoped credential (KAN-654 / SEC-DBRLS-001)
     res_null = await db_session.execute(
         text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
     )
-    assert res_null.scalar_one() is True
+    assert res_null.scalar_one() is False
