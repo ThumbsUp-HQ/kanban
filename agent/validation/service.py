@@ -32,7 +32,13 @@ from agent.providers.air_gap import AirGapGuard
 from agent.providers.base import ToolCallStep, ToolProbingProvider
 from agent.providers.errors import EgressDenied, ProviderError
 from agent.providers.gemini import GeminiSettings
-from agent.providers.ollama import OllamaSettings
+from agent.providers.net_guard import (
+    EgressPolicy,
+    build_pinned_transport,
+    is_local_base_url,
+    resolve_and_pin_egress,
+)
+from agent.providers.ollama import OllamaProvider, OllamaSettings
 from agent.providers.openai_provider import OpenAISettings
 from agent.providers.registry import build_provider
 from agent.runners.cli_pipe import CliPipeHarness
@@ -52,7 +58,6 @@ from kanban.ai_config.net_guard import (
     LOCAL_AND_PRIVATE_CIDRS,
     EgressDeniedError,
     Resolver,
-    resolve_and_pin,
 )
 from kanban.ai_config.service import (
     AIConfigNotFoundError,
@@ -75,7 +80,6 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from agent.providers.base import LLMProvider
     from database.models.agent_definition import AgentDefinition
     from kanban.security.envelope import KekProvider
 
@@ -437,17 +441,139 @@ async def _is_air_gap_active(
     return bool(val) if val is not None else False
 
 
-def _default_build_provider(
+def _build_ollama_provider(
+    config: AIProviderConfig,
+    api_key_str: str | None,
+    *,
+    timeout_s: float,
+    max_ctx_val: int | None,
+    resolver: Resolver | None,
+) -> ToolProbingProvider:
+    settings_json = dict(config.settings_json or {})
+    base_url_str = config.base_url or "http://127.0.0.1:11434"
+    ollama_kwargs: dict[str, Any] = {
+        "base_url": HttpUrl(base_url_str),
+        "allowed_ollama_cidrs": _parse_allowed_cidrs(settings_json),
+        "model_allowlist": tuple(config.model_allowlist),
+        "read_timeout_s": timeout_s,
+        "connect_timeout_s": min(2.0, timeout_s),
+    }
+    if api_key_str:
+        ollama_kwargs["api_key"] = SecretStr(api_key_str)
+    raw_num_ctx = settings_json.get("num_ctx")
+    if (
+        raw_num_ctx is not None
+        and not isinstance(raw_num_ctx, bool)
+        and isinstance(raw_num_ctx, int)
+        and _MIN_OLLAMA_NUM_CTX <= raw_num_ctx <= _MAX_CONTEXT_TOKENS
+    ):
+        ollama_kwargs["num_ctx"] = int(raw_num_ctx)
+    if max_ctx_val is not None:
+        ollama_kwargs["max_context_tokens"] = max_ctx_val
+    if resolver is not None:
+        return cast(
+            "ToolProbingProvider",
+            OllamaProvider(OllamaSettings(**ollama_kwargs), resolver=resolver),
+        )
+    return cast("ToolProbingProvider", build_provider("ollama", OllamaSettings(**ollama_kwargs)))
+
+
+def _build_openai_provider(  # noqa: PLR0913
+    config: AIProviderConfig,
+    api_key_str: str | None,
+    *,
+    timeout_s: float,
+    max_ctx_val: int | None,
+    resolver: Resolver | None,
+    air_gap_active: bool,
+) -> ToolProbingProvider:
+    openai_settings = OpenAISettings(
+        api_key=SecretStr(api_key_str) if api_key_str else None,
+        base_url=HttpUrl(config.base_url) if config.base_url else None,
+        model_allowlist=tuple(config.model_allowlist),
+        timeout_s=timeout_s,
+        max_context_tokens=max_ctx_val,
+        residency_tier=config.residency_tier or "openai-zdr-us",
+    )
+    openai_base = config.base_url or "https://api.openai.com/v1"
+    allow_local = air_gap_active or is_local_base_url(openai_base)
+    oa_transport = build_pinned_transport(
+        raw_base_url=openai_base,
+        resolver=resolver,
+        policy=EgressPolicy(
+            allowed_cidrs=LOCAL_AND_PRIVATE_CIDRS if allow_local else None,
+            allow_private_ips=allow_local,
+        ),
+    )
+    return cast(
+        "ToolProbingProvider",
+        build_provider("openai", openai_settings, transport=oa_transport),
+    )
+
+
+def _build_gemini_provider(  # noqa: PLR0913
+    config: AIProviderConfig,
+    api_key_str: str | None,
+    *,
+    timeout_s: float,
+    max_ctx_val: int | None,
+    resolver: Resolver | None,
+    air_gap_active: bool,
+) -> ToolProbingProvider:
+    gemini_base_url = (
+        HttpUrl(config.base_url)
+        if config.base_url
+        else (
+            HttpUrl("https://generativelanguage.googleapis.com")
+            if (api_key_str and api_key_str.startswith("AQ."))
+            else None
+        )
+    )
+    gemini_mode: Literal["vertex", "ai_studio_paid", "vertex_express"] = (
+        "vertex_express"
+        if (
+            api_key_str
+            and api_key_str.startswith("AQ.")
+            and "aiplatform.googleapis.com" in str(gemini_base_url or "").lower()
+        )
+        else "ai_studio_paid"
+    )
+    gemini_settings = GeminiSettings(
+        mode=gemini_mode,
+        api_key=SecretStr(api_key_str) if api_key_str else None,
+        base_url=gemini_base_url,
+        model_allowlist=tuple(config.model_allowlist),
+        timeout_s=timeout_s,
+        max_context_tokens=max_ctx_val,
+    )
+    raw_gemini_url = str(gemini_base_url) if gemini_base_url is not None else None
+    allow_local = air_gap_active or is_local_base_url(raw_gemini_url)
+    gem_transport = build_pinned_transport(
+        raw_base_url=raw_gemini_url,
+        resolver=resolver,
+        policy=EgressPolicy(
+            allowed_cidrs=LOCAL_AND_PRIVATE_CIDRS if allow_local else None,
+            allow_private_ips=allow_local,
+        ),
+    )
+    return cast(
+        "ToolProbingProvider",
+        build_provider("gemini", gemini_settings, transport=gem_transport),
+    )
+
+
+def _default_build_provider(  # noqa: PLR0913
     config: AIProviderConfig,
     api_key_ba: bytearray | None,
     effective_timeout_ms: int,
     *,
     default_cassette: Path | str | Cassette | None = None,
+    resolver: Resolver | None = None,
+    air_gap_active: bool = False,
 ) -> ToolProbingProvider:
     kind = config.provider_kind.strip().lower()
     timeout_s = max(1.0, float(effective_timeout_ms) / 1000.0)
     settings_json = dict(config.settings_json or {})
-    model_list = tuple(config.model_allowlist)
 
     if kind == "fixture":
         cas_target = default_cassette or _DEFAULT_FIXTURE_CASSETTE_PATH
@@ -472,68 +598,31 @@ def _default_build_provider(
     )
 
     if kind == "ollama":
-        base_url_str = config.base_url or "http://127.0.0.1:11434"
-        ollama_kwargs: dict[str, Any] = {
-            "base_url": HttpUrl(base_url_str),
-            "allowed_ollama_cidrs": _parse_allowed_cidrs(settings_json),
-            "model_allowlist": model_list,
-            "read_timeout_s": timeout_s,
-            "connect_timeout_s": min(2.0, timeout_s),
-        }
-        if api_key_str:
-            ollama_kwargs["api_key"] = SecretStr(api_key_str)
-        raw_num_ctx = settings_json.get("num_ctx")
-        if (
-            raw_num_ctx is not None
-            and not isinstance(raw_num_ctx, bool)
-            and isinstance(raw_num_ctx, int)
-            and _MIN_OLLAMA_NUM_CTX <= raw_num_ctx <= _MAX_CONTEXT_TOKENS
-        ):
-            ollama_kwargs["num_ctx"] = int(raw_num_ctx)
-        if max_ctx_val is not None:
-            ollama_kwargs["max_context_tokens"] = max_ctx_val
-        prov: LLMProvider = build_provider("ollama", OllamaSettings(**ollama_kwargs))
-        return cast("ToolProbingProvider", prov)
-
+        return _build_ollama_provider(
+            config,
+            api_key_str,
+            timeout_s=timeout_s,
+            max_ctx_val=max_ctx_val,
+            resolver=resolver,
+        )
     if kind == "openai":
-        openai_settings = OpenAISettings(
-            api_key=SecretStr(api_key_str) if api_key_str else None,
-            base_url=HttpUrl(config.base_url) if config.base_url else None,
-            model_allowlist=model_list,
+        return _build_openai_provider(
+            config,
+            api_key_str,
             timeout_s=timeout_s,
-            max_context_tokens=max_ctx_val,
-            residency_tier=config.residency_tier or "openai-zdr-us",
+            max_ctx_val=max_ctx_val,
+            resolver=resolver,
+            air_gap_active=air_gap_active,
         )
-        return cast("ToolProbingProvider", build_provider("openai", openai_settings))
-
     if kind == "gemini":
-        gemini_base_url = (
-            HttpUrl(config.base_url)
-            if config.base_url
-            else (
-                HttpUrl("https://generativelanguage.googleapis.com")
-                if (api_key_str and api_key_str.startswith("AQ."))
-                else None
-            )
-        )
-        gemini_mode: Literal["vertex", "ai_studio_paid", "vertex_express"] = (
-            "vertex_express"
-            if (
-                api_key_str
-                and api_key_str.startswith("AQ.")
-                and "aiplatform.googleapis.com" in str(gemini_base_url or "").lower()
-            )
-            else "ai_studio_paid"
-        )
-        gemini_settings = GeminiSettings(
-            mode=gemini_mode,
-            api_key=SecretStr(api_key_str) if api_key_str else None,
-            base_url=gemini_base_url,
-            model_allowlist=model_list,
+        return _build_gemini_provider(
+            config,
+            api_key_str,
             timeout_s=timeout_s,
-            max_context_tokens=max_ctx_val,
+            max_ctx_val=max_ctx_val,
+            resolver=resolver,
+            air_gap_active=air_gap_active,
         )
-        return cast("ToolProbingProvider", build_provider("gemini", gemini_settings))
 
     msg = f"Unsupported provider_kind '{config.provider_kind}'"
     raise ValueError(msg)
@@ -926,15 +1015,22 @@ class AgentValidationService:
                 allowed_cidrs = None
                 if config.provider_kind == "ollama":
                     allowed_cidrs = _parse_allowed_cidrs(dict(config.settings_json or {}))
+                    allow_private = True
                 elif air_gap_active:
                     allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS
-                await resolve_and_pin(
+                    allow_private = True
+                else:
+                    is_local = is_local_base_url(validated_url)
+                    allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS if is_local else None
+                    allow_private = is_local
+                await resolve_and_pin_egress(
                     host,
                     port,
                     allowed_cidrs=allowed_cidrs,
+                    allow_private_ips=allow_private,
                     resolver=self._resolver,
                 )
-        except (AIConfigValidationError, EgressDeniedError) as err:
+        except (AIConfigValidationError, EgressDeniedError, EgressDenied) as err:
             err_code = getattr(err, "code", "SSRF_BLOCKED")
             return _build_failure_outcome(
                 _FailureSpec(
@@ -961,7 +1057,7 @@ class AgentValidationService:
                 )
         return kek
 
-    async def _construct_sdk_provider(
+    async def _construct_sdk_provider(  # noqa: PLR0913
         self,
         config: AIProviderConfig,
         *,
@@ -969,6 +1065,7 @@ class AgentValidationService:
         effective_timeout_ms: int,
         app_state: object | None,
         rendered_ctx: str,
+        air_gap_active: bool = False,
     ) -> tuple[ToolProbingProvider | None, AgentValidationOutcome | None]:
         kek = self._resolve_kek(app_state)
         api_key_ba: bytearray | None = None
@@ -999,6 +1096,8 @@ class AgentValidationService:
                     api_key_ba,
                     effective_timeout_ms,
                     default_cassette=self._default_fixture_cassette,
+                    resolver=self._resolver,
+                    air_gap_active=air_gap_active,
                 )
         except Exception as err:  # noqa: BLE001
             return None, _build_failure_outcome(
@@ -1094,6 +1193,7 @@ class AgentValidationService:
             effective_timeout_ms=effective_timeout_ms,
             app_state=app_state,
             rendered_ctx=rendered_ctx,
+            air_gap_active=air_gap_active,
         )
         if prov_fail is not None:
             return _early(prov_fail)

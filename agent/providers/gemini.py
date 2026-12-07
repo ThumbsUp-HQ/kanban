@@ -46,13 +46,17 @@ from agent.providers.base import (
     build_wire_tool_call,
 )
 from agent.providers.errors import (
-    ProviderError,
     ProviderHTTPError,
     ProviderPolicyError,
     ProviderProtocolError,
     ProviderSafetyBlock,
     ProviderSchemaError,
     ProviderTimeout,
+)
+from agent.providers.net_guard import (
+    EgressPolicy,
+    build_pinned_transport,
+    unwrap_provider_error,
 )
 from agent.providers.openai_provider import enforce_response_cap
 from agent.providers.schema_utils import (
@@ -74,9 +78,12 @@ from kanban.ai_config.net_guard import (
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
+    from ipaddress import IPv4Network, IPv6Network
 
     from google.auth.credentials import Credentials
+
+    from agent.providers.net_guard import Resolver
 
 __all__ = [
     "DEFAULT_SAFETY_SETTINGS",
@@ -120,7 +127,7 @@ def _check_custom_base_url(base_url: HttpUrl | None) -> None:
     """Reject metadata/link-local targets and cleartext non-local custom base URLs."""
     if base_url is None:
         return
-    host = (base_url.host or "").strip("[]").lower()
+    host = (base_url.host or "").strip("[]").rstrip(".").lower()
     try:
         ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
     except ValueError:
@@ -352,25 +359,39 @@ class GeminiSettings(BaseModel):
 class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     """Google Gemini LLM provider adapter wrapping google-genai SDK."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         settings: GeminiSettings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         credentials: Credentials | None = None,
+        resolver: Resolver | None = None,
+        allowed_cidrs: Sequence[IPv4Network | IPv6Network] | None = None,
+        allow_private_ips: bool | None = None,
     ) -> None:
-        """Initialize provider with settings, optional transport, and credentials."""
+        """Initialize provider with settings, pinned HTTP transport, and credentials."""
         self._settings = settings
+        self._resolver: Resolver | None = resolver
         self._has_custom_transport = transport is not None
         self._probe_cache: dict[tuple[str, str], _GeminiRawProbe] = {}
 
+        effective_transport = build_pinned_transport(
+            raw_base_url=str(settings.base_url) if settings.base_url is not None else None,
+            transport=transport,
+            resolver=resolver,
+            resolver_getter=lambda: self._resolver,
+            policy=EgressPolicy(
+                allowed_cidrs=allowed_cidrs,
+                allow_private_ips=allow_private_ips,
+            ),
+        )
         async_client_args: dict[str, object] = {
             "trust_env": False,
             "follow_redirects": False,
             "event_hooks": {"response": [enforce_response_cap]},
         }
-        if transport is not None:
-            async_client_args["transport"] = transport
+        if effective_transport is not None:
+            async_client_args["transport"] = effective_transport
 
         api_key_val = settings.api_key.get_secret_value() if settings.api_key else None
         base_url_str = str(settings.base_url).lower() if settings.base_url is not None else ""
@@ -579,10 +600,9 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
 
     def _translate_error(self, exc: Exception) -> Exception:  # noqa: PLR0911
         """Map upstream SDK and network exceptions to typed ProviderError instances."""
-        if isinstance(exc, ProviderError):
-            return exc
-        if isinstance(exc.__cause__, ProviderError):
-            return exc.__cause__
+        unwrapped = unwrap_provider_error(exc)
+        if unwrapped is not None:
+            return unwrapped
         if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
             return ProviderTimeout(self._redact(str(exc)))
         if isinstance(exc, errors.APIError):
@@ -665,6 +685,7 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         if req.model not in self._settings.model_allowlist:
             msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
+        _check_custom_base_url(self._settings.base_url)
 
         config = types.GenerateContentConfig(
             temperature=req.temperature,
@@ -697,6 +718,7 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             msg = f"Model '{req.model}' is not in allowed models: {self._settings.model_allowlist}"
             raise ProviderPolicyError(msg, code="MODEL_NOT_ALLOWED")
         self._assert_task_eligible(req.model, task_kind="structured_synthesis")
+        _check_custom_base_url(self._settings.base_url)
 
         clean_schema = clean_gemini_schema(req.response_model)
         config = types.GenerateContentConfig(
@@ -967,6 +989,8 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                 )
                 raise ProviderProtocolError(msg, code="INPUT_TOO_LARGE")
 
+        _check_custom_base_url(self._settings.base_url)
+
         try:
             resp = await self._client.aio.models.embed_content(
                 model=req.model,
@@ -989,6 +1013,7 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             else "gemini-2.5-flash"
         )
         try:
+            _check_custom_base_url(self._settings.base_url)
             await self._client.aio.models.get(model=probe_model)
             latency_ms = (time.monotonic() - start_time) * 1000.0
             return HealthStatus(
