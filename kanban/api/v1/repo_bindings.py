@@ -9,10 +9,10 @@ import re
 import shutil
 import uuid
 from datetime import datetime  # noqa: TC003
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,7 +28,12 @@ from kanban.repos.mirror import (
     MirrorSizeLimitError,
     MirrorTimeoutError,
 )
-from kanban.repos.url_policy import async_validate_remote_url
+from kanban.repos.url_policy import (
+    RepoUrlRejectedError,
+    async_validate_remote_url,
+    is_ssh_remote_url,
+    validate_repo_credential,
+)
 from kanban.security.envelope import KekProvider, StaticKekProvider, seal_bound
 from kanban.services.projects import get_project_or_404
 
@@ -85,6 +90,19 @@ class RepoBindingCreateRequest(BaseModel):
             )
             raise ValueError(msg)
         return v
+
+    @model_validator(mode="after")
+    def validate_credential_for_remote(self) -> Self:
+        """Reject CR, LF, NUL, and non-printable ASCII in HTTPS credentials."""
+        if self.credential:
+            try:
+                validate_repo_credential(
+                    self.credential,
+                    is_ssh=is_ssh_remote_url(self.remote_url),
+                )
+            except RepoUrlRejectedError as exc:
+                raise ValueError(exc.detail) from None
+        return self
 
 
 class RepoBindingResponse(BaseModel):

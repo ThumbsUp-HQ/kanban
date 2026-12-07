@@ -25,8 +25,10 @@ from kanban.repos.url_policy import (
     async_resolve_host_ips,
     async_validate_remote_url,
     classify_ip_address,
+    is_ssh_remote_url,
     resolve_host_ips,
     validate_remote_url,
+    validate_repo_credential,
 )
 
 __all__ = [
@@ -46,8 +48,10 @@ __all__ = [
     "async_resolve_host_ips",
     "async_validate_remote_url",
     "classify_ip_address",
+    "is_ssh_remote_url",
     "resolve_host_ips",
     "validate_remote_url",
+    "validate_repo_credential",
     "verify_commit_signature",
     "verify_tag_signature",
 ]

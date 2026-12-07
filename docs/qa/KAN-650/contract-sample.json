@@ -1,0 +1,52 @@
+{
+  "ticket": "KAN-650",
+  "finding": "SEC-CNTWEB-006",
+  "authorized_https_request": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/repo-bindings",
+    "body": {
+      "slug": "https-env-ok",
+      "remote_url": "https://github.com/octocat/Hello-World.git",
+      "default_ref": "main",
+      "access_mode": "bare_git_tools",
+      "credential": "ghp_legit_single_line_token_006"
+    }
+  },
+  "authorized_https_response": {
+    "status": 201,
+    "body_fields": {
+      "slug": "https-env-ok",
+      "remote_url": "https://github.com/octocat/Hello-World.git",
+      "default_ref": "main",
+      "access_mode": "bare_git_tools",
+      "credential_omitted": true
+    },
+    "git_subprocess_invocation": {
+      "include_path_flag_present": false,
+      "env_GIT_CONFIG_COUNT": "1",
+      "env_GIT_CONFIG_KEY_0": "http.extraHeader",
+      "env_GIT_CONFIG_VALUE_0_prefix": "Authorization: Bearer "
+    }
+  },
+  "rejected_multiline_https_request": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/repo-bindings",
+    "body": {
+      "slug": "evil-config-inj",
+      "remote_url": "https://github.com/org/repo.git",
+      "default_ref": "main",
+      "access_mode": "bare_git_tools",
+      "credential": "tok\\n[core]\\n\\tfsmonitor = id > /tmp/pwned"
+    }
+  },
+  "rejected_multiline_https_response": {
+    "status": 422,
+    "error": "ValidationError: HTTPS credential contains forbidden CR, LF, NUL, or non-printable ASCII characters",
+    "db_rows_created": 0
+  },
+  "defense_in_depth_mirror_rejection": {
+    "exception": "RepoUrlRejectedError",
+    "reason": "INVALID_CREDENTIAL",
+    "git_runner_invocations": 0
+  }
+}

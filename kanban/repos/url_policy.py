@@ -27,13 +27,16 @@ __all__ = [
     "async_resolve_host_ips",
     "async_validate_remote_url",
     "classify_ip_address",
+    "is_ssh_remote_url",
     "resolve_host_ips",
     "validate_remote_url",
+    "validate_repo_credential",
 ]
 
 DNS_RESOLVE_TIMEOUT_SECONDS: Final[float] = 2.0
 
 _MAX_URL_LENGTH: Final[int] = 2048
+_MAX_CREDENTIAL_LENGTH: Final[int] = 16384
 _IPV6_VERSION: Final[int] = 6
 _IPV4_VERSION: Final[int] = 4
 _ASCII_SPACE: Final[int] = 32
@@ -394,3 +397,48 @@ async def async_validate_remote_url(
         pinned_ip=pinned_ip,
         path=path,
     )
+
+
+def is_ssh_remote_url(url: str) -> bool:
+    """Return True only when remote URL uses ssh:// scheme or SCP git@host:path syntax."""
+    stripped = url.strip()
+    return stripped.lower().startswith("ssh://") or bool(_SCP_PATTERN.match(stripped))
+
+
+def validate_repo_credential(credential: str, *, is_ssh: bool) -> str:
+    """Validate repository deploy credential against config/control-character injection.
+
+    HTTPS bearer tokens MUST be printable single-line ASCII (no CR, LF, NUL, TAB,
+    DEL, or non-ASCII characters). SSH private keys permit LF/CR newlines while
+    rejecting NUL and other non-printable control or non-ASCII characters.
+    """
+    if len(credential) > _MAX_CREDENTIAL_LENGTH:
+        _reject(
+            "INVALID_CREDENTIAL",
+            f"Repository credential exceeds {_MAX_CREDENTIAL_LENGTH} characters",
+        )
+
+    if is_ssh:
+        has_bad_ssh_char = any(
+            (ord(c) < _ASCII_SPACE and c not in ("\n", "\r")) or ord(c) >= _ASCII_DEL
+            for c in credential
+        )
+        if has_bad_ssh_char:
+            _reject(
+                "INVALID_CREDENTIAL",
+                "SSH credential contains forbidden control or non-ASCII characters",
+            )
+        if not credential.strip():
+            _reject("INVALID_CREDENTIAL", "SSH credential cannot be empty")
+        return credential
+
+    if any(ord(c) < _ASCII_SPACE or ord(c) >= _ASCII_DEL for c in credential):
+        _reject(
+            "INVALID_CREDENTIAL",
+            "HTTPS credential contains forbidden CR, LF, NUL, or non-printable ASCII characters",
+        )
+
+    cleaned = credential.strip()
+    if not cleaned:
+        _reject("INVALID_CREDENTIAL", "HTTPS credential cannot be empty")
+    return cleaned
