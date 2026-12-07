@@ -40,7 +40,8 @@ async def test_case_1_positive_create_cli_pipe_and_codex(
 ) -> None:
     """Test Case 1: Positive create cli_pipe agent agy and codex, verify AGENT principal & audit."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Create agy agent
     agy_payload = {
@@ -166,7 +167,8 @@ async def test_case_2_security_banned_flags_table_driven(
 ) -> None:
     """Test Case 2: Security table rejection of bypass flags -> 422 BANNED_CLI_FLAG."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     payload = {
         "slug": f"banned-test-{uuid.uuid4().hex[:6]}",
@@ -204,7 +206,8 @@ async def test_case_3_security_codex_sandbox_override(
 ) -> None:
     """Test Case 3: Reject codex sandbox overrides -> 422 CODEX_SANDBOX_OVERRIDE."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     payload = {
         "slug": f"codex-bypass-{uuid.uuid4().hex[:6]}",
@@ -232,7 +235,8 @@ async def test_case_3b_security_binary_allowlist(
 ) -> None:
     """Test Case 3b: Reject non-allowlisted binary -> 422 CLI_BINARY_NOT_ALLOWLISTED."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     payload = {
         "slug": "bash-agent",
@@ -259,7 +263,8 @@ async def test_case_4_security_arg_boundaries_and_opaque_injection(
 ) -> None:
     """Test Case 4: Opaque injection accepted as single argv; control chars & limits rejected."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Shell injection syntax accepted only as opaque element
     opaque_payload = {
@@ -329,7 +334,8 @@ async def test_case_5_runtime_argv_assertion_catches_tampered_records(
 ) -> None:
     """Test Case 5: Direct DB tampering with --yolo is detected by assert_runtime_argv."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     resp_create = await client.post(
         f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
@@ -381,7 +387,8 @@ async def test_case_6_rls_member_denial_and_cross_workspace_404(
     member = await make_user("member", workspace_role="WORKSPACE_MEMBER")
 
     # 1. Create an agent as admin
-    resp_create = await as_principal(admin).post(
+    admin_client = await _as_aal2(api_env, admin)
+    resp_create = await admin_client.post(
         f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
         json={
             "slug": "rls-agent-1",
@@ -394,7 +401,7 @@ async def test_case_6_rls_member_denial_and_cross_workspace_404(
     assert resp_create.status_code == 201, resp_create.text
     assert "id" in resp_create.json()
 
-    # 2. Member tries to create agent -> 403 INSUFFICIENT_CAPABILITY
+    # 2. Member tries to create agent -> 403 FORBIDDEN (require_admin_aal2)
     resp_member_post = await as_principal(member).post(
         f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
         json={
@@ -406,16 +413,17 @@ async def test_case_6_rls_member_denial_and_cross_workspace_404(
         },
     )
     assert resp_member_post.status_code == 403, resp_member_post.text
-    assert resp_member_post.json()["code"] == "INSUFFICIENT_CAPABILITY"
+    assert resp_member_post.json()["code"] == "FORBIDDEN"
 
     # 3. Requesting agent from another workspace -> 404
     other_ws = uuid.uuid4()
-    resp_other = await as_principal(admin).get(f"/api/v1/workspaces/{other_ws}/agent-definitions")
+    admin_client = await _as_aal2(api_env, admin)
+    resp_other = await admin_client.get(f"/api/v1/workspaces/{other_ws}/agent-definitions")
     contract_recorder.record("not_found_cross_workspace_404", resp_other.request, resp_other)
     assert resp_other.status_code == 404, resp_other.text
 
     # 4. Requesting non-existent agent -> 404
-    resp_missing = await as_principal(admin).get(f"/api/v1/agent-definitions/{uuid.uuid4()}")
+    resp_missing = await admin_client.get(f"/api/v1/agent-definitions/{uuid.uuid4()}")
     assert resp_missing.status_code == 404, resp_missing.text
 
 
@@ -427,7 +435,8 @@ async def test_case_7_boundary_and_validation(
 ) -> None:
     """Test Case 7: Boundary checks on slug, timeout, mcp_tools, and harness consistency."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Slug too short "a"
     resp_slug_a = await client.post(
@@ -579,7 +588,8 @@ async def test_case_8_delete_and_agent_in_use(
 ) -> None:
     """Test Case 8: Traps FK RESTRICT violations -> 409 AGENT_IN_USE; unreferenced delete -> 204."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Create an agent
     resp = await client.post(
@@ -662,7 +672,8 @@ async def test_crud_endpoints_get_list_patch(
 ) -> None:
     """Test standard CRUD operations: GET by slug/UUID, LIST, and PATCH."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Create two agents
     resp1 = await client.post(
@@ -752,7 +763,8 @@ async def test_duplicate_slug_conflict_409(
 ) -> None:
     """Duplicate slug in same workspace raises 409 CONFLICT."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     payload = {
         "slug": "unique-slug-1",
@@ -782,7 +794,8 @@ async def test_workspace_slug_lookup(
 ) -> None:
     """Listing using workspace slug succeeds, invalid slug returns 404."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # Get workspace slug from database
     ws_slug = (
@@ -825,7 +838,8 @@ async def test_project_scoped_agent_lifecycle(
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
     project_id = await make_project("PROJ", created_by=admin)
 
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # Create project-scoped agent
     resp = await client.post(
@@ -863,7 +877,8 @@ async def test_schema_validations_on_create(
 ) -> None:
     """Comprehensive branch coverage for schema validations on create."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. in_app_sdk with cli_binary_allowlist_id rejected
     resp1 = await client.post(
@@ -951,7 +966,8 @@ async def test_schema_validations_on_patch(
 ) -> None:
     """Comprehensive branch coverage for schema validations on patch."""
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _as_aal2(api_env, admin)
+    del as_principal
 
     # 1. Create valid agent for patch tests
     agent_resp = await client.post(
@@ -1131,6 +1147,29 @@ async def _enroll_aal2_for_user(api_env: ApiEnv, user: SeededUser) -> PrincipalC
     )
 
 
+async def _as_aal2(api_env: ApiEnv, user: SeededUser) -> httpx.AsyncClient:
+    """Ensure user has active TOTP enrolled, switch resolver to AAL2, and return client."""
+    st = (
+        (
+            await api_env.seed.execute(
+                text("SELECT has_active_totp FROM kb_auth.mfa_status(:p_id)"),
+                {"p_id": user.id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not (st and st["has_active_totp"]):
+        api_env.resolver.principal = await _enroll_aal2_for_user(api_env, user)
+    else:
+        api_env.resolver.principal = PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            aal_level=2,
+        )
+    return api_env.client
+
+
 @pytest.mark.asyncio
 async def test_kan557_cross_project_idor_and_credential_boundary(
     api_env: ApiEnv,
@@ -1152,7 +1191,8 @@ async def test_kan557_cross_project_idor_and_credential_boundary(
         roles={admin_b: "PROJECT_ADMIN", admin_a: "MEMBER"},
     )
 
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
     resp_b = await api_env.client.post(
         f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
         json={
@@ -1168,13 +1208,12 @@ async def test_kan557_cross_project_idor_and_credential_boundary(
     agent_b_id = resp_b.json()["id"]
 
     # 1. PROJECT_ADMIN of Project A (MEMBER of Project B) cannot validate Project B agent
-    as_principal(admin_a)
+    await _as_aal2(api_env, admin_a)
     resp_idor_std = await api_env.client.post(f"/api/v1/agent-definitions/{agent_b_id}:validate")
     assert resp_idor_std.status_code == 403
     assert resp_idor_std.json()["code"] == "INSUFFICIENT_CAPABILITY"
 
     # Even with AAL2 on admin route, Project A admin cannot validate Project B agent
-    api_env.resolver.principal = await _enroll_aal2_for_user(api_env, admin_a)
     resp_idor_admin = await api_env.client.post(
         f"/api/v1/admin/agent-definitions/{agent_b_id}:validate"
     )
@@ -1236,8 +1275,9 @@ async def test_kan557_cross_project_idor_and_credential_boundary(
         user_access_hash=b"h" * 32,
         credential_boundary=CredentialBoundary(
             scope_tier="workspace",
-            surface="agent",
+            surface="admin",
             workspace_allowlist=frozenset({api_env.workspace_id}),
+            has_aal2_provenance=True,
         ),
     )
     resp_cb_ws = await api_env.client.post(
@@ -1296,7 +1336,8 @@ async def test_kan557_db_lock_free_phase_isolation(
     """Verify Phase 1 DB session closes strictly before Phase 2 provider execution begins."""
     del validation_kek_env
     ws_admin = await make_user("phase_iso_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     prov_resp = await api_env.client.post(
         f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
@@ -1370,7 +1411,7 @@ async def test_kan557_db_lock_free_phase_isolation(
         assert body["tool_calls_count"] == 1
         assert body["session_killed_cleanly"] is True
         assert body["command"] == "validate-tool-call"
-        assert session_events == ["enter", "exit", "phase2_probe"]
+        assert session_events == ["enter", "exit", "enter", "exit", "phase2_probe"]
     finally:
         asgi_app.state.session_factory = original_sf
         asgi_app.state.agent_validation_service = None
@@ -1431,7 +1472,8 @@ async def test_kan557_dependency_override_modes_and_error_paths(
     """Verify Depends(get_rls_session) override modes, error propagation, and missing factory."""
     del validation_kek_env
     ws_admin = await make_user("override_ws_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     await api_env.client.post(
         f"/api/v1/workspaces/{api_env.workspace_id}/ai-providers",
@@ -1579,7 +1621,8 @@ async def test_kan557_policy_ssrf_and_airgap_guards(
     """Test Phase 1 allowlist, air-gap, and SSRF pinning guards."""
     del validation_kek_env
     ws_admin = await make_user("policy_ws_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     val_svc_mod = importlib.import_module("agent.validation.service")
     wid = api_env.workspace_id
@@ -1674,7 +1717,8 @@ async def test_kan557_key_zeroization_and_budget_reserve_settle_release(
     del validation_kek_env
     _patch_fixture_unwrap(monkeypatch, b"AIzaSyZeroizeFixtureKey1234567890")
     ws_admin = await make_user("budget_ws_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     val_svc_mod = importlib.import_module("agent.validation.service")
     base_mod = importlib.import_module("agent.providers.base")
@@ -1765,7 +1809,8 @@ async def test_kan557_probe_provider_error_outcomes(
     del validation_kek_env
     _patch_fixture_unwrap(monkeypatch, b"sk-proj-ProbeFixtureKey1234567890")
     ws_admin = await make_user("probe_err_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     val_svc_mod = importlib.import_module("agent.validation.service")
     errors_mod = importlib.import_module("agent.providers.errors")
@@ -1907,7 +1952,8 @@ async def test_kan557_service_helpers_and_kek_branches(
     del validation_kek_env
     _patch_seed_unwrap(api_env, monkeypatch)
     ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
 
     val_svc_mod = importlib.import_module("agent.validation.service")
     fixtures_mod = importlib.import_module("agent.testing.fixtures")

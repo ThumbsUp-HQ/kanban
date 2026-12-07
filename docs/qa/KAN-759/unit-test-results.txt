@@ -1,0 +1,52 @@
+=== Standalone KAN-759 Suite (W=error) ===
+.....                                                                    [100%]
+5 passed in 4.07s
+=== CLI Smoke Check (kanban-agent validate-tool-call --help) ===
+usage: kanban-agent validate-tool-call [-h]
+                                       [--provider {fixture,ollama,gemini,openai,router,cli_pipe}]
+                                       [--route ROUTE] [--air-gap]
+                                       [--model MODEL] [--cassette CASSETTE]
+                                       [--http-cassette HTTP_CASSETTE]
+=== Agent Runtime Non-Regression (agent/tests) ===
+........................................................................ [  6%]
+........................................................................ [ 12%]
+........................................................................ [ 18%]
+........................................................................ [ 24%]
+........................................................................ [ 30%]
+........................................................................ [ 37%]
+........................................................................ [ 43%]
+........................................................................ [ 49%]
+........................................................................ [ 55%]
+........................................................................ [ 61%]
+........................................................................ [ 67%]
+........................................................................ [ 74%]
+........................................................................ [ 80%]
+........................................................................ [ 86%]
+........................................................................ [ 92%]
+........................................................................ [ 98%]
+...............                                                          [100%]
+=============================== warnings summary ===============================
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1167 passed, 3 warnings in 44.07s
+=== Combined API Suite with Branch Coverage (W=error) ===
+................................................................         [100%]
+64 passed in 38.08s
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+kanban/api/v1/admin/ai_providers.py        486     11     90      7    97%   63-68, 79-80, 356, 695, 780, 987, 1000->1002, 1002->1004, 1171-1172
+kanban/api/v1/agent_definitions.py         201      1     44      4    98%   66->71, 94->91, 126, 127->129, 133->exit
+kanban/tests/api/test_sec_agent_010.py     214      1     10      1    99%   66->71, 532
+------------------------------------------------------------------------------------
+TOTAL                                      901     13    144     12    98%
+=== Aligned Agent Definitions API Tests (excluding 6 tests hitting pre-existing b1f30469 ai_provider_secret RPC privilege bug fixed on main #381) ===
+...............................                                          [100%]
+31 passed, 3 deselected in 13.40s

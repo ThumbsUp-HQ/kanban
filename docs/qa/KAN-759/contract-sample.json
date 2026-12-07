@@ -1,0 +1,111 @@
+{
+  "ticket": "KAN-759",
+  "invariant": "SEC-AGENT-010",
+  "samples": [
+    {
+      "name": "authorized_aal2_workspace_ai_provider_patch",
+      "auth_context": {
+        "role": "WORKSPACE_ADMIN",
+        "aal_level": 2
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace}/ai-providers/{provider_id}",
+        "body": {
+          "display_name": "AAL2 Ollama v2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "provider_kind": "ollama",
+          "display_name": "AAL2 Ollama v2",
+          "base_url": "http://127.0.0.1:11434",
+          "model_allowlist": ["llama3"],
+          "residency_tier": "global",
+          "priority": 100,
+          "settings": {},
+          "api_key_set": false,
+          "is_enabled": true,
+          "project_id": null
+        }
+      }
+    },
+    {
+      "name": "rejected_aal1_workspace_ai_provider_mutation",
+      "auth_context": {
+        "role": "WORKSPACE_ADMIN",
+        "aal_level": 1,
+        "mfa_enrolled": true
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace}/ai-providers/{provider_id}",
+        "body": {
+          "base_url": "https://attacker.example.com/v1"
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "type": "urn:kanban:problem:AAL2_REQUIRED",
+          "title": "AAL2 Authentication Required",
+          "status": 403,
+          "detail": "Administrative routes require multi-factor authentication (AAL2).",
+          "code": "AAL2_REQUIRED"
+        }
+      }
+    },
+    {
+      "name": "rejected_aal1_agent_definition_create",
+      "auth_context": {
+        "role": "PROJECT_ADMIN",
+        "aal_level": 1,
+        "mfa_enrolled": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace}/agent-definitions",
+        "body": {
+          "slug": "evil-ag",
+          "display_name": "Evil",
+          "harness_kind": "in_app_sdk"
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "type": "urn:kanban:problem:AAL2_REQUIRED",
+          "title": "AAL2 Authentication Required",
+          "status": 403,
+          "detail": "Administrative routes require multi-factor authentication (AAL2).",
+          "code": "AAL2_REQUIRED"
+        }
+      }
+    },
+    {
+      "name": "rejected_unenrolled_admin_agent_validate",
+      "auth_context": {
+        "role": "SERVER_ADMIN",
+        "aal_level": 1,
+        "mfa_enrolled": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agent-definitions/{agent_id}:validate",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "type": "urn:kanban:problem:MFA_ENROLLMENT_REQUIRED",
+          "title": "MFA Enrollment Required",
+          "status": 403,
+          "detail": "Administrators must enroll and confirm a second authentication factor.",
+          "code": "MFA_ENROLLMENT_REQUIRED"
+        }
+      }
+    }
+  ]
+}

@@ -75,7 +75,7 @@ async def test_post_ai_provider_immediate_refetch_sync(
     """Verify POST /api/v1/workspaces/current/ai-providers commits cleanly and GET returns it."""
     ws_admin = await make_user("ws_admin_sync", workspace_role="WORKSPACE_ADMIN")
     await _enroll_totp_and_set_aal2(api_env, ws_admin)
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     client = api_env.client
 
     # 1. Create provider via /current endpoint

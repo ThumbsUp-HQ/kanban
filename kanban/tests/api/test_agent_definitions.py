@@ -55,7 +55,8 @@ async def test_create_agent_definition_persists_custom_system_instructions(
 ) -> None:
     """Verify POST agent definition persists custom system_instructions_md durably."""
     admin = await make_user("agent-admin", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    await _enroll_totp_and_set_aal2(api_env, admin)
+    client = as_principal(admin, aal_level=2)
 
     custom_instructions = (
         "# Security Audit Agent\n\n"
