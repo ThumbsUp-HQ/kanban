@@ -4,13 +4,21 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  GITHUB_EVENT_NAME: ${{ github.event_name }}
+  CI_RUNNER_SANDBOX_MODE: ${{ github.event_name == 'pull_request' && 'ephemeral-pr' || 'trusted-push' }}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint-type:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: lint-type
@@ -33,7 +41,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh lint-type
 
   license-gate:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: license-gate
@@ -60,7 +69,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh license-gate
 
   py-unit-fast:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-unit-fast
@@ -107,7 +117,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh py-unit-fast
 
   web-check-build:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: web-check-build
@@ -136,7 +147,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh web-check-build
 
   web-unit:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: web-unit
@@ -162,7 +174,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh web-unit
 
   py-db-tests:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-db-tests
@@ -206,7 +219,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh py-db-tests
 
   py-kanban-api:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-kanban-api
@@ -251,7 +265,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh py-kanban-api
 
   py-kanban-core:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-kanban-core
@@ -302,7 +317,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh py-kanban-core
 
   stride-security-gate:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: stride-security-gate
@@ -342,7 +358,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh stride-security-gate
 
   perf-budgets:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: perf-budgets
@@ -378,7 +395,8 @@ jobs:
         run: scripts/ci/upload_dash_log.sh perf-budgets
 
   docker-build:
-    runs-on: [inferrence1]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: docker-build
@@ -433,6 +451,7 @@ jobs:
 
   coverage-gate:
     needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]
+    if: github.event_name == 'push'
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
