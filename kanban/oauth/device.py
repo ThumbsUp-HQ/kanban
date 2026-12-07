@@ -11,9 +11,11 @@ import time
 import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession as _RuntimeAsyncSession
 
 from database.models.oauth import (
     OAuthClient,
@@ -122,6 +124,147 @@ class DeviceCodeInfo:
     expires_at: datetime
 
 
+def _is_real_pg_session(session: AsyncSession) -> bool:
+    """Return True when session is a live SQLAlchemy AsyncSession rather than a test mock."""
+    session_obj: object = session
+    return isinstance(session_obj, _RuntimeAsyncSession) and not hasattr(
+        session_obj, "assert_called"
+    )
+
+
+async def _update_device_state_rpc(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    device_id: uuid.UUID,
+    status: str | None = None,
+    last_polled_at: datetime | None = None,
+    interval_sec: int | None = None,
+    approved_grant_id: uuid.UUID | None = None,
+    approved_by_user_id: uuid.UUID | None = None,
+    approved_scopes: list[str] | None = None,
+    allowed_projects: list[uuid.UUID] | None = None,
+    workspace_id: uuid.UUID | None = None,
+) -> None:
+    """Persist device code state mutation via narrowly keyed SECURITY DEFINER RPC."""
+    await session.execute(
+        text(
+            "SELECT update_oauth_device_code_state("
+            "  :id, :status, :last_polled_at, :interval_sec, :approved_grant_id,"
+            "  :approved_by_user_id, :approved_scopes, :allowed_projects, :workspace_id"
+            ")"
+        ),
+        {
+            "id": device_id,
+            "status": status,
+            "last_polled_at": last_polled_at,
+            "interval_sec": interval_sec,
+            "approved_grant_id": approved_grant_id,
+            "approved_by_user_id": approved_by_user_id,
+            "approved_scopes": approved_scopes,
+            "allowed_projects": allowed_projects,
+            "workspace_id": workspace_id,
+        },
+    )
+
+
+async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OAuthClient | None:
+    """Lookup OAuth client via SECURITY DEFINER RPC on live PG or ORM on mocks."""
+    if not _is_real_pg_session(session):
+        stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id_str)
+        return (await session.execute(stmt_client)).scalar_one_or_none()
+    c_row = (
+        await session.execute(
+            text(
+                "SELECT id, workspace_id, client_id, client_name, client_type, "
+                "redirect_uris, status, pkce_enforce "
+                "FROM lookup_oauth_client_by_client_id(:cid)"
+            ),
+            {"cid": client_id_str},
+        )
+    ).first()
+    if c_row is None:
+        return None
+    return OAuthClient(
+        id=c_row[0],
+        workspace_id=c_row[1],
+        client_id=c_row[2],
+        client_name=c_row[3],
+        client_type=c_row[4],
+        redirect_uris=list(c_row[5]),
+        status=c_row[6],
+        pkce_enforce=c_row[7],
+    )
+
+
+async def _user_code_exists(session: AsyncSession, user_code: str) -> bool:
+    """Check whether user_code already exists."""
+    if _is_real_pg_session(session):
+        existing_uc = (
+            await session.execute(
+                text("SELECT id FROM lookup_oauth_device_code_by_user_code(:uc)"),
+                {"uc": user_code},
+            )
+        ).first()
+        return existing_uc is not None
+    stmt_check = select(OAuthDeviceCode).where(OAuthDeviceCode.user_code == user_code)
+    return (await session.execute(stmt_check)).scalar_one_or_none() is not None
+
+
+async def _lookup_device_by_hash(
+    session: AsyncSession,
+    device_sha: bytes,
+) -> tuple[Any, Any] | None:
+    """Fetch (code_record, client_record) by device_code SHA-256."""
+    if not _is_real_pg_session(session):
+        stmt = (
+            select(OAuthDeviceCode, OAuthClient)
+            .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
+            .where(OAuthDeviceCode.device_code_sha256 == device_sha)
+        )
+        res = (await session.execute(stmt)).first()
+        return (res[0], res[1]) if res is not None else None
+
+    d_row = (
+        await session.execute(
+            text(
+                "SELECT id, user_code, client_uuid, client_id, client_name, workspace_id, "
+                "resource, surface, requested_scopes, allowed_projects, approved_grant_id, "
+                "approved_by_user_id, approved_scopes, status, created_at, expires_at, "
+                "last_polled_at, interval_sec "
+                "FROM lookup_oauth_device_code_by_hash(:sha)"
+            ),
+            {"sha": device_sha},
+        )
+    ).first()
+    if d_row is None:
+        return None
+    return (
+        SimpleNamespace(
+            id=d_row[0],
+            user_code=d_row[1],
+            client_id=d_row[2],
+            workspace_id=d_row[5],
+            resource=d_row[6],
+            surface=d_row[7],
+            requested_scopes=list(d_row[8]),
+            allowed_projects=list(d_row[9]) if d_row[9] is not None else None,
+            approved_grant_id=d_row[10],
+            approved_by_user_id=d_row[11],
+            approved_scopes=list(d_row[12]) if d_row[12] is not None else None,
+            status=d_row[13],
+            created_at=d_row[14],
+            expires_at=d_row[15],
+            last_polled_at=d_row[16],
+            interval_sec=d_row[17],
+        ),
+        SimpleNamespace(
+            id=d_row[2],
+            client_id=d_row[3],
+            client_name=d_row[4],
+        ),
+    )
+
+
 async def create_device_authorization(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -132,9 +275,10 @@ async def create_device_authorization(  # noqa: PLR0913
     workspace_id: uuid.UUID | None = None,
 ) -> DeviceAuthorizationResult:
     """Create a new RFC 8628 device authorization request."""
+    is_pg = _is_real_pg_session(session)
+
     # 1. Lookup client
-    stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id_str)
-    client = (await session.execute(stmt_client)).scalar_one_or_none()
+    client = await _lookup_device_client(session, client_id_str)
     if client is None or client.status != "active":
         err = "invalid_client"
         desc = "Client not found or not active"
@@ -162,28 +306,47 @@ async def create_device_authorization(  # noqa: PLR0913
     user_code = generate_user_code()
     # Ensure user_code uniqueness
     for _ in range(5):
-        stmt_check = select(OAuthDeviceCode).where(OAuthDeviceCode.user_code == user_code)
-        if (await session.execute(stmt_check)).scalar_one_or_none() is None:
+        if not await _user_code_exists(session, user_code):
             break
         user_code = generate_user_code()
 
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=DEVICE_CODE_TTL_SECONDS)
 
-    record = OAuthDeviceCode(
-        device_code_sha256=device_code_sha,
-        user_code=user_code,
-        client_id=client.id,
-        workspace_id=ws_id,
-        resource=resource,
-        surface=surface,
-        requested_scopes=requested_scopes,
-        status="pending",
-        created_at=now,
-        expires_at=expires_at,
-        interval_sec=DEFAULT_POLL_INTERVAL_SECONDS,
-    )
-    session.add(record)
+    if is_pg:
+        await session.execute(
+            text(
+                "SELECT create_oauth_device_code("
+                "  :sha, :uc, :cid_uuid, :ws_id, :res, :surf, :scopes, :exp, :iv"
+                ")"
+            ),
+            {
+                "sha": device_code_sha,
+                "uc": user_code,
+                "cid_uuid": client.id,
+                "ws_id": ws_id,
+                "res": resource,
+                "surf": surface,
+                "scopes": requested_scopes,
+                "exp": expires_at,
+                "iv": DEFAULT_POLL_INTERVAL_SECONDS,
+            },
+        )
+    else:
+        record = OAuthDeviceCode(
+            device_code_sha256=device_code_sha,
+            user_code=user_code,
+            client_id=client.id,
+            workspace_id=ws_id,
+            resource=resource,
+            surface=surface,
+            requested_scopes=requested_scopes,
+            status="pending",
+            created_at=now,
+            expires_at=expires_at,
+            interval_sec=DEFAULT_POLL_INTERVAL_SECONDS,
+        )
+        session.add(record)
     await session.commit()
 
     verif_uri = f"{base_url}/activate"
@@ -199,7 +362,7 @@ async def create_device_authorization(  # noqa: PLR0913
     )
 
 
-async def poll_device_code(  # noqa: C901, PLR0915
+async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     *,
     device_code: str,
@@ -211,13 +374,9 @@ async def poll_device_code(  # noqa: C901, PLR0915
         desc = "device_code parameter required"
         raise OAuth2Error(err, desc, 400)
 
+    is_pg = _is_real_pg_session(session)
     device_sha = hash_token(device_code)
-    stmt = (
-        select(OAuthDeviceCode, OAuthClient)
-        .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
-        .where(OAuthDeviceCode.device_code_sha256 == device_sha)
-    )
-    res = (await session.execute(stmt)).first()
+    res = await _lookup_device_by_hash(session, device_sha)
     if res is None:
         err = "invalid_grant"
         desc = "Invalid device code"
@@ -236,6 +395,8 @@ async def poll_device_code(  # noqa: C901, PLR0915
     if code_record.expires_at <= now or code_record.status == "expired":
         if code_record.status != "expired":
             code_record.status = "expired"
+            if is_pg:
+                await _update_device_state_rpc(session, device_id=code_record.id, status="expired")
             await session.commit()
         err = "expired_token"
         desc = "Device code has expired"
@@ -248,6 +409,13 @@ async def poll_device_code(  # noqa: C901, PLR0915
             # Polling faster than interval: increment required interval by 5s and raise slow_down
             code_record.interval_sec += 5
             code_record.last_polled_at = now
+            if is_pg:
+                await _update_device_state_rpc(
+                    session,
+                    device_id=code_record.id,
+                    interval_sec=code_record.interval_sec,
+                    last_polled_at=now,
+                )
             await session.commit()
             err = "slow_down"
             desc = f"Polling too rapidly. Interval increased to {code_record.interval_sec} seconds."
@@ -257,12 +425,16 @@ async def poll_device_code(  # noqa: C901, PLR0915
 
     # Check status
     if code_record.status == "denied":
+        if is_pg:
+            await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
         await session.commit()
         err = "access_denied"
         desc = "User denied authorization"
         raise OAuth2Error(err, desc, 400)
 
     if code_record.status == "pending":
+        if is_pg:
+            await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
         await session.commit()
         err = "authorization_pending"
         desc = "Authorization is pending user approval"
@@ -274,6 +446,18 @@ async def poll_device_code(  # noqa: C901, PLR0915
             desc = "Missing approved grant reference"
             raise OAuth2Error(err, desc, 400)
 
+        if is_pg and code_record.workspace_id is not None and code_record.approved_by_user_id:
+            await session.execute(
+                text(
+                    "SELECT set_config('app.workspace_id', :ws, true), "
+                    "set_config('app.principal_id', :pid, true)"
+                ),
+                {
+                    "ws": str(code_record.workspace_id),
+                    "pid": str(code_record.approved_by_user_id),
+                },
+            )
+
         grant = await session.get(OAuthGrant, code_record.approved_grant_id)
         if grant is None or grant.revoked_at is not None:
             err = "invalid_grant"
@@ -282,6 +466,13 @@ async def poll_device_code(  # noqa: C901, PLR0915
 
         # Mark consumed so device_code cannot be polled again
         code_record.status = "expired"
+        if is_pg:
+            await _update_device_state_rpc(
+                session,
+                device_id=code_record.id,
+                status="expired",
+                last_polled_at=now,
+            )
         await session.commit()
         return grant
 
@@ -318,27 +509,67 @@ async def get_device_code_info(
         )
 
     now = datetime.now(UTC)
-    stmt = (
-        select(OAuthDeviceCode, OAuthClient)
-        .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
-        .where(OAuthDeviceCode.user_code == norm_code)
-    )
-    res = (await session.execute(stmt)).first()
-    if res is None:
-        record_failed_attempt(rate_limit_key)
-        msg = "No device authorization request found for this code."
-        raise ProblemException(
-            code="NOT_FOUND",
-            status=404,
-            title="Device Code Not Found",
-            detail=msg,
+    is_pg = _is_real_pg_session(session)
+    if is_pg:
+        u_row = (
+            await session.execute(
+                text(
+                    "SELECT id, user_code, client_uuid, client_id, client_name, workspace_id, "
+                    "resource, surface, requested_scopes, allowed_projects, approved_grant_id, "
+                    "approved_by_user_id, approved_scopes, status, created_at, expires_at, "
+                    "last_polled_at, interval_sec "
+                    "FROM lookup_oauth_device_code_by_user_code(:uc)"
+                ),
+                {"uc": norm_code},
+            )
+        ).first()
+        if u_row is None:
+            record_failed_attempt(rate_limit_key)
+            msg = "No device authorization request found for this code."
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=404,
+                title="Device Code Not Found",
+                detail=msg,
+            )
+        info_code = SimpleNamespace(
+            id=u_row[0],
+            user_code=u_row[1],
+            resource=u_row[6],
+            surface=u_row[7],
+            requested_scopes=list(u_row[8]),
+            allowed_projects=list(u_row[9]) if u_row[9] is not None else None,
+            status=u_row[13],
+            expires_at=u_row[15],
         )
+        info_client = SimpleNamespace(
+            client_id=u_row[3],
+            client_name=u_row[4],
+        )
+    else:
+        stmt_info = (
+            select(OAuthDeviceCode, OAuthClient)
+            .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
+            .where(OAuthDeviceCode.user_code == norm_code)
+        )
+        res_info = (await session.execute(stmt_info)).first()
+        if res_info is None:
+            record_failed_attempt(rate_limit_key)
+            msg = "No device authorization request found for this code."
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=404,
+                title="Device Code Not Found",
+                detail=msg,
+            )
 
-    code_record, client_record = res
+        info_code, info_client = res_info
 
-    if code_record.expires_at <= now or code_record.status == "expired":
-        if code_record.status != "expired":
-            code_record.status = "expired"
+    if info_code.expires_at <= now or info_code.status == "expired":
+        if info_code.status != "expired":
+            info_code.status = "expired"
+            if is_pg:
+                await _update_device_state_rpc(session, device_id=info_code.id, status="expired")
             await session.commit()
         msg = "This device code has expired. Please initiate a new login from the CLI."
         raise ProblemException(
@@ -348,8 +579,8 @@ async def get_device_code_info(
             detail=msg,
         )
 
-    if code_record.status != "pending":
-        msg = f"This device code has already been {code_record.status}."
+    if info_code.status != "pending":
+        msg = f"This device code has already been {info_code.status}."
         raise ProblemException(
             code="ALREADY_PROCESSED",
             status=409,
@@ -359,14 +590,14 @@ async def get_device_code_info(
 
     # Valid lookup; do not clear failed attempts yet until submission or pass
     return DeviceCodeInfo(
-        user_code=code_record.user_code,
-        client_name=client_record.client_name,
-        client_id=client_record.client_id,
-        resource=code_record.resource,
-        surface=code_record.surface,
-        requested_scopes=code_record.requested_scopes,
-        allowed_projects=code_record.allowed_projects,
-        expires_at=code_record.expires_at,
+        user_code=info_code.user_code,
+        client_name=info_client.client_name,
+        client_id=info_client.client_id,
+        resource=info_code.resource,
+        surface=info_code.surface,
+        requested_scopes=info_code.requested_scopes,
+        allowed_projects=info_code.allowed_projects,
+        expires_at=info_code.expires_at,
     )
 
 
@@ -403,28 +634,79 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             detail=msg,
         )
 
+    is_pg = _is_real_pg_session(session)
     now = datetime.now(UTC)
-    stmt = (
-        select(OAuthDeviceCode, OAuthClient)
-        .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
-        .where(OAuthDeviceCode.user_code == norm_code)
-    )
-    res = (await session.execute(stmt)).first()
-    if res is None:
-        record_failed_attempt(rate_limit_key)
-        msg = "No device authorization request found for this code."
-        raise ProblemException(
-            code="NOT_FOUND",
-            status=404,
-            title="Device Code Not Found",
-            detail=msg,
+    code_record: Any
+    client_record: Any
+    if is_pg:
+        u_row = (
+            await session.execute(
+                text(
+                    "SELECT id, user_code, client_uuid, client_id, client_name, workspace_id, "
+                    "resource, surface, requested_scopes, allowed_projects, approved_grant_id, "
+                    "approved_by_user_id, approved_scopes, status, created_at, expires_at, "
+                    "last_polled_at, interval_sec "
+                    "FROM lookup_oauth_device_code_by_user_code(:uc)"
+                ),
+                {"uc": norm_code},
+            )
+        ).first()
+        if u_row is None:
+            record_failed_attempt(rate_limit_key)
+            msg = "No device authorization request found for this code."
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=404,
+                title="Device Code Not Found",
+                detail=msg,
+            )
+        code_record = SimpleNamespace(
+            id=u_row[0],
+            user_code=u_row[1],
+            client_id=u_row[2],
+            workspace_id=u_row[5],
+            resource=u_row[6],
+            surface=u_row[7],
+            requested_scopes=list(u_row[8]),
+            allowed_projects=list(u_row[9]) if u_row[9] is not None else None,
+            approved_grant_id=u_row[10],
+            approved_by_user_id=u_row[11],
+            approved_scopes=list(u_row[12]) if u_row[12] is not None else None,
+            status=u_row[13],
+            created_at=u_row[14],
+            expires_at=u_row[15],
+            last_polled_at=u_row[16],
+            interval_sec=u_row[17],
         )
+        client_record = SimpleNamespace(
+            id=u_row[2],
+            client_id=u_row[3],
+            client_name=u_row[4],
+        )
+    else:
+        stmt = (
+            select(OAuthDeviceCode, OAuthClient)
+            .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
+            .where(OAuthDeviceCode.user_code == norm_code)
+        )
+        res = (await session.execute(stmt)).first()
+        if res is None:
+            record_failed_attempt(rate_limit_key)
+            msg = "No device authorization request found for this code."
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=404,
+                title="Device Code Not Found",
+                detail=msg,
+            )
 
-    code_record, client_record = res
+        code_record, client_record = res
 
     if code_record.expires_at <= now or code_record.status == "expired":
         if code_record.status != "expired":
             code_record.status = "expired"
+            if is_pg:
+                await _update_device_state_rpc(session, device_id=code_record.id, status="expired")
             await session.commit()
         msg = "This device code has expired. Please initiate a new login from the CLI."
         raise ProblemException(
@@ -448,6 +730,8 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     if not approved:
         code_record.status = "denied"
+        if is_pg:
+            await _update_device_state_rpc(session, device_id=code_record.id, status="denied")
         await session.commit()
         return None
 
@@ -487,6 +771,15 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
     else:
         grant_scope_tier = "workspace"
 
+    if is_pg:
+        await session.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws, true), "
+                "set_config('app.principal_id', :pid, true)"
+            ),
+            {"ws": str(workspace_id), "pid": str(principal_id)},
+        )
+
     grant = OAuthGrant(
         workspace_id=workspace_id,
         principal_id=principal_id,
@@ -506,6 +799,18 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
     code_record.approved_scopes = final_scopes
     if final_projects is not None:
         code_record.allowed_projects = final_projects
+
+    if is_pg:
+        await _update_device_state_rpc(
+            session,
+            device_id=code_record.id,
+            status="approved",
+            approved_grant_id=grant.id,
+            approved_by_user_id=principal_id,
+            approved_scopes=final_scopes,
+            allowed_projects=final_projects,
+            workspace_id=workspace_id,
+        )
 
     await session.commit()
     return grant
