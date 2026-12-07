@@ -1,0 +1,10 @@
+552ae915b42c5c73de6dc747759fc47daa6fb910df970bc27d6976a5e283421d  agent/sparkle/router.py
+0d4f9ef233ac66b666152779ff1f259d8e24e3c1309bc96e02fa70439ba8ac85  agent/sparkle/retrieval.py
+626a7fcf15a14c8b7d6ab1885896d99f874b1ae6ce65e5f016b54452a5e29dba  agent/tests/sparkle/test_router_endpoint.py
+56924282af8fa170f03da1c1653eac81c05946c39793c924422141d88004eadd  agent/tests/test_sec_agent_003.py
+3b906c11af72a3391b94c6419bc5eb28eab79310ef260dc1aceb9b7dbb231b68  docs/qa/KAN-665/api-specialist-review.md
+ed625f26f54a263f258d170c945b67c7bb19b7b617b5a77e82fff9efbb21a9c5  docs/qa/KAN-665/build-check.txt
+dc887fe1773a83ebdca1bad1ea9cc1eb795483e2f9df1875b662319da041fd3e  docs/qa/KAN-665/git-diff.patch
+14d065606a95e4b2abd569ef1516499ce56e39844249ae03a6df68b6c388e2c2  docs/qa/KAN-665/message-to-reality-checker.md
+84bd265d7dd7be5121679c51b60839525b79b93e71004874d9b93c1d023303d8  docs/qa/KAN-665/ui-specialist-review.md
+eab2ff7b257ae522c7bf20c73c2a37a43f00a49cfe801309e051604f5ac8ea69  docs/qa/KAN-665/unit-test-results.txt
