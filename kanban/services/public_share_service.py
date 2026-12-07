@@ -2122,11 +2122,7 @@ def _sanitize_public_view_filters(
 
     raw_groups = merged.get("state_groups")
     state_groups: list[PublicShareStateGroup] = (
-        [
-            cast("PublicShareStateGroup", g)
-            for g in raw_groups[:50]
-            if isinstance(g, str) and g in _ALLOWED_PUBLIC_STATE_GROUPS
-        ]
+        [g for g in raw_groups[:50] if isinstance(g, str) and g in _ALLOWED_PUBLIC_STATE_GROUPS]
         if isinstance(raw_groups, list)
         else []
     )
@@ -2190,9 +2186,7 @@ def _sanitize_public_view_display_props(
     raw_cols = raw_display.get("visible_columns")
     if isinstance(raw_cols, list):
         visible_cols = [
-            cast("PublicShareSavedViewColumn", col)
-            for col in raw_cols[:32]
-            if isinstance(col, str) and col in allowed_cols
+            col for col in raw_cols[:32] if isinstance(col, str) and col in allowed_cols
         ]
 
     return PublicShareSavedViewDisplayProps(
@@ -2306,6 +2300,9 @@ def _validate_public_analytics_params(
             )
 
 
+_REDACTED_ANALYTICS_TITLE: Final[str] = "Redacted"
+
+
 def _prune_public_analytics_cache(now_mono: float) -> None:
     """Evict expired entries from the bounded public analytics cache."""
     expired_keys = [
@@ -2313,6 +2310,57 @@ def _prune_public_analytics_cache(now_mono: float) -> None:
     ]
     for k in expired_keys:
         _PUBLIC_ANALYTICS_CACHE.pop(k, None)
+
+
+def _build_public_analytics_items(
+    *,
+    points: list[Any],
+    active_issues: list[Any],
+    active_keys: set[str],
+    issue_views_enabled: bool,
+) -> tuple[list[PublicShareCycleLeadPoint], list[PublicShareAgingWipIssue]]:
+    """Build allowlisted analytics points and WIP items, redacting IDs if issue views are off."""
+    filtered_points = [pt for pt in points if pt.issue_key in active_keys]
+    filtered_wip = [item for item in active_issues if item.issue_key in active_keys]
+
+    if not issue_views_enabled:
+        filtered_points.sort(
+            key=lambda pt: (pt.completed_at, pt.cycle_time_days, pt.lead_time_days)
+        )
+        filtered_wip.sort(
+            key=lambda item: (
+                item.state_name,
+                item.age_in_current_state_hours,
+                item.total_wip_hours,
+                item.state_entered_at,
+                item.first_started_at,
+            )
+        )
+
+    safe_points = [
+        PublicShareCycleLeadPoint(
+            issue_key=pt.issue_key if issue_views_enabled else f"Completed #{idx}",
+            title=pt.title if issue_views_enabled else _REDACTED_ANALYTICS_TITLE,
+            completed_at=pt.completed_at,
+            cycle_time_days=pt.cycle_time_days,
+            lead_time_days=pt.lead_time_days,
+        )
+        for idx, pt in enumerate(filtered_points, start=1)
+    ]
+    safe_wip = [
+        PublicShareAgingWipIssue(
+            issue_key=item.issue_key if issue_views_enabled else f"WIP #{idx}",
+            title=item.title if issue_views_enabled else _REDACTED_ANALYTICS_TITLE,
+            state_name=item.state_name,
+            state_color_hex=item.state_color_hex,
+            age_in_current_state_hours=item.age_in_current_state_hours,
+            total_wip_hours=item.total_wip_hours,
+            state_entered_at=item.state_entered_at,
+            first_started_at=item.first_started_at,
+        )
+        for idx, item in enumerate(filtered_wip, start=1)
+    ]
+    return safe_points, safe_wip
 
 
 async def get_public_analytics(  # noqa: PLR0913
@@ -2332,6 +2380,8 @@ async def get_public_analytics(  # noqa: PLR0913
         target_items=target_items,
         trials=trials,
     )
+    # Only expose per-issue identifiers when an issue-bearing view is also effective.
+    issue_views_enabled = bool(ISSUE_BEARING_VIEW_KEYS & set(bundle.effective_views))
 
     now_mono = time.monotonic()
     _prune_public_analytics_cache(now_mono)
@@ -2339,6 +2389,7 @@ async def get_public_analytics(  # noqa: PLR0913
         bundle.share.workspace_id,
         bundle.project.id,
         bundle.share.id,
+        issue_views_enabled,
         window_days,
         horizon_days,
         target_items,
@@ -2381,31 +2432,12 @@ async def get_public_analytics(  # noqa: PLR0913
             ).all()
         }
 
-    safe_points = [
-        PublicShareCycleLeadPoint(
-            issue_key=pt.issue_key,
-            title=pt.title,
-            completed_at=pt.completed_at,
-            cycle_time_days=pt.cycle_time_days,
-            lead_time_days=pt.lead_time_days,
-        )
-        for pt in metrics.cycle_lead_time.points
-        if pt.issue_key in active_keys
-    ]
-    safe_wip = [
-        PublicShareAgingWipIssue(
-            issue_key=item.issue_key,
-            title=item.title,
-            state_name=item.state_name,
-            state_color_hex=item.state_color_hex,
-            age_in_current_state_hours=item.age_in_current_state_hours,
-            total_wip_hours=item.total_wip_hours,
-            state_entered_at=item.state_entered_at,
-            first_started_at=item.first_started_at,
-        )
-        for item in metrics.aging_wip.active_issues
-        if item.issue_key in active_keys
-    ]
+    safe_points, safe_wip = _build_public_analytics_items(
+        points=metrics.cycle_lead_time.points,
+        active_issues=metrics.aging_wip.active_issues,
+        active_keys=active_keys,
+        issue_views_enabled=issue_views_enabled,
+    )
 
     result = PublicShareAnalyticsResponse(
         project_key=metrics.project_key,
