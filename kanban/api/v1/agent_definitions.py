@@ -27,14 +27,17 @@ from kanban.agents.schemas import (
     AgentDefinitionResponse,
 )
 from kanban.agents.service import AgentDefinitionService
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.mfa.policy import AAL2_LEVEL, require_admin_aal2
 
-router = APIRouter(tags=["agent-definitions"])
+router = APIRouter(
+    tags=["agent-definitions"],
+    dependencies=[Depends(require_admin_aal2)],
+)
 
-Caller = Annotated[PrincipalContext, Depends(get_principal)]
+Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
@@ -218,6 +221,13 @@ async def _authorize_validation_caller(
             status=403,
             title="Credential Scope Violation",
             detail=f"Project '{agent_def.project_id}' is outside allowed credential scope.",
+        )
+    if caller.aal_level < AAL2_LEVEL:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Authentication Required",
+            detail="Administrative routes require multi-factor authentication (AAL2).",
         )
     await AgentDefinitionService.require_admin_role(session, agent_def.project_id)
 

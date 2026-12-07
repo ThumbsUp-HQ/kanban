@@ -20,7 +20,7 @@ from kanban.ai_config.service import (
     AIProviderConfigService,
     AirGapViolation,
 )
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.admin.ai_schemas import (
@@ -35,7 +35,7 @@ from kanban.api.v1.admin.ai_schemas import (
     ProviderReorderRequest,
     SavedProviderProbeRequest,
 )
-from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.mfa.policy import AAL2_LEVEL, require_admin_aal2
 from kanban.security.envelope import KekProvider, StaticKekProvider
 from kanban.security.keys import KeyMaterial  # noqa: TC001
 from kanban.services.activity import ActivityEventType, record_activity
@@ -217,6 +217,33 @@ async def _is_air_gap_active(session: AsyncSession, workspace_id: uuid.UUID) -> 
     return bool(val) if val is not None else False
 
 
+def _assert_caller_aal2(caller: PrincipalContext) -> None:
+    """Defense-in-depth AAL2 and admin-provenance check for scope enforcement."""
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        boundary = caller.credential_boundary
+        if (
+            boundary is None
+            or boundary.surface != "admin"
+            or not getattr(boundary, "has_aal2_provenance", False)
+        ):
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail=(
+                    "Administrative routes require multi-factor authentication (AAL2) "
+                    "or an admin API key with verified provenance."
+                ),
+            )
+    if caller.aal_level < AAL2_LEVEL:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Authentication Required",
+            detail="Administrative routes require multi-factor authentication (AAL2).",
+        )
+
+
 async def _assert_admin_for_scope(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -225,10 +252,11 @@ async def _assert_admin_for_scope(
     """Verify caller possesses administrative authority over target workspace or project.
 
     Raises:
+        ProblemException(403): when caller lacks AAL2 authentication or admin rights.
         ProblemException(404): when project is non-existent or unreadable to caller.
-        ProblemException(403): when caller can view/read target but lacks admin rights.
 
     """
+    _assert_caller_aal2(caller)
     if project_id is not None:
         view_stmt = text("SELECT app_has_object_capability(:proj_id, 1)")
         can_view = bool(
@@ -803,9 +831,10 @@ async def set_budget(
 workspace_router = APIRouter(
     prefix="/workspaces/{workspace}/ai-providers",
     tags=["workspace-ai-providers"],
+    dependencies=[Depends(require_admin_aal2)],
 )
 
-WorkspaceCaller = Annotated[PrincipalContext, Depends(get_principal)]
+WorkspaceCaller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
 
 
 async def _verify_workspace(
