@@ -96,8 +96,12 @@ class MockBroker:
     async def publish(self, event: OutboxEnvelope) -> None:
         await self.queue.put(event)
 
-    async def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
-        del topic_pattern
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: uuid.UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
+        del topic_pattern, workspace_id
         while True:
             item = await self.queue.get()
             yield item

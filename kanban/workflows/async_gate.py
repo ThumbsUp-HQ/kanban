@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -48,7 +49,7 @@ from kanban.workflows.transcripts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +57,33 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.asynccontextmanager
+async def _scoped_principal_id(
+    session: AsyncSession,
+    principal_id: uuid.UUID | None,
+) -> AsyncIterator[None]:
+    """Temporarily align app.principal_id with an authorized workflow actor during RLS writes."""
+    if principal_id is None:
+        yield
+        return
+    target = str(principal_id)
+    saved_res = await session.execute(text("SELECT current_setting('app.principal_id', true)"))
+    saved_raw = saved_res.scalar_one_or_none()
+    saved_p = saved_raw if isinstance(saved_raw, str) else ""
+    switched = saved_p != target
+    if switched:
+        await session.execute(
+            text("SELECT set_config('app.principal_id', :val, true)"),
+            {"val": target},
+        )
+    yield
+    if switched:
+        await session.execute(
+            text("SELECT set_config('app.principal_id', :val, true)"),
+            {"val": saved_p},
+        )
 
 
 async def _resolve_transcript_activity_stats(
@@ -730,14 +758,15 @@ class GateCoordinator:
                     inv_actor = (
                         agent_def.principal_id if agent_def else execution.invoking_principal_id
                     )
-                    await record_activity(
-                        session=session,
-                        workspace_id=execution.workspace_id,
-                        object_id=issue.id,
-                        actor_principal_id=inv_actor,
-                        event_type=ActivityEventType.HOOK_FAIL_OPEN_WARN,
-                        payload={"hook_name": hook.name, "error": "HOOK_MUTATION_NOT_ALLOWED"},
-                    )
+                    async with _scoped_principal_id(session, inv_actor):
+                        await record_activity(
+                            session=session,
+                            workspace_id=execution.workspace_id,
+                            object_id=issue.id,
+                            actor_principal_id=inv_actor,
+                            event_type=ActivityEventType.HOOK_FAIL_OPEN_WARN,
+                            payload={"hook_name": hook.name, "error": "HOOK_MUTATION_NOT_ALLOWED"},
+                        )
                     decision = GateDecision(
                         decision=decision.decision,
                         reason_markdown=decision.reason_markdown,
@@ -788,7 +817,8 @@ class GateCoordinator:
             # Clear hold
             issue.pending_transition_exec_id = None
 
-            # Post veto comment authored by agent principal
+            # Ensure role/ACL and flush execution/issue updates under caller/admin context
+            # before scoping app.principal_id for agent-authored comment and activity.
             if agent_def is not None and agent_def.principal_id is not None:
                 await _ensure_agent_acl_and_role(
                     session=session,
@@ -797,65 +827,58 @@ class GateCoordinator:
                     issue_id=issue.id,
                     principal_id=agent_def.principal_id,
                 )
-                veto_body = format_veto_comment(
-                    hook.name,
-                    harness_label,
-                    from_name,
-                    to_name,
-                    decision.reason_markdown,
-                    grade=decision.grade,
-                )
-                veto_body = (
-                    f"{veto_body}\n\n"
-                    f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
-                )
-                comment = IssueComment(
-                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
-                    workspace_id=issue.workspace_id,
-                    issue_id=issue.id,
-                    author_id=agent_def.principal_id,
-                    body_markdown=veto_body,
-                )
-                saved_p_res = await session.execute(
-                    text("SELECT current_setting('app.principal_id', true)")
-                )
-                saved_p = saved_p_res.scalar_one_or_none()
-                await session.execute(
-                    text("SELECT set_config('app.principal_id', :val, true)"),
-                    {"val": str(agent_def.principal_id)},
-                )
-                session.add(comment)
-                await session.flush()
-                if saved_p and saved_p != str(agent_def.principal_id):
-                    await session.execute(
-                        text("SELECT set_config('app.principal_id', :val, true)"),
-                        {"val": saved_p},
-                    )
+            await session.flush()
 
-            # Record GATE_REJECTED activity
+            # Post veto comment authored by agent principal
+            reject_actor_id = (
+                agent_def.principal_id if agent_def else execution.invoking_principal_id
+            )
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
-            await record_activity(
-                session=session,
-                workspace_id=execution.workspace_id,
-                object_id=issue.id,
-                actor_principal_id=(
-                    agent_def.principal_id if agent_def else execution.invoking_principal_id
-                ),
-                event_type=ActivityEventType.GATE_REJECTED,
-                payload={
-                    "hook_name": hook.name,
-                    "harness_label": harness_label,
-                    "verdict_sha256": verdict_hex,
-                    "latency_ms": decision.latency_ms,
-                    "reason_preview": reason_preview,
-                    "execution_id": str(execution.id),
-                    "tool_call_count": tool_call_count,
-                    "has_transcript": has_transcript,
-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                },
-            )
+            async with _scoped_principal_id(session, reject_actor_id):
+                if agent_def is not None and agent_def.principal_id is not None:
+                    veto_body = format_veto_comment(
+                        hook.name,
+                        harness_label,
+                        from_name,
+                        to_name,
+                        decision.reason_markdown,
+                        grade=decision.grade,
+                    )
+                    veto_body = (
+                        f"{veto_body}\n\n"
+                        f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+                    )
+                    comment = IssueComment(
+                        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+                        workspace_id=issue.workspace_id,
+                        issue_id=issue.id,
+                        author_id=agent_def.principal_id,
+                        body_markdown=veto_body,
+                    )
+                    session.add(comment)
+                    await session.flush()
+
+                # Record GATE_REJECTED activity
+                await record_activity(
+                    session=session,
+                    workspace_id=execution.workspace_id,
+                    object_id=issue.id,
+                    actor_principal_id=reject_actor_id,
+                    event_type=ActivityEventType.GATE_REJECTED,
+                    payload={
+                        "hook_name": hook.name,
+                        "harness_label": harness_label,
+                        "verdict_sha256": verdict_hex,
+                        "latency_ms": decision.latency_ms,
+                        "reason_preview": reason_preview,
+                        "execution_id": str(execution.id),
+                        "tool_call_count": tool_call_count,
+                        "has_transcript": has_transcript,
+                        "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                    },
+                )
 
             # Emit workflow.gate.rejected outbox event
             await enqueue_outbox_event(
@@ -943,21 +966,22 @@ class GateCoordinator:
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
-            await record_activity(
-                session=session,
-                workspace_id=execution.workspace_id,
-                object_id=issue.id,
-                actor_principal_id=execution.invoking_principal_id,
-                event_type=ActivityEventType.GATE_ABORTED_STALE,
-                payload={
-                    "hook_name": hook.name,
-                    "reason": "STALE_SNAPSHOT",
-                    "execution_id": str(execution.id),
-                    "tool_call_count": tool_call_count,
-                    "has_transcript": has_transcript,
-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                },
-            )
+            async with _scoped_principal_id(session, execution.invoking_principal_id):
+                await record_activity(
+                    session=session,
+                    workspace_id=execution.workspace_id,
+                    object_id=issue.id,
+                    actor_principal_id=execution.invoking_principal_id,
+                    event_type=ActivityEventType.GATE_ABORTED_STALE,
+                    payload={
+                        "hook_name": hook.name,
+                        "reason": "STALE_SNAPSHOT",
+                        "execution_id": str(execution.id),
+                        "tool_call_count": tool_call_count,
+                        "has_transcript": has_transcript,
+                        "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                    },
+                )
 
             # Emit workflow.gate.cancelled outbox event
             await enqueue_outbox_event(
@@ -1097,6 +1121,7 @@ class GateCoordinator:
                 issue_id=issue.id,
                 principal_id=agent_def.principal_id,
             )
+        await session.flush()
         approve_comment_body = format_approve_comment(
             hook.name,
             harness_label,
@@ -1116,68 +1141,55 @@ class GateCoordinator:
             author_id=approve_author_id,
             body_markdown=approve_comment_body,
         )
-        saved_p_res = await session.execute(
-            text("SELECT current_setting('app.principal_id', true)")
-        )
-        saved_p = saved_p_res.scalar_one_or_none()
-        await session.execute(
-            text("SELECT set_config('app.principal_id', :val, true)"),
-            {"val": str(approve_author_id)},
-        )
-        session.add(comment)
-        await session.flush()
-        if saved_p and saved_p != str(approve_author_id):
-            await session.execute(
-                text("SELECT set_config('app.principal_id', :val, true)"),
-                {"val": saved_p},
-            )
-        await record_activity(
-            session=session,
-            workspace_id=execution.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=approve_author_id,
-            event_type=ActivityEventType.COMMENT_CREATED,
-            payload={"comment_id": str(comment.id)},
-        )
-
-        # Record GATE_APPROVED and ISSUE_STATE_CHANGED activities
         tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
             session, execution.id
         )
-        await record_activity(
-            session=session,
-            workspace_id=execution.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=(
-                agent_def.principal_id if agent_def else execution.invoking_principal_id
-            ),
-            event_type=ActivityEventType.GATE_APPROVED,
-            payload={
-                "hook_name": hook.name,
-                "harness_label": harness_label,
-                "verdict_sha256": verdict_hex,
-                "latency_ms": decision.latency_ms,
-                "execution_id": str(execution.id),
-                "tool_call_count": tool_call_count,
-                "has_transcript": has_transcript,
-                "transcript_url": build_transcript_api_url(issue.id, execution.id),
-            },
-        )
+        async with _scoped_principal_id(session, approve_author_id):
+            session.add(comment)
+            await session.flush()
+            await record_activity(
+                session=session,
+                workspace_id=execution.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=approve_author_id,
+                event_type=ActivityEventType.COMMENT_CREATED,
+                payload={"comment_id": str(comment.id)},
+            )
 
-        await record_activity(
-            session=session,
-            workspace_id=execution.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=execution.invoking_principal_id,
-            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
-            payload={
-                "from_state_id": str(execution.from_state_id),
-                "to_state_id": str(execution.to_state_id),
-                "from_state": from_name,
-                "to_state": to_name,
-                "transition_execution_id": str(execution.id),
-            },
-        )
+            # Record GATE_APPROVED activity
+            await record_activity(
+                session=session,
+                workspace_id=execution.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=approve_author_id,
+                event_type=ActivityEventType.GATE_APPROVED,
+                payload={
+                    "hook_name": hook.name,
+                    "harness_label": harness_label,
+                    "verdict_sha256": verdict_hex,
+                    "latency_ms": decision.latency_ms,
+                    "execution_id": str(execution.id),
+                    "tool_call_count": tool_call_count,
+                    "has_transcript": has_transcript,
+                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                },
+            )
+
+        async with _scoped_principal_id(session, execution.invoking_principal_id):
+            await record_activity(
+                session=session,
+                workspace_id=execution.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=execution.invoking_principal_id,
+                event_type=ActivityEventType.ISSUE_STATE_CHANGED,
+                payload={
+                    "from_state_id": str(execution.from_state_id),
+                    "to_state_id": str(execution.to_state_id),
+                    "from_state": from_name,
+                    "to_state": to_name,
+                    "transition_execution_id": str(execution.id),
+                },
+            )
 
         # Emit workflow.gate.approved outbox event
         await enqueue_outbox_event(
@@ -1328,23 +1340,25 @@ class GateCoordinator:
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
-            await record_activity(
-                session=session,
-                workspace_id=execution.workspace_id,
-                object_id=issue.id,
-                actor_principal_id=(
-                    agent_def.principal_id if agent_def else execution.invoking_principal_id
-                ),
-                event_type=ActivityEventType.GATE_FAIL_OPEN_WARN,
-                payload={
-                    "hook_name": hook.name,
-                    "error": effective_code,
-                    "execution_id": str(execution.id),
-                    "tool_call_count": tool_call_count,
-                    "has_transcript": has_transcript,
-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                },
+            fail_warn_actor = (
+                agent_def.principal_id if agent_def else execution.invoking_principal_id
             )
+            async with _scoped_principal_id(session, fail_warn_actor):
+                await record_activity(
+                    session=session,
+                    workspace_id=execution.workspace_id,
+                    object_id=issue.id,
+                    actor_principal_id=fail_warn_actor,
+                    event_type=ActivityEventType.GATE_FAIL_OPEN_WARN,
+                    payload={
+                        "hook_name": hook.name,
+                        "error": effective_code,
+                        "execution_id": str(execution.id),
+                        "tool_call_count": tool_call_count,
+                        "has_transcript": has_transcript,
+                        "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                    },
+                )
 
             # Check if more agent hooks exist sequentially
             next_hooks = await _find_next_agent_hooks(session, execution, hook)
@@ -1419,7 +1433,8 @@ class GateCoordinator:
         if hasattr(issue, "pending_gate_invocation_id"):
             issue.pending_gate_invocation_id = None
 
-        # Post veto comment authored by agent principal
+        # Ensure role/ACL and flush execution/issue updates under caller/admin context
+        # before scoping app.principal_id for agent-authored comment and activity.
         if agent_def is not None and agent_def.principal_id is not None:
             await _ensure_agent_acl_and_role(
                 session=session,
@@ -1428,66 +1443,59 @@ class GateCoordinator:
                 issue_id=issue.id,
                 principal_id=agent_def.principal_id,
             )
-            if is_timeout:
-                header = (
-                    f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
-                )
-            else:
-                header = (
-                    f"⚠️🤖 Gate `{hook.name}` ({harness_label}) encountered a system error "
-                    f"({effective_code}) during {from_name} -> {to_name} (not a QA content veto)"
-                )
-            veto_comment_body = (
-                f"{header}\n\n{reason_text}\n\n"
-                f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
-            )
-            comment = IssueComment(
-                id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
-                workspace_id=issue.workspace_id,
-                issue_id=issue.id,
-                author_id=agent_def.principal_id,
-                body_markdown=veto_comment_body,
-            )
-            saved_p_res = await session.execute(
-                text("SELECT current_setting('app.principal_id', true)")
-            )
-            saved_p = saved_p_res.scalar_one_or_none()
-            await session.execute(
-                text("SELECT set_config('app.principal_id', :val, true)"),
-                {"val": str(agent_def.principal_id)},
-            )
-            session.add(comment)
-            await session.flush()
-            if saved_p and saved_p != str(agent_def.principal_id):
-                await session.execute(
-                    text("SELECT set_config('app.principal_id', :val, true)"),
-                    {"val": saved_p},
-                )
+        await session.flush()
 
+        fail_actor_id = agent_def.principal_id if agent_def else execution.invoking_principal_id
         act_type = (
             ActivityEventType.GATE_TIMED_OUT if is_timeout else ActivityEventType.GATE_REJECTED
         )
         tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
             session, execution.id
         )
-        await record_activity(
-            session=session,
-            workspace_id=execution.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=(
-                agent_def.principal_id if agent_def else execution.invoking_principal_id
-            ),
-            event_type=act_type,
-            payload={
-                "hook_name": hook.name,
-                "harness_label": harness_label,
-                "error": effective_code,
-                "execution_id": str(execution.id),
-                "tool_call_count": tool_call_count,
-                "has_transcript": has_transcript,
-                "transcript_url": build_transcript_api_url(issue.id, execution.id),
-            },
-        )
+
+        # Post veto comment authored by agent principal & record activity under actor RLS context
+        async with _scoped_principal_id(session, fail_actor_id):
+            if agent_def is not None and agent_def.principal_id is not None:
+                if is_timeout:
+                    header = (
+                        f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
+                    )
+                else:
+                    header = (
+                        f"⚠️🤖 Gate `{hook.name}` ({harness_label}) encountered a system error "
+                        f"({effective_code}) during {from_name} -> {to_name} "
+                        "(not a QA content veto)"
+                    )
+                veto_comment_body = (
+                    f"{header}\n\n{reason_text}\n\n"
+                    f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+                )
+                comment = IssueComment(
+                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+                    workspace_id=issue.workspace_id,
+                    issue_id=issue.id,
+                    author_id=agent_def.principal_id,
+                    body_markdown=veto_comment_body,
+                )
+                session.add(comment)
+                await session.flush()
+
+            await record_activity(
+                session=session,
+                workspace_id=execution.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=fail_actor_id,
+                event_type=act_type,
+                payload={
+                    "hook_name": hook.name,
+                    "harness_label": harness_label,
+                    "error": effective_code,
+                    "execution_id": str(execution.id),
+                    "tool_call_count": tool_call_count,
+                    "has_transcript": has_transcript,
+                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                },
+            )
 
         outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
         await enqueue_outbox_event(

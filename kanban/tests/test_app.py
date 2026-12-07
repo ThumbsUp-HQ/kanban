@@ -107,7 +107,11 @@ def test_websocket_close_4401(test_settings: Settings) -> None:
     """Test unauthenticated WebSocket connection to /ws is closed with 4401."""
     app = create_app(test_settings)
     client = TestClient(app)
-    with pytest.raises(WebSocketDisconnect) as exc_info, client.websocket_connect("/ws"):
+    origin = test_settings.public_origin or test_settings.public_base_url
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        client.websocket_connect("/ws", headers={"Origin": origin}),
+    ):
         pass
     assert exc_info.value.code == 4401
 

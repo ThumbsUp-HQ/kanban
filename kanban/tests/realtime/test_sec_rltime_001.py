@@ -129,9 +129,13 @@ class InMemoryTestBroker:
         """Publish envelope onto broker queue."""
         await self.queue.put(event)
 
-    async def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: uuid.UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
         """Yield queued envelopes sequentially."""
-        del topic_pattern
+        del topic_pattern, workspace_id
         self.subscribe_calls += 1
         while True:
             yield await self.queue.get()

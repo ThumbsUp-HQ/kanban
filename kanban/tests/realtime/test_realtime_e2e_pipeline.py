@@ -54,9 +54,13 @@ class InMemoryBroker:
         """Publish event to in-memory queue."""
         await self.queue.put(event)
 
-    async def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: uuid.UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
         """Subscribe and yield events from in-memory queue."""
-        del topic_pattern
+        del topic_pattern, workspace_id
         while True:
             item = await self.queue.get()
             yield item

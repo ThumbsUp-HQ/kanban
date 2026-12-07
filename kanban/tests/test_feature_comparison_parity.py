@@ -303,7 +303,7 @@ def test_codebase_metrics_parity() -> None:
     """Assert ORM model, migration, and OpenAPI counts in README match live codebase."""
     # Live ORM models
     orm_count = len(Base.metadata.tables)
-    assert orm_count == 98, f"Expected 98 Base.metadata.tables, got {orm_count}"
+    assert orm_count == 100, f"Expected 100 Base.metadata.tables, got {orm_count}"
 
     # Live migrations
     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
@@ -330,8 +330,8 @@ def test_codebase_metrics_parity() -> None:
     assert schemas_count == 456
 
     readme_text = README_PATH.read_text(encoding="utf-8")
-    assert "98 SQLAlchemy 2.0 models" in readme_text
-    assert "100 Alembic single-head migrations" in readme_text
+    assert "100 SQLAlchemy 2.0 models" in readme_text
+    assert "108 Alembic single-head migrations" in readme_text
     assert "328" in readme_text
     assert "435" in readme_text
     assert "456" in readme_text
