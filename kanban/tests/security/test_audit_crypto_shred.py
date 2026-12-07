@@ -60,7 +60,7 @@ async def test_case_1_two_stage_crypto_shred_by_activity_id(
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
     """Verify record sealing, feed unwrapping, 2-stage shred, and tombstones."""
-    admin = await make_user("shred_admin_1", workspace_role="WORKSPACE_ADMIN")
+    admin = await make_user("shred_admin_1", workspace_role="SERVER_ADMIN")
     await _enroll_totp(api_env.seed, admin.id)
     await make_project("SHR1", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = as_principal(admin, aal_level=2)
@@ -184,7 +184,7 @@ async def test_case_2_object_level_crypto_shred(
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
     """Positive Test 2: Shred all encrypted records associated with an entire issue."""
-    admin = await make_user("shred_admin_2", workspace_role="WORKSPACE_ADMIN")
+    admin = await make_user("shred_admin_2", workspace_role="SERVER_ADMIN")
     await _enroll_totp(api_env.seed, admin.id)
     await make_project("SHR2", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = as_principal(admin, aal_level=2)
@@ -259,7 +259,7 @@ async def test_case_3_negative_security_rejections(
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
     """Negative Test: Reject non-AAL2, bad tokens, phrase mismatches, and multiple targets."""
-    admin = await make_user("shred_admin_3", workspace_role="WORKSPACE_ADMIN")
+    admin = await make_user("shred_admin_3", workspace_role="SERVER_ADMIN")
     await _enroll_totp(api_env.seed, admin.id)
     normal_member = await make_user("normal_user_3", workspace_role="WORKSPACE_MEMBER")
     await make_project("SHR3", created_by=admin)

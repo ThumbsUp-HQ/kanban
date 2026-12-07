@@ -1,0 +1,18 @@
+=== uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_002.py kanban/tests/security/ database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py database/tests/test_p1_17_models.py database/tests/test_p1_14_rls_catalog.py -q ===
+........................................................................ [ 20%]
+........................................................................ [ 40%]
+........................................................................ [ 61%]
+........................................................................ [ 81%]
+................................................................         [100%]
+352 passed in 48.86s
+PYTEST_EXIT=0
+
+=== uv run coverage report --include='kanban/api/v1/admin/audit_shred.py,kanban/services/crypto_shred.py,database/models/shred_token.py' --show-missing ===
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+database/models/shred_token.py          22      0      0      0   100%
+kanban/api/v1/admin/audit_shred.py      55      0      0      0   100%
+kanban/services/crypto_shred.py        177      0     44      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                  254      0     44      0   100%
+COVERAGE_EXIT=0
