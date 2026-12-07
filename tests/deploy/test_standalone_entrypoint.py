@@ -37,6 +37,18 @@ from deploy.standalone.keyring import Keyring, KeyringError
 from deploy.standalone.pg_config import configure_postgres
 
 
+def _dummy_keyring() -> Keyring:
+    return Keyring(
+        version=1,
+        created_at="2026-01-01T00:00:00Z",
+        master_kek=b"\x01" * 32,
+        auth_pepper=b"\x02" * 32,
+        session_hmac_key=b"\x03" * 32,
+        kanban_app_password=b"\x04" * 32,
+        kanban_migrator_password=b"\x05" * 32,
+    )
+
+
 # -----------------------------------------------------------------------------
 # Case 1: Positive First Boot
 # -----------------------------------------------------------------------------
@@ -111,6 +123,9 @@ def test_case_1_first_boot(  # noqa: PLR0915
     monkeypatch.setattr(Path, "is_dir", mock_is_dir)
     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr(subprocess, "Popen", mock_popen)
     monkeypatch.setattr("os.getuid", lambda: 0)
 
@@ -122,11 +137,13 @@ def test_case_1_first_boot(  # noqa: PLR0915
     rc = main([])
     assert rc == 0
 
-    # Assert chown and chmod calls for data_dir, backups_dir, and /run/kanban
-    assert (str(tmp_path), 65532, 65532) in chown_calls
+    # Assert chown/chmod calls for data_dir (0:0 0755), secrets (0:0 0700), backups, and /run/kanban
+    assert (str(tmp_path), 0, 0) in chown_calls
+    assert (str(tmp_path / "secrets"), 0, 0) in chown_calls
     assert (str(tmp_path / "backups"), 65532, 65532) in chown_calls
     assert ("/run/kanban", 65532, 65532) in chown_calls
-    assert (str(tmp_path), 0o775) in chmod_calls
+    assert (str(tmp_path), 0o755) in chmod_calls
+    assert (str(tmp_path / "secrets"), 0o700) in chmod_calls
     assert (str(tmp_path / "backups"), 0o775) in chmod_calls
     assert ("/run/kanban", 0o775) in chmod_calls
 
@@ -191,6 +208,9 @@ def test_case_2_warm_boot_skips_initdb(
     mock_proc.returncode = 0
 
     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
     monkeypatch.setattr("os.getuid", lambda: 0)
 
@@ -558,6 +578,9 @@ def test_signal_handler_clean_exit(
     monkeypatch.setattr("deploy.standalone.entrypoint.bootstrap_database", MagicMock())
     monkeypatch.setattr("deploy.standalone.entrypoint.run_migrations", MagicMock())
     monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", MagicMock())
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr(subprocess, "Popen", MagicMock())
     monkeypatch.setattr("os.getuid", lambda: 0)
 
@@ -759,6 +782,9 @@ def test_warm_boot_stale_alembic_digest_runs_migrations(
     mock_proc.returncode = 0
 
     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
     monkeypatch.setattr("os.getuid", lambda: 0)
 
@@ -817,6 +843,9 @@ def test_first_boot_chown_oserror_handled(
         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr("os.getuid", lambda: 0)
     msg = "Permission denied"
     monkeypatch.setattr("shutil.chown", MagicMock(side_effect=OSError(msg)))
@@ -860,6 +889,9 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+    monkeypatch.setattr(
+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+    )
     monkeypatch.setattr("os.getuid", lambda: 0)
     monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
 

@@ -951,16 +951,42 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
     except OSError as exc:
         log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
 
+    secrets_dir = data_dir / "secrets"
+    if secrets_dir.is_symlink():
+        sys.stderr.write(
+            f"❌ KEYRING_INVALID: Keyring parent directory {secrets_dir} must not be a symlink\n"
+        )
+        return 78
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+
     if os.getuid() == 0:
         try:
-            shutil.chown(str(data_dir), user=65532, group=65532)
+            # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
+            # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
+            shutil.chown(str(data_dir), user=0, group=0)
+            shutil.chown(str(secrets_dir), user=0, group=0)
             shutil.chown(str(backups_dir), user=65532, group=65532)
             shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
             shutil.chown(str(imports_dir), user=65532, group=65532)
-            data_dir.chmod(0o775)
+            data_dir.chmod(0o755)
+            secrets_dir.chmod(0o700)
             backups_dir.chmod(0o775)
             git_mirrors_dir.chmod(0o750)
             imports_dir.chmod(0o750)
+            schedule_file = data_dir / "backup_schedule.json"
+            if not schedule_file.exists() and not schedule_file.is_symlink():
+                sched_fd = os.open(
+                    str(schedule_file),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                    0o640,
+                )
+                try:
+                    os.write(sched_fd, b"{}\n")
+                finally:
+                    os.close(sched_fd)
+            if schedule_file.is_file() and not schedule_file.is_symlink():
+                shutil.chown(str(schedule_file), user=65532, group=65532)
+                schedule_file.chmod(0o640)
             if run_kanban_dir.is_dir():
                 shutil.chown(str(run_kanban_dir), user=65532, group=65532)
                 run_kanban_dir.chmod(0o775)
@@ -972,6 +998,12 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         or os.environ.get("KB_KEYRING_PATH")
         or str(pgdata.parent / "secrets" / "keyring.json")
     )
+    if keyring_path.parent.is_symlink():
+        sys.stderr.write(
+            f"❌ KEYRING_INVALID: Keyring parent directory {keyring_path.parent} "
+            "must not be a symlink\n"
+        )
+        return 78
 
     current_digest = _compute_migrations_digest()
     mig_digest_file = pgdata / ".alembic_head"

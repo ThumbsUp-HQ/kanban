@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import hashlib
 import hmac
 import json
@@ -122,20 +123,51 @@ def _encode_b64url_secret(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def _validate_file_attributes(path: Path) -> None:
-    """Verify symlink status, owner UID, permission bits, and file size."""
-    if path.is_symlink():
-        msg = f"Keyring file {path} must not be a symlink"
+def _validate_parent_directory(parent: Path, *, enforce_mode: bool = True) -> None:
+    """Open parent directory with O_NOFOLLOW and verify ownership and mode via fstat()."""
+    if parent.is_symlink():
+        msg = f"Keyring parent directory {parent} must not be a symlink"
         raise KeyringError(msg)
 
-    parent = path.parent
-    if parent.exists():
-        parent_mode = stat.S_IMODE(parent.stat().st_mode)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(str(parent), dir_flags)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Keyring parent directory {parent} must not be a symlink"
+            raise KeyringError(msg) from err
+        msg = f"Keyring parent directory {parent} cannot be opened safely: {err}"
+        raise KeyringError(msg) from err
+
+    try:
+        parent_st = os.fstat(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    if not stat.S_ISDIR(parent_st.st_mode):
+        msg = f"Keyring parent directory {parent} is not a directory"
+        raise KeyringError(msg)
+
+    if os.getuid() == 0 and parent_st.st_uid != 0:
+        msg = (
+            f"Keyring parent directory {parent} must be owned by UID 0 (root), "
+            f"got {parent_st.st_uid}"
+        )
+        raise KeyringError(msg)
+
+    if enforce_mode:
+        parent_mode = stat.S_IMODE(parent_st.st_mode)
         if (parent_mode & 0o077) != 0:
             msg = f"Keyring parent directory {parent} must have mode 0700, got {oct(parent_mode)}"
             raise KeyringError(msg)
 
-    st = path.stat()
+
+def _validate_open_keyring_stat(path: Path, st: os.stat_result) -> None:
+    """Validate fstat attributes of an already-opened keyring file descriptor."""
+    if not stat.S_ISREG(st.st_mode):
+        msg = f"Keyring file {path} must be a regular file"
+        raise KeyringError(msg)
+
     if os.getuid() == 0 and st.st_uid != 0:
         msg = f"Keyring file {path} must be owned by UID 0 (root), got {st.st_uid}"
         raise KeyringError(msg)
@@ -150,16 +182,70 @@ def _validate_file_attributes(path: Path) -> None:
         raise KeyringError(msg)
 
 
-def _validate_and_load_keyring(path: Path) -> Keyring:
-    """Validate existing keyring file against all security constraints and load it."""
-    _validate_file_attributes(path)
+def _open_validated_keyring_fd(path: Path) -> int:
+    """Validate parent directory and open keyring file with O_NOFOLLOW, verifying fstat."""
+    if path.is_symlink():
+        msg = f"Keyring file {path} must not be a symlink"
+        raise KeyringError(msg)
+
+    _validate_parent_directory(path.parent)
+
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        file_fd = os.open(str(path), file_flags)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Keyring file {path} must not be a symlink"
+            raise KeyringError(msg) from err
+        msg = f"Keyring file {path} cannot be opened safely: {err}"
+        raise KeyringError(msg) from err
 
     try:
-        content = path.read_text(encoding="utf-8")
+        _validate_open_keyring_stat(path, os.fstat(file_fd))
+    except Exception:
+        os.close(file_fd)
+        raise
+
+    return file_fd
+
+
+def _read_keyring_bytes_from_fd(file_fd: int, path: Path) -> str:
+    """Read bounded UTF-8 text from a validated file descriptor."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = os.read(file_fd, 8192)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > KEYRING_MAX_SIZE_BYTES:
+            msg = (
+                f"Keyring file {path} exceeds maximum size of 64 KiB: "
+                f">{KEYRING_MAX_SIZE_BYTES} bytes"
+            )
+            raise KeyringError(msg)
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8")
+
+
+def _validate_file_attributes(path: Path) -> None:
+    """Verify symlink status, owner UID, permission bits, and file size."""
+    os.close(_open_validated_keyring_fd(path))
+
+
+def _validate_and_load_keyring(path: Path) -> Keyring:
+    """Validate existing keyring file against all security constraints and load it."""
+    file_fd = _open_validated_keyring_fd(path)
+    try:
+        content = _read_keyring_bytes_from_fd(file_fd, path)
         data: Any = json.loads(content)
+    except KeyringError:
+        raise
     except Exception as err:
         msg = f"Keyring file {path} contains invalid JSON: {err}"
         raise KeyringError(msg) from err
+    finally:
+        os.close(file_fd)
 
     if not isinstance(data, dict):
         msg = "Keyring JSON root must be an object"
@@ -207,9 +293,17 @@ def load_or_create_keyring(
         return _validate_and_load_keyring(path)
 
     parent = path.parent
-    parent.mkdir(parents=True, exist_ok=True)
+    if parent.is_symlink():
+        msg = f"Keyring parent directory {parent} must not be a symlink"
+        raise KeyringError(msg)
+
+    if not parent.exists():
+        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
+
+    _validate_parent_directory(parent, enforce_mode=False)
     with contextlib.suppress(OSError):
         parent.chmod(KEYRING_DIR_MODE)
+    _validate_parent_directory(parent, enforce_mode=True)
 
     kek = os.urandom(SECRET_BYTE_LENGTH)
     pepper = os.urandom(SECRET_BYTE_LENGTH)
@@ -245,7 +339,7 @@ def load_or_create_keyring(
     if _before_replace_hook is not None:
         _before_replace_hook()
 
-    if path.exists():
+    if path.exists() or path.is_symlink():
         with contextlib.suppress(OSError):
             tmp_path.unlink(missing_ok=True)
         return _validate_and_load_keyring(path)

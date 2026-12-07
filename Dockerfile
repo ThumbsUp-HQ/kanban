@@ -44,12 +44,12 @@ RUN apt-get update && \
     rm -f /usr/local/bin/pip*
 RUN groupadd -r -g 65532 kanban && \
     useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban && \
-    install -d -o 65532 -g 65532 -m 0775 /var/lib/kanban/data && \
+    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/attachments && \
     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/git-mirrors && \
     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/backups && \
     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
-    install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban/data/secrets && \
+    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
     install -d -o 65532 -g 65532 -m 0755 /run/kanban
 COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
 COPY --chown=65532:65532 database/ /opt/kanban/database/
@@ -133,7 +133,8 @@ RUN apt-get update && \
     apt-get purge -y --auto-remove curl gnupg && \
     rm -rf /var/lib/apt/lists/*
 RUN usermod -aG kanban postgres && \
-    install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data && \
+    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
+    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
     install -d -o postgres -g postgres -m 0700 /var/lib/kanban/data/pgdata && \
     install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data/backups && \
     install -d -o postgres -g kanban -m 2775 /run/postgresql
