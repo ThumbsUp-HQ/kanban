@@ -35,6 +35,7 @@ from kanban.auth.ldap.service import LdapAuthService
 from kanban.auth.mfa.policy import require_server_admin_aal2
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
+    extract_session_cookie,
 )
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.keys import load_key_material
@@ -212,6 +213,7 @@ async def _handle_ldap_login(
             response_data["aal_level"] = resolved.aal_level
 
             if session_service is not None:
+                existing_cookie = extract_session_cookie(request.headers.get("cookie"))
                 issued_session = await session_service.create_after_login(
                     session,
                     principal_id=resolved.principal_id,
@@ -219,6 +221,7 @@ async def _handle_ldap_login(
                     auth_card_id=card.id,
                     aal_level=resolved.aal_level,
                     mfa_pending=resolved.mfa_pending,
+                    existing_cookie=existing_cookie,
                     remember_me=payload.remember_me,
                 )
                 await session.commit()

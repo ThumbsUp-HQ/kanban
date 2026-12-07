@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,7 @@ from kanban.security.keys import KeyMaterialError
 from kanban.services.activity import ActivityEventType, record_activity
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator
 
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.requests import Request
@@ -484,6 +485,21 @@ class DatabaseIdentityResolver:
         )
         is_admin = admin_res.scalar() is not None
 
+        # Non-admin principals with enrolled local TOTP or WebAuthn factors must also step up.
+        has_enrolled_mfa = False
+        if not is_admin:
+            mfa_res = await db_session.execute(
+                text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+                {"p_id": identity_row["principal_id"]},
+            )
+            mfa_row = mfa_res.mappings().first()
+            if isinstance(mfa_row, Mapping):
+                has_active_totp = bool(mfa_row.get("has_active_totp", False))
+                has_webauthn = int(mfa_row.get("webauthn_credential_count") or 0) > 0
+                has_enrolled_mfa = has_active_totp or has_webauthn
+
+        require_mfa = is_admin or has_enrolled_mfa
+
         try:
             await record_activity(
                 db_session,
@@ -511,7 +527,7 @@ class DatabaseIdentityResolver:
             principal_id=identity_row["principal_id"],
             workspace_id=identity_row["workspace_id"],
             aal_level=1,
-            mfa_pending=is_admin,
+            mfa_pending=require_mfa,
         )
 
     @staticmethod
