@@ -10,6 +10,7 @@ fbe4a89ab1b105d9319c5f14f20fc9ecfa398c31b0ee2c846d60a08f44c21ad4  kanban/web/src
 6f487bdddf60946f9f5dec851aea736d26f6f1ff053261b61fdc19f74325b286  docs/qa/KAN-632/unit-test-results.txt
 2ccb39801a17b82f9e5daf58af7e19f316b0a6e26158361fb7881c7e385ec427  docs/qa/KAN-632/build-check.txt
 d4394d85545bbae83638c625e29895ff00b165ea7043faf4983556deb259fca9  docs/qa/KAN-632/message-to-reality-checker.md
+7475c0aeb281b2ed9cfd5d026eb2607052d7708d0daf38254108bdcb19b46094  docs/qa/KAN-632/ui-specialist-review.md
 317dc0166a141c1510d4eb29a855eb30635a4a647fd5df967c9095573b706eb4  docs/qa/KAN-632/screenshots/01-desktop-light-list-135-issues.png
 6a10826e7ae9a77270f483471a2cc53e72139e0d7e258fd5abb719b1237041ea  docs/qa/KAN-632/screenshots/02-desktop-light-board-after-switch.png
 3cd98fa4fffece9a01d17371e9051d482dd9bfedbb1bf0da94a34bf2c16b377e  docs/qa/KAN-632/screenshots/03-desktop-light-table-after-switch.png
