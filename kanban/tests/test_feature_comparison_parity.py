@@ -327,14 +327,14 @@ def test_codebase_metrics_parity() -> None:
 
     assert paths_count == 328
     assert ops_count == 435
-    assert schemas_count == 456
+    assert schemas_count == 458
 
     readme_text = README_PATH.read_text(encoding="utf-8")
     assert "100 SQLAlchemy 2.0 models" in readme_text
-    assert "108 Alembic single-head migrations" in readme_text
+    assert "111 Alembic single-head migrations" in readme_text
     assert "328" in readme_text
     assert "435" in readme_text
-    assert "456" in readme_text
+    assert "458" in readme_text
 
 
 def test_wiki_manifest_synchronization() -> None:
