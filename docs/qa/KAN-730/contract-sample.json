@@ -1,0 +1,56 @@
+{
+  "ticket": "KAN-730",
+  "id": "SEC-DOMAIN-001",
+  "title": "Enforce get_rls_session and unconfined human session on user settings mutations",
+  "before_vulnerability": {
+    "behavior": "PATCH /api/v1/auth/me, PUT/DELETE /api/v1/auth/me/avatar, and POST /api/v1/auth/me/password bypassed get_rls_session and constructed RLSContext manually without read_only, ephemeral_project_id, agent_principal_id, or credential_boundary, allowing confined API/OBO/ephemeral tokens to mutate human account settings."
+  },
+  "after_hardening": {
+    "authorized_happy_path": {
+      "principal_scopes": ["session"],
+      "is_mcp_credential": false,
+      "read_only": false,
+      "ephemeral_project_id": null,
+      "agent_principal_id": null,
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/auth/me",
+        "body": {
+          "display_name": "Happy User",
+          "timezone": "UTC"
+        }
+      },
+      "response_status": 200,
+      "response_body": {
+        "display_name": "Happy User",
+        "timezone": "UTC"
+      }
+    },
+    "rejected_hostile_vectors": [
+      {
+        "vector": "read_only=true",
+        "response_status": 403,
+        "code": "READ_ONLY_CREDENTIAL",
+        "detail": "Read-only credentials cannot modify account settings."
+      },
+      {
+        "vector": "ephemeral_project_id=<uuid>",
+        "response_status": 403,
+        "code": "FORBIDDEN",
+        "detail": "Ephemeral project script tokens cannot modify account settings."
+      },
+      {
+        "vector": "agent_principal_id=<uuid>",
+        "response_status": 403,
+        "code": "FORBIDDEN",
+        "detail": "Delegated OBO agent tokens cannot modify account settings."
+      },
+      {
+        "vector": "is_mcp_credential=true or non-session token_scopes",
+        "response_status": 403,
+        "code": "FORBIDDEN",
+        "detail": "Non-session API credentials cannot modify account settings."
+      }
+    ]
+  }
+}
