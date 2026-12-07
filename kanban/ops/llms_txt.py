@@ -14,8 +14,10 @@ import functools
 import hashlib
 import os
 import secrets
+import stat
 from collections import OrderedDict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 from cryptography.exceptions import InvalidSignature
@@ -68,6 +70,10 @@ SKILL_SIGNING_ALG: Final = "Ed25519"
 SKILL_SIGNING_HKDF_PURPOSE: Final[str] = "llms-skills-ed25519-v1"
 SKILL_SIGNING_DOMAIN_PREFIX: Final[bytes] = b"thumbs-up-kanban-skill-v1\x00"
 _MAX_SIGNATURE_CACHE_ENTRIES: Final[int] = 64
+_MAX_KEY_ID_CACHE_ENTRIES: Final[int] = 16
+_FAIL_CLOSED_DEPLOYMENT_MODES: Final[frozenset[str]] = frozenset(
+    {"production", "standalone", "standalone_embedded_pg"}
+)
 
 ALLOWED_SKILL_SLUGS: Final[frozenset[str]] = frozenset(
     {
@@ -124,13 +130,15 @@ class SkillSignature:
     signature_ed25519: str
 
 
-# Bounded public signature cache keyed strictly by (key_id, slug); never stores private seeds.
+# Bounded public signature & source-fingerprint->key_id caches; never store private seeds.
 _SKILL_SIGNATURE_CACHE: OrderedDict[tuple[str, str], SkillSignature] = OrderedDict()
+_SOURCE_KEY_ID_CACHE: OrderedDict[tuple[str, str], str] = OrderedDict()
 
 
 def clear_skill_signature_cache() -> None:
-    """Clear the cached public Ed25519 skill signatures."""
+    """Clear the cached public Ed25519 skill signatures and source key_id fingerprints."""
     _SKILL_SIGNATURE_CACHE.clear()
+    _SOURCE_KEY_ID_CACHE.clear()
 
 
 @functools.lru_cache(maxsize=1)
@@ -172,16 +180,89 @@ def _is_production_fail_closed(settings: Settings | None) -> bool:
             or os.environ.get("KANBAN_DEPLOYMENT_MODE")
             or "production"
         )
-        return str(mode).strip().lower() == "production"
+        return str(mode).strip().lower() in _FAIL_CLOSED_DEPLOYMENT_MODES
 
-    # Inside pytest: fail closed if production mode was explicitly requested via Settings or env.
+    # Inside pytest: fail closed when production/standalone modes are explicitly requested.
     if settings is not None:
         fields_set: set[str] = getattr(settings, "model_fields_set", set())
-        if "deployment_mode" in fields_set and settings.deployment_mode == "production":
-            return True
+        if "deployment_mode" in fields_set:
+            mode_val = str(getattr(settings, "deployment_mode", "")).strip().lower()
+            if mode_val in _FAIL_CLOSED_DEPLOYMENT_MODES:
+                return True
 
     env_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get("KANBAN_DEPLOYMENT_MODE")
-    return bool(env_mode and env_mode.strip().lower() == "production")
+    return bool(env_mode and env_mode.strip().lower() in _FAIL_CLOSED_DEPLOYMENT_MODES)
+
+
+def _kek_fingerprint(raw: bytes) -> str:
+    """Return a non-secret domain-separated SHA-256 fingerprint prefix (never leaks key bytes)."""
+    return hashlib.sha256(b"kanban/llms-kek-fp/v1|" + raw).hexdigest()[:32]
+
+
+def _stat_keyring_descriptor(target_path: Path) -> tuple[str, str] | None:
+    """Return a stat-only keyring descriptor if path is a safe non-symlink 0600/0400 file."""
+    try:
+        st = target_path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None
+    if bool(st.st_mode & 0o177):
+        return None
+    resolved = str(target_path.resolve())
+    return (
+        "file",
+        f"{resolved}|{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}:{st.st_mode}",
+    )
+
+
+def _resolve_env_kek_descriptor() -> tuple[str, str] | None:
+    """Return lightweight fingerprint for env-based key config without decoding secrets."""
+    env_file = os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
+    if env_file:
+        return _stat_keyring_descriptor(Path(env_file))
+
+    env_master = os.environ.get("KANBAN_MASTER_KEK") or os.environ.get("KB_MASTER_KEK_B64")
+    if env_master:
+        env_pepper = os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER_B64")
+        env_session = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
+            "KB_SESSION_HMAC_KEY_B64"
+        )
+        if env_pepper and env_session:
+            kid = os.environ.get("KANBAN_MASTER_KEK_KID", "kek-v1")
+            payload = f"{env_master}|{env_pepper}|{env_session}|{kid}".encode()
+            return ("env", _kek_fingerprint(payload))
+    return None
+
+
+def _resolve_source_descriptor(
+    *,
+    settings: Settings | None = None,
+    key_material: KeyMaterial | None = None,
+) -> tuple[str, str] | None:
+    """Compute lightweight non-secret source fingerprint BEFORE any file reads or HKDF."""
+    if key_material is not None:
+        return ("km", _kek_fingerprint(key_material.master_kek))
+
+    if (
+        os.environ.get("KANBAN_KEYRING_FILE")
+        or os.environ.get("KB_KEYRING_PATH")
+        or os.environ.get("KANBAN_MASTER_KEK")
+        or os.environ.get("KB_MASTER_KEK_B64")
+    ):
+        return _resolve_env_kek_descriptor()
+
+    keyring_path = resolve_keyring_path(settings=settings)
+    explicit_keyring = bool(
+        settings is not None and "keyring_path" in getattr(settings, "model_fields_set", set())
+    )
+    if explicit_keyring or keyring_path.exists():
+        return _stat_keyring_descriptor(keyring_path)
+
+    if _is_production_fail_closed(settings):
+        return None
+
+    return ("ephemeral", _kek_fingerprint(_get_ephemeral_test_kek()))
 
 
 def _resolve_signing_root_kek(
@@ -211,7 +292,7 @@ def _resolve_signing_root_kek(
 
     if _is_production_fail_closed(settings):
         msg = (
-            "MASTER_KEK is required for Ed25519 skill signing in production mode; "
+            "MASTER_KEK is required for Ed25519 skill signing in production/standalone mode; "
             "configure KANBAN_KEYRING_FILE / KB_KEYRING_PATH or KANBAN_MASTER_KEK."
         )
         raise KeyMaterialError(msg)
@@ -226,6 +307,17 @@ def sign_skill_asset(
     key_material: KeyMaterial | None = None,
 ) -> SkillSignature:
     """Deterministically sign a SkillAsset using Ed25519 derived from MASTER_KEK via HKDF."""
+    # Check pre-cache source fingerprint -> key_id -> public signature before disk reads or HKDF.
+    source_desc = _resolve_source_descriptor(settings=settings, key_material=key_material)
+    if source_desc is not None:
+        cached_key_id = _SOURCE_KEY_ID_CACHE.get(source_desc)
+        if cached_key_id is not None:
+            cached_sig = _SKILL_SIGNATURE_CACHE.get((cached_key_id, asset.slug))
+            if cached_sig is not None:
+                _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
+                _SKILL_SIGNATURE_CACHE.move_to_end((cached_key_id, asset.slug))
+                return cached_sig
+
     root_kek = _resolve_signing_root_kek(settings=settings, key_material=key_material)
     # CASCADING CONTRACT [CRYP-01]: Derive ephemeral 32-byte Ed25519 seed; never cache seed bytes.
     seed = derive_subkey(root_kek, SKILL_SIGNING_HKDF_PURPOSE)
@@ -235,6 +327,12 @@ def sign_skill_asset(
         format=serialization.PublicFormat.Raw,
     )
     key_id = f"ed25519-{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
+
+    if source_desc is not None:
+        _SOURCE_KEY_ID_CACHE[source_desc] = key_id
+        _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
+        while len(_SOURCE_KEY_ID_CACHE) > _MAX_KEY_ID_CACHE_ENTRIES:
+            _SOURCE_KEY_ID_CACHE.popitem(last=False)
 
     cache_key = (key_id, asset.slug)
     cached = _SKILL_SIGNATURE_CACHE.get(cache_key)
@@ -827,6 +925,9 @@ def mount_llms_routes(app: FastAPI) -> None:
                 title="Service Unavailable",
                 detail="Skill signing key material is not configured.",
             ) from err
+        app_state = getattr(request.app, "state", None)
+        if app_state is not None:
+            app_state.llms_signing_key_id = key_id
         return _serve_cached_text(
             request,
             index_content,
@@ -858,6 +959,9 @@ def mount_llms_routes(app: FastAPI) -> None:
                 title="Service Unavailable",
                 detail="Skill signing key material is not configured.",
             ) from err
+        app_state = getattr(request.app, "state", None)
+        if app_state is not None:
+            app_state.llms_signing_key_id = sig.key_id
         return _serve_cached_text(
             request,
             asset.content,
