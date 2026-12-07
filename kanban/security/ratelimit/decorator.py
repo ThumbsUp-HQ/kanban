@@ -54,29 +54,53 @@ def build_rate_limiter(
         )
 
     if valkey_url is None:
-        valkey_url = os.environ.get("KANBAN_VALKEY_URL") or os.environ.get("KB_VALKEY_URL")
+        valkey_url = (
+            os.environ.get("KANBAN_VALKEY_URL")
+            or os.environ.get("KB_VALKEY_URL")
+            or os.environ.get("VALKEY_URL")
+        )
+    if isinstance(valkey_url, str):
+        valkey_url = valkey_url.strip() or None
 
-    is_standalone = deployment_mode == "standalone" or (not valkey_url and valkey_client is None)
+    if deployment_mode != "standalone":
+        from kanban.security.ratelimit.valkey import (  # noqa: PLC0415
+            ValkeyRateLimiter,
+            build_valkey_client,
+        )
 
-    if is_standalone:
-        from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
+        if valkey_client is not None:
+            return ValkeyRateLimiter(valkey_client)
+        if valkey_url is not None:
+            return ValkeyRateLimiter(build_valkey_client(valkey_url))
 
-        return PgRateLimiter(engine=engine)
+    from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
 
-    from kanban.security.ratelimit.valkey import ValkeyRateLimiter  # noqa: PLC0415
+    return PgRateLimiter(engine=engine)
 
-    if valkey_client is not None:
-        return ValkeyRateLimiter(valkey_client)
 
-    class _DeferredValkeyClient:
-        async def eval(self, _script: str, _numkeys: int, *_args: object) -> list[int]:
-            msg = (
-                "Concrete Valkey client connection is deferred to the production "
-                "connection wiring ticket"
-            )
-            raise RuntimeError(msg)
+def _resolve_request_limiter(
+    request: Request,
+    explicit_limiter: RateLimiter | None,
+) -> RateLimiter:
+    """Return explicit or app-scoped singleton limiter, lazily caching on first use."""
+    if explicit_limiter is not None:
+        return explicit_limiter
+    cached = getattr(request.app.state, "rate_limiter", None)
+    if cached is not None:
+        return cached  # type: ignore[no-any-return]
 
-    return ValkeyRateLimiter(_DeferredValkeyClient())
+    engine = getattr(request.app.state, "engine", None)
+    if engine is None:
+        sf = getattr(request.app.state, "session_factory", None)
+        if sf is not None:
+            engine = getattr(sf, "engine", None) or getattr(sf, "_engine", None)
+
+    resolved = build_rate_limiter(
+        getattr(request.app.state, "settings", None),
+        engine=engine,
+    )
+    request.app.state.rate_limiter = resolved
+    return resolved
 
 
 def rate_limited(
@@ -96,14 +120,7 @@ def rate_limited(
     """
 
     async def dependency(request: Request) -> RateLimitDecision:
-        active_limiter = limiter or getattr(request.app.state, "rate_limiter", None)
-        if active_limiter is None:
-            sf = getattr(request.app.state, "session_factory", None)
-            engine = (getattr(sf, "engine", None) or getattr(sf, "_engine", None)) if sf else None
-            active_limiter = build_rate_limiter(
-                getattr(request.app.state, "settings", None),
-                engine=engine,
-            )
+        active_limiter = _resolve_request_limiter(request, limiter)
 
         raw_parts = key_func(request)
         if inspect.isawaitable(raw_parts):

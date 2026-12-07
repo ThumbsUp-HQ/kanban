@@ -359,6 +359,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.job_registry = jobs_registry
 
     owned_engine = _bootstrap_runtime_state(app)
+    owned_rate_limiter: object | None = None
+    if getattr(app.state, "rate_limiter", None) is None:
+        from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
+
+        sf = getattr(app.state, "session_factory", None)
+        sf_engine = (
+            getattr(sf, "engine", None) or getattr(sf, "_engine", None) if sf is not None else None
+        )
+        shared_engine = getattr(app.state, "engine", None) or sf_engine
+        owned_rate_limiter = build_rate_limiter(
+            getattr(app.state, "settings", None),
+            engine=shared_engine,
+        )
+        app.state.rate_limiter = owned_rate_limiter
     run_startup_storage_audit(app)
     session_target = getattr(app.state, "session_factory", None)
     should_run = getattr(app.state, "enable_background_jobs", False)
@@ -392,6 +406,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub = getattr(app.state, "realtime_hub", None)
         if hub is not None:
             await hub.drain(timeout_seconds=3.0)
+        close_rl = getattr(owned_rate_limiter, "close", None)
+        if callable(close_rl):
+            with contextlib.suppress(Exception):
+                await close_rl()
         if owned_engine is not None:
             await owned_engine.dispose()
 

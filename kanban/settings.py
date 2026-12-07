@@ -109,6 +109,15 @@ class Settings(BaseSettings):
             "DATABASE_URL",
         ),
     )
+    valkey_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "VALKEY_URL",
+            "KANBAN_VALKEY_URL",
+            "KB_VALKEY_URL",
+            "valkey_url",
+        ),
+    )
     trash_retention_days: int = Field(
         default=30,
         validation_alias=AliasChoices(

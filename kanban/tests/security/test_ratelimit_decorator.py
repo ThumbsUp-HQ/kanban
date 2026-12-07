@@ -287,16 +287,16 @@ async def test_decorator_default_factory_construction(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-async def test_deferred_valkey_client_eval_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify deferred Valkey placeholder client raises RuntimeError upon eval execution."""
+async def test_concrete_valkey_client_wired_from_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify production build_rate_limiter wires concrete AsyncRespValkeyClient from URL."""
     monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
-    monkeypatch.setenv("KANBAN_VALKEY_URL", "redis://localhost:6379")
+    monkeypatch.setenv("KANBAN_VALKEY_URL", "redis://user:secret@127.0.0.1:6379/1")
     limiter = build_rate_limiter()
     assert isinstance(limiter, ValkeyRateLimiter)
-
-    policy = RateLimitPolicy(name="deferred_test", limit=5, window_seconds=60)
-    with pytest.raises(RuntimeError, match="Concrete Valkey client connection is deferred"):
-        await limiter.hit(policy, b"0" * 32)
+    assert "secret" not in repr(limiter._client)  # noqa: SLF001
+    assert "user" not in repr(limiter._client)  # noqa: SLF001
+    assert "AsyncRespValkeyClient" in repr(limiter._client)  # noqa: SLF001
+    await limiter.close()
 
 
 def test_make_key_resolution_branches(monkeypatch: pytest.MonkeyPatch) -> None:
