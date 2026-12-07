@@ -1,5 +1,5 @@
 03befaee1c2a15c7289c07b67dac5eaf833a40338d61734a5f933530cb161270  kanban/web/src/app/AppShell.tsx
-6e3d76a798bf3a0de7e5ca3821074a964bed42cfc4d9f4826615494f38244a22  kanban/web/src/app/routes.tsx
+2dde8164651fcd45b6d7df83c7078677a42f08b767ee041544150ccfd8faadc7  kanban/web/src/app/routes.tsx
 691c5672a98a6ff17f9dbebde365cf1a99298d307a409a9b8382fc467eb1b1ee  kanban/web/src/features/auth/AuthContext.tsx
 344908b2e7de137213b8845612701ee2ea4a7ecbe5cd2241488bafcab069f78d  kanban/web/src/features/auth/AuthContext.test.tsx
 a01888a92fe49003ef9e8476b12939f7715d6c2ce522e5c858765e048854662a  kanban/web/src/features/auth/useSessionGuard.ts
@@ -10,7 +10,7 @@ a01888a92fe49003ef9e8476b12939f7715d6c2ce522e5c858765e048854662a  kanban/web/src
 52dface8e2dfeb61b8e0377a50851adfed628115904607a087f79e13177d35c2  kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx
 482a8c4a22363ec7b87ed1a1b024f402270af66b8c764e731948361e569f017d  kanban/web/src/realtime/context.tsx
 9155e805ff62b1f1e7b0227b35c899c4854afd4cf38fa0edded4e9ecea76e587  docs/qa/KAN-661/api-specialist-review.md
-1a78779e8123b627e4ab6914412ed484bbfa83c05a5bb71d79dd0c878857f1ac  docs/qa/KAN-661/ui-specialist-review.md
+9fc386ebb53dd55fca78a19eb373fc93acf54357bbc00aefb36b9bb5bfe778df  docs/qa/KAN-661/ui-specialist-review.md
 3af638913a95f1a3821f560bca524070fce50d276064b68f842d677800ea5fe3  docs/qa/KAN-661/message-to-reality-checker.md
 a9ad2941799fdf3c5a9031a735f384721159b95bb11eafa936bba9e948172a6f  docs/qa/KAN-661/build-check.txt
 74eddd369f9a267bb97bd3bc3a67a2d9f64c493d3e3c7feafd0c2c6a743b6ab9  docs/qa/KAN-661/unit-test-results.txt
