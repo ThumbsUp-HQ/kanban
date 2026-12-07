@@ -16,6 +16,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.exc import ProgrammingError
 
 from database.models.agent_definition import AgentDefinition
+from database.models.base import LinkKind
 from database.models.issues import Issue, IssueComment, IssueLabel
 from database.models.principals import Principal
 from database.models.projects import Project, ProjectLabel, WorkflowState
@@ -653,6 +654,16 @@ class AgentGateDispatcher:
                 "deadline_at": deadline_at.isoformat(),
             },
         )
+
+
+_ALLOWED_ISSUE_LINK_KINDS: Final[frozenset[str]] = frozenset(
+    {
+        LinkKind.RELATES_TO.value,
+        LinkKind.BLOCKS.value,
+        LinkKind.BLOCKED_BY.value,
+        LinkKind.DUPLICATES.value,
+    }
+)
 
 
 class GateCoordinator:
@@ -1690,57 +1701,94 @@ class GateCoordinator:
         links: Sequence[LinkSpec],
         creator_id: uuid.UUID,
     ) -> None:
-        """Apply object links proposed by gate decision."""
-        for lspec in links:
-            target_key = lspec.target.strip()
-            if "-" not in target_key:
-                continue
-            parts = target_key.rsplit("-", 1)
-            proj_ident = parts[0]
-            try:
-                seq_num = int(parts[1])
-            except ValueError:
-                continue
-            target_issue_stmt = (
-                select(Issue)
-                .join(Project, Project.id == Issue.project_id)
-                .where(
-                    Project.workspace_id == issue.workspace_id,
-                    Project.identifier == proj_ident,
+        """Apply object links proposed by gate decision within same-project & caller scope."""
+        from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+
+        source_proj = await session.get(Project, issue.project_id)
+        creator_ctx = PrincipalContext(
+            principal_id=creator_id,
+            workspace_id=issue.workspace_id,
+            token_scopes=("session",),
+        )
+
+        async with session.begin_nested():
+            for lspec in links:
+                link_kind = str(lspec.link_type).strip().upper()
+                if link_kind not in _ALLOWED_ISSUE_LINK_KINDS:
+                    raise ProblemException(
+                        code="HOOK_MUTATION_NOT_ALLOWED",
+                        status=422,
+                        title="Hook Link Not Allowed",
+                        detail=f"Link kind '{link_kind}' is not permitted for issue gate links",
+                    )
+
+                target_key = lspec.target.strip()
+                if "-" not in target_key:
+                    continue
+                parts = target_key.rsplit("-", 1)
+                proj_ident = parts[0]
+                try:
+                    seq_num = int(parts[1])
+                except ValueError:
+                    continue
+
+                if source_proj is None or proj_ident.upper() != source_proj.identifier.upper():
+                    raise ProblemException(
+                        code="HOOK_MUTATION_NOT_ALLOWED",
+                        status=422,
+                        title="Hook Link Not Allowed",
+                        detail=(
+                            "Target issue link is not permitted outside project scope "
+                            "or without target capabilities."
+                        ),
+                    )
+
+                target_issue_stmt = select(Issue).where(
+                    Issue.workspace_id == issue.workspace_id,
+                    Issue.project_id == issue.project_id,
                     Issue.sequence_id == seq_num,
                 )
-            )
-            target_issue = (await session.execute(target_issue_stmt)).scalar_one_or_none()
-            if target_issue is None or target_issue.id == issue.id:
-                continue
+                target_issue = (await session.execute(target_issue_stmt)).scalar_one_or_none()
+                if target_issue is None or target_issue.id == issue.id:
+                    continue
 
-            link_kind = lspec.link_type.upper()
-            # Check if active link already exists
-            link_exists = (
-                await session.execute(
-                    select(ObjectLink).where(
-                        ObjectLink.workspace_id == issue.workspace_id,
-                        ObjectLink.source_id == issue.id,
-                        ObjectLink.target_id == target_issue.id,
-                        ObjectLink.link_type == link_kind,
-                        ObjectLink.link_state == "ACTIVE",
+                target_caps = await evaluate_capabilities(session, creator_ctx, target_issue.id)
+                if Capability.VIEW not in target_caps or Capability.EDIT not in target_caps:
+                    raise ProblemException(
+                        code="HOOK_MUTATION_NOT_ALLOWED",
+                        status=422,
+                        title="Hook Link Not Allowed",
+                        detail=(
+                            "Target issue link is not permitted outside project scope "
+                            "or without target capabilities."
+                        ),
                     )
-                )
-            ).scalar_one_or_none()
 
-            if link_exists is None:
-                new_link = ObjectLink(
-                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
-                    workspace_id=issue.workspace_id,
-                    source_id=issue.id,
-                    source_type="issue",
-                    target_id=target_issue.id,
-                    target_type="issue",
-                    link_type=link_kind,
-                    link_state="ACTIVE",
-                    created_by_id=creator_id,
-                )
-                session.add(new_link)
+                link_exists = (
+                    await session.execute(
+                        select(ObjectLink).where(
+                            ObjectLink.workspace_id == issue.workspace_id,
+                            ObjectLink.source_id == issue.id,
+                            ObjectLink.target_id == target_issue.id,
+                            ObjectLink.link_type == link_kind,
+                            ObjectLink.link_state == "ACTIVE",
+                        )
+                    )
+                ).scalar_one_or_none()
+
+                if link_exists is None:
+                    new_link = ObjectLink(
+                        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+                        workspace_id=issue.workspace_id,
+                        source_id=issue.id,
+                        source_type="issue",
+                        target_id=target_issue.id,
+                        target_type="issue",
+                        link_type=link_kind,
+                        link_state="ACTIVE",
+                        created_by_id=creator_id,
+                    )
+                    session.add(new_link)
 
 
 _FAIL_CLOSED_SECURITY_CODES: Final[frozenset[str]] = frozenset(

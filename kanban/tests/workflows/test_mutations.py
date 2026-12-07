@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select, text
 
-from database.models.custom_field import CustomFieldDefinition, CustomFieldValue
+from database.models.custom_field import CustomFieldDefinition, IssueCustomFieldValue
 from database.models.issues import Issue, IssueAssignee, IssueLabel
 from database.models.projects import Cycle, ProjectLabel, ProjectPriority, WorkflowState
 from kanban.api.deps import PrincipalContext
@@ -134,7 +134,7 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
     )
     api_env.seed.add(cy)
 
-    # Seed Custom Field Definition
+    # Seed Editable Custom Field Definition
     cf_def_id = uuid.uuid4()
     cf_def = CustomFieldDefinition(
         id=cf_def_id,
@@ -142,9 +142,10 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
         project_id=proj_id,
         slug="qa-signoff",
         name="QA Signoff",
-        tier="wasm",
+        field_kind="editable",
+        tier=None,
         output_format="text",
-        script_source="return 'ok';",
+        script_source=None,
         manifest_sha256=b"\x00" * 32,
         created_by_id=admin.id,
     )
@@ -257,12 +258,12 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
     )
     assert len(assignees_in_db) == 2
 
-    # Verify custom field value in DB
+    # Verify editable custom field value in DB (persisted in IssueCustomFieldValue)
     cfv_in_db = (
         await api_env.seed.execute(
-            select(CustomFieldValue).where(
-                CustomFieldValue.issue_id == issue_id,
-                CustomFieldValue.field_id == cf_def_id,
+            select(IssueCustomFieldValue).where(
+                IssueCustomFieldValue.issue_id == issue_id,
+                IssueCustomFieldValue.field_id == cf_def_id,
             )
         )
     ).scalar_one()
