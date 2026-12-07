@@ -1,0 +1,9 @@
+4aefd4cb6bfd81a8afca40601d082354ab5a5bd9151d70698a87f13aa26c1a6d  agent/runners/repo_snapshot.py
+1fb8c649f5bcdf86e0bcd0255e9f23ed959c88aa94c7dafee7ca08b8aeddccbf  agent/tests/test_sec_runnr_003.py
+674e1ae7795540b5ac060eb137d340b54a479a23ee3efc8751ed3dc6a64a464b  docs/qa/KAN-668/api-specialist-review.md
+52d750b106117a7bee70550c3a37b93769224e9a6fabe6f14e8144e9e6d97918  docs/qa/KAN-668/build-check.txt
+52d750b106117a7bee70550c3a37b93769224e9a6fabe6f14e8144e9e6d97918  docs/qa/KAN-668/build-or-typecheck.txt
+f30fd6368774fc588bd14116145c5c8841487f464db5cd9237b90ec2e6da3aa2  docs/qa/KAN-668/git-diff.patch
+46f4e24e4ab4ecb6ead6a93649a45cb7f6bf9c24c459471010db8f3b10268e90  docs/qa/KAN-668/message-to-reality-checker.md
+06411ee3b0d8b5b3a934ecb8e17832433c8d8f64b7dff05a2097048dbc6da22b  docs/qa/KAN-668/ui-specialist-review.md
+c1480f547f20ad0bdfb494d9d75a78c9cf8225f1d01b08cfb969c9e393bd02f2  docs/qa/KAN-668/unit-test-results.txt

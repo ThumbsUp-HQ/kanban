@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import io
 import os
 import shutil
@@ -73,17 +72,72 @@ def _validate_execution_id(execution_id: str) -> str:
     return validate_pbtxt_path(execution_id, field_name="execution_id")
 
 
+def _unlink_or_rmtree(candidate: Path) -> None:
+    """Delete a file, symlink, or directory, retrying with 0700 parent chmod on EACCES."""
+    try:
+        if candidate.is_symlink() or candidate.is_file():
+            candidate.unlink(missing_ok=True)
+        elif candidate.is_dir():
+            shutil.rmtree(candidate)
+    except PermissionError:
+        candidate.parent.chmod(0o700)
+        if candidate.is_symlink() or candidate.is_file():
+            candidate.unlink(missing_ok=True)
+        elif candidate.is_dir():
+            shutil.rmtree(candidate)
+
+
+def _collect_hardlinked_inodes(candidate: Path, secret_inodes: set[tuple[int, int]]) -> None:
+    """Record (st_dev, st_ino) for any regular file with st_nlink > 1 under candidate."""
+    if candidate.is_symlink():
+        return
+    if candidate.is_file():
+        st = candidate.lstat()
+        if st.st_nlink > 1:
+            secret_inodes.add((st.st_dev, st.st_ino))
+        return
+    if candidate.is_dir():
+        for root, _dirs, files in os.walk(candidate):
+            for fname in files:
+                fpath = Path(root) / fname
+                if not fpath.is_symlink():
+                    st = fpath.lstat()
+                    if st.st_nlink > 1:
+                        secret_inodes.add((st.st_dev, st.st_ino))
+
+
+def _sweep_hardlink_aliases(staging_dir: Path, secret_inodes: set[tuple[int, int]]) -> list[str]:
+    """Unlink any remaining files in staging_dir that share an inode with a deleted secret."""
+    if not secret_inodes:
+        return []
+    aliases: list[str] = []
+    for root, _dirs, files in os.walk(staging_dir):
+        rel_root = Path(root).relative_to(staging_dir).as_posix()
+        for fname in files:
+            fpath = Path(root) / fname
+            if fpath.is_symlink():
+                continue
+            st = fpath.lstat()
+            if (st.st_dev, st.st_ino) in secret_inodes:
+                _unlink_or_rmtree(fpath)
+                aliases.append(fname if rel_root == "." else f"{rel_root}/{fname}")
+    return sorted(aliases)
+
+
 def _purge_discovered_secret_files(
     staging_dir: Path,
     targets: Sequence[str],
+    *,
+    purged_aliases: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Physically delete discovered .env*/*.pem/*.key secret targets from staging_dir.
+    """Physically delete discovered .env*/*.pem/*.key secret targets and hardlink aliases.
 
     Returns (purged_secret_targets, static_git_whiteout_targets).
     """
     staging_root = staging_dir.resolve()
     purged: list[str] = []
     static_whiteouts: list[str] = []
+    secret_inodes: set[tuple[int, int]] = set()
 
     for rel in targets:
         if rel in _STATIC_GIT_WHITEOUTS:
@@ -104,19 +158,13 @@ def _purge_discovered_secret_files(
                 detail="Secret target parent resolves outside snapshot staging directory",
             )
 
-        try:
-            if candidate.is_symlink() or candidate.is_file():
-                candidate.unlink(missing_ok=True)
-            elif candidate.is_dir():
-                shutil.rmtree(candidate)
-        except PermissionError:
-            candidate.parent.chmod(0o700)
-            if candidate.is_symlink() or candidate.is_file():
-                candidate.unlink(missing_ok=True)
-            elif candidate.is_dir():
-                shutil.rmtree(candidate)
-
+        _collect_hardlinked_inodes(candidate, secret_inodes)
+        _unlink_or_rmtree(candidate)
         purged.append(rel)
+
+    aliases = _sweep_hardlink_aliases(staging_dir, secret_inodes)
+    if purged_aliases is not None:
+        purged_aliases.extend(aliases)
 
     return purged, static_whiteouts
 
@@ -167,10 +215,46 @@ class RepoWhiteoutLimitExceededError(RepoSnapshotError):
         self.max_limit = max_limit
 
 
+def _is_secret_filename(filename: str) -> bool:
+    """Return True if filename matches case-insensitive .env*, *.pem, or *.key patterns."""
+    lowered = filename.lower()
+    return lowered.startswith(".env") or lowered.endswith((".pem", ".key"))
+
+
+def _is_secret_dirname(dirname: str) -> bool:
+    """Return True if directory name matches case-insensitive .env* patterns."""
+    return dirname.lower().startswith(".env")
+
+
+def _extract_tar_snapshot(tar_bytes: bytes, staging_dir: Path) -> None:
+    """Extract tar archive safely, rejecting hardlinks, symlinks, and escaping members."""
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r") as tf:
+        safe_members = []
+        for member in tf.getmembers():
+            if member.islnk() or member.issym():
+                # Reject intra-archive hardlinks and symlinks so secret inodes cannot be aliased.
+                continue
+            try:
+                filtered = tarfile.data_filter(member, str(staging_dir))
+                if filtered is not None:
+                    safe_members.append(filtered)
+            except tarfile.FilterError:
+                continue
+        tf.extractall(path=staging_dir, members=safe_members, filter="data")
+
+
+def _is_directory_whiteout_target(snapshot_path: Path, clean_target: str) -> bool:
+    """Determine whether a whiteout target represents a directory vs regular file."""
+    if snapshot_path.exists():
+        candidate = snapshot_path / clean_target
+        return candidate.is_dir() and not candidate.is_symlink()
+    return clean_target == ".git/hooks" or clean_target.endswith("/")
+
+
 def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
     """Scan repository snapshot and discover all secret files and sensitive Git paths.
 
-    Discovers:
+    Discovers (case-insensitively):
     - `.git/config` and `.git/hooks`
     - Any path matching `.env*` anywhere in the tree
     - Any path matching `*.pem` anywhere in the tree
@@ -199,16 +283,12 @@ def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
                 rel_file == ".git/config" or rel_file.startswith(".git/hooks")
             ):
                 continue
-            if (
-                filename.startswith(".env")
-                or fnmatch.fnmatch(filename, "*.pem")
-                or fnmatch.fnmatch(filename, "*.key")
-            ):
+            if _is_secret_filename(filename):
                 discovered.add(rel_file)
 
         for dirname in dirs:
             rel_dir = dirname if rel_root == "." else f"{rel_root}/{dirname}"
-            if dirname.startswith(".env") and not rel_dir.startswith(".git/"):
+            if _is_secret_dirname(dirname) and not rel_dir.startswith(".git/"):
                 discovered.add(rel_dir)
 
     # Sort deterministically
@@ -240,6 +320,7 @@ class RoRepoSnapshotManager:
         self.staging_dir: Path | None = None
         self.whiteout_targets: list[str] = []
         self.purged_secret_targets: list[str] = []
+        self.purged_hardlink_aliases: list[str] = []
 
     async def materialize(self) -> Path | None:
         """Extract a clean detached snapshot of repo_context.head_commit into host staging dir."""
@@ -285,18 +366,8 @@ class RoRepoSnapshotManager:
                 detail=f"git archive failed with exit code {proc.returncode}: {err_msg}",
             )
 
-        # Extract archive safely using Python tarfile with data_filter
-        with tarfile.open(fileobj=io.BytesIO(stdout), mode="r") as tf:
-            safe_members = []
-            for member in tf.getmembers():
-                try:
-                    filtered = tarfile.data_filter(member, str(self.staging_dir))
-                    if filtered is not None:
-                        safe_members.append(filtered)
-                except tarfile.FilterError:
-                    # Strip/reject symlinks escaping destination or device/FIFO/setuid members
-                    continue
-            tf.extractall(path=self.staging_dir, members=safe_members, filter="data")
+        # Extract archive safely rejecting symlinks and intra-archive hardlinks
+        _extract_tar_snapshot(stdout, self.staging_dir)
 
         # Create stub .git/HEAD, .git/config, and .git/hooks directory
         git_dir = self.staging_dir / ".git"
@@ -305,10 +376,14 @@ class RoRepoSnapshotManager:
         (git_dir / "config").write_text("", encoding="utf-8")
         (git_dir / "hooks").mkdir(parents=True, exist_ok=True, mode=0o755)
 
-        # Discover and physically unlink secret targets (.env*, *.pem, *.key) before mount
+        # Discover and physically unlink secret targets (.env*, *.pem, *.key) + hardlinks
         discovered = discover_whiteout_targets(self.staging_dir)
-        purged, static_whiteouts = _purge_discovered_secret_files(self.staging_dir, discovered)
+        aliases: list[str] = []
+        purged, static_whiteouts = _purge_discovered_secret_files(
+            self.staging_dir, discovered, purged_aliases=aliases
+        )
         self.purged_secret_targets = purged
+        self.purged_hardlink_aliases = aliases
         self.whiteout_targets = static_whiteouts
 
         # Apply snapshot root 0555 read-only permissions
@@ -366,20 +441,37 @@ class RoRepoSnapshotManager:
                 field_name="whiteout_target",
             )
             dst_path = f"/workspace/repo/{clean_target}"
-            lines.extend(
-                [
-                    "mount {",
-                    f'    dst: "{dst_path}"',
-                    '    fstype: "tmpfs"',
-                    "    rw: false",
-                    '    options: "size=0,mode=0000,MS_RDONLY,MS_NODEV,MS_NOSUID,MS_NOEXEC"',
-                    "    nodev: true",
-                    "    nosuid: true",
-                    "    noexec: true",
-                    "    mandatory: false",
-                    "}",
-                ]
-            )
+            if _is_directory_whiteout_target(snapshot_path, clean_target):
+                lines.extend(
+                    [
+                        "mount {",
+                        f'    dst: "{dst_path}"',
+                        '    fstype: "tmpfs"',
+                        "    rw: false",
+                        '    options: "size=0,mode=0000,MS_RDONLY,MS_NODEV,MS_NOSUID,MS_NOEXEC"',
+                        "    nodev: true",
+                        "    nosuid: true",
+                        "    noexec: true",
+                        "    mandatory: true",
+                        "}",
+                    ]
+                )
+            else:
+                lines.extend(
+                    [
+                        "mount {",
+                        '    src: "/dev/null"',
+                        f'    dst: "{dst_path}"',
+                        "    is_bind: true",
+                        "    rw: false",
+                        '    options: "MS_BIND,MS_RDONLY,MS_NODEV,MS_NOSUID,MS_NOEXEC"',
+                        "    nodev: true",
+                        "    nosuid: true",
+                        "    noexec: true",
+                        "    mandatory: true",
+                        "}",
+                    ]
+                )
 
         return "\n".join(lines) + "\n"
 
