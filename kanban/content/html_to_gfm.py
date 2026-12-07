@@ -11,6 +11,7 @@ import contextlib
 import html
 import re
 import urllib.parse
+from dataclasses import dataclass
 from html.parser import HTMLParser
 
 import nh3
@@ -166,112 +167,78 @@ def _extract_url_from_target(target: str) -> str:
     return parts[0] if parts else ""
 
 
-def _find_matching_paren(token: str, paren_start: int) -> int:
-    """Find matching close parenthesis taking nested parens into account."""
+def _find_matching_paren(token: str, paren_start: int, limit: int | None = None) -> int:
+    """Find matching close parenthesis, respecting escapes, <angles>, and balanced quotes."""
+    end = len(token) if limit is None else min(limit, len(token))
+    matched = _scan_matching_paren(token, paren_start, end, respect_quotes=True)
+    if matched != -1:
+        return matched
+    return _scan_matching_paren(token, paren_start, end, respect_quotes=False)
+
+
+def _consume_quoted_or_angled(token: str, start: int, end: int, stopper: tuple[str, ...]) -> int:
+    """Advance past a delimited quote or angle-bracket run ending at any char in stopper."""
+    idx = start + 1
+    while idx < end:
+        if token[idx] == "\\":
+            idx += 2
+            continue
+        if token[idx] in stopper:
+            return idx + 1
+        idx += 1
+    return end
+
+
+def _scan_matching_paren(token: str, paren_start: int, end: int, *, respect_quotes: bool) -> int:
+    """Scan forward from paren_start to end to find the closing ')'."""
     paren_depth = 0
-    for idx in range(paren_start, len(token)):
-        if token[idx] == "(":
+    idx = paren_start
+    while idx < end:
+        ch = token[idx]
+        if ch == "\\":
+            idx += 2
+            continue
+        if respect_quotes and ch in ('"', "'"):
+            idx = _consume_quoted_or_angled(token, idx, end, (ch,))
+            continue
+        if ch == "<":
+            idx = _consume_quoted_or_angled(token, idx, end, (">", "\n"))
+            continue
+        if ch == "(":
             paren_depth += 1
-        elif token[idx] == ")":
+        elif ch == ")":
             paren_depth -= 1
             if paren_depth == 0:
                 return idx
+        idx += 1
     return -1
 
 
-def _disarm_token_links(token: str) -> tuple[str, int]:
-    """Scan token for markdown links/images and disarm dangerous schemes."""
-    pos = 0
-    disarmed = 0
-    res: list[str] = []
-    while pos < len(token):
-        start_bracket = -1
-        if token[pos : pos + 2] == "![":
-            start_bracket = pos + 1
-        elif token[pos] == "[":
-            start_bracket = pos
-
-        if start_bracket == -1:
-            res.append(token[pos])
-            pos += 1
-            continue
-
-        end_bracket = token.find("]", start_bracket)
-        if end_bracket == -1 or end_bracket + 1 >= len(token) or token[end_bracket + 1] != "(":
-            res.append(token[pos])
-            pos += 1
-            continue
-
-        paren_start = end_bracket + 1
-        paren_end = _find_matching_paren(token, paren_start)
-        if paren_end == -1:
-            res.append(token[pos])
-            pos += 1
-            continue
-
-        label = token[start_bracket + 1 : end_bracket]
-        target = token[paren_start + 1 : paren_end]
-        url = _extract_url_from_target(target)
-
-        if is_safe_url(url):
-            res.append(token[pos : paren_end + 1])
-        else:
-            disarmed += 1
-            res.append(label)
-
-        pos = paren_end + 1
-
-    return "".join(res), disarmed
+_REF_DEF_RE = re.compile(
+    r"^(?P<prefix>[ \t]{0,3}(?:>[ \t]?)*[ \t]{0,3})"
+    r"\[(?P<label>(?:[^\[\]\n\\]|\\.)+)\]:"
+    r"[ \t]*(?:\n[ \t]*)?"
+    r"(?P<dest><[^<>\n\\]*(?:\\.[^<>\n\\]*)*>|[^\s\x00-\x1f<>]+)"
+    r"(?:[ \t]*(?:\n[ \t]*)?(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?"
+    r"[ \t]*(?=\n|$)",
+    re.MULTILINE,
+)
 
 
-def _disarm_line_spans(line: str) -> tuple[str, int]:
-    """Process line tokens, preserving inline code spans."""
-    tokens = re.split(r"(`+)", line)
-    new_tokens: list[str] = []
-    in_code_span = False
-    span_delim = ""
-    disarmed_count = 0
-
-    for token in tokens:
-        if not token:
-            continue
-        if token.startswith("`"):
-            if not in_code_span:
-                in_code_span = True
-                span_delim = token
-            elif token == span_delim:
-                in_code_span = False
-            new_tokens.append(token)
-            continue
-
-        if in_code_span:
-            new_tokens.append(token)
-            continue
-
-        disarmed_text, count = _disarm_token_links(token)
-        disarmed_count += count
-        new_tokens.append(disarmed_text)
-
-    return "".join(new_tokens), disarmed_count
+def _normalize_ref_label(label: str) -> str:
+    """Normalize a Markdown link reference label per CommonMark matching rules."""
+    return re.sub(r"\s+", " ", label.strip()).casefold()
 
 
-def disarm_dangerous_markdown_links(markdown: str) -> tuple[str, int]:
-    """Disarm dangerous links in markdown outside code blocks and code spans.
-
-    Replaces [label](dangerous_url) with label, and ![alt](dangerous_url) with alt.
-
-    Returns:
-        Tuple of (disarmed_markdown, count_of_disarmed_links).
-
-    """
-    disarmed_count = 0
-    lines = markdown.split("\n")
-    out_lines: list[str] = []
+def _split_fenced_segments(markdown: str) -> list[tuple[bool, str]]:
+    """Split markdown into alternating (is_fenced_code, segment_text) chunks."""
+    segments: list[tuple[bool, str]] = []
+    cur_lines: list[str] = []
     in_code_block = False
     fence_char = ""
     fence_len = 0
 
-    for line in lines:
+    for line in markdown.split("\n"):
         stripped = line.strip()
         fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
         if fence_match:
@@ -279,25 +246,314 @@ def disarm_dangerous_markdown_links(markdown: str) -> tuple[str, int]:
             char = fchars[0]
             flen = len(fchars)
             if not in_code_block:
+                if cur_lines:
+                    segments.append((False, "\n".join(cur_lines)))
+                    cur_lines = []
                 in_code_block = True
                 fence_char = char
                 fence_len = flen
-                out_lines.append(line)
+                cur_lines.append(line)
                 continue
             if char == fence_char and flen >= fence_len:
+                cur_lines.append(line)
+                segments.append((True, "\n".join(cur_lines)))
+                cur_lines = []
                 in_code_block = False
-                out_lines.append(line)
+                continue
+        cur_lines.append(line)
+
+    if cur_lines:
+        segments.append((in_code_block, "\n".join(cur_lines)))
+    return segments
+
+
+def _make_code_sentinel_prefix(text: str) -> str:
+    """Return an alphanumeric sentinel prefix guaranteed absent from text."""
+    candidate = "__KBGFLINKCODE__"
+    idx = 0
+    while candidate in text:
+        idx += 1
+        candidate = f"__KBGFLINKCODE_{idx}__"
+    return candidate
+
+
+def _mask_matched_code_spans_in_para(paragraph: str, prefix: str, spans: list[str]) -> str:
+    """Mask only matched CommonMark backtick spans inside a single paragraph."""
+    tokens = re.split(r"(`+)", paragraph)
+    out: list[str] = []
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx]
+        if not tok:
+            idx += 1
+            continue
+        if tok.startswith("`"):
+            close_idx = -1
+            for j in range(idx + 1, n):
+                if tokens[j] == tok:
+                    close_idx = j
+                    break
+            if close_idx != -1:
+                span_idx = len(spans)
+                spans.append("".join(tokens[idx : close_idx + 1]))
+                out.append(f"{prefix}{span_idx}X")
+                idx = close_idx + 1
+                continue
+        out.append(tok)
+        idx += 1
+    return "".join(out)
+
+
+def _mask_non_code_segment(segment: str) -> tuple[str, str, list[str]]:
+    """Mask matched inline code spans per paragraph inside a non-fence segment."""
+    prefix = _make_code_sentinel_prefix(segment)
+    spans: list[str] = []
+    parts = re.split(r"(\n[ \t]*\n)", segment)
+    masked_parts = [
+        p if idx % 2 == 1 else _mask_matched_code_spans_in_para(p, prefix, spans)
+        for idx, p in enumerate(parts)
+    ]
+    return "".join(masked_parts), prefix, spans
+
+
+def _restore_code_spans(text: str, prefix: str, spans: list[str]) -> str:
+    """Restore previously masked inline code spans."""
+    for idx, raw_span in enumerate(spans):
+        text = text.replace(f"{prefix}{idx}X", raw_span)
+    return text
+
+
+def _strip_unsafe_ref_defs(segment: str) -> tuple[str, set[str], int]:
+    """Remove unsafe [id]: url link reference definitions and return disarmed labels."""
+    disarmed_refs: set[str] = set()
+    removed_ranges: list[tuple[int, int]] = []
+    for match in _REF_DEF_RE.finditer(segment):
+        dest = match.group("dest")
+        if is_safe_url(dest):
+            continue
+        disarmed_refs.add(_normalize_ref_label(match.group("label")))
+        start, end = match.span()
+        if end < len(segment) and segment[end] == "\n":
+            end += 1
+        elif start > 0 and segment[start - 1] == "\n":
+            start -= 1
+        removed_ranges.append((start, end))
+
+    if not removed_ranges:
+        return segment, disarmed_refs, 0
+
+    chunks: list[str] = []
+    cursor = 0
+    for start, end in removed_ranges:
+        chunks.append(segment[cursor:start])
+        cursor = end
+    chunks.append(segment[cursor:])
+    cleaned = "".join(chunks)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned, disarmed_refs, len(removed_ranges)
+
+
+def _build_bracket_map(text: str) -> dict[int, int]:
+    """Map every balanced opening '[' index to its matching ']' index in O(N)."""
+    pairs: dict[int, int] = {}
+    stack: list[int] = []
+    idx = 0
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if ch == "\\":
+            idx += 2
+            continue
+        if ch == "[":
+            stack.append(idx)
+        elif ch == "]" and stack:
+            pairs[stack.pop()] = idx
+        idx += 1
+    return pairs
+
+
+@dataclass
+class _ScanFrame:
+    """Iterative frame for nested Markdown link scanning."""
+
+    pos: int
+    end: int
+    out: list[str]
+    wrap_prefix: str = ""
+    wrap_suffix: str = ""
+
+
+@dataclass(frozen=True)
+class _LinkScanCtx:
+    """Shared read-only state for iterative link disarming."""
+
+    text: str
+    pairs: dict[int, int]
+    disarmed_refs: set[str]
+
+
+def _disarm_text_links(text: str, disarmed_refs: set[str]) -> tuple[str, int]:
+    """Disarm nested, multi-line, and reference-linked dangerous URLs in O(N)."""
+    ctx = _LinkScanCtx(
+        text=text,
+        pairs=_build_bracket_map(text),
+        disarmed_refs=disarmed_refs,
+    )
+    stack: list[_ScanFrame] = [_ScanFrame(pos=0, end=len(text), out=[])]
+    disarmed = 0
+
+    while stack:
+        frame = stack[-1]
+        while frame.pos < frame.end:
+            pos = frame.pos
+            if text[pos] == "\\":
+                step = min(2, frame.end - pos)
+                frame.out.append(text[pos : pos + step])
+                frame.pos += step
                 continue
 
-        if in_code_block:
-            out_lines.append(line)
+            is_img = pos + 1 < frame.end and text[pos : pos + 2] == "!["
+            bracket_idx = pos + 1 if is_img else (pos if text[pos] == "[" else -1)
+            close_idx = ctx.pairs.get(bracket_idx, -1) if bracket_idx != -1 else -1
+
+            if close_idx == -1 or close_idx >= frame.end:
+                frame.out.append(text[pos])
+                frame.pos += 1
+                continue
+
+            child = _try_open_link_frame(
+                ctx,
+                bracket_idx,
+                close_idx,
+                frame.end,
+                is_img=is_img,
+            )
+            if child is None:
+                frame.out.append(text[pos])
+                frame.pos += 1
+                continue
+
+            child_frame, resume_pos, delta = child
+            disarmed += delta
+            frame.pos = resume_pos
+            stack.append(child_frame)
+            break
+        else:
+            finished = f"{frame.wrap_prefix}{''.join(frame.out)}{frame.wrap_suffix}"
+            stack.pop()
+            if not stack:
+                return finished, disarmed
+            stack[-1].out.append(finished)
+
+    return text, disarmed  # pragma: no cover
+
+
+def _try_open_link_frame(
+    ctx: _LinkScanCtx,
+    bracket_idx: int,
+    close_idx: int,
+    frame_end: int,
+    *,
+    is_img: bool,
+) -> tuple[_ScanFrame, int, int] | None:
+    """Inspect balanced [...] at close_idx for inline or reference link syntax."""
+    text = ctx.text
+    next_idx = close_idx + 1
+    prefix = "![" if is_img else "["
+
+    if next_idx < frame_end and text[next_idx] == "(":
+        paren_end = _find_matching_paren(text, next_idx, frame_end)
+        if paren_end != -1:
+            target = text[next_idx + 1 : paren_end]
+            url = _extract_url_from_target(target)
+            if is_safe_url(url):
+                return (
+                    _ScanFrame(
+                        pos=bracket_idx + 1,
+                        end=close_idx,
+                        out=[],
+                        wrap_prefix=prefix,
+                        wrap_suffix=f"]({target})",
+                    ),
+                    paren_end + 1,
+                    0,
+                )
+            return (
+                _ScanFrame(pos=bracket_idx + 1, end=close_idx, out=[]),
+                paren_end + 1,
+                1,
+            )
+
+    if next_idx < frame_end and text[next_idx] == "[":
+        ref_close = ctx.pairs.get(next_idx, -1)
+        if ref_close != -1 and ref_close < frame_end:
+            raw_ref = text[next_idx + 1 : ref_close]
+            ref_lookup = raw_ref if raw_ref.strip() else text[bracket_idx + 1 : close_idx]
+            if _normalize_ref_label(ref_lookup) in ctx.disarmed_refs:
+                return (
+                    _ScanFrame(pos=bracket_idx + 1, end=close_idx, out=[]),
+                    ref_close + 1,
+                    1,
+                )
+            return (
+                _ScanFrame(
+                    pos=bracket_idx + 1,
+                    end=close_idx,
+                    out=[],
+                    wrap_prefix=prefix,
+                    wrap_suffix=f"][{raw_ref}]",
+                ),
+                ref_close + 1,
+                0,
+            )
+
+    if _normalize_ref_label(text[bracket_idx + 1 : close_idx]) in ctx.disarmed_refs:
+        return (
+            _ScanFrame(pos=bracket_idx + 1, end=close_idx, out=[]),
+            next_idx,
+            1,
+        )
+
+    return None
+
+
+def disarm_dangerous_markdown_links(markdown: str) -> tuple[str, int]:
+    """Disarm dangerous links in markdown outside code blocks and code spans.
+
+    Validates inline links/images, nested-bracket links, multi-line links, and
+    reference-style link definitions ([id]: url) against is_safe_url, replacing
+    dangerous [label](url) with label and ![alt](url) with alt.
+
+    Returns:
+        Tuple of (disarmed_markdown, count_of_disarmed_links).
+
+    """
+    segments = _split_fenced_segments(markdown)
+    masked_entries: list[tuple[bool, str, str, list[str]]] = []
+    disarmed_refs: set[str] = set()
+    total_disarmed = 0
+
+    for is_code, seg_text in segments:
+        if is_code:
+            masked_entries.append((True, seg_text, "", []))
             continue
+        masked, prefix, spans = _mask_non_code_segment(seg_text)
+        cleaned_seg, seg_refs, ref_count = _strip_unsafe_ref_defs(masked)
+        disarmed_refs.update(seg_refs)
+        total_disarmed += ref_count
+        masked_entries.append((False, cleaned_seg, prefix, spans))
 
-        line_out, count = _disarm_line_spans(line)
-        disarmed_count += count
-        out_lines.append(line_out)
+    out_segments: list[str] = []
+    for is_code, seg_text, prefix, spans in masked_entries:
+        if is_code:
+            out_segments.append(seg_text)
+            continue
+        disarmed_seg, link_count = _disarm_text_links(seg_text, disarmed_refs)
+        total_disarmed += link_count
+        out_segments.append(_restore_code_spans(disarmed_seg, prefix, spans))
 
-    return "\n".join(out_lines), disarmed_count
+    return "\n".join(out_segments), total_disarmed
 
 
 class AstNode:
