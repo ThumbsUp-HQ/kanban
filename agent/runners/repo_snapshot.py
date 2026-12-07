@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import re
 import shutil
 import tarfile
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ __all__ = [
     "RepoWhiteoutLimitExceededError",
     "RoRepoSnapshotManager",
     "discover_whiteout_targets",
+    "validate_execution_id",
     "validate_pbtxt_path",
 ]
 
@@ -30,6 +32,7 @@ _STATIC_GIT_WHITEOUTS: Final[frozenset[str]] = frozenset({".git/config", ".git/h
 _FORBIDDEN_PBTXT_CHARS: Final[frozenset[str]] = frozenset({'"', "'", "\\"})
 _ASCII_SPACE: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
+_RE_SAFE_EXECUTION_ID: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
 def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
@@ -62,14 +65,35 @@ def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
     return raw_path
 
 
-def _validate_execution_id(execution_id: str) -> str:
-    """Validate execution_id contains no path separators, traversal, or pbtxt chars."""
+def validate_execution_id(execution_id: object) -> str:
+    """Validate execution_id is a strict single-segment identifier without traversal."""
+    if not isinstance(execution_id, str):
+        raise RepoSnapshotError(
+            code="INVALID_EXECUTION_ID",
+            detail="execution_id must be a non-empty string",
+        )
     if not execution_id or "/" in execution_id or "\\" in execution_id:
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
             detail="execution_id must be a non-empty single path segment",
         )
-    return validate_pbtxt_path(execution_id, field_name="execution_id")
+    if execution_id in (".", "..") or execution_id.startswith("."):
+        raise RepoSnapshotError(
+            code="INVALID_EXECUTION_ID",
+            detail="execution_id must not be '.' or '..' or start with '.'",
+        )
+    validated = validate_pbtxt_path(execution_id, field_name="execution_id")
+    if not _RE_SAFE_EXECUTION_ID.match(validated):
+        raise RepoSnapshotError(
+            code="INVALID_EXECUTION_ID",
+            detail="execution_id must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+        )
+    return validated
+
+
+def _validate_execution_id(execution_id: str) -> str:
+    """Backwards-compatible alias for validate_execution_id."""
+    return validate_execution_id(execution_id)
 
 
 def _unlink_or_rmtree(candidate: Path) -> None:
@@ -171,8 +195,13 @@ def _purge_discovered_secret_files(
 
 def _prepare_staging_dir(base_dir: Path | None, execution_id: str) -> Path:
     """Resolve and validate the per-execution staging directory path."""
-    safe_exec_id = _validate_execution_id(execution_id)
+    safe_exec_id = validate_execution_id(execution_id)
     if base_dir is not None:
+        if base_dir.is_symlink():
+            raise RepoSnapshotError(
+                code="INVALID_BASE_DIR",
+                detail="Snapshot base directory must not be a symlink",
+            )
         base_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         base_root = base_dir.resolve()
         staging_dir = base_dir / safe_exec_id
@@ -181,10 +210,10 @@ def _prepare_staging_dir(base_dir: Path | None, execution_id: str) -> Path:
         fallback_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         base_root = fallback_root.resolve()
         staging_dir = fallback_root / safe_exec_id
-    if not staging_dir.resolve().is_relative_to(base_root):
+    if staging_dir.is_symlink() or staging_dir.resolve().parent != base_root:
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
-            detail="Staging directory resolves outside snapshot base directory",
+            detail="Staging directory must resolve to a direct child of snapshot base directory",
         )
     return staging_dir
 
@@ -324,6 +353,7 @@ class RoRepoSnapshotManager:
 
     async def materialize(self) -> Path | None:
         """Extract a clean detached snapshot of repo_context.head_commit into host staging dir."""
+        validate_execution_id(self.execution_id)
         if self.repo_context is None:
             return None
 
@@ -476,8 +506,14 @@ class RoRepoSnapshotManager:
         return "\n".join(lines) + "\n"
 
     def cleanup(self) -> None:
-        """Unconditionally clean up the host staging directory."""
+        """Unconditionally clean up the host staging directory inside base_dir containment."""
         if self.staging_dir is not None and self.staging_dir.exists():
+            if self.staging_dir.is_symlink() or (
+                self.base_dir is not None
+                and self.staging_dir.resolve().parent != self.base_dir.resolve()
+            ):
+                self.staging_dir = None
+                return
             try:
                 self.staging_dir.chmod(0o700)
                 shutil.rmtree(self.staging_dir, ignore_errors=True)
