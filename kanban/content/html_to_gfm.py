@@ -618,8 +618,14 @@ def _wrap_inline(inner: str, marker: str) -> str:
     return f"{lead_ws}{marker}{core}{marker}{trail_ws}"
 
 
+def compute_backtick_fence(code_text: str, *, min_len: int = 3) -> str:
+    """Return a backtick fence strictly longer than any contiguous backtick run in code_text."""
+    max_run = max((len(m.group(0)) for m in re.finditer(r"`+", code_text)), default=0)
+    return "`" * max(min_len, max_run + 1)
+
+
 def _serialize_pre(node: AstNode) -> str:
-    """Serialize pre/code block to fenced code block."""
+    """Serialize pre/code block to dynamically fenced code block."""
     lang = ""
     for c in node.children:
         if c.tag == "code" and "class" in c.attrs:
@@ -628,7 +634,8 @@ def _serialize_pre(node: AstNode) -> str:
                 lang = m.group(1)
                 break
     code_text = _get_text_content(node).strip("\r\n")
-    return f"\n\n```{lang}\n{code_text}\n```\n\n"
+    fence = compute_backtick_fence(code_text, min_len=3)
+    return f"\n\n{fence}{lang}\n{code_text}\n{fence}\n\n"
 
 
 def _serialize_blockquote(node: AstNode, list_depth: int) -> str:
@@ -749,8 +756,11 @@ def _serialize_inline_element(node: AstNode, list_depth: int) -> str:
             "".join(_serialize_ast_node(c, list_depth) for c in node.children), "~~"
         )
     if tag == "code":
-        inner = "".join(_serialize_ast_node(c, list_depth) for c in node.children)
-        return f"`` {inner} ``" if "`" in inner else f"`{inner}`"
+        inner = re.sub(r"\n[ \t]*\n+", " ", _get_text_content(node))
+        if "`" in inner:
+            delim = compute_backtick_fence(inner, min_len=2)
+            return f"{delim} {inner} {delim}"
+        return f"`{inner}`"
     return ""
 
 
@@ -764,7 +774,7 @@ def _serialize_link_or_image(node: AstNode, list_depth: int) -> str:
         return inner
     if node.tag == "img":
         src = node.attrs.get("src", "")
-        alt = node.attrs.get("alt", "")
+        alt = html.escape(node.attrs.get("alt", ""), quote=False)
         if src and is_safe_url(src):
             return f"![{alt}]({src})"
         return alt
@@ -777,7 +787,8 @@ def _serialize_details(node: AstNode, list_depth: int) -> str:
     body_parts: list[str] = []
     for c in node.children:
         if c.tag == "summary":
-            summary_text = _get_text_content(c).strip()
+            raw_sum = re.sub(r"\s+", " ", _get_text_content(c)).strip()
+            summary_text = html.escape(raw_sum, quote=False)
         else:
             body_parts.append(_serialize_ast_node(c, list_depth))
     body = "".join(body_parts).strip()
@@ -821,7 +832,7 @@ def _serialize_ast_node(node: AstNode, list_depth: int = 0) -> str:
     """Serialize an AstNode to canonical GFM Markdown."""
     tag = node.tag
     if tag == "#text":
-        return node.text
+        return html.escape(node.text, quote=False)
     if tag in {"strong", "b", "em", "i", "del", "s", "code"}:
         return _serialize_inline_element(node, list_depth)
     if tag in {"a", "img"}:
