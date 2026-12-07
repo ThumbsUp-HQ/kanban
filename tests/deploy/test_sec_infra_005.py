@@ -185,6 +185,9 @@ def test_sec_infra_005_rejects_unauth_peer_uid_paths_and_0666_fallback(
     monkeypatch.undo()
 
     # 3. Active server rejects unauthenticated, wrong token, wrong peer UID, and path overrides
+    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
     kr = _make_keyring()
     server = OpsSocketServer(run_dir=str(tmp_path / "active"), keyring=kr)
     server.start()
@@ -310,6 +313,9 @@ def test_sec_infra_005_timeout_bounded_pool_and_payload_limits(
     assert execute_privileged_op() == 1
 
     # 2. Socket rejects oversized request and non-dict JSON request, and sets 30.0s timeout
+    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
     server = OpsSocketServer(run_dir=str(tmp_path / "limits"), max_workers=2)
     server.start()
     try:
