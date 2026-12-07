@@ -6,3 +6,5 @@ d5808c6295f46fcd0cf039fd6adffca06913aaf0c9097d85147a3d4b5c7777fd  kanban/api/v1/
 da1f2a5e9303d9783de3a7c990772a0a97ee9e0fde72914c7b4affb75c156c79  docs/qa/KAN-740/git-diff.patch
 b41eda0089d7ab708579d172921bd6df4f873e6158562e012c8dffd59634bbd5  docs/qa/KAN-740/message-to-reality-checker.md
 f5a39dd808eeaf780243c46033b0f07466874baf848060fb52e57a27b9b83821  docs/qa/KAN-740/unit-test-results.txt
+894cf1b4bec791767620d4d02e12bfa89afbc2f4d380b24705cd436e473d487c  docs/qa/KAN-740/api-specialist-review.md
+1045c3fa931005f53a51602b94b849d16f94ba80e7031e1ad463391f0841ff2e  docs/qa/KAN-740/ui-specialist-review.md
