@@ -1,0 +1,20 @@
+=== KB_TEST_PGHOST=/tmp/kb-pgsock-rbac5 uv run pytest kanban/tests/api/test_sec_rbac_005.py -W error -q ===
+....                                                                     [100%]
+4 passed in 2.31s
+
+=== KB_TEST_PGHOST=/tmp/kb-pgsock-rbac5 uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_005.py kanban/tests/api/test_sec_rbac_004.py kanban/tests/api/test_admin_principals.py kanban/tests/api/test_granular_rbac_api.py kanban/tests/auth/test_auth_use_cases.py kanban/tests/security/ -q ===
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+..................                                                       [100%]
+378 passed in 129.58s (0:02:09)
+
+=== uv run coverage report --include=kanban/admin/principal_service.py,kanban/tests/api/test_sec_rbac_005.py --show-missing ===
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+kanban/admin/principal_service.py         484     10    184     12    96%   94, 386, 412->422, 573->580, 575->580, 587-591, 752, 893, 972, 1049->1127, 1108->1127, 1202
+kanban/tests/api/test_sec_rbac_005.py     169      0     10      2    99%   69->87, 79->84
+-----------------------------------------------------------------------------------
+TOTAL                                     653     10    194     14    97%
