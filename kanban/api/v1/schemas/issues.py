@@ -210,6 +210,10 @@ class IssuePatch(BaseModel):
             "(null clears optional field)"
         ),
     )
+    fencing_token: int | None = Field(
+        default=None,
+        description="Optional lease fencing token for concurrent mutation protection",
+    )
 
     @field_validator("label_ids", mode="after")
     @classmethod

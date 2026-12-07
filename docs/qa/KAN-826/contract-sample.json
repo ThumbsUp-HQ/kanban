@@ -1,0 +1,114 @@
+{
+  "ticket_id": "KAN-826",
+  "finding_id": "SEC-DOMAIN-007",
+  "cwe": "CWE-362",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "acquire_lease": {
+      "method": "POST",
+      "path": "/api/v1/issues/{issue_key}/begin-work",
+      "request_body": {
+        "plan_markdown": "Step 1",
+        "ttl_seconds": 300
+      },
+      "response_status": 200,
+      "response_excerpt": {
+        "fencing_token": 1,
+        "lease_id": "<uuid>",
+        "lease_expires_at": "2026-12-07T21:00:00+00:00"
+      }
+    },
+    "patch_issue_with_fencing_token": {
+      "method": "PATCH",
+      "path": "/api/v1/issues/{issue_key}",
+      "headers": {
+        "X-Kanban-Fencing-Token": "1"
+      },
+      "request_body": {
+        "summary": "Updated via body token",
+        "fencing_token": 1
+      },
+      "response_status": 200,
+      "response_excerpt": {
+        "key": "DOM7A-1",
+        "summary": "Updated via body token"
+      }
+    },
+    "admin_lease_release_via_db_role": {
+      "method": "DELETE",
+      "path": "/api/v1/issues/{issue_key}/lease",
+      "caller_role": "PROJECT_ADMIN (verified via app_principal_has_role SQL RPC)",
+      "response_status": 200,
+      "response_body": {
+        "released": true,
+        "issue_key": "DOM7A-1"
+      }
+    }
+  },
+  "rejected_hostile_vectors": {
+    "concurrent_foreign_mutation": {
+      "methods_tested": [
+        "PATCH /api/v1/issues/{issue_key}",
+        "POST /api/v1/issues/{issue_key}/move",
+        "POST /api/v1/issues/{issue_key}/archive",
+        "POST /api/v1/issues/{issue_key}/unarchive (with admin_override=true)",
+        "DELETE /api/v1/issues/{issue_key}",
+        "POST /api/v1/issues/{issue_key}/restore",
+        "PUT /api/v1/issues/{issue_key}/workpad"
+      ],
+      "response_status": 409,
+      "response_body": {
+        "type": "urn:kanban:problem:LEASE_HELD",
+        "title": "Lease Held",
+        "status": 409,
+        "code": "LEASE_HELD",
+        "detail": "Issue is leased by another principal until <iso8601>"
+      }
+    },
+    "stale_fencing_token": {
+      "request_fencing_token": 0,
+      "issue_fencing_token": 1,
+      "response_status": 409,
+      "response_body": {
+        "type": "urn:kanban:problem:FENCING_TOKEN_STALE",
+        "title": "Fencing Token Stale",
+        "status": 409,
+        "code": "FENCING_TOKEN_STALE",
+        "detail": "Supplied fencing_token 0 is older than current issue fencing_token 1"
+      }
+    },
+    "viewer_lease_acquisition_or_release": {
+      "caller_role": "VIEWER",
+      "operations": [
+        "acquire_or_renew_issue_lease",
+        "heartbeat_issue_lease",
+        "release_issue_lease"
+      ],
+      "response_status": 403,
+      "response_body": {
+        "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
+        "title": "Insufficient Capability",
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY",
+        "detail": "Missing required capability: EDIT (requires Project Member, Project Admin, Workspace Admin, or Server Admin role)."
+      }
+    },
+    "conflicting_fencing_token_inputs": {
+      "headers": {
+        "X-Kanban-Fencing-Token": "2"
+      },
+      "request_body": {
+        "fencing_token": 1
+      },
+      "response_status": 422,
+      "response_body": {
+        "type": "urn:kanban:problem:VALIDATION_FAILED",
+        "title": "Validation Failed",
+        "status": 422,
+        "code": "VALIDATION_FAILED",
+        "detail": "Conflicting fencing_token values provided across request inputs",
+        "field": "fencing_token"
+      }
+    }
+  }
+}

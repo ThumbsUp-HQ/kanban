@@ -124,8 +124,16 @@ async def test_lease_service_acquire_and_renew(
         token_scopes=("read", "write"),
         aal_level=1,
     )
-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
+    caller_a = PrincipalContext(
+        principal_id=user_a.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("read", "write"),
+    )
+    caller_b = PrincipalContext(
+        principal_id=user_b.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("read", "write"),
+    )
 
     # 1. Invalid TTL checks
     async with factory.session(ctx_a) as session:
@@ -210,10 +218,21 @@ async def test_lease_service_heartbeat_and_release(
         token_scopes=("admin",),
         aal_level=2,
     )
-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
+    caller_a = PrincipalContext(
+        principal_id=user_a.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("read", "write"),
+    )
+    caller_b = PrincipalContext(
+        principal_id=user_b.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("read", "write"),
+    )
     caller_admin = PrincipalContext(
-        principal_id=admin.id, workspace_id=admin.workspace_id, is_server_admin=True
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("session",),
+        is_server_admin=True,
     )
 
     # 1. Acquire lease

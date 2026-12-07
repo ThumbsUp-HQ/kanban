@@ -1,0 +1,1313 @@
+diff --git a/kanban/api/v1/issue_archive.py b/kanban/api/v1/issue_archive.py
+index 63e89fe7..32191d31 100644
+--- a/kanban/api/v1/issue_archive.py
++++ b/kanban/api/v1/issue_archive.py
+@@ -4,13 +4,14 @@ from __future__ import annotations
+ 
+ from typing import Annotated
+ 
+-from fastapi import APIRouter, Depends
++from fastapi import APIRouter, Depends, Header, Query
+ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.issues import IssueResponse
++from kanban.issues.lease_service import resolve_fencing_token
+ from kanban.services import issue_archive as svc
+ 
+ router = APIRouter(tags=["issues"])
+@@ -32,6 +33,10 @@ class IssueUnarchiveRequest(BaseModel):
+         default=False,
+         description="Whether unarchive was invoked as an administrative override",
+     )
++    fencing_token: int | None = Field(
++        default=None,
++        description="Optional lease fencing token for concurrent mutation protection",
++    )
+ 
+ 
+ @router.post(
+@@ -43,10 +48,13 @@ async def archive_issue(
+     issue_ref: str,
+     caller: Caller,
+     session: Session,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueResponse:
+     """Archive an issue enforcing completed/cancelled state and no open sub-issues."""
+     async with timing_floor(floor_ms=25.0):
+-        res = await svc.archive_issue(session, caller, issue_ref)
++        eff_token = resolve_fencing_token(x_kanban_fencing_token, fencing_token)
++        res = await svc.archive_issue(session, caller, issue_ref, fencing_token=eff_token)
+         await session.commit()
+         return res
+ 
+@@ -56,22 +64,30 @@ async def archive_issue(
+     response_model=IssueResponse,
+     summary="Unarchive an issue",
+ )
+-async def unarchive_issue(
++async def unarchive_issue(  # noqa: PLR0913, PLR0917
+     issue_ref: str,
+     caller: Caller,
+     session: Session,
+     body: IssueUnarchiveRequest | None = None,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueResponse:
+     """Unarchive an archived issue restoring active board state and workflow participation."""
+     async with timing_floor(floor_ms=25.0):
+         reason = body.reason if body else None
+         admin_override = body.admin_override if body else False
++        eff_token = resolve_fencing_token(
++            body.fencing_token if body else None,
++            x_kanban_fencing_token,
++            fencing_token,
++        )
+         res = await svc.unarchive_issue(
+             session,
+             caller,
+             issue_ref,
+             reason=reason,
+             admin_override=admin_override,
++            fencing_token=eff_token,
+         )
+         await session.commit()
+         return res
+diff --git a/kanban/api/v1/issue_delete.py b/kanban/api/v1/issue_delete.py
+index 7bbe4abc..3ea2267f 100644
+--- a/kanban/api/v1/issue_delete.py
++++ b/kanban/api/v1/issue_delete.py
+@@ -16,6 +16,7 @@ from kanban.api.v1.schemas.issue_delete import (
+     TrashedObjectList,
+ )
+ from kanban.api.v1.schemas.issues import IssueResponse
++from kanban.issues.lease_service import resolve_fencing_token
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.services import issue_delete as svc
+ from kanban.services.issue_keys import resolve_issue_ref
+@@ -67,15 +68,20 @@ async def delete_preview(
+         }
+     },
+ )
+-async def delete_issue(
++async def delete_issue(  # noqa: PLR0913, PLR0917
+     issue_ref: str,
+     caller: Caller,
+     session: Session,
+     kb_blast_hash: Annotated[str | None, Header(alias="Kb-Blast-Hash")] = None,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueDeleteResponse:
+     """Soft-delete an issue into trash guarded by blast-radius hash concurrency check."""
+     async with timing_floor(floor_ms=25.0):
+-        res = await svc.trash_issue(session, caller, issue_ref, kb_blast_hash)
++        eff_token = resolve_fencing_token(x_kanban_fencing_token, fencing_token)
++        res = await svc.trash_issue(
++            session, caller, issue_ref, kb_blast_hash, fencing_token=eff_token
++        )
+         await session.commit()
+         return res
+ 
+@@ -125,9 +131,12 @@ async def restore_issue(
+     issue_ref: str,
+     caller: Caller,
+     session: Session,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueResponse:
+     """Restore a soft-deleted issue from trash back into active state."""
+     async with timing_floor(floor_ms=25.0):
+-        res = await svc.restore_issue(session, caller, issue_ref)
++        eff_token = resolve_fencing_token(x_kanban_fencing_token, fencing_token)
++        res = await svc.restore_issue(session, caller, issue_ref, fencing_token=eff_token)
+         await session.commit()
+         return res
+diff --git a/kanban/api/v1/issue_move.py b/kanban/api/v1/issue_move.py
+index 1ae45b58..ba4c7555 100644
+--- a/kanban/api/v1/issue_move.py
++++ b/kanban/api/v1/issue_move.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from typing import Annotated
+ 
+-from fastapi import APIRouter, Depends, Response
++from fastapi import APIRouter, Depends, Header, Query, Response
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+@@ -13,6 +13,7 @@ from kanban.api.v1.schemas.issue_move import (
+     IssueMoveRequest,
+     IssueMoveResponse,
+ )
++from kanban.issues.lease_service import resolve_fencing_token
+ from kanban.services.issue_keys import resolve_issue_ref
+ from kanban.services.issue_move import move_issue
+ 
+@@ -28,16 +29,26 @@ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+     response_model_exclude_none=False,
+     summary="Move or reorder an issue on the board",
+ )
+-async def post_issue_move(
++async def post_issue_move(  # noqa: PLR0913, PLR0917
+     issue_ref: str,
+     body: IssueMoveRequest,
+     caller: Caller,
+     session: Session,
+     response: Response,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueMoveResponse:
+     """Move an issue across columns or reorder it within a column (S6.4)."""
+     async with timing_floor(floor_ms=25.0):
+         await resolve_issue_ref(session, caller, issue_ref)
+-        res = await move_issue(session, caller, issue_ref, body, response=response)
++        eff_token = resolve_fencing_token(body.fencing_token, x_kanban_fencing_token, fencing_token)
++        res = await move_issue(
++            session,
++            caller,
++            issue_ref,
++            body,
++            response=response,
++            fencing_token=eff_token,
++        )
+         await session.commit()
+         return res
+diff --git a/kanban/api/v1/issue_workpad.py b/kanban/api/v1/issue_workpad.py
+index bc531067..621ef69e 100644
+--- a/kanban/api/v1/issue_workpad.py
++++ b/kanban/api/v1/issue_workpad.py
+@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.timing import timing_floor
++from kanban.issues.lease_service import resolve_fencing_token
+ from kanban.issues.workpad_service import get_issue_workpad, put_issue_workpad
+ from kanban.security.ratelimit import ISSUE_WORKPAD_RATE_LIMIT, rate_limited
+ 
+@@ -36,6 +37,7 @@ class PutIssueWorkpadRequest(BaseModel):
+ 
+     body_markdown: Annotated[str, Field(max_length=65536)]
+     revision: int | None = None
++    fencing_token: int | None = None
+ 
+ 
+ def _parse_if_match_revision(if_match: str | None, body_revision: int | None) -> int | None:
+@@ -85,22 +87,26 @@ async def api_get_workpad(
+     summary="Update silent agent workpad slot with CAS revision protection",
+     dependencies=[Depends(rate_limited(ISSUE_WORKPAD_RATE_LIMIT, key_func=_principal_rate_key))],
+ )
+-async def api_put_workpad(
++async def api_put_workpad(  # noqa: PLR0913, PLR0917
+     issue_key: str,
+     body: PutIssueWorkpadRequest,
+     caller: Caller,
+     session: Session,
+     if_match: Annotated[str | None, Header()] = None,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> JSONResponse:
+     """Update or create the workpad slot without emitting comments or notifications."""
+     async with timing_floor(floor_ms=25.0):
+         req_revision = _parse_if_match_revision(if_match, body.revision)
++        eff_token = resolve_fencing_token(body.fencing_token, x_kanban_fencing_token, fencing_token)
+         workpad = await put_issue_workpad(
+             session,
+             caller,
+             issue_key,
+             body.body_markdown,
+             if_match_revision=req_revision,
++            fencing_token=eff_token,
+         )
+         await session.commit()
+ 
+diff --git a/kanban/api/v1/issues.py b/kanban/api/v1/issues.py
+index 99d2014f..e6df8d0b 100644
+--- a/kanban/api/v1/issues.py
++++ b/kanban/api/v1/issues.py
+@@ -16,6 +16,7 @@ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException
+ from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.issues import IssueCreate, IssueList, IssuePatch, IssueResponse
++from kanban.issues.lease_service import resolve_fencing_token
+ from kanban.services import issues as svc
+ 
+ router = APIRouter(tags=["issues"])
+@@ -215,11 +216,21 @@ async def patch_issue(  # noqa: PLR0913, PLR0917
+     session: Session,
+     response: Response,
+     if_match: Annotated[str | None, Header()] = None,
++    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
++    fencing_token: Annotated[int | None, Query()] = None,
+ ) -> IssueResponse:
+-    """Update issue fields under description ETag concurrency check."""
++    """Update issue fields under description ETag and lease fencing concurrency checks."""
+     async with timing_floor(floor_ms=25.0):
+         await svc.get_issue_or_404(session, caller, issue_key)
+-        result, new_etag = await svc.update_issue(session, caller, issue_key, body, if_match)
++        eff_token = resolve_fencing_token(body.fencing_token, x_kanban_fencing_token, fencing_token)
++        result, new_etag = await svc.update_issue(
++            session,
++            caller,
++            issue_key,
++            body,
++            if_match,
++            fencing_token=eff_token,
++        )
+         await session.commit()
+         response.headers["ETag"] = new_etag
+         return result
+diff --git a/kanban/api/v1/schemas/issue_move.py b/kanban/api/v1/schemas/issue_move.py
+index e112d137..329998ab 100644
+--- a/kanban/api/v1/schemas/issue_move.py
++++ b/kanban/api/v1/schemas/issue_move.py
+@@ -35,6 +35,10 @@ class IssueMoveRequest(BaseModel):
+         default=False,
+         description="Flag indicating administrative intent to override hard WIP limit.",
+     )
++    fencing_token: int | None = Field(
++        default=None,
++        description="Optional lease fencing token for concurrent mutation protection.",
++    )
+ 
+ 
+ class WipWarning(BaseModel):
+diff --git a/kanban/api/v1/schemas/issues.py b/kanban/api/v1/schemas/issues.py
+index a512bff7..faaa315c 100644
+--- a/kanban/api/v1/schemas/issues.py
++++ b/kanban/api/v1/schemas/issues.py
+@@ -210,6 +210,10 @@ class IssuePatch(BaseModel):
+             "(null clears optional field)"
+         ),
+     )
++    fencing_token: int | None = Field(
++        default=None,
++        description="Optional lease fencing token for concurrent mutation protection",
++    )
+ 
+     @field_validator("label_ids", mode="after")
+     @classmethod
+diff --git a/kanban/issues/lease_service.py b/kanban/issues/lease_service.py
+index 64a9d892..8c32e281 100644
+--- a/kanban/issues/lease_service.py
++++ b/kanban/issues/lease_service.py
+@@ -8,11 +8,12 @@ import datetime as dt
+ import uuid  # noqa: TC003
+ from typing import TYPE_CHECKING, Final
+ 
+-from sqlalchemy import select
++from sqlalchemy import select, text
+ 
+ from database.models.issue_lease import IssueLease
+-from database.models.issues import Issue  # noqa: TC001
++from database.models.issues import Issue
+ from kanban.api.problems import ProblemException
++from kanban.security.permissions import Capability, require_capability
+ from kanban.services.issue_keys import resolve_issue_ref
+ 
+ if TYPE_CHECKING:
+@@ -28,9 +29,28 @@ __all__ = [
+     "get_active_lease",
+     "heartbeat_issue_lease",
+     "release_issue_lease",
++    "resolve_fencing_token",
+     "validate_caller_lease_and_fencing",
+ ]
+ 
++
++def resolve_fencing_token(*tokens: int | None) -> int | None:
++    """Return a single consistent fencing_token across body/header/query inputs."""
++    provided = [t for t in tokens if t is not None]
++    if not provided:
++        return None
++    first = provided[0]
++    if any(t != first for t in provided[1:]):
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail="Conflicting fencing_token values provided across request inputs",
++            field="fencing_token",
++        )
++    return first
++
++
+ DEFAULT_LEASE_TTL_SECONDS: Final[int] = 900
+ MIN_LEASE_TTL_SECONDS: Final[int] = 60
+ MAX_LEASE_TTL_SECONDS: Final[int] = 7200
+@@ -75,10 +95,22 @@ async def acquire_or_renew_issue_lease(
+ ) -> IssueLease:
+     """Atomically acquire or renew exclusive issue lease under row lock and bump fencing token."""
+     _validate_ttl(ttl_seconds)
++    await require_capability(session, caller, issue.id, Capability.EDIT)
+     now = dt.datetime.now(dt.UTC)
+     expires_at = now + dt.timedelta(seconds=ttl_seconds)
+ 
+-    # 1. Lock existing lease row for this issue if present
++    # 1. Lock parent Issue row FOR UPDATE before reading/incrementing fencing_token
++    issue_stmt = (
++        select(Issue)
++        .where(Issue.id == issue.id)
++        .with_for_update()
++        .execution_options(populate_existing=True)
++    )
++    locked_issue = (await session.execute(issue_stmt)).scalars().first()
++    if locked_issue is not None:
++        issue = locked_issue
++
++    # 2. Lock existing lease row for this issue if present
+     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
+     existing_lease = (await session.execute(lease_stmt)).scalars().first()
+ 
+@@ -142,6 +174,7 @@ async def heartbeat_issue_lease(
+     """Extend lease expiration for active lease held by caller."""
+     _validate_ttl(ttl_seconds)
+     issue = await resolve_issue_ref(session, caller, issue_ref)
++    await require_capability(session, caller, issue.id, Capability.EDIT)
+     now = dt.datetime.now(dt.UTC)
+ 
+     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
+@@ -191,19 +224,21 @@ async def release_issue_lease(
+ ) -> bool:
+     """Release active lease on an issue held by caller or admin."""
+     issue = await resolve_issue_ref(session, caller, issue_ref)
++    await require_capability(session, caller, issue.id, Capability.EDIT)
+     lease_stmt = select(IssueLease).where(IssueLease.issue_id == issue.id).with_for_update()
+     lease = (await session.execute(lease_stmt)).scalars().first()
+     if lease is None:
+         return False
+ 
+-    is_admin = bool(
+-        getattr(caller, "is_server_admin", False)
+-        or (hasattr(caller, "token_scopes") and "admin" in caller.token_scopes)
+-        or (
+-            hasattr(caller, "roles")
+-            and any(r in ("SERVER_ADMIN", "WORKSPACE_ADMIN") for r in caller.roles)
++    is_admin = bool(getattr(caller, "is_server_admin", False))
++    if not is_admin:
++        role_stmt = text(
++            "SELECT app_principal_has_role("
++            ":project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])"
++        )
++        is_admin = bool(
++            (await session.execute(role_stmt, {"project_id": issue.project_id})).scalar()
+         )
+-    )
+ 
+     if lease.principal_id != caller.principal_id and not is_admin:
+         raise ProblemException(
+diff --git a/kanban/issues/workpad_service.py b/kanban/issues/workpad_service.py
+index 9477e92e..d251cf1b 100644
+--- a/kanban/issues/workpad_service.py
++++ b/kanban/issues/workpad_service.py
+@@ -13,6 +13,7 @@ from sqlalchemy import select
+ from database.models.issue_workpad import IssueWorkpad
+ from kanban.api.problems import ProblemException
+ from kanban.content.normalize import ContentNormalizeError, normalize_to_markdown
++from kanban.issues.lease_service import validate_caller_lease_and_fencing
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.services.issue_keys import resolve_issue_ref
+ 
+@@ -85,6 +86,7 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
+     body_markdown: str,
+     expected_revision: int | None = None,
+     if_match_revision: int | None = None,
++    fencing_token: int | None = None,
+ ) -> IssueWorkpad:
+     """Create or update silent agent workpad slot with CAS revision protection."""
+     target_rev = expected_revision if expected_revision is not None else if_match_revision
+@@ -95,6 +97,7 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
+         issue.id,
+         Capability.VIEW | Capability.COMMENT | Capability.EDIT,
+     )
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+ 
+     # Validate UTF-8 byte length
+     try:
+diff --git a/kanban/services/issue_archive.py b/kanban/services/issue_archive.py
+index ee51e2d5..1e447aa1 100644
+--- a/kanban/services/issue_archive.py
++++ b/kanban/services/issue_archive.py
+@@ -11,6 +11,7 @@ from sqlalchemy import select
+ from database.models import Issue as IssueModel
+ from database.models import ObjectRecord, Project, WorkflowState
+ from kanban.api.problems import ProblemException, not_found
++from kanban.issues.lease_service import validate_caller_lease_and_fencing
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+ from kanban.services.activity import ActivityEventType, JSONValue, record_activity
+@@ -33,6 +34,8 @@ async def archive_issue(
+     session: AsyncSession,
+     caller: PrincipalContext,
+     issue_ref: str,
++    *,
++    fencing_token: int | None = None,
+ ) -> IssueResponse:
+     """Archive an issue enforcing completion rules and checking for open sub-issues.
+ 
+@@ -55,6 +58,7 @@ async def archive_issue(
+         project_id=issue.project_id,
+         object_readable=True,
+     )
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+ 
+     obj = await session.get(ObjectRecord, issue.id)
+     if obj is None:  # pragma: no cover
+@@ -128,13 +132,14 @@ async def archive_issue(
+     return await serialize_issue(session, caller, issue)
+ 
+ 
+-async def unarchive_issue(
++async def unarchive_issue(  # noqa: PLR0913
+     session: AsyncSession,
+     caller: PrincipalContext,
+     issue_ref: str,
+     *,
+     reason: str | None = None,
+     admin_override: bool = False,
++    fencing_token: int | None = None,
+ ) -> IssueResponse:
+     """Unarchive an issue.
+ 
+@@ -155,6 +160,7 @@ async def unarchive_issue(
+         project_id=issue.project_id,
+         object_readable=True,
+     )
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+ 
+     obj = await session.get(ObjectRecord, issue.id)
+     if obj is None or obj.archived_at is None:
+diff --git a/kanban/services/issue_delete.py b/kanban/services/issue_delete.py
+index ab53a955..f5f2ac45 100644
+--- a/kanban/services/issue_delete.py
++++ b/kanban/services/issue_delete.py
+@@ -28,6 +28,7 @@ from kanban.api.v1.schemas.issue_delete import (
+     TrashedObjectList,
+ )
+ from kanban.api.v1.schemas.issues import IssueResponse, PrioritySummary, StateSummary
++from kanban.issues.lease_service import validate_caller_lease_and_fencing
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import (
+     Capability,
+@@ -194,6 +195,8 @@ async def trash_issue(
+     caller: PrincipalContext,
+     issue_ref: str,
+     blast_hash_header: str | None,
++    *,
++    fencing_token: int | None = None,
+ ) -> IssueDeleteResponse:
+     """Soft-delete an issue into trash after validating blast radius concurrency."""
+     if not blast_hash_header or not blast_hash_header.strip():
+@@ -224,6 +227,7 @@ async def trash_issue(
+         project_id=issue.project_id,
+         object_readable=True,
+     )
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+ 
+     blast = await compute_blast_radius(session, issue.id, for_update=True)
+     if blast_hash_header.strip().lower() != blast.blast_hash.lower():
+@@ -377,6 +381,8 @@ async def restore_issue(
+     session: AsyncSession,
+     caller: PrincipalContext,
+     issue_ref: str,
++    *,
++    fencing_token: int | None = None,
+ ) -> IssueResponse:
+     """Restore a soft-deleted issue from trash back to active state."""
+     issue = await resolve_issue_ref(session, caller, issue_ref, include_deleted=True)
+@@ -389,6 +395,7 @@ async def restore_issue(
+         project_id=issue.project_id,
+         object_readable=True,
+     )
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+ 
+     obj = await session.get(ObjectRecord, issue.id)
+     if obj is None or obj.deleted_at is None:
+diff --git a/kanban/services/issue_move.py b/kanban/services/issue_move.py
+index b9f2cb45..84df8d56 100644
+--- a/kanban/services/issue_move.py
++++ b/kanban/services/issue_move.py
+@@ -11,6 +11,7 @@ from database.models import Issue, ObjectRecord, Project, WorkflowState
+ from kanban.api.problems import ProblemException
+ from kanban.api.v1.schemas.issue_move import IssueMoveRequest, IssueMoveResponse, WipWarning
+ from kanban.content.normalize import normalize_plain_text
++from kanban.issues.lease_service import resolve_fencing_token, validate_caller_lease_and_fencing
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.services.activity import ActivityEventType, record_activity
+@@ -270,13 +271,14 @@ async def _enforce_wip_limits(
+     return wip_warning, wip_overridden, clean_override_reason, resulting_count
+ 
+ 
+-async def move_issue(
++async def move_issue(  # noqa: PLR0913
+     session: AsyncSession,
+     caller: PrincipalContext,
+     issue_ref: str,
+     req: IssueMoveRequest,
+     *,
+     response: Response | None = None,
++    fencing_token: int | None = None,
+ ) -> IssueMoveResponse:
+     """Move an issue to a new board position or column in a single-row mutation."""
+     issue = await resolve_issue_ref(session, caller, issue_ref)
+@@ -302,6 +304,8 @@ async def move_issue(
+         issue.project_id,
+         is_cross_column=is_cross_column,
+     )
++    eff_token = resolve_fencing_token(req.fencing_token, fencing_token)
++    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=eff_token)
+ 
+     # 2. State validation and locking
+     target_state = await _lock_and_validate_target_state(session, issue.project_id, target_state_id)
+diff --git a/kanban/tests/api/test_sec_domain_007.py b/kanban/tests/api/test_sec_domain_007.py
+new file mode 100644
+index 00000000..d281cb2c
+--- /dev/null
++++ b/kanban/tests/api/test_sec_domain_007.py
+@@ -0,0 +1,683 @@
++"""Security tests for KAN-826 / SEC-DOMAIN-007: Agent Lease Fencing & Capability.EDIT."""
++
++from __future__ import annotations
++
++import asyncio
++import datetime as dt
++import uuid
++from typing import TYPE_CHECKING, Any, cast
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models import Issue, IssueLease, WorkflowState
++from database.rls import RLSContext
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.issues.lease_service import (
++    acquire_or_renew_issue_lease,
++    heartbeat_issue_lease,
++    release_issue_lease,
++    resolve_fencing_token,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _state_id(api_env: ApiEnv, project_id: uuid.UUID, group: str) -> uuid.UUID:
++    """Resolve the first workflow state UUID in a given state_group for a project."""
++    await api_env.seed.rollback()
++    row = (
++        await api_env.seed.execute(
++            select(WorkflowState.id)
++            .where(
++                WorkflowState.project_id == project_id,
++                WorkflowState.state_group == group,
++            )
++            .limit(1)
++        )
++    ).first()
++    assert row is not None
++    return uuid.UUID(str(row[0]))
++
++
++async def test_sec_domain_007_case1_authorized_happy_path(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Authorized lease holder mutations and DB-role admin lease release succeed."""
++    ws_admin = await make_user("dom7_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_admin = await make_user("dom7_proj_admin")
++    holder = await make_user("dom7_holder")
++    proj_id = await make_project(
++        "DOM7A",
++        created_by=ws_admin,
++        roles={
++            ws_admin: "PROJECT_ADMIN",
++            proj_admin: "PROJECT_ADMIN",
++            holder: "PROJECT_ADMIN",
++        },
++    )
++
++    done_state_id = await _state_id(api_env, proj_id, "completed")
++    client_admin = as_principal(ws_admin)
++    create_resp = await client_admin.post(
++        "/api/v1/projects/DOM7A/issues",
++        json={"summary": "Authorized lease path", "description_markdown": "Initial"},
++    )
++    assert create_resp.status_code == 201, create_resp.text
++    issue_key = create_resp.json()["key"]
++
++    # Holder acquires lease via begin-work -> fencing_token == 1
++    client_holder = as_principal(holder)
++    bw_resp = await client_holder.post(
++        f"/api/v1/issues/{issue_key}/begin-work",
++        json={"plan_markdown": "Step 1", "ttl_seconds": 300},
++    )
++    assert bw_resp.status_code == 200, bw_resp.text
++    token = bw_resp.json()["fencing_token"]
++    assert token == 1
++
++    # PATCH via body fencing_token, X-Kanban-Fencing-Token header, and query parameter
++    p1 = await client_holder.patch(
++        f"/api/v1/issues/{issue_key}",
++        json={"summary": "Updated via body token", "fencing_token": token},
++    )
++    assert p1.status_code == 200, p1.text
++    assert p1.json()["summary"] == "Updated via body token"
++
++    p2 = await client_holder.patch(
++        f"/api/v1/issues/{issue_key}",
++        headers={"X-Kanban-Fencing-Token": str(token)},
++        json={"summary": "Updated via header token"},
++    )
++    assert p2.status_code == 200, p2.text
++
++    p3 = await client_holder.patch(
++        f"/api/v1/issues/{issue_key}",
++        params={"fencing_token": token},
++        json={"summary": "Updated via query token"},
++    )
++    assert p3.status_code == 200, p3.text
++
++    # Workpad PUT with fencing_token + GET by principal_id
++    wp_resp = await client_holder.put(
++        f"/api/v1/issues/{issue_key}/workpad",
++        json={"body_markdown": "Updated plan", "fencing_token": token},
++    )
++    assert wp_resp.status_code == 200, wp_resp.text
++    wp_get = await client_holder.get(
++        f"/api/v1/issues/{issue_key}/workpad",
++        params={"principal_id": str(holder.id)},
++    )
++    assert wp_get.status_code == 200, wp_get.text
++    assert wp_get.json()["body_markdown"] == "Updated plan"
++
++    # Move issue to terminal completed state with matching fencing_token
++    mv_resp = await client_holder.post(
++        f"/api/v1/issues/{issue_key}/move",
++        json={"target_state_id": str(done_state_id), "fencing_token": token},
++    )
++    assert mv_resp.status_code == 200, mv_resp.text
++
++    # Archive & unarchive by holder with matching fencing_token
++    arc_resp = await client_holder.post(
++        f"/api/v1/issues/{issue_key}/archive",
++        headers={"X-Kanban-Fencing-Token": str(token)},
++    )
++    assert arc_resp.status_code == 200, arc_resp.text
++    assert arc_resp.json()["archived_at"] is not None
++
++    unarc_resp = await client_holder.post(
++        f"/api/v1/issues/{issue_key}/unarchive",
++        json={"reason": "Reopened by holder", "fencing_token": token},
++    )
++    assert unarc_resp.status_code == 200, unarc_resp.text
++    assert unarc_resp.json()["archived_at"] is None
++
++    # Non-holder project admin (relying on app_principal_has_role) releases lease
++    client_proj_admin = as_principal(proj_admin)
++    rel_resp = await client_proj_admin.delete(
++        f"/api/v1/issues/{issue_key}/lease",
++    )
++    assert rel_resp.status_code == 200, rel_resp.text
++    assert rel_resp.json()["released"] is True
++
++    # Delete & restore by admin using valid blast hash when unleased
++    as_principal(ws_admin)
++    prev_resp = await api_env.client.get(f"/api/v1/issues/{issue_key}/delete-preview")
++    assert prev_resp.status_code == 200, prev_resp.text
++    blast_hash = prev_resp.json()["blast_hash"]
++
++    del_resp = await client_admin.delete(
++        f"/api/v1/issues/{issue_key}",
++        headers={"Kb-Blast-Hash": blast_hash},
++    )
++    assert del_resp.status_code == 200, del_resp.text
++
++    rest_resp = await client_admin.post(f"/api/v1/issues/{issue_key}/restore")
++    assert rest_resp.status_code == 200, rest_resp.text
++
++
++async def _assert_viewer_and_outsider_denied(  # noqa: PLR0913, PLR0917
++    factory: Any,  # noqa: ANN401
++    workspace_id: uuid.UUID,
++    key_open: str,
++    issue_open_id: uuid.UUID,
++    issue_done_obj: Issue,
++    viewer: SeededUser,
++    outsider: SeededUser,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify VIEWER lacks EDIT (403) and non-member outsider gets 404."""
++    ctx_viewer = RLSContext(
++        principal_id=viewer.id,
++        workspace_id=workspace_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    caller_viewer = PrincipalContext(
++        principal_id=viewer.id,
++        workspace_id=workspace_id,
++        token_scopes=("session",),
++    )
++    async with factory.session(ctx_viewer) as session:
++        issue_open_row = (
++            await session.execute(select(Issue).where(Issue.id == issue_open_id))
++        ).scalar_one()
++        with pytest.raises(ProblemException) as exc_acq:
++            await acquire_or_renew_issue_lease(session, caller_viewer, issue_open_row)
++        assert exc_acq.value.status == 403
++        assert exc_acq.value.code == "INSUFFICIENT_CAPABILITY"
++
++        with pytest.raises(ProblemException) as exc_hb:
++            await heartbeat_issue_lease(session, caller_viewer, key_open)
++        assert exc_hb.value.status == 403
++
++        with pytest.raises(ProblemException) as exc_rel:
++            await release_issue_lease(session, caller_viewer, key_open)
++        assert exc_rel.value.status == 403
++
++    client_viewer = as_principal(viewer)
++    assert (
++        await client_viewer.post(
++            f"/api/v1/issues/{key_open}/lease/heartbeat",
++            json={"ttl_seconds": 300},
++        )
++    ).status_code == 403
++    assert (await client_viewer.delete(f"/api/v1/issues/{key_open}/lease")).status_code == 403
++
++    # Non-member outsider gets 404 NOT_FOUND on direct lease acquire (anti-enumeration)
++    ctx_outsider = RLSContext(
++        principal_id=outsider.id,
++        workspace_id=workspace_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    caller_outsider = PrincipalContext(
++        principal_id=outsider.id,
++        workspace_id=workspace_id,
++        token_scopes=("session",),
++    )
++    async with factory.session(ctx_outsider) as session:
++        with pytest.raises(ProblemException) as exc_out:
++            await acquire_or_renew_issue_lease(session, caller_outsider, issue_done_obj)
++        assert exc_out.value.status == 404
++
++
++async def _assert_stale_tokens_rejected(  # noqa: PLR0913, PLR0917
++    api_env: ApiEnv,
++    key_open: str,
++    key_done: str,
++    started_state_id: uuid.UUID,
++    blast_hash: str,
++    holder: SeededUser,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify stale fencing_token == 0 fails closed with 409 FENCING_TOKEN_STALE."""
++    as_principal(holder)
++    for method, url, kwargs in (
++        ("PATCH", f"/api/v1/issues/{key_open}", {"json": {"summary": "Stale", "fencing_token": 0}}),
++        (
++            "PATCH",
++            f"/api/v1/issues/{key_open}",
++            {"headers": {"X-Kanban-Fencing-Token": "0"}, "json": {"summary": "Stale header"}},
++        ),
++        (
++            "POST",
++            f"/api/v1/issues/{key_open}/move",
++            {"json": {"target_state_id": str(started_state_id), "fencing_token": 0}},
++        ),
++        (
++            "PUT",
++            f"/api/v1/issues/{key_open}/workpad",
++            {"json": {"body_markdown": "Stale wp", "fencing_token": 0}},
++        ),
++        (
++            "DELETE",
++            f"/api/v1/issues/{key_open}",
++            {"headers": {"Kb-Blast-Hash": blast_hash, "X-Kanban-Fencing-Token": "0"}},
++        ),
++        (
++            "POST",
++            f"/api/v1/issues/{key_done}/unarchive",
++            {"json": {"fencing_token": 0}},
++        ),
++    ):
++        resp = await api_env.client.request(method, url, **kwargs)
++        assert resp.status_code == 409, f"{method} {url}: {resp.text}"
++        assert resp.json()["code"] == "FENCING_TOKEN_STALE"
++
++
++async def _assert_attacker_blocked(  # noqa: PLR0913, PLR0917
++    api_env: ApiEnv,
++    key_open: str,
++    key_done: str,
++    done_state_id: uuid.UUID,
++    blast_hash: str,
++    holder: SeededUser,
++    attacker: SeededUser,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify non-holder attacker fails closed with 409 LEASE_HELD across REST routes."""
++    as_principal(attacker)
++    for method, url, kwargs in (
++        (
++            "PATCH",
++            f"/api/v1/issues/{key_open}",
++            {"json": {"summary": "Hijacked title", "fencing_token": 1}},
++        ),
++        (
++            "POST",
++            f"/api/v1/issues/{key_open}/move",
++            {"json": {"target_state_id": str(done_state_id)}},
++        ),
++        ("POST", f"/api/v1/issues/{key_done}/archive", {}),
++        ("DELETE", f"/api/v1/issues/{key_open}", {"headers": {"Kb-Blast-Hash": blast_hash}}),
++        ("PUT", f"/api/v1/issues/{key_open}/workpad", {"json": {"body_markdown": "Attacker"}}),
++    ):
++        resp = await api_env.client.request(method, url, **kwargs)
++        assert resp.status_code == 409, f"{method} {url}: {resp.text}"
++        assert resp.json()["code"] == "LEASE_HELD"
++
++    as_principal(holder)
++    assert (
++        await api_env.client.post(
++            f"/api/v1/issues/{key_done}/archive",
++            params={"fencing_token": 1},
++        )
++    ).status_code == 200
++    as_principal(attacker)
++    unarc_atk = await api_env.client.post(
++        f"/api/v1/issues/{key_done}/unarchive",
++        json={"reason": "Attempt bypass", "admin_override": True},
++    )
++    assert unarc_atk.status_code == 409
++    assert unarc_atk.json()["code"] == "LEASE_HELD"
++
++
++async def test_sec_domain_007_case2_bypass_closure_and_capability_guards(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Close REST lease bypasses, stale fencing tokens, and VIEWER lease abuse."""
++    admin = await make_user("dom7_c2_admin", workspace_role="WORKSPACE_ADMIN")
++    holder = await make_user("dom7_c2_holder")
++    attacker = await make_user("dom7_c2_attacker")
++    viewer = await make_user("dom7_c2_viewer")
++    outsider = await make_user("dom7_c2_outsider")
++    proj_id = await make_project(
++        "DOM7B",
++        created_by=admin,
++        roles={
++            admin: "PROJECT_ADMIN",
++            holder: "PROJECT_ADMIN",
++            attacker: "PROJECT_ADMIN",
++            viewer: "VIEWER",
++        },
++    )
++
++    done_state_id = await _state_id(api_env, proj_id, "completed")
++    started_state_id = await _state_id(api_env, proj_id, "started")
++
++    client_admin = as_principal(admin)
++    issue_done = (
++        await client_admin.post(
++            "/api/v1/projects/DOM7B/issues",
++            json={
++                "summary": "Leased terminal issue",
++                "description_markdown": "Body",
++                "state_id": str(done_state_id),
++            },
++        )
++    ).json()
++    key_done = issue_done["key"]
++    issue_done_id = uuid.UUID(issue_done["id"])
++
++    issue_open = (
++        await client_admin.post(
++            "/api/v1/projects/DOM7B/issues",
++            json={"summary": "Leased open issue", "description_markdown": "Body"},
++        )
++    ).json()
++    key_open = issue_open["key"]
++    issue_open_id = uuid.UUID(issue_open["id"])
++
++    # Lease issue_open via holder begin-work (fencing_token == 1)
++    client_holder = as_principal(holder)
++    bw = await client_holder.post(
++        f"/api/v1/issues/{key_open}/begin-work",
++        json={"plan_markdown": "Holder active plan", "ttl_seconds": 300},
++    )
++    assert bw.status_code == 200, bw.text
++    assert bw.json()["fencing_token"] == 1
++
++    # Obtain delete blast_hash while leased
++    blast_hash = (await client_admin.get(f"/api/v1/issues/{key_open}/delete-preview")).json()[
++        "blast_hash"
++    ]
++
++    # Also acquire direct lease on issue_done as holder via service
++    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
++    ctx_holder = RLSContext(
++        principal_id=holder.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++        aal_level=1,
++    )
++    caller_holder = PrincipalContext(
++        principal_id=holder.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    async with factory.session(ctx_holder) as session:
++        issue_obj = (
++            await session.execute(select(Issue).where(Issue.id == issue_done_id))
++        ).scalar_one()
++        lease_done = await acquire_or_renew_issue_lease(session, caller_holder, issue_obj)
++        await session.commit()
++        assert lease_done.fencing_token == 1
++
++    await _assert_attacker_blocked(
++        api_env, key_open, key_done, done_state_id, blast_hash, holder, attacker, as_principal
++    )
++    await _assert_stale_tokens_rejected(
++        api_env, key_open, key_done, started_state_id, blast_hash, holder, as_principal
++    )
++
++    # Unarchive & delete issue_done cleanly to check restore LEASE_HELD & stale checks
++    as_principal(holder)
++    assert (
++        await api_env.client.post(
++            f"/api/v1/issues/{key_done}/unarchive",
++            json={"fencing_token": 1},
++        )
++    ).status_code == 200
++    as_principal(admin)
++    done_hash = (await api_env.client.get(f"/api/v1/issues/{key_done}/delete-preview")).json()[
++        "blast_hash"
++    ]
++    as_principal(holder)
++    assert (
++        await api_env.client.delete(
++            f"/api/v1/issues/{key_done}",
++            headers={"Kb-Blast-Hash": done_hash, "X-Kanban-Fencing-Token": "1"},
++        )
++    ).status_code == 200
++    as_principal(attacker)
++    rest_atk = await api_env.client.post(f"/api/v1/issues/{key_done}/restore")
++    assert rest_atk.status_code == 409
++    assert rest_atk.json()["code"] == "LEASE_HELD"
++
++    as_principal(holder)
++    rest_stale = await api_env.client.post(
++        f"/api/v1/issues/{key_done}/restore",
++        headers={"X-Kanban-Fencing-Token": "0"},
++    )
++    assert rest_stale.status_code == 409
++    assert rest_stale.json()["code"] == "FENCING_TOKEN_STALE"
++
++    # Verify original summary on issue_open remained untouched
++    fetched = await api_env.client.get(f"/api/v1/issues/{key_open}")
++    assert fetched.status_code == 200
++    assert fetched.json()["summary"] == "Leased open issue"
++
++    await _assert_viewer_and_outsider_denied(
++        factory,
++        admin.workspace_id,
++        key_open,
++        issue_open_id,
++        issue_obj,
++        viewer,
++        outsider,
++        as_principal,
++    )
++
++
++async def test_sec_domain_007_case3_mode_and_token_input_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3: Unleased omitted-token parity, conflicting input rejection, and expiry recovery."""
++    admin = await make_user("dom7_c3_admin", workspace_role="WORKSPACE_ADMIN")
++    dev_a = await make_user("dom7_c3_deva")
++    dev_b = await make_user("dom7_c3_devb")
++    proj_id = await make_project(
++        "DOM7C",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", dev_a: "PROJECT_ADMIN", dev_b: "MEMBER"},
++    )
++    done_state_id = await _state_id(api_env, proj_id, "completed")
++
++    client_admin = as_principal(admin)
++    issue_key = (
++        await client_admin.post(
++            "/api/v1/projects/DOM7C/issues",
++            json={"summary": "Parity issue", "description_markdown": "Init"},
++        )
++    ).json()["key"]
++
++    # 1. Unleased omitted-token mode works seamlessly across all mutating endpoints
++    client_a = as_principal(dev_a)
++    assert (
++        await client_a.patch(
++            f"/api/v1/issues/{issue_key}",
++            json={"summary": "Unleased patch ok"},
++        )
++    ).status_code == 200
++    assert (
++        await client_a.put(
++            f"/api/v1/issues/{issue_key}/workpad",
++            json={"body_markdown": "Wrong initial rev", "revision": 1},
++        )
++    ).status_code == 412
++    assert (
++        await client_a.put(
++            f"/api/v1/issues/{issue_key}/workpad",
++            json={"body_markdown": "Unleased workpad ok"},
++        )
++    ).status_code == 200
++    assert (
++        await client_a.post(
++            f"/api/v1/issues/{issue_key}/move",
++            json={"target_state_id": str(done_state_id)},
++        )
++    ).status_code == 200
++    assert (await client_a.post(f"/api/v1/issues/{issue_key}/archive")).status_code == 200
++    assert (await client_a.post(f"/api/v1/issues/{issue_key}/unarchive")).status_code == 200
++
++    # 2. Conflicting fencing_token inputs fail closed with 422 VALIDATION_FAILED
++    with pytest.raises(ProblemException) as exc_conf:
++        resolve_fencing_token(1, 2)
++    assert exc_conf.value.status == 422
++
++    conf_resp = await client_a.patch(
++        f"/api/v1/issues/{issue_key}",
++        headers={"X-Kanban-Fencing-Token": "2"},
++        json={"summary": "Conflicting", "fencing_token": 1},
++    )
++    assert conf_resp.status_code == 422
++    assert conf_resp.json()["code"] == "VALIDATION_FAILED"
++
++    # 3. Expiry handover: dev_a token 1 -> expired -> dev_b token 2 -> stale 1 rejected
++    bw_a = await client_a.post(
++        f"/api/v1/issues/{issue_key}/begin-work",
++        json={"plan_markdown": "Plan A", "ttl_seconds": 300},
++    )
++    assert bw_a.status_code == 200
++    assert bw_a.json()["fencing_token"] == 1
++
++    # Force lease expiration in DB via seed session
++    await api_env.seed.rollback()
++    past = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=30)
++    issue_uuid = uuid.UUID(bw_a.json()["id"])
++    await api_env.seed.execute(
++        text("UPDATE issue_leases SET expires_at = :past WHERE issue_id = :iid"),
++        {"past": past, "iid": issue_uuid},
++    )
++    await api_env.seed.commit()
++
++    client_b = as_principal(dev_b)
++    bw_b = await client_b.post(
++        f"/api/v1/issues/{issue_key}/begin-work",
++        json={"plan_markdown": "Plan B", "ttl_seconds": 300},
++    )
++    assert bw_b.status_code == 200, bw_b.text
++    assert bw_b.json()["fencing_token"] == 2
++
++    # Release dev_b's lease so only fencing_token monotonicity matters; dev_a's stale token 1 fails
++    assert (await client_b.delete(f"/api/v1/issues/{issue_key}/lease")).status_code == 200
++    stale_a = await client_a.patch(
++        f"/api/v1/issues/{issue_key}",
++        json={"summary": "Zombie dev_a write", "fencing_token": 1},
++    )
++    assert stale_a.status_code == 409
++    assert stale_a.json()["code"] == "FENCING_TOKEN_STALE"
++
++    # 4. Ingestion channel/provenance parity on POST /issues without fencing_token
++    for hdrs in (
++        {"X-KB-Channel": "import"},
++        {"X-KB-Channel": "intake"},
++        {"X-KB-Provenance-Tier": "public_reporter"},
++    ):
++        resp_ch = await client_a.post(
++            "/api/v1/projects/DOM7C/issues",
++            headers=hdrs,
++            json={"summary": "Channel parity issue", "description_markdown": "Init"},
++        )
++        assert resp_ch.status_code == 201, resp_ch.text
++
++
++async def test_sec_domain_007_case4_row_lock_concurrency_and_rls_isolation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: Parent Issue FOR UPDATE lock refreshes stale fencing_token and serializes races."""
++    admin = await make_user("dom7_c4_admin", workspace_role="WORKSPACE_ADMIN")
++    dev_a = await make_user("dom7_c4_deva")
++    dev_b = await make_user("dom7_c4_devb")
++    await make_project(
++        "DOM7D",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", dev_a: "MEMBER", dev_b: "MEMBER"},
++    )
++
++    client_admin = as_principal(admin)
++    created = (
++        await client_admin.post(
++            "/api/v1/projects/DOM7D/issues",
++            json={"summary": "Concurrency lock test", "description_markdown": "Init"},
++        )
++    ).json()
++    issue_id = uuid.UUID(created["id"])
++
++    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
++    ctx_a = RLSContext(
++        principal_id=dev_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++        aal_level=1,
++    )
++    ctx_b = RLSContext(
++        principal_id=dev_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++        aal_level=1,
++    )
++    caller_a = PrincipalContext(
++        principal_id=dev_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    caller_b = PrincipalContext(
++        principal_id=dev_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++
++    # 1. Stale ORM Issue instance must refresh fencing_token via FOR UPDATE + populate_existing
++    async with factory.session(ctx_a) as sess_a:
++        stale_issue = (await sess_a.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++        assert stale_issue.fencing_token == 0
++
++        # Concurrent committed update bumps DB fencing_token to 5 while sess_a holds stale_issue=0
++        async with factory.session(ctx_b) as sess_b:
++            await sess_b.execute(
++                text("UPDATE issues SET fencing_token = 5 WHERE id = :iid"),
++                {"iid": issue_id},
++            )
++            await sess_b.commit()
++
++        lease_a = await acquire_or_renew_issue_lease(sess_a, caller_a, stale_issue, ttl_seconds=300)
++        await sess_a.commit()
++        assert lease_a.fencing_token == 6
++
++    # Release lease_a so two concurrent acquirers race from clean state
++    async with factory.session(ctx_a) as sess_rel:
++        assert await release_issue_lease(sess_rel, caller_a, str(issue_id)) is True
++        await sess_rel.commit()
++
++    # 2. Concurrent asyncio.gather race across two kanban_app FORCE RLS sessions:
++    #    Parent Issue FOR UPDATE guarantees exactly 1 winner and 1 deterministic 409 LEASE_HELD.
++    async def _try_acquire(ctx: RLSContext, caller: PrincipalContext) -> str:
++        async with factory.session(ctx) as sess:
++            row = (await sess.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++            try:
++                lease = await acquire_or_renew_issue_lease(sess, caller, row, ttl_seconds=300)
++                await sess.commit()
++            except ProblemException as exc:
++                await sess.rollback()
++                return f"ERR:{exc.status}:{exc.code}"
++            else:
++                return f"WON:{lease.fencing_token}"
++
++    outcomes = await asyncio.gather(
++        _try_acquire(ctx_a, caller_a),
++        _try_acquire(ctx_b, caller_b),
++    )
++    assert sorted(outcomes) == ["ERR:409:LEASE_HELD", "WON:7"], outcomes
++
++    # Verify exactly 1 active lease row in DB under RLS
++    async with factory.session(ctx_a) as sess_check:
++        leases = (
++            (await sess_check.execute(select(IssueLease).where(IssueLease.issue_id == issue_id)))
++            .scalars()
++            .all()
++        )
++        assert len(leases) == 1
++        assert leases[0].fencing_token == 7
+diff --git a/kanban/tests/issues/test_issue_leases_and_fencing.py b/kanban/tests/issues/test_issue_leases_and_fencing.py
+index 86049fbc..afa720e6 100644
+--- a/kanban/tests/issues/test_issue_leases_and_fencing.py
++++ b/kanban/tests/issues/test_issue_leases_and_fencing.py
+@@ -124,8 +124,16 @@ async def test_lease_service_acquire_and_renew(
+         token_scopes=("read", "write"),
+         aal_level=1,
+     )
+-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
+-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
++    caller_a = PrincipalContext(
++        principal_id=user_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    caller_b = PrincipalContext(
++        principal_id=user_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
+ 
+     # 1. Invalid TTL checks
+     async with factory.session(ctx_a) as session:
+@@ -210,10 +218,21 @@ async def test_lease_service_heartbeat_and_release(
+         token_scopes=("admin",),
+         aal_level=2,
+     )
+-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
+-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
++    caller_a = PrincipalContext(
++        principal_id=user_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    caller_b = PrincipalContext(
++        principal_id=user_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
+     caller_admin = PrincipalContext(
+-        principal_id=admin.id, workspace_id=admin.workspace_id, is_server_admin=True
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("session",),
++        is_server_admin=True,
+     )
+ 
+     # 1. Acquire lease
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index ae402315..2229aef8 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -1068,6 +1068,7 @@ class GateCoordinator:
+             lease_caller = PrincipalContext(
+                 principal_id=execution.invoking_principal_id,
+                 workspace_id=execution.workspace_id,
++                token_scopes=("session",),
+                 is_server_admin=True,
+             )
+             try:

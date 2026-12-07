@@ -16,6 +16,7 @@ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.issues import IssueCreate, IssueList, IssuePatch, IssueResponse
+from kanban.issues.lease_service import resolve_fencing_token
 from kanban.services import issues as svc
 
 router = APIRouter(tags=["issues"])
@@ -215,11 +216,21 @@ async def patch_issue(  # noqa: PLR0913, PLR0917
     session: Session,
     response: Response,
     if_match: Annotated[str | None, Header()] = None,
+    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
+    fencing_token: Annotated[int | None, Query()] = None,
 ) -> IssueResponse:
-    """Update issue fields under description ETag concurrency check."""
+    """Update issue fields under description ETag and lease fencing concurrency checks."""
     async with timing_floor(floor_ms=25.0):
         await svc.get_issue_or_404(session, caller, issue_key)
-        result, new_etag = await svc.update_issue(session, caller, issue_key, body, if_match)
+        eff_token = resolve_fencing_token(body.fencing_token, x_kanban_fencing_token, fencing_token)
+        result, new_etag = await svc.update_issue(
+            session,
+            caller,
+            issue_key,
+            body,
+            if_match,
+            fencing_token=eff_token,
+        )
         await session.commit()
         response.headers["ETag"] = new_etag
         return result

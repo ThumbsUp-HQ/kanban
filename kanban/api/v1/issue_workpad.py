@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.timing import timing_floor
+from kanban.issues.lease_service import resolve_fencing_token
 from kanban.issues.workpad_service import get_issue_workpad, put_issue_workpad
 from kanban.security.ratelimit import ISSUE_WORKPAD_RATE_LIMIT, rate_limited
 
@@ -36,6 +37,7 @@ class PutIssueWorkpadRequest(BaseModel):
 
     body_markdown: Annotated[str, Field(max_length=65536)]
     revision: int | None = None
+    fencing_token: int | None = None
 
 
 def _parse_if_match_revision(if_match: str | None, body_revision: int | None) -> int | None:
@@ -85,22 +87,26 @@ async def api_get_workpad(
     summary="Update silent agent workpad slot with CAS revision protection",
     dependencies=[Depends(rate_limited(ISSUE_WORKPAD_RATE_LIMIT, key_func=_principal_rate_key))],
 )
-async def api_put_workpad(
+async def api_put_workpad(  # noqa: PLR0913, PLR0917
     issue_key: str,
     body: PutIssueWorkpadRequest,
     caller: Caller,
     session: Session,
     if_match: Annotated[str | None, Header()] = None,
+    x_kanban_fencing_token: Annotated[int | None, Header(alias="X-Kanban-Fencing-Token")] = None,
+    fencing_token: Annotated[int | None, Query()] = None,
 ) -> JSONResponse:
     """Update or create the workpad slot without emitting comments or notifications."""
     async with timing_floor(floor_ms=25.0):
         req_revision = _parse_if_match_revision(if_match, body.revision)
+        eff_token = resolve_fencing_token(body.fencing_token, x_kanban_fencing_token, fencing_token)
         workpad = await put_issue_workpad(
             session,
             caller,
             issue_key,
             body.body_markdown,
             if_match_revision=req_revision,
+            fencing_token=eff_token,
         )
         await session.commit()
 

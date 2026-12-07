@@ -35,6 +35,10 @@ class IssueMoveRequest(BaseModel):
         default=False,
         description="Flag indicating administrative intent to override hard WIP limit.",
     )
+    fencing_token: int | None = Field(
+        default=None,
+        description="Optional lease fencing token for concurrent mutation protection.",
+    )
 
 
 class WipWarning(BaseModel):
