@@ -1,0 +1,8 @@
+cf7f4c15394f10b284c8b68f3a67e61dfbe029e1257de6bf46e845f6de37d5fc  kanban/api/v1/webhooks_scm.py
+059aeb9d9ac3933103f71358cbad8675f89ef1c71073a00a207b6b993d8a3c5f  kanban/tests/api/test_sec_cntweb_001.py
+14642802495ebc009c1609c6c9b30d6e344a655dc12460f52a4cf9d67649ae8d  docs/qa/KAN-733/git-diff.patch
+9477299ecdfc97b417ba87a220f9f294dd62e198f3dd0c6d5bcdb4c6cf411089  docs/qa/KAN-733/unit-test-results.txt
+ccd85e9698f622566ac088970ea94362eaf207181e058a8295da5c81a49b7025  docs/qa/KAN-733/build-check.txt
+ccd85e9698f622566ac088970ea94362eaf207181e058a8295da5c81a49b7025  docs/qa/KAN-733/build-or-typecheck.txt
+e419bb6bb043141c0abc1f28ab993978c816ec333273f38113a24eb36025d56a  docs/qa/KAN-733/contract-sample.json
+fa42a753a4dbe365c31e9ff7feb5ad56a757422bba037e8fc9a2d93341d84793  docs/qa/KAN-733/message-to-reality-checker.md

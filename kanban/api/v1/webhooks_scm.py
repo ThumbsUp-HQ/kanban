@@ -9,19 +9,26 @@ import hmac
 import json
 import logging
 import re
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import text
 
 from database.session import RLSContext, RLSSessionFactory
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
+from kanban.content.html_to_gfm import is_safe_url
+from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
+from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import KekProvider, SealedSecret, StaticKekProvider, open_bound
+from kanban.security.ratelimit import RateLimitPolicy, rate_limited
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -30,7 +37,29 @@ router = APIRouter(prefix="/webhooks/git", tags=["webhooks-scm"])
 
 MAX_PAYLOAD_BYTES: Final[int] = 1_048_576  # 1 MiB limit
 ENVELOPE_HEADER_SIZE: Final[int] = 2
+MAX_COMMITS_PER_DELIVERY: Final[int] = 50
+MAX_KEYS_PER_ARTIFACT: Final[int] = 20
+MAX_UNIQUE_KEYS_PER_DELIVERY: Final[int] = 100
+MAX_ARTIFACT_TITLE_LEN: Final[int] = 255
+MAX_COMMIT_TITLE_LEN: Final[int] = 200
+MAX_STATE_LEN: Final[int] = 64
+MAX_SHA_LEN: Final[int] = 128
+MAX_EXTERNAL_ID_LEN: Final[int] = 255
+_CTL_OR_SPACE_MAX: Final[int] = 32
+_DEL_CODE_POINT: Final[int] = 127
 KEY_RE: Final[re.Pattern[str]] = re.compile(r"\b([A-Z][A-Z0-9_]{1,15}-\d+)\b")
+
+SCM_WEBHOOK_IP: Final[RateLimitPolicy] = RateLimitPolicy(
+    name="scm_webhook_ip",
+    limit=120,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+
+def _resolve_webhook_ip_key(request: Request) -> Sequence[str]:
+    """Resolve spoof-resistant client IP key for inbound SCM webhook rate limiting."""
+    return [resolve_client_ip(request)]
 
 
 @dataclass(frozen=True)
@@ -263,61 +292,162 @@ def _unseal_webhook_secret(binding_row: dict[str, Any], request: Request) -> byt
     return raw_s
 
 
+def _extract_issue_keys(*texts: str, limit: int = MAX_KEYS_PER_ARTIFACT) -> list[str]:
+    """Extract deduplicated candidate issue keys up to ``limit`` without unbounded allocation."""
+    keys: list[str] = []
+    seen: set[str] = set()
+    for text_val in texts:
+        if not text_val:
+            continue
+        for match in KEY_RE.finditer(text_val):
+            key = match.group(1)
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+                if len(keys) >= limit:
+                    return keys
+    return keys
+
+
+def _sanitize_artifact_url(raw_url: object) -> str:
+    """Validate an SCM artifact URL as strictly HTTPS-only and safe, returning '' if disallowed."""
+    if not isinstance(raw_url, str):
+        return ""
+    candidate = raw_url.strip()
+    if not candidate:
+        return ""
+    if any(ord(ch) <= _CTL_OR_SPACE_MAX or ord(ch) == _DEL_CODE_POINT for ch in candidate):
+        return ""
+    if not is_safe_url(candidate):
+        return ""
+    parsed = urllib.parse.urlsplit(candidate)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        return ""
+    return candidate
+
+
+def _normalize_artifact_title(
+    raw_title: object,
+    fallback: str,
+    *,
+    max_len: int = MAX_ARTIFACT_TITLE_LEN,
+) -> str:
+    """Normalize an untrusted SCM artifact title via ``normalize_plain_text``."""
+    raw_str = raw_title if isinstance(raw_title, str) else ""
+    bounded_raw = raw_str[: max_len * 4]
+    try:
+        cleaned = normalize_plain_text(bounded_raw)[:max_len].strip()
+    except ContentNormalizeError as exc:
+        raise ProblemException(
+            code=exc.code,
+            status=422,
+            title="Invalid Artifact Title",
+            detail="Artifact title failed text normalization",
+        ) from exc
+    if cleaned:
+        return cleaned
+    return normalize_plain_text(fallback)[:max_len].strip()
+
+
+def _extract_non_empty_id(
+    obj: dict[str, Any],
+    *fields: str,
+    allow_int: bool = False,
+) -> str:
+    """Extract a non-empty bounded external identifier from candidate fields."""
+    for field in fields:
+        val = obj.get(field)
+        if isinstance(val, str):
+            stripped = val.strip()
+            if stripped:
+                return stripped[:MAX_EXTERNAL_ID_LEN]
+        elif allow_int and isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            return str(val)[:MAX_EXTERNAL_ID_LEN]
+    return ""
+
+
+def _bounded_optional_str(val: object, max_len: int) -> str | None:
+    """Return bounded string or None when input is absent or non-string."""
+    if isinstance(val, str):
+        stripped = val.strip()
+        return stripped[:max_len] if stripped else None
+    return None
+
+
 def _extract_pr_artifacts(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract PR/MR artifacts from webhook payload."""
     pr_obj = payload.get("pull_request") or payload.get("merge_request")
     if not (pr_obj and isinstance(pr_obj, dict)):
         return []
-    pr_title = pr_obj.get("title", "")
-    pr_body = pr_obj.get("body") or pr_obj.get("description") or ""
+    ext_id = _extract_non_empty_id(pr_obj, "id", "number", "iid", allow_int=True)
+    if not ext_id:
+        return []
+    raw_title = pr_obj.get("title")
+    pr_title = raw_title if isinstance(raw_title, str) else ""
+    raw_body = pr_obj.get("body") or pr_obj.get("description")
+    pr_body = raw_body if isinstance(raw_body, str) else ""
     pr_head = pr_obj.get("head", {}) if isinstance(pr_obj.get("head"), dict) else {}
-    pr_head_ref = pr_head.get("ref", "") or pr_obj.get("source_branch", "")
-    keys = set(KEY_RE.findall(pr_title) + KEY_RE.findall(pr_body) + KEY_RE.findall(pr_head_ref))
+    raw_ref = pr_head.get("ref") or pr_obj.get("source_branch")
+    pr_head_ref = raw_ref if isinstance(raw_ref, str) else ""
+    keys = _extract_issue_keys(pr_title, pr_body, pr_head_ref, limit=MAX_KEYS_PER_ARTIFACT)
     if not keys:
         return []
-    ext_id = str(pr_obj.get("id") or pr_obj.get("number") or pr_obj.get("iid") or "")
+    raw_num = pr_obj.get("number") or pr_obj.get("iid")
+    is_valid_num = isinstance(raw_num, (int, str)) and not isinstance(raw_num, bool)
+    safe_num = raw_num if is_valid_num else None
     return [
         {
             "kind": "pull_request",
             "external_id": ext_id,
-            "title": pr_title or f"PR #{ext_id}",
-            "url": pr_obj.get("html_url") or pr_obj.get("url") or "",
-            "state": pr_obj.get("state"),
-            "head_sha": pr_head.get("sha") or pr_obj.get("sha"),
+            "title": _normalize_artifact_title(pr_title, f"PR #{ext_id}"),
+            "url": _sanitize_artifact_url(pr_obj.get("html_url") or pr_obj.get("url")),
+            "state": _bounded_optional_str(pr_obj.get("state"), MAX_STATE_LEN),
+            "head_sha": _bounded_optional_str(
+                pr_head.get("sha") or pr_obj.get("sha"),
+                MAX_SHA_LEN,
+            ),
             "keys": keys,
             "link_kind": "IMPLEMENTED_IN_PR",
-            "metadata": {"number": pr_obj.get("number") or pr_obj.get("iid")},
+            "metadata": {"number": safe_num},
         }
     ]
 
 
 def _extract_commit_artifacts(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract commit artifacts from webhook payload."""
+    """Extract commit artifacts from webhook payload up to ``MAX_COMMITS_PER_DELIVERY``."""
     commits = payload.get("commits", [])
     if not isinstance(commits, list):
         return []
     artifacts: list[dict[str, Any]] = []
-    for c in commits:
+    for c in commits[:MAX_COMMITS_PER_DELIVERY]:
         if not isinstance(c, dict):
             continue
-        msg = c.get("message", "")
-        keys = set(KEY_RE.findall(msg))
-        if keys:
-            c_id = str(c.get("id") or c.get("sha") or "")
-            first_line = msg.split("\n", 1)[0][:200]
-            artifacts.append(
-                {
-                    "kind": "commit",
-                    "external_id": c_id,
-                    "title": first_line or f"Commit {c_id[:8]}",
-                    "url": c.get("url") or "",
-                    "state": "committed",
-                    "head_sha": c_id,
-                    "keys": keys,
-                    "link_kind": "REFERENCED_BY_COMMIT",
-                    "metadata": {"author": c.get("author")},
-                }
-            )
+        c_id = _extract_non_empty_id(c, "id", "sha")
+        if not c_id:
+            continue
+        raw_msg = c.get("message")
+        msg = raw_msg if isinstance(raw_msg, str) else ""
+        keys = _extract_issue_keys(msg, limit=MAX_KEYS_PER_ARTIFACT)
+        if not keys:
+            continue
+        first_line = msg.split("\n", 1)[0][:MAX_COMMIT_TITLE_LEN]
+        artifacts.append(
+            {
+                "kind": "commit",
+                "external_id": c_id,
+                "title": _normalize_artifact_title(
+                    first_line,
+                    f"Commit {c_id[:8]}",
+                    max_len=MAX_COMMIT_TITLE_LEN,
+                ),
+                "url": _sanitize_artifact_url(c.get("url")),
+                "state": "committed",
+                "head_sha": c_id[:MAX_SHA_LEN],
+                "keys": keys,
+                "link_kind": "REFERENCED_BY_COMMIT",
+                "metadata": {"author": c.get("author")},
+            }
+        )
     return artifacts
 
 
@@ -326,59 +456,101 @@ def _extract_branch_artifacts(payload: dict[str, Any]) -> list[dict[str, Any]]:
     ref = payload.get("ref", "")
     if not (ref and isinstance(ref, str) and ref.startswith("refs/heads/")):
         return []
-    branch_name = ref.removeprefix("refs/heads/")
-    branch_keys = set(KEY_RE.findall(branch_name))
+    branch_name = ref.removeprefix("refs/heads/").strip()
+    if not branch_name:
+        return []
+    branch_keys = _extract_issue_keys(branch_name, limit=MAX_KEYS_PER_ARTIFACT)
     if not branch_keys:
         return []
     repo_dict = payload.get("repository", {}) if isinstance(payload.get("repository"), dict) else {}
-    repo_url = repo_dict.get("html_url", "")
+    raw_repo_url = repo_dict.get("html_url")
+    candidate_url = (
+        f"{raw_repo_url.strip().rstrip('/')}/tree/{branch_name}"
+        if isinstance(raw_repo_url, str) and raw_repo_url.strip()
+        else ""
+    )
     return [
         {
             "kind": "branch",
-            "external_id": branch_name,
-            "title": branch_name,
-            "url": f"{repo_url}/tree/{branch_name}" if repo_url else "",
+            "external_id": branch_name[:MAX_EXTERNAL_ID_LEN],
+            "title": _normalize_artifact_title(branch_name, "branch"),
+            "url": _sanitize_artifact_url(candidate_url),
             "state": "active",
-            "head_sha": payload.get("after"),
+            "head_sha": _bounded_optional_str(payload.get("after"), MAX_SHA_LEN),
             "keys": branch_keys,
             "link_kind": "TRACKED_ON_BRANCH",
-            "metadata": {"ref": ref},
+            "metadata": {"ref": ref[:MAX_ARTIFACT_TITLE_LEN]},
         }
     ]
 
 
 def _extract_artifacts(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract all relevant Git artifacts referencing issue keys."""
-    artifacts: list[dict[str, Any]] = []
-    artifacts.extend(_extract_pr_artifacts(payload))
-    artifacts.extend(_extract_commit_artifacts(payload))
-    artifacts.extend(_extract_branch_artifacts(payload))
-    return artifacts
+    """Extract all relevant Git artifacts referencing issue keys within delivery bounds."""
+    raw_artifacts: list[dict[str, Any]] = []
+    raw_artifacts.extend(_extract_pr_artifacts(payload))
+    raw_artifacts.extend(_extract_commit_artifacts(payload))
+    raw_artifacts.extend(_extract_branch_artifacts(payload))
+
+    bounded: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for art in raw_artifacts:
+        kept_keys: list[str] = []
+        for key in art["keys"]:
+            if key in seen_keys:
+                kept_keys.append(key)
+            elif len(seen_keys) < MAX_UNIQUE_KEYS_PER_DELIVERY:
+                seen_keys.add(key)
+                kept_keys.append(key)
+        if kept_keys:
+            art["keys"] = kept_keys
+            bounded.append(art)
+    return bounded
 
 
 async def _upsert_scm_artifact(
     session: AsyncSession,
     ctx: _WebhookProcessingContext,
     art: dict[str, Any],
-) -> uuid.UUID:
-    """Upsert SCM artifact record and return its object_id."""
-    art_res = await session.execute(
-        text(
-            "SELECT id, object_id FROM scm_artifacts "
-            "WHERE repo_binding_id = :repo_id AND artifact_kind = :kind AND external_id = :ext_id"
-        ),
-        {
-            "repo_id": ctx.binding_id,
-            "kind": art["kind"],
-            "ext_id": art["external_id"],
-        },
-    )
-    art_row = art_res.mappings().one_or_none()
+    *,
+    existing_entry: tuple[uuid.UUID, uuid.UUID] | None = None,
+    skip_lookup: bool = False,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Upsert SCM artifact record and return ``(artifact_id, object_id)``."""
+    ext_id = str(art.get("external_id") or "").strip()
+    if not ext_id:
+        msg = "SCM artifact external_id must be non-empty"
+        raise ProblemException(
+            code="INVALID_ARTIFACT",
+            status=422,
+            title="Invalid Artifact",
+            detail=msg,
+        )
+
+    art_row_pair = existing_entry
+    if art_row_pair is None and not skip_lookup:
+        art_res = await session.execute(
+            text(
+                "SELECT id, object_id FROM scm_artifacts "
+                "WHERE repo_binding_id = :repo_id "
+                "  AND artifact_kind = :kind "
+                "  AND external_id = :ext_id"
+            ),
+            {
+                "repo_id": ctx.binding_id,
+                "kind": art["kind"],
+                "ext_id": ext_id,
+            },
+        )
+        art_row = art_res.mappings().one_or_none()
+        if art_row is not None:
+            r_id = uuid.UUID(str(art_row["id"]))
+            r_obj = uuid.UUID(str(art_row["object_id"])) if art_row["object_id"] else r_id
+            art_row_pair = (r_id, r_obj)
+
     meta_json = json.dumps(art["metadata"])
 
-    if art_row is not None:
-        art_id = uuid.UUID(str(art_row["id"]))
-        art_obj_id = uuid.UUID(str(art_row["object_id"])) if art_row["object_id"] else art_id
+    if art_row_pair is not None:
+        art_id, art_obj_id = art_row_pair
         await session.execute(
             text(
                 "UPDATE scm_artifacts SET "
@@ -395,10 +567,10 @@ async def _upsert_scm_artifact(
                 "meta": meta_json,
             },
         )
-        return art_obj_id
+        return art_id, art_obj_id
 
     art_id = uuid.uuid4()
-    art_ckey = f"scm:{ctx.binding_id}:{art['kind']}:{art['external_id']}"
+    art_ckey = f"scm:{ctx.binding_id}:{art['kind']}:{ext_id}"
     await session.execute(
         text(
             "SELECT register_object("
@@ -409,7 +581,7 @@ async def _upsert_scm_artifact(
             "ws": ctx.workspace_id,
             "proj": ctx.project_id,
             "ckey": art_ckey,
-            "title": art["title"][:255],
+            "title": art["title"][:MAX_ARTIFACT_TITLE_LEN],
             "creator": ctx.creator_id,
             "id": art_id,
         },
@@ -431,7 +603,7 @@ async def _upsert_scm_artifact(
             "proj": ctx.project_id,
             "repo": ctx.binding_id,
             "kind": art["kind"],
-            "ext": art["external_id"],
+            "ext": ext_id,
             "title": art["title"],
             "url": art["url"],
             "state": art.get("state"),
@@ -439,57 +611,99 @@ async def _upsert_scm_artifact(
             "meta": meta_json,
         },
     )
-    return art_id
+    return art_id, art_id
 
 
-async def _link_issue_to_artifact(
+async def _resolve_matching_issues(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    candidate_keys: list[str],
+) -> dict[str, tuple[uuid.UUID, str]]:
+    """Resolve candidate canonical issue keys belonging strictly to ``project_id``."""
+    if not candidate_keys:
+        return {}
+    issue_res = await session.execute(
+        text(
+            "SELECT i.id, o.canonical_key "
+            "FROM issues i "
+            "JOIN objects o ON o.id = i.id "
+            "JOIN projects p ON p.id = i.project_id "
+            "WHERE i.project_id = :proj_id "
+            "  AND split_part(o.canonical_key, '-', 1) = p.identifier "
+            "  AND o.canonical_key = ANY(:keys)"
+        ),
+        {"proj_id": project_id, "keys": candidate_keys},
+    )
+    return {
+        str(row["canonical_key"]): (uuid.UUID(str(row["id"])), str(row["canonical_key"]))
+        for row in issue_res.mappings()
+    }
+
+
+async def _fetch_existing_scm_artifacts(
+    session: AsyncSession,
+    binding_id: uuid.UUID,
+    matched_artifacts: list[tuple[dict[str, Any], list[tuple[uuid.UUID, str]]]],
+) -> dict[tuple[str, str], tuple[uuid.UUID, uuid.UUID]]:
+    """Fetch existing ``scm_artifacts`` rows for candidate kind/external_id pairs."""
+    kind_ext_pairs = list(
+        dict.fromkeys(f"{art['kind']}:{art['external_id']}" for art, _ in matched_artifacts)
+    )
+    existing_res = await session.execute(
+        text(
+            "SELECT id, object_id, artifact_kind, external_id "
+            "FROM scm_artifacts "
+            "WHERE repo_binding_id = :repo_id "
+            "  AND (artifact_kind || ':' || external_id) = ANY(:pairs)"
+        ),
+        {"repo_id": binding_id, "pairs": kind_ext_pairs},
+    )
+    existing_map: dict[tuple[str, str], tuple[uuid.UUID, uuid.UUID]] = {}
+    for row in existing_res.mappings():
+        r_id = uuid.UUID(str(row["id"]))
+        r_obj = uuid.UUID(str(row["object_id"])) if row["object_id"] else r_id
+        existing_map[(str(row["artifact_kind"]), str(row["external_id"]))] = (r_id, r_obj)
+    return existing_map
+
+
+async def _batch_insert_object_links(
     session: AsyncSession,
     ctx: _WebhookProcessingContext,
-    issue_info: tuple[uuid.UUID, str],
-    art_obj_id: uuid.UUID,
-    art: dict[str, Any],
-) -> bool:
-    """Create object_link between issue and artifact if not already exists."""
-    issue_id, issue_key = issue_info
-    link_kind = str(art["link_kind"])
-    art_title = str(art["title"])[:255]
-
-    link_exists = await session.scalar(
-        text(
-            "SELECT 1 FROM object_links "
-            "WHERE source_id = :src AND target_id = :tgt AND link_type = CAST(:ltype AS link_kind)"
-        ),
-        {
-            "src": issue_id,
-            "tgt": art_obj_id,
-            "ltype": link_kind,
-        },
-    )
-    if link_exists:
-        return False
-
-    await session.execute(
+    pending_links: list[tuple[uuid.UUID, uuid.UUID, str, str, str]],
+) -> tuple[int, list[str]]:
+    """Batch-insert missing ``object_links`` rows and return count and linked issue keys."""
+    res_links = await session.execute(
         text(
             "INSERT INTO object_links ("
             "  id, workspace_id, source_id, source_type, target_id, target_type, "
             "  link_type, link_state, source_key_snapshot, target_key_snapshot, created_by_id"
-            ") VALUES ("
-            "  uuidv7(), :ws, :src, CAST('issue' AS object_kind), :tgt, "
-            "  CAST('scm_artifact' AS object_kind), CAST(:ltype AS link_kind), "
-            "  'ACTIVE', :s_key, :t_key, :creator"
-            ")"
+            ") "
+            "SELECT "
+            "  uuidv7(), :ws, v.src_id, CAST('issue' AS object_kind), v.tgt_id, "
+            "  CAST('scm_artifact' AS object_kind), CAST(v.ltype AS link_kind), "
+            "  'ACTIVE', v.s_key, v.t_key, :creator "
+            "FROM unnest("
+            "  CAST(:src_ids AS uuid[]), "
+            "  CAST(:tgt_ids AS uuid[]), "
+            "  CAST(:ltypes AS text[]), "
+            "  CAST(:s_keys AS text[]), "
+            "  CAST(:t_keys AS text[])"
+            ") AS v(src_id, tgt_id, ltype, s_key, t_key) "
+            "ON CONFLICT (source_id, target_id, link_type) DO NOTHING "
+            "RETURNING source_key_snapshot"
         ),
         {
             "ws": ctx.workspace_id,
-            "src": issue_id,
-            "tgt": art_obj_id,
-            "ltype": link_kind,
-            "s_key": issue_key,
-            "t_key": art_title,
             "creator": ctx.creator_id,
+            "src_ids": [p[0] for p in pending_links],
+            "tgt_ids": [p[1] for p in pending_links],
+            "ltypes": [p[2] for p in pending_links],
+            "s_keys": [p[3] for p in pending_links],
+            "t_keys": [p[4] for p in pending_links],
         },
     )
-    return True
+    created_keys = [str(row[0]) for row in res_links.all()]
+    return len(created_keys), created_keys
 
 
 async def _process_artifacts_and_links(
@@ -497,56 +711,62 @@ async def _process_artifacts_and_links(
     ctx: _WebhookProcessingContext,
     artifacts: list[dict[str, Any]],
 ) -> tuple[int, list[str]]:
-    """Process all extracted artifacts and link them to matching issues."""
-    links_created = 0
-    all_linked_keys: list[str] = []
+    """Process extracted artifacts and batch-link them to matching project issues."""
+    if not artifacts:
+        return 0, []
 
+    candidate_keys = list(dict.fromkeys(k for art in artifacts for k in art["keys"]))
+    issue_map = await _resolve_matching_issues(session, ctx.project_id, candidate_keys)
+    if not issue_map:
+        return 0, []
+
+    matched_artifacts: list[tuple[dict[str, Any], list[tuple[uuid.UUID, str]]]] = []
     for art in artifacts:
-        for k in art["keys"]:
-            try:
-                seq_num = int(k.split("-")[-1])
-            except ValueError:
-                continue
+        matched_issues = [issue_map[k] for k in art["keys"] if k in issue_map]
+        if matched_issues:
+            matched_artifacts.append((art, matched_issues))
 
-            issue_res = await session.execute(
-                text(
-                    "SELECT i.id, i.sequence_id, o.canonical_key "
-                    "FROM issues i "
-                    "JOIN objects o ON o.id = i.id "
-                    "WHERE i.project_id = :proj_id AND i.sequence_id = :seq"
-                ),
-                {"proj_id": ctx.project_id, "seq": seq_num},
-            )
-            issue_row = issue_res.mappings().one_or_none()
-            if issue_row is None:
-                continue
+    existing_map = await _fetch_existing_scm_artifacts(
+        session,
+        ctx.binding_id,
+        matched_artifacts,
+    )
 
-            issue_id = uuid.UUID(str(issue_row["id"]))
-            issue_key = str(issue_row["canonical_key"] or k)
+    pending_links: list[tuple[uuid.UUID, uuid.UUID, str, str, str]] = []
+    seen_link_tuples: set[tuple[uuid.UUID, uuid.UUID, str]] = set()
+    for art, matched_issues in matched_artifacts:
+        pair_key = (str(art["kind"]), str(art["external_id"]))
+        art_id, art_obj_id = await _upsert_scm_artifact(
+            session,
+            ctx,
+            art,
+            existing_entry=existing_map.get(pair_key),
+            skip_lookup=True,
+        )
+        existing_map[pair_key] = (art_id, art_obj_id)
 
-            art_obj_id = await _upsert_scm_artifact(session, ctx, art)
+        link_kind = str(art["link_kind"])
+        art_title = str(art["title"])[:MAX_ARTIFACT_TITLE_LEN]
+        for issue_id, issue_key in matched_issues:
+            dedup_key = (issue_id, art_obj_id, link_kind)
+            if dedup_key not in seen_link_tuples:
+                seen_link_tuples.add(dedup_key)
+                pending_links.append((issue_id, art_obj_id, link_kind, issue_key, art_title))
 
-            created = await _link_issue_to_artifact(
-                session,
-                ctx,
-                (issue_id, issue_key),
-                art_obj_id,
-                art,
-            )
-            if created:
-                links_created += 1
-                all_linked_keys.append(issue_key)
-
-    return links_created, all_linked_keys
+    return await _batch_insert_object_links(session, ctx, pending_links)
 
 
-def _validate_payload_size(request: Request, raw_body: bytes) -> None:
-    """Validate request content-length and body size within MAX_PAYLOAD_BYTES."""
+async def _read_bounded_body(
+    request: Request,
+    *,
+    max_bytes: int = MAX_PAYLOAD_BYTES,
+) -> bytes:
+    """Stream request body incrementally and abort immediately if size exceeds ``max_bytes``."""
     cl_header = request.headers.get("content-length")
     if cl_header:
         try:
-            if int(cl_header) > MAX_PAYLOAD_BYTES:
-                msg = f"Payload exceeds limit of {MAX_PAYLOAD_BYTES} bytes"
+            if int(cl_header) > max_bytes:
+                msg = f"Payload exceeds limit of {max_bytes} bytes"
                 raise ProblemException(
                     code="PAYLOAD_TOO_LARGE",
                     status=413,
@@ -556,20 +776,30 @@ def _validate_payload_size(request: Request, raw_body: bytes) -> None:
         except ValueError:
             pass
 
-    if len(raw_body) > MAX_PAYLOAD_BYTES:
-        msg = f"Payload exceeds limit of {MAX_PAYLOAD_BYTES} bytes"
-        raise ProblemException(
-            code="PAYLOAD_TOO_LARGE",
-            status=413,
-            title="Payload Too Large",
-            detail=msg,
-        )
+    chunks: list[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            msg = f"Payload exceeds limit of {max_bytes} bytes"
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=msg,
+            )
+        chunks.append(chunk)
+
+    return b"".join(chunks)
 
 
 @router.post(
     "/{provider}",
     status_code=status.HTTP_200_OK,
     summary="Receive inbound Git forge webhook",
+    dependencies=[
+        Depends(rate_limited(SCM_WEBHOOK_IP, key_func=_resolve_webhook_ip_key)),
+    ],
 )
 async def receive_scm_webhook(
     provider: str,
@@ -588,14 +818,13 @@ async def receive_scm_webhook(
             )
         canonical_provider = "forgejo" if provider_norm == "gitea" else provider_norm
 
-        raw_body = await request.body()
-        _validate_payload_size(request, raw_body)
+        raw_body = await _read_bounded_body(request, max_bytes=MAX_PAYLOAD_BYTES)
 
         delivery_id = _extract_delivery_id(canonical_provider, request, raw_body)
         event_type = _extract_event_type(canonical_provider, request)
 
         try:
-            payload: dict[str, Any] = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            parsed: Any = json.loads(raw_body.decode("utf-8")) if raw_body else {}
         except Exception as exc:
             msg = "Failed to parse request JSON payload"
             raise ProblemException(
@@ -604,6 +833,16 @@ async def receive_scm_webhook(
                 title="Invalid JSON",
                 detail=msg,
             ) from exc
+
+        if not isinstance(parsed, dict):
+            msg = "Webhook JSON payload must be a JSON object"
+            raise ProblemException(
+                code="INVALID_JSON",
+                status=400,
+                title="Invalid JSON",
+                detail=msg,
+            )
+        payload: dict[str, Any] = parsed
 
         session_factory: RLSSessionFactory | None = getattr(
             request.app.state, "session_factory", None
