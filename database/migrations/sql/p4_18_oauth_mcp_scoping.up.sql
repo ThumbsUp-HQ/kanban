@@ -430,18 +430,23 @@ GRANT EXECUTE ON FUNCTION kb_auth_ensure_server_admin_role(UUID, UUID) TO kanban
 
 -- Normalize legacy '0' sort_rank on auth_provider_cards so midpoint_rank never fails
 DO $$
+DECLARE
+    v_prev_role TEXT := current_user;
 BEGIN
     SET LOCAL ROLE kb_auth_owner;
     UPDATE auth_provider_cards SET sort_rank = '0001' WHERE sort_rank ~ '0$';
-    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 EXCEPTION
-    WHEN OTHERS THEN NULL;
+    WHEN OTHERS THEN
+        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 END $$;
 
 -- Update kb_auth.identity_provision_new_user so a bootstrap local_admin_credentials account
 -- with matching verified email binds its first external identity on the card while keeping
 -- the zero auto-merge invariant for all regular user accounts.
 DO $$
+DECLARE
+    v_prev_role TEXT := current_user;
 BEGIN
     SET LOCAL ROLE kb_auth_owner;
     CREATE OR REPLACE FUNCTION kb_auth.identity_provision_new_user(
@@ -539,7 +544,8 @@ BEGIN
     $fn$;
     REVOKE ALL ON FUNCTION kb_auth.identity_provision_new_user(UUID, UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION kb_auth.identity_provision_new_user(UUID, UUID, TEXT, TEXT, TEXT) TO kanban_app;
-    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 EXCEPTION
-    WHEN OTHERS THEN RESET ROLE;
+    WHEN OTHERS THEN
+        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 END $$;

@@ -14,6 +14,7 @@ BEGIN
         REVOKE ALL ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone) FROM kanban_relay;
         REVOKE ALL ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone) FROM kanban_relay;
         REVOKE ALL ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone) FROM kanban_relay;
+        REVOKE USAGE ON SCHEMA public FROM kanban_relay;
     END IF;
 END $$;
 

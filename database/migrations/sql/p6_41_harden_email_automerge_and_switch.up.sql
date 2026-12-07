@@ -6,6 +6,8 @@
 -- 1. Harden kb_auth.identity_provision_new_user: zero implicit email auto-merge
 -- ---------------------------------------------------------------------------
 DO $$
+DECLARE
+    v_prev_role TEXT := current_user;
 BEGIN
     SET LOCAL ROLE kb_auth_owner;
 
@@ -92,10 +94,10 @@ BEGIN
     GRANT EXECUTE ON FUNCTION kb_auth.identity_provision_new_user(UUID, UUID, TEXT, TEXT, TEXT)
         TO kanban_app;
 
-    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 EXCEPTION
     WHEN OTHERS THEN
-        RESET ROLE;
+        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
         RAISE;
 END $$;
 

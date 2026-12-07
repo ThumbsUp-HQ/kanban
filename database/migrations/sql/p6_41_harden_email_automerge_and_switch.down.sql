@@ -135,6 +135,8 @@ GRANT EXECUTE ON FUNCTION public.kb_auth_switch_workspace(uuid, uuid) TO kanban_
 -- 2. Restore kb_auth.identity_provision_new_user to p4_18 state
 -- ---------------------------------------------------------------------------
 DO $$
+DECLARE
+    v_prev_role TEXT := current_user;
 BEGIN
     SET LOCAL ROLE kb_auth_owner;
 
@@ -231,9 +233,9 @@ BEGIN
     REVOKE ALL ON FUNCTION kb_auth.identity_provision_new_user(UUID, UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION kb_auth.identity_provision_new_user(UUID, UUID, TEXT, TEXT, TEXT) TO kanban_app;
 
-    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
 EXCEPTION
     WHEN OTHERS THEN
-        RESET ROLE;
+        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
         RAISE;
 END $$;

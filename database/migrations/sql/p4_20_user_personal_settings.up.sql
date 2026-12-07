@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.user_preferences (
 
 ALTER TABLE public.user_preferences OWNER TO kanban_migrator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_preferences TO kb_auth_owner, kanban_app;
+REVOKE ALL ON TABLE public.user_preferences FROM PUBLIC, app_rls_reader;
 
 -- Enable and Force RLS
 ALTER TABLE public.user_preferences ENABLE ROW LEVEL SECURITY;

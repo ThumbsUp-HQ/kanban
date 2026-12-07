@@ -548,7 +548,9 @@ async def test_workspace_endpoint_admin_checks_and_conflicts(
     # Member session without admin roles
     ctx_member = RLSContext(principal_id=member_id, workspace_id=ws1_id, aal_level=1)
     async with factory.session(ctx_member) as sess_member:
-        caller_member = PrincipalContext(principal_id=member_id, workspace_id=ws1_id)
+        caller_member = PrincipalContext(
+            principal_id=member_id, workspace_id=ws1_id, token_scopes=("session",)
+        )
 
         # 1. Non-admin update -> 403 (workspaces.py:403)
         with pytest.raises(ProblemException) as exc_info:
@@ -574,7 +576,9 @@ async def test_workspace_endpoint_admin_checks_and_conflicts(
     # Admin session
     ctx_admin = RLSContext(principal_id=admin_id, workspace_id=ws1_id, aal_level=1)
     async with factory.session(ctx_admin) as sess_admin:
-        caller_admin = PrincipalContext(principal_id=admin_id, workspace_id=ws1_id)
+        caller_admin = PrincipalContext(
+            principal_id=admin_id, workspace_id=ws1_id, token_scopes=("session",)
+        )
 
         # 4. Non-existent workspace -> 404 (workspaces.py:416)
         fake_ws = uuid.uuid4()
@@ -609,7 +613,9 @@ async def test_workspace_endpoint_admin_checks_and_conflicts(
 
     # 7. Slug update with same slug in fresh session (post-commit) (covers line 440->456 no-op path)
     async with factory.session(ctx_admin) as sess_admin2:
-        caller_admin2 = PrincipalContext(principal_id=admin_id, workspace_id=ws1_id)
+        caller_admin2 = PrincipalContext(
+            principal_id=admin_id, workspace_id=ws1_id, token_scopes=("session",)
+        )
         resp_same_slug = await update_workspace_endpoint(
             ws1_id, UpdateWorkspaceRequest(slug=resp_name.slug), caller_admin2, sess_admin2
         )

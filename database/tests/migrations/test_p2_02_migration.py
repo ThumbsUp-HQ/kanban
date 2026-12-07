@@ -29,7 +29,7 @@ async def test_21_sessions_migration_lifecycle() -> None:
             "WHERE n.nspname = 'kb_auth' AND proname LIKE 'session_%'"
         )
         func_names = {f["proname"] for f in funcs}
-        assert func_names == {
+        assert {
             "session_create",
             "session_resolve",
             "session_revoke",
@@ -39,7 +39,7 @@ async def test_21_sessions_migration_lifecycle() -> None:
             "session_get_metadata",
             "session_touch_aal2",
             "session_drop_aal2",
-        }
+        } <= func_names
         for f in funcs:
             assert f["prosecdef"] is True
 

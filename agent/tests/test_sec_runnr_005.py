@@ -11,6 +11,7 @@ import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -269,6 +270,27 @@ def test_sec_runnr_005_toml_escaping_and_input_boundary_guards(tmp_path: Path) -
         )
 
 
+def _assert_key_uid_mismatch(key_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Assert validate_key_permissions rejects UID mismatch for root and non-root callers."""
+    orig_lstat = Path.lstat
+    real_st = orig_lstat(key_file)
+    fake_nonroot_st = SimpleNamespace(st_mode=real_st.st_mode, st_uid=1000)
+
+    def _lstat_nonroot(self_path: Path) -> object:
+        if self_path == key_file:
+            return fake_nonroot_st
+        return orig_lstat(self_path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "lstat", _lstat_nonroot)
+        mp.setattr(os, "getuid", lambda: 0)
+        with pytest.raises(KeyPermissionsError, match="KEY_OWNER_MISMATCH"):
+            validate_key_permissions(key_file)
+        mp.setattr(os, "getuid", lambda: 999999)
+        with pytest.raises(KeyPermissionsError, match="KEY_OWNER_MISMATCH"):
+            validate_key_permissions(key_file)
+
+
 def test_sec_runnr_005_key_permissions_fail_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -309,14 +331,7 @@ def test_sec_runnr_005_key_permissions_fail_closed(
     key_file.chmod(0o600)
 
     # 6. UID ownership enforcement (root & non-root)
-    monkeypatch.setattr(os, "getuid", lambda: 0)
-    if key_file.stat().st_uid != 0:
-        with pytest.raises(KeyPermissionsError, match="KEY_OWNER_MISMATCH"):
-            validate_key_permissions(key_file)
-    monkeypatch.setattr(os, "getuid", lambda: 999999)
-    with pytest.raises(KeyPermissionsError, match="KEY_OWNER_MISMATCH"):
-        validate_key_permissions(key_file)
-    monkeypatch.undo()
+    _assert_key_uid_mismatch(key_file, monkeypatch)
 
     # 7. World-writable parent dir without sticky bit rejected; with sticky bit allowed
     open_dir = tmp_path / "world-open"

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,12 +15,14 @@ from sqlalchemy import text
 
 from kanban.api.deps import PrincipalContext
 from kanban.custom_fields.manifest import compute_field_manifest_sha256
+from kanban.security.ratelimit.pg import PgRateLimiter
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     import httpx
 
+    from kanban.security.ratelimit.base import RateLimitDecision, RateLimitPolicy
     from kanban.tests.api.conftest import ApiEnv, SeededUser
     from kanban.tests.contract import ContractRecorder
 
@@ -169,8 +172,21 @@ async def test_custom_field_execution_and_cache_flow(  # noqa: PLR0915
     make_user: Callable[..., Awaitable[SeededUser]],
     make_project: Callable[..., Awaitable[uuid.UUID]],
     contract_recorder: ContractRecorder,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test full execution flow: create issue, upload wasm, define field, GET and POST execute."""
+    pinned_now = datetime(2026, 6, 1, 12, 0, 10, tzinfo=UTC)
+    orig_hit = PgRateLimiter.hit
+
+    async def _pinned_hit(
+        self: PgRateLimiter,
+        policy: RateLimitPolicy,
+        key: bytes,
+        now: datetime | None = None,
+    ) -> RateLimitDecision:
+        return await orig_hit(self, policy, key, now=now or pinned_now)
+
+    monkeypatch.setattr(PgRateLimiter, "hit", _pinned_hit)
     admin = await make_user("admin", workspace_role="WORKSPACE_ADMIN")
     _ = await make_project("EXEC", created_by=admin, roles={admin: "PROJECT_ADMIN"})
     client = _as_admin_aal2(api_env, admin)

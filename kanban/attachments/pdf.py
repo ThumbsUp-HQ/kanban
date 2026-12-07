@@ -35,14 +35,30 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import anyio.to_thread
+
+    from kanban.api.problems import ProblemException
+elif __name__ == "__main__":
+
+    class ProblemException(Exception):  # noqa: N818
+        """Lightweight stdlib error avoiding FastAPI/SQLAlchemy imports in child worker."""
+
+        def __init__(self, *, code: str, status: int, title: str, detail: str) -> None:
+            """Store RFC 7807 error metadata for JSON serialization to parent."""
+            super().__init__(detail)
+            self.code = code
+            self.status = status
+            self.title = title
+            self.detail = detail
+else:
+    import anyio.to_thread
+
+    from kanban.api.problems import ProblemException
+
 try:
     import resource
 except ImportError:  # pragma: no cover
     resource = None  # type: ignore[assignment]
-
-import anyio.to_thread
-
-from kanban.api.problems import ProblemException
 
 logger = logging.getLogger(__name__)
 
@@ -590,7 +606,7 @@ def _execute_subprocess(
     preexec_fn: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Execute bounded child subprocess with strict timeout and POSIX resource limits."""
-    cmd = [sys.executable, "-m", "kanban.attachments.pdf"]
+    cmd = [sys.executable, "-S", __file__]
     actual_preexec = preexec_fn
     if actual_preexec is None and sys.platform != "win32":
         actual_preexec = _set_posix_limits

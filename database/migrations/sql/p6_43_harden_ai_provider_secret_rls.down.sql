@@ -41,6 +41,7 @@ DECLARE
     v_grantor text;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
+        REVOKE USAGE ON SCHEMA public FROM kanban_agent_runtime;
         FOR v_grantor IN
             SELECT g.rolname
             FROM pg_auth_members am
@@ -57,4 +58,5 @@ BEGIN
             );
         END LOOP;
     END IF;
+    REVOKE USAGE ON SCHEMA public FROM "agent-runtime";
 END $$;
