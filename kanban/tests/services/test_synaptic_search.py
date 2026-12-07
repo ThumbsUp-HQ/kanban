@@ -211,7 +211,7 @@ async def test_hybrid_search_unindexed_graceful_degradation(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
 
     # Calling search_unified with mode="hybrid" when embeddings table has no rows
     res = await search_unified(api_env.seed, caller, query="zygote", mode="hybrid")
@@ -277,7 +277,7 @@ async def test_hybrid_search_with_embeddings_and_rrf(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
 
     res = await search_unified(api_env.seed, caller, query="HYB-42 synaptic search", mode="hybrid")
 
@@ -358,7 +358,7 @@ async def test_2hop_synaptic_activation_spreading(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
 
     seeds = [
         SynapticSeed(
@@ -511,7 +511,9 @@ async def test_synaptic_zero_oracle_leakage(
     await api_env.seed.commit()
 
     # Calling spread_synaptic_activation as restricted_user
-    caller_restricted = PrincipalContext(principal_id=restricted_user.id, workspace_id=ws_id)
+    caller_restricted = PrincipalContext(
+        principal_id=restricted_user.id, workspace_id=ws_id, token_scopes=("session",)
+    )
 
     seeds = [
         SynapticSeed(
@@ -629,7 +631,7 @@ async def test_hybrid_search_issues_and_knowledge_endpoints(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
 
     # search_issues with hybrid mode and project filter
     issue_req = IssueSearchRequest(query="SUB-5 Micro-Service", mode="hybrid", project="SUB")
@@ -723,7 +725,7 @@ async def test_synaptic_recency_decay(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
     seeds = [
         SynapticSeed(
             object_id=seed_id,
@@ -1041,7 +1043,7 @@ async def test_hybrid_search_vector_only_hydration_and_pagination(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
     with patch("kanban.services.search._get_query_embedding", return_value=test_vec):
         res = await search_issues(
             api_env.seed, caller, IssueSearchRequest(query="Zebra", mode="hybrid")
@@ -1150,7 +1152,7 @@ async def test_hybrid_search_issues_enforces_filters_and_workspace(
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
     with patch("kanban.services.search._get_query_embedding", return_value=test_vec):
         # 1. Unfiltered hybrid search returns both
         res_all = await search_issues(
@@ -1281,7 +1283,7 @@ async def test_search_unified_filters_synaptic_neighbors_to_project(
     )
     await api_env.seed.commit()
 
-    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id)
+    caller = PrincipalContext(principal_id=admin.id, workspace_id=ws_id, token_scopes=("session",))
     with patch("kanban.services.search._get_query_embedding", return_value=test_vec):
         res = await search_unified(
             session=api_env.seed,

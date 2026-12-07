@@ -65,6 +65,7 @@ from kanban.services.snippets import build_anchored_snippet
 from kanban.services.synaptic_rescorer import (
     SynapticSeed,
     exact_identifier_heading_maxsim,
+    filter_authorized_object_ids,
     int8_dot_product,
     quantize_int8,
     reciprocal_rank_fusion,
@@ -724,18 +725,48 @@ async def _query_vector_candidates(  # noqa: PLR0913, PLR0917
         return None
 
 
+async def _resolve_active_workspace_id(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> uuid.UUID:
+    """Resolve active RLS workspace_id without overwriting X-KB-Scope-Workspace."""
+    rls_ctx = session.info.get("rls_context")
+    rls_ws = getattr(rls_ctx, "workspace_id", None) if rls_ctx is not None else None
+    if isinstance(rls_ws, uuid.UUID) and rls_ws != uuid.UUID(int=0):
+        return rls_ws
+
+    raw_guc = await session.scalar(
+        text("SELECT NULLIF(current_setting('app.workspace_id', true), '')")
+    )
+    if raw_guc:
+        try:
+            parsed = uuid.UUID(str(raw_guc))
+        except ValueError:
+            return caller.workspace_id
+        if parsed != uuid.UUID(int=0):
+            return parsed
+    return caller.workspace_id
+
+
 async def _hydrate_object_candidates(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     object_ids: list[uuid.UUID],
     target_kinds: list[str],
+    *,
+    caller: PrincipalContext | None = None,
 ) -> dict[uuid.UUID, _HydratedCandidate]:
-    """Hydrate full entity metadata from database under caller RLS."""
+    """Hydrate full entity metadata from database under caller RLS and explicit-deny checks."""
     if not object_ids:
         return {}
 
+    pset_expr = (
+        "app_effective_principal_set_for(:p_id)"
+        if caller is not None
+        else "app_effective_principal_set()"
+    )
     sql = text(
-        "SELECT "
+        "SELECT "  # noqa: S608
         "  o.id, "
         "  CAST(o.object_type AS text) AS kind, "
         "  o.canonical_key AS key, "
@@ -764,21 +795,22 @@ async def _hydrate_object_candidates(
         "  AND CAST(o.object_type AS text) = ANY(CAST(:kinds AS text[])) "
         "  AND o.deleted_at IS NULL "
         "  AND o.archived_at IS NULL "
-        "  AND EXISTS ( "
-        "    SELECT 1 FROM effective_resource_access era "
+        "  AND ( "
+        "    SELECT ( "
+        "      COALESCE(BIT_OR(era.allow_mask), 0) "
+        "      & (~COALESCE(BIT_OR(era.deny_mask), 0)) "
+        "      & 1 "
+        "    ) = 1 "
+        "    FROM effective_resource_access era "
         "    WHERE era.object_id = o.id "
-        "      AND era.principal_id = ANY(app_effective_principal_set()) "
-        "      AND (era.allow_mask & 1) = 1 "
-        "      AND (era.deny_mask & 1) = 0 "
+        f"      AND era.principal_id = ANY({pset_expr}) "
         "  )"
     )
+    params: dict[str, Any] = {"ids": object_ids, "ws_id": workspace_id, "kinds": target_kinds}
+    if caller is not None:
+        params["p_id"] = caller.principal_id
 
-    rows = (
-        await session.execute(
-            sql,
-            {"ids": object_ids, "ws_id": workspace_id, "kinds": target_kinds},
-        )
-    ).all()
+    rows = (await session.execute(sql, params)).all()
 
     result: dict[uuid.UUID, _HydratedCandidate] = {}
     for r in rows:
@@ -815,6 +847,9 @@ async def _hydrate_object_candidates(
             priority_slug=prio_s,
             workspace_slug=ws_slug,
         )
+    if caller is not None and result:
+        allowed_ids = await filter_authorized_object_ids(session, caller, list(result.keys()))
+        result = {cid: cand for cid, cand in result.items() if cid in allowed_ids}
     return result
 
 
@@ -831,17 +866,11 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
     if query_vector is None:
         return None
 
-    await session.execute(
-        text(
-            "SELECT set_config('app.principal_id', :p_id, true), "
-            "       set_config('app.workspace_id', :ws_id, true)"
-        ),
-        {"p_id": str(caller.principal_id), "ws_id": str(caller.workspace_id)},
-    )
+    active_ws_id = await _resolve_active_workspace_id(session, caller)
 
     vector_hits = await _query_vector_candidates(
         session=session,
-        workspace_id=caller.workspace_id,
+        workspace_id=active_ws_id,
         project_id=project_id,
         target_kinds=target_kinds,
         query_vector=query_vector,
@@ -887,14 +916,20 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
             workspace_slug=getattr(r, "workspace_slug", None),
         )
 
+    # Filter pre-fetched lexical candidates through evaluate_capabilities (OBO/deny/boundary)
+    if hydrated:
+        lex_allowed = await filter_authorized_object_ids(session, caller, list(hydrated.keys()))
+        hydrated = {cid: cand for cid, cand in hydrated.items() if cid in lex_allowed}
+
     # Hydrate any vector candidates not present in lexical rows
     missing_ids = [oid for oid in all_candidate_ids if oid not in hydrated]
     if missing_ids:
         missing_hydrated = await _hydrate_object_candidates(
             session=session,
-            workspace_id=caller.workspace_id,
+            workspace_id=active_ws_id,
             object_ids=missing_ids,
             target_kinds=target_kinds,
+            caller=caller,
         )
         hydrated.update(missing_hydrated)
 
@@ -952,7 +987,7 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
         session=session,
         caller=caller,
         seeds=seeds,
-        workspace_id=caller.workspace_id,
+        workspace_id=active_ws_id,
         max_hops=2,
     )
 
@@ -965,9 +1000,10 @@ async def _execute_hybrid_search_core(  # noqa: C901, PLR0912, PLR0913, PLR0915,
     if new_neighbor_ids:
         new_hydrated = await _hydrate_object_candidates(
             session=session,
-            workspace_id=caller.workspace_id,
+            workspace_id=active_ws_id,
             object_ids=new_neighbor_ids,
             target_kinds=target_kinds,
+            caller=caller,
         )
         if project_id is not None:
             proj_obj = await session.get(Project, project_id)

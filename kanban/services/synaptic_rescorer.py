@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 from sqlalchemy import text
 
+from kanban.security.permissions import Capability, evaluate_capabilities
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -37,6 +39,7 @@ __all__ = [
     "exact_identifier_heading_maxsim",
     "extract_heading_anchors",
     "extract_matryoshka_head",
+    "filter_authorized_object_ids",
     "int8_dot_product",
     "quantize_int8",
     "reciprocal_rank_fusion",
@@ -308,6 +311,20 @@ def _compute_recency_decay(updated_at: dt.datetime | None) -> float:
     return max(0.1, min(1.0, decay))
 
 
+async def filter_authorized_object_ids(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    object_ids: Sequence[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return subset of object_ids where caller holds VIEW via evaluate_capabilities."""
+    authorized: set[uuid.UUID] = set()
+    for oid in dict.fromkeys(object_ids):
+        caps = await evaluate_capabilities(session, caller, oid)
+        if Capability.VIEW in caps:
+            authorized.add(oid)
+    return authorized
+
+
 async def spread_synaptic_activation(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
@@ -317,20 +334,12 @@ async def spread_synaptic_activation(  # noqa: C901, PLR0912, PLR0915
 ) -> dict[uuid.UUID, SynapticActivationResult]:
     """Propagate activation across ACTIVE typed object_links with strict FORCE RLS check.
 
-    Unauthorized neighbors (not matching allow_mask & 1 = 1 and deny_mask & 1 = 0 in ERA)
+    Unauthorized neighbors (failing BIT_OR deny precedence or evaluate_capabilities)
     contribute 0.0 activation and are pruned immediately (zero oracle leakage).
     """
     results: dict[uuid.UUID, SynapticActivationResult] = {}
     if not seeds:
         return results
-
-    await session.execute(
-        text(
-            "SELECT set_config('app.principal_id', :p_id, true), "
-            "       set_config('app.workspace_id', :ws_id, true)"
-        ),
-        {"p_id": str(caller.principal_id), "ws_id": str(workspace_id)},
-    )
 
     # Record direct seed matches
     for s in seeds:
@@ -384,15 +393,19 @@ async def spread_synaptic_activation(  # noqa: C901, PLR0912, PLR0915
             "WHERE (ol.source_id = ANY(CAST(:f_ids AS uuid[])) "
             "       OR ol.target_id = ANY(CAST(:f_ids AS uuid[]))) "
             "  AND ol.workspace_id = :ws_id "
+            "  AND obj.workspace_id = :ws_id "
             "  AND ol.link_state = 'ACTIVE' "
             "  AND obj.deleted_at IS NULL "
             "  AND obj.archived_at IS NULL "
-            "  AND EXISTS ( "
-            "    SELECT 1 FROM effective_resource_access era "
+            "  AND ( "
+            "    SELECT ( "
+            "      COALESCE(BIT_OR(era.allow_mask), 0) "
+            "      & (~COALESCE(BIT_OR(era.deny_mask), 0)) "
+            "      & 1 "
+            "    ) = 1 "
+            "    FROM effective_resource_access era "
             "    WHERE era.object_id = obj.id "
-            "      AND era.principal_id = ANY(app_effective_principal_set()) "
-            "      AND (era.allow_mask & 1) = 1 "
-            "      AND (era.deny_mask & 1) = 0 "
+            "      AND era.principal_id = ANY(app_effective_principal_set_for(:p_id)) "
             "  )"
         )
 
@@ -401,22 +414,31 @@ async def spread_synaptic_activation(  # noqa: C901, PLR0912, PLR0915
                 await session.execute(text("SET LOCAL statement_timeout = '100ms'"))
                 res = await session.execute(
                     query,
-                    {"f_ids": frontier_ids, "ws_id": workspace_id},
+                    {"f_ids": frontier_ids, "p_id": caller.principal_id, "ws_id": workspace_id},
                 )
                 await session.execute(text("SET LOCAL statement_timeout = 0"))
                 rows = res.all()
         except Exception:  # noqa: BLE001
             break
 
+        raw_neighbor_ids = [uuid.UUID(str(r[7])) for r in rows]
+        authorized_neighbors = (
+            await filter_authorized_object_ids(session, caller, raw_neighbor_ids)
+            if raw_neighbor_ids
+            else set()
+        )
+
         next_frontier: list[tuple[uuid.UUID, float, str | None, str | None]] = []
 
         for row in rows:
+            n_id = uuid.UUID(str(row[7]))
+            if n_id not in authorized_neighbors:
+                continue
             src_id = uuid.UUID(str(row[0]))
             tgt_id = uuid.UUID(str(row[2]))
             link_type_str = str(row[4])
             src_key = str(row[5])
             tgt_key = str(row[6])
-            n_id = uuid.UUID(str(row[7]))
             n_type = str(row[8])
             n_key = str(row[9]) if row[9] else None
             n_title = str(row[10]) if row[10] else ""
