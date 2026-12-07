@@ -9,6 +9,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useTransition,
   type JSX,
   type KeyboardEvent,
 } from 'react';
@@ -137,6 +138,7 @@ function LayoutSwitcherInner({
     : 'list';
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [, startTransition] = useTransition();
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -162,17 +164,19 @@ function LayoutSwitcherInner({
 
   const handleSelect = useCallback(
     (opt: LayoutOption) => {
-      onChangeProp?.(opt);
-      if (pathMatch?.[1] && navigateFn && searchParams) {
-        const next = new URLSearchParams(searchParams);
-        next.set('layout', opt);
-        navigateFn(`${pathMatch[1]}/issues?${next.toString()}`);
-      } else if (searchParams && setSearchParams) {
-        const next = new URLSearchParams(searchParams);
-        next.set('layout', opt);
-        setSearchParams(next);
-      }
       setMenuOpen(false);
+      startTransition(() => {
+        onChangeProp?.(opt);
+        if (pathMatch?.[1] && navigateFn && searchParams) {
+          const next = new URLSearchParams(searchParams);
+          next.set('layout', opt);
+          navigateFn(`${pathMatch[1]}/issues?${next.toString()}`);
+        } else if (searchParams && setSearchParams) {
+          const next = new URLSearchParams(searchParams);
+          next.set('layout', opt);
+          setSearchParams(next);
+        }
+      });
     },
     [onChangeProp, pathMatch, navigateFn, searchParams, setSearchParams],
   );

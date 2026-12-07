@@ -17,6 +17,7 @@ import React, {
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { setCsrfToken } from '../../api/client';
+import { resetSessionGuardCache } from './useSessionGuard';
 
 export interface SessionData {
   authenticated: boolean;
@@ -135,6 +136,7 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     } catch {
       // Ignore network errors on logout
     } finally {
+      resetSessionGuardCache();
       setSession(null);
       setCsrfToken(null);
       void navigate('/login', { replace: true });

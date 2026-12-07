@@ -8,7 +8,7 @@
  * - Degrades gracefully in offline unit test environments where endpoints are unmocked.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { setCsrfToken } from '../../api/client';
 import { resolveSafeNext } from './authApi';
@@ -49,6 +49,36 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/help',
   '/share',
 ];
+
+const AUTH_RESET_PATH_PREFIXES: readonly string[] = [
+  '/login',
+  '/setup',
+  '/activate',
+];
+
+let cachedVerifiedSession: SessionGuardState | null = null;
+
+/**
+ * Resets the cached verified session state.
+ * Invoked automatically on logout, 401 responses, and auth route transitions,
+ * and exported for test isolation.
+ */
+export function resetSessionGuardCache(): void {
+  cachedVerifiedSession = null;
+}
+
+function isAuthResetPath(pathname: string): boolean {
+  return AUTH_RESET_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+/* v8 ignore start */
+if (typeof window !== 'undefined') {
+  window.addEventListener('kb:auth-logout', resetSessionGuardCache);
+  window.addEventListener('kb:auth-unauthorized', resetSessionGuardCache);
+}
+/* v8 ignore stop */
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATH_PREFIXES.some(
@@ -102,20 +132,47 @@ export function useSessionGuard(enabled = true): SessionGuardState {
   const loc = useLocation();
   const navFn = useNavigate();
   const pathname = loc.pathname;
-  const search = loc.search;
-
-  const [state, setState] = useState<SessionGuardState>(() => ({
-    status: !enabled || isPublicPath(pathname) || isTestEnvironment() ? 'authenticated' : 'checking',
-    initialized: null,
-    authenticated: null,
-    csrfToken: null,
-    principalId: null,
-    workspaceId: null,
-    aalLevel: 0,
-    mfaPending: false,
-  }));
+  const searchRef = useRef(loc.search);
 
   useEffect(() => {
+    searchRef.current = loc.search;
+  }, [loc.search]);
+
+  const [state, setState] = useState<SessionGuardState>(() => {
+    if (isAuthResetPath(pathname)) {
+      resetSessionGuardCache();
+    }
+    if (!enabled || isPublicPath(pathname)) {
+      return {
+        status: 'authenticated',
+        initialized: null,
+        authenticated: null,
+        csrfToken: null,
+        principalId: null,
+        workspaceId: null,
+        aalLevel: 0,
+        mfaPending: false,
+      };
+    }
+    if (cachedVerifiedSession) {
+      return cachedVerifiedSession;
+    }
+    return {
+      status: isTestEnvironment() ? 'authenticated' : 'checking',
+      initialized: null,
+      authenticated: null,
+      csrfToken: null,
+      principalId: null,
+      workspaceId: null,
+      aalLevel: 0,
+      mfaPending: false,
+    };
+  });
+
+  useEffect(() => {
+    if (isAuthResetPath(pathname)) {
+      resetSessionGuardCache();
+    }
     if (!enabled || isPublicPath(pathname)) {
       return;
     }
@@ -134,6 +191,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
         if (setupRes.ok) {
           const setupData = (await setupRes.json()) as SetupStatusPayload;
           if (setupData.initialized === false) {
+            resetSessionGuardCache();
             setState((prev) => ({
               ...prev,
               status: 'redirecting',
@@ -156,6 +214,33 @@ export function useSessionGuard(enabled = true): SessionGuardState {
           signal: controller.signal,
         });
 
+        if (sessionRes.status === 401) {
+          resetSessionGuardCache();
+          setState({
+            status: 'redirecting',
+            initialized: true,
+            authenticated: false,
+            csrfToken: null,
+            principalId: null,
+            workspaceId: null,
+            aalLevel: 0,
+            mfaPending: false,
+          });
+          /* v8 ignore start */
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+          }
+          /* v8 ignore stop */
+          const currentFullUrl = `${pathname}${searchRef.current}`;
+          const safeNext = resolveSafeNext(currentFullUrl);
+          const loginTarget =
+            safeNext && safeNext !== '/'
+              ? `/login?next=${encodeURIComponent(safeNext)}`
+              : '/login';
+          void navFn(loginTarget, { replace: true });
+          return;
+        }
+
         if (sessionRes.ok) {
           const sessionData = (await sessionRes.json()) as SessionStatusPayload;
           if (typeof sessionData.csrf_token === 'string' && sessionData.csrf_token.length > 0) {
@@ -163,6 +248,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
           }
 
           if (sessionData.authenticated === false) {
+            resetSessionGuardCache();
             setState({
               status: 'redirecting',
               initialized: true,
@@ -178,7 +264,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
               window.dispatchEvent(new CustomEvent('kb:auth-logout'));
             }
             /* v8 ignore stop */
-            const currentFullUrl = `${pathname}${search}`;
+            const currentFullUrl = `${pathname}${searchRef.current}`;
             const safeNext = resolveSafeNext(currentFullUrl);
             const loginTarget =
               safeNext && safeNext !== '/'
@@ -189,6 +275,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
           }
 
           if (sessionData.authenticated === true && sessionData.mfa_pending === true) {
+            resetSessionGuardCache();
             setState({
               status: 'redirecting',
               initialized: true,
@@ -208,7 +295,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
             return;
           }
 
-          setState({
+          const verifiedState: SessionGuardState = {
             status: 'authenticated',
             initialized: true,
             authenticated: true,
@@ -217,7 +304,9 @@ export function useSessionGuard(enabled = true): SessionGuardState {
             workspaceId: sessionData.workspace_id ?? null,
             aalLevel: sessionData.aal_level ?? 1,
             mfaPending: false,
-          });
+          };
+          cachedVerifiedSession = verifiedState;
+          setState(verifiedState);
         }
       } catch {
         // Aborted, offline, or unit-test environment without mocked session endpoints
@@ -229,7 +318,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
     return () => {
       controller.abort();
     };
-  }, [enabled, pathname, search, navFn]);
+  }, [enabled, pathname, navFn]);
 
   return state;
 }

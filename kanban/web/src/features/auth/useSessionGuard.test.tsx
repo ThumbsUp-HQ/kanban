@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import {
   isPublicPath,
   ensureSessionCsrfToken,
+  resetSessionGuardCache,
   useSessionGuard,
 } from './useSessionGuard';
 
@@ -21,10 +22,12 @@ function TestGuardComponent({ enabled = true }: { enabled?: boolean }) {
 
 describe('useSessionGuard & CSRF bootstrap', () => {
   beforeEach(() => {
+    resetSessionGuardCache();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
+    resetSessionGuardCache();
     vi.restoreAllMocks();
   });
 

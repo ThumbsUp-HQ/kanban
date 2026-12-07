@@ -12,7 +12,13 @@ import React, {
   useState,
   type JSX,
 } from 'react';
-import { useQuery, useMutation, useQueryClient, QueryClientContext } from '@tanstack/react-query';
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  QueryClientContext,
+  keepPreviousData,
+} from '@tanstack/react-query';
 import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { qk } from '../api/queryKeys';
 import { announce } from '../api/RealtimeStatus';
@@ -296,6 +302,15 @@ export function ProjectIssuesRoute({
     };
   }, []);
 
+  const handleLayoutChange = useCallback(
+    (nextLayout: ViewLayout) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('layout', nextLayout);
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
   const normalizedLayout: ViewLayout = (
     rawLayout && VALID_LAYOUTS.has(rawLayout.toLowerCase())
       ? rawLayout.toLowerCase()
@@ -330,10 +345,11 @@ export function ProjectIssuesRoute({
   return (
     <div data-testid="route-placeholder" data-route="/projects/:projectKey/issues">
       <IssuesWorkspaceRoute
-        key={`${resolvedProjectKey}-${normalizedLayout}`}
+        key={resolvedProjectKey}
         projectKey={resolvedProjectKey}
         modulesEnabled={modulesEnabled}
         initialLayout={normalizedLayout}
+        onLayoutChange={handleLayoutChange}
         queryClient={queryClient}
         onOpenPeek={handleOpenPeek}
         capabilities={ctx.projectKey ? ctx.capabilities : undefined}
@@ -2107,7 +2123,29 @@ export function ProjectRouteContainer(): JSX.Element {
   const isValidProject = Boolean(projectKey && PROJECT_KEY_REGEX.test(projectKey));
   const isValidIssue = issueKey === undefined || ISSUE_KEY_REGEX.test(issueKey);
 
-  const projectQuery = useQuery({
+  interface ProjectRouteRecord {
+    id?: string;
+    identifier?: string;
+    name?: string;
+    icon_type?: EntityIconType;
+    icon_emoji?: string | null;
+    icon_url?: string | null;
+    workspace_id?: string;
+    workspace_name?: string;
+    workspace_slug?: string;
+    workspace_icon_type?: EntityIconType;
+    workspace_icon_emoji?: string | null;
+    workspace_icon_url?: string | null;
+    modules_enabled?: boolean;
+    feature_overrides?: Record<string, boolean> | null;
+    effective_features?: Partial<ProjectEffectiveFeatures> | null;
+    access_manifest?: AccessManifestData;
+    capabilities?: string[];
+    is_project_admin?: boolean;
+    isNotFound?: boolean;
+  }
+
+  const projectQuery = useQuery<ProjectRouteRecord | null>({
     queryKey: qk.project(projectKey ?? ''),
     queryFn: async ({ signal }) => {
       const res = await fetch(`/api/v1/projects/${projectKey ?? ''}`, {
@@ -2121,28 +2159,18 @@ export function ProjectRouteContainer(): JSX.Element {
         }
         return null;
       }
-      return (await res.json()) as {
-        id?: string;
-        identifier?: string;
-        name?: string;
-        icon_type?: EntityIconType;
-        icon_emoji?: string | null;
-        icon_url?: string | null;
-        workspace_id?: string;
-        workspace_name?: string;
-        workspace_slug?: string;
-        workspace_icon_type?: EntityIconType;
-        workspace_icon_emoji?: string | null;
-        workspace_icon_url?: string | null;
-        modules_enabled?: boolean;
-        feature_overrides?: Record<string, boolean> | null;
-        effective_features?: Partial<ProjectEffectiveFeatures> | null;
-        access_manifest?: AccessManifestData;
-        capabilities?: string[];
-        is_project_admin?: boolean;
-        isNotFound?: boolean;
-      };
+      return (await res.json()) as ProjectRouteRecord;
     },
+    initialData: () => {
+      if (!projectKey) return undefined;
+      const cachedList = queryClient.getQueryData<
+        ProjectRouteRecord[] | { items?: ProjectRouteRecord[] }
+      >(qk.projects());
+      const items = Array.isArray(cachedList) ? cachedList : cachedList?.items;
+      return items?.find((p) => p.identifier === projectKey);
+    },
+    initialDataUpdatedAt: 0,
+    placeholderData: keepPreviousData,
     enabled: isValidProject && isValidIssue,
     staleTime: 60000,
   });
@@ -2176,13 +2204,20 @@ export function ProjectRouteContainer(): JSX.Element {
     modulesEnabled: projectData?.modules_enabled,
   });
   const modulesEnabled = effectiveFeatures.modules;
-  const projectName = projectData?.name ?? 'kanban';
-  const resolvedKey = projectData?.identifier ?? projectKey ?? '';
+  const isMatchingProjectData = Boolean(
+    projectData &&
+      !projectData.isNotFound &&
+      (!projectData.identifier || projectData.identifier === projectKey),
+  );
+  const projectName = (isMatchingProjectData ? projectData?.name : undefined) ?? 'kanban';
+  const resolvedKey = (isMatchingProjectData ? projectData?.identifier : undefined) ?? projectKey ?? '';
   const capabilities = projectData?.capabilities ?? (projectData === null || projectData === undefined ? ['EDIT', 'ADMIN'] : []);
   const isProjectAdmin =
     projectData?.is_project_admin === true ||
     capabilities.includes('ADMIN') ||
     capabilities.includes('PROJECT_ADMIN');
+  const projectLoaded =
+    projectQuery.isFetched || Boolean(projectData && !projectData.isNotFound);
 
   return (
     <ProjectRouteContext.Provider
@@ -2192,7 +2227,7 @@ export function ProjectRouteContainer(): JSX.Element {
         modulesEnabled,
         effectiveFeatures,
         featureOverrides,
-        projectLoaded: projectQuery.isFetched,
+        projectLoaded,
         capabilities,
         isProjectAdmin,
       }}

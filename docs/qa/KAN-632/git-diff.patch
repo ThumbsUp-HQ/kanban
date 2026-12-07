@@ -1,0 +1,1520 @@
+diff --git a/kanban/web/src/api/client.ts b/kanban/web/src/api/client.ts
+index 8b450182..1871c47e 100644
+--- a/kanban/web/src/api/client.ts
++++ b/kanban/web/src/api/client.ts
+@@ -285,6 +285,9 @@ async function executeRequest(
+   let contentType = response.headers.get('content-type') ?? '';
+ 
+   if (!response.ok) {
++    if (response.status === 401 && typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
++    }
+     let problemBody = await readProblemBody(response, contentType);
+ 
+     const problemCode =
+@@ -413,6 +416,9 @@ export async function apiFetch<P extends keyof paths, M extends Method>(
+   const parsed = (await response.json()) as ResponseBody<P, M>;
+   if (resolved === '/api/v1/auth/logout') {
+     setCsrfToken(null);
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++    }
+   } else if (
+     typeof parsed === 'object' &&
+     parsed !== null &&
+diff --git a/kanban/web/src/app/LayoutSwitcher.tsx b/kanban/web/src/app/LayoutSwitcher.tsx
+index 79a69c17..f1f56383 100644
+--- a/kanban/web/src/app/LayoutSwitcher.tsx
++++ b/kanban/web/src/app/LayoutSwitcher.tsx
+@@ -9,6 +9,7 @@ import React, {
+   useMemo,
+   useRef,
+   useState,
++  useTransition,
+   type JSX,
+   type KeyboardEvent,
+ } from 'react';
+@@ -137,6 +138,7 @@ function LayoutSwitcherInner({
+     : 'list';
+ 
+   const [menuOpen, setMenuOpen] = useState(false);
++  const [, startTransition] = useTransition();
+   const containerRef = useRef<HTMLDivElement>(null);
+   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+ 
+@@ -162,17 +164,19 @@ function LayoutSwitcherInner({
+ 
+   const handleSelect = useCallback(
+     (opt: LayoutOption) => {
+-      onChangeProp?.(opt);
+-      if (pathMatch?.[1] && navigateFn && searchParams) {
+-        const next = new URLSearchParams(searchParams);
+-        next.set('layout', opt);
+-        navigateFn(`${pathMatch[1]}/issues?${next.toString()}`);
+-      } else if (searchParams && setSearchParams) {
+-        const next = new URLSearchParams(searchParams);
+-        next.set('layout', opt);
+-        setSearchParams(next);
+-      }
+       setMenuOpen(false);
++      startTransition(() => {
++        onChangeProp?.(opt);
++        if (pathMatch?.[1] && navigateFn && searchParams) {
++          const next = new URLSearchParams(searchParams);
++          next.set('layout', opt);
++          navigateFn(`${pathMatch[1]}/issues?${next.toString()}`);
++        } else if (searchParams && setSearchParams) {
++          const next = new URLSearchParams(searchParams);
++          next.set('layout', opt);
++          setSearchParams(next);
++        }
++      });
+     },
+     [onChangeProp, pathMatch, navigateFn, searchParams, setSearchParams],
+   );
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index c64dc2ce..a99592d2 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -12,7 +12,13 @@ import React, {
+   useState,
+   type JSX,
+ } from 'react';
+-import { useQuery, useMutation, useQueryClient, QueryClientContext } from '@tanstack/react-query';
++import {
++  useQuery,
++  useMutation,
++  useQueryClient,
++  QueryClientContext,
++  keepPreviousData,
++} from '@tanstack/react-query';
+ import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { qk } from '../api/queryKeys';
+ import { announce } from '../api/RealtimeStatus';
+@@ -296,6 +302,15 @@ export function ProjectIssuesRoute({
+     };
+   }, []);
+ 
++  const handleLayoutChange = useCallback(
++    (nextLayout: ViewLayout) => {
++      const next = new URLSearchParams(searchParams);
++      next.set('layout', nextLayout);
++      setSearchParams(next);
++    },
++    [searchParams, setSearchParams],
++  );
++
+   const normalizedLayout: ViewLayout = (
+     rawLayout && VALID_LAYOUTS.has(rawLayout.toLowerCase())
+       ? rawLayout.toLowerCase()
+@@ -330,10 +345,11 @@ export function ProjectIssuesRoute({
+   return (
+     <div data-testid="route-placeholder" data-route="/projects/:projectKey/issues">
+       <IssuesWorkspaceRoute
+-        key={`${resolvedProjectKey}-${normalizedLayout}`}
++        key={resolvedProjectKey}
+         projectKey={resolvedProjectKey}
+         modulesEnabled={modulesEnabled}
+         initialLayout={normalizedLayout}
++        onLayoutChange={handleLayoutChange}
+         queryClient={queryClient}
+         onOpenPeek={handleOpenPeek}
+         capabilities={ctx.projectKey ? ctx.capabilities : undefined}
+@@ -2107,7 +2123,29 @@ export function ProjectRouteContainer(): JSX.Element {
+   const isValidProject = Boolean(projectKey && PROJECT_KEY_REGEX.test(projectKey));
+   const isValidIssue = issueKey === undefined || ISSUE_KEY_REGEX.test(issueKey);
+ 
+-  const projectQuery = useQuery({
++  interface ProjectRouteRecord {
++    id?: string;
++    identifier?: string;
++    name?: string;
++    icon_type?: EntityIconType;
++    icon_emoji?: string | null;
++    icon_url?: string | null;
++    workspace_id?: string;
++    workspace_name?: string;
++    workspace_slug?: string;
++    workspace_icon_type?: EntityIconType;
++    workspace_icon_emoji?: string | null;
++    workspace_icon_url?: string | null;
++    modules_enabled?: boolean;
++    feature_overrides?: Record<string, boolean> | null;
++    effective_features?: Partial<ProjectEffectiveFeatures> | null;
++    access_manifest?: AccessManifestData;
++    capabilities?: string[];
++    is_project_admin?: boolean;
++    isNotFound?: boolean;
++  }
++
++  const projectQuery = useQuery<ProjectRouteRecord | null>({
+     queryKey: qk.project(projectKey ?? ''),
+     queryFn: async ({ signal }) => {
+       const res = await fetch(`/api/v1/projects/${projectKey ?? ''}`, {
+@@ -2121,28 +2159,18 @@ export function ProjectRouteContainer(): JSX.Element {
+         }
+         return null;
+       }
+-      return (await res.json()) as {
+-        id?: string;
+-        identifier?: string;
+-        name?: string;
+-        icon_type?: EntityIconType;
+-        icon_emoji?: string | null;
+-        icon_url?: string | null;
+-        workspace_id?: string;
+-        workspace_name?: string;
+-        workspace_slug?: string;
+-        workspace_icon_type?: EntityIconType;
+-        workspace_icon_emoji?: string | null;
+-        workspace_icon_url?: string | null;
+-        modules_enabled?: boolean;
+-        feature_overrides?: Record<string, boolean> | null;
+-        effective_features?: Partial<ProjectEffectiveFeatures> | null;
+-        access_manifest?: AccessManifestData;
+-        capabilities?: string[];
+-        is_project_admin?: boolean;
+-        isNotFound?: boolean;
+-      };
++      return (await res.json()) as ProjectRouteRecord;
+     },
++    initialData: () => {
++      if (!projectKey) return undefined;
++      const cachedList = queryClient.getQueryData<
++        ProjectRouteRecord[] | { items?: ProjectRouteRecord[] }
++      >(qk.projects());
++      const items = Array.isArray(cachedList) ? cachedList : cachedList?.items;
++      return items?.find((p) => p.identifier === projectKey);
++    },
++    initialDataUpdatedAt: 0,
++    placeholderData: keepPreviousData,
+     enabled: isValidProject && isValidIssue,
+     staleTime: 60000,
+   });
+@@ -2176,13 +2204,20 @@ export function ProjectRouteContainer(): JSX.Element {
+     modulesEnabled: projectData?.modules_enabled,
+   });
+   const modulesEnabled = effectiveFeatures.modules;
+-  const projectName = projectData?.name ?? 'kanban';
+-  const resolvedKey = projectData?.identifier ?? projectKey ?? '';
++  const isMatchingProjectData = Boolean(
++    projectData &&
++      !projectData.isNotFound &&
++      (!projectData.identifier || projectData.identifier === projectKey),
++  );
++  const projectName = (isMatchingProjectData ? projectData?.name : undefined) ?? 'kanban';
++  const resolvedKey = (isMatchingProjectData ? projectData?.identifier : undefined) ?? projectKey ?? '';
+   const capabilities = projectData?.capabilities ?? (projectData === null || projectData === undefined ? ['EDIT', 'ADMIN'] : []);
+   const isProjectAdmin =
+     projectData?.is_project_admin === true ||
+     capabilities.includes('ADMIN') ||
+     capabilities.includes('PROJECT_ADMIN');
++  const projectLoaded =
++    projectQuery.isFetched || Boolean(projectData && !projectData.isNotFound);
+ 
+   return (
+     <ProjectRouteContext.Provider
+@@ -2192,7 +2227,7 @@ export function ProjectRouteContainer(): JSX.Element {
+         modulesEnabled,
+         effectiveFeatures,
+         featureOverrides,
+-        projectLoaded: projectQuery.isFetched,
++        projectLoaded,
+         capabilities,
+         isProjectAdmin,
+       }}
+diff --git a/kanban/web/src/features/auth/AuthContext.tsx b/kanban/web/src/features/auth/AuthContext.tsx
+index 54bec145..39509dde 100644
+--- a/kanban/web/src/features/auth/AuthContext.tsx
++++ b/kanban/web/src/features/auth/AuthContext.tsx
+@@ -17,6 +17,7 @@ import React, {
+ } from 'react';
+ import { useLocation, useNavigate } from 'react-router';
+ import { setCsrfToken } from '../../api/client';
++import { resetSessionGuardCache } from './useSessionGuard';
+ 
+ export interface SessionData {
+   authenticated: boolean;
+@@ -135,6 +136,7 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
+     } catch {
+       // Ignore network errors on logout
+     } finally {
++      resetSessionGuardCache();
+       setSession(null);
+       setCsrfToken(null);
+       void navigate('/login', { replace: true });
+diff --git a/kanban/web/src/features/auth/useSessionGuard.test.tsx b/kanban/web/src/features/auth/useSessionGuard.test.tsx
+index 4980d279..6b8102e6 100644
+--- a/kanban/web/src/features/auth/useSessionGuard.test.tsx
++++ b/kanban/web/src/features/auth/useSessionGuard.test.tsx
+@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
+ import {
+   isPublicPath,
+   ensureSessionCsrfToken,
++  resetSessionGuardCache,
+   useSessionGuard,
+ } from './useSessionGuard';
+ 
+@@ -21,10 +22,12 @@ function TestGuardComponent({ enabled = true }: { enabled?: boolean }) {
+ 
+ describe('useSessionGuard & CSRF bootstrap', () => {
+   beforeEach(() => {
++    resetSessionGuardCache();
+     vi.restoreAllMocks();
+   });
+ 
+   afterEach(() => {
++    resetSessionGuardCache();
+     vi.restoreAllMocks();
+   });
+ 
+diff --git a/kanban/web/src/features/auth/useSessionGuard.ts b/kanban/web/src/features/auth/useSessionGuard.ts
+index d5b73e96..4b45028d 100644
+--- a/kanban/web/src/features/auth/useSessionGuard.ts
++++ b/kanban/web/src/features/auth/useSessionGuard.ts
+@@ -8,7 +8,7 @@
+  * - Degrades gracefully in offline unit test environments where endpoints are unmocked.
+  */
+ 
+-import { useEffect, useState } from 'react';
++import { useEffect, useRef, useState } from 'react';
+ import { useLocation, useNavigate } from 'react-router';
+ import { setCsrfToken } from '../../api/client';
+ import { resolveSafeNext } from './authApi';
+@@ -50,6 +50,36 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
+   '/share',
+ ];
+ 
++const AUTH_RESET_PATH_PREFIXES: readonly string[] = [
++  '/login',
++  '/setup',
++  '/activate',
++];
++
++let cachedVerifiedSession: SessionGuardState | null = null;
++
++/**
++ * Resets the cached verified session state.
++ * Invoked automatically on logout, 401 responses, and auth route transitions,
++ * and exported for test isolation.
++ */
++export function resetSessionGuardCache(): void {
++  cachedVerifiedSession = null;
++}
++
++function isAuthResetPath(pathname: string): boolean {
++  return AUTH_RESET_PATH_PREFIXES.some(
++    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
++  );
++}
++
++/* v8 ignore start */
++if (typeof window !== 'undefined') {
++  window.addEventListener('kb:auth-logout', resetSessionGuardCache);
++  window.addEventListener('kb:auth-unauthorized', resetSessionGuardCache);
++}
++/* v8 ignore stop */
++
+ export function isPublicPath(pathname: string): boolean {
+   return PUBLIC_PATH_PREFIXES.some(
+     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+@@ -102,20 +132,47 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+   const loc = useLocation();
+   const navFn = useNavigate();
+   const pathname = loc.pathname;
+-  const search = loc.search;
+-
+-  const [state, setState] = useState<SessionGuardState>(() => ({
+-    status: !enabled || isPublicPath(pathname) || isTestEnvironment() ? 'authenticated' : 'checking',
+-    initialized: null,
+-    authenticated: null,
+-    csrfToken: null,
+-    principalId: null,
+-    workspaceId: null,
+-    aalLevel: 0,
+-    mfaPending: false,
+-  }));
++  const searchRef = useRef(loc.search);
++
++  useEffect(() => {
++    searchRef.current = loc.search;
++  }, [loc.search]);
++
++  const [state, setState] = useState<SessionGuardState>(() => {
++    if (isAuthResetPath(pathname)) {
++      resetSessionGuardCache();
++    }
++    if (!enabled || isPublicPath(pathname)) {
++      return {
++        status: 'authenticated',
++        initialized: null,
++        authenticated: null,
++        csrfToken: null,
++        principalId: null,
++        workspaceId: null,
++        aalLevel: 0,
++        mfaPending: false,
++      };
++    }
++    if (cachedVerifiedSession) {
++      return cachedVerifiedSession;
++    }
++    return {
++      status: isTestEnvironment() ? 'authenticated' : 'checking',
++      initialized: null,
++      authenticated: null,
++      csrfToken: null,
++      principalId: null,
++      workspaceId: null,
++      aalLevel: 0,
++      mfaPending: false,
++    };
++  });
+ 
+   useEffect(() => {
++    if (isAuthResetPath(pathname)) {
++      resetSessionGuardCache();
++    }
+     if (!enabled || isPublicPath(pathname)) {
+       return;
+     }
+@@ -134,6 +191,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+         if (setupRes.ok) {
+           const setupData = (await setupRes.json()) as SetupStatusPayload;
+           if (setupData.initialized === false) {
++            resetSessionGuardCache();
+             setState((prev) => ({
+               ...prev,
+               status: 'redirecting',
+@@ -156,6 +214,33 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+           signal: controller.signal,
+         });
+ 
++        if (sessionRes.status === 401) {
++          resetSessionGuardCache();
++          setState({
++            status: 'redirecting',
++            initialized: true,
++            authenticated: false,
++            csrfToken: null,
++            principalId: null,
++            workspaceId: null,
++            aalLevel: 0,
++            mfaPending: false,
++          });
++          /* v8 ignore start */
++          if (typeof window !== 'undefined') {
++            window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++          }
++          /* v8 ignore stop */
++          const currentFullUrl = `${pathname}${searchRef.current}`;
++          const safeNext = resolveSafeNext(currentFullUrl);
++          const loginTarget =
++            safeNext && safeNext !== '/'
++              ? `/login?next=${encodeURIComponent(safeNext)}`
++              : '/login';
++          void navFn(loginTarget, { replace: true });
++          return;
++        }
++
+         if (sessionRes.ok) {
+           const sessionData = (await sessionRes.json()) as SessionStatusPayload;
+           if (typeof sessionData.csrf_token === 'string' && sessionData.csrf_token.length > 0) {
+@@ -163,6 +248,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+           }
+ 
+           if (sessionData.authenticated === false) {
++            resetSessionGuardCache();
+             setState({
+               status: 'redirecting',
+               initialized: true,
+@@ -178,7 +264,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+               window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+             }
+             /* v8 ignore stop */
+-            const currentFullUrl = `${pathname}${search}`;
++            const currentFullUrl = `${pathname}${searchRef.current}`;
+             const safeNext = resolveSafeNext(currentFullUrl);
+             const loginTarget =
+               safeNext && safeNext !== '/'
+@@ -189,6 +275,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+           }
+ 
+           if (sessionData.authenticated === true && sessionData.mfa_pending === true) {
++            resetSessionGuardCache();
+             setState({
+               status: 'redirecting',
+               initialized: true,
+@@ -208,7 +295,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+             return;
+           }
+ 
+-          setState({
++          const verifiedState: SessionGuardState = {
+             status: 'authenticated',
+             initialized: true,
+             authenticated: true,
+@@ -217,7 +304,9 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+             workspaceId: sessionData.workspace_id ?? null,
+             aalLevel: sessionData.aal_level ?? 1,
+             mfaPending: false,
+-          });
++          };
++          cachedVerifiedSession = verifiedState;
++          setState(verifiedState);
+         }
+       } catch {
+         // Aborted, offline, or unit-test environment without mocked session endpoints
+@@ -229,7 +318,7 @@ export function useSessionGuard(enabled = true): SessionGuardState {
+     return () => {
+       controller.abort();
+     };
+-  }, [enabled, pathname, search, navFn]);
++  }, [enabled, pathname, navFn]);
+ 
+   return state;
+ }
+diff --git a/kanban/web/src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx b/kanban/web/src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx
+new file mode 100644
+index 00000000..c692d340
+--- /dev/null
++++ b/kanban/web/src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx
+@@ -0,0 +1,844 @@
++import React from 'react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
++import { LayoutSwitcher } from '../../../app/LayoutSwitcher';
++import { ProjectIssuesRoute, ProjectRouteContainer } from '../../../app/routes';
++import { AppShell } from '../../../app/AppShell';
++import { ProjectRouteContext } from '../../../app/ProjectRouteContext';
++import { ThemeProvider } from '../../../theme/ThemeProvider';
++import { IssuesWorkspaceRoute } from '../viewRegistry';
++import {
++  resetSessionGuardCache,
++  useSessionGuard,
++} from '../../auth/useSessionGuard';
++import { qk } from '../../../api/queryKeys';
++import type { IssueItem, StateSummary } from '../viewsApi';
++
++vi.mock('../../drawer-rail/railApi', async () => {
++  const actual = await vi.importActual<Record<string, unknown>>('../../drawer-rail/railApi');
++  return {
++    ...actual,
++    fetchAssigneeSuggestions: vi.fn().mockResolvedValue([]),
++    fetchProjectLabels: vi.fn().mockResolvedValue([]),
++    fetchProjectCycles: vi.fn().mockResolvedValue([]),
++    fetchProjectModules: vi.fn().mockResolvedValue([]),
++  };
++});
++
++const STATE_BACKLOG: StateSummary = {
++  id: 'st-backlog',
++  name: 'Backlog',
++  group: 'backlog',
++  sort_order: 1,
++};
++const STATE_TODO: StateSummary = {
++  id: 'st-todo',
++  name: 'Todo',
++  group: 'unstarted',
++  sort_order: 2,
++  is_default: true,
++};
++const STATE_PROGRESS: StateSummary = {
++  id: 'st-progress',
++  name: 'In Progress',
++  group: 'started',
++  sort_order: 3,
++};
++const STATE_DONE: StateSummary = {
++  id: 'st-done',
++  name: 'Done',
++  group: 'completed',
++  sort_order: 4,
++};
++
++const WORKFLOW_STATES: StateSummary[] = [
++  STATE_BACKLOG,
++  STATE_TODO,
++  STATE_PROGRESS,
++  STATE_DONE,
++];
++
++function buildMultiPageIssues(count = 135): IssueItem[] {
++  const items: IssueItem[] = [];
++  for (let i = 1; i <= count; i += 1) {
++    const state =
++      i <= 50
++        ? STATE_TODO
++        : i <= 105
++          ? STATE_PROGRESS
++          : STATE_BACKLOG;
++    items.push({
++      id: `issue-id-${String(i)}`,
++      key: `KAN-${String(i)}`,
++      summary: `Work item ${String(i)}`,
++      state,
++      priority: { slug: 'medium', label: 'Medium', emoji: '🔹' },
++      board_rank: String(i).padStart(6, '0'),
++      updated_at: new Date(2026, 0, 1, 0, 0, i).toISOString(),
++    });
++  }
++  return items;
++}
++
++function createGate(): {
++  promise: Promise<boolean>;
++  release: () => void;
++} {
++  let resolveFn!: (value: boolean) => void;
++  const promise = new Promise<boolean>((resolve) => {
++    resolveFn = resolve;
++  });
++  return {
++    promise,
++    release: () => {
++      resolveFn(true);
++    },
++  };
++}
++
++function makePaginatedFetch(
++  dataset: IssueItem[],
++  opts?: {
++    onIssuesFetch?: (pageIndex: number) => void;
++    page2Gate?: () => Promise<boolean>;
++    states?: StateSummary[];
++    views?: unknown[];
++  },
++): typeof fetch {
++  const pageSize = 100;
++  return vi.fn(async (input: string | URL | Request) => {
++    const urlStr =
++      typeof input === 'string'
++        ? input
++        : input instanceof URL
++          ? input.toString()
++          : input.url;
++
++    if (urlStr.includes('/api/v1/setup/status')) {
++      return new Response(JSON.stringify({ initialized: true }), { status: 200 });
++    }
++    if (urlStr.includes('/api/v1/auth/session')) {
++      return new Response(
++        JSON.stringify({
++          authenticated: true,
++          mfa_pending: false,
++          principal_id: 'prin-1',
++          workspace_id: 'ws-1',
++          aal_level: 2,
++          csrf_token: 'csrf-tok-1',
++        }),
++        { status: 200 },
++      );
++    }
++    if (urlStr.includes('/api/v1/auth/me')) {
++      return new Response(
++        JSON.stringify({
++          id: 'prin-1',
++          handle: 'adam',
++          display_name: 'Adam',
++          workspace_role: 'WORKSPACE_ADMIN',
++          is_workspace_admin: true,
++        }),
++        { status: 200 },
++      );
++    }
++    if (urlStr.includes('/states')) {
++      return new Response(JSON.stringify({ items: opts?.states ?? WORKFLOW_STATES }), {
++        status: 200,
++      });
++    }
++    if (urlStr.includes('/views')) {
++      return new Response(JSON.stringify({ items: opts?.views ?? [] }), { status: 200 });
++    }
++    if (urlStr.includes('/projects/') && urlStr.includes('/issues')) {
++      const parsed = new URL(urlStr, 'http://localhost');
++      const cursorParam = parsed.searchParams.get('cursor');
++      const offset = cursorParam ? Number.parseInt(cursorParam.replace('offset:', ''), 10) : 0;
++      const pageIndex = Math.floor(offset / pageSize);
++      opts?.onIssuesFetch?.(pageIndex);
++      if (pageIndex >= 1 && opts?.page2Gate) {
++        await opts.page2Gate();
++      }
++      const slice = dataset.slice(offset, offset + pageSize);
++      const nextOffset = offset + slice.length;
++      const nextCursor = nextOffset < dataset.length ? `offset:${String(nextOffset)}` : null;
++      return new Response(
++        JSON.stringify({
++          items: slice,
++          next_cursor: nextCursor,
++          total: dataset.length,
++        }),
++        { status: 200 },
++      );
++    }
++    if (urlStr.includes('/api/v1/projects/')) {
++      const match = /\/api\/v1\/projects\/([^/?]+)/.exec(urlStr);
++      const key = match?.[1] ?? 'KAN';
++      return new Response(
++        JSON.stringify({
++          id: `proj-${key.toLowerCase()}`,
++          identifier: key,
++          name: `Project ${key}`,
++          modules_enabled: true,
++          capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++          is_project_admin: true,
++        }),
++        { status: 200 },
++      );
++    }
++    return new Response(JSON.stringify({ items: [] }), { status: 200 });
++  });
++}
++
++describe('KAN-632: View-Switch No-Blanking & Stale-While-Revalidate Cache', () => {
++  let origFetch: typeof fetch;
++
++  beforeEach(() => {
++    origFetch = globalThis.fetch;
++    resetSessionGuardCache();
++    document.cookie = 'kb_issue_state_filter=; Path=/; Max-Age=0';
++    window.history.pushState({}, '', '/projects/KAN/issues');
++    window.innerWidth = 1440;
++  });
++
++  afterEach(() => {
++    globalThis.fetch = origFetch;
++    resetSessionGuardCache();
++    vi.restoreAllMocks();
++  });
++
++  it('(a) switching list -> board -> table -> list with >120 issues keeps IssuesWorkspaceRoute mounted with zero blanking and zero Page-1 truncation', async () => {
++    const dataset = buildMultiPageIssues(135);
++    const fetchedPages: number[] = [];
++    globalThis.fetch = makePaginatedFetch(dataset, {
++      onIssuesFetch: (pageIdx) => {
++        fetchedPages.push(pageIdx);
++      },
++    });
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list']}>
++          <ProjectRouteContext.Provider
++            value={{
++              projectKey: 'KAN',
++              projectName: 'Kanban Core',
++              modulesEnabled: true,
++              projectLoaded: true,
++              capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++              isProjectAdmin: true,
++            }}
++          >
++            <LayoutSwitcher />
++            <Routes>
++              <Route path="/projects/:projectKey/issues" element={<ProjectIssuesRoute />} />
++            </Routes>
++          </ProjectRouteContext.Provider>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    // Wait for initial 2-page load of all 135 issues
++    await waitFor(() => {
++      const cached = queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}));
++      expect(cached?.length).toBe(135);
++    });
++
++    const workspaceEl = screen.getByTestId('issues-workspace');
++    expect(workspaceEl.getAttribute('data-layout')).toBe('list');
++    expect(screen.queryByTestId('issue-list-rail')).not.toBeNull();
++
++    const fetchesBeforeSwitch = fetchedPages.length;
++    expect(fetchesBeforeSwitch).toBe(2);
++
++    // Switch List -> Board via LayoutSwitcher
++    act(() => {
++      fireEvent.click(screen.getByRole('radio', { name: 'Board' }));
++    });
++
++    // Exact same DOM node stays mounted (zero remount)
++    expect(screen.getByTestId('issues-workspace')).toBe(workspaceEl);
++    expect(workspaceEl.getAttribute('data-layout')).toBe('board');
++    // Zero extra issue fetches triggered by layout switch
++    expect(fetchedPages.length).toBe(fetchesBeforeSwitch);
++    // All 135 issues preserved across columns (50 Todo + 55 In Progress + 30 Backlog = 135)
++    expect(screen.getByLabelText('Todo lane, 50 issues')).toBeDefined();
++    expect(screen.getByLabelText('In Progress lane, 55 issues')).toBeDefined();
++    expect(screen.getByLabelText('Backlog lane, 30 issues')).toBeDefined();
++    expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
++
++    // Switch Board -> Table
++    act(() => {
++      fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
++    });
++    expect(screen.getByTestId('issues-workspace')).toBe(workspaceEl);
++    expect(workspaceEl.getAttribute('data-layout')).toBe('table');
++    expect(screen.getByRole('table')).toBeDefined();
++    expect(fetchedPages.length).toBe(fetchesBeforeSwitch);
++    expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(135);
++
++    // Switch Table -> List
++    act(() => {
++      fireEvent.click(screen.getByRole('radio', { name: 'Issues' }));
++    });
++    expect(screen.getByTestId('issues-workspace')).toBe(workspaceEl);
++    expect(workspaceEl.getAttribute('data-layout')).toBe('list');
++    // Never flashes skeleton loading state on switch back to list
++    expect(screen.queryByLabelText('Loading work items')).toBeNull();
++    expect(screen.getByTestId('issue-list-rail')).toBeDefined();
++    expect(fetchedPages.length).toBe(fetchesBeforeSwitch);
++    expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(135);
++  });
++
++  it('(b) cold load uses Phase-1 fast TTFD while warm cache keeps all 135 items intact during refreshLive() and kb:issue-updated', async () => {
++    const dataset = buildMultiPageIssues(135);
++    let page2Gate = createGate();
++    globalThis.fetch = makePaginatedFetch(dataset, {
++      page2Gate: () => page2Gate.promise,
++    });
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    render(
++      <IssuesWorkspaceRoute
++        projectKey="KAN"
++        initialLayout="board"
++        queryClient={queryClient}
++      />,
++    );
++
++    // Cold load: Phase 1 arrives immediately (100 items) and shows staged loading pill while Page 2 is pending
++    await waitFor(() => {
++      expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(100);
++    });
++    expect(screen.getByTestId('issues-staged-loading-indicator')).toBeDefined();
++
++    // Release Phase 2 -> all 135 issues loaded
++    await act(async () => {
++      page2Gate.release();
++      await Promise.resolve();
++    });
++
++    await waitFor(() => {
++      expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(135);
++    });
++    expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
++    expect(screen.getByLabelText('Backlog lane, 30 issues')).toBeDefined();
++
++    // Now test warm cache refresh via kb:issue-updated with a newly added 136th issue while Page 2 is delayed
++    const updatedDataset = buildMultiPageIssues(136);
++    page2Gate = createGate();
++    let page1Done = false;
++    globalThis.fetch = makePaginatedFetch(updatedDataset, {
++      onIssuesFetch: (pageIdx) => {
++        if (pageIdx === 0) page1Done = true;
++      },
++      page2Gate: () => page2Gate.promise,
++    });
++
++    act(() => {
++      window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++    });
++
++    await waitFor(() => {
++      expect(page1Done).toBe(true);
++    });
++
++    // While Page 2 is in flight, warm cache MUST NOT be truncated to 100 items or flash staged indicator
++    await act(async () => {
++      await new Promise((r) => setTimeout(r, 20));
++    });
++    expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(135);
++    expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
++    expect(screen.getByLabelText('Backlog lane, 30 issues')).toBeDefined();
++
++    // Once Page 2 completes, atomically swap in all 136 issues
++    await act(async () => {
++      page2Gate.release();
++      await Promise.resolve();
++    });
++
++    await waitFor(() => {
++      expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(136);
++    });
++    expect(screen.getByLabelText('Backlog lane, 31 issues')).toBeDefined();
++  });
++
++  it('(c) persists projectStates in query cache and hydrates synchronously on remount without loading skeleton', async () => {
++    const triageState: StateSummary = {
++      id: 'st-triage',
++      name: 'Triage',
++      group: 'backlog',
++      sort_order: 1,
++    };
++    const buildState: StateSummary = {
++      id: 'st-build',
++      name: 'Building',
++      group: 'started',
++      sort_order: 2,
++    };
++    const customStates: StateSummary[] = [triageState, buildState];
++    const dataset: IssueItem[] = [
++      {
++        id: 'i-1',
++        key: 'KAN-1',
++        summary: 'Triage task',
++        state: triageState,
++        priority: { slug: 'high', label: 'High', emoji: '⚡' },
++      },
++      {
++        id: 'i-2',
++        key: 'KAN-2',
++        summary: 'Building task',
++        state: buildState,
++        priority: { slug: 'medium', label: 'Medium', emoji: '🔹' },
++      },
++    ];
++
++    globalThis.fetch = makePaginatedFetch(dataset, { states: customStates });
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    const { unmount } = render(
++      <IssuesWorkspaceRoute
++        projectKey="KAN"
++        initialLayout="board"
++        queryClient={queryClient}
++      />,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByLabelText('Triage lane, 1 issues')).toBeDefined();
++      expect(screen.getByLabelText('Building lane, 1 issues')).toBeDefined();
++    });
++
++    // Verify states are persisted in QueryClient cache
++    expect(queryClient.getQueryData<StateSummary[]>(['states', 'KAN'])).toEqual(customStates);
++
++    unmount();
++
++    // Remount (simulating returning from Docs/Cycles/Modules) with slow network
++    const neverResolvingFetch = vi.fn(
++      () =>
++        new Promise<Response>(() => {
++          /* pending */
++        }),
++    );
++    globalThis.fetch = neverResolvingFetch;
++
++    const { unmount: unmountBoard } = render(
++      <IssuesWorkspaceRoute
++        projectKey="KAN"
++        initialLayout="board"
++        queryClient={queryClient}
++      />,
++    );
++
++    // Frame 0 synchronous hydration: custom state lanes render immediately with zero flicker
++    expect(screen.getByLabelText('Triage lane, 1 issues')).toBeDefined();
++    expect(screen.getByLabelText('Building lane, 1 issues')).toBeDefined();
++    expect(queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}))?.length).toBe(2);
++    unmountBoard();
++
++    // Also verify List layout hydrates synchronously on Frame 0 with zero loading skeleton
++    render(
++      <IssuesWorkspaceRoute
++        projectKey="KAN"
++        initialLayout="list"
++        queryClient={queryClient}
++      />,
++    );
++    expect(screen.queryByLabelText('Loading work items')).toBeNull();
++    expect(screen.getAllByText('Triage task').length).toBeGreaterThan(0);
++    expect(screen.getAllByText('Building task').length).toBeGreaterThan(0);
++  });
++
++  it('(d) useSessionGuard caches verified session across remounts & skips re-fetch on ?layout= / ?peek= query-only changes, resetting on logout/401/auth routes', async () => {
++    const origEnv = process.env.NODE_ENV;
++    process.env.NODE_ENV = 'production';
++    try {
++      let setupCalls = 0;
++      let sessionCalls = 0;
++
++      globalThis.fetch = vi.fn((input: string | URL | Request) => {
++        const url =
++          typeof input === 'string'
++            ? input
++            : input instanceof URL
++              ? input.toString()
++              : input.url;
++        if (url.includes('/api/v1/setup/status')) {
++          setupCalls += 1;
++          return Promise.resolve(
++            new Response(JSON.stringify({ initialized: true }), { status: 200 }),
++          );
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          sessionCalls += 1;
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                authenticated: true,
++                mfa_pending: false,
++                principal_id: 'prin-42',
++                workspace_id: 'ws-42',
++                aal_level: 2,
++                csrf_token: 'csrf-warm',
++              }),
++              { status: 200 },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++      });
++
++      function QuerySwitchProbe() {
++        const guard = useSessionGuard();
++        const navigate = useNavigate();
++        return (
++          <div>
++            <span data-testid="guard-status">{guard.status}</span>
++            <span data-testid="guard-principal">{guard.principalId ?? 'none'}</span>
++            <button
++              type="button"
++              data-testid="switch-layout-btn"
++              onClick={() => {
++                void navigate('/projects/KAN/issues?layout=board&peek=KAN-1');
++              }}
++            >
++              Switch
++            </button>
++          </div>
++        );
++      }
++
++      const firstRender = render(
++        <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list']}>
++          <QuerySwitchProbe />
++        </MemoryRouter>,
++      );
++
++      // Cold start starts in checking
++      expect(screen.getByTestId('guard-status').textContent).toBe('checking');
++
++      await waitFor(() => {
++        expect(screen.getByTestId('guard-status').textContent).toBe('authenticated');
++        expect(screen.getByTestId('guard-principal').textContent).toBe('prin-42');
++      });
++      expect(setupCalls).toBe(1);
++      expect(sessionCalls).toBe(1);
++
++      // Query-only change (?layout=board&peek=KAN-1) MUST NOT re-trigger /setup/status or /auth/session
++      act(() => {
++        fireEvent.click(screen.getByTestId('switch-layout-btn'));
++      });
++      await act(async () => {
++        await new Promise((r) => setTimeout(r, 20));
++      });
++      expect(setupCalls).toBe(1);
++      expect(sessionCalls).toBe(1);
++      firstRender.unmount();
++
++      // Remount AppShell on a new route (simulating Workspace <-> Project navigation) -> ZERO app-shell-auth-loading flash!
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const secondRender = render(
++        <ThemeProvider>
++          <QueryClientProvider client={qc}>
++            <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++              <AppShell projectKey="KAN">
++                <div data-testid="warm-shell-child">Visible Frame 0</div>
++              </AppShell>
++            </MemoryRouter>
++          </QueryClientProvider>
++        </ThemeProvider>,
++      );
++      expect(screen.queryByTestId('app-shell-auth-loading')).toBeNull();
++      expect(screen.getByTestId('warm-shell-child')).toBeDefined();
++      secondRender.unmount();
++
++      // Logout event clears cache so next mount starts in checking
++      act(() => {
++        window.dispatchEvent(new CustomEvent('kb:auth-logout'));
++      });
++      const thirdRender = render(
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <QuerySwitchProbe />
++        </MemoryRouter>,
++      );
++      expect(screen.getByTestId('guard-status').textContent).toBe('checking');
++      await waitFor(() => {
++        expect(screen.getByTestId('guard-status').textContent).toBe('authenticated');
++      });
++      thirdRender.unmount();
++
++      // 401 from /api/v1/auth/session resets cache and redirects to /login
++      globalThis.fetch = vi.fn((input: string | URL | Request) => {
++        const url =
++          typeof input === 'string'
++            ? input
++            : input instanceof URL
++              ? input.toString()
++              : input.url;
++        if (url.includes('/api/v1/setup/status')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ initialized: true }), { status: 200 }),
++          );
++        }
++        if (url.includes('/api/v1/auth/session')) {
++          return Promise.resolve(new Response(null, { status: 401 }));
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++
++      const fourthRender = render(
++        <MemoryRouter initialEntries={['/projects/KAN/issues?layout=table']}>
++          <Routes>
++            <Route path="/projects/:projectKey/issues" element={<QuerySwitchProbe />} />
++            <Route path="/login" element={<div data-testid="login-landed">Login</div>} />
++          </Routes>
++        </MemoryRouter>,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('login-landed')).toBeDefined();
++      });
++      fourthRender.unmount();
++
++      // Navigating to /login clears cache so subsequent protected mount checks again
++      const fifthRender = render(
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <QuerySwitchProbe />
++        </MemoryRouter>,
++      );
++      expect(screen.getByTestId('guard-status').textContent).toBe('checking');
++      fifthRender.unmount();
++    } finally {
++      process.env.NODE_ENV = origEnv;
++    }
++  });
++
++  it('(e) ProjectRouteContainer seeds initialData from qk.projects() and preserves layout with keepPreviousData across project switches', () => {
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    queryClient.setQueryData(qk.projects(), [
++      {
++        id: 'proj-kan',
++        identifier: 'KAN',
++        name: 'Kanban Alpha',
++        modules_enabled: true,
++        capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++        is_project_admin: true,
++      },
++      {
++        id: 'proj-ops',
++        identifier: 'OPS',
++        name: 'Operations Beta',
++        modules_enabled: true,
++        capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++        is_project_admin: true,
++      },
++    ]);
++
++    // Hold network fetches open so only cached initialData / keepPreviousData can render on frame 0
++    globalThis.fetch = vi.fn(
++      () =>
++        new Promise<Response>(() => {
++          /* pending */
++        }),
++    );
++
++    function ProjectSwitcherChild() {
++      const navigate = useNavigate();
++      return (
++        <div>
++          <div data-testid="project-child-ready">Project Content Ready</div>
++          <button
++            type="button"
++            data-testid="go-ops-btn"
++            onClick={() => {
++              void navigate('/projects/OPS/issues');
++            }}
++          >
++            Go OPS
++          </button>
++          <button
++            type="button"
++            data-testid="go-uncached-btn"
++            onClick={() => {
++              void navigate('/projects/NEWP/issues');
++            }}
++          >
++            Go NEWP
++          </button>
++        </div>
++      );
++    }
++
++    render(
++      <ThemeProvider>
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++            <Routes>
++              <Route path="/projects/:projectKey" element={<ProjectRouteContainer />}>
++                <Route path="issues" element={<ProjectSwitcherChild />} />
++              </Route>
++            </Routes>
++          </MemoryRouter>
++        </QueryClientProvider>
++      </ThemeProvider>,
++    );
++
++    // Frame 0: seeded from qk.projects() -> zero kb-loading-state flash
++    expect(screen.getByTestId('project-child-ready')).toBeDefined();
++    expect(document.querySelector('.kb-loading-state')).toBeNull();
++
++    // Switch KAN -> OPS (also in qk.projects())
++    act(() => {
++      fireEvent.click(screen.getByTestId('go-ops-btn'));
++    });
++    expect(screen.getByTestId('project-child-ready')).toBeDefined();
++    expect(document.querySelector('.kb-loading-state')).toBeNull();
++
++    // Switch OPS -> NEWP (not in qk.projects(), keeps previous data smoothly)
++    act(() => {
++      fireEvent.click(screen.getByTestId('go-uncached-btn'));
++    });
++    expect(screen.getByTestId('project-child-ready')).toBeDefined();
++    expect(document.querySelector('.kb-loading-state')).toBeNull();
++  });
++
++  it('(f) standalone IssuesWorkspaceRoute updates layout reactively via popstate and saved view selection', async () => {
++    const savedViews = [
++      {
++        id: 'sv-board',
++        name: 'Team Board',
++        layout: 'board',
++        group_by: 'state',
++        sub_group_by: 'none',
++      },
++    ];
++    const dataset = buildMultiPageIssues(3);
++    globalThis.fetch = makePaginatedFetch(dataset, { views: savedViews });
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    render(
++      <IssuesWorkspaceRoute
++        projectKey="KAN"
++        initialIssues={dataset}
++        queryClient={queryClient}
++      />,
++    );
++
++    expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('list');
++
++    // Update layout via popstate in standalone mode
++    act(() => {
++      window.history.pushState({}, '', '/projects/KAN/issues?layout=table');
++      window.dispatchEvent(new PopStateEvent('popstate'));
++    });
++    expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('table');
++
++    // Selecting saved view with layout='board' updates layout and URL ?layout=board
++    const savedChip = await screen.findByTestId('saved-view-chip-sv-board');
++    act(() => {
++      fireEvent.click(savedChip);
++    });
++    expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('board');
++    expect(new URLSearchParams(window.location.search).get('layout')).toBe('board');
++  });
++
++  it('(g) ProjectIssuesRoute wires onLayoutChange for saved views and RouterPeekSync tracks ?layout= when initialLayout is omitted', async () => {
++    const savedViews = [
++      {
++        id: 'sv-table',
++        name: 'Table View',
++        layout: 'table',
++        group_by: 'state',
++        sub_group_by: 'none',
++      },
++    ];
++    const dataset = buildMultiPageIssues(4);
++    globalThis.fetch = makePaginatedFetch(dataset, { views: savedViews });
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list']}>
++          <ProjectRouteContext.Provider
++            value={{
++              projectKey: 'KAN',
++              projectName: 'Kanban Core',
++              modulesEnabled: true,
++              projectLoaded: true,
++              capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++              isProjectAdmin: true,
++            }}
++          >
++            <Routes>
++              <Route path="/projects/:projectKey/issues" element={<ProjectIssuesRoute />} />
++            </Routes>
++          </ProjectRouteContext.Provider>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    const savedChip = await screen.findByTestId('saved-view-chip-sv-table');
++    act(() => {
++      fireEvent.click(savedChip);
++    });
++    expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('table');
++    unmount();
++
++    // Standalone IssuesWorkspaceRoute inside MemoryRouter without initialLayout syncs ?layout= changes
++    function RouterLayoutDriver() {
++      const navigate = useNavigate();
++      return (
++        <div>
++          <button
++            type="button"
++            data-testid="nav-board-btn"
++            onClick={() => {
++              void navigate('/projects/KAN/issues?layout=board');
++            }}
++          >
++            Go Board
++          </button>
++          <IssuesWorkspaceRoute projectKey="KAN" initialIssues={dataset} queryClient={queryClient} />
++        </div>
++      );
++    }
++
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list']}>
++        <Routes>
++          <Route path="/projects/:projectKey/issues" element={<RouterLayoutDriver />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('list');
++    });
++    act(() => {
++      fireEvent.click(screen.getByTestId('nav-board-btn'));
++    });
++    await waitFor(() => {
++      expect(screen.getByTestId('issues-workspace').getAttribute('data-layout')).toBe('board');
++    });
++  });
++});
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 3c61a588..299cb269 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -197,6 +197,7 @@ export interface IssuesWorkspaceRouteProps {
+   modulesEnabled?: boolean | undefined;
+   initialIssues?: IssueItem[] | undefined;
+   initialLayout?: ViewLayout | undefined;
++  onLayoutChange?: ((layout: ViewLayout) => void) | undefined;
+   queryClient?: QueryClient | undefined;
+   onOpenPeek?: ((issueKey: string | null) => void) | undefined;
+   capabilities?: string[] | undefined;
+@@ -264,26 +265,36 @@ export function computeStateSummary(
+ 
+ function RouterPeekSync({
+   onSync,
++  onSyncLayout,
+ }: {
+   onSync: (peek: string | null) => void;
++  onSyncLayout?: ((layout: string | null) => void) | undefined;
+ }): null {
+   const location = useLocation();
+   const prevSearchRef = useRef<string | null>(null);
+ 
+   useEffect(() => {
+-    const nextPeek = new URLSearchParams(location.search).get('peek');
++    const params = new URLSearchParams(location.search);
++    const nextPeek = params.get('peek');
++    const nextLayout = params.get('layout');
+     if (prevSearchRef.current === null) {
+       prevSearchRef.current = location.search;
+       if (nextPeek !== null) {
+         onSync(nextPeek);
+       }
++      if (nextLayout !== null && onSyncLayout) {
++        onSyncLayout(nextLayout);
++      }
+       return;
+     }
+     if (prevSearchRef.current !== location.search) {
+       prevSearchRef.current = location.search;
+       onSync(nextPeek);
++      if (onSyncLayout) {
++        onSyncLayout(nextLayout);
++      }
+     }
+-  }, [location.search, onSync]);
++  }, [location.search, onSync, onSyncLayout]);
+ 
+   return null;
+ }
+@@ -293,6 +304,7 @@ export function IssuesWorkspaceRoute({
+   modulesEnabled: propModulesEnabled,
+   initialIssues,
+   initialLayout,
++  onLayoutChange,
+   queryClient = defaultQueryClient,
+   onOpenPeek: propOnOpenPeek,
+   capabilities,
+@@ -395,9 +407,31 @@ export function IssuesWorkspaceRoute({
+ 
+   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
+ 
+-  const [layout] = useState<string>(() => {
+-    return searchParams.get('layout') ?? initialLayout ?? 'list';
+-  });
++  const [urlLayout, setUrlLayout] = useState<string | null>(() => searchParams.get('layout'));
++  const [standaloneLayoutOverride, setStandaloneLayoutOverride] = useState<ViewLayout | null>(null);
++  const layout: string = initialLayout ?? standaloneLayoutOverride ?? urlLayout ?? 'list';
++
++  const handleSyncLayout = useCallback((nextLayout: string | null) => {
++    setUrlLayout(nextLayout);
++    setStandaloneLayoutOverride(null);
++  }, []);
++
++  const setLayout = useCallback(
++    (nextLayout: ViewLayout) => {
++      setUrlLayout(nextLayout);
++      if (onLayoutChange) {
++        onLayoutChange(nextLayout);
++        return;
++      }
++      setStandaloneLayoutOverride(nextLayout);
++      if (typeof window !== 'undefined') {
++        const url = new URL(window.location.href);
++        url.searchParams.set('layout', nextLayout);
++        window.history.pushState({}, '', url.toString());
++      }
++    },
++    [onLayoutChange],
++  );
+ 
+   const [groupBy, setGroupBy] = useState<GroupAxis>(() => {
+     const raw = searchParams.get('group_by') ?? searchParams.get('groupBy');
+@@ -425,7 +459,11 @@ export function IssuesWorkspaceRoute({
+   });
+ 
+   const [isStagedLoading, setIsStagedLoading] = useState<boolean>(false);
+-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(isLiveMode);
++  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => {
++    const hasCachedIssues =
++      (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
++    return isLiveMode && !hasCachedIssues;
++  });
+ 
+   const issuesQuery = useQuery(
+     {
+@@ -493,8 +531,10 @@ export function IssuesWorkspaceRoute({
+ 
+   useEffect(() => {
+     const handlePopState = (): void => {
+-      const p = new URLSearchParams(window.location.search).get('peek');
+-      setPeekParam(p);
++      const params = new URLSearchParams(window.location.search);
++      setPeekParam(params.get('peek'));
++      setUrlLayout(params.get('layout'));
++      setStandaloneLayoutOverride(null);
+     };
+     window.addEventListener('popstate', handlePopState);
+     return () => {
+@@ -537,17 +577,23 @@ export function IssuesWorkspaceRoute({
+       currentController?.abort();
+       const controller = new AbortController();
+       currentController = controller;
+-      setIsInitialLoading(true);
++      const hasCachedIssues =
++        (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
++      if (!hasCachedIssues) {
++        setIsInitialLoading(true);
++      }
+       void Promise.all([
+         fetchStagedProjectIssues(projectKey, {
+           signal: controller.signal,
+           lod: 'summary',
+           onPhase1: (phase1Items, hasMore) => {
+             if (!active || controller.signal.aborted) return;
+-            setIssues(phase1Items);
+-            setIsInitialLoading(false);
+-            if (hasMore) {
+-              setIsStagedLoading(true);
++            if (!hasCachedIssues) {
++              setIssues(phase1Items);
++              setIsInitialLoading(false);
++              if (hasMore) {
++                setIsStagedLoading(true);
++              }
+             }
+           },
+         }),
+@@ -559,6 +605,7 @@ export function IssuesWorkspaceRoute({
+           setIsStagedLoading(false);
+           setIsInitialLoading(false);
+           if (statesRes.length > 0) {
++            queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
+             setProjectStates(statesRes);
+           }
+         })
+@@ -576,7 +623,7 @@ export function IssuesWorkspaceRoute({
+       currentController?.abort();
+       window.removeEventListener('kb:issue-updated', refreshLive);
+     };
+-  }, [isLiveMode, projectKey, setIssues, setProjectStates]);
++  }, [isLiveMode, projectKey, queryClient, setIssues, setProjectStates]);
+   const [activeFilters, setActiveFilters] = useState<ActiveFilters>(() => {
+     const filters: ActiveFilters = {};
+     const stateParam = searchParams.get('filter_state');
+@@ -709,6 +756,9 @@ export function IssuesWorkspaceRoute({
+       setActiveViewId(viewId);
+       const view = savedViews.find((v) => v.id === viewId);
+       if (view) {
++        if (view.layout !== layout) {
++          setLayout(view.layout);
++        }
+         setGroupBy(view.group_by);
+         setSubGroupBy(view.sub_group_by);
+         const viewPref = resolveSavedViewStateFilter(view, projectStates);
+@@ -723,7 +773,7 @@ export function IssuesWorkspaceRoute({
+       url.searchParams.set('view', viewId);
+       window.history.pushState({}, '', url.toString());
+     },
+-    [savedViews, projectStates],
++    [savedViews, projectStates, layout, setLayout],
+   );
+ 
+   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+@@ -1704,7 +1754,7 @@ export function IssuesWorkspaceRoute({
+ 
+   return (
+     <QueryClientProvider client={queryClient}>
+-      {inRouter && <RouterPeekSync onSync={setPeekParam} />}
++      {inRouter && <RouterPeekSync onSync={setPeekParam} onSyncLayout={handleSyncLayout} />}
+       <div
+         className="issues-workspace issues-workspace-route"
+         data-testid="issues-workspace"

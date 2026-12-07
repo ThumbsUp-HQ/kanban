@@ -197,6 +197,7 @@ export interface IssuesWorkspaceRouteProps {
   modulesEnabled?: boolean | undefined;
   initialIssues?: IssueItem[] | undefined;
   initialLayout?: ViewLayout | undefined;
+  onLayoutChange?: ((layout: ViewLayout) => void) | undefined;
   queryClient?: QueryClient | undefined;
   onOpenPeek?: ((issueKey: string | null) => void) | undefined;
   capabilities?: string[] | undefined;
@@ -264,26 +265,36 @@ export function computeStateSummary(
 
 function RouterPeekSync({
   onSync,
+  onSyncLayout,
 }: {
   onSync: (peek: string | null) => void;
+  onSyncLayout?: ((layout: string | null) => void) | undefined;
 }): null {
   const location = useLocation();
   const prevSearchRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const nextPeek = new URLSearchParams(location.search).get('peek');
+    const params = new URLSearchParams(location.search);
+    const nextPeek = params.get('peek');
+    const nextLayout = params.get('layout');
     if (prevSearchRef.current === null) {
       prevSearchRef.current = location.search;
       if (nextPeek !== null) {
         onSync(nextPeek);
+      }
+      if (nextLayout !== null && onSyncLayout) {
+        onSyncLayout(nextLayout);
       }
       return;
     }
     if (prevSearchRef.current !== location.search) {
       prevSearchRef.current = location.search;
       onSync(nextPeek);
+      if (onSyncLayout) {
+        onSyncLayout(nextLayout);
+      }
     }
-  }, [location.search, onSync]);
+  }, [location.search, onSync, onSyncLayout]);
 
   return null;
 }
@@ -293,6 +304,7 @@ export function IssuesWorkspaceRoute({
   modulesEnabled: propModulesEnabled,
   initialIssues,
   initialLayout,
+  onLayoutChange,
   queryClient = defaultQueryClient,
   onOpenPeek: propOnOpenPeek,
   capabilities,
@@ -395,9 +407,31 @@ export function IssuesWorkspaceRoute({
 
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
 
-  const [layout] = useState<string>(() => {
-    return searchParams.get('layout') ?? initialLayout ?? 'list';
-  });
+  const [urlLayout, setUrlLayout] = useState<string | null>(() => searchParams.get('layout'));
+  const [standaloneLayoutOverride, setStandaloneLayoutOverride] = useState<ViewLayout | null>(null);
+  const layout: string = initialLayout ?? standaloneLayoutOverride ?? urlLayout ?? 'list';
+
+  const handleSyncLayout = useCallback((nextLayout: string | null) => {
+    setUrlLayout(nextLayout);
+    setStandaloneLayoutOverride(null);
+  }, []);
+
+  const setLayout = useCallback(
+    (nextLayout: ViewLayout) => {
+      setUrlLayout(nextLayout);
+      if (onLayoutChange) {
+        onLayoutChange(nextLayout);
+        return;
+      }
+      setStandaloneLayoutOverride(nextLayout);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('layout', nextLayout);
+        window.history.pushState({}, '', url.toString());
+      }
+    },
+    [onLayoutChange],
+  );
 
   const [groupBy, setGroupBy] = useState<GroupAxis>(() => {
     const raw = searchParams.get('group_by') ?? searchParams.get('groupBy');
@@ -425,7 +459,11 @@ export function IssuesWorkspaceRoute({
   });
 
   const [isStagedLoading, setIsStagedLoading] = useState<boolean>(false);
-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(isLiveMode);
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => {
+    const hasCachedIssues =
+      (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
+    return isLiveMode && !hasCachedIssues;
+  });
 
   const issuesQuery = useQuery(
     {
@@ -493,8 +531,10 @@ export function IssuesWorkspaceRoute({
 
   useEffect(() => {
     const handlePopState = (): void => {
-      const p = new URLSearchParams(window.location.search).get('peek');
-      setPeekParam(p);
+      const params = new URLSearchParams(window.location.search);
+      setPeekParam(params.get('peek'));
+      setUrlLayout(params.get('layout'));
+      setStandaloneLayoutOverride(null);
     };
     window.addEventListener('popstate', handlePopState);
     return () => {
@@ -537,17 +577,23 @@ export function IssuesWorkspaceRoute({
       currentController?.abort();
       const controller = new AbortController();
       currentController = controller;
-      setIsInitialLoading(true);
+      const hasCachedIssues =
+        (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
+      if (!hasCachedIssues) {
+        setIsInitialLoading(true);
+      }
       void Promise.all([
         fetchStagedProjectIssues(projectKey, {
           signal: controller.signal,
           lod: 'summary',
           onPhase1: (phase1Items, hasMore) => {
             if (!active || controller.signal.aborted) return;
-            setIssues(phase1Items);
-            setIsInitialLoading(false);
-            if (hasMore) {
-              setIsStagedLoading(true);
+            if (!hasCachedIssues) {
+              setIssues(phase1Items);
+              setIsInitialLoading(false);
+              if (hasMore) {
+                setIsStagedLoading(true);
+              }
             }
           },
         }),
@@ -559,6 +605,7 @@ export function IssuesWorkspaceRoute({
           setIsStagedLoading(false);
           setIsInitialLoading(false);
           if (statesRes.length > 0) {
+            queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
             setProjectStates(statesRes);
           }
         })
@@ -576,7 +623,7 @@ export function IssuesWorkspaceRoute({
       currentController?.abort();
       window.removeEventListener('kb:issue-updated', refreshLive);
     };
-  }, [isLiveMode, projectKey, setIssues, setProjectStates]);
+  }, [isLiveMode, projectKey, queryClient, setIssues, setProjectStates]);
   const [activeFilters, setActiveFilters] = useState<ActiveFilters>(() => {
     const filters: ActiveFilters = {};
     const stateParam = searchParams.get('filter_state');
@@ -709,6 +756,9 @@ export function IssuesWorkspaceRoute({
       setActiveViewId(viewId);
       const view = savedViews.find((v) => v.id === viewId);
       if (view) {
+        if (view.layout !== layout) {
+          setLayout(view.layout);
+        }
         setGroupBy(view.group_by);
         setSubGroupBy(view.sub_group_by);
         const viewPref = resolveSavedViewStateFilter(view, projectStates);
@@ -723,7 +773,7 @@ export function IssuesWorkspaceRoute({
       url.searchParams.set('view', viewId);
       window.history.pushState({}, '', url.toString());
     },
-    [savedViews, projectStates],
+    [savedViews, projectStates, layout, setLayout],
   );
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -1704,7 +1754,7 @@ export function IssuesWorkspaceRoute({
 
   return (
     <QueryClientProvider client={queryClient}>
-      {inRouter && <RouterPeekSync onSync={setPeekParam} />}
+      {inRouter && <RouterPeekSync onSync={setPeekParam} onSyncLayout={handleSyncLayout} />}
       <div
         className="issues-workspace issues-workspace-route"
         data-testid="issues-workspace"
