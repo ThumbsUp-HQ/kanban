@@ -1,0 +1,27 @@
+=== Standalone KAN-791 / SEC-SNDBX-008 Suite ===
+$ uv run pytest kanban/tests/workflows/test_sec_sndbx_008.py -q -W error
+.....                                                                    [100%]
+5 passed in 4.73s
+
+=== Combined Workflow, Hooks & Issue Regression Suites (branch coverage) ===
+$ uv run coverage run --branch --include=kanban/api/v1/issue_workflow.py,kanban/workflows/hooks_service.py,kanban/tests/workflows/test_sec_sndbx_008.py,kanban/tests/workflows/test_rework_circuit_breaker.py -m pytest kanban/tests/workflows/test_sec_sndbx_008.py kanban/tests/workflows/test_rework_circuit_breaker.py kanban/tests/workflows/test_default_workflow_hooks.py kanban/tests/workflows/test_workflow_hooks_api.py kanban/tests/workflows/test_dry_run.py kanban/tests/workflows/test_sec_sndbx_007.py kanban/tests/api/test_issue_workflow.py kanban/tests/api/test_gate_hold_response.py kanban/tests/issues/test_workflow_complete_work.py kanban/tests/workflows/test_per_project_gate_timeout.py kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py -q -W error
+........................................................................ [ 83%]
+..............                                                           [100%]
+86 passed in 79.66s (0:01:19)
+
+=== Sandbox Non-Regression ===
+$ uv run pytest kanban/tests/sandbox/ -q
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 7.97s
+
+=== Coverage Report (Branch + Statement) ===
+$ uv run coverage report -m
+Name                                                    Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------------------
+kanban/api/v1/issue_workflow.py                           208      4     32      6    96%   103->exit, 215->218, 275->283, 279-280, 301->304, 357->365, 361-362, 383->386
+kanban/tests/workflows/test_rework_circuit_breaker.py      81      0      0      0   100%
+kanban/tests/workflows/test_sec_sndbx_008.py              284      5     20      3    97%   83->96, 115, 150->155, 750-751, 760-761
+kanban/workflows/hooks_service.py                         461     17    144     13    95%   206->186, 394->397, 415->438, 422->424, 459->462, 617->673, 653-656, 689-690, 693, 798->802, 831-832, 843, 869-872, 883, 1144-1146
+---------------------------------------------------------------------------------------------------
+TOTAL                                                    1034     26    196     22    96%

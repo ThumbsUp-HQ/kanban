@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 AAL2_MIN_LEVEL: Final[int] = 2
+AAL2_MAX_AGE_SECONDS: Final[int] = 900
 SHA256_BYTE_LEN: Final[int] = 32
 
 HookKind = Literal["sync_validator", "sync_mutator", "agent_interceptor"]
@@ -233,13 +235,76 @@ class WorkflowHookService:
 
     @staticmethod
     def require_aal2(caller: PrincipalContext) -> None:
-        """Ensure caller has active AAL2 session for mutating operations."""
+        """Ensure caller has an active, fresh (<= 900s) AAL2 session for mutating operations."""
         if caller.aal_level < AAL2_MIN_LEVEL:
             raise ProblemException(
                 code="AAL2_REQUIRED",
                 status=403,
                 title="AAL2 Authentication Required",
                 detail="This operation requires multi-factor authentication (AAL2).",
+            )
+        verified_at = caller.aal2_verified_at
+        if verified_at is None:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=(
+                    "AAL2 verification timestamp is missing or stale. "
+                    "Re-verify multi-factor authentication (AAL2) to continue."
+                ),
+            )
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        age_seconds = (datetime.now(UTC) - verified_at).total_seconds()
+        if age_seconds > AAL2_MAX_AGE_SECONDS:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=(
+                    f"AAL2 verification is stale ({int(age_seconds)}s > {AAL2_MAX_AGE_SECONDS}s). "
+                    "Re-verify multi-factor authentication (AAL2) to continue."
+                ),
+            )
+
+    @classmethod
+    async def _enforce_system_done_gate_protection(
+        cls,
+        session: AsyncSession,
+        hook: WorkflowTransitionHook,
+        *,
+        action: str,
+    ) -> None:
+        """Protect mandatory system-inherited Done gates from non-SERVER_ADMIN weakening."""
+        if hook.inherited_from_template_id is None:
+            return
+        tpl = await session.get(DefaultWorkflowHook, hook.inherited_from_template_id)
+        if tpl is None or tpl.scope_kind != "system":
+            return
+        if tpl.failure_policy != "fail_closed" and hook.failure_policy != "fail_closed":
+            return
+        to_state = await session.get(WorkflowState, hook.to_state_id)
+        if to_state is None or (
+            to_state.state_group != "completed" and to_state.name.strip().casefold() != "done"
+        ):
+            return
+        is_server_admin = bool(
+            (
+                await session.execute(
+                    text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+                )
+            ).scalar_one()
+        )
+        if not is_server_admin:
+            raise ProblemException(
+                code="SYSTEM_HOOK_PROTECTED",
+                status=403,
+                title="System Workflow Gate Protected",
+                detail=(
+                    f"Mandatory system-inherited Done workflow gate '{hook.name}' cannot be "
+                    f"{action} without SERVER_ADMIN privileges."
+                ),
             )
 
     @classmethod
@@ -697,9 +762,13 @@ class WorkflowHookService:
                 detail="Hook ID must be a valid UUID",
             ) from exc
 
-        hook_stmt = select(WorkflowTransitionHook).where(
-            WorkflowTransitionHook.id == hook_u,
-            WorkflowTransitionHook.workspace_id == caller.workspace_id,
+        hook_stmt = (
+            select(WorkflowTransitionHook)
+            .where(
+                WorkflowTransitionHook.id == hook_u,
+                WorkflowTransitionHook.workspace_id == caller.workspace_id,
+            )
+            .with_for_update()
         )
         hook = (await session.execute(hook_stmt)).scalar_one_or_none()
         if hook is None:
@@ -707,6 +776,12 @@ class WorkflowHookService:
 
         await cls.require_admin(session, caller, hook.project_id)
         cls.require_aal2(caller)
+        if (
+            (payload.failure_policy is not None and payload.failure_policy != "fail_closed")
+            or payload.wasm_module_sha256 is not None
+            or payload.agent is not None
+        ):
+            await cls._enforce_system_done_gate_protection(session, hook, action="weakened")
 
         old_manifest_hex = hook.manifest_sha256.hex()
         needs_manifest_recompute = False
@@ -857,9 +932,13 @@ class WorkflowHookService:
                 detail="Hook ID must be a valid UUID",
             ) from exc
 
-        hook_stmt = select(WorkflowTransitionHook).where(
-            WorkflowTransitionHook.id == hook_u,
-            WorkflowTransitionHook.workspace_id == caller.workspace_id,
+        hook_stmt = (
+            select(WorkflowTransitionHook)
+            .where(
+                WorkflowTransitionHook.id == hook_u,
+                WorkflowTransitionHook.workspace_id == caller.workspace_id,
+            )
+            .with_for_update()
         )
         hook = (await session.execute(hook_stmt)).scalar_one_or_none()
         if hook is None:
@@ -867,6 +946,8 @@ class WorkflowHookService:
 
         await cls.require_admin(session, caller, hook.project_id)
         cls.require_aal2(caller)
+        if not is_enabled:
+            await cls._enforce_system_done_gate_protection(session, hook, action="disabled")
 
         hook.is_enabled = is_enabled
         await session.flush()
@@ -908,9 +989,13 @@ class WorkflowHookService:
                 detail="Hook ID must be a valid UUID",
             ) from exc
 
-        hook_stmt = select(WorkflowTransitionHook).where(
-            WorkflowTransitionHook.id == hook_u,
-            WorkflowTransitionHook.workspace_id == caller.workspace_id,
+        hook_stmt = (
+            select(WorkflowTransitionHook)
+            .where(
+                WorkflowTransitionHook.id == hook_u,
+                WorkflowTransitionHook.workspace_id == caller.workspace_id,
+            )
+            .with_for_update()
         )
         hook = (await session.execute(hook_stmt)).scalar_one_or_none()
         if hook is None:
@@ -918,6 +1003,7 @@ class WorkflowHookService:
 
         await cls.require_admin(session, caller, hook.project_id)
         cls.require_aal2(caller)
+        await cls._enforce_system_done_gate_protection(session, hook, action="deleted")
 
         preview = {
             "id": str(hook.id),
@@ -990,7 +1076,7 @@ class WorkflowHookService:
         else:
             stmt = stmt.where(WorkflowTransitionHook.from_state_id == from_id)
 
-        existing_hooks = list((await session.execute(stmt)).scalars().all())
+        existing_hooks = list((await session.execute(stmt.with_for_update())).scalars().all())
         existing_ids = {h.id for h in existing_hooks}
         requested_set = set(requested_uuids)
 

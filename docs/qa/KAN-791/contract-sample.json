@@ -1,0 +1,85 @@
+{
+  "ticket": "KAN-791",
+  "finding_id": "SEC-SNDBX-008",
+  "non_ui_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path_samples": [
+    {
+      "endpoint": "POST /api/v1/issues/{issue_key}/reset-rework-breaker",
+      "caller": "human PROJECT_ADMIN on non-archived issue with no pending gate",
+      "status": 200,
+      "body": {
+        "status": "reset",
+        "issue_key": "S8POS-1",
+        "rework_rejection_streak": 0,
+        "rework_tripped_at": null
+      },
+      "side_effect": "Immutable ISSUE_FIELD_CHANGED activity row recorded with action=rework_breaker_reset"
+    },
+    {
+      "endpoint": "POST /api/v1/workflow-hooks/{hook_id}/disable",
+      "caller": "PROJECT_ADMIN with fresh AAL2 (aal2_verified_at age <= 900s) on project-owned hook",
+      "status": 200,
+      "body_excerpt": {
+        "id": "hook-uuid",
+        "is_enabled": false
+      }
+    }
+  ],
+  "rejected_hostile_samples": [
+    {
+      "vector": "non_admin_human_member_reset_breaker",
+      "endpoint": "POST /api/v1/issues/{issue_key}/reset-rework-breaker",
+      "status": 403,
+      "body": {
+        "code": "INSUFFICIENT_CAPABILITY",
+        "status": 403,
+        "title": "Insufficient Capability",
+        "detail": "Missing required capability: ADMIN (requires Project Admin, Workspace Admin, or Server Admin role)."
+      }
+    },
+    {
+      "vector": "archived_issue_reset_breaker",
+      "endpoint": "POST /api/v1/issues/{issue_key}/reset-rework-breaker",
+      "status": 409,
+      "body": {
+        "code": "ISSUE_ARCHIVED",
+        "status": 409,
+        "title": "Issue Archived",
+        "detail": "Archived issues are read-only and cannot have the rework breaker reset"
+      }
+    },
+    {
+      "vector": "pending_gate_reset_breaker",
+      "endpoint": "POST /api/v1/issues/{issue_key}/reset-rework-breaker",
+      "status": 409,
+      "body": {
+        "code": "TRANSITION_HELD",
+        "status": 409,
+        "title": "Transition Held",
+        "detail": "Cannot reset rework circuit breaker while an asynchronous transition gate is pending"
+      }
+    },
+    {
+      "vector": "stale_aal2_hook_mutation",
+      "endpoint": "POST /api/v1/workflow-hooks/{hook_id}/disable",
+      "status": 403,
+      "body": {
+        "code": "AAL2_STALE",
+        "status": 403,
+        "title": "AAL2 Session Stale",
+        "detail": "AAL2 verification is stale (901s > 900s). Re-verify multi-factor authentication (AAL2) to continue."
+      }
+    },
+    {
+      "vector": "project_admin_disable_or_delete_system_done_gate",
+      "endpoint": "DELETE /api/v1/workflow-hooks/{sys_done_hook_id}",
+      "status": 403,
+      "body": {
+        "code": "SYSTEM_HOOK_PROTECTED",
+        "status": 403,
+        "title": "System Workflow Gate Protected",
+        "detail": "Mandatory system-inherited Done workflow gate 'S8 Mandatory Done Gate' cannot be deleted without SERVER_ADMIN privileges."
+      }
+    }
+  ]
+}
