@@ -28,6 +28,7 @@ from kanban.api.v1.remote_runners import (
 )
 from kanban.runners.hub import (
     MAX_FRAME_BYTES,
+    ChallengeResponseFrame,
     RemoteRunnerDisconnectedError,
     RemoteRunnerExecutionError,
     RemoteRunnerRevokedError,
@@ -464,18 +465,26 @@ async def test_hub_notify_runner_revoked() -> None:
 class AsyncWebSocketSession:
     """Async ASGI WebSocket session simulator for direct in-loop endpoint testing."""
 
-    def __init__(self, app: object, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        app: object,
+        headers: dict[str, str] | None = None,
+        *,
+        client_cert: str | bytes | None = None,
+    ) -> None:
         """Initialize session with scope and queues."""
         raw_headers = [
             (k.lower().encode("ascii"), v.encode("ascii")) for k, v in (headers or {}).items()
         ]
-        self.scope = {
+        self.scope: dict[str, Any] = {
             "type": "websocket",
             "asgi": {"version": "3.0"},
             "headers": raw_headers,
             "subprotocols": [],
             "app": app,
         }
+        if client_cert is not None:
+            self.scope["client_cert"] = client_cert
         self.inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.inbound.put_nowait({"type": "websocket.connect"})
         self.outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -519,8 +528,8 @@ async def _setup_enrolled_runner(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
-) -> tuple[str, uuid.UUID, str, object]:
-    """Mint token and enroll runner returning (runner_id_str, runner_uuid, fp_hex, app)."""
+) -> tuple[str, uuid.UUID, str, str, ec.EllipticCurvePrivateKey, object]:
+    """Mint token and enroll runner returning (id_str, uuid, fp_hex, leaf_pem, key, app)."""
     admin = await make_user(f"rnr-adm-{uuid.uuid4().hex[:6]}", workspace_role="WORKSPACE_ADMIN")
     await _enroll_totp(api_env.seed, admin.id)
 
@@ -542,11 +551,31 @@ async def _setup_enrolled_runner(
     enroll_data = enroll_resp.json()
     runner_id_str = enroll_data["runner_id"]
     runner_uuid = uuid.UUID(runner_id_str)
-    leaf_cert = x509.load_pem_x509_certificate(enroll_data["client_cert_pem"].encode("ascii"))
+    leaf_pem = enroll_data["client_cert_pem"]
+    leaf_cert = x509.load_pem_x509_certificate(leaf_pem.encode("ascii"))
     fp_hex = leaf_cert.fingerprint(hashes.SHA256()).hex()
     transport = cast("Any", api_env.client._transport)  # noqa: SLF001
     app = transport.app
-    return runner_id_str, runner_uuid, fp_hex, app
+    return runner_id_str, runner_uuid, fp_hex, leaf_pem, runner_key, app
+
+
+async def _complete_pop(
+    session: AsyncWebSocketSession,
+    runner_uuid: uuid.UUID,
+    fp_hex: str,
+    runner_key: ec.EllipticCurvePrivateKey,
+) -> None:
+    """Complete mandatory ChallengeHelloFrame Proof-of-Possession handshake."""
+    ch_msg = await session.receive_msg()
+    assert ch_msg["type"] == "websocket.send"
+    ch_data = json.loads(ch_msg["text"])
+    pop_payload = f"kb-runner-pop-v1:{runner_uuid}:{ch_data['nonce']}:{fp_hex}".encode()
+    sig = runner_key.sign(pop_payload, ec.ECDSA(hashes.SHA256()))
+    await session.send_text(
+        ChallengeResponseFrame(
+            signature_b64=base64.b64encode(sig).decode("ascii")
+        ).model_dump_json()
+    )
 
 
 @pytest.mark.asyncio
@@ -556,15 +585,16 @@ async def test_endpoint_handshake_and_valid_lifecycle(
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
     """Test full valid WebSocket handshake, heartbeat interval, and clean disconnect."""
-    runner_id_str, runner_uuid, fp_hex, app = await _setup_enrolled_runner(
+    runner_id_str, runner_uuid, fp_hex, leaf_pem, runner_key, app = await _setup_enrolled_runner(
         api_env, make_user, as_principal
     )
     get_global_hub()._job_to_runner["job-100"] = runner_uuid  # noqa: SLF001
 
-    s_valid = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_valid = AsyncWebSocketSession(app, client_cert=leaf_pem)
     t_valid = asyncio.create_task(remote_runner_websocket_endpoint(s_valid.ws))
     acc_valid = await s_valid.receive_msg()
     assert acc_valid["type"] == "websocket.accept"
+    await _complete_pop(s_valid, runner_uuid, fp_hex, runner_key)
 
     valid_hello = {
         "type": "hello",
@@ -608,15 +638,15 @@ async def test_endpoint_rejections_and_limits(
     as_principal: Callable[..., httpx.AsyncClient],
 ) -> None:
     """Test error rejections: id mismatch, expired cert, revoked, frame size, bad json."""
-    _runner_id_str, runner_uuid, fp_hex, app = await _setup_enrolled_runner(
+    _runner_id_str, runner_uuid, fp_hex, leaf_pem, runner_key, app = await _setup_enrolled_runner(
         api_env, make_user, as_principal
     )
 
     # 1. Connect with runner_id mismatch in hello frame -> closes 4401
-    s_mismatch = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_mismatch = AsyncWebSocketSession(app, client_cert=leaf_pem)
     t_mismatch = asyncio.create_task(remote_runner_websocket_endpoint(s_mismatch.ws))
-    acc_msg = await s_mismatch.receive_msg()
-    assert acc_msg["type"] == "websocket.accept"
+    assert (await s_mismatch.receive_msg())["type"] == "websocket.accept"
+    await _complete_pop(s_mismatch, runner_uuid, fp_hex, runner_key)
     bad_hello = {
         "type": "hello",
         "schema": "kb-runner-ws/v1",
@@ -637,7 +667,7 @@ async def test_endpoint_rejections_and_limits(
     )
     await api_env.seed.commit()
 
-    s_expired = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_expired = AsyncWebSocketSession(app, client_cert=leaf_pem)
     await remote_runner_websocket_endpoint(s_expired.ws)
     msg_expired = await s_expired.receive_msg()
     assert msg_expired["type"] == "websocket.close"
@@ -654,7 +684,7 @@ async def test_endpoint_rejections_and_limits(
     )
     await api_env.seed.commit()
 
-    s_revoked = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_revoked = AsyncWebSocketSession(app, client_cert=leaf_pem)
     await remote_runner_websocket_endpoint(s_revoked.ws)
     msg_revoked = await s_revoked.receive_msg()
     assert msg_revoked["type"] == "websocket.close"
@@ -671,9 +701,10 @@ async def test_endpoint_rejections_and_limits(
     )
     await api_env.seed.commit()
 
-    s_large = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_large = AsyncWebSocketSession(app, client_cert=leaf_pem)
     t_large = asyncio.create_task(remote_runner_websocket_endpoint(s_large.ws))
     await s_large.receive_msg()
+    await _complete_pop(s_large, runner_uuid, fp_hex, runner_key)
     oversized = "X" * (MAX_FRAME_BYTES + 10)
     await s_large.send_text(oversized)
     close_large = await s_large.receive_msg()
@@ -682,9 +713,10 @@ async def test_endpoint_rejections_and_limits(
     await t_large
 
     # 5. Invalid JSON handshake frame closes with 4401
-    s_bad_json = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_bad_json = AsyncWebSocketSession(app, client_cert=leaf_pem)
     t_bad_json = asyncio.create_task(remote_runner_websocket_endpoint(s_bad_json.ws))
     await s_bad_json.receive_msg()
+    await _complete_pop(s_bad_json, runner_uuid, fp_hex, runner_key)
     await s_bad_json.send_text("not a valid json frame")
     close_bad = await s_bad_json.receive_msg()
     assert close_bad["type"] == "websocket.close"
@@ -692,7 +724,7 @@ async def test_endpoint_rejections_and_limits(
     await t_bad_json
 
     # 6. WebSocketDisconnect during handshake
-    s_dc = AsyncWebSocketSession(app, headers={"x-client-cert-sha256": fp_hex})
+    s_dc = AsyncWebSocketSession(app, client_cert=leaf_pem)
     s_dc.inbound.put_nowait({"type": "websocket.disconnect", "code": 1000})
     await remote_runner_websocket_endpoint(s_dc.ws)
 
@@ -735,14 +767,30 @@ async def test_hub_branches_and_error_cases() -> None:
             timeout_s=5.0,
         )
 
-    # 5. _extract_peer_cert_fingerprint via scope["client_cert"]
+    # 5. _extract_peer_cert_fingerprint via scope["client_cert"] (real X.509 vs raw 32 bytes)
     class ScopeCertWS:
         def __init__(self, client_cert: bytes) -> None:
             self.headers: dict[str, str] = {}
             self.scope = {"client_cert": client_cert}
 
     raw_32 = b"\xaa" * 32
-    assert _extract_peer_cert_fingerprint(ScopeCertWS(raw_32)) == raw_32  # type: ignore[arg-type]
+    assert _extract_peer_cert_fingerprint(ScopeCertWS(raw_32)) is None  # type: ignore[arg-type]
+
+    test_key = ec.generate_private_key(ec.SECP256R1())
+    test_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "scope-test")])
+    test_cert = (
+        x509.CertificateBuilder()
+        .subject_name(test_name)
+        .issuer_name(test_name)
+        .public_key(test_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.now(UTC) - timedelta(days=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(days=1))
+        .sign(test_key, hashes.SHA256())
+    )
+    test_der = test_cert.public_bytes(serialization.Encoding.DER)
+    actual_fp = _extract_peer_cert_fingerprint(ScopeCertWS(test_der))  # type: ignore[arg-type]
+    assert actual_fp == test_cert.fingerprint(hashes.SHA256())
 
     # 6. Session factory missing error branch in /enroll
     class DummyApp:
@@ -764,8 +812,8 @@ async def test_hub_branches_and_error_cases() -> None:
     # 7. Session factory missing error branch in /ws
     class DummyWSMissingFactory:
         def __init__(self) -> None:
-            self.headers = {"x-client-cert-sha256": "aa" * 32}
-            self.scope: dict[str, Any] = {}
+            self.headers: dict[str, str] = {}
+            self.scope: dict[str, Any] = {"client_cert": test_der}
             self.app = DummyApp()
             self.closed_code: int | None = None
 

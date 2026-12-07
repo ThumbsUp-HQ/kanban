@@ -59,13 +59,20 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
 class AsyncWsTestClient:
     """In-memory mock WebSocket session for testing remote runner WebSocket endpoint."""
 
-    def __init__(self, app: Any, headers: dict[str, str] | None = None) -> None:
-        self.scope = {
+    def __init__(
+        self,
+        app: Any,
+        headers: dict[str, str] | None = None,
+        *,
+        client_cert: str | bytes | None = None,
+        client_ip: str = "127.0.0.1",
+    ) -> None:
+        self.scope: dict[str, Any] = {
             "type": "websocket",
             "asgi": {"version": "3.0"},
             "http_version": "1.1",
             "server": ("127.0.0.1", 80),
-            "client": ("127.0.0.1", 12345),
+            "client": (client_ip, 12345),
             "scheme": "wss",
             "path": "/api/v1/agent-runners/ws",
             "raw_path": b"/api/v1/agent-runners/ws",
@@ -76,6 +83,8 @@ class AsyncWsTestClient:
             ],
             "app": app,
         }
+        if client_cert is not None:
+            self.scope["client_cert"] = client_cert
         self.inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.inbound.put_nowait({"type": "websocket.connect"})
         self.outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -523,7 +532,7 @@ async def test_websocket_pop_success_lifecycle(
         app,
     ) = await _setup_enrolled_runner_with_bundle(api_env, make_user, as_principal)
 
-    client = AsyncWsTestClient(app, headers={"x-client-cert-pem": leaf_pem})
+    client = AsyncWsTestClient(app, client_cert=leaf_pem)
     task = asyncio.create_task(remote_runner_websocket_endpoint(client.ws))
 
     # 1. Server accepts websocket
@@ -590,7 +599,7 @@ async def test_websocket_pop_invalid_signature_rejection(
         app,
     ) = await _setup_enrolled_runner_with_bundle(api_env, make_user, as_principal)
 
-    client = AsyncWsTestClient(app, headers={"x-client-cert-pem": leaf_pem})
+    client = AsyncWsTestClient(app, client_cert=leaf_pem)
     task = asyncio.create_task(remote_runner_websocket_endpoint(client.ws))
 
     await client.receive_msg()  # accept
@@ -629,7 +638,7 @@ async def test_websocket_slot_hijacking_4409_close(
     ) = await _setup_enrolled_runner_with_bundle(api_env, make_user, as_principal)
 
     # First runner connects and completes handshake
-    c1 = AsyncWsTestClient(app, headers={"x-client-cert-pem": leaf_pem})
+    c1 = AsyncWsTestClient(app, client_cert=leaf_pem)
     t1 = asyncio.create_task(remote_runner_websocket_endpoint(c1.ws))
     await c1.receive_msg()  # accept
     ch_msg = await c1.receive_msg()
@@ -649,7 +658,7 @@ async def test_websocket_slot_hijacking_4409_close(
     await c1.receive_msg()  # hello_ack
 
     # Second runner attempts to connect with same certificate / runner slot
-    c2 = AsyncWsTestClient(app, headers={"x-client-cert-pem": leaf_pem})
+    c2 = AsyncWsTestClient(app, client_cert=leaf_pem)
     t2 = asyncio.create_task(remote_runner_websocket_endpoint(c2.ws))
     await c2.receive_msg()  # accept
     ch2_msg = await c2.receive_msg()
