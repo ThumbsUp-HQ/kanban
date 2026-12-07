@@ -13,6 +13,7 @@ Implements:
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import ipaddress
 import json
 import logging
@@ -25,6 +26,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 import httpx
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.x509.oid import ExtensionOID
 
 from kanban.api.problems import ProblemException
 from kanban.issues.proof import validate_ci_run_url
@@ -65,6 +71,16 @@ _RE_SCP_REMOTE: Final[re.Pattern[str]] = re.compile(
 )
 _RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
 _RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,64}$")
+_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+_SSH_KEY_PREFIXES: Final[tuple[str, ...]] = ("ssh-", "ecdsa-sha2-", "sk-")
+_ECDSA_P384_BITS: Final[int] = 384
+_ECDSA_P521_BITS: Final[int] = 500
+_DER_UTF8_TAG: Final[int] = 0x0C
+_DER_HEADER_MIN_BYTES: Final[int] = 2
+_DER_LONG_FORM_FLAG: Final[int] = 0x80
+_FULCIO_ISSUER_OID_V1: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
+_FULCIO_ISSUER_OID_V2: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
+type _TrustedPubKey = ed25519.Ed25519PublicKey | ec.EllipticCurvePublicKey | rsa.RSAPublicKey
 
 
 @dataclass(frozen=True, slots=True)
@@ -689,22 +705,424 @@ async def verify_live_ci_check_run(  # noqa: PLR0913
     return _evaluate_forgejo_response(data, clean_sha, target.run_id)
 
 
-def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
-    statement_or_envelope: bytes | str | dict[str, Any],
-    head_sha: str,
-    *,
-    trusted_keys: list[str] | None = None,
-) -> SlsaProvenanceResult:
-    """Verify offline DSSE in-toto SLSA v1.0 statement digest and signature against head_sha."""
-    del trusted_keys
-    clean_sha = head_sha.strip().lower()
+def _decode_base64_strict(value: object) -> bytes | None:
+    """Strictly decode standard or URL-safe base64 strings, rejecting invalid characters."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = "".join(value.split())
+    try:
+        return base64.b64decode(raw, validate=True)
+    except ValueError:
+        if _RE_B64_URLSAFE.fullmatch(raw):
+            padded = raw + "=" * ((4 - len(raw) % 4) % 4)
+            try:
+                return base64.urlsafe_b64decode(padded)
+            except ValueError:
+                return None
+        return None
 
-    # 1. Parse input payload into JSON
-    if isinstance(statement_or_envelope, (bytes, bytearray)):
-        raw_text = statement_or_envelope.decode("utf-8", errors="replace")
+
+def _is_ca_cert(cert: x509.Certificate) -> bool:
+    """Return True if X.509 certificate asserts BasicConstraints ca=True."""
+    try:
+        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints)
+    except x509.ExtensionNotFound:
+        return False
+    return bool(bc.value.ca)
+
+
+def _ingest_ssh_lines(spec: str, pubkeys: list[_TrustedPubKey]) -> None:
+    """Parse one or more OpenSSH or allowed_signers public key lines."""
+    for line in spec.splitlines():
+        clean_line = line.strip()
+        if not clean_line or clean_line.startswith("#"):
+            continue
+        tokens = clean_line.split()
+        ssh_idx = next(
+            (i for i, tok in enumerate(tokens) if tok.startswith(_SSH_KEY_PREFIXES)),
+            None,
+        )
+        if ssh_idx is None or ssh_idx + 1 >= len(tokens):
+            continue
+        ssh_blob = f"{tokens[ssh_idx]} {tokens[ssh_idx + 1]}".encode()
         try:
-            parsed_json = json.loads(raw_text)
-        except json.JSONDecodeError as exc:
+            loaded_ssh = serialization.load_ssh_public_key(ssh_blob)
+        except ValueError:
+            continue
+        if isinstance(
+            loaded_ssh,
+            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
+        ):
+            pubkeys.append(loaded_ssh)
+
+
+def _ingest_pem_or_ssh_spec(
+    raw_spec: str,
+    pubkeys: list[_TrustedPubKey],
+    root_certs: list[x509.Certificate],
+) -> None:
+    """Parse PEM public key, X.509 certificate, or OpenSSH/allowed_signers lines."""
+    spec = raw_spec.strip()
+    if not spec:
+        return
+
+    if "-----BEGIN CERTIFICATE-----" in spec:
+        try:
+            cert = x509.load_pem_x509_certificate(spec.encode())
+        except ValueError:
+            return
+        if _is_ca_cert(cert):
+            root_certs.append(cert)
+        elif isinstance(
+            cert.public_key(),
+            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
+        ):
+            pubkeys.append(cert.public_key())  # type: ignore[arg-type]
+        return
+
+    if "-----BEGIN " in spec:
+        try:
+            loaded = serialization.load_pem_public_key(spec.encode())
+        except ValueError:
+            return
+        if isinstance(
+            loaded,
+            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
+        ):
+            pubkeys.append(loaded)
+        return
+
+    _ingest_ssh_lines(spec, pubkeys)
+
+
+def _parse_trust_material(
+    trusted_keys: Sequence[str] | None,
+    trusted_identities: Sequence[dict[str, Any]] | None,
+) -> tuple[list[_TrustedPubKey], list[x509.Certificate], list[dict[str, str]]]:
+    """Load public keys, X.509 CA root certs, and OIDC identity matchers from trust config."""
+    pubkeys: list[_TrustedPubKey] = []
+    root_certs: list[x509.Certificate] = []
+    oidc_rules: list[dict[str, str]] = []
+
+    for spec in trusted_keys or ():
+        if isinstance(spec, str):
+            _ingest_pem_or_ssh_spec(spec, pubkeys, root_certs)
+
+    for ident in trusted_identities or ():
+        for key_field in (
+            "public_key",
+            "public_key_pem",
+            "root_cert_pem",
+            "certificate_pem",
+            "fulcio_root_pem",
+        ):
+            val = ident.get(key_field)
+            if isinstance(val, str):
+                _ingest_pem_or_ssh_spec(val, pubkeys, root_certs)
+        issuer = str(ident.get("issuer") or "").strip()
+        subject = str(ident.get("subject") or "").strip()
+        if issuer or subject:
+            oidc_rules.append({"issuer": issuer, "subject": subject})
+
+    return pubkeys, root_certs, oidc_rules
+
+
+def _select_ecdsa_hash(pubkey: ec.EllipticCurvePublicKey) -> hashes.HashAlgorithm:
+    """Pick default SHA-2 digest algorithm matching ECDSA curve bit strength."""
+    bits = pubkey.curve.key_size
+    if bits >= _ECDSA_P521_BITS:
+        return hashes.SHA512()
+    if bits >= _ECDSA_P384_BITS:
+        return hashes.SHA384()
+    return hashes.SHA256()
+
+
+def _verify_rsa_signature(
+    pubkey: rsa.RSAPublicKey,
+    signature: bytes,
+    message: bytes,
+    hash_alg: hashes.HashAlgorithm | None,
+) -> bool:
+    """Verify RSA signature under PSS or PKCS#1 v1.5 padding."""
+    chosen_hash = hash_alg or hashes.SHA256()
+    for rsa_pad in (
+        padding.PSS(mgf=padding.MGF1(chosen_hash), salt_length=padding.PSS.MAX_LENGTH),
+        padding.PKCS1v15(),
+    ):
+        try:
+            pubkey.verify(signature, message, rsa_pad, chosen_hash)
+        except (InvalidSignature, ValueError):
+            continue
+        return True
+    return False
+
+
+def _verify_signature_with_pubkey(
+    pubkey: object,
+    signature: bytes,
+    message: bytes,
+    hash_alg: hashes.HashAlgorithm | None = None,
+) -> bool:
+    """Verify cryptographic signature over message using Ed25519, ECDSA, or RSA public key."""
+    if isinstance(pubkey, ed25519.Ed25519PublicKey):
+        try:
+            pubkey.verify(signature, message)
+        except InvalidSignature:
+            return False
+        return True
+
+    if isinstance(pubkey, ec.EllipticCurvePublicKey):
+        chosen_ec_hash = hash_alg or _select_ecdsa_hash(pubkey)
+        try:
+            pubkey.verify(signature, message, ec.ECDSA(chosen_ec_hash))
+        except InvalidSignature:
+            return False
+        return True
+
+    if isinstance(pubkey, rsa.RSAPublicKey):
+        return _verify_rsa_signature(pubkey, signature, message, hash_alg)
+
+    return False
+
+
+def _load_cert_value(raw_val: object) -> x509.Certificate | None:
+    """Load an X.509 certificate from PEM text or base64-encoded DER bytes."""
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        return None
+    if "-----BEGIN CERTIFICATE-----" in raw_val:
+        try:
+            return x509.load_pem_x509_certificate(raw_val.encode("utf-8"))
+        except ValueError:
+            return None
+    der_bytes = _decode_base64_strict(raw_val)
+    if der_bytes is None:
+        return None
+    try:
+        return x509.load_der_x509_certificate(der_bytes)
+    except ValueError:
+        return None
+
+
+def _extract_bundle_cert_chain(
+    sig_entry: dict[str, Any],
+    verification_material: dict[str, Any] | None,
+) -> list[x509.Certificate]:
+    """Extract ordered cert chain [leaf, ...] from Sigstore verificationMaterial or signature."""
+    certs: list[x509.Certificate] = []
+    if verification_material:
+        chain_obj = verification_material.get("x509CertificateChain")
+        if isinstance(chain_obj, dict) and isinstance(chain_obj.get("certificates"), list):
+            for entry in chain_obj["certificates"]:
+                if isinstance(entry, dict):
+                    loaded = _load_cert_value(entry.get("rawBytes"))
+                    if loaded is not None:
+                        certs.append(loaded)
+        single_cert = verification_material.get("certificate")
+        if not certs and isinstance(single_cert, dict):
+            loaded_single = _load_cert_value(single_cert.get("rawBytes"))
+            if loaded_single is not None:
+                certs.append(loaded_single)
+
+    if not certs and "cert" in sig_entry:
+        loaded_sig_cert = _load_cert_value(sig_entry.get("cert"))
+        if loaded_sig_cert is not None:
+            certs.append(loaded_sig_cert)
+    return certs
+
+
+def _extract_fulcio_issuer(cert: x509.Certificate) -> str:
+    """Extract Fulcio OIDC issuer string (V2 or V1 OID) from X.509 certificate extensions."""
+    for oid in (_FULCIO_ISSUER_OID_V2, _FULCIO_ISSUER_OID_V1):
+        try:
+            ext = cert.extensions.get_extension_for_oid(oid)
+        except x509.ExtensionNotFound:
+            continue
+        raw = getattr(ext.value, "value", b"")
+        if not isinstance(raw, (bytes, bytearray)) or not raw:
+            continue
+        if (
+            oid == _FULCIO_ISSUER_OID_V2
+            and raw[0] == _DER_UTF8_TAG
+            and len(raw) >= _DER_HEADER_MIN_BYTES
+        ):
+            length_byte = raw[1]
+            if length_byte < _DER_LONG_FORM_FLAG:
+                payload = raw[2 : 2 + length_byte]
+            else:
+                num_len_bytes = length_byte & 0x7F
+                payload_len = int.from_bytes(raw[2 : 2 + num_len_bytes], "big")
+                payload = raw[2 + num_len_bytes : 2 + num_len_bytes + payload_len]
+            return payload.decode("utf-8", errors="ignore").strip()
+        return bytes(raw).decode("utf-8", errors="ignore").strip()
+    return ""
+
+
+def _extract_cert_san_subjects(cert: x509.Certificate) -> list[str]:
+    """Extract SAN URIs and RFC822 emails from X.509 certificate."""
+    try:
+        san = cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
+    except x509.ExtensionNotFound:
+        return []
+    if not isinstance(san, x509.SubjectAlternativeName):
+        return []
+    uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    emails = san.get_values_for_type(x509.RFC822Name)
+    return [*uris, *emails]
+
+
+def _resolve_bundle_check_time(verification_material: dict[str, Any] | None) -> dt.datetime:
+    """Resolve integrated timestamp from Rekor tlogEntries if valid, else current UTC time."""
+    if verification_material:
+        entries = verification_material.get("tlogEntries")
+        if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+            raw_ts = entries[0].get("integratedTime")
+            if isinstance(raw_ts, (int, str)) and str(raw_ts).isdigit():
+                return dt.datetime.fromtimestamp(int(raw_ts), tz=dt.UTC)
+    return dt.datetime.now(dt.UTC)
+
+
+def _matches_oidc_identities(
+    leaf: x509.Certificate,
+    oidc_rules: list[dict[str, str]],
+) -> bool:
+    """Return True if leaf cert matches at least one configured OIDC issuer/subject rule."""
+    if not oidc_rules:
+        return True
+    cert_issuer = _extract_fulcio_issuer(leaf)
+    cert_subjects = _extract_cert_san_subjects(leaf)
+    for rule in oidc_rules:
+        exp_issuer = rule.get("issuer", "")
+        exp_subject = rule.get("subject", "")
+        issuer_ok = not exp_issuer or cert_issuer == exp_issuer
+        subject_ok = not exp_subject or exp_subject in cert_subjects
+        if issuer_ok and subject_ok:
+            return True
+    return False
+
+
+def _verify_cert_chain_to_root(
+    leaf: x509.Certificate,
+    pool: list[x509.Certificate],
+    root_certs: list[x509.Certificate],
+    check_time: dt.datetime,
+) -> bool:
+    """Verify cryptographic signature chain and validity from leaf to a trusted root CA."""
+    current = leaf
+    visited: set[bytes] = set()
+    root_fps = {c.tbs_certificate_bytes for c in root_certs}
+
+    while True:
+        if not (current.not_valid_before_utc <= check_time <= current.not_valid_after_utc):
+            return False
+        if current.tbs_certificate_bytes in root_fps:
+            return True
+        if current.tbs_certificate_bytes in visited:
+            return False
+        visited.add(current.tbs_certificate_bytes)
+
+        next_issuer = next(
+            (
+                candidate
+                for candidate in pool
+                if candidate.subject == current.issuer
+                and _is_ca_cert(candidate)
+                and _verify_signature_with_pubkey(
+                    candidate.public_key(),
+                    current.signature,
+                    current.tbs_certificate_bytes,
+                    current.signature_hash_algorithm,
+                )
+            ),
+            None,
+        )
+        if next_issuer is None:
+            return False
+        current = next_issuer
+
+
+def _verify_fulcio_chain_and_identity(
+    cert_chain: list[x509.Certificate],
+    root_certs: list[x509.Certificate],
+    oidc_rules: list[dict[str, str]],
+    check_time: dt.datetime,
+) -> bool:
+    """Verify leaf X.509 certificate chain against trusted CA roots and OIDC identity rules."""
+    if not cert_chain or not root_certs:
+        return False
+    leaf = cert_chain[0]
+    if _is_ca_cert(leaf):
+        return False
+    pool = [*cert_chain[1:], *root_certs]
+    if not _verify_cert_chain_to_root(leaf, pool, root_certs, check_time):
+        return False
+    return _matches_oidc_identities(leaf, oidc_rules)
+
+
+def _verify_dsse_envelope_signatures(
+    envelope: dict[str, Any],
+    verification_material: dict[str, Any] | None,
+    pae: bytes,
+    trusted_keys: Sequence[str] | None,
+    trusted_identities: Sequence[dict[str, Any]] | None,
+) -> SlsaProvenanceResult | None:
+    """Cryptographically verify at least one DSSE signature over PAE against trusted material."""
+    signatures = envelope.get("signatures")
+    if not isinstance(signatures, list) or not signatures:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_SIGNATURE_INVALID",
+            error_detail="DSSE envelope missing non-empty signatures array",
+        )
+
+    pubkeys, root_certs, oidc_rules = _parse_trust_material(trusted_keys, trusted_identities)
+    if not pubkeys and not root_certs:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_UNTRUSTED_KEY",
+            error_detail=(
+                "No trusted public keys or Fulcio root certificates configured "
+                "for SLSA DSSE verification"
+            ),
+        )
+
+    check_time = _resolve_bundle_check_time(verification_material)
+    for sig_entry in signatures:
+        if not isinstance(sig_entry, dict):
+            continue
+        sig_bytes = _decode_base64_strict(sig_entry.get("sig"))
+        if not sig_bytes:
+            continue
+
+        if any(_verify_signature_with_pubkey(pk, sig_bytes, pae) for pk in pubkeys):
+            return None
+
+        if root_certs:
+            cert_chain = _extract_bundle_cert_chain(sig_entry, verification_material)
+            if (
+                cert_chain
+                and _verify_fulcio_chain_and_identity(
+                    cert_chain, root_certs, oidc_rules, check_time
+                )
+                and _verify_signature_with_pubkey(cert_chain[0].public_key(), sig_bytes, pae)
+            ):
+                return None
+
+    return SlsaProvenanceResult(
+        verified=False,
+        error_code="SLSA_SIGNATURE_INVALID",
+        error_detail="DSSE signature verification failed against configured trusted keys",
+    )
+
+
+def _parse_json_envelope(
+    statement_or_envelope: bytes | str | dict[str, Any],
+) -> dict[str, Any] | SlsaProvenanceResult:
+    """Parse bytes, JSON string, or dict into a top-level JSON object."""
+    if isinstance(statement_or_envelope, (bytes, bytearray)):
+        try:
+            raw_text = bytes(statement_or_envelope).decode("utf-8")
+            parsed = json.loads(raw_text)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             return SlsaProvenanceResult(
                 verified=False,
                 error_code="SLSA_STATEMENT_INVALID",
@@ -712,7 +1130,7 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
             )
     elif isinstance(statement_or_envelope, str):
         try:
-            parsed_json = json.loads(statement_or_envelope)
+            parsed = json.loads(statement_or_envelope)
         except json.JSONDecodeError as exc:
             return SlsaProvenanceResult(
                 verified=False,
@@ -720,33 +1138,42 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
                 error_detail=f"Malformed JSON payload: {exc}",
             )
     else:
-        parsed_json = statement_or_envelope
+        parsed = statement_or_envelope
 
-    # 2. Check if wrapped in DSSE envelope
-    if "payloadType" in parsed_json and "payload" in parsed_json:
-        payload_type = str(parsed_json.get("payloadType", ""))
-        if payload_type != "application/vnd.in-toto+json":
-            return SlsaProvenanceResult(
-                verified=False,
-                error_code="SLSA_STATEMENT_INVALID",
-                error_detail=(
-                    f"Unsupported DSSE payloadType '{payload_type}' "
-                    "(expected 'application/vnd.in-toto+json')"
-                ),
-            )
-        try:
-            payload_bytes = base64.b64decode(parsed_json["payload"])
-            statement = json.loads(payload_bytes.decode("utf-8"))
-        except Exception as exc:  # noqa: BLE001
-            return SlsaProvenanceResult(
-                verified=False,
-                error_code="SLSA_STATEMENT_INVALID",
-                error_detail=f"Failed to decode base64 DSSE payload: {exc}",
-            )
-    else:
-        statement = parsed_json
+    if not isinstance(parsed, dict):
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail="SLSA provenance payload must be a JSON object",
+        )
+    return parsed
 
-    # 3. Validate in-toto statement schema types
+
+def _find_matching_subject(
+    subjects: list[Any],
+    clean_sha: str,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Return matching in-toto subject dict for clean_sha alongside formatted digest list."""
+    all_digests: list[str] = []
+    for s in subjects:
+        if not isinstance(s, dict):
+            continue
+        digests = s.get("digest", {})
+        if not isinstance(digests, dict):
+            continue
+        for algo, val in digests.items():
+            clean_val = str(val).strip().lower()
+            all_digests.append(f"{algo}:{clean_val}")
+            if clean_val and clean_val == clean_sha:
+                return s, all_digests
+    return None, all_digests
+
+
+def _validate_in_toto_statement(
+    statement: dict[str, Any],
+    clean_sha: str,
+) -> SlsaProvenanceResult:
+    """Validate in-toto v1 SLSA provenance fields and subject digest match against clean_sha."""
     stmt_type = statement.get("_type")
     if stmt_type != "https://in-toto.io/Statement/v1":
         return SlsaProvenanceResult(
@@ -768,7 +1195,6 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
             error_detail=f"Unsupported predicateType '{pred_type}'",
         )
 
-    # 4. Inspect subjects for matching head_sha
     subjects = statement.get("subject", [])
     if not isinstance(subjects, list) or not subjects:
         return SlsaProvenanceResult(
@@ -777,24 +1203,7 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
             error_detail="Statement subject array is missing or empty",
         )
 
-    matched_subject: dict[str, Any] | None = None
-    all_digests: list[str] = []
-
-    for s in subjects:
-        if not isinstance(s, dict):
-            continue
-        digests = s.get("digest", {})
-        if not isinstance(digests, dict):
-            continue
-        for algo, val in digests.items():
-            clean_val = str(val).strip().lower()
-            all_digests.append(f"{algo}:{clean_val}")
-            if clean_val == clean_sha:
-                matched_subject = s
-                break
-        if matched_subject is not None:
-            break
-
+    matched_subject, all_digests = _find_matching_subject(subjects, clean_sha)
     if matched_subject is None:
         return SlsaProvenanceResult(
             verified=False,
@@ -807,17 +1216,18 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
         )
 
     pred = statement.get("predicate", {})
-    run_details = pred.get("runDetails", {})
+    run_details = pred.get("runDetails", {}) if isinstance(pred, dict) else {}
     builder = (
         run_details.get("builder", {}).get("id")
-        if isinstance(run_details, dict)
-        else pred.get("builder", {}).get("id") or ""
+        if isinstance(run_details, dict) and isinstance(run_details.get("builder"), dict)
+        else (pred.get("builder", {}).get("id") if isinstance(pred, dict) else "") or ""
     )
-    build_def = pred.get("buildDefinition", {})
+    build_def = pred.get("buildDefinition", {}) if isinstance(pred, dict) else {}
     build_type = (
         build_def.get("buildType")
-        if isinstance(build_def, dict)
-        else pred.get("buildType") or "https://slsa.dev/provenance/v1"
+        if isinstance(build_def, dict) and build_def.get("buildType")
+        else (pred.get("buildType") if isinstance(pred, dict) else None)
+        or "https://slsa.dev/provenance/v1"
     )
     subj_name = str(matched_subject.get("name", ""))
 
@@ -829,3 +1239,109 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
         matched_digest=clean_sha,
         details=statement,
     )
+
+
+def _decode_dsse_payload_json(payload_bytes: bytes) -> dict[str, Any] | SlsaProvenanceResult:
+    """Decode UTF-8 DSSE payload bytes into a JSON object statement."""
+    try:
+        statement = json.loads(payload_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail=f"Failed to decode DSSE payload JSON: {exc}",
+        )
+    if not isinstance(statement, dict):
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail="DSSE payload JSON must be an object",
+        )
+    return statement
+
+
+def _decode_signed_dsse_statement(
+    parsed_json: dict[str, Any],
+    trusted_keys: Sequence[str] | None,
+    trusted_identities: Sequence[dict[str, Any]] | None,
+) -> dict[str, Any] | SlsaProvenanceResult:
+    """Validate DSSE envelope wrapper, compute PAE, verify signatures, and decode payload."""
+    if isinstance(parsed_json.get("dsseEnvelope"), dict):
+        envelope = parsed_json["dsseEnvelope"]
+        raw_vm = parsed_json.get("verificationMaterial")
+        verification_material = raw_vm if isinstance(raw_vm, dict) else None
+    else:
+        envelope = parsed_json
+        verification_material = None
+
+    if "payloadType" not in envelope or "payload" not in envelope:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_SIGNATURE_INVALID",
+            error_detail=(
+                "Unsigned raw JSON statements are rejected; a signed DSSE envelope is required"
+            ),
+        )
+
+    payload_type = str(envelope.get("payloadType", ""))
+    if payload_type != "application/vnd.in-toto+json":
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail=(
+                f"Unsupported DSSE payloadType '{payload_type}' "
+                "(expected 'application/vnd.in-toto+json')"
+            ),
+        )
+
+    payload_bytes = _decode_base64_strict(envelope.get("payload"))
+    if payload_bytes is None:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail="Failed to decode base64 DSSE payload",
+        )
+
+    pae = _pre_authentication_encoding(payload_type, payload_bytes)
+    sig_err = _verify_dsse_envelope_signatures(
+        envelope,
+        verification_material,
+        pae,
+        trusted_keys,
+        trusted_identities,
+    )
+    if sig_err is not None:
+        return sig_err
+
+    return _decode_dsse_payload_json(payload_bytes)
+
+
+def verify_slsa_provenance(
+    statement_or_envelope: bytes | str | dict[str, Any],
+    head_sha: str,
+    *,
+    trusted_keys: Sequence[str] | None = None,
+    trusted_identities: Sequence[dict[str, Any]] | None = None,
+) -> SlsaProvenanceResult:
+    """Verify signed DSSE / Sigstore in-toto SLSA v1.0 provenance and digest against head_sha."""
+    clean_sha = head_sha.strip().lower()
+    if not clean_sha:
+        return SlsaProvenanceResult(
+            verified=False,
+            error_code="SLSA_STATEMENT_INVALID",
+            error_detail="head_sha must be non-empty",
+        )
+
+    parsed_or_err = _parse_json_envelope(statement_or_envelope)
+    if isinstance(parsed_or_err, SlsaProvenanceResult):
+        return parsed_or_err
+
+    statement_or_err = _decode_signed_dsse_statement(
+        parsed_or_err,
+        trusted_keys,
+        trusted_identities,
+    )
+    if isinstance(statement_or_err, SlsaProvenanceResult):
+        return statement_or_err
+
+    return _validate_in_toto_statement(statement_or_err, clean_sha)

@@ -1198,6 +1198,7 @@ class TransitionEngine:
                 execution.verdict_json = cur_verdict
 
             elif hook.hook_kind == "slsa_provenance":
+                from database.models.repo_binding import ProjectRepoBinding  # noqa: PLC0415
                 from kanban.workflows.attestation_gate import (  # noqa: PLC0415
                     verify_slsa_provenance,
                 )
@@ -1238,7 +1239,24 @@ class TransitionEngine:
                         extra={"gate": "slsa_provenance"},
                     )
 
-                slsa_res = verify_slsa_provenance(slsa_bundle, str(head_sha))
+                slsa_bindings_stmt = select(ProjectRepoBinding).where(
+                    ProjectRepoBinding.project_id == issue.project_id
+                )
+                slsa_bindings = (await session.execute(slsa_bindings_stmt)).scalars().all()
+                trusted_keys: list[str] = []
+                trusted_identities: list[dict[str, Any]] = []
+                for rb in slsa_bindings:
+                    if rb.ssh_allowed_signers:
+                        trusted_keys.append(rb.ssh_allowed_signers)
+                    if rb.sigstore_trusted_identities_json:
+                        trusted_identities.extend(rb.sigstore_trusted_identities_json)
+
+                slsa_res = verify_slsa_provenance(
+                    slsa_bundle,
+                    str(head_sha),
+                    trusted_keys=trusted_keys,
+                    trusted_identities=trusted_identities,
+                )
                 dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
 
                 if not slsa_res.verified:
