@@ -12,11 +12,10 @@ import secrets
 import uuid
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, text
 
 from database.models import (
     Cycle,
-    EffectiveResourceAccess,
     Issue,
     IssueAssignee,
     IssueLabel,
@@ -62,7 +61,6 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 _PYTEST_EPHEMERAL_CURSOR_ROOT: bytes | None = None
-_VIEW_CAPABILITY_BIT = 1
 
 
 def resolve_cursor_hmac_key(
@@ -615,17 +613,11 @@ async def _fetch_assignee_buckets(
     project_id: uuid.UUID,
 ) -> list[tuple[str, str, Any, bool, int | None, int | None]]:
     """Fetch assignee buckets restricted to active USER/AGENT principals with VIEW on project."""
-    rows = (
+    candidates = list(
         (
             await session.execute(
                 select(Principal)
-                .join(EffectiveResourceAccess, EffectiveResourceAccess.principal_id == Principal.id)
                 .where(
-                    EffectiveResourceAccess.object_id == project_id,
-                    EffectiveResourceAccess.workspace_id == workspace_id,
-                    EffectiveResourceAccess.allow_mask.op("&")(_VIEW_CAPABILITY_BIT)
-                    == _VIEW_CAPABILITY_BIT,
-                    EffectiveResourceAccess.deny_mask.op("&")(_VIEW_CAPABILITY_BIT) == 0,
                     Principal.workspace_id == workspace_id,
                     Principal.status == "ACTIVE",
                     Principal.principal_type.in_(("USER", "AGENT")),
@@ -636,9 +628,25 @@ async def _fetch_assignee_buckets(
         .scalars()
         .all()
     )
-    buckets: list[tuple[str, str, Any, bool, int | None, int | None]] = [
-        (f"assignee:{pr.id}", pr.display_name, pr.id, False, None, None) for pr in rows
-    ]
+    buckets: list[tuple[str, str, Any, bool, int | None, int | None]] = []
+    if candidates:
+        allowed_ids = set(
+            (
+                await session.execute(
+                    text(
+                        "SELECT filter_principals_with_object_view(:proj_id, CAST(:pids AS uuid[]))"
+                    ),
+                    {"proj_id": project_id, "pids": [pr.id for pr in candidates]},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        buckets.extend(
+            (f"assignee:{pr.id}", pr.display_name, pr.id, False, None, None)
+            for pr in candidates
+            if pr.id in allowed_ids
+        )
     buckets.append(("assignee:unassigned", "Unassigned", None, True, None, None))
     return buckets
 
