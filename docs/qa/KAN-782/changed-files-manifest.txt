@@ -1,0 +1,7 @@
+99864d47e1bbeb71c8e43d41c092eb33dd452389821eee90325481e46f080748  kanban/projects/blueprint_service.py
+cd838b108eecf22cf44e2f511203a5a75a832b1f5659a6021c319455897a29c9  kanban/tests/api/test_sec_rbac_014.py
+cb1c3caf6ec38d87bd5c0be683106c0b7281493e659d9f632ba0513b9b602534  docs/qa/KAN-782/unit-test-results.txt
+601e9382186b45e665867bcfd5f375244cbc8d42c70f192e3b6a9f7ead3f8835  docs/qa/KAN-782/build-check.txt
+ed2b50532e033ef22284ba08fa346ccc54678ff42c047cc943b17ee9b73adfb3  docs/qa/KAN-782/contract-sample.json
+60b784fe591667bd6003bd16913419aa2af499102acc506bf4ca077c54ae171e  docs/qa/KAN-782/message-to-reality-checker.md
+01739fd9dcb8ddf8571257e7490bcf8a42c6860a5432586512ad2e33b893c8df  docs/qa/KAN-782/git-diff.patch
