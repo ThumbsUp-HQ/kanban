@@ -1,0 +1,10 @@
+153bef445468c624b538d453481c1b2286566589d42a8b67c7776e100b9b03b7  kanban/api/v1/remote_runners.py
+058dc0d438b7ab193a15ac3653138d7624ef77d41a29c63f303fbeae443cb76b  kanban/tests/runners/test_remote_runners.py
+56a9893937e1068c27cd36f4f2596e749b374fb5a643136a421c7d2e1afc6994  kanban/tests/runners/test_wss_hub.py
+685201a6a144171f7c5ba7470fc80ae57541566c01962925f1359e803b893ab0  kanban/tests/api/test_sec_runnr_004.py
+01e110f1c0bb821212b11e9b5420ba512bb0449b5e3c11ab6549dc251f000f00  docs/qa/KAN-699/build-check.txt
+01e110f1c0bb821212b11e9b5420ba512bb0449b5e3c11ab6549dc251f000f00  docs/qa/KAN-699/build-or-typecheck.txt
+3a6dcf041f644b7f18e94b950724737c297b7134ce6c058269f9a0c259dd405c  docs/qa/KAN-699/contract-sample.json
+997fabb5e149f65c6c2250c4c86ce70ac22a94173fec329a508c1344e8689130  docs/qa/KAN-699/git-diff.patch
+76e6c2fcefdfddd4869eb18539118e036f5233991cda46014f71055a4a40f144  docs/qa/KAN-699/message-to-reality-checker.md
+b1712c7467125411d1ae473b0d89d6cf77354ee45dca5cc6c9ab2b8c4b04a1f8  docs/qa/KAN-699/unit-test-results.txt

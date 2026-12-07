@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import hashlib
+import ipaddress
 import json
 import logging
+import os
 import re
 import secrets
 import urllib.parse
@@ -17,6 +20,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final
 
+from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
@@ -43,17 +47,21 @@ from kanban.runners.hub import (
 from kanban.runners.pki import (
     CertVerificationError,
     CsrValidationError,
-    compute_cert_fingerprint,
     derive_runner_ca,
     validate_and_sign_csr,
     verify_runner_client_cert_chain,
 )
+from kanban.security.client_ip import _is_trusted, _parse_trusted_networks
 from kanban.security.keys import KeyMaterial, load_key_material
 
 logger = logging.getLogger(__name__)
 
 _POOL_SLUG_REGEX: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _ENROLL_TOKEN_PREFIX: Final[str] = "kb_rnr_enroll_"  # noqa: S105
+_DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
+_ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
+    {"x-client-cert-der-b64", "x-client-cert-pem"}
+)
 
 router = APIRouter(tags=["remote-runners"])
 admin_router = APIRouter(
@@ -144,7 +152,7 @@ async def mint_enrollment_token(
         code = "POOL_SLUG_INVALID"
         title = "Invalid Pool Slug"
         raise ProblemException(
-            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             code=code,
             title=title,
             detail=msg,
@@ -314,7 +322,7 @@ async def enroll_remote_runner_endpoint(
         except CsrValidationError as exc:
             title = "CSR Validation Failed"
             raise ProblemException(
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 code=exc.code,
                 title=title,
                 detail=exc.detail,
@@ -349,56 +357,124 @@ async def enroll_remote_runner_endpoint(
     )
 
 
+def _parse_peer_x509_cert(raw: str | bytes) -> tuple[str | bytes, bytes] | None:
+    """Parse PEM or DER (or base64-DER) into a verified X.509 certificate and SHA-256 digest."""
+    try:
+        if isinstance(raw, str):
+            cleaned = urllib.parse.unquote(raw) if "%" in raw else raw
+            stripped = cleaned.strip()
+            if not stripped:
+                return None
+            if stripped.startswith("-----BEGIN"):
+                cert = x509.load_pem_x509_certificate(stripped.encode("utf-8"))
+            else:
+                cert = x509.load_der_x509_certificate(base64.b64decode(stripped, validate=True))
+            return stripped, cert.fingerprint(hashes.SHA256())
+
+        stripped_b = raw.strip()
+        if not stripped_b:
+            return None
+        if stripped_b.startswith(b"-----BEGIN"):
+            cert = x509.load_pem_x509_certificate(stripped_b)
+            return stripped_b, cert.fingerprint(hashes.SHA256())
+        cert = x509.load_der_x509_certificate(raw)
+    except (ValueError, binascii.Error, TypeError):
+        return None
+    return raw, cert.fingerprint(hashes.SHA256())
+
+
+def _get_configured_proxy_cert_header(websocket: WebSocket) -> str | None:
+    """Return the single explicitly configured proxy client-cert header name, or None."""
+    app_state = getattr(getattr(websocket, "app", None), "state", None)
+    configured = getattr(app_state, "trusted_proxy_cert_header", None)
+    if not isinstance(configured, str) or not configured.strip():
+        configured = (
+            os.environ.get("KB_TRUSTED_PROXY_CERT_HEADER")
+            or os.environ.get("KANBAN_TRUSTED_PROXY_CERT_HEADER")
+            or _DEFAULT_PROXY_CERT_HEADER
+        )
+    header_name = configured.strip().lower()
+    if header_name not in _ALLOWED_PROXY_CERT_HEADERS:
+        return None
+    return header_name
+
+
+def _is_trusted_proxy_peer(websocket: WebSocket) -> bool:
+    """Return True only when immediate TCP peer IP falls within configured trusted_proxies."""
+    client_info = websocket.scope.get("client")
+    if not client_info or not client_info[0]:
+        return False
+    direct_peer_str = str(client_info[0]).strip().strip("[]")
+    if not direct_peer_str:
+        return False
+    try:
+        peer_ip = ipaddress.ip_address(direct_peer_str)
+    except ValueError:
+        return False
+    if isinstance(peer_ip, ipaddress.IPv6Address) and peer_ip.ipv4_mapped is not None:
+        peer_ip = peer_ip.ipv4_mapped
+
+    app_state = getattr(getattr(websocket, "app", None), "state", None)
+    app_settings = getattr(app_state, "settings", None)
+    raw_trusted = getattr(app_settings, "trusted_proxies", None)
+    trusted_arg = raw_trusted if isinstance(raw_trusted, str) and raw_trusted.strip() else None
+    trusted_nets = _parse_trusted_networks(trusted_arg)
+    if not trusted_nets:
+        return False
+    return _is_trusted(peer_ip, trusted_nets)
+
+
+def _extract_transport_ssl_cert(websocket: WebSocket) -> tuple[str | bytes, bytes] | None:
+    """Extract binary peer cert from ASGI transport ssl_object when available."""
+    transport = websocket.scope.get("transport")
+    if transport is None:
+        return None
+    ssl_obj = getattr(transport, "get_extra_info", lambda _: None)("ssl_object")
+    if ssl_obj is None:
+        return None
+    with contextlib.suppress(Exception):
+        der = ssl_obj.getpeercert(binary_form=True)
+        if isinstance(der, (bytes, bytearray)) and der:
+            return _parse_peer_x509_cert(bytes(der))
+    return None
+
+
 def _extract_peer_cert_and_fingerprint(
     websocket: WebSocket,
 ) -> tuple[str | bytes | None, bytes | None]:
-    """Extract raw peer certificate bytes/PEM and SHA-256 fingerprint from headers or scope."""
-    for header in (
-        "x-client-cert-pem",
-        "x-client-cert",
-        "ssl-client-cert",
-        "x-ssl-cert",
-        "x-forwarded-tls-client-cert",
-    ):
-        val = websocket.headers.get(header)
-        if val:
-            if "%" in val:
-                val = urllib.parse.unquote(val)
-            with contextlib.suppress(Exception):
-                fp = compute_cert_fingerprint(val)
-                return val, fp
+    """Extract full X.509 peer certificate and SHA-256 fingerprint.
+
+    Precedence:
+    1. Native ASGI TLS transport ssl_object peer certificate.
+    2. Native ASGI TLS scope['client_cert'] / scope['tls_client_cert'].
+    3. Single explicitly configured proxy cert header ONLY when immediate TCP peer IP
+       is inside the configured trusted_proxies CIDR allowlist.
+    Fingerprint-only headers are never accepted.
+    """
+    if (parsed := _extract_transport_ssl_cert(websocket)) is not None:
+        return parsed
 
     client_cert = websocket.scope.get("client_cert") or websocket.scope.get("tls_client_cert")
-    if client_cert:
-        with contextlib.suppress(Exception):
-            fp = compute_cert_fingerprint(client_cert)
-            return client_cert, fp
-
-    transport = websocket.scope.get("transport")
-    if transport is not None:
-        ssl_obj = getattr(transport, "get_extra_info", lambda _: None)("ssl_object")
-        if ssl_obj is not None:
-            with contextlib.suppress(Exception):
-                der = ssl_obj.getpeercert(binary_form=True)
-                if der:
-                    return der, compute_cert_fingerprint(der)
-
-    for header in (
-        "x-client-cert-sha256",
-        "ssl-client-cert-sha256",
-        "x-forwarded-tls-client-cert-sha256",
-        "x-ssl-client-sha256",
+    if (
+        isinstance(client_cert, (str, bytes))
+        and (parsed := _parse_peer_x509_cert(client_cert)) is not None
     ):
-        val = websocket.headers.get(header)
-        if val:
-            with contextlib.suppress(Exception):
-                return None, compute_cert_fingerprint(val)
+        return parsed
+
+    if _is_trusted_proxy_peer(websocket):
+        header_name = _get_configured_proxy_cert_header(websocket)
+        if (
+            header_name is not None
+            and (val := websocket.headers.get(header_name))
+            and (parsed := _parse_peer_x509_cert(val)) is not None
+        ):
+            return parsed
 
     return None, None
 
 
 def _extract_peer_cert_fingerprint(websocket: WebSocket) -> bytes | None:
-    """Extract SHA-256 certificate fingerprint from verified proxy headers or TLS scope."""
+    """Extract SHA-256 certificate fingerprint from verified TLS scope or trusted proxy."""
     _, fp = _extract_peer_cert_and_fingerprint(websocket)
     return fp
 
@@ -431,13 +507,57 @@ def _verify_pop_signature(
         raise TypeError(msg)
 
 
+async def _perform_pop_handshake(
+    websocket: WebSocket,
+    leaf_cert: x509.Certificate,
+    runner_id: uuid.UUID,
+    cert_sha256: bytes,
+) -> tuple[bool, str | None]:
+    """Execute mandatory Proof-of-Possession challenge-response over WebSocket."""
+    nonce = secrets.token_hex(32)
+    challenge = ChallengeHelloFrame(nonce=nonce, runner_id=runner_id)
+    await websocket.send_text(challenge.model_dump_json())
+
+    stashed_hello: str | None = None
+    try:
+        async with asyncio.timeout(5.0):
+            while True:
+                incoming = await websocket.receive_text()
+                if len(incoming.encode("utf-8")) > MAX_FRAME_BYTES:
+                    await websocket.close(code=1009, reason="frame too large")
+                    return False, None
+                data = json.loads(incoming)
+                msg_type = data.get("type")
+                if msg_type == "challenge_response":
+                    pop_resp = ChallengeResponseFrame.model_validate(data)
+                    sig_bytes = base64.b64decode(pop_resp.signature_b64)
+                    expected_msg = (
+                        f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
+                    )
+                    _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
+                    return True, stashed_hello
+                if msg_type == "hello":
+                    stashed_hello = incoming
+                else:
+                    await websocket.close(code=4401, reason="unexpected frame during challenge")
+                    return False, None
+    except TimeoutError:
+        await websocket.close(code=4408, reason="challenge response timeout")
+        return False, None
+    except WebSocketDisconnect:
+        return False, None
+    except Exception:  # noqa: BLE001
+        await websocket.close(code=4401, reason="proof of possession failed")
+        return False, None
+
+
 @router.websocket("/agent-runners/ws")
 async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR0915
     websocket: WebSocket,
 ) -> None:
     """WebSocket control hub connection endpoint authenticated via mTLS peer certificate."""
     raw_cert, cert_sha256 = _extract_peer_cert_and_fingerprint(websocket)
-    if cert_sha256 is None:
+    if raw_cert is None or cert_sha256 is None:
         await websocket.close(code=4401, reason="peer certificate required")
         return
 
@@ -480,63 +600,30 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
         await websocket.close(code=4401, reason="certificate expired")
         return
 
-    leaf_cert = None
-    if raw_cert is not None:
-        key_material: KeyMaterial | None = getattr(websocket.app.state, "key_material", None)
-        if key_material is None:
-            key_material = load_key_material()
-        ca_cert, _ = derive_runner_ca(key_material, workspace_id)
-        active_ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    key_material: KeyMaterial | None = getattr(websocket.app.state, "key_material", None)
+    if key_material is None:
+        key_material = load_key_material()
+    ca_cert, _ = derive_runner_ca(key_material, workspace_id)
+    active_ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
 
-        try:
-            leaf_cert = verify_runner_client_cert_chain(
-                raw_cert,
-                active_ca_cert_pem=active_ca_pem,
-                expected_runner_id=runner_id,
-                expected_fingerprint_sha256=cert_sha256,
-            )
-        except CertVerificationError as exc:
-            await websocket.close(code=4401, reason=f"certificate verification failed: {exc.code}")
-            return
+    try:
+        leaf_cert = verify_runner_client_cert_chain(
+            raw_cert,
+            active_ca_cert_pem=active_ca_pem,
+            expected_runner_id=runner_id,
+            expected_fingerprint_sha256=cert_sha256,
+        )
+    except CertVerificationError as exc:
+        await websocket.close(code=4401, reason=f"certificate verification failed: {exc.code}")
+        return
 
     await websocket.accept()
 
-    stashed_hello: str | None = None
-    if leaf_cert is not None:
-        nonce = secrets.token_hex(32)
-        challenge = ChallengeHelloFrame(nonce=nonce, runner_id=runner_id)
-        await websocket.send_text(challenge.model_dump_json())
-
-        try:
-            async with asyncio.timeout(5.0):
-                while True:
-                    incoming = await websocket.receive_text()
-                    if len(incoming.encode("utf-8")) > MAX_FRAME_BYTES:
-                        await websocket.close(code=1009, reason="frame too large")
-                        return
-                    data = json.loads(incoming)
-                    msg_type = data.get("type")
-                    if msg_type == "challenge_response":
-                        pop_resp = ChallengeResponseFrame.model_validate(data)
-                        sig_bytes = base64.b64decode(pop_resp.signature_b64)
-                        expected_msg = (
-                            f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
-                        )
-                        _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
-                        break
-                    if msg_type == "hello":
-                        stashed_hello = incoming
-                    else:
-                        await websocket.close(code=4401, reason="unexpected frame during challenge")
-                        return
-        except TimeoutError:
-            await websocket.close(code=4408, reason="challenge response timeout")
-            return
-        except WebSocketDisconnect:
-            return
-        except Exception:  # noqa: BLE001
-            await websocket.close(code=4401, reason="proof of possession failed")
-            return
+    pop_ok, stashed_hello = await _perform_pop_handshake(
+        websocket, leaf_cert, runner_id, cert_sha256
+    )
+    if not pop_ok:
+        return
 
     if stashed_hello is not None:
         raw_hello = stashed_hello

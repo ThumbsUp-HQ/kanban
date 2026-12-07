@@ -1,0 +1,46 @@
+{
+  "ticket": "KAN-699",
+  "finding_id": "SEC-RUNNR-004",
+  "title": "Runner WebSocket mTLS Peer Cert Extraction and Mandatory PoP Contract",
+  "endpoint": "/api/v1/agent-runners/ws",
+  "peer_cert_precedence": [
+    "1. ASGI transport ssl_object.getpeercert(binary_form=True) -> X.509 DER",
+    "2. ASGI scope['client_cert'] or scope['tls_client_cert'] -> X.509 PEM/DER",
+    "3. Single explicitly configured proxy header ('x-client-cert-der-b64' default, or 'x-client-cert-pem') strictly when immediate TCP peer IP (scope['client'][0]) matches configured trusted_proxies CIDR allowlist"
+  ],
+  "rejected_headers": [
+    "x-client-cert-sha256",
+    "ssl-client-cert-sha256",
+    "x-forwarded-tls-client-cert-sha256",
+    "x-ssl-client-sha256",
+    "x-client-cert",
+    "ssl-client-cert",
+    "x-ssl-cert",
+    "x-forwarded-tls-client-cert"
+  ],
+  "cases": {
+    "authorized_native_tls_or_trusted_proxy": {
+      "transport_or_peer": "ssl_object DER OR scope['client_cert'] OR scope['client'][0] in KB_TRUSTED_PROXIES with configured header",
+      "verify_runner_client_cert_chain": "mandatory",
+      "server_challenge": {
+        "type": "challenge_hello",
+        "schema": "kb-runner-ws/v1",
+        "nonce": "<64-hex CSPRNG>",
+        "runner_id": "<uuid>"
+      },
+      "client_pop_payload": "kb-runner-pop-v1:<runner_id>:<nonce>:<cert_sha256_hex>",
+      "server_ack": {
+        "type": "hello_ack",
+        "schema": "kb-runner-ws/v1"
+      }
+    },
+    "rejected_spoofed_fingerprint_header_or_untrusted_peer": {
+      "trigger": "Any fingerprint-only header OR proxy cert header from untrusted/missing peer IP OR empty trusted_proxies",
+      "close_frame": {
+        "type": "websocket.close",
+        "code": 4401,
+        "reason": "peer certificate required"
+      }
+    }
+  }
+}
