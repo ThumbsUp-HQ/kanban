@@ -1,0 +1,8 @@
+96b1daa646fd9f44b8b999d9b7b961bb6ed4554a99cdd4812ee86ed6b0ca3feb  kanban/api/v1/user_settings.py
+393074be8b4581967a83e636ecbfa05b1f19295cf9f1eb24b6c2b23a9d917ea2  kanban/tests/api/test_agent_onboarding_preferences.py
+cdb0680d1e355738a5b781319436c39c8268c4615860f1eb159a6af3f1271f0e  kanban/tests/api/test_sec_domain_005.py
+503ceb33591593a9411092e7ff60896113c05ba83051a31dc5002d7e58d5e2a8  docs/qa/KAN-819/unit-test-results.txt
+560e05b648b90aa094b7fb22abab6c0d96463de1bc7d22296f59ee31de50ade2  docs/qa/KAN-819/build-check.txt
+8405dca25043b4d8a89fe9568695944a0d07b99f1a9706fa4e185de20d70e807  docs/qa/KAN-819/contract-sample.json
+d86720af845f28ddcbfe3e1694ee103a3f61b939b8cde5403dddace455251a89  docs/qa/KAN-819/message-to-reality-checker.md
+9e2b2964391873a46dea918a13a15dc9806afe8300de44fa0dcc0a7a44327ce6  docs/qa/KAN-819/git-diff.patch

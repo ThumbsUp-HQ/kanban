@@ -1,0 +1,54 @@
+{
+  "ticket": "KAN-819",
+  "control_id": "SEC-DOMAIN-005",
+  "title": "Authenticated Workspace-Scoped Avatar Retrieval with Timing Floor and Private Cache-Control",
+  "authorized_same_workspace_request": {
+    "method": "GET",
+    "path": "/api/v1/users/01a25235-48ef-7c02-a2f6-1514f8a547eb/avatar",
+    "caller_workspace": "ws_a"
+  },
+  "authorized_same_workspace_response": {
+    "status": 200,
+    "headers": {
+      "cache-control": "private, max-age=3600",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin",
+      "etag": "\"<sha256>\"",
+      "content-type": "image/png"
+    },
+    "body": "<re-encoded PNG bytes>"
+  },
+  "unauthenticated_probe_request": {
+    "method": "GET",
+    "path": "/api/v1/users/01a25235-48ef-7c02-a2f6-1514f8a547eb/avatar",
+    "caller": "anonymous"
+  },
+  "unauthenticated_probe_response": {
+    "status": 401,
+    "body": {
+      "code": "AUTHENTICATION_REQUIRED",
+      "status": 401,
+      "title": "Authentication Required"
+    }
+  },
+  "cross_tenant_probe_request": {
+    "method": "GET",
+    "path": "/api/v1/users/01a25235-48ef-7c02-a2f6-1514f8a547eb/avatar",
+    "caller_workspace": "ws_b",
+    "headers": {
+      "x-kb-scope-workspace": "ws_a"
+    }
+  },
+  "cross_tenant_probe_response": {
+    "status": 404,
+    "timing_equalization": "timing_floor(25.0ms)",
+    "body": {
+      "code": "AVATAR_NOT_FOUND",
+      "status": 404,
+      "title": "Avatar Not Found",
+      "detail": "User does not have an avatar set."
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

@@ -586,7 +586,7 @@ async def test_user_settings_session_factory_none_runtime_errors() -> None:
 
     # 2. get_user_avatar
     with pytest.raises(RuntimeError, match="Session factory is not configured"):
-        await get_user_avatar(principal_id=p.principal_id, request=req)
+        await get_user_avatar(principal_id=p.principal_id, request=req, principal=p)
 
     # 3. change_password
     pw_body = ChangePasswordRequest(new_password="NewValidPassword123!")  # noqa: S106

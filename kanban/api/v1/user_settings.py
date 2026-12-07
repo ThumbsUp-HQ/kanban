@@ -28,6 +28,7 @@ from database.session import RLSContext
 from kanban.achievements.evaluator import evaluate_profile_completion
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
+from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
 from kanban.attachments.raster import sanitize_and_reencode_avatar
 from kanban.attachments.sniff import sniff_media_type
@@ -738,79 +739,100 @@ async def delete_avatar(
     return await build_me_response(request, principal)
 
 
-@router.get("/users/{principal_id}/avatar")
-async def get_user_avatar(
-    principal_id: uuid.UUID,
+@asynccontextmanager
+async def _resolve_read_rls_session(
     request: Request,
-    v: str | None = None,  # noqa: ARG001
-) -> Response:
-    """Retrieve and serve user avatar image bytes."""
+    principal: PrincipalContext,
+    injected_session: AsyncSession | None,
+) -> AsyncIterator[AsyncSession]:
+    """Yield an RLS-bound read session via Depends(get_rls_session) or confined fallback."""
+    if injected_session is not None:
+        yield injected_session
+        return
+
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    anon_ctx = RLSContext(
-        principal_id=uuid.UUID(int=0),
-        workspace_id=uuid.UUID(int=0),
-        token_scopes=("session",),
-        aal_level=1,
-    )
+    rls_ctx = _build_rls_context_from_principal(principal)
+    async with session_factory.session(rls_ctx) as fallback_session:
+        yield fallback_session
 
-    storage_key: str | None = None
-    content_type: str = "image/png"
 
-    async with session_factory.session(anon_ctx) as session:
-        res = await session.execute(
-            text("SELECT * FROM kb_auth.user_get_avatar(:p_id)"),
-            {"p_id": principal_id},
+@router.get("/users/{principal_id}/avatar")
+async def get_user_avatar(
+    principal_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+    v: str | None = None,  # noqa: ARG001
+) -> Response:
+    """Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor."""
+    async with timing_floor():
+        storage_key: str | None = None
+        content_type: str = "image/png"
+
+        async with _resolve_read_rls_session(request, principal, session) as db_session:
+            res = await db_session.execute(
+                text(
+                    "SELECT up.avatar_storage_key, up.avatar_content_type "
+                    "FROM public.principals AS p "
+                    "JOIN public.user_preferences AS up "
+                    "  ON up.principal_id = p.id "
+                    " AND up.workspace_id = p.workspace_id "
+                    "WHERE p.id = :p_id "
+                    "  AND p.workspace_id = app_current_workspace_id() "
+                    "  AND p.status = 'ACTIVE'"
+                ),
+                {"p_id": principal_id},
+            )
+            row = res.mappings().first()
+            if row and row["avatar_storage_key"]:
+                storage_key = row["avatar_storage_key"]
+                if row["avatar_content_type"]:
+                    content_type = row["avatar_content_type"]
+
+        if not storage_key:
+            raise ProblemException(
+                code="AVATAR_NOT_FOUND",
+                status=404,
+                title="Avatar Not Found",
+                detail="User does not have an avatar set.",
+            )
+
+        blob_store = _get_blob_store(request)
+        try:
+            data = blob_store.read(storage_key)
+        except Exception as exc:
+            raise ProblemException(
+                code="AVATAR_NOT_FOUND",
+                status=404,
+                title="Avatar Not Found",
+                detail="Avatar storage file could not be read.",
+            ) from exc
+
+        etag = f'"{hashlib.sha256(data).hexdigest()}"'
+        headers = {
+            "Cache-Control": "private, max-age=3600",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "ETag": etag,
+        }
+
+        if_none_match = request.headers.get("if-none-match")
+        if if_none_match:
+            candidates = {etag, etag.strip('"'), f"W/{etag}"}
+            client_tags = [t.strip() for t in if_none_match.split(",")]
+            if any(c in candidates for c in client_tags) or "*" in client_tags:
+                return Response(status_code=304, headers=headers)
+
+        return Response(
+            content=data,
+            media_type=content_type,
+            headers=headers,
         )
-        row = res.mappings().first()
-        if row and row["avatar_storage_key"]:
-            storage_key = row["avatar_storage_key"]
-            if row["avatar_content_type"]:
-                content_type = row["avatar_content_type"]
-
-    if not storage_key:
-        raise ProblemException(
-            code="AVATAR_NOT_FOUND",
-            status=404,
-            title="Avatar Not Found",
-            detail="User does not have an avatar set.",
-        )
-
-    blob_store = _get_blob_store(request)
-    try:
-        data = blob_store.read(storage_key)
-    except Exception as exc:
-        raise ProblemException(
-            code="AVATAR_NOT_FOUND",
-            status=404,
-            title="Avatar Not Found",
-            detail="Avatar storage file could not be read.",
-        ) from exc
-
-    etag = f'"{hashlib.sha256(data).hexdigest()}"'
-    headers = {
-        "Cache-Control": "public, max-age=3600",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "X-Content-Type-Options": "nosniff",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "ETag": etag,
-    }
-
-    if_none_match = request.headers.get("if-none-match")
-    if if_none_match:
-        candidates = {etag, etag.strip('"'), f"W/{etag}"}
-        client_tags = [t.strip() for t in if_none_match.split(",")]
-        if any(c in candidates for c in client_tags) or "*" in client_tags:
-            return Response(status_code=304, headers=headers)
-
-    return Response(
-        content=data,
-        media_type=content_type,
-        headers=headers,
-    )
 
 
 @router.post("/auth/me/password")

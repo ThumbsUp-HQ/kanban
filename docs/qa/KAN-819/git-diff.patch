@@ -1,0 +1,465 @@
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index c8e4bf37..79f33724 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -28,6 +28,7 @@ from database.session import RLSContext
+ from kanban.achievements.evaluator import evaluate_profile_completion
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException
++from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+ from kanban.attachments.sniff import sniff_media_type
+@@ -738,79 +739,100 @@ async def delete_avatar(
+     return await build_me_response(request, principal)
+ 
+ 
+-@router.get("/users/{principal_id}/avatar")
+-async def get_user_avatar(
+-    principal_id: uuid.UUID,
++@asynccontextmanager
++async def _resolve_read_rls_session(
+     request: Request,
+-    v: str | None = None,  # noqa: ARG001
+-) -> Response:
+-    """Retrieve and serve user avatar image bytes."""
++    principal: PrincipalContext,
++    injected_session: AsyncSession | None,
++) -> AsyncIterator[AsyncSession]:
++    """Yield an RLS-bound read session via Depends(get_rls_session) or confined fallback."""
++    if injected_session is not None:
++        yield injected_session
++        return
++
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+         raise RuntimeError(msg)
+ 
+-    anon_ctx = RLSContext(
+-        principal_id=uuid.UUID(int=0),
+-        workspace_id=uuid.UUID(int=0),
+-        token_scopes=("session",),
+-        aal_level=1,
+-    )
++    rls_ctx = _build_rls_context_from_principal(principal)
++    async with session_factory.session(rls_ctx) as fallback_session:
++        yield fallback_session
+ 
+-    storage_key: str | None = None
+-    content_type: str = "image/png"
+ 
+-    async with session_factory.session(anon_ctx) as session:
+-        res = await session.execute(
+-            text("SELECT * FROM kb_auth.user_get_avatar(:p_id)"),
+-            {"p_id": principal_id},
+-        )
+-        row = res.mappings().first()
+-        if row and row["avatar_storage_key"]:
+-            storage_key = row["avatar_storage_key"]
+-            if row["avatar_content_type"]:
+-                content_type = row["avatar_content_type"]
++@router.get("/users/{principal_id}/avatar")
++async def get_user_avatar(
++    principal_id: uuid.UUID,
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
++    v: str | None = None,  # noqa: ARG001
++) -> Response:
++    """Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor."""
++    async with timing_floor():
++        storage_key: str | None = None
++        content_type: str = "image/png"
+ 
+-    if not storage_key:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="User does not have an avatar set.",
+-        )
++        async with _resolve_read_rls_session(request, principal, session) as db_session:
++            res = await db_session.execute(
++                text(
++                    "SELECT up.avatar_storage_key, up.avatar_content_type "
++                    "FROM public.principals AS p "
++                    "JOIN public.user_preferences AS up "
++                    "  ON up.principal_id = p.id "
++                    " AND up.workspace_id = p.workspace_id "
++                    "WHERE p.id = :p_id "
++                    "  AND p.workspace_id = app_current_workspace_id() "
++                    "  AND p.status = 'ACTIVE'"
++                ),
++                {"p_id": principal_id},
++            )
++            row = res.mappings().first()
++            if row and row["avatar_storage_key"]:
++                storage_key = row["avatar_storage_key"]
++                if row["avatar_content_type"]:
++                    content_type = row["avatar_content_type"]
+ 
+-    blob_store = _get_blob_store(request)
+-    try:
+-        data = blob_store.read(storage_key)
+-    except Exception as exc:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="Avatar storage file could not be read.",
+-        ) from exc
++        if not storage_key:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="User does not have an avatar set.",
++            )
+ 
+-    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+-    headers = {
+-        "Cache-Control": "public, max-age=3600",
+-        "Content-Security-Policy": "default-src 'none'; sandbox",
+-        "X-Content-Type-Options": "nosniff",
+-        "Cross-Origin-Resource-Policy": "same-origin",
+-        "ETag": etag,
+-    }
+-
+-    if_none_match = request.headers.get("if-none-match")
+-    if if_none_match:
+-        candidates = {etag, etag.strip('"'), f"W/{etag}"}
+-        client_tags = [t.strip() for t in if_none_match.split(",")]
+-        if any(c in candidates for c in client_tags) or "*" in client_tags:
+-            return Response(status_code=304, headers=headers)
+-
+-    return Response(
+-        content=data,
+-        media_type=content_type,
+-        headers=headers,
+-    )
++        blob_store = _get_blob_store(request)
++        try:
++            data = blob_store.read(storage_key)
++        except Exception as exc:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="Avatar storage file could not be read.",
++            ) from exc
++
++        etag = f'"{hashlib.sha256(data).hexdigest()}"'
++        headers = {
++            "Cache-Control": "private, max-age=3600",
++            "Content-Security-Policy": "default-src 'none'; sandbox",
++            "X-Content-Type-Options": "nosniff",
++            "Cross-Origin-Resource-Policy": "same-origin",
++            "ETag": etag,
++        }
++
++        if_none_match = request.headers.get("if-none-match")
++        if if_none_match:
++            candidates = {etag, etag.strip('"'), f"W/{etag}"}
++            client_tags = [t.strip() for t in if_none_match.split(",")]
++            if any(c in candidates for c in client_tags) or "*" in client_tags:
++                return Response(status_code=304, headers=headers)
++
++        return Response(
++            content=data,
++            media_type=content_type,
++            headers=headers,
++        )
+ 
+ 
+ @router.post("/auth/me/password")
+diff --git a/kanban/tests/api/test_agent_onboarding_preferences.py b/kanban/tests/api/test_agent_onboarding_preferences.py
+index ad244994..87270a4d 100644
+--- a/kanban/tests/api/test_agent_onboarding_preferences.py
++++ b/kanban/tests/api/test_agent_onboarding_preferences.py
+@@ -586,7 +586,7 @@ async def test_user_settings_session_factory_none_runtime_errors() -> None:
+ 
+     # 2. get_user_avatar
+     with pytest.raises(RuntimeError, match="Session factory is not configured"):
+-        await get_user_avatar(principal_id=p.principal_id, request=req)
++        await get_user_avatar(principal_id=p.principal_id, request=req, principal=p)
+ 
+     # 3. change_password
+     pw_body = ChangePasswordRequest(new_password="NewValidPassword123!")  # noqa: S106
+diff --git a/kanban/tests/api/test_sec_domain_005.py b/kanban/tests/api/test_sec_domain_005.py
+new file mode 100644
+index 00000000..90df1576
+--- /dev/null
++++ b/kanban/tests/api/test_sec_domain_005.py
+@@ -0,0 +1,271 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and boundary tests for SEC-DOMAIN-005 (KAN-819).
++
++Verifies:
++1. Authorized Happy-Path Non-Regression (Positive): same-workspace authenticated users
++   (including cookie/read-only callers) retrieve avatars with 200/304, Private Cache-Control,
++   strict sandbox CSP/nosniff headers, and ETag parity.
++2. Exploit / Bypass Closure (SEC-DOMAIN-005 Negative Security Invariant): unauthenticated
++   requests return uniform 401 (closing 200/404 principal enumeration and PII harvesting);
++   cross-tenant authenticated probes (including x-kb-scope-workspace spoofing), disabled
++   principals, and deleted users fail closed with uniform 404 AVATAR_NOT_FOUND under FORCE RLS.
++3. Environment & Mode Compatibility Parity: read-only / scoped tokens remain authorized within
++   their workspace; direct handler invocation without injected session opens confined RLS session.
++4. Resource, Concurrency & Boundary Limits: timing_floor anti-enumeration equalization holds on
++   both cross-tenant and missing-UUID 404s, malformed UUIDs return 422 cleanly, and no public
++   Cache-Control header ever crosses the wire.
++"""
++
++from __future__ import annotations
++
++import io
++import time
++import uuid
++from typing import TYPE_CHECKING
++from unittest.mock import patch
++
++import pytest
++from PIL import Image
++from sqlalchemy import text
++from starlette.requests import Request
++
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.timing import timing_floor
++from kanban.api.v1.user_settings import get_user_avatar
++from kanban.tests.security.helpers import create_user, create_workspace
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _make_png_bytes() -> bytes:
++    im = Image.new("RGBA", (24, 24), (24, 119, 242, 255))
++    buf = io.BytesIO()
++    im.save(buf, format="PNG")
++    return buf.getvalue()
++
++
++async def _seed_foreign_workspace_user(api_env: ApiEnv, slug: str) -> tuple[uuid.UUID, uuid.UUID]:
++    """Seed an isolated active workspace and user principal via superuser seed session."""
++    ws_b = await create_workspace(api_env.seed, slug=slug, name=f"Foreign {slug}")
++    u_b = await create_user(
++        api_env.seed,
++        ws_b,
++        handle=slug,
++        display_name="Foreign User",
++        email=f"{slug}@foreign.example",
++    )
++    await api_env.seed.commit()
++    return ws_b, u_b
++
++
++@pytest.mark.asyncio
++async def test_case_1_authorized_same_workspace_avatar_and_private_cache(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Same-workspace authenticated member gets 200/304 with private Cache-Control."""
++    alice = await make_user("dom5_alice")
++    bob = await make_user("dom5_bob")
++
++    alice_client = as_principal(alice)
++    up_res = await alice_client.put(
++        "/api/v1/auth/me/avatar",
++        files={"file": ("avatar.png", _make_png_bytes(), "image/png")},
++    )
++    assert up_res.status_code == 200
++
++    bob_client = as_principal(bob)
++    get_res = await bob_client.get(f"/api/v1/users/{alice.id}/avatar")
++    assert get_res.status_code == 200
++    assert get_res.headers["cache-control"] == "private, max-age=3600"
++    assert "public" not in get_res.headers["cache-control"].lower()
++    assert get_res.headers["content-security-policy"] == "default-src 'none'; sandbox"
++    assert get_res.headers["x-content-type-options"] == "nosniff"
++    assert get_res.headers["cross-origin-resource-policy"] == "same-origin"
++    etag = get_res.headers["etag"]
++
++    res_304 = await bob_client.get(
++        f"/api/v1/users/{alice.id}/avatar",
++        headers={"if-none-match": etag},
++    )
++    assert res_304.status_code == 304
++    assert res_304.headers["cache-control"] == "private, max-age=3600"
++
++    # NULL avatar_content_type safely falls back to image/png with private Cache-Control
++    await api_env.seed.execute(
++        text("UPDATE user_preferences SET avatar_content_type = NULL WHERE principal_id = :id"),
++        {"id": alice.id},
++    )
++    await api_env.seed.commit()
++    res_fallback_ct = await bob_client.get(f"/api/v1/users/{alice.id}/avatar")
++    assert res_fallback_ct.status_code == 200
++    assert res_fallback_ct.headers["content-type"].startswith("image/png")
++    assert res_fallback_ct.headers["cache-control"] == "private, max-age=3600"
++
++
++@pytest.mark.asyncio
++async def test_case_2_unauthenticated_and_cross_tenant_enumeration_blocked(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Unauthenticated -> 401; cross-tenant, workspace spoof, disabled/deleted -> 404."""
++    alice = await make_user("dom5_victim")
++    target_disabled = await make_user("dom5_disabled")
++    target_no_avatar = await make_user("dom5_no_avatar")
++
++    for u in (alice, target_disabled):
++        res = await as_principal(u).put(
++            "/api/v1/auth/me/avatar",
++            files={"file": ("avatar.png", _make_png_bytes(), "image/png")},
++        )
++        assert res.status_code == 200
++
++    # Mark target_disabled as DISABLED
++    await api_env.seed.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"),
++        {"id": target_disabled.id},
++    )
++    ws_b, u_b = await _seed_foreign_workspace_user(api_env, "dom5-ws-b")
++
++    # 2a. Unauthenticated attacker gets uniform 401 for both real avatar user and random UUID
++    api_env.resolver.principal = None
++    for probe_id in (alice.id, uuid.uuid4()):
++        unauth_res = await api_env.client.get(f"/api/v1/users/{probe_id}/avatar")
++        assert unauth_res.status_code == 401
++        assert b"IHDR" not in unauth_res.content
++
++    # 2b. Foreign-workspace authenticated attacker gets uniform 404 even when spoofing header
++    foreign_ctx = PrincipalContext(
++        principal_id=u_b,
++        workspace_id=ws_b,
++        token_scopes=("session",),
++        aal_level=1,
++        session_id=uuid.uuid4(),
++    )
++    api_env.resolver.principal = foreign_ctx
++    cross_res = await api_env.client.get(f"/api/v1/users/{alice.id}/avatar")
++    assert cross_res.status_code == 404
++    assert cross_res.json()["code"] == "AVATAR_NOT_FOUND"
++
++    spoof_res = await api_env.client.get(
++        f"/api/v1/users/{alice.id}/avatar",
++        headers={"x-kb-scope-workspace": str(api_env.workspace_id)},
++    )
++    assert spoof_res.status_code == 404
++    assert spoof_res.json()["code"] == "AVATAR_NOT_FOUND"
++
++    # 2c. Same-workspace member sees uniform 404 for disabled target or user without avatar
++    observer = await make_user("dom5_obs")
++    obs_client = as_principal(observer)
++    for hidden_id in (target_disabled.id, target_no_avatar.id):
++        hidden_res = await obs_client.get(f"/api/v1/users/{hidden_id}/avatar")
++        assert hidden_res.status_code == 404
++        assert hidden_res.json()["code"] == "AVATAR_NOT_FOUND"
++
++    # Disabled caller cannot read active workspace avatars either
++    await api_env.seed.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"),
++        {"id": observer.id},
++    )
++    await api_env.seed.commit()
++    disabled_caller_res = await obs_client.get(f"/api/v1/users/{alice.id}/avatar")
++    assert disabled_caller_res.status_code == 404
++    assert disabled_caller_res.json()["code"] == "AVATAR_NOT_FOUND"
++
++
++@pytest.mark.asyncio
++async def test_case_3_readonly_token_and_direct_rls_fallback_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3: Read-only scoped credentials work within workspace; fallback enforces RLS."""
++    alice = await make_user("dom5_alice3")
++    bob = await make_user("dom5_bob3")
++    await as_principal(alice).put(
++        "/api/v1/auth/me/avatar",
++        files={"file": ("avatar.png", _make_png_bytes(), "image/png")},
++    )
++    ws_b, u_b = await _seed_foreign_workspace_user(api_env, "dom5-ws-b3")
++
++    ro_bob_ctx = PrincipalContext(
++        principal_id=bob.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("read",),
++        aal_level=1,
++        read_only=True,
++    )
++    api_env.resolver.principal = ro_bob_ctx
++    ro_res = await api_env.client.get(f"/api/v1/users/{alice.id}/avatar")
++    assert ro_res.status_code == 200
++    assert ro_res.headers["cache-control"] == "private, max-age=3600"
++
++    # Direct invocation without injected session opens confined RLSSessionFactory session
++    transport = getattr(api_env.client, "_transport", None)
++    app = getattr(transport, "app", None)
++    req = Request({"type": "http", "app": app, "headers": []})
++    direct_ok = await get_user_avatar(principal_id=alice.id, request=req, principal=ro_bob_ctx)
++    assert direct_ok.status_code == 200
++    assert direct_ok.headers["cache-control"] == "private, max-age=3600"
++
++    foreign_ctx = PrincipalContext(
++        principal_id=u_b,
++        workspace_id=ws_b,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    with pytest.raises(ProblemException) as exc_info:
++        await get_user_avatar(principal_id=alice.id, request=req, principal=foreign_ctx)
++    assert exc_info.value.status == 404
++    assert exc_info.value.code == "AVATAR_NOT_FOUND"
++
++
++@pytest.mark.asyncio
++async def test_case_4_timing_floor_and_input_validation_boundaries(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: timing_floor active on cross-tenant/missing probes; malformed UUID returns 422."""
++    alice = await make_user("dom5_alice4")
++    await as_principal(alice).put(
++        "/api/v1/auth/me/avatar",
++        files={"file": ("avatar.png", _make_png_bytes(), "image/png")},
++    )
++    ws_b, u_b = await _seed_foreign_workspace_user(api_env, "dom5-ws-b4")
++    foreign_ctx = PrincipalContext(
++        principal_id=u_b,
++        workspace_id=ws_b,
++        token_scopes=("session",),
++        aal_level=1,
++        session_id=uuid.uuid4(),
++    )
++    api_env.resolver.principal = foreign_ctx
++
++    with patch("kanban.api.v1.user_settings.timing_floor", wraps=timing_floor) as spy_tf:
++        t0 = time.monotonic()
++        r_cross = await api_env.client.get(f"/api/v1/users/{alice.id}/avatar")
++        elapsed_cross_ms = (time.monotonic() - t0) * 1000.0
++        assert r_cross.status_code == 404
++        assert elapsed_cross_ms >= 20.0
++
++        t1 = time.monotonic()
++        r_missing = await api_env.client.get(f"/api/v1/users/{uuid.uuid4()}/avatar")
++        elapsed_missing_ms = (time.monotonic() - t1) * 1000.0
++        assert r_missing.status_code == 404
++        assert elapsed_missing_ms >= 20.0
++        assert spy_tf.call_count == 2
++
++    r_bad_uuid = await api_env.client.get("/api/v1/users/not-a-uuid/avatar")
++    assert r_bad_uuid.status_code == 422
