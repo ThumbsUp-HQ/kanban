@@ -1,0 +1,21 @@
+=== KAN-656 Security Suite (-W error, -q) ===
+.....                                                                    [100%]
+5 passed in 1.77s
+=== Auth & MCP Key Regression + Branch Coverage Batch 1 ===
+.....................................................                    [100%]
+53 passed in 15.14s
+=== Workload, OAuth & Validation Token Regression + Branch Coverage Batch 2 ===
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 40.70s
+=== Storage Contracts Suite (local isolated PG) ===
+..........                                                               [100%]
+10 passed, 1 deselected in 2.70s
+=== Combined Branch + Statement Coverage (Touched Files) ===
+Combined 2 files
+Name                          Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------
+kanban/api/v1/mcp_keys.py       251      3     92      5    97%   76->86, 125, 410->400, 413-414, 458->461, 534->560
+kanban/security/mcp_keys.py     549      4    308     29    96%   363->377, 374, 408->535, 423->535, 465->483, 516->535, 591->594, 612, 649->669, 692->695, 695->711, 820, 837->841, 842->850, 868->874, 878->882, 894->903, 904->914, 911->914, 942->946, 984->987, 996->1005, 1013->1016, 1155->1160, 1158, 1165->1167, 1278->1310, 1285->1310, 1331->1333
+-------------------------------------------------------------------------
+TOTAL                           800      7    400     34    96%
