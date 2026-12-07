@@ -18,6 +18,7 @@ import nh3
 
 from kanban.content.hidden_dom import prune_hidden_dom
 from kanban.content.html_to_gfm import (
+    compute_backtick_fence,
     disarm_dangerous_markdown_links,
     nh3_clean_html,
     nh3_sanitize_and_serialize_gfm,
@@ -217,7 +218,8 @@ def _detect_and_bypass_ide_wrapper(pruned_html: str) -> tuple[bool, str]:
         lines.pop()
 
     code_text = "\n".join(lines)
-    return True, f"```\n{code_text}\n```"
+    fence = compute_backtick_fence(code_text, min_len=3)
+    return True, f"{fence}\n{code_text}\n{fence}"
 
 
 def _strip_inline_spans(line: str) -> str:
@@ -317,7 +319,8 @@ def _normalize_html_content(
 
     is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
     if is_ide:
-        return fenced_code, hidden_count, reasons, 0
+        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(fenced_code)
+        return disarmed_ide, hidden_count, reasons, ide_disarmed
 
     gfm = nh3_sanitize_and_serialize_gfm(pruned_html)
     disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(gfm)
