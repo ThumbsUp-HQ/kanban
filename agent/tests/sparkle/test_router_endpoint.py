@@ -64,11 +64,45 @@ class _StaticPrincipalResolver:
         return self.principal
 
 
+class _AuthorizedMockSessionFactory:
+    """Mock session factory authorizing Sparkle access and skipping budget caps."""
+
+    class _Sess:
+        def __init__(self) -> None:
+            self.info: dict[str, object] = {}
+
+        async def __aenter__(self) -> _AuthorizedMockSessionFactory._Sess:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+        def begin(self) -> _AuthorizedMockSessionFactory._Sess:
+            return self
+
+        async def execute(self, stmt: object, params: object = None) -> MagicMock:
+            del params
+            sql = str(stmt)
+            res = MagicMock()
+            if "FROM effective_resource_access" in sql:
+                res.scalar_one_or_none.return_value = 1
+            else:
+                res.scalar_one_or_none.return_value = None
+            m = MagicMock()
+            m.all.return_value = []
+            res.mappings.return_value = m
+            return res
+
+    def sessionmaker(self) -> _AuthorizedMockSessionFactory._Sess:
+        return self._Sess()
+
+
 def _setup_app_with_cassette(cassette_name: str, workspace_id: uuid.UUID) -> FastAPI:
     app = create_agent_app()
     principal_id = uuid.uuid4()
     principal = PrincipalContext(principal_id=principal_id, workspace_id=workspace_id)
     app.state.principal_resolver = _StaticPrincipalResolver(principal)
+    app.state.session_factory = _AuthorizedMockSessionFactory()
 
     cas = load_cassette(_CASSETTES_DIR / cassette_name)
     provider = FixtureLLMProvider([cas])
@@ -574,9 +608,16 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
     ws_id = uuid.uuid4()
     p_ctx = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
 
+    def _body_stream(payload_bytes: bytes) -> object:
+        async def _gen() -> object:
+            yield payload_bytes
+
+        return _gen()
+
     # 1. Disconnect before completion event
     mock_req_disc = MagicMock(spec=Request)
-    mock_req_disc.app.state.session_factory = None
+    mock_req_disc.headers = {}
+    mock_req_disc.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_disc.app.state.provider_router = None
     mock_req_disc.app.state.sparkle_route_candidates = []
     mock_req_disc.app.state.air_gap_mode = False
@@ -587,7 +628,7 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
         + str(uuid.uuid4()).encode()
         + b'"}'
     )
-    mock_req_disc.body = AsyncMock(return_value=body_data)
+    mock_req_disc.stream = MagicMock(side_effect=lambda: _body_stream(body_data))
 
     resp = await complete_sparkle(mock_req_disc, principal=p_ctx, _=None)
     items = [chunk async for chunk in resp.body_iterator]
@@ -595,12 +636,13 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
 
     # 2. Disconnect before done event
     mock_req_disc2 = MagicMock(spec=Request)
-    mock_req_disc2.app.state.session_factory = None
+    mock_req_disc2.headers = {}
+    mock_req_disc2.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_disc2.app.state.provider_router = None
     mock_req_disc2.app.state.sparkle_route_candidates = []
     mock_req_disc2.app.state.air_gap_mode = False
     mock_req_disc2.is_disconnected = AsyncMock(side_effect=[False, True])
-    mock_req_disc2.body = AsyncMock(return_value=body_data)
+    mock_req_disc2.stream = MagicMock(side_effect=lambda: _body_stream(body_data))
 
     resp2 = await complete_sparkle(mock_req_disc2, principal=p_ctx, _=None)
     items2 = [chunk async for chunk in resp2.body_iterator]
@@ -608,11 +650,12 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
 
     # 3. Pipeline task cancelled
     mock_req_canc = MagicMock(spec=Request)
-    mock_req_canc.app.state.session_factory = None
+    mock_req_canc.headers = {}
+    mock_req_canc.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_canc.app.state.provider_router = None
     mock_req_canc.app.state.sparkle_route_candidates = []
     mock_req_canc.app.state.air_gap_mode = False
-    mock_req_canc.body = AsyncMock(return_value=body_data)
+    mock_req_canc.stream = MagicMock(side_effect=lambda: _body_stream(body_data))
 
     with patch("agent.sparkle.router.run_sparkle_pipeline", side_effect=asyncio.CancelledError):
         resp3 = await complete_sparkle(mock_req_canc, principal=p_ctx, _=None)

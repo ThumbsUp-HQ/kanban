@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (KAN-665 / SEC-AGENT-003 hardens internal Sparkle access authorization, RLS context binding, streaming body size cap, and CSRF cookie enforcement; zero REST/WebSocket/MCP schema or wire changes).
