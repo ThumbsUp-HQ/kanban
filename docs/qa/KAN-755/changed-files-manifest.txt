@@ -1,0 +1,8 @@
+6615b4f0f94a2e0fa29feed0222eb61579fe0228cff3af543e036167c940d318  kanban/workflows/async_gate.py
+f1510b25679e0b90ba518967f5dbabc0f5edc12be5f5088bad97a730c10490cf  kanban/tests/workflows/test_sec_sndbx_004.py
+a28b7244a8a47b222f4c4b739b8f3ca8e50d8cb04d379e140996ac01a6a743f7  docs/qa/KAN-755/git-diff.patch
+510019a2d685ddb4a3a013b759f506c04abcab8f74dbdda89422c53823d0bc78  docs/qa/KAN-755/unit-test-results.txt
+2c76a2b3f2eab609b55284abf06ae940ab7e858d2f7bb35bef7f8989a93bab40  docs/qa/KAN-755/build-check.txt
+43f0d30defa7e52e9dab683cec5ac3b859e1f613b15f36e3bef4675dd7023c35  docs/qa/KAN-755/ui-specialist-review.md
+ad2250d303f715c90fada4a3156407630b6a4231db0188969005db5ac08ecdc4  docs/qa/KAN-755/api-specialist-review.md
+8da2f8875ac053eb6130cc1c77b101ac6ae0503f4c23be405679b66754cf230b  docs/qa/KAN-755/message-to-reality-checker.md
