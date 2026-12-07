@@ -1583,7 +1583,7 @@ async def test_hub_comprehensive_branch_and_edge_coverage(
 
     # 12. _session_recheck_loop expiring and unregistering invalid session
     class ExpiredSessionService:
-        async def resolve_session(self, session: object, token_hash: str) -> None:  # noqa: ARG002
+        async def check_session_readonly(self, _session: object, _token_hash: bytes) -> None:
             return None
 
     sess_hub = RealtimeHub(session_factory=factory, session_service=ExpiredSessionService())  # type: ignore[arg-type]

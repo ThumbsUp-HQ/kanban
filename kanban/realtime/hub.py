@@ -78,10 +78,14 @@ def _build_event_payload(envelope: OutboxEnvelope, channel: str) -> dict[str, An
 
 def _parse_optional_uuid(raw_value: object) -> uuid.UUID | None:
     """Parse optional UUID value safely, returning None if absent or malformed."""
-    if not raw_value:
+    if not raw_value or isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, uuid.UUID):
+        return raw_value
+    if not isinstance(raw_value, str) or contains_lone_surrogates(raw_value):
         return None
     try:
-        return uuid.UUID(str(raw_value))
+        return uuid.UUID(raw_value)
     except (ValueError, TypeError, AttributeError):
         return None
 
@@ -1154,17 +1158,26 @@ class RealtimeHub:
         )
 
     async def handle_security_event(self, envelope: OutboxEnvelope) -> None:
-        """Close matching connections within <= 250ms on security revocation events."""
-        raw_payload = envelope.payload or {}
+        """Close matching workspace-scoped connections within <= 250ms on security revocation."""
+        payload_obj: object = envelope.payload
+        raw_payload: dict[str, Any] = payload_obj if isinstance(payload_obj, dict) else {}
         target_session_id = _parse_optional_uuid(raw_payload.get("session_id"))
         target_principal_id = _parse_optional_uuid(raw_payload.get("principal_id"))
+
+        if target_session_id is None and target_principal_id is None:
+            return
 
         async with self._lock:
             matched_conns: list[RealtimeConnection] = [
                 conn
                 for conn in self._connections.values()
-                if (target_session_id is not None and conn.session_id == target_session_id)
-                or (target_principal_id is not None and conn.principal_id == target_principal_id)
+                if conn.workspace_id == envelope.workspace_id
+                and (
+                    (target_session_id is not None and conn.session_id == target_session_id)
+                    or (
+                        target_principal_id is not None and conn.principal_id == target_principal_id
+                    )
+                )
             ]
 
         if not matched_conns:
@@ -1467,42 +1480,56 @@ class RealtimeHub:
             except Exception:
                 logger.exception("Error in realtime heartbeat loop")
 
+    async def _recheck_single_connection(self, conn: RealtimeConnection) -> None:
+        """Verify a single connection session and ACTIVE principal without sliding idle timeout."""
+        if (
+            self._session_factory is None
+            or self._session_service is None
+            or conn.token_sha256 is None
+        ):
+            return
+        try:
+            ctx = RLSContext(
+                principal_id=conn.principal_id,
+                workspace_id=conn.workspace_id,
+                token_scopes=("session",),
+                aal_level=1,
+            )
+            async with self._session_factory.session(ctx) as session:
+                user_session = await self._session_service.check_session_readonly(
+                    session, conn.token_sha256
+                )
+
+            if (
+                user_session is None
+                or user_session.mfa_pending
+                or user_session.principal_id != conn.principal_id
+                or user_session.workspace_id != conn.workspace_id
+            ):
+                await self.unregister_connection(conn.id)
+                await conn.close(code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Failed rechecking session for conn=%s", conn.id)
+
+    async def run_session_recheck_tick(self) -> None:
+        """Run one non-sliding read-only session recheck pass with per-connection isolation."""
+        if self._session_factory is None or self._session_service is None:
+            return
+
+        async with self._lock:
+            active_conns = list(self._connections.values())
+
+        for conn in active_conns:
+            await self._recheck_single_connection(conn)
+
     async def _session_recheck_loop(self) -> None:
         """Periodic session idle and absolute expiration recheck (60s)."""
         while self._running and not self._draining:
             try:
                 await asyncio.sleep(self._session_check_interval_s)
-                if self._session_factory is None or self._session_service is None:
-                    continue
-
-                async with self._lock:
-                    active_conns = list(self._connections.values())
-
-                # Recheck sessions via SessionService
-                for conn in active_conns:
-                    if conn.token_sha256 is None:
-                        continue
-                    try:
-                        ctx = RLSContext(
-                            principal_id=conn.principal_id,
-                            workspace_id=conn.workspace_id,
-                            token_scopes=("session",),
-                            aal_level=1,
-                        )
-                        async with self._session_factory.session(ctx) as session:
-                            user_session = await self._session_service.resolve_session(
-                                session, conn.token_sha256
-                            )
-
-                        if user_session is None or user_session.mfa_pending:
-                            await conn.close(
-                                code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED"
-                            )
-                            await self.unregister_connection(conn.id)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        logger.exception("Failed rechecking session for conn=%s", conn.id)
+                await self.run_session_recheck_tick()
             except asyncio.CancelledError:
                 break
             except Exception:

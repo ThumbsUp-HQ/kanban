@@ -835,7 +835,7 @@ async def test_sec_rltime_001_session_recheck_loop_exception_isolation(
         def __init__(self) -> None:
             self.calls = 0
 
-        async def resolve_session(self, _session: object, _token_hash: bytes) -> None:
+        async def check_session_readonly(self, _session: object, _token_hash: bytes) -> None:
             self.calls += 1
             if self.calls == 1:
                 msg = "transient resolve failure"
