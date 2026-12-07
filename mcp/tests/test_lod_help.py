@@ -501,7 +501,7 @@ async def test_mcp_transcript_help_and_ambiguity() -> None:
         )
     )
 
-    settings = McpSettings(mode="standalone_inprocess")
+    settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
     test_app = create_mcp_app(settings, agent_registry=test_reg)
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as mcp_client:
@@ -584,7 +584,7 @@ async def test_internal_exception_non_disclosure() -> None:
         )
     )
 
-    settings = McpSettings(mode="standalone_inprocess")
+    settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
     test_app = create_mcp_app(settings, agent_registry=test_reg)
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import time
+from collections import OrderedDict, deque
 from typing import TYPE_CHECKING, Final
 
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
 
 from kanban.logging import configure_logging
+from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
 from mcp.auth import McpAuthMiddleware
 from mcp.internal_client import KanbanApiClient
 from mcp.metadata import protected_resource_metadata_endpoint
@@ -24,8 +27,76 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp
 
 __all__ = [
+    "InMemorySlidingWindowRateLimiter",
     "create_mcp_app",
 ]
+
+
+class InMemorySlidingWindowRateLimiter:
+    """Bounded in-memory sliding-window RateLimiter for standalone MCP deployments."""
+
+    def __init__(self, *, max_keys: int = 10_000) -> None:
+        """Initialize sliding-window hit map with bounded key capacity."""
+        self._max_keys: Final[int] = max_keys
+        self._hits: OrderedDict[tuple[str, bytes], deque[float]] = OrderedDict()
+
+    async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
+        """Record a hit for `(policy.name, key)` and enforce `policy.limit` per window."""
+        now = time.monotonic()
+        cutoff = now - float(policy.window_seconds)
+        bucket_key = (policy.name, key)
+        bucket = self._hits.get(bucket_key)
+        if bucket is None:
+            if len(self._hits) >= self._max_keys:
+                self._hits.popitem(last=False)
+            bucket = deque()
+            self._hits[bucket_key] = bucket
+        else:
+            self._hits.move_to_end(bucket_key)
+
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+        if len(bucket) >= policy.limit:
+            oldest = bucket[0]
+            retry_after = max(1, int((oldest + float(policy.window_seconds)) - now) + 1)
+            return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=retry_after)
+
+        bucket.append(now)
+        remaining = max(0, policy.limit - len(bucket))
+        return RateLimitDecision(allowed=True, remaining=remaining, retry_after_seconds=0)
+
+    async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
+        """Clear sliding-window bucket state for `(policy.name, key)`."""
+        self._hits.pop((policy.name, key), None)
+
+
+def _resolve_default_rate_limiter(
+    kanban_app: ASGIApp | None,
+    override: RateLimiter | None,
+) -> RateLimiter:
+    """Resolve RateLimiter from explicit override, kanban_app state/backends, or memory."""
+    if override is not None:
+        return override
+
+    kb_state = getattr(kanban_app, "state", None)
+    if kb_state is not None:
+        existing = getattr(kb_state, "rate_limiter", None)
+        if existing is not None:
+            return existing  # type: ignore[no-any-return]
+        sf_obj = getattr(kb_state, "session_factory", None)
+        engine = (
+            (getattr(sf_obj, "engine", None) or getattr(sf_obj, "_engine", None))
+            if sf_obj is not None
+            else None
+        )
+        valkey_client = getattr(kb_state, "valkey_client", None)
+        if engine is not None or valkey_client is not None:
+            from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
+
+            return build_rate_limiter(kb_state, engine=engine, valkey_client=valkey_client)
+
+    return InMemorySlidingWindowRateLimiter()
 
 
 def _build_surface_sub_app(
@@ -77,6 +148,7 @@ def create_mcp_app(  # noqa: PLR0913
     agent_registry: ToolRegistry | None = None,
     docs_registry: ToolRegistry | None = None,
     admin_registry: ToolRegistry | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> Starlette:
     """Construct Starlette application mounting exactly 3 isolated MCP surfaces.
 
@@ -272,9 +344,14 @@ def create_mcp_app(  # noqa: PLR0913
     app.router.redirect_slashes = False
 
     # Attach references to app state
+    active_rate_limiter = _resolve_default_rate_limiter(active_kanban_app, rate_limiter)
     app.state.settings = active_settings
     app.state.session_store = session_store
     app.state.internal_client = active_internal_client
+    app.state.rate_limiter = active_rate_limiter
+    agent_app.state.rate_limiter = active_rate_limiter
+    docs_app.state.rate_limiter = active_rate_limiter
+    admin_app.state.rate_limiter = active_rate_limiter
     app.state.agent_registry = active_agent_reg
     app.state.docs_registry = active_docs_reg
     app.state.admin_registry = active_admin_reg
