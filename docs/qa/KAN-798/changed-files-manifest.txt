@@ -1,0 +1,11 @@
+86f7d3c98e8409eaf769a6fda40f142a2086ed28f0d624d6e0ec85050b4df431  kanban/runners/hub.py
+c43fcad828a17855679ea193ddab925dbb906925cc6847527def79d2bb28da81  kanban/tests/api/test_sec_runnr_010.py
+c2a5c69cc451f312f8ce6396c328bc2ee54c0a36431adc82eff4edae2e9ef402  docs/qa/KAN-798/git-diff.patch
+f7da2af4c585daaa405a5d9b1253757dbaf739cdea98f073701c8de43b85d812  docs/qa/KAN-798/unit-test-results.txt
+6f2f524deee81c4b13880ff9d43192d84de7addda7952898e9c765e869dbc664  docs/qa/KAN-798/coverage-report.txt
+f4e94eeb44f9fc0f3b821407bf927b788dc2f117ee1cc17dc4e997b9bdc0ba1a  docs/qa/KAN-798/static-gates.txt
+f4e94eeb44f9fc0f3b821407bf927b788dc2f117ee1cc17dc4e997b9bdc0ba1a  docs/qa/KAN-798/build-check.txt
+ac9dbcca9bd0bea3bbc70f33eb0a46847e5e12902c2c3abc9c85b9638412632f  docs/qa/KAN-798/contract-sample.json
+08965ceaa583ef58236c0c40bcef9174406480f5a5433948703e0ec7a48ba474  docs/qa/KAN-798/ui-specialist-review.md
+535363be0e125ae38759b511208152d32b680f1ba90d384ec4a34f4ee4a3f383  docs/qa/KAN-798/api-specialist-review.md
+1b7b5c363cac26f6303fb9991fc1ede85807a6f31dc84a6f1d89feb37108b00c  docs/qa/KAN-798/message-to-reality-checker.md

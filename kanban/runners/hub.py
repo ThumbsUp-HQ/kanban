@@ -453,6 +453,16 @@ class RunnerWssHub:
             jid for jid, owner_id in self._job_to_runner.items() if owner_id == runner_id
         }
         for job_id in owned_jobs:
+            owner_id = self._job_to_runner.get(job_id)
+            if owner_id is not None and owner_id != runner_id:
+                logger.warning(
+                    "Blocked cross-runner job abort on unregister: runner %s attempted to clear "
+                    "job %s owned by %s",
+                    runner_id,
+                    job_id,
+                    owner_id,
+                )
+                continue
             fut = self._pending_jobs.pop(job_id, None)
             self._job_to_runner.pop(job_id, None)
             self._job_tool_events.pop(job_id, None)
@@ -629,6 +639,9 @@ class RunnerWssHub:
             dumped = res.model_dump()
             dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
             fut.set_result(scrub_transcript_payload(dumped))
+        runner = self._runners.get(runner_id)
+        if runner is not None:
+            runner.active_jobs.discard(res.job_id)
 
     def handle_frame(
         self,
@@ -659,8 +672,15 @@ class RunnerWssHub:
             )
         if frame_type == "heartbeat":
             hb = HeartbeatFrame.model_validate(data)
+            if hb.runner_id != runner_id:
+                msg = (
+                    f"Heartbeat runner_id spoofing detected: expected {runner_id}, "
+                    f"got {hb.runner_id}"
+                )
+                logger.warning(msg)
+                err_code = "CROSS_RUNNER_FORGERY_DETECTED"
+                raise CrossRunnerJobForgeryError(err_code, msg)
             runner.last_heartbeat_at = self._time_func()
-            runner.active_jobs = set(hb.active_jobs)
         elif frame_type == "job.tool_event":
             self._handle_tool_event(runner_id, data)
         elif frame_type == "job.result":
@@ -690,17 +710,13 @@ class RunnerWssHub:
         self.evict_stale_runners()
         await self.drain_close_tasks()
 
-        eligible = [
-            r
-            for r in self._runners.values()
-            if r.workspace_id == workspace_id and r.pool_slug == pool_slug and r.status == "online"
-        ]
-        if not eligible:
-            msg = "REMOTE_RUNNER_POOL_OFFLINE"
-            raise RemoteRunnerUnavailableError(msg)
-
-        # Select least-loaded runner by active_jobs / max_concurrency ratio
-        runner = min(eligible, key=lambda r: len(r.active_jobs) / max(1, r.max_concurrency))
+        runner = self.select_runner(workspace_id, pool_slug)
+        if runner is None:
+            has_online = bool(self.get_pool_runners(workspace_id, pool_slug))
+            err_code = (
+                "REMOTE_RUNNER_POOL_AT_CAPACITY" if has_online else "REMOTE_RUNNER_POOL_OFFLINE"
+            )
+            raise RemoteRunnerUnavailableError(err_code)
 
         job_id = str(job_spec.get("job_id") or f"job-{uuid.uuid4()}")
         runner.active_jobs.add(job_id)

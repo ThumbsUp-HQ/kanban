@@ -1,0 +1,46 @@
+{
+  "ticket_id": "KAN-798",
+  "control": "SEC-RUNNR-010",
+  "cwe": "CWE-639",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (pure internal RunnerWssHub security hardening with zero UI changes)",
+  "authorized_happy_path": {
+    "description": "Legitimate HeartbeatFrame updates last_heartbeat_at while server-authoritative active_jobs tracks dispatch, completion, and cancellation",
+    "inbound_heartbeat_frame": {
+      "type": "heartbeat",
+      "runner_id": "01936c8a-0000-7000-8000-000000000001",
+      "active_jobs": ["job-pos-1"]
+    },
+    "hub_state_after_heartbeat": {
+      "runner_id": "01936c8a-0000-7000-8000-000000000001",
+      "active_jobs_source": "server_authoritative_dispatch_and_result_only"
+    }
+  },
+  "rejected_hostile_vectors": {
+    "spoofed_heartbeat_runner_id": {
+      "inbound_heartbeat_frame": {
+        "type": "heartbeat",
+        "runner_id": "01936c8a-0000-7000-8000-000000000099",
+        "active_jobs": []
+      },
+      "exception": "CrossRunnerJobForgeryError('CROSS_RUNNER_FORGERY_DETECTED')",
+      "ws_close_code": 4401,
+      "last_heartbeat_at_updated": false
+    },
+    "cross_runner_job_id_injection_or_empty_wipe": {
+      "inbound_heartbeat_frame": {
+        "type": "heartbeat",
+        "runner_id": "01936c8a-0000-7000-8000-000000000001",
+        "active_jobs": ["job-victim-secret"]
+      },
+      "result": {
+        "attacker_active_jobs_mutated": false,
+        "victim_job_aborted_on_attacker_disconnect": false,
+        "attacker_own_job_orphaned_on_disconnect": false
+      }
+    },
+    "dispatch_capacity_exhaustion": {
+      "scenario": "Runner at max_concurrency=2 sends heartbeat with active_jobs=[] and caller dispatches 3rd concurrent job",
+      "exception": "RemoteRunnerUnavailableError('REMOTE_RUNNER_POOL_AT_CAPACITY')"
+    }
+  }
+}
