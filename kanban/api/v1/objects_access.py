@@ -56,122 +56,123 @@ async def agent_kill_switch(
     Appends an immutable AGENT_ACCESS_KILLED entry to the activity ledger and returns
     the refreshed AccessManifest.
     """
-    resolved_obj = await resolve_object_ref(session, object_id)
-    if resolved_obj is None:
-        not_found()
-    resolved_id = resolved_obj.id
+    async with timing_floor(floor_ms=25.0):
+        resolved_obj = await resolve_object_ref(session, object_id)
+        if resolved_obj is None:
+            not_found()
+        resolved_id = resolved_obj.id
 
-    # 1. Require SHARE or ADMIN capability on object
-    caps = await evaluate_capabilities(session, caller, resolved_id)
-    if Capability.VIEW not in caps:
-        not_found()
+        # 1. Require SHARE or ADMIN capability on object
+        caps = await evaluate_capabilities(session, caller, resolved_id)
+        if Capability.VIEW not in caps:
+            not_found()
 
-    has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
-    if not has_kill_privilege:
-        raise ProblemException(
-            code="INSUFFICIENT_CAPABILITY",
-            status=403,
-            title="Insufficient Capability",
-            detail=None,
+        has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
+        if not has_kill_privilege:
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Insufficient Capability",
+                detail=None,
+            )
+
+        # 2. Fetch object record
+        object_rec = await session.get(ObjectRecord, resolved_id)
+        if object_rec is None:
+            not_found()
+
+        # 3. Find all active agents (including SCRIPT_EPHEMERAL and cross-workspace) holding access
+        agent_types = ("AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL")
+        era_has_access = exists().where(
+            EffectiveResourceAccess.object_id == resolved_id,
+            EffectiveResourceAccess.principal_id == Principal.id,
+            EffectiveResourceAccess.allow_mask > 0,
         )
 
-    # 2. Fetch object record
-    object_rec = await session.get(ObjectRecord, resolved_id)
-    if object_rec is None:
-        not_found()
-
-    # 3. Find all active agents holding access on object
-    agent_types = ("AGENT", "SERVICE_PRINCIPAL")
-    era_has_access = exists().where(
-        EffectiveResourceAccess.object_id == resolved_id,
-        EffectiveResourceAccess.principal_id == Principal.id,
-        EffectiveResourceAccess.allow_mask > 0,
-    )
-
-    stmt = select(Principal.id).where(
-        Principal.workspace_id == object_rec.workspace_id,
-        Principal.status == "ACTIVE",
-        Principal.principal_type.in_(agent_types),
-        era_has_access,
-    )
-    killed_ids = list((await session.execute(stmt)).scalars().all())
-
-    # Include agents with direct ALLOW ACLs on object
-    acl_stmt = (
-        select(ResourceAclEntry.principal_id)
-        .join(Principal, Principal.id == ResourceAclEntry.principal_id)
-        .where(
-            ResourceAclEntry.object_id == resolved_id,
-            ResourceAclEntry.effect == "ALLOW",
+        stmt = select(Principal.id).where(
             Principal.status == "ACTIVE",
             Principal.principal_type.in_(agent_types),
+            era_has_access,
         )
-    )
-    for p_id in (await session.execute(acl_stmt)).scalars().all():
-        if p_id not in killed_ids:
-            killed_ids.append(p_id)
+        killed_ids = list((await session.execute(stmt)).scalars().all())
 
-    # 4. Upsert explicit DENY ALL on object for each agent
-    for agent_id in killed_ids:
+        # Include agents with direct ALLOW ACLs on object
+        acl_stmt = (
+            select(ResourceAclEntry.principal_id)
+            .join(Principal, Principal.id == ResourceAclEntry.principal_id)
+            .where(
+                ResourceAclEntry.object_id == resolved_id,
+                ResourceAclEntry.effect == "ALLOW",
+                Principal.status == "ACTIVE",
+                Principal.principal_type.in_(agent_types),
+            )
+        )
+        for p_id in (await session.execute(acl_stmt)).scalars().all():
+            if p_id not in killed_ids:
+                killed_ids.append(p_id)
+
+        # 4. Upsert explicit DENY ALL on object for each agent
+        for agent_id in killed_ids:
+            await session.execute(
+                text("""
+                    INSERT INTO resource_acl_entries (
+                        workspace_id, object_id, principal_id,
+                        effect, capability_mask, created_by_id
+                    ) VALUES (
+                        :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
+                    )
+                    ON CONFLICT (object_id, principal_id, effect)
+                    DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
+                """),
+                {
+                    "ws_id": object_rec.workspace_id,
+                    "obj_id": resolved_id,
+                    "agent_id": agent_id,
+                    "caller_id": caller.principal_id,
+                },
+            )
+
+        # 5. Rebuild effective resource access for workspace
+        await session.execute(
+            text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
+            {"ws_id": object_rec.workspace_id},
+        )
+
+        # 6. Append immutable activity ledger record
+        payload = json.dumps(
+            {
+                "killed_agent_ids": [str(a) for a in killed_ids],
+                "object_id": str(resolved_id),
+            }
+        )
         await session.execute(
             text("""
-                INSERT INTO resource_acl_entries (
-                    workspace_id, object_id, principal_id, effect, capability_mask, created_by_id
-                ) VALUES (
-                    :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
+                SELECT append_activity(
+                    :ws_id,
+                    :obj_id,
+                    CAST(:obj_type AS object_kind),
+                    :caller_id,
+                    'AGENT_ACCESS_KILLED',
+                    CAST(:payload AS jsonb)
                 )
-                ON CONFLICT (object_id, principal_id, effect)
-                DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
             """),
             {
                 "ws_id": object_rec.workspace_id,
                 "obj_id": resolved_id,
-                "agent_id": agent_id,
+                "obj_type": (
+                    object_rec.object_type.value
+                    if hasattr(object_rec.object_type, "value")
+                    else str(object_rec.object_type)
+                ),
                 "caller_id": caller.principal_id,
+                "payload": payload,
             },
         )
 
-    # 5. Rebuild effective resource access for workspace
-    await session.execute(
-        text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
-        {"ws_id": object_rec.workspace_id},
-    )
+        await session.flush()
 
-    # 6. Append immutable activity ledger record
-    payload = json.dumps(
-        {
-            "killed_agent_ids": [str(a) for a in killed_ids],
-            "object_id": str(resolved_id),
-        }
-    )
-    await session.execute(
-        text("""
-            SELECT append_activity(
-                :ws_id,
-                :obj_id,
-                CAST(:obj_type AS object_kind),
-                :caller_id,
-                'AGENT_ACCESS_KILLED',
-                CAST(:payload AS jsonb)
-            )
-        """),
-        {
-            "ws_id": object_rec.workspace_id,
-            "obj_id": resolved_id,
-            "obj_type": (
-                object_rec.object_type.value
-                if hasattr(object_rec.object_type, "value")
-                else str(object_rec.object_type)
-            ),
-            "caller_id": caller.principal_id,
-            "payload": payload,
-        },
-    )
-
-    await session.flush()
-
-    # 7. Return refreshed AccessManifest
-    return await build_access_manifest(session, caller, resolved_id)
+        # 7. Return refreshed AccessManifest
+        return await build_access_manifest(session, caller, resolved_id)
 
 
 class ObjectAclGrantRequest(BaseModel):

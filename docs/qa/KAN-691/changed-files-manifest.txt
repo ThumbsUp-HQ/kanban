@@ -1,0 +1,9 @@
+f9f82bf6a1c9254f715de776734b6d658b6cef9ce30d2aed47fbf4e651fee462  kanban/admin/acl_service.py
+f258573c1957e00c7178908f40a3a457a1349f99ef23451e57e954a116098501  kanban/api/v1/objects_access.py
+f5cc6f3ade146f8f56b7a08662cb4c84a329d13832f94823e178c4e8e03b179e  kanban/tests/api/test_sec_rbac_001.py
+be8704b6eba23609057f75e37d7a21d4bbcf3c03a19525199ce07103adf32a63  docs/qa/KAN-691/git-diff.patch
+87b70901d68feaf1066a0a820c1740983927a13d66f510e3a4272dca48d46248  docs/qa/KAN-691/unit-test-results.txt
+1ac2922030aed038a0d382661d80c39db6df2d0b02a15688b3551fa6eea9ae42  docs/qa/KAN-691/build-or-typecheck.txt
+1ac2922030aed038a0d382661d80c39db6df2d0b02a15688b3551fa6eea9ae42  docs/qa/KAN-691/build-check.txt
+7120d391032c1f39b716bc07b439b64974a6cfb9704cccd10fef5a17a4d40e92  docs/qa/KAN-691/contract-sample.json
+9ee599257e62c45252a675105142228da6a270ca926582ec95fa6da48380e80b  docs/qa/KAN-691/message-to-reality-checker.md

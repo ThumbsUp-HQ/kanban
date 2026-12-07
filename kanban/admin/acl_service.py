@@ -111,7 +111,7 @@ async def _assert_admin_on_object(
     session: AsyncSession,
     actor_ctx: PrincipalContext,
     object_id: uuid.UUID,
-) -> None:
+) -> Capability:
     """Verify caller holds SHARE or ADMIN capability on object; return 404 if not viewable."""
     caps = await evaluate_capabilities(session, actor_ctx, object_id)
     if Capability.VIEW not in caps:
@@ -123,6 +123,54 @@ async def _assert_admin_on_object(
             status=403,
             title="Insufficient Permission",
             detail="Caller requires SHARE or ADMIN capability on target object",
+        )
+    return caps
+
+
+def _normalize_effect(effect: str) -> str:
+    """Normalize and validate an ACL effect token ('ALLOW' or 'DENY')."""
+    eff = effect.strip().upper()
+    if eff not in ("ALLOW", "DENY"):
+        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail=msg,
+            errors=[FieldError(path="effect", message=msg)],
+        )
+    return eff
+
+
+def _assert_grant_authority(
+    actor_caps: Capability,
+    eff: str,
+    cap_mask: int,
+) -> None:
+    """Enforce capability-ceiling and ADMIN-only rules for ACL grants."""
+    if eff == "DENY" and Capability.ADMIN not in actor_caps:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Granting DENY ACL entries requires ADMIN capability on target object",
+        )
+
+    privileged_mask = int(Capability.ADMIN | Capability.DELETE)
+    if (cap_mask & privileged_mask) != 0 and Capability.ADMIN not in actor_caps:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Granting ADMIN or DELETE capability requires ADMIN capability on target object",
+        )
+
+    if (cap_mask & int(actor_caps)) != cap_mask:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Caller cannot grant capabilities they do not hold on target object",
         )
 
 
@@ -153,12 +201,16 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
 ) -> dict[str, Any]:
     """Grant or replace an ALLOW/DENY ACL entry for an object."""
     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
+    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
+
+    eff = _normalize_effect(effect)
+    cap_mask = parse_capability_mask(capabilities)
+    _assert_grant_authority(actor_caps, eff, cap_mask)
+
     if isinstance(principal_id, uuid.UUID):
         target_p_id = principal_id
     else:
         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
-
-    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
 
     # Verify target principal belongs to workspace
     p_stmt = select(Principal).where(
@@ -169,19 +221,6 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
     principal = (await session.execute(p_stmt)).scalar_one_or_none()
     if principal is None:
         not_found()
-
-    eff = effect.strip().upper()
-    if eff not in ("ALLOW", "DENY"):
-        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
-        raise ProblemException(
-            code="VALIDATION_FAILED",
-            status=422,
-            title="Validation Failed",
-            detail=msg,
-            errors=[FieldError(path="effect", message=msg)],
-        )
-
-    cap_mask = parse_capability_mask(capabilities)
 
     # Upsert entry
     existing_stmt = select(ResourceAclEntry).where(
@@ -242,12 +281,21 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
 ) -> dict[str, Any]:
     """Revoke an ALLOW/DENY ACL entry for an object."""
     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
+    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
+
+    eff = _normalize_effect(effect)
+    if eff == "DENY" and Capability.ADMIN not in actor_caps:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Revoking DENY ACL entries requires ADMIN capability on target object",
+        )
+
     if isinstance(principal_id, uuid.UUID):
         target_p_id = principal_id
     else:
         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
-
-    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
 
     # Verify target principal belongs to workspace
     p_stmt = select(Principal).where(
@@ -258,17 +306,6 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
     principal = (await session.execute(p_stmt)).scalar_one_or_none()
     if principal is None:
         not_found()
-
-    eff = effect.strip().upper()
-    if eff not in ("ALLOW", "DENY"):
-        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
-        raise ProblemException(
-            code="VALIDATION_FAILED",
-            status=422,
-            title="Validation Failed",
-            detail=msg,
-            errors=[FieldError(path="effect", message=msg)],
-        )
 
     del_stmt = delete(ResourceAclEntry).where(
         ResourceAclEntry.object_id == target_obj_id,

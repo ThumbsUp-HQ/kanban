@@ -1,0 +1,17 @@
+=== uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_001.py kanban/tests/api/test_admin_acl.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/security/ -q ===
+........................................................................ [ 20%]
+........................................................................ [ 41%]
+........................................................................ [ 61%]
+........................................................................ [ 82%]
+...............................................................          [100%]
+351 passed in 58.25s
+PYTEST_EXIT=0
+
+=== uv run coverage report --include='kanban/admin/acl_service.py,kanban/api/v1/objects_access.py' --show-missing ===
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+kanban/admin/acl_service.py         117      0     40      0   100%
+kanban/api/v1/objects_access.py     108      0     38      0   100%
+-----------------------------------------------------------------------------
+TOTAL                               225      0     78      0   100%
+COVERAGE_EXIT=0
