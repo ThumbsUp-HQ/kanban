@@ -1,0 +1,15 @@
+=== Standalone KAN-820 suite (pytest -q -W error) ===
+....                                                                     [100%]
+4 passed in 3.02s
+
+=== Combined CSV/AES-ZIP suite + branch coverage (pytest -q -W error) ===
+.......................................                                  [100%]
+39 passed in 31.55s
+
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/issue_csv.py                  273      8    106     10    95%   137->140, 273, 380-382, 392, 402, 635->650, 637->650, 640, 644, 647->638
+kanban/csv/aes_zip.py                       238      4     76      3    98%   387, 429, 433-437, 441->445
+kanban/tests/api/test_sec_domain_006.py     255      0      4      0   100%
+-------------------------------------------------------------------------------------
+TOTAL                                       766     12    186     13    97%
