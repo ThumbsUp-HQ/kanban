@@ -156,29 +156,25 @@ async def _check_boundary_project_allowlist(
         ObjectRecord.id == object_id
     )
     obj_row = (await session.execute(obj_stmt)).first()
-    if obj_row is not None:
-        proj_id, obj_type = obj_row[0], obj_row[1]
-        target_proj_id = object_id if str(obj_type) == "project" else proj_id
-        allows_project_fn = getattr(boundary, "allows_project", None)
-        # Workspace-level docs and pages (project_id IS NULL) are outside every project
-        # allowlist: a project-restricted boundary must fail closed on them.
-        if (
-            target_proj_id is None
-            and str(obj_type) in ("doc", "page")
-            and (
-                getattr(boundary, "scope_tier", None) == "project"
-                or bool(getattr(boundary, "project_allowlist", None))
-                or bool(getattr(boundary, "allowed_project_ids", None))
-            )
-        ):
-            return False
-        if (
-            target_proj_id is not None
-            and callable(allows_project_fn)
-            and not allows_project_fn(target_proj_id)
-        ):
-            return False
-    return True
+    if obj_row is None:
+        return False
+    proj_id, obj_type = obj_row[0], obj_row[1]
+    target_proj_id = object_id if str(obj_type) == "project" else proj_id
+    allows_project_fn = getattr(boundary, "allows_project", None)
+    is_project_scoped = (
+        getattr(boundary, "scope_tier", None) == "project"
+        or bool(getattr(boundary, "project_allowlist", None))
+        or bool(getattr(boundary, "allowed_project_ids", None))
+    )
+    # Workspace-level objects (target_proj_id IS NULL: views, stickies, docs, pages,
+    # workspaces, principals) are outside every project allowlist: fail closed.
+    if target_proj_id is None and is_project_scoped:
+        return False
+    return not (
+        target_proj_id is not None
+        and callable(allows_project_fn)
+        and not allows_project_fn(target_proj_id)
+    )
 
 
 async def _is_principal_active(session: AsyncSession, principal_id: uuid.UUID) -> bool:

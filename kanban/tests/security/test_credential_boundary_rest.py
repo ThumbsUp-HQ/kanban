@@ -808,8 +808,8 @@ def test_boundary_scoping_and_capabilities_edge_cases() -> None:
     assert b_no_cidr.allows_ip("192.168.1.1") is True
 
     b_cidr = CredentialBoundary(allowed_cidrs=("10.0.0.0/8", "192.168.1.0/24"))
-    assert b_cidr.allows_ip(None) is True
-    assert b_cidr.allows_ip("") is True
+    assert b_cidr.allows_ip(None) is False
+    assert b_cidr.allows_ip("") is False
     assert b_cidr.allows_ip("10.5.6.7") is True
     assert b_cidr.allows_ip("192.168.1.100") is True
     assert b_cidr.allows_ip("172.16.0.1") is False
