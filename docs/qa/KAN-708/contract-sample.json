@@ -1,0 +1,43 @@
+{
+  "ticket": "KAN-708",
+  "id": "SEC-RBAC-005",
+  "title": "Caller-tier dominance guards prevent WORKSPACE_ADMIN takeover, DoS, or group escalation into SERVER_ADMIN",
+  "before_vulnerability": {
+    "behavior": "principal_service.py allowed WORKSPACE_ADMIN to reset/mint passwords, deactivate/modify display_name, unbind SERVER_ADMIN role (when >=2 active admins existed), and inject into SERVER_ADMIN or workspace:* privileged groups."
+  },
+  "after_hardening": {
+    "authorized_happy_path": {
+      "actor_role": "WORKSPACE_ADMIN",
+      "target_role": "WORKSPACE_MEMBER",
+      "operations": [
+        "POST /api/v1/admin/principals/{member_id}/password -> 200",
+        "PATCH /api/v1/admin/principals/{member_id} (deactivate/reactivate) -> 200",
+        "POST /api/v1/admin/groups/{plain_group_id}/members/{member_id} -> 200"
+      ]
+    },
+    "rejected_hostile_vectors": [
+      {
+        "vector": "WORKSPACE_ADMIN calls POST /api/v1/admin/principals/{sa_id}/password (direct, SSO-only, group-inherited, or label SERVER_ADMIN)",
+        "response_status": 403,
+        "code": "INSUFFICIENT_CAPABILITY",
+        "credential_mutation": false
+      },
+      {
+        "vector": "WORKSPACE_ADMIN calls PATCH /api/v1/admin/principals/{sa_id} (status=deactivated or display_name)",
+        "response_status": 403,
+        "code": "INSUFFICIENT_CAPABILITY",
+        "sessions_or_keys_revoked": false
+      },
+      {
+        "vector": "WORKSPACE_ADMIN calls DELETE /api/v1/admin/role-bindings for SERVER_ADMIN (even when >=2 SERVER_ADMINs exist)",
+        "response_status": 403,
+        "code": "INSUFFICIENT_CAPABILITY"
+      },
+      {
+        "vector": "WORKSPACE_ADMIN calls POST /api/v1/admin/groups/{privileged_group_id}/members/{ws_admin_id} (SERVER_ADMIN direct/ancestor or workspace:* role label)",
+        "response_status": 403,
+        "code": "INSUFFICIENT_CAPABILITY"
+      }
+    ]
+  }
+}
