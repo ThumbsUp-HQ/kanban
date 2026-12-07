@@ -1,0 +1,43 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-agent-3013fade
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 286 items
+
+kanban/tests/api/test_sec_agent_001.py .........                         [  3%]
+kanban/tests/ai_config/test_net_guard.py ...........                     [  6%]
+kanban/tests/ai_config/test_service.py .........................         [ 15%]
+kanban/tests/stickies/test_sticky_promo_ai_api.py .........              [ 18%]
+agent/tests/providers/test_air_gap.py .....                              [ 20%]
+agent/tests/providers/test_base_protocol.py ..........                   [ 24%]
+agent/tests/providers/test_net_guard.py ................................ [ 35%]
+.......                                                                  [ 37%]
+agent/tests/providers/test_ollama.py ................................... [ 50%]
+..........                                                               [ 53%]
+agent/tests/providers/test_ollama_coverage_parity.py ......              [ 55%]
+agent/tests/providers/test_ollama_chat_turn.py ....                      [ 56%]
+agent/tests/providers/test_ollama_schema_and_retry.py .................. [ 63%]
+....                                                                     [ 64%]
+agent/tests/providers/test_ollama_think.py .....                         [ 66%]
+agent/tests/providers/test_multimodal_and_num_ctx.py .................   [ 72%]
+agent/tests/providers/test_probe_tool_call.py ....                       [ 73%]
+agent/tests/providers/test_router.py .....................               [ 81%]
+agent/tests/sparkle/test_ollama_and_timeouts.py ....                     [ 82%]
+agent/tests/harnesses/test_hydrogen_parity_harness.py .......            [ 84%]
+agent/tests/test_sparkle_pipeline.py ..................                  [ 91%]
+agent/tests/cli/test_validate_sticky_promo.py .............              [ 95%]
+agent/tests/cli/test_validate_tool_call.py ............                  [100%]
+
+============================= 286 passed in 20.35s =============================
+=== Coverage Report (Statement + Branch) ===
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+agent/providers/ollama.py                  833     17    280     23    96%   135, 202-203, 327->329, 476, 502->504, 516, 545->552, 547->552, 561->577, 563->577, 739, 757->759, 768->773, 801-802, 856-857, 862-863, 926->929, 1123->1129, 1141-1145, 1178->1131, 1198, 1212-1213, 1316->1318, 1377->1382
+agent/providers/router.py                  325     10    106      7    96%   223-224, 289->291, 303->305, 406, 428-429, 444-447, 480
+kanban/ai_config/net_guard.py              182      1     88      2    99%   121, 137->141
+kanban/api/v1/sticky_promo_ai.py           104      1     30      1    99%   126
+kanban/tests/api/test_sec_agent_001.py     392     14     34      6    95%   87, 159-160, 176->182, 179, 437, 618->620, 704-705, 882, 885, 888, 891, 894, 897, 902
+------------------------------------------------------------------------------------
+TOTAL                                     1836     43    538     39    96%

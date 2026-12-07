@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -34,6 +35,7 @@ from agent.providers.errors import (
     ProviderPolicyError,
     ProviderTimeout,
 )
+from kanban.ai_config.net_guard import EgressDeniedError, enforce_local_private_egress
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -49,6 +51,28 @@ __all__ = [
 _logger = logging.getLogger(__name__)
 
 MAX_FAILOVER_CANDIDATES: int = 8
+
+
+@lru_cache(maxsize=1)
+def _concrete_provider_types() -> tuple[tuple[type[Any], str], ...]:
+    """Return concrete real provider classes mapped to canonical kinds."""
+    from agent.providers.gemini import GeminiProvider  # noqa: PLC0415
+    from agent.providers.ollama import OllamaProvider  # noqa: PLC0415
+    from agent.providers.openai_provider import OpenAIProvider  # noqa: PLC0415
+
+    return (
+        (GeminiProvider, "gemini"),
+        (OpenAIProvider, "openai"),
+        (OllamaProvider, "ollama"),
+    )
+
+
+@lru_cache(maxsize=1)
+def _fixture_provider_type() -> type[Any]:
+    """Return exact FixtureLLMProvider class without matching custom test subclasses."""
+    from agent.testing.fixtures import FixtureLLMProvider  # noqa: PLC0415
+
+    return FixtureLLMProvider
 
 
 @dataclass(frozen=True)
@@ -120,39 +144,55 @@ class ProviderRouter:
         return True
 
     def _get_candidate_kind(self, candidate: RouteCandidate) -> str:
-        kind = getattr(candidate.provider, "kind", None)
-        if isinstance(kind, str) and kind:
-            return kind.lower()
-        c_name = candidate.provider.__class__.__name__.lower()
-        if "ollama" in c_name or "local" in candidate.residency_tier.lower():
-            return "ollama"
-        if "fixture" in c_name or "fixture" in candidate.residency_tier.lower():
-            return "fixture"
-        if "gemini" in c_name:
-            return "gemini"
-        if "openai" in c_name:
-            return "openai"
-        return candidate.residency_tier.lower()
+        """Determine candidate kind strictly from provider identity, never residency_tier."""
+        provider = candidate.provider
+        resolved: str | None = None
+        for cls, canonical in _concrete_provider_types():
+            if isinstance(provider, cls):
+                resolved = canonical
+                break
+        if resolved is None and type(provider) is _fixture_provider_type():
+            resolved = "fixture"
+        if resolved is None:
+            kind = getattr(provider, "kind", None)
+            if isinstance(kind, str) and kind.strip():
+                resolved = kind.strip().lower()
+        if resolved is None:
+            c_name = type(provider).__name__.lower()
+            for token in ("gemini", "openai", "ollama", "fixture"):
+                if token in c_name:
+                    resolved = token
+                    break
+        return resolved or "unknown"
 
-    def _get_eligible_candidates(  # noqa: C901
+    async def _enforce_air_gap_egress(self, candidate: RouteCandidate) -> None:
+        """Enforce air-gap policy and async DNS/CIDR verification on private CIDRs."""
+        kind = self._get_candidate_kind(candidate)
+        settings = getattr(candidate.provider, "_settings", None) or getattr(
+            candidate.provider, "settings", None
+        )
+        AirGapGuard.check(kind, settings=settings, air_gap_mode=self.air_gap_mode)
+        if kind == "fixture":
+            return
+
+        raw_url = getattr(settings, "base_url", None) if settings is not None else None
+        if raw_url is None:
+            raw_url = getattr(candidate.provider, "base_url", None) or getattr(
+                candidate.provider, "_raw_base_url", None
+            )
+        if raw_url is not None:
+            resolver = getattr(candidate.provider, "_resolver", None)
+            try:
+                await enforce_local_private_egress(str(raw_url), resolver=resolver)
+            except EgressDeniedError as err:
+                raise EgressDenied(str(err), code=err.code) from err
+
+    def _select_eligible_from_candidates(
         self,
+        candidates: Sequence[RouteCandidate],
         *,
         required_residency_tier: str | None = None,
     ) -> list[RouteCandidate]:
-        candidates = self._candidates
-
-        if self.air_gap_mode is not False:
-            allowed: list[RouteCandidate] = []
-            for c in candidates:
-                kind = self._get_candidate_kind(c)
-                settings = getattr(c.provider, "_settings", None)
-                try:
-                    AirGapGuard.check(kind, settings=settings, air_gap_mode=self.air_gap_mode)
-                    allowed.append(c)
-                except EgressDenied:
-                    pass
-            candidates = allowed
-
         if not candidates:
             msg = "No provider available in residency tier"
             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
@@ -184,6 +224,56 @@ class ProviderRouter:
             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
 
         return eligible[:MAX_FAILOVER_CANDIDATES]
+
+    def _get_eligible_candidates(
+        self,
+        *,
+        required_residency_tier: str | None = None,
+    ) -> list[RouteCandidate]:
+        candidates = self._candidates
+
+        if self.air_gap_mode is not False:
+            allowed: list[RouteCandidate] = []
+            for c in candidates:
+                kind = self._get_candidate_kind(c)
+                settings = getattr(c.provider, "_settings", None)
+                try:
+                    AirGapGuard.check(kind, settings=settings, air_gap_mode=self.air_gap_mode)
+                    allowed.append(c)
+                except EgressDenied:
+                    pass
+            candidates = allowed
+
+        return self._select_eligible_from_candidates(
+            candidates,
+            required_residency_tier=required_residency_tier,
+        )
+
+    async def _get_air_gap_eligible_candidates(
+        self,
+        *,
+        required_residency_tier: str | None = None,
+    ) -> list[RouteCandidate]:
+        candidates = self._candidates
+
+        if self.air_gap_mode is not False:
+            allowed: list[RouteCandidate] = []
+            for c in candidates:
+                try:
+                    await self._enforce_air_gap_egress(c)
+                    allowed.append(c)
+                except EgressDenied as err:
+                    _logger.warning(
+                        "Air-gap egress guard blocked candidate %s: %s",
+                        c.provider_config_id,
+                        err,
+                    )
+            candidates = allowed
+
+        return self._select_eligible_from_candidates(
+            candidates,
+            required_residency_tier=required_residency_tier,
+        )
 
     async def _try_get_first_chunk(
         self,
@@ -217,7 +307,7 @@ class ProviderRouter:
     async def stream_complete(self, req: CompletionRequest) -> AsyncIterator[StreamChunk]:
         """Stream token chunks across eligible candidates with failover before first chunk."""
         self.last_route_trace = []
-        eligible = self._get_eligible_candidates()
+        eligible = await self._get_air_gap_eligible_candidates()
         last_err: BaseException | None = None
 
         for candidate in eligible:
@@ -263,7 +353,7 @@ class ProviderRouter:
     ) -> StructuredResponse[TModel]:
         """Generate structured output with same-residency failover and TTFT timeout."""
         self.last_route_trace = []
-        eligible = self._get_eligible_candidates()
+        eligible = await self._get_air_gap_eligible_candidates()
         last_err: BaseException | None = None
 
         for candidate in eligible:
@@ -306,7 +396,7 @@ class ProviderRouter:
     async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:
         """Probe single-turn streaming tool calling with same-residency failover."""
         self.last_route_trace = []
-        eligible = self._get_eligible_candidates()
+        eligible = await self._get_air_gap_eligible_candidates()
         last_err: BaseException | None = None
         saw_probing_candidate = False
 
@@ -359,7 +449,7 @@ class ProviderRouter:
     async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:
         """Generate vector embeddings with same-residency failover."""
         self.last_route_trace = []
-        eligible = self._get_eligible_candidates()
+        eligible = await self._get_air_gap_eligible_candidates()
         last_err: BaseException | None = None
 
         for candidate in eligible:
@@ -392,7 +482,7 @@ class ProviderRouter:
 
     async def health_probe(self) -> HealthStatus:
         """Probe candidate health, returning first successful response."""
-        eligible = self._get_eligible_candidates()
+        eligible = await self._get_air_gap_eligible_candidates()
         for candidate in eligible:
             cid = candidate.provider_config_id
             if not self._is_candidate_available(cid):

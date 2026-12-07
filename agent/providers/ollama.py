@@ -76,6 +76,7 @@ from kanban.ai_config.model_capabilities import (
     parse_ollama_show_metadata,
     try_parse_json_dict,
 )
+from kanban.ai_config.net_guard import is_hard_denied, is_local_or_private_ip
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
@@ -123,6 +124,25 @@ _UNTRUSTED_VISUAL_DATA_HEADER: Final[str] = (
 )
 
 
+def _default_allowed_cidrs_for_url(base_url_val: object) -> list[str] | None:
+    """Compute default local/private CIDR allowlist for a configured base_url."""
+    if not base_url_val:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(str(base_url_val))
+        host_str = (parsed.hostname or "").strip("[]").lower()
+        if not host_str:
+            return None
+        if host_str in ("127.0.0.1", "::1", "localhost"):
+            return ["127.0.0.0/8", "::1/128"]
+        ip = ipaddress.ip_address(host_str)
+        if is_local_or_private_ip(ip):
+            return [f"{ip}/32" if ip.version == _IPV4_VERSION else f"{ip}/128"]
+    except ValueError:
+        return None
+    return None
+
+
 class OllamaSettings(BaseModel):
     """Configuration settings for Ollama provider with CIDR, proxy auth, and timeout controls."""
 
@@ -149,27 +169,15 @@ class OllamaSettings(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def populate_default_cidrs_and_num_ctx(cls, data: Any) -> Any:  # noqa: ANN401, C901
+    def populate_default_cidrs_and_num_ctx(cls, data: Any) -> Any:  # noqa: ANN401
         """Auto-populate default allowed CIDR and env num_ctx fallback when omitted."""
         if not isinstance(data, dict):
             return data
         out = dict(data)
         if "allowed_ollama_cidrs" not in out:
-            base_url_val = out.get("base_url")
-            if base_url_val:
-                try:
-                    parsed = urllib.parse.urlsplit(str(base_url_val))
-                    host_str = (parsed.hostname or "").strip("[]").lower()
-                    if host_str:
-                        if host_str in ("127.0.0.1", "::1", "localhost"):
-                            out["allowed_ollama_cidrs"] = ["127.0.0.0/8", "::1/128"]
-                        else:
-                            ip = ipaddress.ip_address(host_str)
-                            out["allowed_ollama_cidrs"] = [
-                                f"{ip}/32" if ip.version == _IPV4_VERSION else f"{ip}/128"
-                            ]
-                except ValueError:
-                    pass
+            default_cidrs = _default_allowed_cidrs_for_url(out.get("base_url"))
+            if default_cidrs is not None:
+                out["allowed_ollama_cidrs"] = default_cidrs
         if "num_ctx" not in out:
             raw_env = os.environ.get("KANBAN_OLLAMA_NUM_CTX")
             if raw_env is None or not raw_env.strip():
@@ -209,18 +217,16 @@ class OllamaSettings(BaseModel):
             msg = "Both mtls_client_cert_path and mtls_client_key_path must be provided, or neither"
             raise ValueError(msg)
 
-        host_str = (url.host or "").strip("[]")
+        host_str = (url.host or "").strip("[]").lower()
         try:
             ip = ipaddress.ip_address(host_str)
-            if not any(ip in cidr for cidr in self.allowed_ollama_cidrs):
-                host_net = ipaddress.ip_network(
-                    f"{ip}/32" if ip.version == _IPV4_VERSION else f"{ip}/128"
-                )
-                object.__setattr__(
-                    self, "allowed_ollama_cidrs", (*self.allowed_ollama_cidrs, host_net)
-                )
         except ValueError:
-            pass
+            ip = None
+        if ip is not None and is_hard_denied(ip):
+            msg = (
+                f"base_url must not target link-local, multicast, or metadata address '{host_str}'"
+            )
+            raise ValueError(msg)
 
         return self
 

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import ObjectRecord, ResourceAclEntry, Sticky
+from database.models.workspace_settings import WorkspaceSettings
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
@@ -21,6 +22,7 @@ from kanban.api.v1.schemas.stickies import StickyPromotePreviewResponse
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.stickies import ensure_sticky_feature_enabled
+from kanban.settings import resolve_air_gap_mode
 
 router = APIRouter(tags=["stickies-ai"])
 
@@ -57,9 +59,36 @@ def _get_fallback_structurer() -> Callable[..., Any]:
     return cast("Callable[..., Any]", structurer_mod.deterministic_fallback_structuring)
 
 
+async def _resolve_air_gap_mode(
+    session: AsyncSession,
+    request: Request,
+    workspace_id: uuid.UUID,
+) -> bool:
+    """Resolve effective air-gap mode fail-closed across env, app state, and WorkspaceSettings."""
+    app_settings = getattr(request.app.state, "settings", None)
+    if resolve_air_gap_mode(app_settings):
+        return True
+
+    app_air_gap = getattr(request.app.state, "air_gap_mode", None)
+    if app_air_gap is True:
+        return True
+
+    stmt = select(WorkspaceSettings.air_gap_mode).where(
+        WorkspaceSettings.workspace_id == workspace_id
+    )
+    ws_air_gap = (await session.execute(stmt)).scalar_one_or_none()
+    if ws_air_gap is True:
+        return True
+    if ws_air_gap is False:
+        return False
+    return app_air_gap is not False
+
+
 def _get_structurer_and_router(
     request: Request,
     workspace_id: uuid.UUID,
+    *,
+    air_gap_mode: bool = True,
 ) -> tuple[Any, Any]:
     """Dynamically resolve structuring pipeline and router without violating module layers."""
     custom_structurer = getattr(request.app.state, "sticky_structurer", None)
@@ -69,18 +98,49 @@ def _get_structurer_and_router(
     structurer_mod = importlib.import_module("agent.sticky_promo.structurer")
     structure_fn = structurer_mod.structure_sticky_to_doc_proposal
 
-    app_router = getattr(request.app.state, "provider_router", None)
-    if app_router is not None:
-        return structure_fn, app_router
-
     router_mod = importlib.import_module("agent.providers.router")
     provider_router_cls = router_mod.ProviderRouter
+
+    app_router = getattr(request.app.state, "provider_router", None)
+    if app_router is not None:
+        if isinstance(app_router, provider_router_cls):
+            router_air_gap = getattr(app_router, "air_gap_mode", None)
+            if (air_gap_mode and router_air_gap is not True) or (
+                getattr(app_router, "workspace_id", None) != workspace_id
+            ):
+                effective_router_air_gap = True if air_gap_mode else router_air_gap
+                return (
+                    structure_fn,
+                    provider_router_cls(
+                        workspace_id=workspace_id,
+                        candidates=getattr(app_router, "_candidates", ()),
+                        air_gap_mode=effective_router_air_gap,
+                        breakers=getattr(app_router, "_breakers", None),
+                        required_residency_tier=getattr(
+                            app_router, "required_residency_tier", None
+                        ),
+                    ),
+                )
+            return structure_fn, app_router
+        if not air_gap_mode or getattr(app_router, "air_gap_mode", None) is True:
+            return structure_fn, app_router
+        candidates = getattr(app_router, "_candidates", None) or getattr(
+            app_router, "candidates", ()
+        )
+        return (
+            structure_fn,
+            provider_router_cls(
+                workspace_id=workspace_id,
+                candidates=candidates,
+                air_gap_mode=True,
+            ),
+        )
+
     candidates = getattr(request.app.state, "sparkle_route_candidates", ())
-    air_gap = getattr(request.app.state, "air_gap_mode", False)
     router_inst = provider_router_cls(
         workspace_id=workspace_id,
         candidates=candidates,
-        air_gap_mode=air_gap,
+        air_gap_mode=air_gap_mode,
     )
     return structure_fn, router_inst
 
@@ -155,8 +215,13 @@ async def preview_sticky_promotion(
             "will_copy_verbatim": True,
         }
 
-        # 5. Invoke AI structuring pipeline
-        structure_fn, router_inst = _get_structurer_and_router(request, caller.workspace_id)
+        # 5. Invoke AI structuring pipeline with fail-closed air-gap policy
+        effective_air_gap = await _resolve_air_gap_mode(session, request, caller.workspace_id)
+        structure_fn, router_inst = _get_structurer_and_router(
+            request,
+            caller.workspace_id,
+            air_gap_mode=effective_air_gap,
+        )
         try:
             if router_inst is not None:
                 res = await structure_fn(
