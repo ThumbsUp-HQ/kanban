@@ -1,0 +1,33 @@
+{
+  "ticket": "KAN-779",
+  "finding_id": "SEC-RBAC-011",
+  "cwe": "CWE-863",
+  "owasp": "A01:2021",
+  "module": "kanban/security/granular_permissions.py",
+  "contracts": {
+    "explicit_deny_precedence": {
+      "sources": ["RbacRolePermission(effect='DENY')", "ResourceAclEntry(effect='DENY')"],
+      "behavior": "Compute additive ALLOW union across RoleBinding, RbacRolePermission ALLOW, system role labels, and ResourceAclEntry ALLOW, then subtract all explicit DENY permissions via granted - denied before token/boundary filtering."
+    },
+    "project_role_isolation": {
+      "affected_roles": ["PROJECT_ADMIN", "WORKSPACE_MEMBER", "MEMBER", "VIEWER"],
+      "behavior": "Match role binding only when rb.project_id is None or rb.project_id == project_id; project-scoped role bindings never leak when project_id is None."
+    },
+    "token_scope_narrowing": {
+      "empty_scopes_behavior": "Fail closed (return set()).",
+      "write_scope_exclusions": ["issue:delete", "issue:archive", "issue:manage_acl"],
+      "affected_write_scopes": ["write", "agent:write", "docs:write"]
+    },
+    "credential_boundary_filtering": {
+      "allowlist_checks": ["allows_workspace(workspace_id)", "allows_project(project_id)"],
+      "unknown_permission_keys": "Fail closed (rejected whether capability_mask is None or bitmask-restricted)."
+    },
+    "anti_enumeration_404": {
+      "trigger": "GranularPermission.ISSUE_VIEW.value in missing",
+      "response": {
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    }
+  }
+}

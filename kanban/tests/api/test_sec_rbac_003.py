@@ -127,10 +127,13 @@ async def test_case_1_active_server_admin_happy_path_non_regression(
     proj_id = await create_project(db_session, ws_id, identifier="C1", created_by_id=admin_id)
     await rebuild_era(db_session, ws_id)
 
-    for scopes in (("session",), ("admin:destructive",), ()):
+    for scopes in (("session",), ("admin:destructive",)):
         ctx = _make_ctx(admin_id, ws_id, token_scopes=scopes)
         perms = await evaluate_granular_permissions(db_session, ctx, ws_id, proj_id)
         assert perms == set(ALL_PERMISSIONS)
+
+    empty_scope_ctx = _make_ctx(admin_id, ws_id, token_scopes=())
+    assert await evaluate_granular_permissions(db_session, empty_scope_ctx, ws_id, proj_id) == set()
 
     granted = await require_permissions(
         db_session,
@@ -175,8 +178,8 @@ async def test_case_2_deactivated_admin_and_obo_deactivated_agent_fail_closed(
         await require_permissions(
             db_session, human_deact_ctx, ws_id, GranularPermission.ISSUE_VIEW.value
         )
-    assert exc_info.value.status == 403
-    assert exc_info.value.code == "INSUFFICIENT_PERMISSION"
+    assert exc_info.value.status == 404
+    assert exc_info.value.code == "NOT_FOUND"
 
 
 @pytest.mark.asyncio
@@ -235,9 +238,48 @@ async def test_case_2_server_admin_token_scopes_narrow_permissions(
             ("share",),
             {GranularPermission.ISSUE_VIEW.value, GranularPermission.ISSUE_MANAGE_ACL.value},
         ),
-        (("write",), set(ISSUE_PERMISSIONS | FIELD_PERMISSIONS)),
-        (("agent:write",), set(ISSUE_PERMISSIONS | FIELD_PERMISSIONS)),
-        (("docs:write",), set(ISSUE_PERMISSIONS | FIELD_PERMISSIONS)),
+        (
+            ("write",),
+            set(
+                (
+                    ISSUE_PERMISSIONS
+                    - {
+                        GranularPermission.ISSUE_DELETE.value,
+                        GranularPermission.ISSUE_ARCHIVE.value,
+                        GranularPermission.ISSUE_MANAGE_ACL.value,
+                    }
+                )
+                | FIELD_PERMISSIONS
+            ),
+        ),
+        (
+            ("agent:write",),
+            set(
+                (
+                    ISSUE_PERMISSIONS
+                    - {
+                        GranularPermission.ISSUE_DELETE.value,
+                        GranularPermission.ISSUE_ARCHIVE.value,
+                        GranularPermission.ISSUE_MANAGE_ACL.value,
+                    }
+                )
+                | FIELD_PERMISSIONS
+            ),
+        ),
+        (
+            ("docs:write",),
+            set(
+                (
+                    ISSUE_PERMISSIONS
+                    - {
+                        GranularPermission.ISSUE_DELETE.value,
+                        GranularPermission.ISSUE_ARCHIVE.value,
+                        GranularPermission.ISSUE_MANAGE_ACL.value,
+                    }
+                )
+                | FIELD_PERMISSIONS
+            ),
+        ),
         (("admin:write",), set(ALL_PERMISSIONS) - {GranularPermission.ISSUE_DELETE.value}),
         (("nonexistent:scope",), set()),
     ]
@@ -389,15 +431,18 @@ async def test_case_2_server_admin_ephemeral_and_boundary_confinement(
 
     assert _filter_permissions_by_boundary(
         {"issue:view", "custom:special"}, _MasklessBoundary()
-    ) == {"issue:view", "custom:special"}
-    assert _filter_permissions_by_boundary(
-        {"issue:view", "custom:special"},
-        CredentialBoundary(
-            scope_tier="workspace",
-            surface="mcp_agent",
-            capability_mask=Capability.NONE,
-        ),
-    ) == {"custom:special"}
+    ) == {"issue:view"}
+    assert (
+        _filter_permissions_by_boundary(
+            {"issue:view", "custom:special"},
+            CredentialBoundary(
+                scope_tier="workspace",
+                surface="mcp_agent",
+                capability_mask=Capability.NONE,
+            ),
+        )
+        == set()
+    )
 
 
 @pytest.mark.asyncio

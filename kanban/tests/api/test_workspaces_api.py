@@ -684,6 +684,7 @@ async def test_case_7_unit_coverage_direct_invocations(
     caller = PrincipalContext(
         principal_id=admin_id,
         workspace_id=ws_id,
+        token_scopes=("session",),
         aal_level=2,
     )
 
@@ -727,6 +728,7 @@ async def test_case_7_unit_coverage_direct_invocations(
     agent_caller = PrincipalContext(
         principal_id=agent_id,
         workspace_id=ws_id,
+        token_scopes=("admin:write",),
         aal_level=1,
     )
     await db_session.execute(
@@ -771,6 +773,7 @@ async def test_case_8_workspaces_under_kanban_app_force_rls(
     caller = PrincipalContext(
         principal_id=admin_id,
         workspace_id=ws_id,
+        token_scopes=("session",),
         aal_level=2,
         session_id=issued_session.session_id,
     )

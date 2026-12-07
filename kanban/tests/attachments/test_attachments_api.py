@@ -1106,7 +1106,7 @@ async def test_case_14_kan561_attachments_acl_and_serving_branches(
     )
     assert denied_up.status_code == 404
 
-    # 5. Project-level upload with field:attach_files but explicit DENY EDIT -> 403
+    # 5. Project-level upload with MEMBER + explicit DENY EDIT removes field:attach_files -> 403
     attach_only_user = await make_user("c14_attach_only")
     await add_role_binding(
         api_env.seed,
@@ -1133,7 +1133,7 @@ async def test_case_14_kan561_attachments_acl_and_serving_branches(
         files={"file": ("shot.png", buf.getvalue(), "image/png")},
     )
     assert proj_403.status_code == 403
-    assert proj_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
+    assert proj_403.json()["code"] == "INSUFFICIENT_PERMISSION"
 
     # 6. Pre-stream capability + defense-in-depth granular permission checks -> 403
     scoped_read_client = as_principal(attach_only_user, scopes=("read",))

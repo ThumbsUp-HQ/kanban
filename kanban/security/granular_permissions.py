@@ -228,19 +228,50 @@ async def _get_principal_closure_ids(
     return {principal_id, *ancestors}
 
 
-async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR0915
+def _capability_mask_to_granular_permissions(mask: int) -> set[str]:
+    """Map a Capability bitmask to the corresponding granular permission keys."""
+    perms: set[str] = set()
+    if mask & Capability.VIEW:
+        perms.add(GranularPermission.ISSUE_VIEW.value)
+    if mask & Capability.COMMENT:
+        perms.add(GranularPermission.ISSUE_COMMENT.value)
+    if mask & Capability.EDIT:
+        perms |= FIELD_PERMISSIONS | {
+            GranularPermission.ISSUE_CREATE.value,
+            GranularPermission.ISSUE_MOVE_RANK.value,
+            GranularPermission.ISSUE_COPY.value,
+        }
+    if mask & Capability.TRANSITION:
+        perms |= {
+            GranularPermission.ISSUE_TRANSITION.value,
+            GranularPermission.FIELD_MODIFY_STATE.value,
+        }
+    if mask & Capability.LINK:
+        perms.add(GranularPermission.ISSUE_LINK.value)
+    if mask & Capability.SHARE:
+        perms.add(GranularPermission.ISSUE_MANAGE_ACL.value)
+    if mask & Capability.DELETE:
+        perms |= {
+            GranularPermission.ISSUE_DELETE.value,
+            GranularPermission.ISSUE_ARCHIVE.value,
+        }
+    return perms
+
+
+async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912
     session: AsyncSession,
     principal_id: uuid.UUID,
     workspace_id: uuid.UUID,
     project_id: uuid.UUID | None = None,
     object_id: uuid.UUID | None = None,
 ) -> set[str]:
-    """Resolve additive union of granular permissions for a single principal."""
+    """Resolve effective granular permissions for a single principal (ALLOW union minus DENY)."""
     if not await _is_principal_active(session, principal_id):
         return set()
 
     pset = await _get_principal_closure_ids(session, principal_id)
     granted: set[str] = set()
+    denied: set[str] = set()
 
     # 1. System role bindings
     rb_stmt = select(RoleBinding).where(
@@ -252,43 +283,55 @@ async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR091
     for rb in role_bindings:
         role_str = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
         if role_str == "SERVER_ADMIN":
-            return set(ALL_PERMISSIONS)
-        if role_str == "WORKSPACE_ADMIN":
+            granted = set(ALL_PERMISSIONS)
+        elif role_str == "WORKSPACE_ADMIN":
             granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_ADMIN"]
         elif role_str == "PROJECT_ADMIN":
-            if rb.project_id is None or project_id is None or rb.project_id == project_id:
+            if rb.project_id is None or rb.project_id == project_id:
                 granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS["PROJECT_ADMIN"]
         elif role_str in ("WORKSPACE_MEMBER", "MEMBER"):
-            if rb.project_id is None or project_id is None or rb.project_id == project_id:
+            if rb.project_id is None or rb.project_id == project_id:
                 granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_MEMBER"]
         elif role_str == "VIEWER":
-            if rb.project_id is None or project_id is None or rb.project_id == project_id:
+            if rb.project_id is None or rb.project_id == project_id:
                 granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS["VIEWER"]
         elif role_str == "WORKSPACE_GUEST":
             granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_GUEST"]
 
-    # 2. Custom role permissions via principal_role_labels and rbac_role_permissions
+    prl_scope = (
+        PrincipalRoleLabel.project_id.is_(None)
+        if project_id is None
+        else (
+            PrincipalRoleLabel.project_id.is_(None) | (PrincipalRoleLabel.project_id == project_id)
+        )
+    )
+    role_perm_scope = (
+        RbacRolePermission.project_id.is_(None)
+        if project_id is None
+        else (
+            RbacRolePermission.project_id.is_(None) | (RbacRolePermission.project_id == project_id)
+        )
+    )
+
+    # 2. Custom role permissions (ALLOW and explicit DENY) via principal_role_labels
     prl_stmt = (
-        select(RbacRolePermission.permission_key, RbacRoleModel.system_role, RbacRoleModel.slug)
+        select(RbacRolePermission.permission_key, RbacRolePermission.effect)
         .select_from(PrincipalRoleLabel)
         .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
         .join(RbacRolePermission, RbacRolePermission.role_id == RbacRoleModel.id)
         .where(
             PrincipalRoleLabel.principal_id.in_(pset),
             PrincipalRoleLabel.workspace_id == workspace_id,
-            (
-                PrincipalRoleLabel.project_id.is_(None)
-                | (PrincipalRoleLabel.project_id == project_id)
-            ),
-            RbacRolePermission.effect == "ALLOW",
-            (
-                RbacRolePermission.project_id.is_(None)
-                | (RbacRolePermission.project_id == project_id)
-            ),
+            prl_scope,
+            RbacRolePermission.effect.in_(("ALLOW", "DENY")),
+            role_perm_scope,
         )
     )
-    for perm_key, _sys_role, _slug in (await session.execute(prl_stmt)).all():
-        granted.add(perm_key)
+    for perm_key, effect in (await session.execute(prl_stmt)).all():
+        if effect == "ALLOW":
+            granted.add(perm_key)
+        elif effect == "DENY":
+            denied.add(perm_key)
 
     # 3. Direct role labels (including built-ins attached via label)
     label_roles_stmt = (
@@ -297,10 +340,7 @@ async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR091
         .where(
             PrincipalRoleLabel.principal_id.in_(pset),
             PrincipalRoleLabel.workspace_id == workspace_id,
-            (
-                PrincipalRoleLabel.project_id.is_(None)
-                | (PrincipalRoleLabel.project_id == project_id)
-            ),
+            prl_scope,
         )
     )
     for role_obj in (await session.execute(label_roles_stmt)).scalars().all():
@@ -311,7 +351,7 @@ async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR091
         if role_obj.system_role in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
             granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS[role_obj.system_role]
 
-    # 4. Direct resource ACL entries on target project or object
+    # 4. Direct resource ACL entries on target project or object (ALLOW union, DENY subtracted)
     acl_targets = [tid for tid in (project_id, object_id) if tid is not None]
     if acl_targets:
         acl_stmt = select(ResourceAclEntry.capability_mask, ResourceAclEntry.effect).where(
@@ -327,41 +367,28 @@ async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR091
             elif effect_val == "DENY":
                 deny_mask |= int(mask_val)
         eff_mask = allow_mask & (~deny_mask)
-        if eff_mask & Capability.VIEW:
-            granted.add(GranularPermission.ISSUE_VIEW.value)
-        if eff_mask & Capability.COMMENT:
-            granted.add(GranularPermission.ISSUE_COMMENT.value)
-        if eff_mask & Capability.EDIT:
-            granted |= FIELD_PERMISSIONS | {
-                GranularPermission.ISSUE_CREATE.value,
-                GranularPermission.ISSUE_MOVE_RANK.value,
-                GranularPermission.ISSUE_COPY.value,
-            }
-        if eff_mask & Capability.TRANSITION:
-            granted |= {
-                GranularPermission.ISSUE_TRANSITION.value,
-                GranularPermission.FIELD_MODIFY_STATE.value,
-            }
-        if eff_mask & Capability.LINK:
-            granted.add(GranularPermission.ISSUE_LINK.value)
-        if eff_mask & Capability.SHARE:
-            granted.add(GranularPermission.ISSUE_MANAGE_ACL.value)
-        if eff_mask & Capability.DELETE:
-            granted |= {
-                GranularPermission.ISSUE_DELETE.value,
-                GranularPermission.ISSUE_ARCHIVE.value,
-            }
+        granted |= _capability_mask_to_granular_permissions(eff_mask)
+        denied |= _capability_mask_to_granular_permissions(deny_mask)
 
-    return granted
+    return granted - denied
+
+
+_WRITE_EXCLUDED_ISSUE_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        GranularPermission.ISSUE_DELETE.value,
+        GranularPermission.ISSUE_ARCHIVE.value,
+        GranularPermission.ISSUE_MANAGE_ACL.value,
+    }
+)
 
 
 def _filter_permissions_by_token_scope(
     permissions: set[str],
     token_scopes: tuple[str, ...],
 ) -> set[str]:
-    """Narrow permissions if token scopes restrict access."""
+    """Narrow permissions if token scopes restrict access (fail closed on empty scopes)."""
     if not token_scopes:
-        return permissions
+        return set()
 
     if "session" in token_scopes or "admin:destructive" in token_scopes:
         return permissions
@@ -383,7 +410,10 @@ def _filter_permissions_by_token_scope(
             GranularPermission.ISSUE_COMMENT.value,
         ):
             filtered.add(perm)
-        if has_write and (perm in ISSUE_PERMISSIONS or perm in FIELD_PERMISSIONS):
+        if has_write and (
+            (perm in ISSUE_PERMISSIONS and perm not in _WRITE_EXCLUDED_ISSUE_PERMISSIONS)
+            or perm in FIELD_PERMISSIONS
+        ):
             filtered.add(perm)
         if has_share and perm in (
             GranularPermission.ISSUE_VIEW.value,
@@ -399,14 +429,26 @@ def _filter_permissions_by_token_scope(
 def _filter_permissions_by_boundary(
     permissions: set[str],
     credential_boundary: object | None,
+    workspace_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> set[str]:
-    """Narrow permissions if credential boundary limits capability bitmask."""
+    """Narrow permissions by credential boundary allowlists and capability bitmask."""
     if credential_boundary is None:
         return permissions
 
+    if workspace_id is not None:
+        allows_ws = getattr(credential_boundary, "allows_workspace", None)
+        if callable(allows_ws) and not allows_ws(workspace_id):
+            return set()
+
+    if project_id is not None:
+        allows_proj = getattr(credential_boundary, "allows_project", None)
+        if callable(allows_proj) and not allows_proj(project_id):
+            return set()
+
     mask = getattr(credential_boundary, "capability_mask", None)
     if mask is None:
-        return permissions
+        return permissions & ALL_PERMISSIONS
 
     filtered = set()
     for perm in permissions:
@@ -439,7 +481,6 @@ def _filter_permissions_by_boundary(
                 and (mask & Capability.DELETE)
             )
             or (perm in WORKSPACE_PERMISSIONS and (mask & Capability.ADMIN))
-            or perm not in (ISSUE_PERMISSIONS | FIELD_PERMISSIONS | WORKSPACE_PERMISSIONS)
         ):
             filtered.add(perm)
 
@@ -551,7 +592,9 @@ async def evaluate_granular_permissions(
 
     # 3. Unconditionally enforce token scope and credential boundary narrowing
     perms = _filter_permissions_by_token_scope(perms, caller.token_scopes)
-    perms = _filter_permissions_by_boundary(perms, caller.credential_boundary)
+    perms = _filter_permissions_by_boundary(
+        perms, caller.credential_boundary, workspace_id=workspace_id, project_id=project_id
+    )
 
     if caller.ephemeral_project_id is not None or (
         caller.credential_boundary is not None
@@ -584,7 +627,7 @@ async def require_permissions(  # noqa: PLR0913, PLR0917
     missing = req_set - perms
 
     if missing:
-        if GranularPermission.ISSUE_VIEW.value in missing and not object_readable:
+        if GranularPermission.ISSUE_VIEW.value in missing:
             not_found()
 
         missing_list = sorted(missing)
