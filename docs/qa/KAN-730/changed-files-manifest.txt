@@ -1,8 +1,10 @@
 8f00d6cf5813a96da61fc151ce0e6f2018d345179ecb15f57bd81fe95d933b2d  kanban/api/v1/user_settings.py
 66e37ea3e61155ef6b7eee877b0d28fb7133d2c197a1598e4a1c8e9a429424f4  kanban/tests/api/test_sec_domain_001.py
+d202a5f2201891c0c4145cadfe3e0360fd9a7bf30284f76575300fdc9f7ea3f7  docs/qa/KAN-730/api-specialist-review.md
 8c87a36e9305fd0555af7aede11d2aa57895c8661ad0ec98ecae8d32d9137bcf  docs/qa/KAN-730/build-check.txt
 8c87a36e9305fd0555af7aede11d2aa57895c8661ad0ec98ecae8d32d9137bcf  docs/qa/KAN-730/build-or-typecheck.txt
 8fd1d866bec7ed041686882615b516c19987fb13d07455bef32b44b1147b06e6  docs/qa/KAN-730/contract-sample.json
 53f3701247d495abd87c2788e6f03c2a4352db8ec108527d72a584902996bcd7  docs/qa/KAN-730/git-diff.patch
 1ad23e40e885b60227fe3d0644c09d9fb6e9ce9e2d59209a408d577026733f42  docs/qa/KAN-730/message-to-reality-checker.md
+b1cec65b29f71628748ebeb59161b1fbc7bbe00d654a8abd0da637bf087605d9  docs/qa/KAN-730/ui-specialist-review.md
 a79397fd15fdb6a7dc5be7caa9f6b8d1356f255dbbbccb9c8c097b8a991d1ee7  docs/qa/KAN-730/unit-test-results.txt
