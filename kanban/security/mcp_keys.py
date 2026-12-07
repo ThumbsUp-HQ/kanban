@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import hmac
 import ipaddress
+import os
 import secrets
 import time
 import uuid  # Runtime import required for Pydantic / dataclass type annotations
@@ -716,6 +717,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
     consume_call: bool = False,  # noqa: FBT001, FBT002
     tool_name: str | None = None,
     tool_arguments: dict[str, Any] | None = None,
+    *,
+    expected_issuer: str | None = None,
+    expected_surface_url: str | None = None,
 ) -> McpIntrospectionResult:
     """Introspect bearer token digest against database and verify active state."""
     from kanban.security.validation_mcp_tokens import (  # noqa: PLC0415
@@ -809,18 +813,38 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
 
     if token.startswith("eyJ"):
         # JWT OAuth 2.1 access token path
+        from urllib.parse import urlsplit  # noqa: PLC0415
+
         from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
 
+        eff_issuer = expected_issuer
+        if eff_issuer is None:
+            for env_key in (
+                "KB_PUBLIC_ORIGIN",
+                "KANBAN_PUBLIC_ORIGIN",
+                "KB_PUBLIC_BASE_URL",
+                "KANBAN_PUBLIC_BASE_URL",
+            ):
+                env_val = os.environ.get(env_key, "").strip()
+                if env_val:
+                    eff_issuer = env_val.rstrip("/")
+                    break
+
         try:
-            claims = verify_access_token(token)
+            claims = verify_access_token(
+                token,
+                expected_surface_url=expected_surface_url,
+                expected_issuer=eff_issuer,
+                require_audience=True,
+            )
         except OAuthTokenError as exc:
             if exc.code == "SURFACE_KEY_MISMATCH":
                 return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
             return McpIntrospectionResult(active=False)
 
-        # Check surface match
+        # Check surface match and audience origin/surface integrity
         token_surface = claims.get("surface")
-        token_aud = str(claims.get("aud", ""))
+        token_aud = str(claims.get("aud") or "").strip().rstrip("/")
         from kanban.oauth.server import parse_surface_from_resource  # noqa: PLC0415
 
         aud_surface = None
@@ -830,6 +854,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if surface is not None and (token_surface != surface or aud_surface != surface):
             return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
+        if eff_issuer is not None:
+            parsed_aud = urlsplit(token_aud)
+            parsed_iss = urlsplit(eff_issuer.rstrip("/"))
+            if (
+                not parsed_aud.scheme
+                or not parsed_aud.netloc
+                or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
+                or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
+            ):
+                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+            if claims.get("token_kind") == "workload" and surface is not None:
+                expected_wl_aud = f"{eff_issuer.rstrip('/')}/mcp/{surface}"
+                if token_aud != expected_wl_aud:
+                    return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+
         jti_str = claims.get("jti")
         jti_uuid: uuid.UUID | None = None
         if jti_str:
@@ -837,13 +876,15 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 jti_uuid = uuid.UUID(str(jti_str))
 
         if claims.get("token_kind") == "workload":
-            if jti_uuid is not None:
-                stmt_jti = text(
-                    "SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)"
-                )
-                jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
-                if jti_row is not None and bool(jti_row[0]):
-                    return McpIntrospectionResult(active=False)
+            if token_surface not in ("agent", "docs"):
+                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+            if jti_uuid is None:
+                return McpIntrospectionResult(active=False)
+
+            stmt_jti = text("SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)")
+            jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
+            if jti_row is not None and bool(jti_row[0]):
+                return McpIntrospectionResult(active=False)
 
             sub_str = str(claims.get("sub") or "")
             if not sub_str:
@@ -873,9 +914,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 "allowed_projects"
             )
             wl_allowed_projects: list[uuid.UUID] | None = None
+            workload_proj_keys: list[str] = []
             if allowed_projects_raw and isinstance(allowed_projects_raw, list):
-                with contextlib.suppress(ValueError):
-                    wl_allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
+                parsed_proj_uuids: list[uuid.UUID] = []
+                for proj_item in allowed_projects_raw:
+                    proj_str = str(proj_item).strip()
+                    if not proj_str:
+                        continue
+                    try:
+                        parsed_proj_uuids.append(uuid.UUID(proj_str))
+                    except ValueError:
+                        key_upper = proj_str.upper()
+                        if key_upper not in workload_proj_keys:
+                            workload_proj_keys.append(key_upper)
+                if parsed_proj_uuids:
+                    wl_allowed_projects = parsed_proj_uuids
 
             scope_str = str(claims.get("scope") or "")
             scopes_list = scope_str.split() if scope_str else []
@@ -885,7 +938,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
             )
             scope_tier = (
-                "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
+                "project"
+                if (wl_allowed_projects or workload_proj_keys)
+                else ("workspace" if ws_uuid else "server")
             )
 
             wl_ws_slug: str | None = None
@@ -898,7 +953,6 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 ).scalar_one_or_none()
                 wl_ws_slug = str(ws_slug_res) if ws_slug_res else None
 
-            workload_proj_keys: list[str] = []
             if wl_allowed_projects:
                 keys_res = (
                     await session.execute(
@@ -907,10 +961,14 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                     )
                 ).scalar_one_or_none()
                 if keys_res:
-                    workload_proj_keys = [str(pk) for pk in keys_res]
+                    for pk in keys_res:
+                        pk_str = str(pk).upper()
+                        if pk_str not in workload_proj_keys:
+                            workload_proj_keys.append(pk_str)
 
             workload_res = McpIntrospectionResult(
                 active=True,
+                key_id=jti_uuid,
                 principal_id=workload_pid,
                 workspace_id=ws_uuid,
                 workspace_slug=wl_ws_slug,

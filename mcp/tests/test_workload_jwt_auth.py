@@ -16,6 +16,7 @@ Validates:
 from __future__ import annotations
 
 import base64
+import json
 import time
 import uuid
 from typing import Any
@@ -24,7 +25,7 @@ import httpx
 import pytest
 from joserfc import jwt
 
-from kanban.oauth.jwt import _get_signing_eckey
+from kanban.oauth.jwt import _get_signing_eckey, verify_access_token
 from mcp.app import create_mcp_app
 from mcp.auth import McpAuthMiddleware
 from mcp.internal_client import KanbanApiClient
@@ -127,7 +128,42 @@ def _build_test_mcp_app(
 
     settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
 
-    def _dummy_transport(_req: httpx.Request) -> httpx.Response:
+    def _dummy_transport(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/internal/v1/mcp/introspect":
+            body = json.loads(req.content.decode("utf-8"))
+            tok = str(body.get("token") or "")
+            claims = verify_access_token(tok)
+            proj_raw = claims.get("allowed_project_ids") or claims.get("allowed_projects") or []
+            proj_ids: list[str] = []
+            proj_keys: list[str] = []
+            for item in proj_raw:
+                s = str(item)
+                try:
+                    uuid.UUID(s)
+                    proj_ids.append(s)
+                except ValueError:
+                    proj_keys.append(s.upper())
+            scopes_val = str(claims.get("scope") or "").split()
+            ws_val = claims.get("ws")
+            tier = "project" if (proj_ids or proj_keys) else ("workspace" if ws_val else "server")
+            return httpx.Response(
+                200,
+                json={
+                    "active": True,
+                    "key_id": claims.get("jti"),
+                    "principal_id": claims.get("sub"),
+                    "workspace_id": ws_val,
+                    "surface": claims.get("surface"),
+                    "scopes": scopes_val,
+                    "token_kind": claims.get("token_kind", "workload"),
+                    "scope_tier": tier,
+                    "allowed_projects": proj_ids or None,
+                    "allowed_project_ids": proj_ids or None,
+                    "allowed_project_keys": proj_keys or None,
+                    "capability_mask": int(claims.get("capability_mask", 255)),
+                    "allowed_cidrs": claims.get("allowed_cidrs"),
+                },
+            )
         return httpx.Response(200, json={"active": True})
 
     client = KanbanApiClient(settings, transport=httpx.MockTransport(_dummy_transport))

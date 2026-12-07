@@ -105,11 +105,54 @@ def mint_access_token(  # noqa: PLR0913, PLR0917
     return jwt.encode(header, claims, key)
 
 
-def verify_access_token(
+def _validate_issuer_and_audience(
+    claims: dict[str, Any],
+    *,
+    expected_surface_url: str | None,
+    expected_issuer: str | None,
+    require_issuer: bool,
+    require_audience: bool,
+) -> None:
+    """Validate optional/required issuer and surface audience URL claims."""
+    if require_issuer and (expected_issuer is None or not expected_issuer.strip()):
+        msg = "Expected issuer is required for token verification"
+        raise OAuthTokenError(msg, code="invalid_token")
+
+    if expected_issuer is not None:
+        clean_expected_iss = expected_issuer.strip().rstrip("/")
+        if not clean_expected_iss:
+            msg = "Expected issuer must not be empty"
+            raise OAuthTokenError(msg, code="invalid_token")
+        iss = claims.get("iss")
+        if not isinstance(iss, str) or iss.strip().rstrip("/") != clean_expected_iss:
+            msg = f"Issuer mismatch: expected {expected_issuer}, got {iss}"
+            raise OAuthTokenError(msg, code="invalid_token")
+
+    if require_audience:
+        raw_aud = claims.get("aud")
+        if not isinstance(raw_aud, str) or not raw_aud.strip():
+            msg = "Token missing valid aud claim"
+            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+
+    if expected_surface_url is not None:
+        clean_expected_aud = expected_surface_url.strip().rstrip("/")
+        if not clean_expected_aud:
+            msg = "Expected surface URL must not be empty"
+            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+        aud = claims.get("aud")
+        if not isinstance(aud, str) or aud.strip().rstrip("/") != clean_expected_aud:
+            msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
+            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+
+
+def verify_access_token(  # noqa: PLR0913
     token: str,
     expected_surface_url: str | None = None,
     expected_issuer: str | None = None,
     now: float | None = None,
+    *,
+    require_issuer: bool = False,
+    require_audience: bool = False,
 ) -> dict[str, Any]:
     """Verify an ES256 JWT access token and return validated claims dict."""
     current_time = time.time() if now is None else now
@@ -137,16 +180,11 @@ def verify_access_token(
         msg = "Token has expired"
         raise OAuthTokenError(msg, code="invalid_token")
 
-    if expected_issuer is not None:
-        iss = claims.get("iss")
-        if str(iss or "").rstrip("/") != expected_issuer.rstrip("/"):
-            msg = f"Issuer mismatch: expected {expected_issuer}, got {iss}"
-            raise OAuthTokenError(msg, code="invalid_token")
-
-    if expected_surface_url is not None:
-        aud = claims.get("aud")
-        if str(aud or "").rstrip("/") != expected_surface_url.rstrip("/"):
-            msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
-            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
-
+    _validate_issuer_and_audience(
+        claims,
+        expected_surface_url=expected_surface_url,
+        expected_issuer=expected_issuer,
+        require_issuer=require_issuer,
+        require_audience=require_audience,
+    )
     return claims
