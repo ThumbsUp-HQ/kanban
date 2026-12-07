@@ -16,3 +16,4 @@ d24d1155e45ef0e60657da78570303523b948b51f653e730b675ef6bcde84391  docs/qa/KAN-63
 64feca0940611ccdfa39714a952047aacf81b48034da3aa107d180d1c9a85301  docs/qa/KAN-633/screenshots/home-reorder-mobile-before-light-390x844.png
 fd65ec3b85942b3f32127613c2ee35ce3af9a7d4a0dbc463b10467925482fb28  docs/qa/KAN-633/screenshots/home-reorder-mobile-dark-390x844.png
 5f92c9944bbb226e4447ab94550008c3cf2df47ff55cd919edf9853d0134cb37  docs/qa/KAN-633/screenshots/home-reorder-tablet-768x1024.png
+050883b794cfb513576e4a1482082cab9b4c68b1dc5fbe3ec8d45c22de1f083b  docs/qa/KAN-633/ui-specialist-review.md

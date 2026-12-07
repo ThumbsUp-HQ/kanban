@@ -1,0 +1,16 @@
+# UI Specialist Review: KAN-633 (Mobile & Top-Right Workspace Home Project Reorder)
+
+- **Commit:** `da22d9a9` (`main`)
+- **Scope:** Frontend UI & CSS (`kanban/web/src/app/AppShell.css`, `kanban/web/src/app/WorkspaceProjectCard.tsx`, `kanban/web/src/app/routes.tsx` + unit and Playwright E2E suites)
+- **Verdict:** **APPROVED**
+
+## Visual & Responsive Inspection (All 7 Screenshots Reviewed)
+- `home-reorder-desktop-light-1440x900.png` and `home-reorder-desktop-dark-1440x900.png`: Moving `.kb-project-card-drag-handle` out of `.kb-project-card-identity` restores razor-sharp left-axis alignment across `EntityAvatar`, `.kb-project-card-desc`, and `.kb-project-card-links`. The top-right pill clusters neatly beside the project key badge (`GATELAB`, `KAN`, `OPS`), mobile up/down buttons stay hidden on fine-pointer desktop, and both light and dark themes exhibit crisp surface/border/icon contrast.
+- `home-reorder-tablet-768x1024.png`: 2-column tablet layout stacks `.kb-project-card-header-actions` (`flex-direction: column-reverse; align-items: flex-end`), placing the `44x44px` reorder pill (`Up`, `Down`, `6-dot` grip) at top-right above the right-aligned project key badge. Multi-word titles (`Kanban Platform`) wrap cleanly on word boundaries (`overflow-wrap: break-word`), and boundary disabled buttons (`Up` on first card, `Down` on last card) show clear `0.4` opacity affordance.
+- `home-reorder-mobile-before-light-390x844.png`, `home-reorder-mobile-active-drag-390x844.png`, `home-reorder-mobile-after-reload-light-390x844.png`, and `home-reorder-mobile-dark-390x844.png`: Single-column mobile layout has zero clipping or horizontal overflow (also verified at `360x800`). Active touch-drag state clearly dims the dragged card (`Kanban Platform`) and highlights the `Gate Lab` drop target with the top blue `kb-project-card--drop-before` indicator. Post-reload light and dark screenshots confirm persisted order (`Kanban Platform` moved to #1 with updated boundary disabled state) with accessible contrast on dark raised pills.
+
+## Design System, Accessibility & Interaction Audit
+- **Touch Targets & Ergonomics:** All three mobile/coarse-pointer controls (`Up`, `Down`, `6-dot` handle) and card links enforce `>=44px` hit areas (`min-width: 44px; min-height: 44px`). `touch-action: none` is scoped strictly to `.kb-project-card-drag-handle` so card body scrolling remains unobstructed.
+- **Zero Inline Styles:** Verified zero JSX `style={{}}` attributes across `WorkspaceProjectCard.tsx` (and `inlineStyles: 0` asserted in Playwright). All visual states use semantic CSS tokens (`--bg-surface-raised`, `--border-subtle`, `--fg-primary`, `--accent-primary`).
+- **Accessibility & Event Isolation:** `.kb-project-card-stretched-link` is restored as the first keyboard tab stop inside `<article>`, `role="group"` wraps `.kb-project-card-reorder-controls` with descriptive `aria-label`s, keyboard (`Arrow*`/`Home`/`End`) reordering is preserved, and `stopPropagation`/`preventDefault` on the control pill prevents accidental navigation when tapping pill padding or disabled boundary buttons.
+- **Verification:** Full Vitest (`323/323` files, `5054/5054` tests, `WorkspaceProjectCard.tsx` `98.06%` stmts) and `3/3` Playwright E2E specs (`desktop`, `tablet-portrait`, `mobile` + `360x800`) pass with zero warnings.
