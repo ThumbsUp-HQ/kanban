@@ -36,6 +36,7 @@ __all__ = [
 MIN_PASSWORD_LENGTH: Final[int] = 12
 MAX_UNCOMPRESSED_SIZE: Final[int] = 50 * 1024 * 1024  # 50 MiB safety limit
 MAX_COMPRESSION_RATIO: Final[float] = 100.0
+MIN_WINZIP_AES_ENTRY_BYTES: Final[int] = 28  # 16 salt + 2 pwd_verify + 10 auth_tag
 
 EXTRA_FIELD_WINZIP_AES: Final[int] = 0x9901
 WINZIP_AE_VERSION_2: Final[int] = 0x0002
@@ -99,6 +100,27 @@ def _derive_keys(
     hmac_key = bytearray(derived[32:64])
     pwd_verify = bytes(derived[64:66])
     return aes_key, hmac_key, pwd_verify
+
+
+def _verify_uncompressed_budget(length: int, max_bytes: int, entry_name: str) -> None:
+    """Reject stored entries exceeding remaining cumulative archive budget."""
+    if length > max_bytes:
+        msg = f"Uncompressed size for '{entry_name}' exceeds {MAX_UNCOMPRESSED_SIZE} bytes"
+        raise ZipBombError(msg)
+
+
+def _decompress_bounded(data: bytes, max_bytes: int, entry_name: str) -> bytes:
+    """Decompress a raw deflate stream without exceeding max_bytes + 1 in RAM."""
+    decomp = zlib.decompressobj(wbits=-15)
+    try:
+        content = decomp.decompress(data, max_bytes + 1)
+    except zlib.error as exc:
+        msg = f"Corrupt deflate stream for '{entry_name}'"
+        raise CorruptZipError(msg) from exc
+    if len(content) > max_bytes or decomp.unconsumed_tail:
+        msg = f"Uncompressed size for '{entry_name}' exceeds {MAX_UNCOMPRESSED_SIZE} bytes"
+        raise ZipBombError(msg)
+    return content
 
 
 def _ctr_crypt(data: bytes, aes_key: bytes) -> bytes:
@@ -260,6 +282,7 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
         raise CorruptZipError(msg)
 
     extracted: dict[str, bytes] = {}
+    total_uncompressed = 0
     cd_pos = cd_offset
 
     for _ in range(total_entries):
@@ -313,14 +336,15 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
         entry_data = zip_bytes[data_start:data_end]
 
         is_encrypted = bool(flags & 1)
+        remaining_budget = MAX_UNCOMPRESSED_SIZE - total_uncompressed
 
         if not is_encrypted:
             # Unencrypted entry
             if method == COMPRESSION_STORED:
+                _verify_uncompressed_budget(len(entry_data), remaining_budget, clean_name)
                 content = entry_data
             elif method == COMPRESSION_DEFLATED:
-                decomp = zlib.decompressobj(wbits=-15)
-                content = decomp.decompress(entry_data)
+                content = _decompress_bounded(entry_data, remaining_budget, clean_name)
             else:
                 msg = f"Unsupported unencrypted compression method: {method}"
                 raise CorruptZipError(msg)
@@ -333,6 +357,13 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
             if not password:
                 msg = "Password is required to decrypt encrypted ZIP entry"
                 raise InvalidPasswordError(msg)
+
+            if len(entry_data) < MIN_WINZIP_AES_ENTRY_BYTES:
+                msg = (
+                    f"Truncated WinZip AES entry for '{clean_name}' "
+                    f"(minimum {MIN_WINZIP_AES_ENTRY_BYTES} bytes required)"
+                )
+                raise CorruptZipError(msg)
 
             # Parse extra field 0x9901
             extra_to_search = (
@@ -394,10 +425,10 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
 
                 # Decompress
                 if extra_method == COMPRESSION_STORED:
+                    _verify_uncompressed_budget(len(compressed), remaining_budget, clean_name)
                     content = compressed
                 elif extra_method == COMPRESSION_DEFLATED:
-                    decomp = zlib.decompressobj(wbits=-15)
-                    content = decomp.decompress(compressed)
+                    content = _decompress_bounded(compressed, remaining_budget, clean_name)
                 else:
                     msg = (
                         "Unsupported AES-256 password-protected ZIP (method 99) "
@@ -410,13 +441,8 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
                 if hmac_key is not None:
                     zeroize(hmac_key)
 
-        # Enforce Zip-Bomb guards
-        if len(content) > MAX_UNCOMPRESSED_SIZE:
-            msg = (
-                f"Uncompressed size for '{clean_name}' exceeds "
-                f"{MAX_UNCOMPRESSED_SIZE} bytes (got {len(content)})"
-            )
-            raise ZipBombError(msg)
+        # Enforce Zip-Bomb ratio guard & accumulate uncompressed size
+        total_uncompressed += len(content)
         if len(entry_data) > 0 and (len(content) / len(entry_data)) > MAX_COMPRESSION_RATIO:
             msg = f"Compression ratio for '{clean_name}' exceeds {MAX_COMPRESSION_RATIO} ceiling"
             raise ZipBombError(msg)

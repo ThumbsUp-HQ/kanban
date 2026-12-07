@@ -7,7 +7,7 @@ from __future__ import annotations
 import email
 import logging
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,9 +46,14 @@ from kanban.csv.issue_csv import (
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.projects import get_project_or_404
+from kanban.services.query_filter import build_ilike_substring_pattern
 from kanban.settings import get_settings
 
 logger = logging.getLogger(__name__)
+
+MAX_CSV_UPLOAD_BYTES: Final[int] = 10 * 1024 * 1024  # 10 MiB upload ceiling
+MAX_CSV_IMPORT_ROWS: Final[int] = 5000
+MAX_CSV_EXPORT_ROWS: Final[int] = 10_000
 
 router = APIRouter(tags=["issue-csv"])
 
@@ -341,8 +346,9 @@ async def _execute_export_query(  # noqa: C901, PLR0912, PLR0915
         stmt = stmt.where(Issue.sequence_id.in_(seqs))
 
     if req.q:
-        search_filter = f"%{req.q.strip()}%"
-        stmt = stmt.where(Issue.summary.ilike(search_filter))
+        search_pattern = build_ilike_substring_pattern(req.q)
+        if search_pattern is not None:
+            stmt = stmt.where(Issue.summary.ilike(search_pattern, escape="\\"))
 
     # Sorting
     if req.sort_by == "sequence_id":
@@ -356,6 +362,7 @@ async def _execute_export_query(  # noqa: C901, PLR0912, PLR0915
             desc(Issue.sequence_id) if req.sort_dir == "desc" else Issue.sequence_id
         )
 
+    stmt = stmt.limit(MAX_CSV_EXPORT_ROWS)
     result = await session.execute(stmt)
     records = result.all()
 
@@ -534,7 +541,7 @@ async def export_workspace_issues(
         await record_activity(
             session,
             workspace_id=ws_id,
-            object_id=ws_id,
+            object_id=None,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.ISSUE_BULK_EXPORTED,
             payload={
@@ -580,12 +587,75 @@ async def export_workspace_issues(
         )
 
 
+async def _read_bounded_csv_body(
+    request: Request,
+    max_bytes: int = MAX_CSV_UPLOAD_BYTES,
+) -> bytes:
+    """Stream request body incrementally while enforcing a hard upload byte limit."""
+    raw_cl = request.headers.get("content-length")
+    if raw_cl is not None:
+        try:
+            if int(raw_cl) > max_bytes:
+                raise ProblemException(
+                    code="PAYLOAD_TOO_LARGE",
+                    status=413,
+                    title="Payload Too Large",
+                    detail=f"CSV/ZIP upload exceeds maximum allowed size of {max_bytes} bytes.",
+                )
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=f"CSV/ZIP upload exceeds maximum allowed size of {max_bytes} bytes.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _extract_multipart_upload(
+    content_type_header: str,
+    body_bytes: bytes,
+    default_filename: str,
+    default_password: str | None,
+) -> tuple[str, bytes, str | None]:
+    """Extract uploaded CSV/ZIP payload, filename, and optional zip_password from multipart."""
+    filename = default_filename
+    file_bytes = body_bytes
+    zip_password = default_password
+    msg_bytes = b"Content-Type: " + content_type_header.encode("latin-1") + b"\r\n\r\n" + body_bytes
+    parsed_msg = email.message_from_bytes(msg_bytes)
+    if parsed_msg.is_multipart():
+        parts = parsed_msg.get_payload()
+        if isinstance(parts, list):
+            for part in parts:
+                if not isinstance(part, email.message.Message):
+                    continue
+                name = part.get_param("name", header="content-disposition")
+                payload_raw = part.get_payload(decode=True)
+                if not isinstance(payload_raw, bytes):
+                    continue
+                if name == "zip_password":
+                    zip_password = payload_raw.decode("utf-8", errors="replace").strip() or None
+                elif name in ("file", "archive") or part.get_filename():
+                    filename = part.get_filename() or filename
+                    file_bytes = payload_raw
+    return filename, file_bytes, zip_password
+
+
 @router.post(
     "/projects/{project_ref}/issues/import",
     response_model=CsvImportDiffReport,
     summary="Import issues from CSV or Password-protected ZIP (AES-256) into project",
 )
-async def import_project_issues(  # noqa: C901, PLR0912
+async def import_project_issues(
     project_ref: str,
     request: Request,
     caller: Caller,
@@ -597,37 +667,30 @@ async def import_project_issues(  # noqa: C901, PLR0912
 ) -> CsvImportDiffReport:
     """Import issues from CSV or Password-protected ZIP (AES-256) archive into project."""
     async with timing_floor(floor_ms=25.0):
+        if "zip_password" in request.query_params:
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                title="Validation Failed",
+                detail=(
+                    "zip_password must not be supplied in query parameters; "
+                    "pass it in POST form data or X-ZIP-Password header."
+                ),
+            )
+
         project = await get_project_or_404(session, caller, project_ref)
         await _check_import_governance(session, caller, project.workspace_id, project.id)
 
-        body_bytes = await request.body()
+        body_bytes = await _read_bounded_csv_body(request, MAX_CSV_UPLOAD_BYTES)
         content_type_header = request.headers.get("content-type", "")
         filename = request.query_params.get("filename", "")
-        zip_password = request.query_params.get("zip_password")
+        zip_password = request.headers.get("x-zip-password") or None
         file_bytes = body_bytes
 
         if "multipart/form-data" in content_type_header.lower():
-            msg_bytes = (
-                b"Content-Type: " + content_type_header.encode("latin-1") + b"\r\n\r\n" + body_bytes
+            filename, file_bytes, zip_password = _extract_multipart_upload(
+                content_type_header, body_bytes, filename, zip_password
             )
-            parsed_msg = email.message_from_bytes(msg_bytes)
-            if parsed_msg.is_multipart():
-                parts = parsed_msg.get_payload()
-                if isinstance(parts, list):
-                    for part in parts:
-                        if not isinstance(part, email.message.Message):
-                            continue
-                        name = part.get_param("name", header="content-disposition")
-                        payload_raw = part.get_payload(decode=True)
-                        if not isinstance(payload_raw, bytes):
-                            continue
-                        if name == "zip_password":
-                            zip_password = (
-                                payload_raw.decode("utf-8", errors="replace").strip() or None
-                            )
-                        elif name in ("file", "archive") or part.get_filename():
-                            filename = part.get_filename() or filename
-                            file_bytes = payload_raw
 
         if not file_bytes:
             raise ProblemException(
@@ -677,6 +740,13 @@ async def import_project_issues(  # noqa: C901, PLR0912
                 ) from exc
 
         rows = parse_issues_from_csv(csv_text)
+        if len(rows) > MAX_CSV_IMPORT_ROWS:
+            raise ProblemException(
+                code="CSV_ROW_LIMIT_EXCEEDED",
+                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                title="CSV Row Limit Exceeded",
+                detail=f"CSV import exceeds maximum of {MAX_CSV_IMPORT_ROWS} rows.",
+            )
         report = await process_issue_import(session, caller, project, rows, dry_run=dry_run)
 
         if not dry_run and not report.errors:

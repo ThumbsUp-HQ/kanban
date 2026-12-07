@@ -1,0 +1,48 @@
+{
+  "ticket_id": "KAN-820",
+  "finding": "SEC-DOMAIN-006",
+  "cwe": "CWE-409",
+  "constants": {
+    "kanban.csv.aes_zip": {
+      "MIN_WINZIP_AES_ENTRY_BYTES": 28,
+      "MAX_UNCOMPRESSED_SIZE": 52428800,
+      "MAX_COMPRESSION_RATIO": 100.0
+    },
+    "kanban.api.v1.issue_csv": {
+      "MAX_CSV_UPLOAD_BYTES": 10485760,
+      "MAX_CSV_IMPORT_ROWS": 5000,
+      "MAX_CSV_EXPORT_ROWS": 10000
+    }
+  },
+  "rejection_contracts": {
+    "zip_password_in_query": {
+      "status": 422,
+      "code": "VALIDATION_FAILED",
+      "accepted_channels": [
+        "multipart form field zip_password",
+        "request header X-ZIP-Password"
+      ]
+    },
+    "oversized_csv_or_zip_upload": {
+      "status": 413,
+      "code": "PAYLOAD_TOO_LARGE"
+    },
+    "csv_row_limit_exceeded": {
+      "status": 422,
+      "code": "CSV_ROW_LIMIT_EXCEEDED"
+    },
+    "zip_bomb_bounded_decompression": {
+      "exception": "ZipBombError",
+      "mechanism": "zlib.decompressobj(wbits=-15).decompress(..., max_length=remaining_budget + 1) with unconsumed_tail check and cumulative total_uncompressed accounting"
+    },
+    "truncated_winzip_aes_entry": {
+      "exception": "CorruptZipError",
+      "threshold_bytes": 28
+    },
+    "export_search_escaping": {
+      "helper": "build_ilike_substring_pattern",
+      "sql": "Issue.summary.ilike(search_pattern, escape='\\\\')",
+      "limit": 10000
+    }
+  }
+}
