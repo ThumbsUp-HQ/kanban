@@ -1,0 +1,10 @@
+827b2ac13ec4916c0bdc3ff2f3cfb6a6fdb63eab0da79f2c752571b419ad82a6  kanban/api/v1/auth_mfa.py
+1e96f014f18d25afd3d95e348979f5a43588d5d1e7e406bc3ddccb2e924821d5  kanban/tests/api/test_sec_auth_008.py
+30295781c030a0662d9446366ee9537175374acccfd1e365066f2c9ff190549b  kanban/tests/api/test_sec_auth_009.py
+5fb07b52de6c112e2c23dcb3f75b80834ba938a2f16e648d6a0167b3acf666b0  docs/qa/KAN-824/build-check.txt
+b4e9cc282ee12471b412eb48c62d6a0539758629c4e0235ff67aa964d041eae6  docs/qa/KAN-824/contract-sample.json
+3c8358e67193c0b6d83374cb767161fbdc62fc9a26f6ac519bd4d36d6320e5c0  docs/qa/KAN-824/coverage-report.txt
+32470ff904b41ee1598103b36dc4b943346614f859b88ab6612def10295b7aad  docs/qa/KAN-824/git-diff.patch
+95d48e6a7f5c2199a719a8449d0cff92eae54f9fc684989f1d17428cb2a087c1  docs/qa/KAN-824/message-to-reality-checker.md
+5fb07b52de6c112e2c23dcb3f75b80834ba938a2f16e648d6a0167b3acf666b0  docs/qa/KAN-824/static-gates.txt
+534a6585fa0d5aa606ed1ee2bc3ab98331b2d1af3fecda706f70072ddafca361  docs/qa/KAN-824/unit-test-results.txt

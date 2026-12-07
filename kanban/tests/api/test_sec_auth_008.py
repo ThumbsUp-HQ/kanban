@@ -426,6 +426,9 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
     factory = MagicMock()
     factory.session.return_value.__aenter__.return_value = mock_db
     app.state.session_factory = factory
+    app.state.rate_limiter = MagicMock(
+        hit=AsyncMock(return_value=MagicMock(allowed=True, retry_after_seconds=0))
+    )
 
     req = Request(
         {"type": "http", "method": "POST", "path": "/api/v1/auth/mfa", "headers": [], "app": app}
@@ -434,6 +437,7 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
         principal_id=uuid.uuid4(),
         workspace_id=uuid.uuid4(),
         aal_level=1,
+        mfa_pending=True,
         session_id=uuid.uuid4(),
     )
 
@@ -451,9 +455,12 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
         AsyncMock(side_effect=RuntimeError("ledger transient")),
     )
 
+    assert principal.session_id is not None
+    eid = str(principal.session_id)
+
     # 1. confirm_totp with enrollment_id when session_service is None
     res_no_ss = await confirm_totp(
-        req, TotpConfirmRequest(code="123456", enrollment_id="enr-1"), principal
+        req, TotpConfirmRequest(code="123456", enrollment_id=eid), principal
     )
     assert res_no_ss.status_code == 200
 
@@ -470,9 +477,12 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
         absolute_expires_at=now + timedelta(hours=4),
         aal2_expires_at=now + timedelta(minutes=15),
     )
-    app.state.session_service = MagicMock(elevate_aal=AsyncMock(return_value=issued))
+    app.state.session_service = MagicMock(
+        elevate_aal=AsyncMock(return_value=issued),
+        session_hmac_key=b"s" * 32,
+    )
     res_elev = await confirm_totp(
-        req, TotpConfirmRequest(code="123456", enrollment_id="enr-2"), principal
+        req, TotpConfirmRequest(code="123456", enrollment_id=eid), principal
     )
     assert res_elev.status_code == 200
     assert "X-KB-AAL2-Expires-At" in res_elev.headers

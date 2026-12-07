@@ -1,0 +1,32 @@
+{
+  "ticket": "KAN-824",
+  "title": "[SEC-AUTH-009][HIGH] Missing Rate Limiting on TOTP Confirmation Endpoint and Unvalidated enrollment_id Triggering AAL2 Elevation",
+  "base_branch": "fix/KAN-823-mfa-aal2-freshness-lock",
+  "base_commit": "54823c71",
+  "contracts": {
+    "confirm_totp_rate_limit": {
+      "endpoints": [
+        "POST /api/v1/auth/mfa/totp/confirm",
+        "POST /api/v1/auth/mfa/totp/verify"
+      ],
+      "policy": "AUTH_MFA_VERIFY (5 hits per 300s window, fail closed)",
+      "throttled_response": {
+        "status": 429,
+        "code": "RATE_LIMITED",
+        "headers": ["Retry-After"]
+      }
+    },
+    "enrollment_id_binding": {
+      "validation_helper": "_validate_enrollment_id_binding",
+      "requirements": [
+        "Non-empty UUID string (<= 64 chars) matching principal.session_id in constant time",
+        "Principal must hold active mfa_pending == True and aal_level < 2 session",
+        "Live DB verification of kb_auth.session_get_metadata(session_id) (not revoked, aal_level < 2) and kb_auth.totp_get_pending(principal_id)"
+      ],
+      "rejected_response": {
+        "status": 403,
+        "code": "INVALID_ENROLLMENT_ID"
+      }
+    }
+  }
+}
