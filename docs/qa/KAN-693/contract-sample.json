@@ -1,0 +1,55 @@
+{
+  "ticket": "KAN-693",
+  "id": "SEC-RBAC-003",
+  "title": "evaluate_granular_permissions enforces active status, OBO, scopes, ephemeral confinement, and CredentialBoundary before SERVER_ADMIN grants",
+  "before_vulnerability": {
+    "behavior": "evaluate_granular_permissions short-circuited and returned set(ALL_PERMISSIONS) immediately if is_server_admin evaluated True, bypassing principal active status, OBO agent intersection, token_scopes, ephemeral_project_id, and CredentialBoundary."
+  },
+  "after_hardening": {
+    "cases": [
+      {
+        "case": "active_server_admin_unrestricted",
+        "is_server_admin": true,
+        "principal_status": "ACTIVE",
+        "token_scopes": ["session"],
+        "agent_principal_id": null,
+        "ephemeral_project_id": null,
+        "credential_boundary": null,
+        "evaluated_permission_count": 30,
+        "http_patch_workspace_status": 200
+      },
+      {
+        "case": "deactivated_server_admin_or_deactivated_obo_agent",
+        "is_server_admin": true,
+        "principal_status": "DISABLED",
+        "evaluated_permissions": [],
+        "require_permissions_status": 403,
+        "error_code": "INSUFFICIENT_PERMISSION"
+      },
+      {
+        "case": "server_admin_with_obo_viewer_agent",
+        "is_server_admin": true,
+        "agent_role": "VIEWER",
+        "evaluated_permissions": ["issue:view", "issue:comment"],
+        "http_patch_workspace_status": 403
+      },
+      {
+        "case": "server_admin_with_read_token_scope",
+        "is_server_admin": true,
+        "token_scopes": ["read"],
+        "evaluated_permissions": ["issue:view"],
+        "http_patch_workspace_status": 403
+      },
+      {
+        "case": "server_admin_with_project_credential_boundary",
+        "is_server_admin": true,
+        "credential_boundary": {
+          "scope_tier": "project",
+          "capability_mask": "Capability.ALL"
+        },
+        "workspace_permissions_stripped": true,
+        "http_patch_workspace_status": 403
+      }
+    ]
+  }
+}

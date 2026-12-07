@@ -1,0 +1,8 @@
+948e37e37d411428ff2e9b05a589be54378307579dfcb6ada067b73ba99ff5ce  kanban/security/granular_permissions.py
+50012c13aeec1ed53141d1fdafdda1ec2433def00e749765b7285dbf2a313d42  kanban/tests/api/test_sec_rbac_003.py
+0c0ff39bf83446fec3c7c5830e76e59df6c718366432214e7e3108a57879bd68  docs/qa/KAN-693/build-check.txt
+0c0ff39bf83446fec3c7c5830e76e59df6c718366432214e7e3108a57879bd68  docs/qa/KAN-693/build-or-typecheck.txt
+7b3e9f21ebca8464f3e1050692b07c9fc9dc4eaccb42c3805a9ef59281aaeb03  docs/qa/KAN-693/contract-sample.json
+ed99764676c90d8c7aecf7fd434783e4c8ba9752d294538218d5f84ef02e6147  docs/qa/KAN-693/git-diff.patch
+b632bc354e94607c99ec2b4f5020912852df423b5fb087daf2ca5a44e4b3735e  docs/qa/KAN-693/message-to-reality-checker.md
+f5dce301f23a7dd1c6e943ec7091c2922e196222aea52f77b3f0fa0eb26feab6  docs/qa/KAN-693/unit-test-results.txt

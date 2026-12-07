@@ -22,7 +22,11 @@ from database.models import (
     RoleBinding,
 )
 from kanban.api.problems import ProblemException, not_found
-from kanban.security.permissions import Capability
+from kanban.security.permissions import (
+    Capability,
+    _check_boundary_project_allowlist,
+    _check_ephemeral_confinement,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -403,7 +407,18 @@ def _filter_permissions_by_boundary(
         if (
             (perm == GranularPermission.ISSUE_VIEW.value and (mask & Capability.VIEW))
             or (perm == GranularPermission.ISSUE_COMMENT.value and (mask & Capability.COMMENT))
-            or (perm in FIELD_PERMISSIONS and (mask & Capability.EDIT))
+            or (
+                (
+                    perm in FIELD_PERMISSIONS
+                    or perm
+                    in (
+                        GranularPermission.ISSUE_CREATE.value,
+                        GranularPermission.ISSUE_MOVE_RANK.value,
+                        GranularPermission.ISSUE_COPY.value,
+                    )
+                )
+                and (mask & Capability.EDIT)
+            )
             or (
                 perm == GranularPermission.ISSUE_TRANSITION.value and (mask & Capability.TRANSITION)
             )
@@ -425,6 +440,72 @@ def _filter_permissions_by_boundary(
     return filtered
 
 
+async def _passes_active_principals(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> bool:
+    """Verify human and optional delegated OBO agent principals are ACTIVE."""
+    if not await _is_principal_active(session, caller.principal_id):
+        return False
+    return caller.agent_principal_id is None or await _is_principal_active(
+        session, caller.agent_principal_id
+    )
+
+
+async def _passes_ephemeral_scope(
+    session: AsyncSession,
+    ephemeral_project_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+    object_id: uuid.UUID | None,
+) -> bool:
+    """Enforce ephemeral script token confinement to a single project."""
+    if project_id is not None and project_id != ephemeral_project_id:
+        return False
+    if object_id is not None:
+        return await _check_ephemeral_confinement(session, ephemeral_project_id, object_id)
+    return project_id is not None
+
+
+async def _passes_boundary_scope(
+    session: AsyncSession,
+    boundary: object,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+    object_id: uuid.UUID | None,
+) -> bool:
+    """Enforce CredentialBoundary workspace and project allowlists."""
+    allows_ws = getattr(boundary, "allows_workspace", None)
+    if callable(allows_ws) and not allows_ws(workspace_id):
+        return False
+    allows_proj = getattr(boundary, "allows_project", None)
+    if project_id is not None and callable(allows_proj) and not allows_proj(project_id):
+        return False
+    if object_id is not None:
+        return await _check_boundary_project_allowlist(session, boundary, object_id)
+    return True
+
+
+async def _passes_ephemeral_and_boundary_scope(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+    object_id: uuid.UUID | None,
+) -> bool:
+    """Enforce active status, ephemeral project confinement, and CredentialBoundary allowlists."""
+    if not await _passes_active_principals(session, caller):
+        return False
+    if caller.ephemeral_project_id is not None and not await _passes_ephemeral_scope(
+        session, caller.ephemeral_project_id, project_id, object_id
+    ):
+        return False
+    if caller.credential_boundary is not None:
+        return await _passes_boundary_scope(
+            session, caller.credential_boundary, workspace_id, project_id, object_id
+        )
+    return True
+
+
 async def evaluate_granular_permissions(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -433,8 +514,13 @@ async def evaluate_granular_permissions(
     object_id: uuid.UUID | None = None,
 ) -> set[str]:
     """Evaluate full additive union of granular permissions for caller context."""
-    # SERVER_ADMIN has universal access
-    is_server_admin = getattr(caller, "is_server_admin", False)
+    if not await _passes_ephemeral_and_boundary_scope(
+        session, caller, workspace_id, project_id, object_id
+    ):
+        return set()
+
+    # 1. Base human permissions (SERVER_ADMIN starts with ALL_PERMISSIONS before narrowing)
+    is_server_admin = bool(getattr(caller, "is_server_admin", False))
     if not is_server_admin:
         try:
             stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
@@ -444,27 +530,28 @@ async def evaluate_granular_permissions(
             is_server_admin = False
 
     if is_server_admin:
-        return set(ALL_PERMISSIONS)
+        perms = set(ALL_PERMISSIONS)
+    else:
+        perms = await _evaluate_single_principal_permissions(
+            session, caller.principal_id, workspace_id, project_id, object_id
+        )
 
-    # 1. Base human permissions
-    perms = await _evaluate_single_principal_permissions(
-        session, caller.principal_id, workspace_id, project_id, object_id
-    )
-
-    # 2. OBO Delegated Agent intersection
+    # 2. OBO Delegated Agent intersection (also constrains SERVER_ADMIN delegations)
     if caller.agent_principal_id is not None:
         agent_perms = await _evaluate_single_principal_permissions(
             session, caller.agent_principal_id, workspace_id, project_id, object_id
         )
         perms = perms & agent_perms
 
-    # 3. Token scopes filtering
-    if caller.token_scopes:
-        perms = _filter_permissions_by_token_scope(perms, caller.token_scopes)
+    # 3. Unconditionally enforce token scope and credential boundary narrowing
+    perms = _filter_permissions_by_token_scope(perms, caller.token_scopes)
+    perms = _filter_permissions_by_boundary(perms, caller.credential_boundary)
 
-    # 4. Credential boundary filtering
-    if caller.credential_boundary is not None:
-        perms = _filter_permissions_by_boundary(perms, caller.credential_boundary)
+    if caller.ephemeral_project_id is not None or (
+        caller.credential_boundary is not None
+        and getattr(caller.credential_boundary, "scope_tier", None) == "project"
+    ):
+        perms -= WORKSPACE_PERMISSIONS
 
     return perms
 
