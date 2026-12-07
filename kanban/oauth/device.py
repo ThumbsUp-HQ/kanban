@@ -601,6 +601,49 @@ async def get_device_code_info(
     )
 
 
+async def lookup_device_code_for_activation(
+    session: AsyncSession,
+    raw_user_code: str,
+) -> Any | None:  # noqa: ANN401
+    """Lookup device authorization metadata by user_code across pre-auth RLS boundaries."""
+    norm_code = normalize_user_code(raw_user_code)
+    if _is_real_pg_session(session):
+        u_row = (
+            await session.execute(
+                text(
+                    "SELECT id, user_code, client_uuid, client_id, client_name, workspace_id, "
+                    "resource, surface, requested_scopes, allowed_projects, approved_grant_id, "
+                    "approved_by_user_id, approved_scopes, status, created_at, expires_at, "
+                    "last_polled_at, interval_sec "
+                    "FROM lookup_oauth_device_code_by_user_code(:uc)"
+                ),
+                {"uc": norm_code},
+            )
+        ).first()
+        if u_row is None:
+            return None
+        return SimpleNamespace(
+            id=u_row[0],
+            user_code=u_row[1],
+            client_id=u_row[2],
+            workspace_id=u_row[5],
+            resource=u_row[6],
+            surface=u_row[7],
+            requested_scopes=list(u_row[8]),
+            allowed_projects=list(u_row[9]) if u_row[9] is not None else None,
+            approved_grant_id=u_row[10],
+            approved_by_user_id=u_row[11],
+            approved_scopes=list(u_row[12]) if u_row[12] is not None else None,
+            status=u_row[13],
+            created_at=u_row[14],
+            expires_at=u_row[15],
+            last_polled_at=u_row[16],
+            interval_sec=u_row[17],
+        )
+    stmt = select(OAuthDeviceCode).where(OAuthDeviceCode.user_code == norm_code)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
     session: AsyncSession,
     *,

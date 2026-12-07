@@ -206,11 +206,11 @@ async def test_case_6_mention_access_warning_and_ack(agent_test_env: AgentTestEn
     """Case 6: Mentioning a user without project view returns MENTION_ACCESS_WARNING, retrying with ack succeeds."""
     env = agent_test_env
 
-    # 1. Without ack_mentions -> MENTION_ACCESS_WARNING
+    # 1. Without ack_mentions -> MENTION_ACCESS_WARNING (workspace admin sees @maya lacks KAN view)
     res_warn = await _call_add_comment(
         env,
         {"identifier": "KAN-142", "body_markdown": "Pinging @maya to check this out."},
-        subject_token=env.token_adam,
+        subject_token=env.token_admin,
     )
     assert res_warn["isError"] is True
     parsed_warn = yaml.safe_load(res_warn["content"][0]["text"])
@@ -228,7 +228,7 @@ async def test_case_6_mention_access_warning_and_ack(agent_test_env: AgentTestEn
             "body_markdown": "Pinging @maya to check this out.",
             "ack_mentions": True,
         },
-        subject_token=env.token_adam,
+        subject_token=env.token_admin,
     )
     assert res_ack["isError"] is False
     parsed_ack = yaml.safe_load(res_ack["content"][0]["text"])

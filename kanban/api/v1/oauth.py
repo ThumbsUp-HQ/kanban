@@ -42,7 +42,7 @@ from kanban.oauth.device import (
     activate_device_code,
     create_device_authorization,
     get_device_code_info,
-    normalize_user_code,
+    lookup_device_code_for_activation,
     poll_device_code,
 )
 from kanban.oauth.jwt import (
@@ -2880,12 +2880,7 @@ async def activate_device(
     """Approve or deny a device authorization request with optional scope and project narrowing."""
     client_ip = request.client.host if request.client else "unknown"
     if body.approved:
-        norm_code = normalize_user_code(body.user_code)
-        code_row = (
-            await session.execute(
-                select(OAuthDeviceCode).where(OAuthDeviceCode.user_code == norm_code)
-            )
-        ).scalar_one_or_none()
+        code_row = await lookup_device_code_for_activation(session, body.user_code)
         if (
             code_row is not None
             and code_row.status == "pending"

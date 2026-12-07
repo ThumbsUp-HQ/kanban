@@ -830,6 +830,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     make_user: Callable[..., Awaitable[SeededUser]],
     make_project: Callable[..., Awaitable[uuid.UUID]],
     as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Workspace and Project scoped Autonomous Agent definitions lifecycle and validation."""
     ws_admin = await make_user("ws_admin_agent", workspace_role="WORKSPACE_ADMIN")
@@ -911,6 +912,10 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     assert prov_resp.status_code == 201, prov_resp.text
 
     # Wire deterministic canary fixture service (initially offline runner pool)
+    monkeypatch.setattr(
+        "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
+        mock.AsyncMock(side_effect=lambda *_a, **_kw: bytearray(b"AIzaSyCanaryFixtureKey")),
+    )
     service_offline, _ = _build_canary_fixture_validation_service(
         api_env.workspace_id, register_runner_pool=None
     )
@@ -1107,6 +1112,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
 async def test_server_admin_agent_definitions_lifecycle(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """SERVER_ADMIN with AAL2 can manage agent definitions via admin routes."""
     admin_user = await make_user("server_admin_agnt", workspace_role="WORKSPACE_ADMIN")
@@ -1158,6 +1164,10 @@ async def test_server_admin_agent_definitions_lifecycle(
     assert prov_resp.status_code == 201, prov_resp.text
 
     asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    monkeypatch.setattr(
+        "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
+        mock.AsyncMock(side_effect=lambda *_a, **_kw: bytearray(b"AIzaSyAdminCanaryFixtureKey")),
+    )
     service_ok, _ = _build_canary_fixture_validation_service(api_env.workspace_id)
     asgi_app.state.agent_validation_service = service_ok
     try:
