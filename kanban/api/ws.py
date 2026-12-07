@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -128,14 +129,109 @@ class PongFrame(BaseModel):
     op: Literal["pong"]
 
 
-def _extract_ws_host(raw_host: str | None) -> str:
-    """Normalize a Host header to lowercase hostname without port."""
-    if not raw_host:
+def _normalize_host(raw_host: str | None) -> str:
+    """Normalize a hostname by stripping whitespace, brackets, and casing."""
+    if not raw_host or not isinstance(raw_host, str):
         return ""
     clean = raw_host.strip().lower()
-    if not clean.startswith("[") and ":" in clean:
-        return clean.rsplit(":", 1)[0]
+    if clean.startswith("[") and clean.endswith("]"):
+        clean = clean[1:-1]
     return clean
+
+
+def _parse_host_header(raw_host: str | None) -> tuple[str, int | None] | None:
+    """Parse an HTTP Host header into (normalized_host, explicit_port_or_none)."""
+    if not raw_host or not isinstance(raw_host, str):
+        return None
+    clean = raw_host.strip()
+    if not clean or any(ch.isspace() for ch in clean) or "/" in clean or "@" in clean:
+        return None
+    try:
+        parsed = urlsplit(f"//{clean}")
+        port = parsed.port
+    except ValueError:
+        return None
+    host = _normalize_host(parsed.hostname)
+    if not host or parsed.username is not None or parsed.password is not None:
+        return None
+    return host, port
+
+
+def _normalized_port(scheme: str, explicit_port: int | None) -> int | None:
+    """Resolve explicit port or canonical default port for http/https."""
+    if explicit_port is not None:
+        return explicit_port
+    if scheme == "https":
+        return 443
+    if scheme == "http":
+        return 80
+    return None
+
+
+def _parse_origin_parts(origin: str) -> tuple[str, str, int | None] | None:
+    """Parse strict Origin into (scheme, normalized_host, normalized_port) or None."""
+    if contains_lone_surrogates(origin) or any(ch.isspace() for ch in origin):
+        return None
+    try:
+        parsed = urlsplit(origin)
+        port_raw = parsed.port
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+    scheme = parsed.scheme.lower()
+    host = _normalize_host(parsed.hostname)
+    if (
+        scheme not in ("http", "https")
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or bool(parsed.path)
+        or bool(parsed.query)
+        or bool(parsed.fragment)
+    ):
+        return None
+    return scheme, host, _normalized_port(scheme, port_raw)
+
+
+def _is_standalone_origin_allowed(
+    origin_parts: tuple[str, str, int | None],
+    target_parts: tuple[str, str, int | None] | None,
+    settings: Settings,
+    request_host: str | None,
+) -> bool:
+    """Evaluate non-production origin against cleartext allowlist, target, and allowed Hosts."""
+    origin_scheme, origin_host, origin_port = origin_parts
+    cleartext_hosts = {
+        _normalize_host(h) for h in settings.standalone_cleartext_hosts if _normalize_host(h)
+    }
+    if origin_host in cleartext_hosts or origin_host == "testserver":
+        return True
+
+    if target_parts is not None:
+        target_scheme, target_host, target_port = target_parts
+        if (
+            origin_host == target_host
+            and origin_port == target_port
+            and (origin_scheme == target_scheme or not settings.block_cleartext_http)
+        ):
+            return True
+
+    standalone_allowed_hosts = cleartext_hosts | {"testserver"}
+    for raw_url in (settings.public_origin, settings.public_base_url):
+        if raw_url:
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                cfg_host = _normalize_host(urlsplit(raw_url).hostname)
+                if cfg_host:
+                    standalone_allowed_hosts.add(cfg_host)
+
+    parsed_req = _parse_host_header(request_host)
+    return (
+        parsed_req is not None
+        and parsed_req[0] in standalone_allowed_hosts
+        and origin_host == parsed_req[0]
+        and (parsed_req[1] is None or origin_port == parsed_req[1])
+        and (not settings.block_cleartext_http or origin_scheme == "https")
+    )
 
 
 def is_origin_allowed(
@@ -143,39 +239,37 @@ def is_origin_allowed(
     settings: Settings,
     request_host: str | None = None,
 ) -> bool:
-    """Validate Origin header against PUBLIC_BASE_URL, request Host, and cleartext hosts."""
-    if not origin:
-        return True
-
-    try:
-        parsed_origin = urlsplit(origin)
-        parsed_base = urlsplit(settings.public_base_url)
-    except (ValueError, TypeError, AttributeError):
+    """Validate Origin header strictly against deployment mode, exact origin/port, and allowlist."""
+    origin_obj: object = origin
+    if origin_obj is None:
+        return settings.deployment_mode != "production"
+    if not isinstance(origin_obj, str):
         return False
 
-    origin_scheme = parsed_origin.scheme.lower()
-    origin_host = (parsed_origin.hostname or "").lower()
-    if origin_scheme not in ("http", "https") or not origin_host:
+    clean_origin = origin_obj.strip()
+    if not clean_origin:
+        return settings.deployment_mode != "production"
+
+    origin_parts = _parse_origin_parts(clean_origin)
+    if origin_parts is None:
         return False
-
-    if origin_host in settings.standalone_cleartext_hosts or origin_host == "testserver":
-        return True
-
-    req_host = _extract_ws_host(request_host)
-    if (
-        req_host
-        and settings.deployment_mode == "standalone"
-        and origin_host == req_host
-        and (not settings.block_cleartext_http or origin_scheme == "https")
-    ):
-        return True
 
     target_url = settings.public_origin or settings.public_base_url
-    parsed_target = urlsplit(target_url) if settings.public_origin else parsed_base
-    base_host = (parsed_target.hostname or "").lower()
-    return origin_host == base_host and (
-        settings.deployment_mode != "production" or origin_scheme == parsed_target.scheme.lower()
-    )
+    target_parts: tuple[str, str, int | None] | None = None
+    try:
+        parsed_target = urlsplit(target_url)
+        target_host = _normalize_host(parsed_target.hostname)
+        target_scheme = parsed_target.scheme.lower()
+        target_port = _normalized_port(target_scheme, parsed_target.port)
+        if target_host:
+            target_parts = (target_scheme, target_host, target_port)
+    except (ValueError, TypeError, AttributeError):
+        target_parts = None
+
+    if settings.deployment_mode == "production":
+        return target_parts is not None and origin_parts == target_parts
+
+    return _is_standalone_origin_allowed(origin_parts, target_parts, settings, request_host)
 
 
 async def _resolve_authenticated_session(

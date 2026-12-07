@@ -1,0 +1,624 @@
+diff --git a/kanban/api/ws.py b/kanban/api/ws.py
+index 6e80d864..82e09220 100644
+--- a/kanban/api/ws.py
++++ b/kanban/api/ws.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import json
+ import logging
+ import time
+@@ -128,54 +129,147 @@ class PongFrame(BaseModel):
+     op: Literal["pong"]
+ 
+ 
+-def _extract_ws_host(raw_host: str | None) -> str:
+-    """Normalize a Host header to lowercase hostname without port."""
+-    if not raw_host:
++def _normalize_host(raw_host: str | None) -> str:
++    """Normalize a hostname by stripping whitespace, brackets, and casing."""
++    if not raw_host or not isinstance(raw_host, str):
+         return ""
+     clean = raw_host.strip().lower()
+-    if not clean.startswith("[") and ":" in clean:
+-        return clean.rsplit(":", 1)[0]
++    if clean.startswith("[") and clean.endswith("]"):
++        clean = clean[1:-1]
+     return clean
+ 
+ 
++def _parse_host_header(raw_host: str | None) -> tuple[str, int | None] | None:
++    """Parse an HTTP Host header into (normalized_host, explicit_port_or_none)."""
++    if not raw_host or not isinstance(raw_host, str):
++        return None
++    clean = raw_host.strip()
++    if not clean or any(ch.isspace() for ch in clean) or "/" in clean or "@" in clean:
++        return None
++    try:
++        parsed = urlsplit(f"//{clean}")
++        port = parsed.port
++    except ValueError:
++        return None
++    host = _normalize_host(parsed.hostname)
++    if not host or parsed.username is not None or parsed.password is not None:
++        return None
++    return host, port
++
++
++def _normalized_port(scheme: str, explicit_port: int | None) -> int | None:
++    """Resolve explicit port or canonical default port for http/https."""
++    if explicit_port is not None:
++        return explicit_port
++    if scheme == "https":
++        return 443
++    if scheme == "http":
++        return 80
++    return None
++
++
++def _parse_origin_parts(origin: str) -> tuple[str, str, int | None] | None:
++    """Parse strict Origin into (scheme, normalized_host, normalized_port) or None."""
++    if contains_lone_surrogates(origin) or any(ch.isspace() for ch in origin):
++        return None
++    try:
++        parsed = urlsplit(origin)
++        port_raw = parsed.port
++    except (ValueError, TypeError, AttributeError):
++        return None
++
++    scheme = parsed.scheme.lower()
++    host = _normalize_host(parsed.hostname)
++    if (
++        scheme not in ("http", "https")
++        or not host
++        or parsed.username is not None
++        or parsed.password is not None
++        or bool(parsed.path)
++        or bool(parsed.query)
++        or bool(parsed.fragment)
++    ):
++        return None
++    return scheme, host, _normalized_port(scheme, port_raw)
++
++
++def _is_standalone_origin_allowed(
++    origin_parts: tuple[str, str, int | None],
++    target_parts: tuple[str, str, int | None] | None,
++    settings: Settings,
++    request_host: str | None,
++) -> bool:
++    """Evaluate non-production origin against cleartext allowlist, target, and allowed Hosts."""
++    origin_scheme, origin_host, origin_port = origin_parts
++    cleartext_hosts = {
++        _normalize_host(h) for h in settings.standalone_cleartext_hosts if _normalize_host(h)
++    }
++    if origin_host in cleartext_hosts or origin_host == "testserver":
++        return True
++
++    if target_parts is not None:
++        target_scheme, target_host, target_port = target_parts
++        if (
++            origin_host == target_host
++            and origin_port == target_port
++            and (origin_scheme == target_scheme or not settings.block_cleartext_http)
++        ):
++            return True
++
++    standalone_allowed_hosts = cleartext_hosts | {"testserver"}
++    for raw_url in (settings.public_origin, settings.public_base_url):
++        if raw_url:
++            with contextlib.suppress(ValueError, TypeError, AttributeError):
++                cfg_host = _normalize_host(urlsplit(raw_url).hostname)
++                if cfg_host:
++                    standalone_allowed_hosts.add(cfg_host)
++
++    parsed_req = _parse_host_header(request_host)
++    return (
++        parsed_req is not None
++        and parsed_req[0] in standalone_allowed_hosts
++        and origin_host == parsed_req[0]
++        and (parsed_req[1] is None or origin_port == parsed_req[1])
++        and (not settings.block_cleartext_http or origin_scheme == "https")
++    )
++
++
+ def is_origin_allowed(
+     origin: str | None,
+     settings: Settings,
+     request_host: str | None = None,
+ ) -> bool:
+-    """Validate Origin header against PUBLIC_BASE_URL, request Host, and cleartext hosts."""
+-    if not origin:
+-        return True
+-
+-    try:
+-        parsed_origin = urlsplit(origin)
+-        parsed_base = urlsplit(settings.public_base_url)
+-    except (ValueError, TypeError, AttributeError):
++    """Validate Origin header strictly against deployment mode, exact origin/port, and allowlist."""
++    origin_obj: object = origin
++    if origin_obj is None:
++        return settings.deployment_mode != "production"
++    if not isinstance(origin_obj, str):
+         return False
+ 
+-    origin_scheme = parsed_origin.scheme.lower()
+-    origin_host = (parsed_origin.hostname or "").lower()
+-    if origin_scheme not in ("http", "https") or not origin_host:
++    clean_origin = origin_obj.strip()
++    if not clean_origin:
++        return settings.deployment_mode != "production"
++
++    origin_parts = _parse_origin_parts(clean_origin)
++    if origin_parts is None:
+         return False
+ 
+-    if origin_host in settings.standalone_cleartext_hosts or origin_host == "testserver":
+-        return True
++    target_url = settings.public_origin or settings.public_base_url
++    target_parts: tuple[str, str, int | None] | None = None
++    try:
++        parsed_target = urlsplit(target_url)
++        target_host = _normalize_host(parsed_target.hostname)
++        target_scheme = parsed_target.scheme.lower()
++        target_port = _normalized_port(target_scheme, parsed_target.port)
++        if target_host:
++            target_parts = (target_scheme, target_host, target_port)
++    except (ValueError, TypeError, AttributeError):
++        target_parts = None
+ 
+-    req_host = _extract_ws_host(request_host)
+-    if (
+-        req_host
+-        and settings.deployment_mode == "standalone"
+-        and origin_host == req_host
+-        and (not settings.block_cleartext_http or origin_scheme == "https")
+-    ):
+-        return True
++    if settings.deployment_mode == "production":
++        return target_parts is not None and origin_parts == target_parts
+ 
+-    target_url = settings.public_origin or settings.public_base_url
+-    parsed_target = urlsplit(target_url) if settings.public_origin else parsed_base
+-    base_host = (parsed_target.hostname or "").lower()
+-    return origin_host == base_host and (
+-        settings.deployment_mode != "production" or origin_scheme == parsed_target.scheme.lower()
+-    )
++    return _is_standalone_origin_allowed(origin_parts, target_parts, settings, request_host)
+ 
+ 
+ async def _resolve_authenticated_session(
+diff --git a/kanban/tests/realtime/test_hub_unit.py b/kanban/tests/realtime/test_hub_unit.py
+index 4d45d4ca..7671b806 100644
+--- a/kanban/tests/realtime/test_hub_unit.py
++++ b/kanban/tests/realtime/test_hub_unit.py
+@@ -596,16 +596,18 @@ def test_ws_origin_allowed_unit() -> None:
+         deployment_mode="production",
+     )
+ 
+-    # 1. No origin header -> True
+-    assert is_origin_allowed(None, settings) is True
+-    assert is_origin_allowed("", settings) is True
++    # 1. Missing/empty origin rejected in production, allowed in standalone
++    assert is_origin_allowed(None, settings) is False
++    assert is_origin_allowed("", settings) is False
+ 
+-    # 2. Localhost / testserver / cleartext hosts -> True
+-    assert is_origin_allowed("http://localhost:3000", settings) is True
+-    assert is_origin_allowed("http://testserver", settings) is True
++    # 2. Localhost / testserver / cleartext hosts rejected in production, allowed in standalone
++    assert is_origin_allowed("http://localhost:3000", settings) is False
++    assert is_origin_allowed("http://testserver", settings) is False
+ 
+-    # 3. Exact host match with correct scheme in production -> True
++    # 3. Exact host, scheme, and normalized port match in production -> True
+     assert is_origin_allowed("https://kb.example.com", settings) is True
++    assert is_origin_allowed("https://kb.example.com:443", settings) is True
++    assert is_origin_allowed("https://kb.example.com:8443", settings) is False
+ 
+     # 4. Scheme mismatch in production -> False
+     assert is_origin_allowed("http://kb.example.com", settings) is False
+@@ -616,11 +618,18 @@ def test_ws_origin_allowed_unit() -> None:
+     # 6. Malformed origin
+     assert is_origin_allowed("file:///local/path", settings) is False
+ 
+-    # 7. TypeError on non-string origin (hits urlsplit exception)
++    # 7. TypeError on non-string origin
+     assert is_origin_allowed(12345, settings) is False  # type: ignore[arg-type]
+ 
+-    # 8. Standalone same-host origin allowed when block_cleartext_http is False
+-    standalone_settings = Settings(deployment_mode="standalone")
++    # 8. Standalone same-host origin requires explicit allowlist membership
++    standalone_settings = Settings(
++        deployment_mode="standalone",
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "192.168.1.101"}),
++        public_base_url="https://k.hackedyour.info",
++    )
++    assert is_origin_allowed(None, standalone_settings) is True
++    assert is_origin_allowed("http://localhost:3000", standalone_settings) is True
++    assert is_origin_allowed("http://testserver", standalone_settings) is True
+     assert (
+         is_origin_allowed(
+             "https://k.hackedyour.info",
+@@ -637,6 +646,14 @@ def test_ws_origin_allowed_unit() -> None:
+         )
+         is True
+     )
++    assert (
++        is_origin_allowed(
++            "http://evil.attacker.com",
++            standalone_settings,
++            request_host="evil.attacker.com",
++        )
++        is False
++    )
+ 
+ 
+ @pytest.mark.asyncio
+@@ -705,7 +722,10 @@ async def test_ws_frame_parsing_and_error_handling(
+         principal_id=fixtures["admin_id"],
+         workspace_id=fixtures["ws_id"],
+     )
+-    headers = {"Cookie": f"__Host-kb_session={session_obj.cookie_val}"}
++    headers = {
++        "Cookie": f"__Host-kb_session={session_obj.cookie_val}",
++        "Origin": "https://kanban.example",
++    }
+ 
+     client = AsyncWebSocketTestClient(app, path="/ws", headers=headers)
+     await client.connect()
+@@ -1098,7 +1118,10 @@ async def test_ws_and_sse_auto_init_and_mfa_pending(
+     )
+     client = AsyncWebSocketTestClient(
+         app,
+-        headers={"Cookie": f"__Host-kb_session={valid_session.cookie_val}"},
++        headers={
++            "Cookie": f"__Host-kb_session={valid_session.cookie_val}",
++            "Origin": "https://kanban.example",
++        },
+     )
+     await client.connect()
+     assert app.state.realtime_hub is not None
+@@ -1240,7 +1263,10 @@ async def test_ws_additional_frame_handling(
+     )
+     client = AsyncWebSocketTestClient(
+         app,
+-        headers={"Cookie": f"__Host-kb_session={valid_session.cookie_val}"},
++        headers={
++            "Cookie": f"__Host-kb_session={valid_session.cookie_val}",
++            "Origin": "https://kanban.example",
++        },
+     )
+     await client.connect()
+ 
+diff --git a/kanban/tests/realtime/test_sec_rltime_003.py b/kanban/tests/realtime/test_sec_rltime_003.py
+new file mode 100644
+index 00000000..bd6f4f54
+--- /dev/null
++++ b/kanban/tests/realtime/test_sec_rltime_003.py
+@@ -0,0 +1,310 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & security tests for SEC-RLTIME-003 (KAN-793).
++
++Covers:
++1. Authorized happy-path non-regression: exact production scheme+host+normalized-port matches
++   (including implicit 443 vs :443 and configured public_origin:port) succeed end-to-end.
++2. Exploit / bypass closure (`CWE-346` CSWSH):
++   - Production rejects missing/empty/whitespace Origin (4403 before auth).
++   - Production rejects same-host different-port origins (e.g. https://kanban.example:8443).
++   - Production rejects localhost, 127.0.0.1, [::1], and testserver origins even when in
++     standalone_cleartext_hosts and even with a valid session cookie attached.
++   - Standalone rejects Host-matched origins whose Host is not in the explicit allowlist.
++3. Mode parity: standalone allows localhost, 127.0.0.1, normalized ::1, testserver, and
++   explicitly allowlisted hosts, while honoring block_cleartext_http on non-loopback HTTP.
++4. Boundary & smuggling inputs: userinfo/path/query/fragment injection, invalid ports,
++   non-HTTP schemes, lone surrogates, non-string values, malformed Host headers, and invalid
++   configured target URLs fail closed cleanly.
++"""
++
++from __future__ import annotations
++
++import json
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++
++import pytest
++from starlette.websockets import WebSocketDisconnect
++
++from database.session import RLSSessionFactory
++from kanban.api.ws import _normalize_host, _normalized_port, _parse_host_header, is_origin_allowed
++from kanban.app import create_app
++from kanban.realtime.hub import WS_CLOSE_ORIGIN_MISMATCH, RealtimeHub
++from kanban.settings import Settings
++from kanban.tests.realtime.conftest import (
++    AsyncWebSocketTestClient,
++    create_auth_session,
++    create_realtime_test_fixtures,
++)
++
++if TYPE_CHECKING:
++    from fastapi import FastAPI
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++    from kanban.auth.sessions.service import SessionService
++
++
++def _build_ws_app(
++    factory: RLSSessionFactory,
++    service: SessionService,
++    *,
++    settings: Settings,
++) -> tuple[FastAPI, RealtimeHub]:
++    """Create FastAPI ASGI app wired with explicit Settings and RealtimeHub."""
++    app = create_app(settings)
++    app.state.session_factory = factory
++    app.state.session_service = service
++    hub = RealtimeHub(
++        broker=None,
++        session_factory=factory,
++        session_service=service,
++        ping_interval_s=10.0,
++    )
++    app.state.realtime_hub = hub
++    return app, hub
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_003_authorized_happy_path_non_regression(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 1: Production accepts exact public_base_url / public_origin (normalized port)."""
++    prod_settings = Settings(
++        deployment_mode="production",
++        public_base_url="https://kanban.example",
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "testserver"}),
++    )
++    assert is_origin_allowed("https://kanban.example", prod_settings) is True
++    assert is_origin_allowed("https://kanban.example:443", prod_settings) is True
++    assert is_origin_allowed("  https://KANBAN.EXAMPLE:443  ", prod_settings) is True
++
++    # public_origin with custom port requires matching custom port
++    custom_port_settings = Settings(
++        deployment_mode="production",
++        public_base_url="https://kanban.example",
++        public_origin="https://ws.kanban.example:8443",
++    )
++    assert is_origin_allowed("https://ws.kanban.example:8443", custom_port_settings) is True
++    assert is_origin_allowed("https://ws.kanban.example", custom_port_settings) is False
++
++    # Live ASGI WebSocket connection with valid cookie and matching Origin succeeds
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    sess = await create_auth_session(
++        factory,
++        session_service,
++        principal_id=fixtures["admin_id"],
++        workspace_id=fixtures["ws_id"],
++    )
++    app, hub = _build_ws_app(factory, session_service, settings=prod_settings)
++    await hub.start()
++    try:
++        async with AsyncWebSocketTestClient(
++            app,
++            headers={
++                "Cookie": f"__Host-kb_session={sess.cookie_val}",
++                "Origin": "https://kanban.example:443",
++            },
++        ) as client:
++            await client.send_text(json.dumps({"op": "ping", "req_id": "ok-1"}))
++            frame = await client.receive_json()
++            assert frame["type"] == "pong"
++            assert frame["req_id"] == "ok-1"
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_003_blocks_cswsh_localhost_ports_and_missing_origin(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 2: Block missing Origin, localhost/testserver, port mismatch, and Host spoofing."""
++    prod_settings = Settings(
++        deployment_mode="production",
++        public_base_url="https://kanban.example",
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "[::1]", "testserver"}),
++    )
++
++    hostile_origins: list[str | None] = [
++        None,
++        "",
++        "   ",
++        "http://localhost:3000",
++        "https://localhost:443",
++        "http://127.0.0.1:5173",
++        "http://[::1]:5173",
++        "http://testserver",
++        "https://kanban.example:8443",
++        "http://kanban.example",
++        "https://evil.attacker.com",
++    ]
++    for bad_origin in hostile_origins:
++        assert (
++            is_origin_allowed(bad_origin, prod_settings, request_host="kanban.example") is False
++        ), f"Origin should be rejected in production: {bad_origin!r}"
++
++    # Verify ASGI /ws closes with 4403 ORIGIN_MISMATCH even with a valid authenticated cookie
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    sess = await create_auth_session(
++        factory,
++        session_service,
++        principal_id=fixtures["admin_id"],
++        workspace_id=fixtures["ws_id"],
++    )
++    app, hub = _build_ws_app(factory, session_service, settings=prod_settings)
++    await hub.start()
++    try:
++        for origin_headers in (
++            {"Cookie": f"__Host-kb_session={sess.cookie_val}"},
++            {
++                "Cookie": f"__Host-kb_session={sess.cookie_val}",
++                "Origin": "https://kanban.example:8443",
++            },
++            {"Cookie": f"__Host-kb_session={sess.cookie_val}", "Origin": "http://localhost:5173"},
++            {"Cookie": f"__Host-kb_session={sess.cookie_val}", "Origin": "http://testserver"},
++        ):
++            client = AsyncWebSocketTestClient(app, headers=origin_headers)
++            with pytest.raises(WebSocketDisconnect) as exc_info:
++                await client.connect()
++            assert exc_info.value.code == WS_CLOSE_ORIGIN_MISMATCH
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++    # Standalone rejects spoofed Host matching when Host is outside explicit allowlist
++    std_settings = Settings(deployment_mode="standalone")
++    assert (
++        is_origin_allowed(
++            "http://evil.attacker.com", std_settings, request_host="evil.attacker.com"
++        )
++        is False
++    )
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_003_mode_and_standalone_parity(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 3: Standalone mode allows loopback, normalized ::1, testserver, and allowlist."""
++    std_settings = Settings(
++        deployment_mode="standalone",
++        public_base_url="http://192.168.1.101:8921",
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "[::1]", "kanban.lan"}),
++    )
++
++    assert is_origin_allowed(None, std_settings) is True
++    assert is_origin_allowed("", std_settings) is True
++    assert is_origin_allowed("http://localhost:5173", std_settings) is True
++    assert is_origin_allowed("http://127.0.0.1:3000", std_settings) is True
++    assert is_origin_allowed("http://[::1]:5173", std_settings) is True
++    assert is_origin_allowed("http://testserver", std_settings) is True
++    assert is_origin_allowed("http://192.168.1.101:8921", std_settings) is True
++    assert (
++        is_origin_allowed("http://kanban.lan:8080", std_settings, request_host="kanban.lan:8080")
++        is True
++    )
++
++    # Host port mismatch or disallowed cleartext with block_cleartext_http=True fails closed
++    strict_std = Settings(
++        deployment_mode="standalone",
++        public_base_url="https://k.hackedyour.info",
++        block_cleartext_http=True,
++    )
++    assert (
++        is_origin_allowed("https://k.hackedyour.info", strict_std, request_host="k.hackedyour.info")
++        is True
++    )
++    assert (
++        is_origin_allowed("http://k.hackedyour.info", strict_std, request_host="k.hackedyour.info")
++        is False
++    )
++    assert (
++        is_origin_allowed(
++            "https://k.hackedyour.info:8443", strict_std, request_host="k.hackedyour.info:443"
++        )
++        is False
++    )
++
++    # Standalone ASGI WS connects cleanly with normalized IPv6 loopback origin
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    sess = await create_auth_session(
++        factory,
++        session_service,
++        principal_id=fixtures["admin_id"],
++        workspace_id=fixtures["ws_id"],
++    )
++    app, hub = _build_ws_app(factory, session_service, settings=std_settings)
++    await hub.start()
++    try:
++        async with AsyncWebSocketTestClient(
++            app,
++            headers={
++                "Cookie": f"__Host-kb_session={sess.cookie_val}",
++                "Origin": "http://[::1]:5173",
++            },
++        ) as client:
++            await client.send_text(json.dumps({"op": "ping", "req_id": "v6-1"}))
++            pong = await client.receive_json()
++            assert pong["type"] == "pong"
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++def test_sec_rltime_003_boundary_inputs_smuggling_and_malformed_urls() -> None:
++    """Case 4: Smuggled Origin paths/userinfo/ports, surrogates, and invalid Host/target URLs."""
++    prod_settings = Settings(
++        deployment_mode="production",
++        public_base_url="https://kanban.example",
++    )
++
++    smuggled = [
++        "https://kanban.example/",
++        "https://kanban.example/ws",
++        "https://kanban.example?next=evil",
++        "https://kanban.example#frag",
++        "https://evil@kanban.example",
++        "https://kanban.example:99999",
++        "https://kanban.example:notaport",
++        "https://kanban.example\ud800",
++        "https://kanban.example/bad path",
++        "ws://kanban.example",
++        "file:///etc/passwd",
++        "javascript:alert(1)",
++    ]
++    for bad in smuggled:
++        assert is_origin_allowed(bad, prod_settings) is False, f"Expected False for {bad!r}"
++
++    # Non-string origin and malformed Host header parsing
++    assert is_origin_allowed(12345, prod_settings) is False  # type: ignore[arg-type]
++    assert _normalize_host(None) == ""
++    assert _normalize_host("[::1]") == "::1"
++    assert _normalized_port("ws", None) is None
++    assert _parse_host_header(None) is None
++    assert _parse_host_header("bad host/path") is None
++    assert _parse_host_header("evil@kanban.example") is None
++    assert _parse_host_header("kanban.example:99999") is None
++    assert _parse_host_header("[::1]:8000") == ("::1", 8000)
++
++    # Malformed target public_base_url / public_origin fails closed
++    bad_target_settings = SimpleNamespace(
++        deployment_mode="production",
++        public_origin="https://bad:99999",
++        public_base_url="https://bad:99999",
++        standalone_cleartext_hosts=frozenset({"localhost"}),
++        block_cleartext_http=False,
++    )
++    assert is_origin_allowed("https://kanban.example", bad_target_settings) is False  # type: ignore[arg-type]
++
++    empty_host_target = SimpleNamespace(
++        deployment_mode="production",
++        public_origin="",
++        public_base_url="https:///missing-host",
++        standalone_cleartext_hosts=frozenset(),
++        block_cleartext_http=False,
++    )
++    assert is_origin_allowed("https://kanban.example", empty_host_target) is False  # type: ignore[arg-type]
+diff --git a/kanban/tests/realtime/test_ws_hub.py b/kanban/tests/realtime/test_ws_hub.py
+index a7a641dc..d632735c 100644
+--- a/kanban/tests/realtime/test_ws_hub.py
++++ b/kanban/tests/realtime/test_ws_hub.py
+@@ -80,7 +80,7 @@ async def test_handshake_unauthenticated_rejects_with_4401(
+     factory = RLSSessionFactory(pg_worker_db)
+     app, _ = _build_test_app(factory, session_service)
+ 
+-    client = AsyncWebSocketTestClient(app)
++    client = AsyncWebSocketTestClient(app, headers={"Origin": "https://kanban.example"})
+     with pytest.raises(WebSocketDisconnect) as exc_info:
+         await client.connect()
+     assert exc_info.value.code == WS_CLOSE_UNAUTHENTICATED

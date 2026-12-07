@@ -1,0 +1,83 @@
+{
+  "ticket": "KAN-793",
+  "requirement_id": "SEC-RLTIME-003",
+  "cwe": "CWE-346",
+  "title": "Strict production WS Origin enforcement (scheme, host, normalized port) and standalone Host allowlist binding",
+  "authorized_happy_path": {
+    "production_exact_origin": {
+      "settings": {
+        "deployment_mode": "production",
+        "public_base_url": "https://kanban.example"
+      },
+      "headers": {
+        "Origin": "https://kanban.example:443",
+        "Cookie": "__Host-kb_session=<valid>"
+      },
+      "result": {
+        "allowed": true,
+        "websocket_accepted": true
+      }
+    },
+    "standalone_loopback_and_allowlisted_host": {
+      "settings": {
+        "deployment_mode": "standalone",
+        "standalone_cleartext_hosts": ["localhost", "127.0.0.1", "[::1]", "kanban.lan"]
+      },
+      "headers": {
+        "Origin": "http://[::1]:5173",
+        "Host": "kanban.lan:8080"
+      },
+      "result": {
+        "allowed": true,
+        "normalized_ipv6_match": "::1"
+      }
+    }
+  },
+  "rejected_cswsh_vectors": {
+    "production_missing_origin": {
+      "deployment_mode": "production",
+      "headers": {
+        "Origin": null,
+        "Cookie": "__Host-kb_session=<valid>"
+      },
+      "result": {
+        "allowed": false,
+        "close_code": 4403,
+        "close_reason": "ORIGIN_MISMATCH"
+      }
+    },
+    "production_same_host_different_port": {
+      "deployment_mode": "production",
+      "public_base_url": "https://kanban.example",
+      "headers": {
+        "Origin": "https://kanban.example:8443",
+        "Cookie": "__Host-kb_session=<valid>"
+      },
+      "result": {
+        "allowed": false,
+        "close_code": 4403,
+        "close_reason": "ORIGIN_MISMATCH"
+      }
+    },
+    "production_localhost_and_testserver_rejected": {
+      "deployment_mode": "production",
+      "origins": ["http://localhost:3000", "http://127.0.0.1:5173", "http://[::1]:5173", "http://testserver"],
+      "result": {
+        "allowed": false,
+        "close_code": 4403,
+        "close_reason": "ORIGIN_MISMATCH"
+      }
+    },
+    "standalone_untrusted_host_header": {
+      "deployment_mode": "standalone",
+      "headers": {
+        "Origin": "http://evil.attacker.com",
+        "Host": "evil.attacker.com"
+      },
+      "result": {
+        "allowed": false
+      }
+    }
+  },
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
