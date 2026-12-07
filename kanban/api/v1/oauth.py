@@ -835,7 +835,19 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         }
         return _redirect_with_params(redirect_uri, params)
 
-    # 11. Target scope & workspace resolution
+    # 11. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
+    await session.execute(
+        text(
+            "SELECT set_config('app.principal_id', :p_id, true), "
+            "set_config('app.workspace_id', :w_id, true), "
+            "set_config('app.aal_level', :aal, true)"
+        ),
+        {
+            "p_id": str(caller.principal_id),
+            "w_id": str(caller.workspace_id),
+            "aal": str(caller.aal_level),
+        },
+    )
     try:
         surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
             session=session,
@@ -1059,7 +1071,19 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
         }
         return _redirect_with_params(redirect_uri, params)
 
-    # 8. Target scope & workspace resolution
+    # 8. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
+    await session.execute(
+        text(
+            "SELECT set_config('app.principal_id', :p_id, true), "
+            "set_config('app.workspace_id', :w_id, true), "
+            "set_config('app.aal_level', :aal, true)"
+        ),
+        {
+            "p_id": str(caller.principal_id),
+            "w_id": str(caller.workspace_id),
+            "aal": str(caller.aal_level),
+        },
+    )
     try:
         surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
             session=session,
@@ -1663,15 +1687,18 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         import json  # noqa: PLC0415
 
         await session.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": str(matched_policy.workspace_id)},
+        )
+        await session.execute(
             text(
                 "SELECT append_activity("
-                "  :ws, NULL, NULL, :actor, 'WORKLOAD_TOKEN_EXCHANGED',"
+                "  :ws, NULL, NULL, NULL, 'WORKLOAD_TOKEN_EXCHANGED',"
                 "  CAST(:payload AS jsonb)"
                 ")"
             ),
             {
                 "ws": matched_policy.workspace_id,
-                "actor": matched_policy.created_by_id,
                 "payload": json.dumps(
                     {
                         "policy_id": str(matched_policy.id),
@@ -1680,6 +1707,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
                         "subject": validated_claims.get("sub"),
                         "surface": matched_policy.surface,
                         "scopes": matched_policy.scopes,
+                        "created_by_id": str(matched_policy.created_by_id),
                         "jti": jwt_jti,
                     }
                 ),

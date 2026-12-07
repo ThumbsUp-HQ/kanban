@@ -716,10 +716,22 @@ async def test_case_7_unit_coverage_direct_invocations(
         ),
         {"id": agent_id, "ws_id": ws_id},
     )
+    await db_session.execute(
+        text(
+            "INSERT INTO role_bindings "
+            "(id, workspace_id, principal_id, role, scope_type, project_id) "
+            "VALUES (:id, :ws_id, :p_id, 'SERVER_ADMIN', 'server', NULL)"
+        ),
+        {"id": uuid.uuid4(), "ws_id": ws_id, "p_id": agent_id},
+    )
     agent_caller = PrincipalContext(
         principal_id=agent_id,
         workspace_id=ws_id,
         aal_level=1,
+    )
+    await db_session.execute(
+        text("SELECT set_config('app.principal_id', :p_id, true)"),
+        {"p_id": str(agent_id)},
     )
     req_valid = Request(scope={"type": "http", "app": app, "headers": []})
     created = await create_workspace_endpoint(

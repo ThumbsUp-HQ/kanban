@@ -845,8 +845,12 @@ async def change_password(  # noqa: C901
 
         if cred is not None:
             await session.execute(
-                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash)"),
-                {"p_id": principal.principal_id, "hash": new_hash},
+                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash, :expected_hash)"),
+                {
+                    "p_id": principal.principal_id,
+                    "hash": new_hash,
+                    "expected_hash": cred["password_hash"],
+                },
             )
         else:
             p_res = await session.execute(

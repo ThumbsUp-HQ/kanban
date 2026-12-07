@@ -289,10 +289,10 @@ async def enroll_remote_runner_endpoint(
 
     anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
     async with session_factory.session(anon_ctx) as session:
-        # 1. Atomically consume token via SECURITY DEFINER helper
+        # 1. Non-destructively validate token via SECURITY DEFINER peek helper
         consume_stmt = text(
             "SELECT token_id, workspace_id, pool_slug "
-            "FROM consume_runner_enrollment_token(:token_sha256)"
+            "FROM peek_runner_enrollment_token(:token_sha256)"
         )
         res = await session.execute(consume_stmt, {"token_sha256": token_sha256})
         row = res.first()
@@ -307,7 +307,7 @@ async def enroll_remote_runner_endpoint(
                 detail=detail,
             )
 
-        token_id, workspace_id, pool_slug = row[0], row[1], row[2]
+        _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
         runner_id = uuid.uuid4()
 
         # 2. Validate PKCS#10 CSR and sign leaf certificate
@@ -328,26 +328,32 @@ async def enroll_remote_runner_endpoint(
                 detail=exc.detail,
             ) from exc
 
-        # 3. Register runner in remote_runners table
+        # 3. Atomically consume token and register runner via guarded RPC
         reg_stmt = text(
-            "SELECT register_remote_runner("
-            ":runner_id, :workspace_id, :pool_slug, :hostname, "
-            ":client_cert_sha256, :cert_expires_at, :capabilities_json, :token_id"
+            "SELECT runner_id, workspace_id, pool_slug "
+            "FROM enroll_remote_runner_with_id("
+            ":token_sha256, :runner_id, :hostname, "
+            ":client_cert_sha256, :cert_expires_at, :capabilities_json"
             ")"
         )
-        await session.execute(
+        reg_res = await session.execute(
             reg_stmt,
             {
+                "token_sha256": token_sha256,
                 "runner_id": runner_id,
-                "workspace_id": workspace_id,
-                "pool_slug": pool_slug,
                 "hostname": body.hostname.strip(),
                 "client_cert_sha256": cert_bundle.client_cert_sha256,
                 "cert_expires_at": cert_bundle.cert_expires_at,
                 "capabilities_json": json.dumps(body.capabilities),
-                "token_id": token_id,
             },
         )
+        if reg_res.first() is None:
+            raise ProblemException(
+                code="RUNNER_TOKEN_INVALID",
+                status=401,
+                title="Invalid Enrollment Token",
+                detail="Enrollment token is invalid, expired, or already used.",
+            )
 
     return EnrollRunnerResponse(
         runner_id=runner_id,

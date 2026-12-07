@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
@@ -142,14 +141,18 @@ class _RequireAal2:
         if principal.session_id is not None:
             session_factory = getattr(request.app.state, "session_factory", None)
             if session_factory is not None:
-                anon_ctx = RLSContext(
-                    principal_id=uuid.UUID(int=0),
-                    workspace_id=uuid.UUID(int=0),
+                aal_val = cast(
+                    "Literal[1, 2]",
+                    principal.aal_level if principal.aal_level in (1, 2) else 1,
+                )
+                touch_ctx = RLSContext(
+                    principal_id=principal.principal_id,
+                    workspace_id=principal.workspace_id,
                     token_scopes=("session",),
-                    aal_level=1,
+                    aal_level=aal_val,
                 )
                 idle_sec = self.max_age_seconds or ADMIN_AAL2_MAX_AGE_SECONDS
-                async with session_factory.session(anon_ctx) as session:
+                async with session_factory.session(touch_ctx) as session:
                     res = await session.execute(
                         text(
                             "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
@@ -347,13 +350,17 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
         )
 
     if principal.session_id is not None:
-        anon_ctx = RLSContext(
-            principal_id=uuid.UUID(int=0),
-            workspace_id=uuid.UUID(int=0),
-            token_scopes=("session",),
-            aal_level=1,
+        aal_val = cast(
+            "Literal[1, 2]",
+            principal.aal_level if principal.aal_level in (1, 2) else 1,
         )
-        async with session_factory.session(anon_ctx) as session:
+        touch_ctx = RLSContext(
+            principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+            token_scopes=("session",),
+            aal_level=aal_val,
+        )
+        async with session_factory.session(touch_ctx) as session:
             touch_res = await session.execute(
                 text(
                     "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("

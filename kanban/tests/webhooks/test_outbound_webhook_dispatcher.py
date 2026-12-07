@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -14,12 +15,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from database.models.webhooks import WebhookDelivery, WebhookSubscription
 from database.models.workspace_settings import WorkspaceSettings
 from database.outbox.broker import OutboxEnvelope, enqueue_outbox_event
 from database.outbox.relay import OutboxRelay
 from database.session import RLSContext
+from database.testing.pg_harness import build_dsn
 from kanban.security.envelope import StaticKekProvider, seal_bound
 from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
 
@@ -632,12 +635,20 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
 
 async def test_outbox_relay_event_hook_invocation(
     api_env: ApiEnv,
+    pg_worker_db: AsyncEngine,
     make_user: Callable[..., Awaitable[SeededUser]],
 ) -> None:
-    """OutboxRelay executes registered event_hooks during drain_once."""
+    """OutboxRelay executes registered event_hooks under dedicated kanban_relay role."""
     admin = await make_user("admin_relay_hook", workspace_role="WORKSPACE_ADMIN")
     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
-    engine = app.state.session_factory.engine
+    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
+    relay_engine = create_async_engine(
+        build_dsn(
+            database=pg_worker_db.url.database or "kanban_test",
+            host=socket_dir,
+            user="kanban_relay",
+        )
+    )
 
     called_envelopes: list[OutboxEnvelope] = []
 
@@ -648,7 +659,7 @@ async def test_outbox_relay_event_hook_invocation(
     mock_broker.publish = AsyncMock()
 
     relay = OutboxRelay(
-        engine=engine,
+        engine=relay_engine,
         listen_dsn="postgresql://localhost/dummy",
         broker=mock_broker,
         event_hooks=[sample_hook],
@@ -662,19 +673,22 @@ async def test_outbox_relay_event_hook_invocation(
     relay.add_event_hook(added_hook)
 
     admin_ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
-    async with app.state.session_factory.session(admin_ctx) as session:
-        event_id = await enqueue_outbox_event(
-            session,
-            workspace_id=admin.workspace_id,
-            topic="test.event",
-            payload={"hello": "world"},
-        )
-        await session.commit()
+    try:
+        async with app.state.session_factory.session(admin_ctx) as session:
+            event_id = await enqueue_outbox_event(
+                session,
+                workspace_id=admin.workspace_id,
+                topic="test.event",
+                payload={"hello": "world"},
+            )
+            await session.commit()
 
-    drained = await relay.drain_once()
-    assert drained == 1
-    assert len(called_envelopes) == 1
-    assert called_envelopes[0].id == event_id
-    assert called_envelopes[0].topic == "test.event"
-    assert len(added_envelopes) == 1
-    assert added_envelopes[0].id == event_id
+        drained = await relay.drain_once()
+        assert drained == 1
+        assert len(called_envelopes) == 1
+        assert called_envelopes[0].id == event_id
+        assert called_envelopes[0].topic == "test.event"
+        assert len(added_envelopes) == 1
+        assert added_envelopes[0].id == event_id
+    finally:
+        await relay_engine.dispose()

@@ -69,25 +69,27 @@ class LeaseExpirySweeper:
                     "lease_id": str(lease.id),
                     "fencing_token": lease.fencing_token,
                     "expired_at": lease.expires_at.isoformat(),
+                    "principal_id": str(lease.principal_id),
                 },
                 ensure_ascii=False,
             )
-            # Record activity ledger entry
+            # Record activity ledger entry inside a savepoint so a ledger failure
+            # never aborts lease deletion. Use system actor (NULL) to obey SEC-DBRLS-003.
             try:
-                await session.execute(
-                    text(
-                        "SELECT append_activity("
-                        "  :ws, :oid, CAST('issue' AS object_kind), :actor, 'ISSUE_LEASE_EXPIRED',"
-                        "  CAST(:payload AS jsonb)"
-                        ")"
-                    ),
-                    {
-                        "ws": lease.workspace_id,
-                        "oid": lease.issue_id,
-                        "actor": lease.principal_id,
-                        "payload": payload_str,
-                    },
-                )
+                async with session.begin_nested():
+                    await session.execute(
+                        text(
+                            "SELECT append_activity("
+                            "  :ws, :oid, CAST('issue' AS object_kind), NULL,"
+                            "  'ISSUE_LEASE_EXPIRED', CAST(:payload AS jsonb)"
+                            ")"
+                        ),
+                        {
+                            "ws": lease.workspace_id,
+                            "oid": lease.issue_id,
+                            "payload": payload_str,
+                        },
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Failed appending ISSUE_LEASE_EXPIRED activity: %s", exc)
 

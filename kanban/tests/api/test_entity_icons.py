@@ -718,3 +718,28 @@ async def test_project_icons_and_workspace_metadata(
     assert res_p_del.status_code == 200
     assert res_p_del.json()["icon_type"] == "letters"
     assert res_p_del.json()["icon_url"] is None
+
+
+async def test_cross_ws_icon_activity_session_factory_none_fallback() -> None:
+    """Verify _record_workspace_icon_activity returns cleanly if session_factory is None."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
+
+    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+    from kanban.api.v1.workspaces import _record_workspace_icon_activity  # noqa: PLC0415
+    from kanban.services.activity import ActivityEventType  # noqa: PLC0415
+
+    req = MagicMock()
+    req.app = SimpleNamespace(state=SimpleNamespace(session_factory=None))
+    sess = MagicMock()
+    sess.commit = AsyncMock()
+    caller = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=2)
+    await _record_workspace_icon_activity(
+        req,
+        sess,
+        caller,
+        uuid.uuid4(),
+        event_type=ActivityEventType.WORKSPACE_ICON_REMOVED,
+        payload={"icon_type": "letters"},
+    )
+    sess.commit.assert_awaited_once()

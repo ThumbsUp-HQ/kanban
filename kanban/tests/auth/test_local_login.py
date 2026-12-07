@@ -782,11 +782,17 @@ async def test_case_10_login_rehash_and_resilience(
     )
 
     ctx = RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=1)
-    # Set legacy hash in database
+    # Set legacy hash in database (pass verified current hash for SEC-DBRLS-003)
     async with factory.session(ctx) as db_sess:
+        curr_hash = (
+            await db_sess.execute(
+                text("SELECT password_hash FROM kb_auth.local_get_credential_by_principal(:pid)"),
+                {"pid": p_id},
+            )
+        ).scalar_one()
         await db_sess.execute(
-            text("SELECT kb_auth.local_set_password_hash(:pid, :hash)"),
-            {"pid": p_id, "hash": legacy_hash},
+            text("SELECT kb_auth.local_set_password_hash(:pid, :hash, :expected)"),
+            {"pid": p_id, "hash": legacy_hash, "expected": curr_hash},
         )
 
     # Test _get_pepper() resolution path when auth_pepper is None

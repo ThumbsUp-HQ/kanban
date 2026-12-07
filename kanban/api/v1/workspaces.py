@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 
 from database.models.spine import Workspace
 from database.models.workspace_settings import WorkspaceSettings
+from database.session import RLSContext
 from kanban.admin import principal_service
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import FieldError, ProblemException, not_found
@@ -84,6 +85,9 @@ _ROLE_PRECEDENCE: dict[str, int] = {
     "WORKSPACE_GUEST": 5,
 }
 _UNKNOWN_ROLE_RANK = 6
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -1063,6 +1067,52 @@ async def _authorize_workspace_icon_write(
     await require_admin_aal2(request, caller)
 
 
+async def _record_workspace_icon_activity(  # noqa: PLR0913
+    request: Request,
+    session: AsyncSession,
+    caller: PrincipalContext,
+    ws_id: uuid.UUID,
+    *,
+    event_type: ActivityEventType,
+    payload: Mapping[str, str],
+) -> None:
+    """Record workspace icon activity under the authorized target workspace context."""
+    if ws_id == caller.workspace_id:
+        await record_activity(
+            session,
+            workspace_id=ws_id,
+            actor_principal_id=caller.principal_id,
+            event_type=event_type,
+            payload=payload,
+        )
+        await session.commit()
+        return
+
+    await session.commit()
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        return
+    aal2_level = 2
+    aal_val: Literal[1, 2] = 2 if caller.aal_level >= aal2_level else 1
+    target_ctx = RLSContext(
+        principal_id=caller.principal_id,
+        workspace_id=ws_id,
+        token_scopes=caller.token_scopes,
+        aal_level=aal_val,
+        agent_principal_id=caller.agent_principal_id,
+        ephemeral_project_id=caller.ephemeral_project_id,
+        credential_boundary=caller.credential_boundary,
+    )
+    async with session_factory.session(target_ctx) as target_session:
+        await record_activity(
+            target_session,
+            workspace_id=ws_id,
+            actor_principal_id=caller.principal_id,
+            event_type=event_type,
+            payload=payload,
+        )
+
+
 @router.put(
     "/{workspace_ref}/icon",
     response_model=WorkspaceResponse,
@@ -1112,10 +1162,11 @@ async def put_workspace_icon(
             .mappings()
             .one()
         )
-        await record_activity(
+        await _record_workspace_icon_activity(
+            request,
             session,
-            workspace_id=ws_id,
-            actor_principal_id=caller.principal_id,
+            caller,
+            ws_id,
             event_type=ActivityEventType.WORKSPACE_ICON_UPDATED,
             payload={
                 "icon_type": "image",
@@ -1123,7 +1174,6 @@ async def put_workspace_icon(
                 "sha256": sha_bytes.hex(),
             },
         )
-        await session.commit()
         return WorkspaceResponse(
             id=row["workspace_id"],
             name=row["name"],
@@ -1172,14 +1222,14 @@ async def delete_workspace_icon(
             .mappings()
             .one()
         )
-        await record_activity(
+        await _record_workspace_icon_activity(
+            request,
             session,
-            workspace_id=ws_id,
-            actor_principal_id=caller.principal_id,
+            caller,
+            ws_id,
             event_type=ActivityEventType.WORKSPACE_ICON_REMOVED,
             payload={"icon_type": "letters"},
         )
-        await session.commit()
         return WorkspaceResponse(
             id=row["workspace_id"],
             name=row["name"],
