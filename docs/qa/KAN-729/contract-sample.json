@@ -1,0 +1,69 @@
+{
+  "ticket": "KAN-729",
+  "finding": "SEC-PUBSHR-001",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "happy_path": {
+    "analytics_request": "GET /api/v1/public/shares/<redacted_token>/analytics?trials=2000&window_days=90&horizon_days=14&target_items=20",
+    "status": 200,
+    "headers": {
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store, max-age=0",
+      "X-Robots-Tag": "noindex, nofollow, noarchive"
+    },
+    "monte_carlo_trials": 2000,
+    "paginated_cycles_request": "GET /api/v1/public/shares/<redacted_token>/cycles?limit=2&offset=0",
+    "paginated_cycles_response_keys": [
+      "items"
+    ],
+    "paginated_cycles_item_fields": [
+      "id",
+      "name",
+      "status",
+      "start_date",
+      "end_date",
+      "issue_count",
+      "completed_count"
+    ]
+  },
+  "rejected_hostile_inputs": {
+    "unbounded_trials": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/analytics?trials=50000",
+      "status": 422,
+      "code": "VALIDATION_ERROR",
+      "detail": "query.trials: Input should be less than or equal to 5000"
+    },
+    "unbounded_list_limit": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/cycles?limit=501",
+      "status": 422,
+      "code": "VALIDATION_ERROR",
+      "detail": "query.limit: Input should be less than or equal to 500"
+    },
+    "unbounded_docs_limit": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/docs?limit=101",
+      "status": 422,
+      "code": "VALIDATION_ERROR",
+      "detail": "query.limit: Input should be less than or equal to 100"
+    },
+    "analytics_rate_limit_exceeded": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/analytics (16th request within 60s from same IP or 31st within 60s for same token)",
+      "status": 429,
+      "code": "RATE_LIMITED",
+      "headers": {
+        "Retry-After": "60",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store, max-age=0",
+        "X-Robots-Tag": "noindex, nofollow, noarchive"
+      }
+    },
+    "orphan_or_deleted_attachment": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/attachments/<attachment_uuid>",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "headers": {
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store, max-age=0",
+        "X-Robots-Tag": "noindex, nofollow, noarchive"
+      }
+    }
+  }
+}
