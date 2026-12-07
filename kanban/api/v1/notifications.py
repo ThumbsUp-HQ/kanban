@@ -20,7 +20,16 @@ from kanban.services import notifications as svc
 
 router = APIRouter(tags=["notifications"])
 
+
+def require_write_scope(
+    caller: Annotated[PrincipalContext, Depends(get_principal)],
+) -> PrincipalContext:
+    """Enforce a non-read-only write-capable token scope for mutating routes."""
+    return svc.ensure_write_scope(caller)
+
+
 Caller = Annotated[PrincipalContext, Depends(get_principal)]
+WriteCaller = Annotated[PrincipalContext, Depends(require_write_scope)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
@@ -49,7 +58,7 @@ async def list_notifications(
 )
 async def mark_notification_read(
     notification_id: uuid.UUID,
-    caller: Caller,
+    caller: WriteCaller,
     session: Session,
 ) -> Response:
     """Mark an individual notification as read (self only)."""
@@ -65,7 +74,7 @@ async def mark_notification_read(
     summary="Mark all unread notifications as read",
 )
 async def mark_all_read(
-    caller: Caller,
+    caller: WriteCaller,
     session: Session,
 ) -> MarkAllReadResponse:
     """Mark all unread notifications for the calling user as read."""

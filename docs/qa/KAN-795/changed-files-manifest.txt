@@ -1,0 +1,10 @@
+514d1109fbb757d877303e9b91a4054c602d2e753f45f2a66628e36885a30444  kanban/api/v1/notifications.py
+5f89715ba6317a0bf95be462f13fcaf481debcf135a90038181321cf6e514062  kanban/api/v1/subscriptions.py
+d7a4dfeb4a5f083473933d1caff32328194004b39f12d76b73f9d7d1be65883f  kanban/services/notifications.py
+bb7f1c4933e662e3aa9c5b152c37dcf99bdaf6e11fca56e9a8d81362504e7688  kanban/tests/realtime/test_sec_rltime_005.py
+cd36316d36411f556c44a311d33e47c68e1cb0d3e4e1620261ba0ad68ceecfef  docs/qa/KAN-795/unit-test-results.txt
+76b1f70d058064f979ef5852d4cbc2f2b932130810b9e3d895b4a17f22b76a81  docs/qa/KAN-795/build-check.txt
+76b1f70d058064f979ef5852d4cbc2f2b932130810b9e3d895b4a17f22b76a81  docs/qa/KAN-795/build-or-typecheck.txt
+21dfb6806ec0f6028c1b400e8c051998efb86e3cfe9f4bbb1099055903075897  docs/qa/KAN-795/contract-sample.json
+a8b18f658f0f22a64a8ef80847576381b29a8a8603e27ce3aacf85b9f80a4774  docs/qa/KAN-795/message-to-reality-checker.md
+d9602209231d597df2501b034725056d768a77022ac60942993abb5d2787b4b6  docs/qa/KAN-795/git-diff.patch
