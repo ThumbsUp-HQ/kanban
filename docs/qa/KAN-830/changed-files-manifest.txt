@@ -7,3 +7,5 @@ cb5f42cd278f8402fb05a736ce8c278bce0ca8369a4e9a3a97359feed2813d5b  docs/qa/KAN-83
 3267e0d2ea59fcb6a0cb469ddba4fcb36f7974824c8e2f6be10bdd69ecfcd122  docs/qa/KAN-830/build-check.txt
 c39a2db5a023b823d12f5f508239fa770a5db699c2946892823bc7454497581e  docs/qa/KAN-830/contract-sample.json
 1fef3f86f430310f8d8a76a2969dc934986f4f24e6d0c94e8b3bc5f6a39ca18d  docs/qa/KAN-830/message-to-reality-checker.md
+37f1e5918b0f6cc701c40d60af792816e65cf49b3a61ea0695213b4c1aaccd7a  docs/qa/KAN-830/api-specialist-review.md
+7c00c61aa71f0a3658073df82b201cf0033d233e45c5a4cc216fd75fa378f088  docs/qa/KAN-830/ui-specialist-review.md
