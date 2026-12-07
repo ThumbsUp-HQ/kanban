@@ -19,6 +19,10 @@ reports
 *.pem
 *.key
 keyring.json
+deploy/secrets
+deploy/secrets/**
+**/deploy/secrets
+**/deploy/secrets/**
 TOOLS.md
 .local
 

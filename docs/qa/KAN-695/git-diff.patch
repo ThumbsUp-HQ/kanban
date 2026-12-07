@@ -1,0 +1,331 @@
+diff --git a/.dockerignore b/.dockerignore
+index 243be5b2..72216c27 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -19,6 +19,10 @@ reports
+ *.pem
+ *.key
+ keyring.json
++deploy/secrets
++deploy/secrets/**
++**/deploy/secrets
++**/deploy/secrets/**
+ TOOLS.md
+ .local
+ 
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index 22c23409..9a23f09d 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -402,12 +402,24 @@ jobs:
+           scripts/ci/run_and_log.sh build-runtime-slim -- \
+             docker buildx build --target runtime-slim --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:runtime-slim-${{ github.sha }} --load .
+ 
++      - name: Verify runtime-slim image contains zero deploy/secrets (SEC-INFRA-006)
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh verify-runtime-slim-no-secrets -- \
++            docker run --rm --entrypoint /bin/sh "kanban:runtime-slim-${{ github.sha }}" -c 'test ! -e /opt/kanban/deploy/secrets'
++
+       - name: Build standalone image
+         shell: bash
+         run: |
+           scripts/ci/run_and_log.sh build-standalone -- \
+             docker buildx build --target standalone --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:standalone-${{ github.sha }} --load .
+ 
++      - name: Verify standalone image contains zero deploy/secrets (SEC-INFRA-006)
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh verify-standalone-no-secrets -- \
++            docker run --rm --entrypoint /bin/sh "kanban:standalone-${{ github.sha }}" -c 'test ! -e /opt/kanban/deploy/secrets'
++
+       - name: List built images
+         shell: bash
+         run: scripts/ci/run_and_log.sh image-list -- docker image ls kanban
+diff --git a/Dockerfile b/Dockerfile
+index 78757cbf..ce055297 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -56,7 +56,9 @@ COPY --chown=0:0 database/ /opt/kanban/database/
+ COPY --chown=0:0 kanban/ /opt/kanban/kanban/
+ COPY --chown=0:0 mcp/ /opt/kanban/mcp/
+ COPY --chown=0:0 agent/ /opt/kanban/agent/
+-COPY --chown=0:0 deploy/ /opt/kanban/deploy/
++COPY --chown=0:0 deploy/__init__.py /opt/kanban/deploy/__init__.py
++COPY --chown=0:0 deploy/standalone/ /opt/kanban/deploy/standalone/
++COPY --chown=0:0 deploy/seccomp/ /opt/kanban/deploy/seccomp/
+ COPY --chown=0:0 alembic.ini /opt/kanban/alembic.ini
+ COPY --chown=0:0 LICENSE NOTICE license-allowlist.toml /opt/kanban/
+ COPY --chown=0:0 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
+diff --git a/Makefile b/Makefile
+index 82a36691..3ec2b9f1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,4 +1,4 @@
+-.PHONY: check check-parallel fmt testdb-up testdb-down license image-slim image-standalone hadolint compose-check db-new-migration db-check-migrations install-hooks
++.PHONY: check check-parallel fmt testdb-up testdb-down license image-slim image-standalone image-check-no-secrets hadolint compose-check db-new-migration db-check-migrations install-hooks
+ 
+ check:
+ 	uv run ruff check .
+@@ -36,17 +36,29 @@ testdb-down:
+ 
+ image-slim:
+ 	docker build --target runtime-slim -t kanban:runtime-slim .
++	$(MAKE) image-check-no-secrets IMAGE=kanban:runtime-slim
+ 
+ image-standalone:
+ 	docker build -t kanban:latest .
++	$(MAKE) image-check-no-secrets IMAGE=kanban:latest
++
++image-check-no-secrets:
++	@test -n "$(IMAGE)" || { echo "IMAGE is required"; exit 2; }
++	docker run --rm --entrypoint /bin/sh "$(IMAGE)" -c 'test ! -e /opt/kanban/deploy/secrets && ! find /opt/kanban/deploy -name "*.txt" -print -quit | grep -q .'
+ 
+ hadolint:
+ 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+ 
+ compose-check:
+-	install -d -m 0700 deploy/secrets
+-	test -f deploy/secrets/postgres_password.txt || echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt
+-	test -f deploy/secrets/master_kek.txt || echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt
+-	chmod 0600 deploy/secrets/*.txt
+-	docker compose -f docker-compose.yml --profile sandbox config --quiet
++	@created_dir=0; created_pg=0; created_kek=0; \
++	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
++	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
++	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
++	cleanup() { \
++		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
++		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
++		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
++	}; \
++	trap cleanup EXIT; \
++	docker compose -f docker-compose.yml --profile sandbox config --quiet; \
+ 	uv run python -m scripts.check_compose_networks
+diff --git a/tests/deploy/test_sec_infra_002.py b/tests/deploy/test_sec_infra_002.py
+index 5dd75f77..84a9a569 100644
+--- a/tests/deploy/test_sec_infra_002.py
++++ b/tests/deploy/test_sec_infra_002.py
+@@ -43,7 +43,9 @@ def test_sec_infra_002_dockerfile_opt_kanban_owned_by_root_and_readable() -> Non
+         "/opt/kanban/kanban/",
+         "/opt/kanban/mcp/",
+         "/opt/kanban/agent/",
+-        "/opt/kanban/deploy/",
++        "/opt/kanban/deploy/__init__.py",
++        "/opt/kanban/deploy/standalone/",
++        "/opt/kanban/deploy/seccomp/",
+         "/opt/kanban/alembic.ini",
+         "/opt/kanban/",
+         "/opt/kanban/web/dist",
+diff --git a/tests/deploy/test_sec_infra_006.py b/tests/deploy/test_sec_infra_006.py
+new file mode 100644
+index 00000000..c9306583
+--- /dev/null
++++ b/tests/deploy/test_sec_infra_006.py
+@@ -0,0 +1,206 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-695 (SEC-INFRA-006).
++
++Covers CWE-312 closure preventing Dockerfile image builds from copying
++deploy/secrets/*.txt into runtime-slim, agent-runner, sandbox, or standalone
++container image layers:
++1. .dockerignore excludes deploy/secrets, deploy/secrets/**, and nested variants.
++2. Dockerfile uses explicit allowlisted COPY paths under deploy/ (never deploy/).
++3. Makefile image-check-no-secrets, safe compose-check cleanup, and Forgejo CI
++   verify built images never contain /opt/kanban/deploy/secrets.
++"""
++
++from __future__ import annotations
++
++import fnmatch
++import re
++from pathlib import Path
++
++import yaml
++
++from tests.deploy.test_dockerfile import parse_dockerfile_stages
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
++DOCKERIGNORE_PATH = REPO_ROOT / ".dockerignore"
++MAKEFILE_PATH = REPO_ROOT / "Makefile"
++CI_WORKFLOW_PATH = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
++
++REQUIRED_DOCKERIGNORE_SECRET_RULES = (
++    ".env*",
++    "*.pem",
++    "*.key",
++    "keyring.json",
++    "deploy/secrets",
++    "deploy/secrets/**",
++    "**/deploy/secrets",
++    "**/deploy/secrets/**",
++)
++
++ALLOWED_DEPLOY_COPY_TARGETS = frozenset(
++    {
++        "/opt/kanban/deploy/__init__.py",
++        "/opt/kanban/deploy/standalone/",
++        "/opt/kanban/deploy/seccomp/",
++    }
++)
++
++
++def _load_dockerignore_patterns(path: Path = DOCKERIGNORE_PATH) -> list[str]:
++    return [
++        line.strip()
++        for line in path.read_text(encoding="utf-8").splitlines()
++        if line.strip() and not line.strip().startswith("#")
++    ]
++
++
++def _is_dockerignored(rel_path: str, patterns: list[str]) -> bool:
++    """Match a POSIX relative path against .dockerignore glob rules."""
++    normalized = rel_path.removeprefix("./").rstrip("/")
++    parts = normalized.split("/")
++    for pat in patterns:
++        if pat.endswith("/**"):
++            prefix = pat[:-3].removeprefix("**/")
++            if pat.startswith("**/"):
++                if any("/".join(parts[i:]).startswith(prefix + "/") for i in range(len(parts))):
++                    return True
++            elif normalized.startswith(prefix + "/"):
++                return True
++        elif (
++            (
++                pat.startswith("**/")
++                and any(
++                    fnmatch.fnmatch("/".join(parts[i:]), pat.removeprefix("**/"))
++                    for i in range(len(parts))
++                )
++            )
++            or fnmatch.fnmatch(normalized, pat)
++            or ("/" not in pat and any(fnmatch.fnmatch(part, pat) for part in parts))
++        ):
++            return True
++    return False
++
++
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++def test_sec_infra_006_allowlisted_deploy_copies_and_runtime_artifacts() -> None:
++    """Dockerfile copies required deploy subpaths with --chown=0:0 while preserving runtime."""
++    df_text = DOCKERFILE_PATH.read_text(encoding="utf-8")
++    stages = {str(s["name"]): s for s in parse_dockerfile_stages(df_text)}
++    slim = stages["runtime-slim"]
++
++    deploy_copies = [
++        body
++        for inst, body in slim["instructions"]
++        if inst == "COPY" and "/opt/kanban/deploy" in body
++    ]
++    assert len(deploy_copies) == len(ALLOWED_DEPLOY_COPY_TARGETS)
++
++    seen_targets: set[str] = set()
++    for body in deploy_copies:
++        assert "--chown=0:0" in body, f"Missing --chown=0:0 on deploy COPY: {body}"
++        target = body.split()[-1]
++        seen_targets.add(target)
++    assert seen_targets == ALLOWED_DEPLOY_COPY_TARGETS
++
++    # Verify build context retains legitimate runtime files via .dockerignore matching
++    patterns = _load_dockerignore_patterns()
++    for needed_rel in (
++        "deploy/__init__.py",
++        "deploy/standalone/entrypoint.py",
++        "deploy/standalone/keyring.py",
++        "deploy/standalone/pg_config.py",
++        "deploy/standalone/storage_probe.py",
++        "deploy/seccomp/sandbox-profile.json",
++    ):
++        assert (REPO_ROOT / needed_rel).is_file(), f"Required deploy asset missing: {needed_rel}"
++        assert not _is_dockerignored(needed_rel, patterns), (
++            f"Legitimate runtime file erroneously excluded by .dockerignore: {needed_rel}"
++        )
++
++    # Verify Makefile & CI workflow retain image checks + non-secrets enforcement
++    mk_text = MAKEFILE_PATH.read_text(encoding="utf-8")
++    assert "image-check-no-secrets:" in mk_text
++    assert "test ! -e /opt/kanban/deploy/secrets" in mk_text
++    assert "image-slim:" in mk_text
++    assert "image-standalone:" in mk_text
++
++    ci_data = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
++    docker_build_steps = ci_data["jobs"]["docker-build"]["steps"]
++    verify_cmds = " ".join(str(step.get("run", "")) for step in docker_build_steps)
++    assert "test ! -e /opt/kanban/deploy/secrets" in verify_cmds
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-006 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_006_blocks_deploy_secrets_in_dockerignore_and_all_stages() -> None:
++    """Block deploy/secrets/*.txt from Docker build context and all COPY/ADD layers."""
++    patterns = _load_dockerignore_patterns()
++    for rule in REQUIRED_DOCKERIGNORE_SECRET_RULES:
++        assert rule in patterns, f"Missing required .dockerignore rule: {rule}"
++
++    for secret_rel in (
++        "deploy/secrets",
++        "deploy/secrets/postgres_password.txt",
++        "deploy/secrets/master_kek.txt",
++        "deploy/secrets/nested/extra_secret.txt",
++        "sub/deploy/secrets/postgres_password.txt",
++        ".env.production",
++        "keyring.json",
++        "tls.key",
++        "ca.pem",
++    ):
++        assert _is_dockerignored(secret_rel, patterns), (
++            f"Secret path not excluded by .dockerignore: {secret_rel}"
++        )
++
++    stages = parse_dockerfile_stages(DOCKERFILE_PATH.read_text(encoding="utf-8"))
++    broad_deploy_re = re.compile(r"(?:^|\s)\.?/?deploy/?\s+/opt/kanban/deploy/?(?:\s|$)")
++    for stage in stages:
++        for inst, body in stage["instructions"]:
++            if inst in ("COPY", "ADD"):
++                assert "deploy/secrets" not in body, (
++                    f"Dockerfile stage {stage['name']} references deploy/secrets: {body}"
++                )
++                assert not broad_deploy_re.search(body), (
++                    f"Dockerfile stage {stage['name']} performs broad COPY deploy/: {body}"
++                )
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_006_downstream_stage_isolation_and_compose_check_parity() -> None:
++    """Downstream stages inherit safe deploy layout and Makefile compose-check cleans temp files."""
++    stages = parse_dockerfile_stages(DOCKERFILE_PATH.read_text(encoding="utf-8"))
++    stage_map = {str(s["name"]): s for s in stages}
++
++    for downstream in ("agent-runner", "sandbox", "standalone"):
++        assert stage_map[downstream]["image"] == "runtime-slim"
++        extra_copies = [
++            body for inst, body in stage_map[downstream]["instructions"] if inst in ("COPY", "ADD")
++        ]
++        assert extra_copies == [], (
++            f"Downstream stage {downstream} must not copy extra host paths: {extra_copies}"
++        )
++
++    mk_text = MAKEFILE_PATH.read_text(encoding="utf-8")
++    assert "trap cleanup EXIT" in mk_text
++    assert "docker compose -f docker-compose.yml --profile sandbox config --quiet" in mk_text
++    assert "uv run python -m scripts.check_compose_networks" in mk_text
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Boundary Thresholds & Helper Coverage
++# -----------------------------------------------------------------------------
++def test_sec_infra_006_boundary_paths_and_dockerignore_edge_cases() -> None:
++    """Verify exact path boundaries and prevent partial prefix false positives."""
++    patterns = _load_dockerignore_patterns()
++    assert _is_dockerignored("deploy/secrets_unrelated.txt", patterns) is False
++    assert _is_dockerignored("deploy/seccomp/sandbox-profile.json", patterns) is False
++    assert _is_dockerignored("deploy/README.md", patterns) is False
++    assert _is_dockerignored("sub/deploy/secrets", patterns) is True
++    assert _is_dockerignored("deploy/secrets/", patterns) is True

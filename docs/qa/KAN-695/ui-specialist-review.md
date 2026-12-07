@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (pure container build context exclusion, Dockerfile allowlisted COPY hardening, Makefile compose-check hygiene, and CI secret-absence enforcement with zero UI changes).
