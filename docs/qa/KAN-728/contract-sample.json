@@ -1,0 +1,71 @@
+{
+  "ticket": "KAN-728",
+  "requirement": "SEC-PERIM-005 (CWE-436)",
+  "authorized_happy_path": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/echo",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "ok": true,
+        "items": [1, 2]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "echo": {
+          "ok": true,
+          "items": [1, 2]
+        }
+      }
+    }
+  },
+  "rejected_duplicate_content_type": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/echo",
+      "raw_headers": [
+        ["content-type", "application/json"],
+        ["content-type", "text/plain"]
+      ]
+    },
+    "response": {
+      "status": 400,
+      "code": "INVALID_HEADER",
+      "detail": "Duplicate Content-Type headers are not permitted"
+    }
+  },
+  "rejected_duplicate_keys_bypass": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/echo",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "raw_key_count": 5001,
+      "unique_key_count": 1
+    },
+    "response": {
+      "status": 422,
+      "code": "JSON_KEYS_EXCEEDED"
+    }
+  },
+  "rejected_substring_25mib_amplification": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/echo/attachments",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_bytes": 3145728
+    },
+    "response": {
+      "status": 413,
+      "code": "PAYLOAD_TOO_LARGE"
+    }
+  }
+}
