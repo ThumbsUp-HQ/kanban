@@ -9,7 +9,7 @@ import secrets
 import urllib.parse
 import uuid
 from datetime import datetime  # noqa: TC003
-from typing import Annotated, Any
+from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +26,7 @@ from kanban.security.envelope import KekProvider, StaticKekProvider, seal_bound
 from kanban.security.ssrf import SSRFBlockedError, resolve_and_select_pinned_ip
 
 logger = logging.getLogger(__name__)
+_MAX_PORT: Final[int] = 65535
 
 router = APIRouter(
     prefix="/admin/webhooks",
@@ -131,6 +132,22 @@ async def _validate_target_url(
             status=400,
             title="Invalid Target URL",
             detail="target_url must be a valid http or https URL with a hostname",
+        )
+    try:
+        parsed_port = parsed.port
+    except ValueError as exc:
+        raise ProblemException(
+            code="INVALID_TARGET_URL",
+            status=400,
+            title="Invalid Target URL",
+            detail="target_url contains an invalid port",
+        ) from exc
+    if parsed_port is not None and (parsed_port < 1 or parsed_port > _MAX_PORT):
+        raise ProblemException(
+            code="INVALID_TARGET_URL",
+            status=400,
+            title="Invalid Target URL",
+            detail="target_url port must be between 1 and 65535",
         )
 
     ws_stmt = select(WorkspaceSettings.air_gap_mode).where(
@@ -312,6 +329,8 @@ async def update_subscription(
             sub.project_id = body.project_id
 
         if body.is_active is not None:
+            if body.is_active and body.target_url is None:
+                await _validate_target_url(sub.target_url, caller.workspace_id, session, request)
             sub.is_active = body.is_active
 
         returned_secret: str | None = None
