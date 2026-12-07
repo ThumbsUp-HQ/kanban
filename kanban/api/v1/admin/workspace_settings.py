@@ -17,7 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models.spine import Workspace
 from database.models.workspace_settings import WorkspaceSettings
-from kanban.api.deps import PrincipalContext, get_rls_session
+from kanban.api.deps import (
+    PrincipalContext,
+    ensure_verified_workspace_id,
+    get_rls_session,
+    require_verified_workspace_admin,
+)
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.features import WorkspaceFeatures, WorkspaceFeaturesPatch
 from kanban.auth.mfa.policy import require_admin_aal2
@@ -113,17 +118,12 @@ async def require_workspace_or_server_admin(
     caller: Annotated[PrincipalContext, Depends(require_admin_aal2)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> PrincipalContext:
-    """Verify caller possesses SERVER_ADMIN or WORKSPACE_ADMIN role."""
-    stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
-    is_admin = bool((await session.execute(stmt)).scalar_one())
-    if not is_admin:
-        raise ProblemException(
-            code="INSUFFICIENT_CAPABILITY",
-            status=403,
-            title="Insufficient Capability",
-            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
-        )
-    return caller
+    """Verify caller possesses SERVER_ADMIN or WORKSPACE_ADMIN in active RLS workspace."""
+    return await require_verified_workspace_admin(
+        caller,
+        session,
+        error_detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+    )
 
 
 router = APIRouter(
@@ -230,8 +230,9 @@ async def get_workspace_settings(
     session: Session,
 ) -> WorkspaceSettingsResponse:
     """Retrieve security defaults, timeouts, and air-gap mode for active workspace."""
-    settings = await _get_or_create_settings(session, caller.workspace_id)
-    ws_stmt = select(Workspace).where(Workspace.id == caller.workspace_id)
+    ws_id = ensure_verified_workspace_id(caller, session)
+    settings = await _get_or_create_settings(session, ws_id)
+    ws_stmt = select(Workspace).where(Workspace.id == ws_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
     return build_workspace_settings_response(settings, ws)
 
@@ -247,8 +248,9 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
     session: Session,
 ) -> WorkspaceSettingsResponse:
     """Update workspace settings, enforce timeout invariants, and record audit activity."""
-    settings = await _get_or_create_settings(session, caller.workspace_id)
-    ws_stmt = select(Workspace).where(Workspace.id == caller.workspace_id)
+    ws_id = ensure_verified_workspace_id(caller, session)
+    settings = await _get_or_create_settings(session, ws_id)
+    ws_stmt = select(Workspace).where(Workspace.id == ws_id)
     ws = (await session.execute(ws_stmt)).scalar_one_or_none()
 
     # Validate relative timeout constraint
@@ -410,7 +412,7 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
                     {"ident": cleaned_slug},
                 )
             ).scalar_one_or_none()
-            if existing_ws_id is not None and str(existing_ws_id) != str(caller.workspace_id):
+            if existing_ws_id is not None and str(existing_ws_id) != str(ws_id):
                 raise ProblemException(
                     code="WORKSPACE_SLUG_CONFLICT",
                     status=409,
@@ -547,7 +549,7 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
 
         await record_activity(
             session,
-            workspace_id=caller.workspace_id,
+            workspace_id=ws_id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.WORKSPACE_SETTINGS_CHANGED,
             payload={"diff": diff, "before": before, "after": after},
@@ -561,7 +563,7 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             )
             await record_activity(
                 session,
-                workspace_id=caller.workspace_id,
+                workspace_id=ws_id,
                 actor_principal_id=caller.principal_id,
                 event_type=icon_event,
                 payload={"icon_type": ws.icon_type, "icon_emoji": ws.icon_emoji},
@@ -570,7 +572,7 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         if air_gap_toggled:
             await record_activity(
                 session,
-                workspace_id=caller.workspace_id,
+                workspace_id=ws_id,
                 actor_principal_id=caller.principal_id,
                 event_type=ActivityEventType.AIR_GAP_MODE_CHANGED,
                 payload={"air_gap_mode": settings.air_gap_mode, "previous": old_air_gap},
@@ -582,13 +584,13 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
         ):
             logger.warning(
                 "Trash retention shortened for workspace %s: %d -> %d days",
-                caller.workspace_id,
+                ws_id,
                 before["trash_retention_days"],
                 body.trash_retention_days,
             )
             await record_activity(
                 session,
-                workspace_id=caller.workspace_id,
+                workspace_id=ws_id,
                 actor_principal_id=caller.principal_id,
                 event_type=ActivityEventType.TRASH_RETENTION_SHORTENED_WARN,
                 payload={
