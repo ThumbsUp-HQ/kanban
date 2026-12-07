@@ -14,6 +14,11 @@ for _check_var in "${GITHUB_SHA:-}" "${CI_JOB_NAME:-}" "${GITHUB_EVENT_NAME:-}";
   fi
 done
 
+if [ "$#" -lt 1 ]; then
+  echo "usage: with_ci_base.sh <command>" >&2
+  exit 64
+fi
+
 _IS_UNTRUSTED_PR=0
 if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] || [ "${CI_RUNNER_SANDBOX_MODE:-}" = "ephemeral-pr" ]; then
   _IS_UNTRUSTED_PR=1
@@ -27,6 +32,10 @@ else
 fi
 LOCK_NAME="ci-base-${LOCK_HASH}.lock"
 LOCK_TIMEOUT="${CI_LOCK_TIMEOUT:-600}"
+if ! [[ "${LOCK_TIMEOUT}" =~ ^[0-9]+$ ]] || [ "${LOCK_TIMEOUT}" -lt 1 ]; then
+  echo "with_ci_base.sh: invalid CI_LOCK_TIMEOUT (must be positive integer)" >&2
+  exit 2
+fi
 LOCK_IMAGE="python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
 
 _do_build() {
@@ -68,7 +77,8 @@ _build_ci_base_locked() {
   tmp_fifo="$(mktemp -d)"
   mkfifo "${tmp_fifo}/in" "${tmp_fifo}/out"
   docker run --rm -i -v kanban-ci-locks:/locks "${lock_img}" \
-    bash -c 'exec 9>"/locks/'"${LOCK_NAME}"'" && flock -w '"${LOCK_TIMEOUT}"' 9 && printf "READY\n" && read -r _' \
+    bash -c 'exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
+    _ "${LOCK_NAME}" "${LOCK_TIMEOUT}" \
     < "${tmp_fifo}/in" > "${tmp_fifo}/out" &
   local lock_pid=$!
   exec 8>"${tmp_fifo}/in"
@@ -97,6 +107,10 @@ if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
 fi
 
 WORKDIR_PATH="$(pwd)"
+if ! [[ "${WORKDIR_PATH}" =~ ^[A-Za-z0-9_./@:+-]+$ ]]; then
+  echo "with_ci_base.sh: rejected unsafe workspace path" >&2
+  exit 2
+fi
 CID="$(hostname)"
 
 DOCKER_ARGS=(
@@ -139,4 +153,16 @@ else
   DOCKER_ARGS+=(-v "${WORKDIR_PATH}:${WORKDIR_PATH}")
 fi
 
-exec docker run "${DOCKER_ARGS[@]}" "${IMAGE_TAG}" bash -c "if ! command -v ssh-keygen >/dev/null 2>&1; then printf '#!/bin/sh\nexec /opt/ci-venv/bin/python3 \"%s/scripts/ci/bin/ssh-keygen\" \"\$@\"\n' \"${WORKDIR_PATH}\" > /usr/bin/ssh-keygen && chmod +x /usr/bin/ssh-keygen && ln -sf /usr/bin/ssh-keygen /usr/local/bin/ssh-keygen; fi && export PATH=\"\${PATH}:${WORKDIR_PATH}/scripts/ci/bin\" && git config --global --add safe.directory '*' && $*"
+CMD_ARG="$*"
+exec docker run "${DOCKER_ARGS[@]}" "${IMAGE_TAG}" bash -c '
+  workdir="$1"
+  cmd_str="$2"
+  if ! command -v ssh-keygen >/dev/null 2>&1; then
+    printf "#!/bin/sh\nexec /opt/ci-venv/bin/python3 \"%s/scripts/ci/bin/ssh-keygen\" \"\$@\"\n" "$workdir" > /usr/bin/ssh-keygen
+    chmod +x /usr/bin/ssh-keygen
+    ln -sf /usr/bin/ssh-keygen /usr/local/bin/ssh-keygen
+  fi
+  export PATH="${PATH}:${workdir}/scripts/ci/bin"
+  git config --global --add safe.directory "$workdir"
+  exec bash -c "$cmd_str"
+' _ "${WORKDIR_PATH}" "${CMD_ARG}"
