@@ -7,3 +7,5 @@ f6e05f168c3f9c6d8f6df16e92dd9f57e0a5a6b54e1778679a3fd2d90a73f63d  mcp/scoping.py
 421d7c688871e5058ac56b28ff73debc38c302775b00cc20ad0b0e97032764ad  docs/qa/KAN-809/git-diff.patch
 d24eecd567beb2c43d7fc233648f3d599096dde3b8ebf0274a57b5f35c2445ef  docs/qa/KAN-809/message-to-reality-checker.md
 5a4f2252a6baf55be1069c90b7c2adda6f29448697b8dec2e48a4b0624373838  docs/qa/KAN-809/unit-test-results.txt
+3089df38e7388282b63953fb1c9b1017e4c58d858db0503c815019a20c566171  docs/qa/KAN-809/api-specialist-review.md
+bd1fe74510122043982d88af643eebc7ef03be2c2f3c3493c65d21cc2ffbe368  docs/qa/KAN-809/ui-specialist-review.md
