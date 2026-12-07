@@ -275,7 +275,12 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(5.0)
                 client.connect(str(server.sock_path))
-                client.sendall(json.dumps({"op": "ping_test_op"}).encode("utf-8") + b"\n")
+                client.sendall(
+                    json.dumps({"op": "ping_test_op", "auth_token": server.auth_token}).encode(
+                        "utf-8"
+                    )
+                    + b"\n"
+                )
                 raw = b""
                 while not raw.endswith(b"\n"):
                     chunk = client.recv(4096)
@@ -286,17 +291,24 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
             assert resp["status"] == "error"
             assert "Unknown operation: ping_test_op" in resp["message"]
 
-        # 2. Test os.geteuid() == 0 branch with mock run_as_postgres
+        # 2. Test os.geteuid() == 0 branch with mock run_as_postgres and SO_PEERCRED UID 65532
+        import struct
+
         mock_proc_ok = SimpleNamespace(
             returncode=0, stdout=json.dumps({"status": "ok", "msg": "root"}), stderr=""
         )
+        peer_cred_65532 = struct.pack("3i", 1234, 65532, 65532)
         with (
             patch("os.geteuid", return_value=0),
+            patch("socket.socket.getsockopt", return_value=peer_cred_65532),
             patch("deploy.standalone.entrypoint.run_as_postgres", return_value=mock_proc_ok),
         ):
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(str(server.sock_path))
-                client.sendall(json.dumps({"op": "any"}).encode("utf-8") + b"\n")
+                client.sendall(
+                    json.dumps({"op": "any", "auth_token": server.auth_token}).encode("utf-8")
+                    + b"\n"
+                )
                 raw2 = b""
                 while not raw2.endswith(b"\n"):
                     chunk = client.recv(4096)
@@ -310,11 +322,15 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
         mock_proc_empty = SimpleNamespace(returncode=1, stdout="", stderr="Privileged error")
         with (
             patch("os.geteuid", return_value=0),
+            patch("socket.socket.getsockopt", return_value=peer_cred_65532),
             patch("deploy.standalone.entrypoint.run_as_postgres", return_value=mock_proc_empty),
         ):
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(str(server.sock_path))
-                client.sendall(json.dumps({"op": "any"}).encode("utf-8") + b"\n")
+                client.sendall(
+                    json.dumps({"op": "any", "auth_token": server.auth_token}).encode("utf-8")
+                    + b"\n"
+                )
                 raw3 = b""
                 while not raw3.endswith(b"\n"):
                     chunk = client.recv(4096)
@@ -351,7 +367,10 @@ async def test_ops_socket_export_service_dump(tmp_path: Path) -> None:
     try:
         with (
             patch("os.geteuid", return_value=1000),
-            patch.dict(os.environ, {"KB_OPS_SOCK": str(server.sock_path)}),
+            patch.dict(
+                os.environ,
+                {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},
+            ),
         ):
             mock_proc = SimpleNamespace(stdout=b"DUMP_OUTPUT", returncode=0)
             with patch("deploy.standalone.entrypoint.subprocess.run", return_value=mock_proc):
@@ -378,7 +397,10 @@ async def test_ops_socket_system_status_endpoints(tmp_path: Path) -> None:
     try:
         with (
             patch("os.geteuid", return_value=1000),
-            patch.dict(os.environ, {"KB_OPS_SOCK": str(server.sock_path)}),
+            patch.dict(
+                os.environ,
+                {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},
+            ),
         ):
             # 1. run_backup_now_endpoint success
             mock_report = MagicMock()

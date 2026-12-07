@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (pure standalone container OpsSocketServer privilege separation, SO_PEERCRED, bearer token authentication, and stdin secret handoff hardening with zero REST/WebSocket/MCP schema changes).

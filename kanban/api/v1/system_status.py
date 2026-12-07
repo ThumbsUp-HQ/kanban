@@ -60,7 +60,6 @@ from kanban.standalone.export_service import (
 )
 from kanban.storage_contracts import (
     resolve_attachments_dir,
-    resolve_backups_dir,
     resolve_keyring_path,
 )
 
@@ -483,11 +482,9 @@ async def run_backup_now_endpoint(
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(120.0)
                 client.connect(str(ops_sock))
-                rpc_req = {
+                rpc_req: dict[str, Any] = {
                     "op": "scheduled_backup",
-                    "backup_dir": str(resolve_backups_dir(settings=settings)),
-                    "attachments_dir": str(resolve_attachments_dir(settings=settings)),
-                    "keyring_path": str(resolve_keyring_path(settings=settings)),
+                    "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
                 }
                 client.sendall(json.dumps(rpc_req).encode("utf-8") + b"\n")
                 raw = b""
@@ -831,14 +828,13 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
         raw_key_b64 = (
             base64.b64encode(master_kek).decode("ascii") if not passphrase and master_kek else None
         )
-        payload = {
+        payload: dict[str, Any] = {
             "op": "restore_backup",
             "archive_path": str(tmp_path),
             "passphrase": passphrase,
             "raw_key_b64": raw_key_b64,
             "confirm_overwrite": True,
-            "attachments_dir": str(resolve_attachments_dir(settings=settings)),
-            "keyring_path": str(resolve_keyring_path(settings=settings)),
+            "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
         }
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:

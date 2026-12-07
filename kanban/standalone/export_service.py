@@ -286,7 +286,11 @@ async def run_pg_dump(  # noqa: C901, PLR0912, PLR0913, PLR0915
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(120.0)
                 client.connect(str(ops_sock))
-                client.sendall(json.dumps({"op": "pg_dump_raw"}).encode("utf-8") + b"\n")
+                rpc_payload = {
+                    "op": "pg_dump_raw",
+                    "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+                }
+                client.sendall(json.dumps(rpc_payload).encode("utf-8") + b"\n")
                 raw = b""
                 while not raw.endswith(b"\n"):
                     chunk = client.recv(65536)

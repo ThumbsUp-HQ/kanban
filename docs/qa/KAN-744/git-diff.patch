@@ -1,0 +1,983 @@
+diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+index 5b3f9de2..abbbbcdc 100644
+--- a/deploy/standalone/entrypoint.py
++++ b/deploy/standalone/entrypoint.py
+@@ -10,16 +10,21 @@ from __future__ import annotations
+ import base64
+ import contextlib
+ import hashlib
++import hmac
+ import io
+ import json
+ import os
++import secrets
+ import shutil
+ import signal
+ import socket
++import stat
++import struct
+ import subprocess
+ import sys
+ import threading
+ import time
++from concurrent.futures import ThreadPoolExecutor
+ from datetime import UTC, datetime
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+@@ -81,6 +86,7 @@ def run_as_postgres(
+     timeout: float = 30.0,
+     check: bool = True,
+     env: dict[str, str] | None = None,
++    input_data: str | None = None,
+ ) -> subprocess.CompletedProcess[str]:
+     """Execute a command as OS user 'postgres' via setpriv."""
+     full_cmd = [
+@@ -95,6 +101,7 @@ def run_as_postgres(
+     ]
+     return subprocess.run(  # noqa: S603
+         full_cmd,
++        input=input_data,
+         capture_output=True,
+         text=True,
+         timeout=timeout,
+@@ -396,6 +403,12 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
+ 
+ 
+ MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
++OPS_SOCKET_TIMEOUT_SEC: float = 30.0
++OPS_MAX_WORKERS: int = 4
++OPS_SOCKET_MODE: int = 0o660
++_UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
++    {"backup_dir", "keyring_path", "attachments_dir"}
++)
+ 
+ 
+ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+@@ -404,7 +417,11 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+         resolve_keyring_path,
+     )
+ 
+-    archive_path = Path(req["archive_path"]).resolve()
++    raw_archive = Path(req["archive_path"])
++    if raw_archive.is_symlink():
++        msg = f"Archive path must not be a symlink: {raw_archive}"
++        raise ValueError(msg)
++    archive_path = raw_archive.resolve()
+     allowed = ("/var/lib/kanban/", "/tmp/")  # noqa: S108
+     if not any(str(archive_path).startswith(p) for p in allowed):
+         msg = f"Restricted archive path: {archive_path}"
+@@ -413,8 +430,9 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+         msg = f"Archive not found: {archive_path}"
+         raise FileNotFoundError(msg)
+ 
+-    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
+-    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
++    # CASCADING CONTRACT [STOR-02, STOR-06]: Always resolve paths server-side.
++    keyring_path = resolve_keyring_path()
++    attachments_dir = resolve_attachments_dir()
+     passphrase = req.get("passphrase")
+     raw_key_b64 = req.get("raw_key_b64")
+     key_source: KeySource
+@@ -462,10 +480,11 @@ def _op_scheduled_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+         resolve_keyring_path,
+     )
+ 
+-    backup_dir = Path(req.get("backup_dir") or str(resolve_backups_dir()))
++    # CASCADING CONTRACT [STOR-02, STOR-04, STOR-06]: Always resolve paths server-side.
++    backup_dir = resolve_backups_dir()
+     backup_dir.mkdir(parents=True, exist_ok=True)
+-    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
+-    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
++    keyring_path = resolve_keyring_path()
++    attachments_dir = resolve_attachments_dir()
+     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+     dest = backup_dir / f"kanban-backup-{ts}.kbbak"
+     raw_key_b64 = req.get("raw_key_b64")
+@@ -506,15 +525,20 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
+         cmd = [
+             dump_bin,
+             "-U",
+-            "postgres",
++            "kanban_app",
+             "-d",
+             "kanban",
+             "-h",
+             run_dir,
++            "--no-password",
+             "--format=custom",
+             "--enable-row-security",
+         ]
+-        proc = subprocess.run(cmd, capture_output=True, check=True, timeout=120.0)  # noqa: S603
++        dump_env = dict(os.environ)
++        db_password = req.get("db_password")
++        if isinstance(db_password, str) and db_password:
++            dump_env["PGPASSWORD"] = db_password
++        proc = subprocess.run(cmd, capture_output=True, check=True, timeout=120.0, env=dump_env)  # noqa: S603
+         return {
+             "status": "ok",
+             "data_b64": base64.b64encode(proc.stdout).decode("ascii"),
+@@ -531,10 +555,24 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
+     raise ValueError(msg)
+ 
+ 
+-def execute_privileged_op(req_json_str: str) -> int:
++def _parse_ops_payload(raw_payload: str) -> dict[str, Any]:
++    if len(raw_payload) > MAX_OPS_PAYLOAD_SIZE:
++        msg = f"Ops payload exceeds maximum size of {MAX_OPS_PAYLOAD_SIZE} bytes"
++        raise ValueError(msg)
++    req = json.loads(raw_payload)
++    if not isinstance(req, dict):
++        msg = "Ops payload must be a JSON object"
++        raise TypeError(msg)
++    return req
++
++
++def execute_privileged_op(req_json_str: str | None = None) -> int:
+     """Execute a privileged database operation under OS user 'postgres'."""
+     try:
+-        req = json.loads(req_json_str)
++        raw_payload = (
++            sys.stdin.read(MAX_OPS_PAYLOAD_SIZE + 1) if req_json_str is None else req_json_str
++        )
++        req = _parse_ops_payload(raw_payload)
+         out = _execute_op_inner(req)
+         sys.stdout.write(json.dumps(out) + "\n")
+     except Exception as exc:  # noqa: BLE001
+@@ -556,43 +594,73 @@ class OpsSocketServer:
+         self,
+         run_dir: str = DEFAULT_RUN_DIR,
+         keyring: Keyring | None = None,
++        *,
++        auth_token: str | None = None,
++        max_workers: int = OPS_MAX_WORKERS,
+     ) -> None:
+         """Initialize socket server for privileged operations."""
+         self.run_dir = run_dir
+         self.keyring = keyring
++        self.auth_token: str = auth_token if auth_token is not None else secrets.token_urlsafe(32)
++        self._max_workers = max(1, max_workers)
+         self.sock_path = Path(run_dir) / ".kb_ops.sock"
+         self._server_sock: socket.socket | None = None
+         self._running = False
+         self._thread: threading.Thread | None = None
++        self._executor: ThreadPoolExecutor | None = None
++
++    def _bind_and_secure_socket(self, sock: socket.socket) -> None:
++        sock.bind(str(self.sock_path))
++        sock.listen(10)
++        os.chmod(self.sock_path, OPS_SOCKET_MODE)  # noqa: PTH101
++        if os.geteuid() == 0:
++            os.chown(self.sock_path, 0, 65532)
++        mode = stat.S_IMODE(self.sock_path.lstat().st_mode)
++        if mode != OPS_SOCKET_MODE:
++            msg = f"Ops socket permissions must be 0660, got {oct(mode)}"
++            raise OSError(msg)
+ 
+     def start(self) -> None:
+-        """Start listening on the Unix domain socket in a daemon thread."""
++        """Start listening on the Unix domain socket with strict 0660 ownership."""
+         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
++        if self.sock_path.is_symlink():
++            msg = f"Ops socket path must not be a symlink: {self.sock_path}"
++            raise OSError(msg)
+         if self.sock_path.exists():
+             self.sock_path.unlink(missing_ok=True)
+         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+-        sock.bind(str(self.sock_path))
+-        sock.listen(10)
+         try:
+-            self.sock_path.chmod(0o660)
+-            os.chown(self.sock_path, 0, 65532)
+-        except (PermissionError, OSError):
++            self._bind_and_secure_socket(sock)
++        except Exception:
++            with contextlib.suppress(Exception):
++                sock.close()
+             with contextlib.suppress(OSError):
+-                self.sock_path.chmod(0o666)
++                if not self.sock_path.is_symlink():
++                    self.sock_path.unlink(missing_ok=True)
++            raise
+         self._server_sock = sock
++        self._executor = ThreadPoolExecutor(
++            max_workers=self._max_workers,
++            thread_name_prefix="kb-ops-worker",
++        )
+         self._running = True
+         self._thread = threading.Thread(target=self._serve, daemon=True, name="kb-ops-rpc")
+         self._thread.start()
+         log_phase("ops_rpc", f"Ops RPC server listening on {self.sock_path}")
+ 
+     def stop(self) -> None:
+-        """Stop the socket listener."""
++        """Stop the socket listener and bounded worker pool."""
+         self._running = False
+         if self._server_sock:
+             with contextlib.suppress(Exception):
+                 self._server_sock.close()
++        if self._executor is not None:
++            with contextlib.suppress(Exception):
++                self._executor.shutdown(wait=False, cancel_futures=True)
++            self._executor = None
+         with contextlib.suppress(OSError):
+-            self.sock_path.unlink(missing_ok=True)
++            if not self.sock_path.is_symlink():
++                self.sock_path.unlink(missing_ok=True)
+ 
+     def _serve(self) -> None:
+         while self._running:
+@@ -602,83 +670,134 @@ class OpsSocketServer:
+                 conn, _ = self._server_sock.accept()
+             except OSError:
+                 break
+-            client_thread = threading.Thread(
+-                target=self._handle_client,
+-                args=(conn,),
+-                daemon=True,
++            executor = self._executor
++            if executor is None or not self._running:
++                with contextlib.suppress(Exception):
++                    conn.close()
++                break
++            try:
++                executor.submit(self._handle_client, conn)
++            except RuntimeError:
++                with contextlib.suppress(Exception):
++                    conn.close()
++                break
++
++    def _verify_peer_credentials(self, conn: socket.socket) -> None:
++        if not hasattr(socket, "SO_PEERCRED"):
++            return
++        cred = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
++        _pid, peer_uid, _peer_gid = struct.unpack("3i", cred)
++        expected_uid = 65532 if os.geteuid() == 0 else os.geteuid()
++        if peer_uid != expected_uid:
++            msg = f"Unauthorized ops socket peer UID {peer_uid} (expected {expected_uid})"
++            raise PermissionError(msg)
++
++    def _read_bounded_request(self, conn: socket.socket) -> dict[str, Any] | None:
++        data = b""
++        while not data.endswith(b"\n"):
++            if len(data) >= MAX_OPS_PAYLOAD_SIZE:
++                msg = f"Ops RPC request exceeds maximum size of {MAX_OPS_PAYLOAD_SIZE} bytes"
++                raise ValueError(msg)
++            chunk = conn.recv(min(4096, MAX_OPS_PAYLOAD_SIZE - len(data)))
++            if not chunk:
++                break
++            data += chunk
++        if not data:
++            return None
++        req = json.loads(data.decode("utf-8"))
++        if not isinstance(req, dict):
++            msg = "Ops RPC request must be a JSON object"
++            raise TypeError(msg)
++        return req
++
++    def _send_error(self, conn: socket.socket, exc: Exception) -> None:
++        err_resp = json.dumps(
++            {
++                "status": "error",
++                "error_type": type(exc).__name__,
++                "message": str(exc),
++            }
++        )
++        with contextlib.suppress(Exception):
++            conn.sendall(err_resp.encode("utf-8") + b"\n")
++
++    def _validate_and_prepare_request(self, req: dict[str, Any]) -> str:
++        provided_token = req.pop("auth_token", None)
++        if not isinstance(provided_token, str) or not hmac.compare_digest(
++            provided_token, self.auth_token
++        ):
++            msg = "Invalid or missing ops socket authentication token"
++            raise PermissionError(msg)
++
++        for bad_key in _UNTRUSTED_RPC_PATH_KEYS:
++            if bad_key in req:
++                msg = f"Untrusted path parameter not permitted on ops socket: {bad_key}"
++                raise ValueError(msg)
++
++        req["run_dir"] = self.run_dir
++        if self.keyring:
++            if "raw_key_b64" not in req and not req.get("passphrase"):
++                req["raw_key_b64"] = base64.b64encode(self.keyring.master_kek).decode("ascii")
++            if req.get("op") == "pg_dump_raw":
++                req["db_password"] = self.keyring.kanban_app_password_str
++        return json.dumps(req)
++
++    def _dispatch_privileged_op(self, req_json_str: str) -> str:
++        if os.geteuid() == 0:
++            python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
++            cmd = [
++                python_bin,
++                "-c",
++                (
++                    "import sys; "
++                    "from deploy.standalone.entrypoint import execute_privileged_op; "
++                    "sys.exit(execute_privileged_op())"
++                ),
++            ]
++            proc = run_as_postgres(
++                cmd,
++                timeout=300.0,
++                check=False,
++                input_data=req_json_str,
+             )
+-            client_thread.start()
++            raw_stdout: str | bytes = proc.stdout or ""
++            out_text = (
++                raw_stdout.decode("utf-8", errors="replace").strip()
++                if isinstance(raw_stdout, bytes)
++                else raw_stdout.strip()
++            )
++            if not out_text:
++                raw_stderr: str | bytes = proc.stderr or ""
++                err_msg = (
++                    raw_stderr.decode("utf-8", errors="replace").strip()
++                    if isinstance(raw_stderr, bytes)
++                    else str(raw_stderr).strip()
++                ) or "Empty response from privileged op"
++                return json.dumps({"status": "error", "message": err_msg})
++            return out_text
++
++        old_stdout = sys.stdout
++        try:
++            buf = io.StringIO()
++            sys.stdout = buf
++            execute_privileged_op(req_json_str)
++            return buf.getvalue().strip()
++        finally:
++            sys.stdout = old_stdout
+ 
+     def _handle_client(self, conn: socket.socket) -> None:
+         with conn:
+             try:
+-                data = b""
+-                while not data.endswith(b"\n") and len(data) < MAX_OPS_PAYLOAD_SIZE:
+-                    chunk = conn.recv(4096)
+-                    if not chunk:
+-                        break
+-                    data += chunk
+-                if not data:
++                conn.settimeout(OPS_SOCKET_TIMEOUT_SEC)
++                self._verify_peer_credentials(conn)
++                req = self._read_bounded_request(conn)
++                if req is None:
+                     return
+-                req = json.loads(data.decode("utf-8"))
+-                req["run_dir"] = self.run_dir
+-                if self.keyring and "raw_key_b64" not in req and not req.get("passphrase"):
+-                    req["raw_key_b64"] = base64.b64encode(self.keyring.master_kek).decode("ascii")
+-                req_json_str = json.dumps(req)
+-
+-                if os.geteuid() == 0:
+-                    python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
+-                    cmd = [
+-                        python_bin,
+-                        "-c",
+-                        (
+-                            "import sys; "
+-                            "from deploy.standalone.entrypoint import execute_privileged_op; "
+-                            "sys.exit(execute_privileged_op(sys.argv[1]))"
+-                        ),
+-                        req_json_str,
+-                    ]
+-                    proc = run_as_postgres(cmd, timeout=300.0, check=False)
+-                    raw_stdout: str | bytes = proc.stdout or ""
+-                    if isinstance(raw_stdout, bytes):
+-                        out_text = raw_stdout.decode("utf-8", errors="replace").strip()
+-                    else:
+-                        out_text = raw_stdout.strip()
+-
+-                    if not out_text:
+-                        raw_stderr: str | bytes = proc.stderr or ""
+-                        err_msg = (
+-                            raw_stderr.decode("utf-8", errors="replace").strip()
+-                            if isinstance(raw_stderr, bytes)
+-                            else str(raw_stderr).strip()
+-                        ) or "Empty response from privileged op"
+-                        out_text = json.dumps(
+-                            {
+-                                "status": "error",
+-                                "message": err_msg,
+-                            }
+-                        )
+-                else:
+-                    old_stdout = sys.stdout
+-                    try:
+-                        buf = io.StringIO()
+-                        sys.stdout = buf
+-                        execute_privileged_op(req_json_str)
+-                        out_text = buf.getvalue().strip()
+-                    finally:
+-                        sys.stdout = old_stdout
+-
++                req_json_str = self._validate_and_prepare_request(req)
++                out_text = self._dispatch_privileged_op(req_json_str)
+                 conn.sendall(out_text.encode("utf-8") + b"\n")
+             except Exception as exc:  # noqa: BLE001
+-                err_resp = json.dumps(
+-                    {
+-                        "status": "error",
+-                        "error_type": type(exc).__name__,
+-                        "message": str(exc),
+-                    }
+-                )
+-                with contextlib.suppress(Exception):
+-                    conn.sendall(err_resp.encode("utf-8") + b"\n")
++                self._send_error(conn, exc)
+ 
+ 
+ def build_uvicorn_command() -> list[str]:
+@@ -776,6 +895,8 @@ def build_child_env(
+     keyring: Keyring | None = None,
+     db_url: str | None = None,
+     run_dir: str = DEFAULT_RUN_DIR,
++    *,
++    ops_token: str | None = None,
+ ) -> dict[str, str]:
+     """Build the explicit allowlist child environment for Uvicorn."""
+     from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+@@ -810,6 +931,8 @@ def build_child_env(
+         env["KB_SESSION_HMAC_KEY_B64"] = keyring.session_hmac_key_b64
+ 
+     env["KB_OPS_SOCK"] = str(Path(run_dir) / ".kb_ops.sock")
++    if ops_token:
++        env["KB_OPS_TOKEN"] = ops_token
+ 
+     return env
+ 
+@@ -1014,6 +1137,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+         mig_digest_file.is_file() and (not current_digest or stored_digest == current_digest)
+     )
+     is_warm = (pgdata / "PG_VERSION").is_file() and migrations_current and keyring_path.is_file()
++    ops_token = secrets.token_urlsafe(32)
+ 
+     if is_warm:
+         # Storage probe & status write before spawning Uvicorn to avoid race condition
+@@ -1037,7 +1161,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+         # Spawn Uvicorn concurrently as early as possible
+         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532 concurrently")
+         uvicorn_cmd = build_uvicorn_command()
+-        child_env = build_child_env(keyring=keyring, run_dir=run_dir)
++        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
+         uvicorn_proc = subprocess.Popen(  # noqa: S603
+             uvicorn_cmd,
+             env=child_env,
+@@ -1050,7 +1174,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+             configure_postgres(pgdata, run_dir=run_dir)
+         start_postgres(pgdata, run_dir=run_dir)
+         ensure_backup_grants(run_dir=run_dir)
+-        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring)
++        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
+         ops_server.start()
+     else:
+         # Storage probe & ephemeral warning
+@@ -1080,7 +1204,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+         bootstrap_database(run_dir=run_dir, keyring=keyring)
+         run_migrations(pgdata, alembic_ini, run_dir=run_dir)
+         ensure_backup_grants(run_dir=run_dir)
+-        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring)
++        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
+         ops_server.start()
+         if current_digest:
+             mig_digest_file.parent.mkdir(parents=True, exist_ok=True)
+@@ -1089,7 +1213,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+         # Spawn Uvicorn as UID 65532
+         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
+         uvicorn_cmd = build_uvicorn_command()
+-        child_env = build_child_env(keyring=keyring, run_dir=run_dir)
++        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
+         uvicorn_proc = subprocess.Popen(  # noqa: S603
+             uvicorn_cmd,
+             env=child_env,
+diff --git a/kanban/api/v1/system_status.py b/kanban/api/v1/system_status.py
+index e335472e..35e55a0a 100644
+--- a/kanban/api/v1/system_status.py
++++ b/kanban/api/v1/system_status.py
+@@ -60,7 +60,6 @@ from kanban.standalone.export_service import (
+ )
+ from kanban.storage_contracts import (
+     resolve_attachments_dir,
+-    resolve_backups_dir,
+     resolve_keyring_path,
+ )
+ 
+@@ -483,11 +482,9 @@ async def run_backup_now_endpoint(
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                 client.settimeout(120.0)
+                 client.connect(str(ops_sock))
+-                rpc_req = {
++                rpc_req: dict[str, Any] = {
+                     "op": "scheduled_backup",
+-                    "backup_dir": str(resolve_backups_dir(settings=settings)),
+-                    "attachments_dir": str(resolve_attachments_dir(settings=settings)),
+-                    "keyring_path": str(resolve_keyring_path(settings=settings)),
++                    "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+                 }
+                 client.sendall(json.dumps(rpc_req).encode("utf-8") + b"\n")
+                 raw = b""
+@@ -831,14 +828,13 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+         raw_key_b64 = (
+             base64.b64encode(master_kek).decode("ascii") if not passphrase and master_kek else None
+         )
+-        payload = {
++        payload: dict[str, Any] = {
+             "op": "restore_backup",
+             "archive_path": str(tmp_path),
+             "passphrase": passphrase,
+             "raw_key_b64": raw_key_b64,
+             "confirm_overwrite": True,
+-            "attachments_dir": str(resolve_attachments_dir(settings=settings)),
+-            "keyring_path": str(resolve_keyring_path(settings=settings)),
++            "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+         }
+         try:
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+diff --git a/kanban/standalone/export_service.py b/kanban/standalone/export_service.py
+index 1b81f54e..075de863 100644
+--- a/kanban/standalone/export_service.py
++++ b/kanban/standalone/export_service.py
+@@ -286,7 +286,11 @@ async def run_pg_dump(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                 client.settimeout(120.0)
+                 client.connect(str(ops_sock))
+-                client.sendall(json.dumps({"op": "pg_dump_raw"}).encode("utf-8") + b"\n")
++                rpc_payload = {
++                    "op": "pg_dump_raw",
++                    "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
++                }
++                client.sendall(json.dumps(rpc_payload).encode("utf-8") + b"\n")
+                 raw = b""
+                 while not raw.endswith(b"\n"):
+                     chunk = client.recv(65536)
+diff --git a/kanban/tests/standalone/test_entrypoint_env.py b/kanban/tests/standalone/test_entrypoint_env.py
+index c88bbd1e..ce22de46 100644
+--- a/kanban/tests/standalone/test_entrypoint_env.py
++++ b/kanban/tests/standalone/test_entrypoint_env.py
+@@ -275,7 +275,12 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                 client.settimeout(5.0)
+                 client.connect(str(server.sock_path))
+-                client.sendall(json.dumps({"op": "ping_test_op"}).encode("utf-8") + b"\n")
++                client.sendall(
++                    json.dumps({"op": "ping_test_op", "auth_token": server.auth_token}).encode(
++                        "utf-8"
++                    )
++                    + b"\n"
++                )
+                 raw = b""
+                 while not raw.endswith(b"\n"):
+                     chunk = client.recv(4096)
+@@ -286,17 +291,24 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
+             assert resp["status"] == "error"
+             assert "Unknown operation: ping_test_op" in resp["message"]
+ 
+-        # 2. Test os.geteuid() == 0 branch with mock run_as_postgres
++        # 2. Test os.geteuid() == 0 branch with mock run_as_postgres and SO_PEERCRED UID 65532
++        import struct
++
+         mock_proc_ok = SimpleNamespace(
+             returncode=0, stdout=json.dumps({"status": "ok", "msg": "root"}), stderr=""
+         )
++        peer_cred_65532 = struct.pack("3i", 1234, 65532, 65532)
+         with (
+             patch("os.geteuid", return_value=0),
++            patch("socket.socket.getsockopt", return_value=peer_cred_65532),
+             patch("deploy.standalone.entrypoint.run_as_postgres", return_value=mock_proc_ok),
+         ):
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                 client.connect(str(server.sock_path))
+-                client.sendall(json.dumps({"op": "any"}).encode("utf-8") + b"\n")
++                client.sendall(
++                    json.dumps({"op": "any", "auth_token": server.auth_token}).encode("utf-8")
++                    + b"\n"
++                )
+                 raw2 = b""
+                 while not raw2.endswith(b"\n"):
+                     chunk = client.recv(4096)
+@@ -310,11 +322,15 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
+         mock_proc_empty = SimpleNamespace(returncode=1, stdout="", stderr="Privileged error")
+         with (
+             patch("os.geteuid", return_value=0),
++            patch("socket.socket.getsockopt", return_value=peer_cred_65532),
+             patch("deploy.standalone.entrypoint.run_as_postgres", return_value=mock_proc_empty),
+         ):
+             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                 client.connect(str(server.sock_path))
+-                client.sendall(json.dumps({"op": "any"}).encode("utf-8") + b"\n")
++                client.sendall(
++                    json.dumps({"op": "any", "auth_token": server.auth_token}).encode("utf-8")
++                    + b"\n"
++                )
+                 raw3 = b""
+                 while not raw3.endswith(b"\n"):
+                     chunk = client.recv(4096)
+@@ -351,7 +367,10 @@ async def test_ops_socket_export_service_dump(tmp_path: Path) -> None:
+     try:
+         with (
+             patch("os.geteuid", return_value=1000),
+-            patch.dict(os.environ, {"KB_OPS_SOCK": str(server.sock_path)}),
++            patch.dict(
++                os.environ,
++                {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},
++            ),
+         ):
+             mock_proc = SimpleNamespace(stdout=b"DUMP_OUTPUT", returncode=0)
+             with patch("deploy.standalone.entrypoint.subprocess.run", return_value=mock_proc):
+@@ -378,7 +397,10 @@ async def test_ops_socket_system_status_endpoints(tmp_path: Path) -> None:
+     try:
+         with (
+             patch("os.geteuid", return_value=1000),
+-            patch.dict(os.environ, {"KB_OPS_SOCK": str(server.sock_path)}),
++            patch.dict(
++                os.environ,
++                {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},
++            ),
+         ):
+             # 1. run_backup_now_endpoint success
+             mock_report = MagicMock()
+diff --git a/tests/deploy/test_sec_infra_005.py b/tests/deploy/test_sec_infra_005.py
+new file mode 100644
+index 00000000..48967e3f
+--- /dev/null
++++ b/tests/deploy/test_sec_infra_005.py
+@@ -0,0 +1,337 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-744 (SEC-INFRA-005).
++
++Covers CWE-269 closure for standalone OpsSocketServer:
++1. Zero 0666 fallback; fail-closed 0660 + chown(0, 65532) + symlink rejection.
++2. SO_PEERCRED UID enforcement (UID 65532 when root) + per-boot CSPRNG auth_token.
++3. Server-side canonical path resolution (ignoring backup_dir/keyring_path/attachments_dir).
++4. Stdin pipe handoff to run_as_postgres (zero MASTER_KEK/passphrase/token in sys.argv).
++5. Bounded ThreadPoolExecutor + 30s conn timeout + bounded payload checks.
++6. Non-superuser pg_dump_raw (-U kanban_app, never -U postgres).
++"""
++
++from __future__ import annotations
++
++import base64
++import io
++import json
++import socket
++import stat
++import struct
++import subprocess
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++from unittest.mock import patch
++
++import pytest
++
++from deploy.standalone.entrypoint import (
++    MAX_OPS_PAYLOAD_SIZE,
++    OPS_SOCKET_TIMEOUT_SEC,
++    OpsSocketServer,
++    build_child_env,
++    execute_privileged_op,
++    run_as_postgres,
++)
++from deploy.standalone.keyring import Keyring
++from kanban.standalone.export_service import run_pg_dump
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _make_keyring() -> Keyring:
++    return Keyring(
++        version=1,
++        created_at="2026-12-01T00:00:00Z",
++        master_kek=b"\x11" * 32,
++        auth_pepper=b"\x22" * 32,
++        session_hmac_key=b"\x33" * 32,
++        kanban_app_password=b"\x44" * 32,
++        kanban_migrator_password=b"\x55" * 32,
++    )
++
++
++def _rpc_call(sock_path: Path, payload: bytes) -> dict[str, Any]:
++    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
++        client.settimeout(5.0)
++        client.connect(str(sock_path))
++        client.sendall(payload)
++        raw = b""
++        while not raw.endswith(b"\n"):
++            chunk = client.recv(65536)
++            if not chunk:
++                break
++            raw += chunk
++    return dict(json.loads(raw.decode("utf-8")))
++
++
++def _exec_mock_pg_dump(
++    kr: Keyring,
++    input_data: str | None,
++) -> str:
++    import sys  # noqa: PLC0415
++
++    buf = io.StringIO()
++    sys_stdout = sys.stdout
++    try:
++        sys.stdout = buf
++        with patch(
++            "deploy.standalone.entrypoint.subprocess.run",
++            return_value=SimpleNamespace(stdout=b"PGDUMP_BYTES", returncode=0),
++        ) as pg_sub:
++            assert execute_privileged_op(input_data) == 0
++            pg_cmd = pg_sub.call_args[0][0]
++            pg_env = pg_sub.call_args[1]["env"]
++            assert pg_cmd[pg_cmd.index("-U") + 1] == "kanban_app"
++            assert "postgres" not in pg_cmd
++            assert pg_env["PGPASSWORD"] == kr.kanban_app_password_str
++    finally:
++        sys.stdout = sys_stdout
++    return buf.getvalue()
++
++
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_sec_infra_005_authorized_ops_token_and_stdin_handoff(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Authorized caller with SO_PEERCRED + KB_OPS_TOKEN succeeds and passes secrets via stdin."""
++    kr = _make_keyring()
++    server = OpsSocketServer(run_dir=str(tmp_path), keyring=kr)
++    assert len(server.auth_token) >= 32
++    child_env = build_child_env(keyring=kr, run_dir=str(tmp_path), ops_token=server.auth_token)
++    assert child_env["KB_OPS_TOKEN"] == server.auth_token
++
++    server.start()
++    try:
++        assert stat.S_IMODE(server.sock_path.lstat().st_mode) == 0o660
++        captured_calls: list[dict[str, Any]] = []
++
++        def _mock_run_as_pg(
++            cmd: list[str],
++            *,
++            timeout: float = 30.0,
++            check: bool = True,
++            env: dict[str, str] | None = None,
++            input_data: str | None = None,
++        ) -> subprocess.CompletedProcess[str]:
++            _ = (timeout, check, env)
++            captured_calls.append({"cmd": cmd, "input_data": input_data})
++            return subprocess.CompletedProcess(
++                cmd,
++                0,
++                stdout=_exec_mock_pg_dump(kr, input_data),
++                stderr="",
++            )
++
++        peer_65532 = struct.pack("3i", 1234, 65532, 65532)
++        monkeypatch.setattr("os.geteuid", lambda: 0)
++        monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
++        monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", _mock_run_as_pg)
++        monkeypatch.setenv("KB_OPS_SOCK", str(server.sock_path))
++        monkeypatch.setenv("KB_OPS_TOKEN", server.auth_token)
++
++        assert await run_pg_dump(socket_dir=str(tmp_path)) == b"PGDUMP_BYTES"
++        assert len(captured_calls) == 1
++        argv_joined = " ".join(captured_calls[0]["cmd"])
++        assert kr.master_kek_b64 not in argv_joined
++        assert kr.kanban_app_password_str not in argv_joined
++        assert server.auth_token not in argv_joined
++        stdin_obj = json.loads(captured_calls[0]["input_data"])
++        assert stdin_obj["raw_key_b64"] == base64.b64encode(kr.master_kek).decode("ascii")
++        assert stdin_obj["db_password"] == kr.kanban_app_password_str
++        assert "auth_token" not in stdin_obj
++    finally:
++        server.stop()
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-005 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_005_rejects_unauth_peer_uid_paths_and_0666_fallback(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Reject missing/bad auth_token, wrong SO_PEERCRED UID, path overrides, and 0666 fallback."""
++    # 1. Fail-closed start(): no 0666 fallback when chown fails as root
++    srv_fail = OpsSocketServer(run_dir=str(tmp_path / "fail_chown"))
++    monkeypatch.setattr("os.geteuid", lambda: 0)
++    monkeypatch.setattr(
++        "os.chown", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("deny"))
++    )
++    with pytest.raises(PermissionError, match="deny"):
++        srv_fail.start()
++    assert not srv_fail.sock_path.exists()
++
++    # 2. Fail-closed start() when socket path is a symlink or mode != 0o660
++    monkeypatch.undo()
++    sym_dir = tmp_path / "sym_run"
++    sym_dir.mkdir()
++    (sym_dir / ".kb_ops.sock").symlink_to(tmp_path / "nonexistent_target")
++    srv_sym = OpsSocketServer(run_dir=str(sym_dir))
++    with pytest.raises(OSError, match="must not be a symlink"):
++        srv_sym.start()
++
++    bad_mode_dir = tmp_path / "bad_mode_run"
++    srv_mode = OpsSocketServer(run_dir=str(bad_mode_dir))
++    monkeypatch.setattr("os.chmod", lambda *_a, **_k: None)
++    with pytest.raises(OSError, match="Ops socket permissions must be 0660"):
++        srv_mode.start()
++    monkeypatch.undo()
++
++    # 3. Active server rejects unauthenticated, wrong token, wrong peer UID, and path overrides
++    kr = _make_keyring()
++    server = OpsSocketServer(run_dir=str(tmp_path / "active"), keyring=kr)
++    server.start()
++    try:
++        # Missing auth_token
++        resp_no_tok = _rpc_call(
++            server.sock_path, json.dumps({"op": "pg_dump_raw"}).encode() + b"\n"
++        )
++        assert resp_no_tok["status"] == "error"
++        assert resp_no_tok["error_type"] == "PermissionError"
++
++        # Forged auth_token
++        resp_bad_tok = _rpc_call(
++            server.sock_path,
++            json.dumps({"op": "pg_dump_raw", "auth_token": "forged-token"}).encode() + b"\n",
++        )
++        assert resp_bad_tok["status"] == "error"
++        assert resp_bad_tok["error_type"] == "PermissionError"
++
++        # Wrong SO_PEERCRED UID (e.g., UID 1001 when os.geteuid() == 0 expects 65532)
++        peer_1001 = struct.pack("3i", 9999, 1001, 1001)
++        with (
++            patch("os.geteuid", return_value=0),
++            patch("socket.socket.getsockopt", return_value=peer_1001),
++        ):
++            resp_uid = _rpc_call(
++                server.sock_path,
++                json.dumps({"op": "pg_dump_raw", "auth_token": server.auth_token}).encode() + b"\n",
++            )
++        assert resp_uid["status"] == "error"
++        assert "Unauthorized ops socket peer UID 1001" in resp_uid["message"]
++
++        # Attacker-controlled backup_dir / keyring_path / attachments_dir rejected on socket
++        for bad_key in ("backup_dir", "keyring_path", "attachments_dir"):
++            resp_path = _rpc_call(
++                server.sock_path,
++                json.dumps(
++                    {
++                        "op": "scheduled_backup",
++                        "auth_token": server.auth_token,
++                        bad_key: "/var/lib/kanban/data/pgdata",
++                    }
++                ).encode()
++                + b"\n",
++            )
++            assert resp_path["status"] == "error"
++            assert "Untrusted path parameter not permitted" in resp_path["message"]
++
++        # Direct _op_restore_backup rejects symlinked archive_path
++        real_arc = tmp_path / "real.kbbak"
++        real_arc.write_bytes(b"KBBAK1")
++        sym_arc = tmp_path / "sym.kbbak"
++        sym_arc.symlink_to(real_arc)
++        rc_sym = execute_privileged_op(
++            json.dumps({"op": "restore_backup", "archive_path": str(sym_arc)})
++        )
++        assert rc_sym == 1
++    finally:
++        server.stop()
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_005_run_as_postgres_stdin_and_canonical_server_resolution(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """run_as_postgres forwards stdin pipe and backup/restore always use canonical storage paths."""
++    recorded: dict[str, Any] = {}
++
++    def _fake_sub_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
++        recorded["cmd"] = cmd
++        recorded["input"] = kwargs.get("input")
++        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
++
++    monkeypatch.setattr("subprocess.run", _fake_sub_run)
++    run_as_postgres(["python3", "-"], input_data='{"secret":"xyz"}')
++    assert recorded["input"] == '{"secret":"xyz"}'
++    assert "xyz" not in " ".join(recorded["cmd"])
++
++    # Direct execute_privileged_op ignores injected backup_dir/keyring_path/attachments_dir
++    canonical_root = tmp_path / "canonical_root"
++    evil_root = tmp_path / "evil_pgdata"
++    monkeypatch.setenv("KB_DATA_DIR", str(canonical_root))
++    captured_kwargs: dict[str, Any] = {}
++
++    def _spy_create(**kwargs: object) -> SimpleNamespace:
++        captured_kwargs.update(kwargs)
++        return SimpleNamespace(size_bytes=123, duration_seconds=0.1)
++
++    with patch("deploy.standalone.entrypoint.create_backup", side_effect=_spy_create):
++        rc = execute_privileged_op(
++            json.dumps(
++                {
++                    "op": "scheduled_backup",
++                    "backup_dir": str(evil_root),
++                    "keyring_path": str(evil_root / "kr.json"),
++                    "attachments_dir": str(evil_root / "att"),
++                    "raw_key_b64": base64.b64encode(b"\x11" * 32).decode("ascii"),
++                }
++            )
++        )
++    assert rc == 0
++    assert captured_kwargs["out_path"].parent == canonical_root / "backups"
++    assert captured_kwargs["keyring_path"] == canonical_root / "secrets" / "keyring.json"
++    assert captured_kwargs["attachments_dir"] == canonical_root / "attachments"
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Resource, Concurrency & Boundary Limits
++# -----------------------------------------------------------------------------
++def test_sec_infra_005_timeout_bounded_pool_and_payload_limits(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify 30s conn timeout, ThreadPoolExecutor bounds, and MAX_OPS_PAYLOAD_SIZE enforcement."""
++    # 1. execute_privileged_op(None) reads stdin and rejects oversized / non-dict payloads
++    monkeypatch.setattr("sys.stdin", io.StringIO("x" * (MAX_OPS_PAYLOAD_SIZE + 1)))
++    assert execute_privileged_op() == 1
++
++    monkeypatch.setattr("sys.stdin", io.StringIO("[1, 2, 3]"))
++    assert execute_privileged_op() == 1
++
++    # 2. Socket rejects oversized request and non-dict JSON request, and sets 30.0s timeout
++    server = OpsSocketServer(run_dir=str(tmp_path / "limits"), max_workers=2)
++    server.start()
++    try:
++        assert server._executor is not None  # noqa: SLF001
++
++        seen_timeouts: list[float | None] = []
++        orig_settimeout = socket.socket.settimeout
++
++        def _spy_timeout(self: socket.socket, value: float | None) -> None:
++            seen_timeouts.append(value)
++            orig_settimeout(self, value)
++
++        with patch.object(socket.socket, "settimeout", _spy_timeout):
++            resp_list = _rpc_call(server.sock_path, b"[1,2,3]\n")
++            assert resp_list["status"] == "error"
++            assert "must be a JSON object" in resp_list["message"]
++
++            resp_big = _rpc_call(server.sock_path, b"a" * MAX_OPS_PAYLOAD_SIZE)
++            assert resp_big["status"] == "error"
++            assert "exceeds maximum size" in resp_big["message"]
++
++        assert OPS_SOCKET_TIMEOUT_SEC in seen_timeouts
++    finally:
++        server.stop()
++        assert server._executor is None  # noqa: SLF001
