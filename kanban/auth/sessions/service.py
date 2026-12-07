@@ -469,11 +469,15 @@ class SessionService:
         res = await session.execute(stmt, {"p_session_id": session_id})
         return bool(res.scalar_one())
 
-    async def resolve_session(
-        self, session: AsyncSession, token_sha256: bytes
+    async def _lookup_session(
+        self, session: AsyncSession, token_sha256: bytes, *, readonly: bool
     ) -> UserSession | None:
-        """Resolve active non-revoked session by SHA-256 token digest."""
-        stmt = text("SELECT * FROM kb_auth.session_resolve(:p_token_sha256)")
+        """Execute sliding or read-only session lookup RPC and build UserSession."""
+        stmt = (
+            text("SELECT * FROM kb_auth.session_check_readonly(:p_token_sha256)")
+            if readonly
+            else text("SELECT * FROM kb_auth.session_resolve(:p_token_sha256)")
+        )
         res = await session.execute(stmt, {"p_token_sha256": token_sha256})
         row = res.mappings().first()
         if not row:
@@ -483,6 +487,18 @@ class SessionService:
         data = dict(row)
         data["token_sha256"] = token_sha256
         return UserSession(**data)
+
+    async def resolve_session(
+        self, session: AsyncSession, token_sha256: bytes
+    ) -> UserSession | None:
+        """Resolve active non-revoked session by SHA-256 token digest."""
+        return await self._lookup_session(session, token_sha256, readonly=False)
+
+    async def check_session_readonly(
+        self, session: AsyncSession, token_sha256: bytes
+    ) -> UserSession | None:
+        """Verify active session and ACTIVE principal without sliding idle timeout."""
+        return await self._lookup_session(session, token_sha256, readonly=True)
 
     async def revoke_all_for_principal(self, session: AsyncSession, principal_id: uuid.UUID) -> int:
         """Revoke all active sessions for a principal."""

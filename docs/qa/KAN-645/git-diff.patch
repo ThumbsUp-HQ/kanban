@@ -1,0 +1,1150 @@
+diff --git a/database/migrations/sql/p6_41_session_recheck_readonly.down.sql b/database/migrations/sql/p6_41_session_recheck_readonly.down.sql
+new file mode 100644
+index 00000000..6c523d85
+--- /dev/null
++++ b/database/migrations/sql/p6_41_session_recheck_readonly.down.sql
+@@ -0,0 +1,79 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++REVOKE EXECUTE ON FUNCTION kb_auth.session_check_readonly(BYTEA) FROM kanban_app;
++DROP FUNCTION IF EXISTS kb_auth.session_check_readonly(BYTEA);
++
++-- Restore p6_18 kb_auth.session_resolve definition cleanly
++CREATE OR REPLACE FUNCTION kb_auth.session_resolve(p_token_sha256 BYTEA)
++RETURNS TABLE (
++    id UUID,
++    principal_id UUID,
++    workspace_id UUID,
++    auth_card_id UUID,
++    aal_level SMALLINT,
++    aal2_verified_at TIMESTAMPTZ,
++    mfa_pending BOOLEAN,
++    created_at TIMESTAMPTZ,
++    last_seen_at TIMESTAMPTZ,
++    idle_expires_at TIMESTAMPTZ,
++    absolute_expires_at TIMESTAMPTZ,
++    revoked_at TIMESTAMPTZ,
++    rotated_from_id UUID,
++    is_persistent BOOLEAN,
++    aal2_last_active_at TIMESTAMPTZ
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_now TIMESTAMPTZ := clock_timestamp();
++    v_session sessions%ROWTYPE;
++    v_idle_interval INTERVAL;
++BEGIN
++    SELECT * INTO v_session
++    FROM sessions s
++    WHERE s.token_sha256 = p_token_sha256
++      AND s.revoked_at IS NULL
++      AND v_now < s.idle_expires_at
++      AND v_now < s.absolute_expires_at;
++
++    IF NOT FOUND THEN
++        RETURN;
++    END IF;
++
++    -- Slide idle_expires_at and last_seen_at only when last_seen_at < v_now - interval '60 seconds'
++    -- (aal2_last_active_at is NOT slided inside session_resolve)
++    IF v_session.last_seen_at < (v_now - interval '60 seconds') THEN
++        v_idle_interval := v_session.idle_expires_at - v_session.last_seen_at;
++        UPDATE sessions
++        SET last_seen_at = v_now,
++            idle_expires_at = LEAST(v_now + v_idle_interval, v_session.absolute_expires_at)
++        WHERE sessions.id = v_session.id
++        RETURNING * INTO v_session;
++    END IF;
++
++    RETURN QUERY
++    SELECT
++        v_session.id,
++        v_session.principal_id,
++        v_session.workspace_id,
++        v_session.auth_card_id,
++        v_session.aal_level,
++        v_session.aal2_verified_at,
++        v_session.mfa_pending,
++        v_session.created_at,
++        v_session.last_seen_at,
++        v_session.idle_expires_at,
++        v_session.absolute_expires_at,
++        v_session.revoked_at,
++        v_session.rotated_from_id,
++        v_session.is_persistent,
++        v_session.aal2_last_active_at;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.session_resolve(BYTEA) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.session_resolve(BYTEA) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.session_resolve(BYTEA) TO kanban_app;
+diff --git a/database/migrations/sql/p6_41_session_recheck_readonly.up.sql b/database/migrations/sql/p6_41_session_recheck_readonly.up.sql
+new file mode 100644
+index 00000000..cd5d6d61
+--- /dev/null
++++ b/database/migrations/sql/p6_41_session_recheck_readonly.up.sql
+@@ -0,0 +1,149 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- KAN-645 (SEC-RLTIME-007): Add non-sliding read-only session validity check RPC
++-- for background RealtimeHub session rechecks and enforce principals.status = 'ACTIVE'
++-- across both session_check_readonly and session_resolve.
++
++CREATE OR REPLACE FUNCTION kb_auth.session_check_readonly(p_token_sha256 BYTEA)
++RETURNS TABLE (
++    id UUID,
++    principal_id UUID,
++    workspace_id UUID,
++    auth_card_id UUID,
++    aal_level SMALLINT,
++    aal2_verified_at TIMESTAMPTZ,
++    mfa_pending BOOLEAN,
++    created_at TIMESTAMPTZ,
++    last_seen_at TIMESTAMPTZ,
++    idle_expires_at TIMESTAMPTZ,
++    absolute_expires_at TIMESTAMPTZ,
++    revoked_at TIMESTAMPTZ,
++    rotated_from_id UUID,
++    is_persistent BOOLEAN,
++    aal2_last_active_at TIMESTAMPTZ
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_now TIMESTAMPTZ := clock_timestamp();
++BEGIN
++    IF p_token_sha256 IS NULL THEN
++        RETURN;
++    END IF;
++
++    -- Read-only validation: NEVER slides last_seen_at or idle_expires_at,
++    -- and enforces active principal status fail-closed.
++    RETURN QUERY
++    SELECT
++        s.id,
++        s.principal_id,
++        s.workspace_id,
++        s.auth_card_id,
++        s.aal_level,
++        s.aal2_verified_at,
++        s.mfa_pending,
++        s.created_at,
++        s.last_seen_at,
++        s.idle_expires_at,
++        s.absolute_expires_at,
++        s.revoked_at,
++        s.rotated_from_id,
++        s.is_persistent,
++        s.aal2_last_active_at
++    FROM sessions s
++    JOIN principals p ON p.id = s.principal_id
++    WHERE s.token_sha256 = p_token_sha256
++      AND s.revoked_at IS NULL
++      AND v_now < s.idle_expires_at
++      AND v_now < s.absolute_expires_at
++      AND p.status = 'ACTIVE';
++END;
++$$;
++
++ALTER FUNCTION kb_auth.session_check_readonly(BYTEA) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.session_check_readonly(BYTEA) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.session_check_readonly(BYTEA) TO kanban_app;
++
++-- Also enforce principals.status = 'ACTIVE' inside kb_auth.session_resolve
++-- while preserving its 60-second throttled sliding idle behavior for active HTTP calls.
++CREATE OR REPLACE FUNCTION kb_auth.session_resolve(p_token_sha256 BYTEA)
++RETURNS TABLE (
++    id UUID,
++    principal_id UUID,
++    workspace_id UUID,
++    auth_card_id UUID,
++    aal_level SMALLINT,
++    aal2_verified_at TIMESTAMPTZ,
++    mfa_pending BOOLEAN,
++    created_at TIMESTAMPTZ,
++    last_seen_at TIMESTAMPTZ,
++    idle_expires_at TIMESTAMPTZ,
++    absolute_expires_at TIMESTAMPTZ,
++    revoked_at TIMESTAMPTZ,
++    rotated_from_id UUID,
++    is_persistent BOOLEAN,
++    aal2_last_active_at TIMESTAMPTZ
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_now TIMESTAMPTZ := clock_timestamp();
++    v_session sessions%ROWTYPE;
++    v_idle_interval INTERVAL;
++BEGIN
++    IF p_token_sha256 IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT s.* INTO v_session
++    FROM sessions s
++    JOIN principals p ON p.id = s.principal_id
++    WHERE s.token_sha256 = p_token_sha256
++      AND s.revoked_at IS NULL
++      AND v_now < s.idle_expires_at
++      AND v_now < s.absolute_expires_at
++      AND p.status = 'ACTIVE';
++
++    IF NOT FOUND THEN
++        RETURN;
++    END IF;
++
++    -- Slide idle_expires_at and last_seen_at only when last_seen_at < v_now - interval '60 seconds'
++    -- (aal2_last_active_at is NOT slided inside session_resolve)
++    IF v_session.last_seen_at < (v_now - interval '60 seconds') THEN
++        v_idle_interval := v_session.idle_expires_at - v_session.last_seen_at;
++        UPDATE sessions
++        SET last_seen_at = v_now,
++            idle_expires_at = LEAST(v_now + v_idle_interval, v_session.absolute_expires_at)
++        WHERE sessions.id = v_session.id
++        RETURNING * INTO v_session;
++    END IF;
++
++    RETURN QUERY
++    SELECT
++        v_session.id,
++        v_session.principal_id,
++        v_session.workspace_id,
++        v_session.auth_card_id,
++        v_session.aal_level,
++        v_session.aal2_verified_at,
++        v_session.mfa_pending,
++        v_session.created_at,
++        v_session.last_seen_at,
++        v_session.idle_expires_at,
++        v_session.absolute_expires_at,
++        v_session.revoked_at,
++        v_session.rotated_from_id,
++        v_session.is_persistent,
++        v_session.aal2_last_active_at;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.session_resolve(BYTEA) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.session_resolve(BYTEA) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.session_resolve(BYTEA) TO kanban_app;
+diff --git a/database/migrations/versions/p6_41_session_recheck_readonly.py b/database/migrations/versions/p6_41_session_recheck_readonly.py
+new file mode 100644
+index 00000000..7fe7f5ef
+--- /dev/null
++++ b/database/migrations/versions/p6_41_session_recheck_readonly.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
++
++Revision ID: p6_41_session_recheck_readonly
++Revises: p6_39_mcp_api_keys_personal_rls
++Create Date: 2026-12-07 18:06:58.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_41_session_recheck_readonly"
++down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_41_session_recheck_readonly migration."""
++    execute_sql_file("p6_41_session_recheck_readonly.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_41_session_recheck_readonly migration."""
++    execute_sql_file("p6_41_session_recheck_readonly.down.sql")
+diff --git a/database/tests/migrations/test_p6_41_session_recheck_readonly_migration.py b/database/tests/migrations/test_p6_41_session_recheck_readonly_migration.py
+new file mode 100644
+index 00000000..180fe66b
+--- /dev/null
++++ b/database/tests/migrations/test_p6_41_session_recheck_readonly_migration.py
+@@ -0,0 +1,132 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and security gate tests for p6_41_session_recheck_readonly (KAN-645)."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_41_session_recheck_readonly_migration_lifecycle() -> None:
++    """Verify p6_41_session_recheck_readonly upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_41_session_recheck_readonly")
++        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
++
++        # 1. Upgrade to p6_41_session_recheck_readonly
++        await harness.upgrade("p6_41_session_recheck_readonly")
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_41_session_recheck_readonly")
++
++
++@pytest.mark.migration
++async def test_p6_41_session_recheck_readonly_rpc_invariants() -> None:
++    """Verify session_check_readonly is non-sliding and enforces principals.status='ACTIVE'."""
++    async with MigrationHarness() as harness:
++        await harness.upgrade("p6_41_session_recheck_readonly")
++
++        ws_id = uuid.uuid4()
++        user_id = uuid.uuid4()
++        sess_id = uuid.uuid4()
++        token_sha = b"\x22" * 32
++        stale_last_seen = datetime.now(UTC) - timedelta(minutes=10)
++        initial_idle_exp = datetime.now(UTC) + timedelta(minutes=20)
++        abs_exp = datetime.now(UTC) + timedelta(hours=12)
++
++        await harness.execute(
++            "INSERT INTO workspaces (id, name, slug) VALUES ($1, 'Mig WS', $2)",
++            ws_id,
++            f"ws-{ws_id.hex[:8]}",
++        )
++        await harness.execute(
++            "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++            "VALUES ($1, $2, 'USER', 'Mig User', 'ACTIVE')",
++            user_id,
++            ws_id,
++        )
++        await harness.execute(
++            """
++            SELECT kb_auth.session_create(
++                $1, $2, $3, $4,
++                NULL, 1::SMALLINT, NULL, FALSE,
++                $5, $6, NULL, FALSE, NULL
++            )
++            """,
++            sess_id,
++            token_sha,
++            user_id,
++            ws_id,
++            initial_idle_exp,
++            abs_exp,
++        )
++        await harness.execute(
++            "UPDATE sessions SET last_seen_at = $1 WHERE id = $2",
++            stale_last_seen,
++            sess_id,
++        )
++
++        # Execute RPCs under kanban_app role to validate grants and RLS parity
++        conn = await asyncpg.connect(
++            user=harness.user, database=harness.db_name, host=harness.socket_dir
++        )
++        try:
++            async with conn.transaction():
++                await conn.execute("SET LOCAL ROLE kanban_app")
++                null_rows = await conn.fetch(
++                    "SELECT * FROM kb_auth.session_check_readonly(NULL::bytea)"
++                )
++                assert null_rows == []
++
++                rows = await conn.fetch(
++                    "SELECT * FROM kb_auth.session_check_readonly($1)",
++                    token_sha,
++                )
++                assert len(rows) == 1
++                assert rows[0]["last_seen_at"] == stale_last_seen
++                assert rows[0]["idle_expires_at"] == initial_idle_exp
++        finally:
++            await conn.close()
++
++        # Verify persisted table columns were NOT slid by session_check_readonly
++        stored = await harness.fetch(
++            "SELECT last_seen_at, idle_expires_at FROM sessions WHERE id = $1",
++            sess_id,
++        )
++        assert stored[0]["last_seen_at"] == stale_last_seen
++        assert stored[0]["idle_expires_at"] == initial_idle_exp
++
++        # Verify session_resolve DOES slide last_seen_at when active HTTP request runs
++        resolved = await harness.fetch(
++            "SELECT last_seen_at, idle_expires_at FROM kb_auth.session_resolve($1)",
++            token_sha,
++        )
++        assert len(resolved) == 1
++        assert resolved[0]["last_seen_at"] > stale_last_seen
++        assert resolved[0]["idle_expires_at"] > initial_idle_exp
++
++        # Deactivated principal fails closed in both session_check_readonly and session_resolve
++        await harness.execute(
++            "UPDATE principals SET status = 'DISABLED' WHERE id = $1",
++            user_id,
++        )
++        ro_disabled = await harness.fetch(
++            "SELECT id FROM kb_auth.session_check_readonly($1)",
++            token_sha,
++        )
++        res_disabled = await harness.fetch(
++            "SELECT id FROM kb_auth.session_resolve($1)",
++            token_sha,
++        )
++        assert ro_disabled == []
++        assert res_disabled == []
+diff --git a/kanban/auth/sessions/service.py b/kanban/auth/sessions/service.py
+index 9ca7afc8..c0556fd0 100644
+--- a/kanban/auth/sessions/service.py
++++ b/kanban/auth/sessions/service.py
+@@ -469,11 +469,15 @@ class SessionService:
+         res = await session.execute(stmt, {"p_session_id": session_id})
+         return bool(res.scalar_one())
+ 
+-    async def resolve_session(
+-        self, session: AsyncSession, token_sha256: bytes
++    async def _lookup_session(
++        self, session: AsyncSession, token_sha256: bytes, *, readonly: bool
+     ) -> UserSession | None:
+-        """Resolve active non-revoked session by SHA-256 token digest."""
+-        stmt = text("SELECT * FROM kb_auth.session_resolve(:p_token_sha256)")
++        """Execute sliding or read-only session lookup RPC and build UserSession."""
++        stmt = (
++            text("SELECT * FROM kb_auth.session_check_readonly(:p_token_sha256)")
++            if readonly
++            else text("SELECT * FROM kb_auth.session_resolve(:p_token_sha256)")
++        )
+         res = await session.execute(stmt, {"p_token_sha256": token_sha256})
+         row = res.mappings().first()
+         if not row:
+@@ -484,6 +488,18 @@ class SessionService:
+         data["token_sha256"] = token_sha256
+         return UserSession(**data)
+ 
++    async def resolve_session(
++        self, session: AsyncSession, token_sha256: bytes
++    ) -> UserSession | None:
++        """Resolve active non-revoked session by SHA-256 token digest."""
++        return await self._lookup_session(session, token_sha256, readonly=False)
++
++    async def check_session_readonly(
++        self, session: AsyncSession, token_sha256: bytes
++    ) -> UserSession | None:
++        """Verify active session and ACTIVE principal without sliding idle timeout."""
++        return await self._lookup_session(session, token_sha256, readonly=True)
++
+     async def revoke_all_for_principal(self, session: AsyncSession, principal_id: uuid.UUID) -> int:
+         """Revoke all active sessions for a principal."""
+         stmt = text("SELECT kb_auth.session_revoke_all_for_principal(:p_id)")
+diff --git a/kanban/realtime/hub.py b/kanban/realtime/hub.py
+index 1351bf99..2a5aa7aa 100644
+--- a/kanban/realtime/hub.py
++++ b/kanban/realtime/hub.py
+@@ -78,10 +78,14 @@ def _build_event_payload(envelope: OutboxEnvelope, channel: str) -> dict[str, An
+ 
+ def _parse_optional_uuid(raw_value: object) -> uuid.UUID | None:
+     """Parse optional UUID value safely, returning None if absent or malformed."""
+-    if not raw_value:
++    if not raw_value or isinstance(raw_value, bool):
++        return None
++    if isinstance(raw_value, uuid.UUID):
++        return raw_value
++    if not isinstance(raw_value, str) or contains_lone_surrogates(raw_value):
+         return None
+     try:
+-        return uuid.UUID(str(raw_value))
++        return uuid.UUID(raw_value)
+     except (ValueError, TypeError, AttributeError):
+         return None
+ 
+@@ -1154,17 +1158,26 @@ class RealtimeHub:
+         )
+ 
+     async def handle_security_event(self, envelope: OutboxEnvelope) -> None:
+-        """Close matching connections within <= 250ms on security revocation events."""
+-        raw_payload = envelope.payload or {}
++        """Close matching workspace-scoped connections within <= 250ms on security revocation."""
++        payload_obj: object = envelope.payload
++        raw_payload: dict[str, Any] = payload_obj if isinstance(payload_obj, dict) else {}
+         target_session_id = _parse_optional_uuid(raw_payload.get("session_id"))
+         target_principal_id = _parse_optional_uuid(raw_payload.get("principal_id"))
+ 
++        if target_session_id is None and target_principal_id is None:
++            return
++
+         async with self._lock:
+             matched_conns: list[RealtimeConnection] = [
+                 conn
+                 for conn in self._connections.values()
+-                if (target_session_id is not None and conn.session_id == target_session_id)
+-                or (target_principal_id is not None and conn.principal_id == target_principal_id)
++                if conn.workspace_id == envelope.workspace_id
++                and (
++                    (target_session_id is not None and conn.session_id == target_session_id)
++                    or (
++                        target_principal_id is not None and conn.principal_id == target_principal_id
++                    )
++                )
+             ]
+ 
+         if not matched_conns:
+@@ -1467,42 +1480,56 @@ class RealtimeHub:
+             except Exception:
+                 logger.exception("Error in realtime heartbeat loop")
+ 
++    async def _recheck_single_connection(self, conn: RealtimeConnection) -> None:
++        """Verify a single connection session and ACTIVE principal without sliding idle timeout."""
++        if (
++            self._session_factory is None
++            or self._session_service is None
++            or conn.token_sha256 is None
++        ):
++            return
++        try:
++            ctx = RLSContext(
++                principal_id=conn.principal_id,
++                workspace_id=conn.workspace_id,
++                token_scopes=("session",),
++                aal_level=1,
++            )
++            async with self._session_factory.session(ctx) as session:
++                user_session = await self._session_service.check_session_readonly(
++                    session, conn.token_sha256
++                )
++
++            if (
++                user_session is None
++                or user_session.mfa_pending
++                or user_session.principal_id != conn.principal_id
++                or user_session.workspace_id != conn.workspace_id
++            ):
++                await self.unregister_connection(conn.id)
++                await conn.close(code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED")
++        except asyncio.CancelledError:
++            raise
++        except Exception:
++            logger.exception("Failed rechecking session for conn=%s", conn.id)
++
++    async def run_session_recheck_tick(self) -> None:
++        """Run one non-sliding read-only session recheck pass with per-connection isolation."""
++        if self._session_factory is None or self._session_service is None:
++            return
++
++        async with self._lock:
++            active_conns = list(self._connections.values())
++
++        for conn in active_conns:
++            await self._recheck_single_connection(conn)
++
+     async def _session_recheck_loop(self) -> None:
+         """Periodic session idle and absolute expiration recheck (60s)."""
+         while self._running and not self._draining:
+             try:
+                 await asyncio.sleep(self._session_check_interval_s)
+-                if self._session_factory is None or self._session_service is None:
+-                    continue
+-
+-                async with self._lock:
+-                    active_conns = list(self._connections.values())
+-
+-                # Recheck sessions via SessionService
+-                for conn in active_conns:
+-                    if conn.token_sha256 is None:
+-                        continue
+-                    try:
+-                        ctx = RLSContext(
+-                            principal_id=conn.principal_id,
+-                            workspace_id=conn.workspace_id,
+-                            token_scopes=("session",),
+-                            aal_level=1,
+-                        )
+-                        async with self._session_factory.session(ctx) as session:
+-                            user_session = await self._session_service.resolve_session(
+-                                session, conn.token_sha256
+-                            )
+-
+-                        if user_session is None or user_session.mfa_pending:
+-                            await conn.close(
+-                                code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED"
+-                            )
+-                            await self.unregister_connection(conn.id)
+-                    except asyncio.CancelledError:
+-                        raise
+-                    except Exception:
+-                        logger.exception("Failed rechecking session for conn=%s", conn.id)
++                await self.run_session_recheck_tick()
+             except asyncio.CancelledError:
+                 break
+             except Exception:
+diff --git a/kanban/tests/realtime/test_hub_unit.py b/kanban/tests/realtime/test_hub_unit.py
+index 50517189..4d45d4ca 100644
+--- a/kanban/tests/realtime/test_hub_unit.py
++++ b/kanban/tests/realtime/test_hub_unit.py
+@@ -1583,7 +1583,7 @@ async def test_hub_comprehensive_branch_and_edge_coverage(
+ 
+     # 12. _session_recheck_loop expiring and unregistering invalid session
+     class ExpiredSessionService:
+-        async def resolve_session(self, session: object, token_hash: str) -> None:  # noqa: ARG002
++        async def check_session_readonly(self, _session: object, _token_hash: bytes) -> None:
+             return None
+ 
+     sess_hub = RealtimeHub(session_factory=factory, session_service=ExpiredSessionService())  # type: ignore[arg-type]
+diff --git a/kanban/tests/realtime/test_sec_rltime_001.py b/kanban/tests/realtime/test_sec_rltime_001.py
+index 368f07ef..4ddb66ec 100644
+--- a/kanban/tests/realtime/test_sec_rltime_001.py
++++ b/kanban/tests/realtime/test_sec_rltime_001.py
+@@ -835,7 +835,7 @@ async def test_sec_rltime_001_session_recheck_loop_exception_isolation(
+         def __init__(self) -> None:
+             self.calls = 0
+ 
+-        async def resolve_session(self, _session: object, _token_hash: bytes) -> None:
++        async def check_session_readonly(self, _session: object, _token_hash: bytes) -> None:
+             self.calls += 1
+             if self.calls == 1:
+                 msg = "transient resolve failure"
+diff --git a/kanban/tests/realtime/test_sec_rltime_007.py b/kanban/tests/realtime/test_sec_rltime_007.py
+new file mode 100644
+index 00000000..e2981dce
+--- /dev/null
++++ b/kanban/tests/realtime/test_sec_rltime_007.py
+@@ -0,0 +1,523 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & security tests for SEC-RLTIME-007 (KAN-645).
++
++Covers:
++1. Authorized happy-path non-regression: active WS/SSE connections remain connected after
++   background session recheck, HTTP resolve_session continues sliding idle expiry, and
++   workspace-matching security events close connections promptly.
++2. Exploit / bypass closure (`CWE-613`):
++   - `_session_recheck_loop` uses non-sliding `check_session_readonly` so idle WebSocket/SSE
++     connections do NOT extend `last_seen_at` or `idle_expires_at`, and closes sockets once
++     `idle_expires_at` elapses.
++   - Deactivated principals (`principals.status = 'DISABLED'`) are evicted by both
++     `_session_recheck_loop` and `SessionService.resolve_session` even without outbox delivery.
++   - `handle_security_event` safely ignores malformed/non-UUID/surrogate payloads and scopes
++     both `principal_id` and `session_id` revocations strictly to `envelope.workspace_id`.
++3. Environment & mode compatibility parity (WS & SSE connections, missing token_sha256).
++4. Resource, concurrency & per-connection error isolation under SAVEPOINT `kanban_app` RLS.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import text
++
++from database.outbox.broker import OutboxEnvelope
++from database.session import RLSContext, RLSSessionFactory
++from kanban.realtime.hub import (
++    WS_CLOSE_UNAUTHENTICATED,
++    RealtimeHub,
++    SSEConnection,
++    WebSocketConnection,
++)
++from kanban.tests.realtime.conftest import (
++    create_auth_session,
++    create_realtime_test_fixtures,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++    from kanban.auth.sessions.service import SessionService
++
++
++class _RecordingWebSocket:
++    """In-memory WebSocket double recording sent text and close frame."""
++
++    def __init__(self) -> None:
++        self.sent_texts: list[str] = []
++        self.closed_code: int | None = None
++        self.closed_reason: str | None = None
++        self.is_closed: bool = False
++
++    async def accept(self) -> None:
++        return
++
++    async def send_text(self, text_payload: str) -> None:
++        self.sent_texts.append(text_payload)
++
++    async def close(self, code: int = 1000, reason: str = "") -> None:
++        self.closed_code = code
++        self.closed_reason = reason
++        self.is_closed = True
++
++
++def _token_sha(issued_cookie_token: bytes) -> bytes:
++    """Compute SHA-256 digest matching sessions.token_sha256."""
++    return hashlib.sha256(issued_cookie_token).digest()
++
++
++def _ws_closed(sock: _RecordingWebSocket) -> bool:
++    """Read WebSocket double closed flag without literal-type narrowing."""
++    return sock.is_closed
++
++
++async def _exec_sys(
++    engine: AsyncEngine,
++    sql: str,
++    params: dict[str, Any],
++) -> None:
++    """Execute privileged SQL directly via AsyncEngine transaction for fixture state setup."""
++    async with engine.begin() as conn:
++        await conn.execute(text(sql), params)
++
++
++async def _fetch_session_timestamps(
++    engine: AsyncEngine,
++    session_id: uuid.UUID,
++) -> tuple[datetime, datetime]:
++    """Fetch (last_seen_at, idle_expires_at) directly from sessions table."""
++    async with engine.begin() as conn:
++        row = (
++            await conn.execute(
++                text("SELECT last_seen_at, idle_expires_at FROM sessions WHERE id = :sid"),
++                {"sid": session_id},
++            )
++        ).first()
++        assert row is not None
++        return row[0], row[1]
++
++
++def _make_ws_conn(
++    ws_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    session_id: uuid.UUID,
++    token_sha256: bytes | None = None,
++    subscribed_channels: set[str] | None = None,
++) -> tuple[WebSocketConnection, _RecordingWebSocket]:
++    """Build a WebSocketConnection paired with a RecordingWebSocket double."""
++    sock = _RecordingWebSocket()
++    conn = WebSocketConnection(
++        id=uuid.uuid4(),
++        websocket=sock,  # type: ignore[arg-type]
++        workspace_id=ws_id,
++        principal_id=principal_id,
++        session_id=session_id,
++        token_sha256=token_sha256,
++        subscribed_channels=subscribed_channels or set(),
++    )
++    return conn, sock
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_007_authorized_happy_path_non_regression(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 1: Authorized connections stay open on recheck; active HTTP calls still slide idle."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++
++    issued = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    tok_sha = _token_sha(issued.token)
++
++    stale_seen = datetime.now(UTC) - timedelta(seconds=120)
++    await _exec_sys(
++        pg_worker_db,
++        "UPDATE sessions SET last_seen_at = :seen WHERE id = :sid",
++        {"seen": stale_seen, "sid": issued.session_id},
++    )
++
++    hub = RealtimeHub(session_factory=factory, session_service=session_service)
++    conn, mock_ws = _make_ws_conn(
++        ws_id,
++        admin_id,
++        issued.session_id,
++        tok_sha,
++        {f"workspace:{ws_id}"},
++    )
++    assert await hub.register_connection(conn) is True
++
++    try:
++        # 1. Background session recheck leaves active user connected WITHOUT sliding idle timeout
++        await hub.run_session_recheck_tick()
++        assert not _ws_closed(mock_ws)
++        assert hub.get_connection(conn.id) is conn
++
++        seen_after, idle_after = await _fetch_session_timestamps(pg_worker_db, issued.session_id)
++        assert seen_after == stale_seen
++        assert idle_after == issued.idle_expires_at
++
++        # 2. Normal HTTP SessionService.resolve_session still slides last_seen_at & idle_expires_at,
++        # and AAL2 touch/drop RPCs keep check_session_readonly non-sliding.
++        ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++        async with factory.session(ctx) as db_sess:
++            resolved = await session_service.resolve_session(db_sess, tok_sha)
++            assert resolved is not None
++            assert resolved.last_seen_at > stale_seen
++            assert resolved.idle_expires_at > issued.idle_expires_at
++
++            elevated = await session_service.elevate_aal(
++                db_sess, old_session_id=issued.session_id, new_aal=2
++            )
++            elevated_sha = _token_sha(elevated.token)
++            conn.token_sha256 = elevated_sha
++            conn.session_id = elevated.session_id
++
++            aal2_ok, aal2_exp = await session_service.touch_aal2(
++                db_sess, elevated.session_id, force=True
++            )
++            assert aal2_ok is True
++            assert aal2_exp is not None
++            missing_ok, missing_exp = await session_service.touch_aal2(db_sess, uuid.uuid4())
++            assert missing_ok is False
++            assert missing_exp is None
++            assert await session_service.drop_aal2(db_sess, elevated.session_id) is True
++
++            readonly_elev = await session_service.check_session_readonly(db_sess, elevated_sha)
++            assert readonly_elev is not None
++            assert readonly_elev.aal_level == 1
++
++            # Verify resolve_session returns None for nonexistent token
++            assert await session_service.resolve_session(db_sess, b"\x00" * 32) is None
++
++        # 3. Same-workspace security.principal_deactivated still closes matching connection cleanly
++        await hub.handle_security_event(
++            OutboxEnvelope(
++                id=uuid.uuid4(),
++                seq=1,
++                workspace_id=ws_id,
++                project_id=None,
++                object_id=None,
++                topic="security.principal_deactivated",
++                payload={"principal_id": str(admin_id)},
++                created_at=datetime.now(UTC),
++            )
++        )
++        assert _ws_closed(mock_ws)
++        assert mock_ws.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert mock_ws.closed_reason == "SESSION_REVOKED"
++        assert hub.get_connection(conn.id) is None
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_007_idle_expiry_and_disabled_principal_eviction(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 2a: Idle sessions expire on schedule and deactivated principals are evicted."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++    maya_id = fixtures["maya_id"]
++
++    idle_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    idle_sha = _token_sha(idle_sess.token)
++    old_seen = datetime.now(UTC) - timedelta(minutes=5)
++    tight_idle_exp = datetime.now(UTC) + timedelta(minutes=2)
++    await _exec_sys(
++        pg_worker_db,
++        "UPDATE sessions SET last_seen_at = :seen, idle_expires_at = :exp WHERE id = :sid",
++        {"seen": old_seen, "exp": tight_idle_exp, "sid": idle_sess.session_id},
++    )
++
++    maya_sess = await create_auth_session(
++        factory, session_service, principal_id=maya_id, workspace_id=ws_id
++    )
++    maya_sha = _token_sha(maya_sess.token)
++
++    hub = RealtimeHub(session_factory=factory, session_service=session_service)
++    conn_idle, ws_idle = _make_ws_conn(ws_id, admin_id, idle_sess.session_id, idle_sha)
++    conn_maya, ws_maya = _make_ws_conn(ws_id, maya_id, maya_sess.session_id, maya_sha)
++    await hub.register_connection(conn_idle)
++    await hub.register_connection(conn_maya)
++
++    try:
++        for _ in range(3):
++            await hub.run_session_recheck_tick()
++
++        seen_now, idle_now = await _fetch_session_timestamps(pg_worker_db, idle_sess.session_id)
++        assert seen_now == old_seen
++        assert idle_now == tight_idle_exp
++        assert not _ws_closed(ws_idle)
++
++        # Deactivate Maya directly in principals WITHOUT emitting outbox event
++        await _exec_sys(
++            pg_worker_db,
++            "UPDATE principals SET status = 'DISABLED' WHERE id = :pid",
++            {"pid": maya_id},
++        )
++        await _exec_sys(
++            pg_worker_db,
++            "UPDATE sessions SET idle_expires_at = :past WHERE id = :sid",
++            {"past": datetime.now(UTC) - timedelta(seconds=1), "sid": idle_sess.session_id},
++        )
++
++        await hub.run_session_recheck_tick()
++        assert _ws_closed(ws_idle)
++        assert ws_idle.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert ws_idle.closed_reason == "SESSION_EXPIRED"
++        assert hub.get_connection(conn_idle.id) is None
++
++        assert _ws_closed(ws_maya)
++        assert ws_maya.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert ws_maya.closed_reason == "SESSION_EXPIRED"
++        assert hub.get_connection(conn_maya.id) is None
++
++        ctx = RLSContext(principal_id=maya_id, workspace_id=ws_id, aal_level=1)
++        async with factory.session(ctx) as db_sess:
++            assert await session_service.resolve_session(db_sess, maya_sha) is None
++            assert await session_service.check_session_readonly(db_sess, maya_sha) is None
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_007_security_event_uuid_and_workspace_scoping() -> None:
++    """Case 2b: handle_security_event ignores malformed IDs and scopes to workspace_id."""
++    ws_id = uuid.uuid4()
++    other_ws_id = uuid.uuid4()
++    principal_id = uuid.uuid4()
++    session_id = uuid.uuid4()
++
++    hub = RealtimeHub()
++    conn, sock = _make_ws_conn(ws_id, principal_id, session_id)
++    await hub.register_connection(conn)
++
++    try:
++        for bad_payload in (
++            {"principal_id": "not-a-uuid", "session_id": True},
++            {"principal_id": 12345, "session_id": "\ud800"},
++            {},
++        ):
++            await hub.handle_security_event(
++                OutboxEnvelope(
++                    id=uuid.uuid4(),
++                    seq=2,
++                    workspace_id=ws_id,
++                    project_id=None,
++                    object_id=None,
++                    topic="security.principal_deactivated",
++                    payload=bad_payload,
++                    created_at=datetime.now(UTC),
++                )
++            )
++
++        for cross_payload in (
++            {"principal_id": str(principal_id)},
++            {"session_id": str(session_id)},
++        ):
++            await hub.handle_security_event(
++                OutboxEnvelope(
++                    id=uuid.uuid4(),
++                    seq=3,
++                    workspace_id=other_ws_id,
++                    project_id=None,
++                    object_id=None,
++                    topic="security.principal_deactivated",
++                    payload=cross_payload,
++                    created_at=datetime.now(UTC),
++                )
++            )
++
++        assert not _ws_closed(sock)
++        assert hub.get_connection(conn.id) is conn
++
++        # UUID instance accepted when workspace_id matches
++        await hub.handle_security_event(
++            OutboxEnvelope(
++                id=uuid.uuid4(),
++                seq=4,
++                workspace_id=ws_id,
++                project_id=None,
++                object_id=None,
++                topic="security.session_revoked",
++                payload={"session_id": session_id},
++                created_at=datetime.now(UTC),
++            )
++        )
++        assert _ws_closed(sock)
++        assert sock.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert hub.get_connection(conn.id) is None
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_007_mode_parity_sse_and_optional_token_handling(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 3: SSE connections enforce non-sliding recheck, mfa_pending eviction, and no-token."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++    maya_id = fixtures["maya_id"]
++
++    active_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    mfa_ctx = RLSContext(principal_id=maya_id, workspace_id=ws_id, aal_level=1)
++    async with factory.session(mfa_ctx) as db_sess:
++        mfa_sess = await session_service.create_after_login(
++            db_sess,
++            principal_id=maya_id,
++            workspace_id=ws_id,
++            aal_level=1,
++            mfa_pending=True,
++        )
++
++    hub = RealtimeHub(session_factory=factory, session_service=session_service)
++    sse_active = SSEConnection(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        principal_id=admin_id,
++        session_id=active_sess.session_id,
++        token_sha256=_token_sha(active_sess.token),
++    )
++    sse_mfa = SSEConnection(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        principal_id=maya_id,
++        session_id=mfa_sess.session_id,
++        token_sha256=_token_sha(mfa_sess.token),
++    )
++    conn_tokenless, _ = _make_ws_conn(ws_id, admin_id, uuid.uuid4(), token_sha256=None)
++    await hub.register_connection(sse_active)
++    await hub.register_connection(sse_mfa)
++    await hub.register_connection(conn_tokenless)
++
++    try:
++        # Unconfigured hub returns cleanly without mutating connections
++        unconfigured_hub = RealtimeHub()
++        await unconfigured_hub.register_connection(conn_tokenless)
++        await unconfigured_hub.run_session_recheck_tick()
++        assert unconfigured_hub.get_connection(conn_tokenless.id) is conn_tokenless
++        await unconfigured_hub.drain(timeout_seconds=0.1)
++
++        await hub.run_session_recheck_tick()
++
++        assert hub.get_connection(sse_active.id) is sse_active
++        assert sse_active.queue.empty()
++        assert hub.get_connection(conn_tokenless.id) is conn_tokenless
++
++        assert hub.get_connection(sse_mfa.id) is None
++        assert sse_mfa.queue.get_nowait() is None
++    finally:
++        await hub.drain(timeout_seconds=0.2)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_007_per_connection_error_isolation_and_boundaries(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 4: Recheck loop isolates per-connection errors and enforces workspace boundaries."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++    maya_id = fixtures["maya_id"]
++
++    good_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    exp_sess = await create_auth_session(
++        factory, session_service, principal_id=maya_id, workspace_id=ws_id
++    )
++    await _exec_sys(
++        pg_worker_db,
++        "UPDATE sessions SET revoked_at = clock_timestamp() WHERE id = :sid",
++        {"sid": exp_sess.session_id},
++    )
++
++    bad_tok = b"\xff" * 32
++
++    class _SelectiveErrorSessionService:
++        def __init__(self, real: SessionService) -> None:
++            self._real = real
++
++        async def check_session_readonly(
++            self,
++            session: AsyncSession,
++            token_sha256: bytes,
++        ) -> Any:  # noqa: ANN401
++            if token_sha256 == bad_tok:
++                err_msg = "simulated per-connection DB failure"
++                raise RuntimeError(err_msg)
++            return await self._real.check_session_readonly(session, token_sha256)
++
++    hub = RealtimeHub(
++        session_factory=factory,
++        session_service=_SelectiveErrorSessionService(session_service),  # type: ignore[arg-type]
++    )
++    conn_good, ws_good = _make_ws_conn(
++        ws_id, admin_id, good_sess.session_id, _token_sha(good_sess.token)
++    )
++    conn_err, ws_err = _make_ws_conn(ws_id, admin_id, uuid.uuid4(), bad_tok)
++    conn_revoked, ws_revoked = _make_ws_conn(
++        ws_id, maya_id, exp_sess.session_id, _token_sha(exp_sess.token)
++    )
++    conn_mismatch, ws_mismatch = _make_ws_conn(
++        uuid.uuid4(), admin_id, good_sess.session_id, _token_sha(good_sess.token)
++    )
++
++    for c in (conn_err, conn_good, conn_revoked, conn_mismatch):
++        await hub.register_connection(c)
++
++    try:
++        await hub.run_session_recheck_tick()
++        assert ws_good.is_closed is False
++        assert hub.get_connection(conn_good.id) is conn_good
++        assert ws_err.is_closed is False
++        assert hub.get_connection(conn_err.id) is conn_err
++        assert ws_revoked.is_closed is True
++        assert ws_revoked.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert hub.get_connection(conn_revoked.id) is None
++        assert ws_mismatch.is_closed is True
++        assert ws_mismatch.closed_code == WS_CLOSE_UNAUTHENTICATED
++        assert hub.get_connection(conn_mismatch.id) is None
++
++        # CancelledError from check_session_readonly propagates through start() / background loop
++        class _CancellingService:
++            async def check_session_readonly(self, _session: object, _token_sha256: bytes) -> None:
++                raise asyncio.CancelledError
++
++        cancel_hub = RealtimeHub(
++            session_factory=factory,
++            session_service=_CancellingService(),  # type: ignore[arg-type]
++            session_check_interval_s=0.01,
++        )
++        await cancel_hub.register_connection(conn_good)
++        await cancel_hub.start()
++        await asyncio.sleep(0.03)
++        await cancel_hub.drain(timeout_seconds=0.1)
++    finally:
++        await hub.drain(timeout_seconds=0.2)
