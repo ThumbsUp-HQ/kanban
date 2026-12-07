@@ -1,0 +1,9 @@
+8039723bf5f83b1d8170231ed8b06ecd22564cbf29e1c3274517d096650f3093  kanban/services/mentions.py
+c95d6490ca7466bae977a21972805b414f8fb640fcffebe479dc5c2b0d1f8777  kanban/tests/services/test_mentions.py
+48fe086d37563d5178a794c11404ae0511413078534dde4f8306d99072c52d82  kanban/tests/realtime/test_sec_rltime_008.py
+f25575dd3b52c249cb9b3c0a4d7f345c97047c369baac958f71fa41fe6c2bff7  docs/qa/KAN-646/build-check.txt
+f25575dd3b52c249cb9b3c0a4d7f345c97047c369baac958f71fa41fe6c2bff7  docs/qa/KAN-646/build-or-typecheck.txt
+b8a7cdd9a44fb01c18bb72fe2ae1b7328ec6a25a0df1c9b57dfb12a2fef0d850  docs/qa/KAN-646/contract-sample.json
+9c3ee21613bf78d1ad0ba1d624db4d6ed6e87bd1c2e33f82ca310bbcd1557989  docs/qa/KAN-646/git-diff.patch
+c04fb45c6261b73054facf25ff245a63cccca3457603ae921e1ede5680217a65  docs/qa/KAN-646/message-to-reality-checker.md
+c3fb03f18f1b78ebb1e5f903a8d0c9e57f343af434717201cba33b1490cb56dd  docs/qa/KAN-646/unit-test-results.txt

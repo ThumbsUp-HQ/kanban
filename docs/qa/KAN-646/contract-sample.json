@@ -1,0 +1,77 @@
+{
+  "ticket": "KAN-646",
+  "requirement_id": "SEC-RLTIME-008",
+  "cwe": "CWE-200",
+  "title": "Spec S3.4 caller visibility scoping, email local-part removal, deterministic ordering, and anti-enumeration in resolve_mentions",
+  "authorized_happy_path": {
+    "caller_role": "WORKSPACE_ADMIN | WORKSPACE_MEMBER | project MEMBER",
+    "in_boundary_with_view": {
+      "handles": ["ws_member"],
+      "response": {
+        "authorized_mentions": [
+          {
+            "handle": "ws_member",
+            "principal_id": "22222222-2222-2222-2222-222222222222",
+            "has_access": true
+          }
+        ],
+        "unnotified_mentions": [],
+        "newly_acknowledged_principal_ids": []
+      }
+    },
+    "in_boundary_lacking_issue_view": {
+      "handles": ["hidden_member"],
+      "response_status": 409,
+      "response_body": {
+        "type": "https://kanban/problems/mention-access-warning",
+        "code": "MENTION_ACCESS_WARNING",
+        "status": 409,
+        "title": "Mentioned users cannot see this issue",
+        "detail": "Resubmit with acknowledge_mentions to post without granting access.",
+        "unauthorized_mentions": [
+          {
+            "handle": "hidden_member",
+            "principal_id": "33333333-3333-3333-3333-333333333333"
+          }
+        ]
+      }
+    }
+  },
+  "rejected_or_neutralized_probing_vectors": {
+    "email_local_part_probe": {
+      "handles": ["secret.admin.prefix", "hidden.local"],
+      "response": {
+        "authorized_mentions": [],
+        "unnotified_mentions": [],
+        "newly_acknowledged_principal_ids": []
+      }
+    },
+    "workspace_guest_or_single_issue_acl_probe": {
+      "caller_role": "WORKSPACE_GUEST | single-issue ACL external collaborator",
+      "handles": ["hidden_member", "proj_a_peer", "proj_b_only", "other_guest", "nonexistent_user"],
+      "response_status": 201,
+      "mention_access_warning_raised": false,
+      "principal_ids_exposed": [],
+      "response": {
+        "authorized_mentions": [],
+        "unnotified_mentions": [],
+        "newly_acknowledged_principal_ids": []
+      }
+    },
+    "cross_project_collaborator_probe": {
+      "caller_role": "project PA MEMBER (no workspace role)",
+      "handles": ["proj_b_only", "hidden_member", "other_guest"],
+      "response": {
+        "authorized_mentions": [],
+        "unnotified_mentions": [],
+        "newly_acknowledged_principal_ids": []
+      }
+    },
+    "excess_distinct_handles_limit": {
+      "distinct_handle_count": 51,
+      "response_status": 422,
+      "code": "TOO_MANY_MENTIONS"
+    }
+  },
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
