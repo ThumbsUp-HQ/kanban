@@ -1,0 +1,32 @@
+=== 1. New KAN-821 Tests (-q -W error) ===
+.....                                                                    [100%]
+5 passed, 10 deselected in 1.17s
+
+=== 2. Ticket DoD & Module Regression + Coverage Suite (-q) ===
+........................................................................ [ 91%]
+.......                                                                  [100%]
+=============================== warnings summary ===============================
+kanban/tests/test_app.py::test_api_not_found_problem_json
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+mcp/tests/test_app.py::test_kanban_app_mcp_proxy_and_error_handlers
+  /home/adamoutler/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/lib/python3.12/weakref.py:414: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def __getitem__(self, key):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+79 passed, 2 warnings in 44.20s
+
+=== 3. Per-Module Branch + Statement Coverage ===
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/repositories.py                  43      0      6      0   100%
+database/rls/context.py                  120      2     48      4    96%   68-69, 92->99, 99->106, 106->109
+database/session.py                       95      2     24      2    97%   109, 192, 211->213
+database/tests/test_sec_dbrls_011.py     180      1      2      0    99%   203
+kanban/app.py                            428     42     80     11    88%   101, 106, 114, 142, 149, 153, 227-228, 237-238, 260, 271-272, 276-278, 289-298, 308-309, 312-313, 339-341, 349->351, 365->378, 412->415, 460-465, 531, 535, 548->exit, 552-553
+kanban/tests/test_app.py                 208      1      2      0    99%   117
+----------------------------------------------------------------------------------
+TOTAL                                   1074     48    162     17    94%

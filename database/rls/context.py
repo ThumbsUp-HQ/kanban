@@ -192,10 +192,11 @@ def _build_rls_bind_stmt_and_params(ctx: RLSContext) -> tuple[Any, dict[str, Any
 
 def bind_rls_context_sync(conn: Any, ctx: RLSContext) -> None:  # noqa: ANN401
     """Execute SET LOCAL context on a connection or sync session synchronously."""
+    if ctx.read_only:
+        # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+        conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
     stmt, params = _build_rls_bind_stmt_and_params(ctx)
     conn.execute(stmt, params)
-    if ctx.read_only:
-        conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
 
 
 async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
@@ -206,10 +207,11 @@ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
 
     session.info["_binding_in_progress"] = True
     try:
+        if ctx.read_only:
+            # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+            await session.execute(text("SET LOCAL TRANSACTION READ ONLY"))
         stmt, params = _build_rls_bind_stmt_and_params(ctx)
         await session.execute(stmt, params)
-        if ctx.read_only:
-            await session.execute(text("SET LOCAL TRANSACTION READ ONLY"))
         session.info["rls_bound"] = True
         session.info["rls_context"] = ctx
     finally:

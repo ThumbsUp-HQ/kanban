@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models.base import Base
+from database.rls.context import RLSContext
 from database.session import UnboundRLSSessionError
 
 TModel = TypeVar("TModel", bound=Base)
@@ -21,7 +22,11 @@ class BaseRepository(Generic[TModel]):  # noqa: UP046
 
     def __init__(self, session: AsyncSession, model: type[TModel]) -> None:
         """Initialize repository with an active RLS-bound session and entity model."""
-        if not session.info.get("rls_bound", False):
+        if (
+            not session.info.get("rls_bound", False)
+            or not isinstance(session.info.get("rls_context"), RLSContext)
+            or not session.in_transaction()
+        ):
             msg = "BaseRepository requires an active RLS-bound session"
             raise UnboundRLSSessionError(msg)
         self._session = session
