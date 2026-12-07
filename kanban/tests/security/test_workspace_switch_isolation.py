@@ -225,8 +225,8 @@ async def test_unverified_matching_email_cross_tenant_switch_rejected(
             f"/api/v1/workspaces/{ws2_id}/switch",
             headers={CSRF_HEADER_NAME: csrf_token},
         )
-        assert resp.status_code == 403
-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp.text
+        assert resp.status_code == 404
+        assert "WORKSPACE_NOT_FOUND" in resp.text
 
 
 @pytest.mark.asyncio
@@ -293,18 +293,18 @@ async def test_non_admin_with_admin_email_cannot_elevate_server_admin(
         _, csrf_token = await _login_and_elevate(
             client, session_service, db_session, attacker_id, ws_attacker, aal_level=1
         )
-        # Attacker cannot switch into target workspace
+        # Attacker cannot switch into target workspace (uniform 404 oracle prevention)
         resp = await client.post(
             f"/api/v1/workspaces/{ws_target}/switch",
             headers={CSRF_HEADER_NAME: csrf_token},
         )
-        assert resp.status_code == 403
-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp.text
+        assert resp.status_code == 404
+        assert "WORKSPACE_NOT_FOUND" in resp.text
 
         # Attacker cannot switch into admin's workspace
         resp_admin_ws = await client.post(
             f"/api/v1/workspaces/{ws1_id}/switch",
             headers={CSRF_HEADER_NAME: csrf_token},
         )
-        assert resp_admin_ws.status_code == 403
-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp_admin_ws.text
+        assert resp_admin_ws.status_code == 404
+        assert "WORKSPACE_NOT_FOUND" in resp_admin_ws.text

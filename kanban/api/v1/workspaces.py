@@ -443,19 +443,17 @@ async def _execute_workspace_switch_proc(
         ).first()
     except Exception as exc:
         err_msg = str(exc)
-        if "WORKSPACE_NOT_FOUND" in err_msg or "P0002" in err_msg:
+        if (
+            "WORKSPACE_NOT_FOUND" in err_msg
+            or "P0002" in err_msg
+            or "FORBIDDEN" in err_msg
+            or "42501" in err_msg
+        ):
             raise ProblemException(
                 code="WORKSPACE_NOT_FOUND",
                 status=status.HTTP_404_NOT_FOUND,
                 title="Workspace Not Found",
-                detail=f"Target workspace {workspace_id} does not exist.",
-            ) from exc
-        if "FORBIDDEN" in err_msg or "42501" in err_msg:
-            raise ProblemException(
-                code="FORBIDDEN_WORKSPACE_SWITCH",
-                status=status.HTTP_403_FORBIDDEN,
-                title="Forbidden Workspace Switch",
-                detail="Principal is not a member of target workspace.",
+                detail="Workspace not found.",
             ) from exc
         raise
 
@@ -464,7 +462,7 @@ async def _execute_workspace_switch_proc(
             code="WORKSPACE_NOT_FOUND",
             status=status.HTTP_404_NOT_FOUND,
             title="Workspace Not Found",
-            detail=f"Target workspace {workspace_id} does not exist.",
+            detail="Workspace not found.",
         )
     val = res.principal_id
     if isinstance(val, uuid.UUID):
@@ -484,86 +482,87 @@ async def switch_workspace_endpoint(
     request: Request,
 ) -> Response:
     """Switch caller's active session to the target workspace."""
-    if caller.session_id is None:
-        raise ProblemException(
-            code="SESSION_REQUIRED",
-            status=status.HTTP_401_UNAUTHORIZED,
-            title="Session Required",
-            detail="Workspace switching requires an active browser session.",
-        )
-
-    session_factory = getattr(request.app.state, "session_factory", None)
-    if session_factory is None:
-        raise ProblemException(
-            code="INTERNAL_ERROR",
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            title="Internal Server Error",
-            detail="Session factory is not available.",
-        )
-
-    target_principal_id = await _execute_workspace_switch_proc(
-        session, workspace_id, caller.principal_id
-    )
-
-    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
-    if session_service is not None:
-        cookie_hdr = request.headers.get("cookie")
-        existing_sess = (
-            extract_session_cookie(cookie_hdr)
-            or request.cookies.get(SESSION_COOKIE_NAME)
-            or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
-        )
-        orig_session = getattr(request.state, "user_session", None)
-        try:
-            issued = await session_service.rotate_for_workspace_switch(
-                session,
-                target_principal_id=target_principal_id,
-                target_workspace_id=workspace_id,
-                old_session_id=caller.session_id,
-                existing_cookie=existing_sess,
-                originating_session=orig_session,
-            )
-        except ValueError as exc:
+    async with timing_floor(floor_ms=25.0):
+        if caller.session_id is None:
             raise ProblemException(
-                code="SESSION_EXPIRED",
+                code="SESSION_REQUIRED",
                 status=status.HTTP_401_UNAUTHORIZED,
-                title="Session Expired",
-                detail=str(exc),
-            ) from exc
+                title="Session Required",
+                detail="Workspace switching requires an active browser session.",
+            )
 
-        await session.commit()
+        session_factory = getattr(request.app.state, "session_factory", None)
+        if session_factory is None:
+            raise ProblemException(
+                code="INTERNAL_ERROR",
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                title="Internal Server Error",
+                detail="Session factory is not available.",
+            )
 
-        response = JSONResponse(
+        target_principal_id = await _execute_workspace_switch_proc(
+            session, workspace_id, caller.principal_id
+        )
+
+        session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+        if session_service is not None:
+            cookie_hdr = request.headers.get("cookie")
+            existing_sess = (
+                extract_session_cookie(cookie_hdr)
+                or request.cookies.get(SESSION_COOKIE_NAME)
+                or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
+            )
+            orig_session = getattr(request.state, "user_session", None)
+            try:
+                issued = await session_service.rotate_for_workspace_switch(
+                    session,
+                    target_principal_id=target_principal_id,
+                    target_workspace_id=workspace_id,
+                    old_session_id=caller.session_id,
+                    existing_cookie=existing_sess,
+                    originating_session=orig_session,
+                )
+            except ValueError as exc:
+                raise ProblemException(
+                    code="SESSION_EXPIRED",
+                    status=status.HTTP_401_UNAUTHORIZED,
+                    title="Session Expired",
+                    detail=str(exc),
+                ) from exc
+
+            await session.commit()
+
+            response = JSONResponse(
+                content={
+                    "workspace_id": str(workspace_id),
+                    "status": "switched",
+                    "csrf_token": issued.csrf_token,
+                }
+            )
+            attach_session_and_csrf_cookies(
+                response,
+                request,
+                issued,
+                issued.csrf_token,
+                persistent=issued.is_persistent,
+            )
+            if not is_plain_http(request):
+                if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
+                    response.raw_headers.append(
+                        (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
+                    )
+                if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
+                    response.raw_headers.append(
+                        (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
+                    )
+            return response
+
+        return JSONResponse(
             content={
                 "workspace_id": str(workspace_id),
                 "status": "switched",
-                "csrf_token": issued.csrf_token,
             }
         )
-        attach_session_and_csrf_cookies(
-            response,
-            request,
-            issued,
-            issued.csrf_token,
-            persistent=issued.is_persistent,
-        )
-        if not is_plain_http(request):
-            if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
-                response.raw_headers.append(
-                    (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
-                )
-            if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
-                response.raw_headers.append(
-                    (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
-                )
-        return response
-
-    return JSONResponse(
-        content={
-            "workspace_id": str(workspace_id),
-            "status": "switched",
-        }
-    )
 
 
 async def _require_custom_rbac_aal2(

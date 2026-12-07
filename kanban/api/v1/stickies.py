@@ -43,9 +43,10 @@ async def list_project_stickies(
 
     Orders rank using COLLATE 'C', with optional inclusion of promoted stubs.
     """
-    return await svc.list_project_stickies(
-        session, caller, project_ref, include_promoted=include_promoted
-    )
+    async with timing_floor(floor_ms=25.0):
+        return await svc.list_project_stickies(
+            session, caller, project_ref, include_promoted=include_promoted
+        )
 
 
 @router.post(
@@ -89,7 +90,8 @@ async def list_workspace_stickies(
 
     Returns stickies visible to the caller under row-level security.
     """
-    return await svc.list_workspace_stickies(session, caller, cursor=cursor, limit=limit)
+    async with timing_floor(floor_ms=25.0):
+        return await svc.list_workspace_stickies(session, caller, cursor=cursor, limit=limit)
 
 
 @router.get(
@@ -110,11 +112,12 @@ async def get_sticky(
 
     Returns 304 Not Modified when matching If-None-Match header.
     """
-    result, etag = await svc.get_sticky(session, caller, sticky_id)
-    if if_none_match and (if_none_match.strip() in (etag, etag.strip('"'), "*")):
-        return Response(status_code=304, headers={"ETag": etag})
-    response.headers["ETag"] = etag
-    return result
+    async with timing_floor(floor_ms=25.0):
+        result, etag = await svc.get_sticky(session, caller, sticky_id)
+        if if_none_match and (if_none_match.strip() in (etag, etag.strip('"'), "*")):
+            return Response(status_code=304, headers={"ETag": etag})
+        response.headers["ETag"] = etag
+        return result
 
 
 @router.patch(

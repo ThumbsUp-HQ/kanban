@@ -384,7 +384,7 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
         assert resp_404.status_code == 404
         assert "WORKSPACE_NOT_FOUND" in resp_404.text
 
-        # 3. Regular member without membership in ws2_id tries to switch -> 403
+        # 3. Regular member without membership in ws2_id tries to switch -> uniform 404
         client.cookies.clear()
         _, member_csrf = await _login_and_elevate(
             client, session_service, db_session, member_id, ws_id, aal_level=1
@@ -393,8 +393,8 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
             f"/api/v1/workspaces/{ws2_id}/switch",
             headers={CSRF_HEADER_NAME: member_csrf},
         )
-        assert resp_forbidden.status_code == 403
-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp_forbidden.text
+        assert resp_forbidden.status_code == 404
+        assert "WORKSPACE_NOT_FOUND" in resp_forbidden.text
 
 
 @pytest.mark.asyncio
@@ -591,7 +591,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
         )
         assert resp_not_found.status_code == 404
 
-        # 6. Forbidden switch: regular member without access to private workspace -> 403
+        # 6. Unauthorized switch: regular member without access to private workspace -> uniform 404
         _, _, member_id = await _setup_workspace_and_principals(db_session)
         client.cookies.clear()
         _, member_csrf = await _login_and_elevate(
@@ -601,7 +601,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
             f"/api/v1/workspaces/{ws_direct}/switch",
             headers={CSRF_HEADER_NAME: member_csrf},
         )
-        assert resp_forbidden.status_code == 403
+        assert resp_forbidden.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -660,7 +660,7 @@ async def test_case_6_coverage_direct_switch_and_fallback_cookies(
             f"/api/v1/workspaces/{ws_other}/switch",
             headers={CSRF_HEADER_NAME: agent_csrf},
         )
-        assert resp_switch_no_email.status_code == 403
+        assert resp_switch_no_email.status_code == 404
 
 
 @pytest.mark.asyncio

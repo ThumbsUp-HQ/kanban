@@ -63,7 +63,7 @@ async def test_get_project_docs_tree_fresh_project_no_500(
     assert resp_doc_tree.status_code == 200
     assert isinstance(resp_doc_tree.json(), list)
 
-    # Verify auto-created root doc exists and has valid creator
+    # Verify GET does not auto-create any root doc row in the database
     async with api_env.seed.begin_nested():
         obj_row = (
             await api_env.seed.execute(
@@ -74,8 +74,7 @@ async def test_get_project_docs_tree_fresh_project_no_500(
                 )
             )
         ).first()
-        assert obj_row is not None
-        assert obj_row.created_by_id == admin.id
+        assert obj_row is None
 
 
 async def test_post_project_docs_pages_fresh_project_auto_creates_root_doc(

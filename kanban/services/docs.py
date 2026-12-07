@@ -313,13 +313,44 @@ async def _ensure_page_feature_by_id(
         await _ensure_doc_scope_feature(session, workspace_id, row[0])
 
 
-async def _resolve_doc_id(  # noqa: RET503
+async def _resolve_project_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    ref: str,
+) -> uuid.UUID | None:
+    """Resolve project UUID from UUID string or case-insensitive project identifier."""
+    try:
+        proj_uuid = uuid.UUID(ref)
+        p_row = (
+            await session.execute(
+                select(Project.id).where(
+                    Project.id == proj_uuid,
+                    Project.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if p_row is not None:
+            return p_row
+    except ValueError:
+        pass
+
+    clean_ref = ref.strip("/")
+    return (
+        await session.execute(
+            select(Project.id).where(
+                Project.workspace_id == workspace_id,
+                Project.identifier == clean_ref.upper(),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _find_existing_doc_id(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     doc_ref: str,
-    caller_principal_id: uuid.UUID | None = None,
-) -> uuid.UUID:
-    """Resolve doc UUID from UUID string or canonical key, or project identifier."""
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Resolve an existing doc UUID or, if absent, a matching project UUID."""
     try:
         doc_uuid = uuid.UUID(doc_ref)
         doc = (
@@ -331,7 +362,7 @@ async def _resolve_doc_id(  # noqa: RET503
             )
         ).scalar_one_or_none()
         if doc is not None:
-            return doc
+            return doc, None
     except ValueError:
         pass
 
@@ -350,64 +381,57 @@ async def _resolve_doc_id(  # noqa: RET503
     ).scalar_one_or_none()
 
     if obj_id is not None:
-        return obj_id
+        return obj_id, None
 
-    # Fallback: check if doc_ref is a Project identifier or Project UUID
-    proj_id: uuid.UUID | None = None
-    try:
-        proj_uuid = uuid.UUID(doc_ref)
-        p_row = (
-            await session.execute(
-                select(Project.id).where(
-                    Project.id == proj_uuid,
-                    Project.workspace_id == workspace_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if p_row is not None:
-            proj_id = p_row
-    except ValueError:
-        pass
-
+    proj_id = await _resolve_project_ref(session, workspace_id, doc_ref)
     if proj_id is None:
-        p_row = (
+        return None, None
+
+    existing_doc = (
+        (
             await session.execute(
-                select(Project.id).where(
-                    Project.workspace_id == workspace_id,
-                    Project.identifier == clean_ref.upper(),
+                select(Doc.id)
+                .join(ObjectRecord, ObjectRecord.id == Doc.id)
+                .where(
+                    Doc.project_id == proj_id,
+                    Doc.workspace_id == workspace_id,
+                    ObjectRecord.deleted_at.is_(None),
                 )
+                .order_by(ObjectRecord.created_at.asc())
             )
-        ).scalar_one_or_none()
-        if p_row is not None:
-            proj_id = p_row
-
-    if proj_id is not None:
-        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
-        existing_doc = (
-            (
-                await session.execute(
-                    select(Doc.id)
-                    .join(ObjectRecord, ObjectRecord.id == Doc.id)
-                    .where(
-                        Doc.project_id == proj_id,
-                        Doc.workspace_id == workspace_id,
-                        ObjectRecord.deleted_at.is_(None),
-                    )
-                    .order_by(ObjectRecord.created_at.asc())
-                )
-            )
-            .scalars()
-            .first()
         )
-        if existing_doc is not None:
-            return existing_doc
+        .scalars()
+        .first()
+    )
+    if existing_doc is not None:
+        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
+        return existing_doc, None
+    return None, proj_id
 
+
+async def _resolve_doc_id(  # noqa: RET503
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    doc_ref: str,
+    *,
+    caller: PrincipalContext | None = None,
+    allow_auto_create: bool = True,
+) -> uuid.UUID:
+    """Resolve doc UUID from UUID string, canonical key, or write-authorized project ref."""
+    doc_id, proj_id = await _find_existing_doc_id(session, workspace_id, doc_ref)
+    if doc_id is not None:
+        return doc_id
+
+    if proj_id is not None and allow_auto_create:
+        if caller is not None:
+            await require_capability(session, caller, proj_id, Capability.EDIT)
+        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
         return await _auto_create_root_doc(
             session,
             workspace_id,
             proj_id,
-            clean_ref,
-            caller_principal_id=caller_principal_id,
+            doc_ref.strip("/"),
+            caller_principal_id=caller.principal_id if caller else None,
         )
 
     not_found()
@@ -775,7 +799,11 @@ async def get_doc(
 ) -> tuple[DocResponse, str]:
     """Retrieve full document detail, breadcrumbs, outline, and access metadata."""
     doc_id = await _resolve_doc_id(
-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
+        session,
+        caller.workspace_id,
+        doc_ref,
+        caller=caller,
+        allow_auto_create=False,
     )
     caps = await require_capability(session, caller, doc_id, Capability.VIEW)
     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
@@ -846,7 +874,11 @@ async def update_doc(
 ) -> tuple[DocResponse, str]:
     """Update document title or body markdown under optimistic concurrency."""
     doc_id = await _resolve_doc_id(
-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
+        session,
+        caller.workspace_id,
+        doc_ref,
+        caller=caller,
+        allow_auto_create=False,
     )
     await require_capability(session, caller, doc_id, Capability.EDIT)
     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
@@ -909,7 +941,11 @@ async def delete_doc(
 ) -> None:
     """Soft-trash document and all hierarchical pages."""
     doc_id = await _resolve_doc_id(
-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
+        session,
+        caller.workspace_id,
+        doc_ref,
+        caller=caller,
+        allow_auto_create=False,
     )
     await require_capability(session, caller, doc_id, Capability.DELETE)
     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
@@ -944,9 +980,14 @@ async def get_doc_tree(
     doc_ref: str,
 ) -> list[PageTreeNode]:
     """Retrieve full hierarchical page tree with restricted ancestor masking."""
-    doc_id = await _resolve_doc_id(
-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
-    )
+    doc_id, proj_id = await _find_existing_doc_id(session, caller.workspace_id, doc_ref)
+    if doc_id is None and proj_id is not None:
+        await require_capability(session, caller, proj_id, Capability.VIEW)
+        await _ensure_doc_scope_feature(session, caller.workspace_id, proj_id)
+        return []
+    if doc_id is None:
+        not_found()
+
     await require_capability(session, caller, doc_id, Capability.VIEW)
     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
 
@@ -1226,7 +1267,11 @@ async def create_page(
 ) -> tuple[PageResponse, str]:
     """Create a hierarchical page within a document."""
     doc_id = await _resolve_doc_id(
-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
+        session,
+        caller.workspace_id,
+        doc_ref,
+        caller=caller,
+        allow_auto_create=True,
     )
     await require_capability(session, caller, doc_id, Capability.EDIT)
     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
