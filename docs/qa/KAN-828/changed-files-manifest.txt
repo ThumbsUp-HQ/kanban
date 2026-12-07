@@ -9,3 +9,5 @@
 0373eb1b5cdfcf9184057392a0611de23de17b1422ed829ff40a81ccc8985e3f  docs/qa/KAN-828/git-diff.patch
 cd41162c7388e74fce440d3a62922a0f36fa702af7179a01a4ad6f2963503e0c  docs/qa/KAN-828/message-to-reality-checker.md
 33fec017e29db82eb1dd622a42ef53a8fc40889d3fef13e4f0cc394ada746f95  docs/qa/KAN-828/unit-test-results.txt
+acc5c7af3931d1b5cd53adf961874358eead25e6912ef6454bf513de19d6509a  docs/qa/KAN-828/api-specialist-review.md
+e85f5bd0fe93817858894f10dc0b6459fffee41b51f1b3358ab82bd41d6c1cba  docs/qa/KAN-828/ui-specialist-review.md
