@@ -37,7 +37,7 @@ from kanban.issues.lease_service import (
 from kanban.issues.lease_sweeper import LeaseExpirySweeper
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     import httpx
 
@@ -486,3 +486,102 @@ async def test_update_issue_row_version_cas_and_lease_check(
     del_resp = await api_env.client.delete(f"/api/v1/issues/{issue_key}/lease")
     assert del_resp.status_code == 200
     assert del_resp.json()["released"] is True
+
+
+async def test_lease_sweeper_savepoint_and_run_loop(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Verify LeaseExpirySweeper handles empty sweeps, activity failures, and run loop."""
+    import asyncio  # noqa: PLC0415
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
+
+    admin = await make_user("admin_sw_cov", workspace_role="WORKSPACE_ADMIN")
+    await make_project("LS4", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    client_admin = as_principal(admin)
+    create_res = await client_admin.post(
+        "/api/v1/projects/LS4/issues",
+        json={"summary": "Sweeper coverage issue", "description_markdown": "Init"},
+    )
+    assert create_res.status_code == 201
+    issue_id = uuid.UUID(create_res.json()["id"])
+
+    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
+    ctx_admin = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2)
+
+    # 1. Empty sweep returns 0
+    sweeper = LeaseExpirySweeper(session_factory=factory, sweep_interval_s=0.01)
+    async with factory.session(ctx_admin) as session:
+        assert await sweeper.sweep_once(session) == 0
+
+    # 2. If append_activity raises inside savepoint, lease deletion still succeeds
+    expired_time = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5)
+    async with factory.session(ctx_admin) as session:
+        session.add(
+            IssueLease(
+                workspace_id=admin.workspace_id,
+                issue_id=issue_id,
+                principal_id=admin.id,
+                fencing_token=1,
+                expires_at=expired_time,
+                created_at=expired_time,
+                updated_at=expired_time,
+                heartbeat_at=expired_time,
+            )
+        )
+        await session.commit()
+
+    async with factory.session(ctx_admin) as session:
+        orig_execute = session.execute
+
+        async def _fail_activity(stmt: object, *args: object, **kwargs: object) -> object:
+            if "append_activity" in str(stmt):
+                msg = "simulated activity failure"
+                raise RuntimeError(msg)
+            return await orig_execute(stmt, *args, **kwargs)
+
+        session.execute = _fail_activity
+        purged = await sweeper.sweep_once(session)
+        await session.commit()
+        assert purged == 1
+
+    async with factory.session(ctx_admin) as session:
+        assert await get_active_lease(session, issue_id) is None
+
+    # 3. run() loop exercises poll, error branch, and clean cancellation via stop_event
+    stop_event = asyncio.Event()
+
+    class _FailingFactory:
+        @asynccontextmanager
+        async def session(self, _ctx: RLSContext) -> AsyncIterator[object]:
+            stop_event.set()
+            if stop_event.is_set():
+                msg = "simulated poll failure"
+                raise RuntimeError(msg)
+            yield MagicMock()
+
+    loop_sweeper = LeaseExpirySweeper(
+        session_factory=cast("Any", _FailingFactory()),
+        sweep_interval_s=0.001,
+    )
+    await asyncio.wait_for(loop_sweeper.run(stop_event), timeout=2.0)
+
+    stop_ok = asyncio.Event()
+    ok_session = MagicMock()
+    ok_session.commit = AsyncMock()
+
+    class _OkFactory:
+        @asynccontextmanager
+        async def session(self, _ctx: RLSContext) -> AsyncIterator[object]:
+            stop_ok.set()
+            yield ok_session
+
+    ok_sweeper = LeaseExpirySweeper(
+        session_factory=cast("Any", _OkFactory()),
+        sweep_interval_s=0.001,
+    )
+    ok_sweeper.sweep_once = AsyncMock(return_value=0)  # type: ignore[method-assign]
+    await asyncio.wait_for(ok_sweeper.run(stop_ok), timeout=2.0)

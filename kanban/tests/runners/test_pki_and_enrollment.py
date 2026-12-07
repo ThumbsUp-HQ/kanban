@@ -26,7 +26,7 @@ from kanban.runners.pki import (
 from kanban.security.keys import KeyMaterial
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     import httpx
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -560,3 +560,60 @@ def test_csr_crypto_and_policy_rejections() -> None:
     )
     issued_bc = validate_and_sign_csr(leaf_bc_csr, ws_id, "pool", uuid.uuid4(), km)
     assert issued_bc.client_cert_sha256
+
+
+async def test_enroll_remote_runner_concurrent_token_race_returns_401(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify enroll returns 401 RUNNER_TOKEN_INVALID if token is consumed mid-flight."""
+    admin = await make_user("runner_race_adm", workspace_role="WORKSPACE_ADMIN")
+    await _enroll_totp(api_env.seed, admin.id)
+    c_admin = as_principal(admin, aal_level=2)
+    tok_resp = await c_admin.post(
+        "/api/v1/admin/agent-runners/enrollment-tokens",
+        json={"pool_slug": "race-pool"},
+    )
+    assert tok_resp.status_code == 201
+    token = tok_resp.json()["enrollment_token"]
+
+    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
+    orig_sf = app.state.session_factory
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    class _RaceSessionFactory:
+        @asynccontextmanager
+        async def session(self, ctx: object) -> AsyncIterator[object]:
+            async with orig_sf.session(ctx) as real_sess:
+                orig_exec = real_sess.execute
+
+                async def _exec(stmt: object, *a: object, **kw: object) -> object:
+                    if "enroll_remote_runner_with_id" in str(stmt):
+                        from unittest.mock import MagicMock  # noqa: PLC0415
+
+                        res = MagicMock()
+                        res.first.return_value = None
+                        return res
+                    return await orig_exec(stmt, *a, **kw)
+
+                monkeypatch.setattr(real_sess, "execute", _exec)
+                yield real_sess
+
+    app.state.session_factory = _RaceSessionFactory()
+    try:
+        ec_key = ec.generate_private_key(ec.SECP256R1())
+        csr_pem = _generate_csr(ec_key, cn="race-runner")
+        enroll_resp = await api_env.client.post(
+            "/api/v1/agent-runners/enroll",
+            json={
+                "enrollment_token": token,
+                "hostname": "race-node",
+                "csr_pem": csr_pem,
+            },
+        )
+        assert enroll_resp.status_code == 401
+        assert enroll_resp.json()["code"] == "RUNNER_TOKEN_INVALID"
+    finally:
+        app.state.session_factory = orig_sf

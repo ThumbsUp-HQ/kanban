@@ -120,6 +120,34 @@ class LocalAdminLoginService:
         ws_res = (await session.execute(ws_stmt)).first()
         return ws_res[0] if ws_res is not None else uuid.UUID(int=0)
 
+    async def _rehash_password(
+        self,
+        session: AsyncSession,
+        principal_id: uuid.UUID,
+        password: str,
+        pepper: bytes,
+        target_hash: str,
+    ) -> None:
+        """Persist upgraded Argon2 hash while temporarily binding verified principal."""
+        new_hash = await hash_password(password, pepper, timeout_seconds=self._timeout_seconds)
+        prev_pid = (
+            await session.execute(text("SELECT current_setting('app.principal_id', true)"))
+        ).scalar_one_or_none() or "00000000-0000-0000-0000-000000000000"
+        await session.execute(
+            text("SELECT set_config('app.principal_id', :pid, true)"),
+            {"pid": str(principal_id)},
+        )
+        try:
+            await session.execute(
+                text("SELECT kb_auth.local_set_password_hash(:pid, :hash, :expected)"),
+                {"pid": principal_id, "hash": new_hash, "expected": target_hash},
+            )
+        finally:
+            await session.execute(
+                text("SELECT set_config('app.principal_id', :prev_pid, true)"),
+                {"prev_pid": prev_pid},
+            )
+
     async def login(  # noqa: PLR0913
         self,
         session: AsyncSession,
@@ -170,13 +198,7 @@ class LocalAdminLoginService:
 
         if card_ok and candidate_ok and verified and principal_id is not None:
             if needs_rehash(target_hash):
-                new_hash = await hash_password(
-                    password, pepper, timeout_seconds=self._timeout_seconds
-                )
-                await session.execute(
-                    text("SELECT kb_auth.local_set_password_hash(:pid, :hash)"),
-                    {"pid": principal_id, "hash": new_hash},
-                )
+                await self._rehash_password(session, principal_id, password, pepper, target_hash)
 
             await self._rate_limiter.reset(AUTH_LOGIN_ACCOUNT, account_key)
 

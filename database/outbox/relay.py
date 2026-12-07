@@ -242,7 +242,7 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
     root.setLevel(logging.INFO)
     root.addHandler(handler)
 
-    pg_dsn = os.environ.get("DATABASE_URL")
+    pg_dsn = os.environ.get("KANBAN_RELAY_DATABASE_URL") or os.environ.get("DATABASE_URL")
     if not pg_dsn:
         pg_dsn = build_dsn(
             database=os.environ.get("KB_TEST_PGDATABASE", "kanban"),

@@ -1,0 +1,3393 @@
+diff --git a/database/bootstrap/roles.sql b/database/bootstrap/roles.sql
+index 7c224ac8..f7da74ad 100644
+--- a/database/bootstrap/roles.sql
++++ b/database/bootstrap/roles.sql
+@@ -6,6 +6,8 @@ BEGIN
+     CREATE ROLE kanban_app LOGIN; END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rls_reader') THEN
+     CREATE ROLE app_rls_reader LOGIN; END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
++    CREATE ROLE kanban_relay LOGIN; END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kb_infra_owner') THEN
+     CREATE ROLE kb_infra_owner NOLOGIN NOINHERIT NOBYPASSRLS; END IF;
+ END $$;
+@@ -14,9 +16,11 @@ ALTER ROLE kanban_migrator NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPAS
+ ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
++ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ GRANT kb_infra_owner TO kanban_migrator;
+ GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
++GRANT USAGE ON SCHEMA public TO kanban_relay;
+ 
+ DO $$
+ BEGIN
+diff --git a/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql b/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql
+new file mode 100644
+index 00000000..d82cfce3
+--- /dev/null
++++ b/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql
+@@ -0,0 +1,645 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Revert KAN-746 (SEC-DBRLS-003): Restore exact p6_39 SECURITY DEFINER RPC
++-- definitions and ACL grants. Cluster-global role kanban_relay is left intact
++-- with no remaining outbox grants to avoid cross-database role drop failures.
++
++-- ---------------------------------------------------------------------------
++-- 6. Restore kanban_app EXECUTE on outbox relay RPCs
++-- ---------------------------------------------------------------------------
++DO $$
++BEGIN
++    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
++        REVOKE ALL ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone) FROM kanban_relay;
++        REVOKE ALL ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone) FROM kanban_relay;
++        REVOKE ALL ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone) FROM kanban_relay;
++    END IF;
++END $$;
++
++GRANT EXECUTE ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone) TO kanban_app;
++GRANT EXECUTE ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone) TO kanban_app;
++GRANT EXECUTE ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone) TO kanban_app;
++
++-- ---------------------------------------------------------------------------
++-- 5. Revert find_repo_binding_by_url_for_webhook and drop normalize helper
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.find_repo_binding_by_url_for_webhook(p_url_pattern text)
++RETURNS TABLE(
++    id uuid,
++    workspace_id uuid,
++    project_id uuid,
++    slug text,
++    remote_url text,
++    default_ref text,
++    access_mode text,
++    credential_dek_kid text,
++    wrapped_webhook_secret bytea,
++    webhook_secret_dek_kid text,
++    ssh_known_hosts text,
++    created_by uuid
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++BEGIN
++    RETURN QUERY
++    SELECT b.id, b.workspace_id, b.project_id, b.slug, b.remote_url, b.default_ref,
++           b.access_mode, b.credential_dek_kid, b.wrapped_webhook_secret,
++           b.webhook_secret_dek_kid, b.ssh_known_hosts, b.created_by
++    FROM project_repo_bindings b
++    WHERE b.remote_url ILIKE '%' || p_url_pattern || '%'
++    LIMIT 1;
++END;
++$$;
++
++ALTER FUNCTION public.find_repo_binding_by_url_for_webhook(text) OWNER TO kanban_migrator;
++GRANT EXECUTE ON FUNCTION public.find_repo_binding_by_url_for_webhook(text) TO kanban_app;
++
++DROP FUNCTION IF EXISTS public.normalize_scm_repo_url(text);
++
++-- ---------------------------------------------------------------------------
++-- 4. Revert setup_consume_and_create_admin & append_activity to p6_26 / p6_06
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.append_activity(
++    p_workspace_id uuid,
++    p_object_id uuid,
++    p_object_type object_kind,
++    p_actor_id uuid,
++    p_event_type text,
++    p_payload jsonb DEFAULT '{}'::jsonb,
++    p_encryption_ver smallint DEFAULT 0,
++    p_payload_ciphertext bytea DEFAULT NULL::bytea,
++    p_payload_nonce bytea DEFAULT NULL::bytea,
++    p_payload_aad_sha256 bytea DEFAULT NULL::bytea,
++    p_id uuid DEFAULT NULL::uuid
++)
++RETURNS uuid
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_id uuid;
++BEGIN
++    INSERT INTO public.activity_records (
++        id, workspace_id, object_id, object_type, actor_id, event_type, payload,
++        encryption_ver, payload_ciphertext, payload_nonce, payload_aad_sha256
++    ) VALUES (
++        COALESCE(p_id, public.uuidv7()),
++        p_workspace_id, p_object_id, p_object_type, p_actor_id, p_event_type, COALESCE(p_payload, '{}'::jsonb),
++        COALESCE(p_encryption_ver, 0::smallint), p_payload_ciphertext, p_payload_nonce, p_payload_aad_sha256
++    ) RETURNING id INTO v_id;
++
++    RETURN v_id;
++END;
++$$;
++
++ALTER FUNCTION public.append_activity(
++    uuid, uuid, object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) OWNER TO kanban_migrator;
++GRANT EXECUTE ON FUNCTION public.append_activity(
++    uuid, uuid, object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) TO kanban_app, kb_auth_owner;
++
++CREATE OR REPLACE FUNCTION kb_auth.setup_consume_and_create_admin(
++    p_token_hmac bytea,
++    p_username text,
++    p_display_name text,
++    p_email text,
++    p_password_hash text
++)
++RETURNS TABLE(
++    principal_id uuid,
++    workspace_id uuid,
++    local_card_id uuid
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_token_id uuid;
++    v_workspace_id uuid;
++    v_principal_id uuid;
++    v_card_id uuid;
++BEGIN
++    PERFORM pg_advisory_xact_lock(hashtextextended('kb_setup_claim', 0));
++
++    IF EXISTS (SELECT 1 FROM users LIMIT 1) THEN
++        RETURN;
++    END IF;
++
++    UPDATE setup_claim_tokens
++    SET consumed_at = clock_timestamp()
++    WHERE token_hmac = p_token_hmac
++      AND consumed_at IS NULL
++      AND revoked_at IS NULL
++      AND expires_at > clock_timestamp()
++    RETURNING id INTO v_token_id;
++
++    IF v_token_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT id INTO v_workspace_id
++    FROM workspaces
++    ORDER BY created_at ASC
++    LIMIT 1;
++
++    IF v_workspace_id IS NULL THEN
++        v_workspace_id := uuidv7();
++        INSERT INTO workspaces (id, slug, name, trash_retention_days, icon_type, icon_emoji)
++        VALUES (v_workspace_id, 'default', 'General', 30, 'emoji', '👍');
++    END IF;
++
++    SELECT id INTO v_card_id
++    FROM auth_provider_cards
++    WHERE slug = 'local-admin';
++
++    IF v_card_id IS NULL THEN
++        v_card_id := uuidv7();
++        INSERT INTO auth_provider_cards (
++            id, workspace_id, provider_kind, slug, display_name, button_subtext,
++            icon_preset, is_enabled, sort_rank, auto_provision_users,
++            allowed_email_domains, public_config
++        ) VALUES (
++            v_card_id, v_workspace_id, 'LOCAL_ADMIN', 'local-admin', 'Local Admin',
++            'Username and password', 'key', TRUE, '0001', FALSE, '{}', '{}'::jsonb
++        );
++    ELSE
++        UPDATE auth_provider_cards SET is_enabled = TRUE WHERE id = v_card_id;
++    END IF;
++
++    v_principal_id := uuidv7();
++
++    INSERT INTO principals (id, workspace_id, principal_type, status, display_name, created_at)
++    VALUES (v_principal_id, v_workspace_id, 'USER', 'ACTIVE', p_display_name, clock_timestamp());
++
++    INSERT INTO objects (
++        id, object_type, workspace_id, project_id, canonical_key,
++        display_title, created_by_id, created_at
++    ) VALUES (
++        v_principal_id, 'user'::object_kind, v_workspace_id, NULL, p_username,
++        p_display_name, v_principal_id, clock_timestamp()
++    );
++
++    INSERT INTO users (id, object_type, principal_type, workspace_id, email)
++    VALUES (v_principal_id, 'user'::object_kind, 'USER', v_workspace_id, p_email);
++
++    INSERT INTO local_admin_credentials (
++        principal_id, username, password_hash, pepper_kid, updated_at
++    ) VALUES (
++        v_principal_id, p_username, p_password_hash, 'pepper-v1', clock_timestamp()
++    );
++
++    INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++    VALUES (uuidv7(), v_workspace_id, v_principal_id, 'SERVER_ADMIN', 'server', NULL);
++
++    UPDATE setup_claim_tokens
++    SET consumed_by_principal_id = v_principal_id
++    WHERE id = v_token_id;
++
++    PERFORM append_activity(
++        v_workspace_id,
++        v_principal_id,
++        'user'::object_kind,
++        v_principal_id,
++        'FIRST_BOOT_SETUP_CLAIMED',
++        jsonb_build_object('username', p_username, 'email', p_email)
++    );
++
++    RETURN QUERY SELECT v_principal_id, v_workspace_id, v_card_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) TO kanban_app;
++
++DROP FUNCTION IF EXISTS public.append_activity_internal(
++    uuid, uuid, object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++);
++
++-- ---------------------------------------------------------------------------
++-- 3. Revert kb_auth.local_set_password_hash to 2-arg p2_04 definition
++-- ---------------------------------------------------------------------------
++DROP FUNCTION IF EXISTS kb_auth.local_set_password_hash(uuid, text, text);
++
++CREATE OR REPLACE FUNCTION kb_auth.local_set_password_hash(p_principal uuid, p_hash text)
++RETURNS void
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++BEGIN
++    UPDATE local_admin_credentials
++    SET password_hash = p_hash,
++        updated_at = clock_timestamp()
++    WHERE principal_id = p_principal;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.local_set_password_hash(uuid, text) OWNER TO kb_auth_owner;
++GRANT EXECUTE ON FUNCTION kb_auth.local_set_password_hash(uuid, text) TO kanban_app;
++
++-- ---------------------------------------------------------------------------
++-- 2. Revert workspace RPCs to p6_26 / p6_15 definitions
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION kb_auth.workspace_set_icon(
++    p_workspace_id uuid,
++    p_principal_id uuid,
++    p_icon_type text,
++    p_icon_emoji text DEFAULT NULL::text,
++    p_icon_storage_key text DEFAULT NULL::text,
++    p_icon_content_type text DEFAULT NULL::text,
++    p_icon_sha256 bytea DEFAULT NULL::bytea
++)
++RETURNS TABLE(workspace_id uuid, name text, slug text, icon_type text, icon_emoji text, icon_sha256 bytea)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++BEGIN
++    IF p_workspace_id IS NULL OR p_principal_id IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    IF NOT EXISTS (SELECT 1 FROM kb_auth.workspace_get_icon(p_workspace_id, p_principal_id)) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    IF NOT kb_auth.workspace_is_admin(p_workspace_id, p_principal_id) THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_CAPABILITY';
++    END IF;
++
++    RETURN QUERY
++    UPDATE public.workspaces w
++    SET icon_type = p_icon_type,
++        icon_emoji = CASE WHEN p_icon_type = 'emoji' THEN p_icon_emoji ELSE NULL END,
++        icon_storage_key = CASE WHEN p_icon_type = 'image' THEN p_icon_storage_key ELSE NULL END,
++        icon_content_type = CASE WHEN p_icon_type = 'image' THEN p_icon_content_type ELSE NULL END,
++        icon_sha256 = CASE WHEN p_icon_type = 'image' THEN p_icon_sha256 ELSE NULL END,
++        updated_at = clock_timestamp()
++    WHERE w.id = p_workspace_id
++    RETURNING w.id, w.name, w.slug, w.icon_type, w.icon_emoji, w.icon_sha256;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_auth.workspace_is_admin(p_workspace_id uuid, p_principal_id uuid)
++RETURNS boolean
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_is_admin BOOLEAN := FALSE;
++BEGIN
++    IF p_workspace_id IS NULL OR p_principal_id IS NULL THEN
++        RETURN FALSE;
++    END IF;
++
++    SELECT (
++        app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1
++            FROM role_bindings rb
++            JOIN principals p_self ON p_self.id = rb.principal_id
++            WHERE rb.principal_id = p_principal_id
++              AND rb.role = 'SERVER_ADMIN'
++              AND p_self.status = 'ACTIVE'
++        )
++        OR EXISTS (
++            SELECT 1
++            FROM role_bindings rb
++            JOIN principals p ON p.id = rb.principal_id
++            WHERE rb.workspace_id = p_workspace_id
++              AND rb.role IN ('WORKSPACE_ADMIN', 'SERVER_ADMIN')
++              AND p.status = 'ACTIVE'
++              AND (
++                  p.id = p_principal_id
++                  OR EXISTS (
++                      SELECT 1
++                      FROM user_identities ui_caller
++                      JOIN user_identities ui_target
++                        ON ui_target.auth_card_id = ui_caller.auth_card_id
++                       AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++                      WHERE ui_caller.principal_id = p_principal_id
++                        AND ui_target.principal_id = p.id
++                  )
++              )
++        )
++    ) INTO v_is_admin;
++
++    RETURN COALESCE(v_is_admin, FALSE);
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_is_admin(uuid, uuid) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_is_admin(uuid, uuid) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_is_admin(uuid, uuid) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_auth.workspace_get_icon(p_workspace_id uuid, p_principal_id uuid)
++RETURNS TABLE(workspace_id uuid, icon_type text, icon_emoji text, icon_storage_key text, icon_content_type text, icon_sha256 bytea)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_is_member BOOLEAN := FALSE;
++BEGIN
++    IF p_workspace_id IS NULL OR p_principal_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT (
++        app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1
++            FROM role_bindings rb
++            JOIN principals p_self ON p_self.id = rb.principal_id
++            WHERE rb.principal_id = p_principal_id
++              AND rb.role = 'SERVER_ADMIN'
++              AND p_self.status = 'ACTIVE'
++        )
++        OR EXISTS (
++            SELECT 1
++            FROM principals p
++            LEFT JOIN role_bindings rb
++              ON rb.workspace_id = p.workspace_id
++             AND rb.principal_id = p.id
++            WHERE p.workspace_id = p_workspace_id
++              AND p.status = 'ACTIVE'
++              AND (
++                  p.id = p_principal_id
++                  OR rb.principal_id = p_principal_id
++                  OR EXISTS (
++                      SELECT 1
++                      FROM user_identities ui_caller
++                      JOIN user_identities ui_target
++                        ON ui_target.auth_card_id = ui_caller.auth_card_id
++                       AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++                      WHERE ui_caller.principal_id = p_principal_id
++                        AND ui_target.principal_id = p.id
++                  )
++              )
++        )
++    ) INTO v_is_member;
++
++    IF NOT COALESCE(v_is_member, FALSE) THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT
++        w.id,
++        w.icon_type,
++        w.icon_emoji,
++        w.icon_storage_key,
++        w.icon_content_type,
++        w.icon_sha256
++    FROM public.workspaces w
++    WHERE w.id = p_workspace_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_get_icon(uuid, uuid) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_get_icon(uuid, uuid) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_get_icon(uuid, uuid) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION public.kb_auth_create_workspace(
++    p_name text,
++    p_slug text,
++    p_creator_principal_id uuid,
++    p_icon_type text DEFAULT 'letters'::text,
++    p_icon_emoji text DEFAULT NULL::text
++)
++RETURNS TABLE(workspace_id uuid, principal_id uuid)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_new_ws_id UUID := uuidv7();
++    v_new_principal_id UUID := uuidv7();
++    v_email TEXT;
++    v_display_name TEXT;
++    v_ckey TEXT;
++    v_is_server_admin BOOLEAN := FALSE;
++    v_ws_admin_role_id UUID;
++    v_sys_admin_role_id UUID;
++    v_icon_type TEXT := COALESCE(p_icon_type, 'letters');
++    v_icon_emoji TEXT;
++BEGIN
++    IF v_icon_type NOT IN ('letters', 'emoji') THEN
++        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_TYPE';
++    END IF;
++    IF v_icon_type = 'emoji' THEN
++        IF p_icon_emoji IS NULL OR octet_length(p_icon_emoji) NOT BETWEEN 1 AND 32 THEN
++            RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_EMOJI';
++        END IF;
++        v_icon_emoji := p_icon_emoji;
++    ELSE
++        IF p_icon_emoji IS NOT NULL THEN
++            RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_EMOJI';
++        END IF;
++        v_icon_emoji := NULL;
++    END IF;
++
++    IF EXISTS (SELECT 1 FROM workspaces WHERE slug = p_slug) THEN
++        RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'WORKSPACE_SLUG_CONFLICT';
++    END IF;
++
++    SELECT u.email, p.display_name, o.canonical_key
++    INTO v_email, v_display_name, v_ckey
++    FROM users u
++    JOIN principals p ON p.id = u.id
++    JOIN objects o ON o.id = u.id
++    WHERE u.id = p_creator_principal_id;
++
++    IF v_email IS NULL THEN
++        v_email := 'admin@local.kanban';
++    END IF;
++    IF v_display_name IS NULL THEN
++        v_display_name := 'Workspace Admin';
++    END IF;
++    IF v_ckey IS NULL THEN
++        v_ckey := 'usr-' || substr(replace(v_new_principal_id::text, '-', ''), 1, 12);
++    END IF;
++
++    INSERT INTO workspaces (id, slug, name, icon_type, icon_emoji)
++    VALUES (v_new_ws_id, p_slug, p_name, v_icon_type, v_icon_emoji);
++
++    PERFORM register_object('user'::object_kind, v_new_ws_id, NULL, v_ckey, v_display_name, v_new_principal_id, v_new_principal_id);
++
++    INSERT INTO principals (id, principal_type, workspace_id, display_name, status)
++    VALUES (v_new_principal_id, 'USER', v_new_ws_id, v_display_name, 'ACTIVE');
++
++    INSERT INTO users (id, object_type, principal_type, workspace_id, email)
++    VALUES (v_new_principal_id, 'user', 'USER', v_new_ws_id, v_email);
++
++    PERFORM seed_workspace_rbac_roles(v_new_ws_id);
++
++    INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++    VALUES (uuidv7(), v_new_ws_id, v_new_principal_id, 'WORKSPACE_ADMIN', 'workspace', NULL);
++
++    SELECT rbac_roles.id INTO v_ws_admin_role_id
++    FROM rbac_roles
++    WHERE rbac_roles.workspace_id = v_new_ws_id AND rbac_roles.slug = 'workspace-admin';
++    IF v_ws_admin_role_id IS NOT NULL THEN
++        INSERT INTO principal_role_labels (workspace_id, principal_id, role_id, project_id)
++        VALUES (v_new_ws_id, v_new_principal_id, v_ws_admin_role_id, NULL)
++        ON CONFLICT DO NOTHING;
++    END IF;
++
++    SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) INTO v_is_server_admin;
++    IF v_is_server_admin THEN
++        INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++        VALUES (uuidv7(), v_new_ws_id, v_new_principal_id, 'SERVER_ADMIN', 'server', NULL);
++
++        SELECT rbac_roles.id INTO v_sys_admin_role_id
++        FROM rbac_roles
++        WHERE rbac_roles.workspace_id = v_new_ws_id AND rbac_roles.slug = 'system-admin';
++        IF v_sys_admin_role_id IS NOT NULL THEN
++            INSERT INTO principal_role_labels (workspace_id, principal_id, role_id, project_id)
++            VALUES (v_new_ws_id, v_new_principal_id, v_sys_admin_role_id, NULL)
++            ON CONFLICT DO NOTHING;
++        END IF;
++    END IF;
++
++    PERFORM rebuild_effective_access_for_workspace(v_new_ws_id);
++
++    RETURN QUERY SELECT v_new_ws_id, v_new_principal_id;
++END;
++$$;
++
++ALTER FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) TO kanban_app, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION public.kb_auth_switch_workspace(
++    p_target_workspace_id uuid,
++    p_caller_principal_id uuid
++)
++RETURNS TABLE(workspace_id uuid, principal_id uuid)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_target_ws workspaces%ROWTYPE;
++    v_target_pid UUID;
++    v_is_server_admin BOOLEAN := FALSE;
++    v_email TEXT;
++    v_display_name TEXT;
++    v_ckey TEXT;
++BEGIN
++    SELECT * INTO v_target_ws FROM workspaces WHERE id = p_target_workspace_id;
++    IF NOT FOUND THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    SELECT (
++        app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1 FROM role_bindings rb
++            WHERE rb.principal_id = p_caller_principal_id AND rb.role = 'SERVER_ADMIN'
++        )
++    ) INTO v_is_server_admin;
++
++    SELECT p.id INTO v_target_pid
++    FROM principals p
++    WHERE p.id = p_caller_principal_id
++      AND p.workspace_id = p_target_workspace_id
++      AND p.status = 'ACTIVE';
++
++    IF v_target_pid IS NULL THEN
++        SELECT rb.principal_id INTO v_target_pid
++        FROM role_bindings rb
++        JOIN principals p ON p.id = rb.principal_id
++        WHERE rb.workspace_id = p_target_workspace_id
++          AND rb.principal_id = p_caller_principal_id
++          AND p.status = 'ACTIVE'
++        LIMIT 1;
++    END IF;
++
++    IF v_target_pid IS NULL THEN
++        SELECT ui_target.principal_id INTO v_target_pid
++        FROM user_identities ui_caller
++        JOIN user_identities ui_target
++          ON ui_target.auth_card_id = ui_caller.auth_card_id
++         AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++        JOIN principals p ON p.id = ui_target.principal_id
++        WHERE ui_caller.principal_id = p_caller_principal_id
++          AND p.workspace_id = p_target_workspace_id
++          AND p.status = 'ACTIVE'
++        LIMIT 1;
++    END IF;
++
++    IF v_target_pid IS NULL AND v_is_server_admin THEN
++        SELECT u.email, p.display_name INTO v_email, v_display_name
++        FROM users u JOIN principals p ON p.id = u.id
++        WHERE u.id = p_caller_principal_id;
++
++        IF v_email IS NOT NULL THEN
++            SELECT p.id INTO v_target_pid
++            FROM principals p
++            JOIN users u ON u.id = p.id
++            WHERE p.workspace_id = p_target_workspace_id
++              AND lower(u.email) = lower(v_email)
++              AND p.status = 'ACTIVE'
++            LIMIT 1;
++        END IF;
++
++        IF v_target_pid IS NULL THEN
++            v_target_pid := uuidv7();
++            IF v_email IS NULL THEN v_email := 'server-admin@local.kanban'; END IF;
++            IF v_display_name IS NULL THEN v_display_name := 'Server Admin'; END IF;
++            v_ckey := 'usr-' || substr(replace(v_target_pid::text, '-', ''), 1, 12);
++
++            PERFORM register_object('user'::object_kind, p_target_workspace_id, NULL, v_ckey, v_display_name, v_target_pid, v_target_pid);
++
++            INSERT INTO principals (id, principal_type, workspace_id, display_name, status)
++            VALUES (v_target_pid, 'USER', p_target_workspace_id, v_display_name, 'ACTIVE');
++
++            INSERT INTO users (id, object_type, principal_type, workspace_id, email)
++            VALUES (v_target_pid, 'user', 'USER', p_target_workspace_id, v_email);
++
++            INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++            VALUES (uuidv7(), p_target_workspace_id, v_target_pid, 'SERVER_ADMIN', 'server', NULL);
++        END IF;
++    END IF;
++
++    IF v_target_pid IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
++    IF v_is_server_admin THEN
++        PERFORM kb_auth_ensure_server_admin_role(p_target_workspace_id, v_target_pid);
++    END IF;
++
++    RETURN QUERY SELECT p_target_workspace_id, v_target_pid;
++END;
++$$;
++
++ALTER FUNCTION public.kb_auth_switch_workspace(uuid, uuid) OWNER TO kanban_migrator;
++GRANT EXECUTE ON FUNCTION public.kb_auth_switch_workspace(uuid, uuid) TO kanban_app;
++
++-- ---------------------------------------------------------------------------
++-- 1. Drop helper runner functions and restore grants on internal RPCs
++-- ---------------------------------------------------------------------------
++DROP FUNCTION IF EXISTS public.enroll_remote_runner_with_id(
++    bytea, uuid, text, bytea, timestamp with time zone, jsonb
++);
++DROP FUNCTION IF EXISTS public.peek_runner_enrollment_token(bytea);
++
++GRANT EXECUTE ON FUNCTION public.register_remote_runner(
++    uuid, uuid, text, text, bytea, timestamp with time zone, jsonb, uuid
++) TO kanban_app;
++GRANT EXECUTE ON FUNCTION public.kb_auth_ensure_server_admin_role(uuid, uuid) TO kanban_app;
+diff --git a/database/migrations/sql/p6_40_harden_security_definer_rpcs.up.sql b/database/migrations/sql/p6_40_harden_security_definer_rpcs.up.sql
+new file mode 100644
+index 00000000..a85102cd
+--- /dev/null
++++ b/database/migrations/sql/p6_40_harden_security_definer_rpcs.up.sql
+@@ -0,0 +1,1017 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- KAN-746 (SEC-DBRLS-003): Harden unchecked SECURITY DEFINER RPCs owned by
++-- kanban_migrator (BYPASSRLS) and kb_auth_owner, and isolate outbox relay RPCs
++-- to dedicated role kanban_relay.
++
++-- ---------------------------------------------------------------------------
++-- 0. Ensure isolated kanban_relay role exists with strict NOBYPASSRLS attributes
++-- ---------------------------------------------------------------------------
++DO $$
++DECLARE
++    v_is_super boolean;
++    v_bypass_rls boolean;
++BEGIN
++    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
++        CREATE ROLE kanban_relay WITH LOGIN NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
++    ELSE
++        SELECT rolsuper, rolbypassrls
++        INTO v_is_super, v_bypass_rls
++        FROM pg_roles
++        WHERE rolname = 'kanban_relay';
++        IF COALESCE(v_is_super, TRUE) OR COALESCE(v_bypass_rls, TRUE) THEN
++            RAISE EXCEPTION 'Existing role kanban_relay must be NOSUPERUSER NOBYPASSRLS';
++        END IF;
++    END IF;
++END $$;
++
++GRANT USAGE ON SCHEMA public TO kanban_relay;
++
++-- ---------------------------------------------------------------------------
++-- 1. Revoke direct kanban_app execution on internal privilege/registration RPCs
++-- ---------------------------------------------------------------------------
++REVOKE ALL ON FUNCTION public.kb_auth_ensure_server_admin_role(uuid, uuid)
++    FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.kb_auth_ensure_server_admin_role(uuid, uuid)
++    TO kanban_migrator;
++
++REVOKE ALL ON FUNCTION public.register_remote_runner(
++    uuid, uuid, text, text, bytea, timestamp with time zone, jsonb, uuid
++) FROM PUBLIC, kanban_app, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.register_remote_runner(
++    uuid, uuid, text, text, bytea, timestamp with time zone, jsonb, uuid
++) TO kanban_migrator;
++
++-- Non-consuming enrollment token peek + atomic token-validated runner enrollment
++CREATE OR REPLACE FUNCTION public.peek_runner_enrollment_token(p_token_sha256 bytea)
++RETURNS TABLE(token_id uuid, workspace_id uuid, pool_slug text)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++BEGIN
++    IF p_token_sha256 IS NULL OR octet_length(p_token_sha256) <> 32 THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT t.id, t.workspace_id, t.pool_slug
++    FROM public.remote_runner_enrollment_tokens t
++    WHERE t.token_sha256 = p_token_sha256
++      AND t.consumed_at IS NULL
++      AND t.expires_at > clock_timestamp();
++END;
++$$;
++
++ALTER FUNCTION public.peek_runner_enrollment_token(bytea) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.peek_runner_enrollment_token(bytea) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.peek_runner_enrollment_token(bytea) TO kanban_app, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION public.enroll_remote_runner_with_id(
++    p_token_sha256 bytea,
++    p_runner_id uuid,
++    p_hostname text,
++    p_client_cert_sha256 bytea,
++    p_cert_expires_at timestamp with time zone,
++    p_capabilities_json jsonb DEFAULT '{}'::jsonb
++)
++RETURNS TABLE(runner_id uuid, workspace_id uuid, pool_slug text)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_token_id uuid;
++    v_workspace_id uuid;
++    v_pool_slug text;
++BEGIN
++    IF p_token_sha256 IS NULL OR octet_length(p_token_sha256) <> 32 OR p_runner_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    UPDATE public.remote_runner_enrollment_tokens
++    SET consumed_at = clock_timestamp()
++    WHERE token_sha256 = p_token_sha256
++      AND consumed_at IS NULL
++      AND expires_at > clock_timestamp()
++    RETURNING id, remote_runner_enrollment_tokens.workspace_id, remote_runner_enrollment_tokens.pool_slug
++    INTO v_token_id, v_workspace_id, v_pool_slug;
++
++    IF v_token_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    PERFORM public.register_remote_runner(
++        p_runner_id,
++        v_workspace_id,
++        v_pool_slug,
++        p_hostname,
++        p_client_cert_sha256,
++        p_cert_expires_at,
++        COALESCE(p_capabilities_json, '{}'::jsonb),
++        v_token_id
++    );
++
++    runner_id := p_runner_id;
++    workspace_id := v_workspace_id;
++    pool_slug := v_pool_slug;
++    RETURN NEXT;
++END;
++$$;
++
++ALTER FUNCTION public.enroll_remote_runner_with_id(
++    bytea, uuid, text, bytea, timestamp with time zone, jsonb
++) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.enroll_remote_runner_with_id(
++    bytea, uuid, text, bytea, timestamp with time zone, jsonb
++) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.enroll_remote_runner_with_id(
++    bytea, uuid, text, bytea, timestamp with time zone, jsonb
++) TO kanban_app, kanban_migrator;
++
++-- ---------------------------------------------------------------------------
++-- 2. Bind caller principal == app_current_principal_id() in workspace RPCs
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.kb_auth_switch_workspace(
++    p_target_workspace_id uuid,
++    p_caller_principal_id uuid
++)
++RETURNS TABLE(workspace_id uuid, principal_id uuid)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_target_ws workspaces%ROWTYPE;
++    v_target_pid UUID;
++    v_is_server_admin BOOLEAN := FALSE;
++    v_email TEXT;
++    v_display_name TEXT;
++    v_ckey TEXT;
++BEGIN
++    IF p_caller_principal_id IS NULL
++       OR p_caller_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
++       OR public.app_current_principal_id() IS DISTINCT FROM p_caller_principal_id THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'CALLER_PRINCIPAL_MISMATCH';
++    END IF;
++
++    IF NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NOT NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
++    SELECT * INTO v_target_ws FROM public.workspaces WHERE id = p_target_workspace_id;
++    IF NOT FOUND THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    -- Respect credential boundary GUCs from app_principal_has_role (SEC-DBRLS-001)
++    SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) INTO v_is_server_admin;
++
++    -- 1. Check direct principal match in target workspace
++    SELECT p.id INTO v_target_pid
++    FROM public.principals p
++    WHERE p.id = p_caller_principal_id
++      AND p.workspace_id = p_target_workspace_id
++      AND p.status = 'ACTIVE';
++
++    -- 1b. Check direct role binding in target workspace
++    IF v_target_pid IS NULL THEN
++        SELECT rb.principal_id INTO v_target_pid
++        FROM public.role_bindings rb
++        JOIN public.principals p ON p.id = rb.principal_id
++        WHERE rb.workspace_id = p_target_workspace_id
++          AND rb.principal_id = p_caller_principal_id
++          AND p.status = 'ACTIVE'
++        LIMIT 1;
++    END IF;
++
++    -- 2. Check verified identity provenance match via user_identities (same auth card + subject)
++    IF v_target_pid IS NULL THEN
++        SELECT ui_target.principal_id INTO v_target_pid
++        FROM public.user_identities ui_caller
++        JOIN public.user_identities ui_target
++          ON ui_target.auth_card_id = ui_caller.auth_card_id
++         AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++        JOIN public.principals p ON p.id = ui_target.principal_id
++        WHERE ui_caller.principal_id = p_caller_principal_id
++          AND p.workspace_id = p_target_workspace_id
++          AND p.status = 'ACTIVE'
++        LIMIT 1;
++    END IF;
++
++    -- 3. If genuine server admin and no target principal, find or auto-provision
++    IF v_target_pid IS NULL AND v_is_server_admin THEN
++        SELECT u.email, p.display_name INTO v_email, v_display_name
++        FROM public.users u JOIN public.principals p ON p.id = u.id
++        WHERE u.id = p_caller_principal_id;
++
++        IF v_email IS NOT NULL THEN
++            SELECT p.id INTO v_target_pid
++            FROM public.principals p
++            JOIN public.users u ON u.id = p.id
++            WHERE p.workspace_id = p_target_workspace_id
++              AND lower(u.email) = lower(v_email)
++              AND p.status = 'ACTIVE'
++            LIMIT 1;
++        END IF;
++
++        IF v_target_pid IS NULL THEN
++            v_target_pid := public.uuidv7();
++            IF v_email IS NULL THEN v_email := 'server-admin@local.kanban'; END IF;
++            IF v_display_name IS NULL THEN v_display_name := 'Server Admin'; END IF;
++            v_ckey := 'usr-' || substr(replace(v_target_pid::text, '-', ''), 1, 12);
++
++            PERFORM public.register_object(
++                'user'::public.object_kind,
++                p_target_workspace_id,
++                NULL,
++                v_ckey,
++                v_display_name,
++                v_target_pid,
++                v_target_pid
++            );
++
++            INSERT INTO public.principals (id, principal_type, workspace_id, display_name, status)
++            VALUES (v_target_pid, 'USER', p_target_workspace_id, v_display_name, 'ACTIVE');
++
++            INSERT INTO public.users (id, object_type, principal_type, workspace_id, email)
++            VALUES (v_target_pid, 'user', 'USER', p_target_workspace_id, v_email);
++
++            INSERT INTO public.role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++            VALUES (public.uuidv7(), p_target_workspace_id, v_target_pid, 'SERVER_ADMIN', 'server', NULL);
++        END IF;
++    END IF;
++
++    IF v_target_pid IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
++    -- If caller is a verified server admin, ensure SERVER_ADMIN role exists on target principal
++    IF v_is_server_admin THEN
++        PERFORM public.kb_auth_ensure_server_admin_role(p_target_workspace_id, v_target_pid);
++    END IF;
++
++    RETURN QUERY SELECT p_target_workspace_id, v_target_pid;
++END;
++$$;
++
++ALTER FUNCTION public.kb_auth_switch_workspace(uuid, uuid) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.kb_auth_switch_workspace(uuid, uuid) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.kb_auth_switch_workspace(uuid, uuid) TO kanban_app, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION public.kb_auth_create_workspace(
++    p_name text,
++    p_slug text,
++    p_creator_principal_id uuid,
++    p_icon_type text DEFAULT 'letters'::text,
++    p_icon_emoji text DEFAULT NULL::text
++)
++RETURNS TABLE(workspace_id uuid, principal_id uuid)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_new_ws_id UUID := public.uuidv7();
++    v_new_principal_id UUID := public.uuidv7();
++    v_email TEXT;
++    v_display_name TEXT;
++    v_ckey TEXT;
++    v_is_server_admin BOOLEAN := FALSE;
++    v_ws_admin_role_id UUID;
++    v_sys_admin_role_id UUID;
++    v_icon_type TEXT := COALESCE(p_icon_type, 'letters');
++    v_icon_emoji TEXT;
++BEGIN
++    IF p_creator_principal_id IS NULL
++       OR p_creator_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
++       OR public.app_current_principal_id() IS DISTINCT FROM p_creator_principal_id THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'CALLER_PRINCIPAL_MISMATCH';
++    END IF;
++
++    IF NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NOT NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
++    END IF;
++
++    IF v_icon_type NOT IN ('letters', 'emoji') THEN
++        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_TYPE';
++    END IF;
++    IF v_icon_type = 'emoji' THEN
++        IF p_icon_emoji IS NULL OR octet_length(p_icon_emoji) NOT BETWEEN 1 AND 32 THEN
++            RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_EMOJI';
++        END IF;
++        v_icon_emoji := p_icon_emoji;
++    ELSE
++        IF p_icon_emoji IS NOT NULL THEN
++            RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_ICON_EMOJI';
++        END IF;
++        v_icon_emoji := NULL;
++    END IF;
++
++    IF EXISTS (SELECT 1 FROM public.workspaces WHERE slug = p_slug) THEN
++        RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'WORKSPACE_SLUG_CONFLICT';
++    END IF;
++
++    SELECT u.email, p.display_name, o.canonical_key
++    INTO v_email, v_display_name, v_ckey
++    FROM public.users u
++    JOIN public.principals p ON p.id = u.id
++    JOIN public.objects o ON o.id = u.id
++    WHERE u.id = p_creator_principal_id;
++
++    IF v_email IS NULL THEN
++        v_email := 'admin@local.kanban';
++    END IF;
++    IF v_display_name IS NULL THEN
++        v_display_name := 'Workspace Admin';
++    END IF;
++    IF v_ckey IS NULL THEN
++        v_ckey := 'usr-' || substr(replace(v_new_principal_id::text, '-', ''), 1, 12);
++    END IF;
++
++    -- 1. Create workspace with icon fields
++    INSERT INTO public.workspaces (id, slug, name, icon_type, icon_emoji)
++    VALUES (v_new_ws_id, p_slug, p_name, v_icon_type, v_icon_emoji);
++
++    -- 2. Register user object in new workspace
++    PERFORM public.register_object(
++        'user'::public.object_kind,
++        v_new_ws_id,
++        NULL,
++        v_ckey,
++        v_display_name,
++        v_new_principal_id,
++        v_new_principal_id
++    );
++
++    -- 3. Create principal
++    INSERT INTO public.principals (id, principal_type, workspace_id, display_name, status)
++    VALUES (v_new_principal_id, 'USER', v_new_ws_id, v_display_name, 'ACTIVE');
++
++    -- 4. Create user record
++    INSERT INTO public.users (id, object_type, principal_type, workspace_id, email)
++    VALUES (v_new_principal_id, 'user', 'USER', v_new_ws_id, v_email);
++
++    -- 5. Seed RBAC roles for the new workspace
++    PERFORM public.seed_workspace_rbac_roles(v_new_ws_id);
++
++    -- 6. Bind WORKSPACE_ADMIN role & label
++    INSERT INTO public.role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++    VALUES (public.uuidv7(), v_new_ws_id, v_new_principal_id, 'WORKSPACE_ADMIN', 'workspace', NULL);
++
++    SELECT rbac_roles.id INTO v_ws_admin_role_id
++    FROM public.rbac_roles
++    WHERE rbac_roles.workspace_id = v_new_ws_id AND rbac_roles.slug = 'workspace-admin';
++    IF v_ws_admin_role_id IS NOT NULL THEN
++        INSERT INTO public.principal_role_labels (workspace_id, principal_id, role_id, project_id)
++        VALUES (v_new_ws_id, v_new_principal_id, v_ws_admin_role_id, NULL)
++        ON CONFLICT DO NOTHING;
++    END IF;
++
++    -- Check if caller is SERVER_ADMIN (subject to credential boundary GUCs)
++    SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) INTO v_is_server_admin;
++    IF v_is_server_admin THEN
++        INSERT INTO public.role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++        VALUES (public.uuidv7(), v_new_ws_id, v_new_principal_id, 'SERVER_ADMIN', 'server', NULL);
++
++        SELECT rbac_roles.id INTO v_sys_admin_role_id
++        FROM public.rbac_roles
++        WHERE rbac_roles.workspace_id = v_new_ws_id AND rbac_roles.slug = 'system-admin';
++        IF v_sys_admin_role_id IS NOT NULL THEN
++            INSERT INTO public.principal_role_labels (workspace_id, principal_id, role_id, project_id)
++            VALUES (v_new_ws_id, v_new_principal_id, v_sys_admin_role_id, NULL)
++            ON CONFLICT DO NOTHING;
++        END IF;
++    END IF;
++
++    PERFORM public.rebuild_effective_access_for_workspace(v_new_ws_id);
++
++    RETURN QUERY SELECT v_new_ws_id, v_new_principal_id;
++END;
++$$;
++
++ALTER FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.kb_auth_create_workspace(text, text, uuid, text, text) TO kanban_app, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION kb_auth.workspace_get_icon(p_workspace_id uuid, p_principal_id uuid)
++RETURNS TABLE(
++    workspace_id uuid,
++    icon_type text,
++    icon_emoji text,
++    icon_storage_key text,
++    icon_content_type text,
++    icon_sha256 bytea
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_is_member BOOLEAN := FALSE;
++BEGIN
++    IF p_principal_id IS NULL
++       OR p_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
++       OR public.app_current_principal_id() IS DISTINCT FROM p_principal_id THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'CALLER_PRINCIPAL_MISMATCH';
++    END IF;
++
++    IF p_workspace_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT (
++        public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1
++            FROM public.principals p
++            LEFT JOIN public.role_bindings rb
++              ON rb.workspace_id = p.workspace_id
++             AND rb.principal_id = p.id
++            WHERE p.workspace_id = p_workspace_id
++              AND p.status = 'ACTIVE'
++              AND (
++                  p.id = p_principal_id
++                  OR rb.principal_id = p_principal_id
++                  OR EXISTS (
++                      SELECT 1
++                      FROM public.user_identities ui_caller
++                      JOIN public.user_identities ui_target
++                        ON ui_target.auth_card_id = ui_caller.auth_card_id
++                       AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++                      WHERE ui_caller.principal_id = p_principal_id
++                        AND ui_target.principal_id = p.id
++                  )
++              )
++        )
++    ) INTO v_is_member;
++
++    IF NOT COALESCE(v_is_member, FALSE) THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT
++        w.id,
++        w.icon_type,
++        w.icon_emoji,
++        w.icon_storage_key,
++        w.icon_content_type,
++        w.icon_sha256
++    FROM public.workspaces w
++    WHERE w.id = p_workspace_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_get_icon(uuid, uuid) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_get_icon(uuid, uuid) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_get_icon(uuid, uuid) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_auth.workspace_is_admin(p_workspace_id uuid, p_principal_id uuid)
++RETURNS boolean
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_is_admin BOOLEAN := FALSE;
++BEGIN
++    IF p_principal_id IS NULL
++       OR p_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
++       OR public.app_current_principal_id() IS DISTINCT FROM p_principal_id THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'CALLER_PRINCIPAL_MISMATCH';
++    END IF;
++
++    IF p_workspace_id IS NULL THEN
++        RETURN FALSE;
++    END IF;
++
++    SELECT (
++        public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        OR EXISTS (
++            SELECT 1
++            FROM public.role_bindings rb
++            JOIN public.principals p ON p.id = rb.principal_id
++            WHERE rb.workspace_id = p_workspace_id
++              AND rb.role IN ('WORKSPACE_ADMIN', 'SERVER_ADMIN')
++              AND p.status = 'ACTIVE'
++              AND (
++                  p.id = p_principal_id
++                  OR EXISTS (
++                      SELECT 1
++                      FROM public.user_identities ui_caller
++                      JOIN public.user_identities ui_target
++                        ON ui_target.auth_card_id = ui_caller.auth_card_id
++                       AND ui_target.immutable_subject_id = ui_caller.immutable_subject_id
++                      WHERE ui_caller.principal_id = p_principal_id
++                        AND ui_target.principal_id = p.id
++                  )
++              )
++        )
++    ) INTO v_is_admin;
++
++    RETURN COALESCE(v_is_admin, FALSE);
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_is_admin(uuid, uuid) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_is_admin(uuid, uuid) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_is_admin(uuid, uuid) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION kb_auth.workspace_set_icon(
++    p_workspace_id uuid,
++    p_principal_id uuid,
++    p_icon_type text,
++    p_icon_emoji text DEFAULT NULL::text,
++    p_icon_storage_key text DEFAULT NULL::text,
++    p_icon_content_type text DEFAULT NULL::text,
++    p_icon_sha256 bytea DEFAULT NULL::bytea
++)
++RETURNS TABLE(
++    workspace_id uuid,
++    name text,
++    slug text,
++    icon_type text,
++    icon_emoji text,
++    icon_sha256 bytea
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++BEGIN
++    IF p_principal_id IS NULL
++       OR p_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
++       OR public.app_current_principal_id() IS DISTINCT FROM p_principal_id THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'CALLER_PRINCIPAL_MISMATCH';
++    END IF;
++
++    IF p_workspace_id IS NULL THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    IF NOT EXISTS (SELECT 1 FROM kb_auth.workspace_get_icon(p_workspace_id, p_principal_id)) THEN
++        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'WORKSPACE_NOT_FOUND';
++    END IF;
++
++    IF NOT kb_auth.workspace_is_admin(p_workspace_id, p_principal_id) THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_CAPABILITY';
++    END IF;
++
++    RETURN QUERY
++    UPDATE public.workspaces w
++    SET icon_type = p_icon_type,
++        icon_emoji = CASE WHEN p_icon_type = 'emoji' THEN p_icon_emoji ELSE NULL END,
++        icon_storage_key = CASE WHEN p_icon_type = 'image' THEN p_icon_storage_key ELSE NULL END,
++        icon_content_type = CASE WHEN p_icon_type = 'image' THEN p_icon_content_type ELSE NULL END,
++        icon_sha256 = CASE WHEN p_icon_type = 'image' THEN p_icon_sha256 ELSE NULL END,
++        updated_at = clock_timestamp()
++    WHERE w.id = p_workspace_id
++    RETURNING w.id, w.name, w.slug, w.icon_type, w.icon_emoji, w.icon_sha256;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION kb_auth.workspace_set_icon(uuid, uuid, text, text, text, text, bytea) TO kanban_app;
++
++-- ---------------------------------------------------------------------------
++-- 3. Require SERVER_ADMIN+AAL2, bounded WORKSPACE_ADMIN+AAL2, or verified self
++--    in kb_auth.local_set_password_hash
++-- ---------------------------------------------------------------------------
++DROP FUNCTION IF EXISTS kb_auth.local_set_password_hash(uuid, text);
++
++CREATE OR REPLACE FUNCTION kb_auth.local_set_password_hash(
++    p_principal uuid,
++    p_hash text,
++    p_expected_current_hash text DEFAULT NULL::text
++)
++RETURNS void
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_target_ws uuid;
++    v_target_status text;
++    v_current_hash text;
++    v_target_is_server_admin boolean := FALSE;
++    v_aal integer := 0;
++    v_aal_text text;
++    v_authorized boolean := FALSE;
++BEGIN
++    IF p_principal IS NULL OR p_hash IS NULL OR length(btrim(p_hash)) = 0 THEN
++        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'INVALID_PASSWORD_HASH_ARGS';
++    END IF;
++
++    IF EXISTS (
++        SELECT 1 FROM pg_roles r
++        WHERE r.rolname = session_user
++          AND (r.rolsuper OR r.rolbypassrls)
++    ) THEN
++        v_authorized := TRUE;
++    ELSE
++        IF NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NOT NULL THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'PASSWORD_UPDATE_FORBIDDEN';
++        END IF;
++
++        v_aal_text := NULLIF(current_setting('app.aal_level', true), '');
++        IF v_aal_text ~ '^[0-9]+$' THEN
++            v_aal := v_aal_text::integer;
++        END IF;
++
++        SELECT p.workspace_id, p.status::text, lac.password_hash
++        INTO v_target_ws, v_target_status, v_current_hash
++        FROM public.principals p
++        LEFT JOIN public.local_admin_credentials lac ON lac.principal_id = p.id
++        WHERE p.id = p_principal;
++
++        SELECT EXISTS (
++            SELECT 1
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = p_principal
++              AND rb.role = 'SERVER_ADMIN'
++        ) INTO v_target_is_server_admin;
++
++        -- Authorized paths for kanban_app:
++        -- (a) SERVER_ADMIN + AAL2
++        -- (b) WORKSPACE_ADMIN + AAL2 on a non-SERVER_ADMIN principal in current workspace
++        -- (c) Self-service / verified password rehash without credential scope restrictions
++        v_authorized := (
++            (public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) AND v_aal >= 2)
++            OR (
++                NOT COALESCE(v_target_is_server_admin, FALSE)
++                AND v_target_ws IS NOT NULL
++                AND v_target_ws = public.app_current_workspace_id()
++                AND public.app_principal_has_role(NULL, ARRAY['WORKSPACE_ADMIN'])
++                AND v_aal >= 2
++            )
++            OR (
++                p_principal = public.app_current_principal_id()
++                AND p_principal <> '00000000-0000-0000-0000-000000000000'::uuid
++                AND COALESCE(v_target_status, '') = 'ACTIVE'
++                AND NULLIF(current_setting('app.credential_capability_mask', true), '') IS NULL
++                AND NULLIF(current_setting('app.credential_projects', true), '') IS NULL
++                AND NULLIF(current_setting('app.credential_workspaces', true), '') IS NULL
++                AND p_expected_current_hash IS NOT NULL
++                AND v_current_hash IS NOT NULL
++                AND p_expected_current_hash = v_current_hash
++            )
++        );
++    END IF;
++
++    IF NOT COALESCE(v_authorized, FALSE) THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'PASSWORD_UPDATE_FORBIDDEN';
++    END IF;
++
++    UPDATE public.local_admin_credentials
++    SET password_hash = p_hash,
++        updated_at = clock_timestamp()
++    WHERE principal_id = p_principal;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.local_set_password_hash(uuid, text, text) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.local_set_password_hash(uuid, text, text) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION kb_auth.local_set_password_hash(uuid, text, text) TO kanban_app;
++
++-- ---------------------------------------------------------------------------
++-- 4. Restore workspace and actor invariants in append_activity(...)
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.append_activity_internal(
++    p_workspace_id uuid,
++    p_object_id uuid,
++    p_object_type public.object_kind,
++    p_actor_id uuid,
++    p_event_type text,
++    p_payload jsonb DEFAULT '{}'::jsonb,
++    p_encryption_ver smallint DEFAULT 0,
++    p_payload_ciphertext bytea DEFAULT NULL::bytea,
++    p_payload_nonce bytea DEFAULT NULL::bytea,
++    p_payload_aad_sha256 bytea DEFAULT NULL::bytea,
++    p_id uuid DEFAULT NULL::uuid
++)
++RETURNS uuid
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_id uuid;
++BEGIN
++    INSERT INTO public.activity_records (
++        id, workspace_id, object_id, object_type, actor_id, event_type, payload,
++        encryption_ver, payload_ciphertext, payload_nonce, payload_aad_sha256
++    ) VALUES (
++        COALESCE(p_id, public.uuidv7()),
++        p_workspace_id, p_object_id, p_object_type, p_actor_id, p_event_type,
++        COALESCE(p_payload, '{}'::jsonb),
++        COALESCE(p_encryption_ver, 0::smallint),
++        p_payload_ciphertext, p_payload_nonce, p_payload_aad_sha256
++    ) RETURNING id INTO v_id;
++
++    RETURN v_id;
++END;
++$$;
++
++ALTER FUNCTION public.append_activity_internal(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.append_activity_internal(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.append_activity_internal(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) TO kb_auth_owner, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION kb_auth.setup_consume_and_create_admin(
++    p_token_hmac bytea,
++    p_username text,
++    p_display_name text,
++    p_email text,
++    p_password_hash text
++)
++RETURNS TABLE(
++    principal_id uuid,
++    workspace_id uuid,
++    local_card_id uuid
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_token_id uuid;
++    v_workspace_id uuid;
++    v_principal_id uuid;
++    v_card_id uuid;
++BEGIN
++    PERFORM pg_advisory_xact_lock(hashtextextended('kb_setup_claim', 0));
++
++    IF EXISTS (SELECT 1 FROM users LIMIT 1) THEN
++        RETURN;
++    END IF;
++
++    UPDATE setup_claim_tokens
++    SET consumed_at = clock_timestamp()
++    WHERE token_hmac = p_token_hmac
++      AND consumed_at IS NULL
++      AND revoked_at IS NULL
++      AND expires_at > clock_timestamp()
++    RETURNING id INTO v_token_id;
++
++    IF v_token_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT id INTO v_workspace_id
++    FROM workspaces
++    ORDER BY created_at ASC
++    LIMIT 1;
++
++    IF v_workspace_id IS NULL THEN
++        v_workspace_id := uuidv7();
++        INSERT INTO workspaces (id, slug, name, trash_retention_days, icon_type, icon_emoji)
++        VALUES (v_workspace_id, 'default', 'General', 30, 'emoji', '👍');
++    END IF;
++
++    SELECT id INTO v_card_id
++    FROM auth_provider_cards
++    WHERE slug = 'local-admin';
++
++    IF v_card_id IS NULL THEN
++        v_card_id := uuidv7();
++        INSERT INTO auth_provider_cards (
++            id, workspace_id, provider_kind, slug, display_name, button_subtext,
++            icon_preset, is_enabled, sort_rank, auto_provision_users,
++            allowed_email_domains, public_config
++        ) VALUES (
++            v_card_id, v_workspace_id, 'LOCAL_ADMIN', 'local-admin', 'Local Admin',
++            'Username and password', 'key', TRUE, '0001', FALSE, '{}', '{}'::jsonb
++        );
++    ELSE
++        UPDATE auth_provider_cards SET is_enabled = TRUE WHERE id = v_card_id;
++    END IF;
++
++    v_principal_id := uuidv7();
++
++    INSERT INTO principals (id, workspace_id, principal_type, status, display_name, created_at)
++    VALUES (v_principal_id, v_workspace_id, 'USER', 'ACTIVE', p_display_name, clock_timestamp());
++
++    INSERT INTO objects (
++        id, object_type, workspace_id, project_id, canonical_key,
++        display_title, created_by_id, created_at
++    ) VALUES (
++        v_principal_id, 'user'::object_kind, v_workspace_id, NULL, p_username,
++        p_display_name, v_principal_id, clock_timestamp()
++    );
++
++    INSERT INTO users (id, object_type, principal_type, workspace_id, email)
++    VALUES (v_principal_id, 'user'::object_kind, 'USER', v_workspace_id, p_email);
++
++    INSERT INTO local_admin_credentials (
++        principal_id, username, password_hash, pepper_kid, updated_at
++    ) VALUES (
++        v_principal_id, p_username, p_password_hash, 'pepper-v1', clock_timestamp()
++    );
++
++    INSERT INTO role_bindings (id, workspace_id, principal_id, role, scope_type, project_id)
++    VALUES (uuidv7(), v_workspace_id, v_principal_id, 'SERVER_ADMIN', 'server', NULL);
++
++    UPDATE setup_claim_tokens
++    SET consumed_by_principal_id = v_principal_id
++    WHERE id = v_token_id;
++
++    PERFORM public.append_activity_internal(
++        v_workspace_id,
++        v_principal_id,
++        'user'::object_kind,
++        v_principal_id,
++        'FIRST_BOOT_SETUP_CLAIMED',
++        jsonb_build_object('username', p_username, 'email', p_email)
++    );
++
++    RETURN QUERY SELECT v_principal_id, v_workspace_id, v_card_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.setup_consume_and_create_admin(bytea, text, text, text, text) TO kanban_app;
++
++CREATE OR REPLACE FUNCTION public.append_activity(
++    p_workspace_id uuid,
++    p_object_id uuid,
++    p_object_type public.object_kind,
++    p_actor_id uuid,
++    p_event_type text,
++    p_payload jsonb DEFAULT '{}'::jsonb,
++    p_encryption_ver smallint DEFAULT 0,
++    p_payload_ciphertext bytea DEFAULT NULL::bytea,
++    p_payload_nonce bytea DEFAULT NULL::bytea,
++    p_payload_aad_sha256 bytea DEFAULT NULL::bytea,
++    p_id uuid DEFAULT NULL::uuid
++)
++RETURNS uuid
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_id uuid;
++BEGIN
++    IF NOT EXISTS (
++        SELECT 1 FROM pg_roles r
++        WHERE r.rolname = session_user
++          AND (r.rolsuper OR r.rolbypassrls)
++    ) THEN
++        IF p_workspace_id IS NULL
++           OR p_workspace_id = '00000000-0000-0000-0000-000000000000'::uuid
++           OR p_workspace_id IS DISTINCT FROM public.app_current_workspace_id() THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'ACTIVITY_WORKSPACE_MISMATCH';
++        END IF;
++
++        IF p_actor_id IS NOT NULL AND (
++            p_actor_id = '00000000-0000-0000-0000-000000000000'::uuid
++            OR public.app_current_principal_id() IS DISTINCT FROM p_actor_id
++        ) THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'ACTIVITY_ACTOR_MISMATCH';
++        END IF;
++    END IF;
++
++    INSERT INTO public.activity_records (
++        id, workspace_id, object_id, object_type, actor_id, event_type, payload,
++        encryption_ver, payload_ciphertext, payload_nonce, payload_aad_sha256
++    ) VALUES (
++        COALESCE(p_id, public.uuidv7()),
++        p_workspace_id, p_object_id, p_object_type, p_actor_id, p_event_type,
++        COALESCE(p_payload, '{}'::jsonb),
++        COALESCE(p_encryption_ver, 0::smallint),
++        p_payload_ciphertext, p_payload_nonce, p_payload_aad_sha256
++    ) RETURNING id INTO v_id;
++
++    RETURN v_id;
++END;
++$$;
++
++ALTER FUNCTION public.append_activity(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.append_activity(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.append_activity(
++    uuid, uuid, public.object_kind, uuid, text, jsonb, smallint, bytea, bytea, bytea, uuid
++) TO kanban_app, kb_auth_owner;
++
++-- ---------------------------------------------------------------------------
++-- 5. Exact normalized URL match in find_repo_binding_by_url_for_webhook
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.normalize_scm_repo_url(p_url text)
++RETURNS text
++LANGUAGE plpgsql
++IMMUTABLE
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_clean text;
++BEGIN
++    IF p_url IS NULL THEN
++        RETURN NULL;
++    END IF;
++
++    v_clean := lower(btrim(p_url));
++    IF v_clean = '' THEN
++        RETURN NULL;
++    END IF;
++
++    -- Reject LIKE wildcard/escape characters
++    IF position('%' IN v_clean) > 0 OR position('\' IN v_clean) > 0 THEN
++        RETURN NULL;
++    END IF;
++
++    IF v_clean ~ '^https?://' THEN
++        v_clean := regexp_replace(v_clean, '^https?://(?:[^/@]+@)?', '');
++    ELSIF v_clean ~ '^ssh://' THEN
++        v_clean := regexp_replace(v_clean, '^ssh://(?:[^/@]+@)?', '');
++    ELSIF v_clean ~ '^git@' THEN
++        v_clean := regexp_replace(v_clean, '^git@([^:/]+):', '\1/');
++    ELSE
++        RETURN NULL;
++    END IF;
++
++    v_clean := rtrim(v_clean, '/');
++    v_clean := regexp_replace(v_clean, '\.git$', '');
++    v_clean := rtrim(v_clean, '/');
++
++    IF v_clean !~ '^[^/]+/.+' THEN
++        RETURN NULL;
++    END IF;
++
++    RETURN v_clean;
++END;
++$$;
++
++ALTER FUNCTION public.normalize_scm_repo_url(text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.normalize_scm_repo_url(text) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.normalize_scm_repo_url(text) TO kanban_app, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION public.find_repo_binding_by_url_for_webhook(p_url_pattern text)
++RETURNS TABLE(
++    id uuid,
++    workspace_id uuid,
++    project_id uuid,
++    slug text,
++    remote_url text,
++    default_ref text,
++    access_mode text,
++    credential_dek_kid text,
++    wrapped_webhook_secret bytea,
++    webhook_secret_dek_kid text,
++    ssh_known_hosts text,
++    created_by uuid
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path TO 'pg_catalog', 'public'
++AS $$
++DECLARE
++    v_norm text := public.normalize_scm_repo_url(p_url_pattern);
++BEGIN
++    IF v_norm IS NULL THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT b.id, b.workspace_id, b.project_id, b.slug, b.remote_url, b.default_ref,
++           b.access_mode, b.credential_dek_kid, b.wrapped_webhook_secret,
++           b.webhook_secret_dek_kid, b.ssh_known_hosts, b.created_by
++    FROM public.project_repo_bindings b
++    WHERE public.normalize_scm_repo_url(b.remote_url) = v_norm
++    ORDER BY b.id ASC
++    LIMIT 1;
++END;
++$$;
++
++ALTER FUNCTION public.find_repo_binding_by_url_for_webhook(text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.find_repo_binding_by_url_for_webhook(text) FROM PUBLIC, app_rls_reader;
++GRANT EXECUTE ON FUNCTION public.find_repo_binding_by_url_for_webhook(text) TO kanban_app, kanban_migrator;
++
++-- ---------------------------------------------------------------------------
++-- 6. Isolate outbox relay RPCs strictly to kanban_relay (+ kanban_migrator)
++-- ---------------------------------------------------------------------------
++REVOKE ALL ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone)
++    FROM PUBLIC, kanban_app, app_rls_reader;
++REVOKE ALL ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone)
++    FROM PUBLIC, kanban_app, app_rls_reader;
++REVOKE ALL ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone)
++    FROM PUBLIC, kanban_app, app_rls_reader;
++
++GRANT EXECUTE ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone)
++    TO kanban_relay, kanban_migrator;
++GRANT EXECUTE ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone)
++    TO kanban_relay, kanban_migrator;
++GRANT EXECUTE ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone)
++    TO kanban_relay, kanban_migrator;
+diff --git a/database/migrations/versions/p6_40_harden_security_definer_rpcs.py b/database/migrations/versions/p6_40_harden_security_definer_rpcs.py
+new file mode 100644
+index 00000000..e7b35172
+--- /dev/null
++++ b/database/migrations/versions/p6_40_harden_security_definer_rpcs.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
++
++Revision ID: p6_40_harden_security_definer_rpcs
++Revises: p6_39_mcp_api_keys_personal_rls
++Create Date: 2026-12-07 17:25:23.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_40_harden_security_definer_rpcs"
++down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_40_harden_security_definer_rpcs migration."""
++    execute_sql_file("p6_40_harden_security_definer_rpcs.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_40_harden_security_definer_rpcs migration."""
++    execute_sql_file("p6_40_harden_security_definer_rpcs.down.sql")
+diff --git a/database/outbox/relay.py b/database/outbox/relay.py
+index 7518242b..e6fe9c0b 100644
+--- a/database/outbox/relay.py
++++ b/database/outbox/relay.py
+@@ -242,7 +242,7 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
+     root.setLevel(logging.INFO)
+     root.addHandler(handler)
+ 
+-    pg_dsn = os.environ.get("DATABASE_URL")
++    pg_dsn = os.environ.get("KANBAN_RELAY_DATABASE_URL") or os.environ.get("DATABASE_URL")
+     if not pg_dsn:
+         pg_dsn = build_dsn(
+             database=os.environ.get("KB_TEST_PGDATABASE", "kanban"),
+diff --git a/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py b/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py
+new file mode 100644
+index 00000000..562ad810
+--- /dev/null
++++ b/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py
+@@ -0,0 +1,77 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_40_harden_security_definer_rpcs."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_40_harden_security_definer_rpcs_migration_lifecycle() -> None:
++    """Verify p6_40 upgrade, downgrade, and re-upgrade enforce ACLs and helpers cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_40_harden_security_definer_rpcs")
++        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
++
++        # 1. Upgrade to p6_40_harden_security_definer_rpcs
++        await harness.upgrade("p6_40_harden_security_definer_rpcs")
++
++        # Verify new helper functions & kanban_relay role exist with expected ACLs
++        relay_role = await harness.fetch(
++            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'kanban_relay'"
++        )
++        assert len(relay_role) == 1
++        assert relay_role[0]["rolsuper"] is False
++        assert relay_role[0]["rolbypassrls"] is False
++
++        acl_rows = await harness.fetch(
++            "SELECT p.proname, "
++            "  has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS app_exec, "
++            "  has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS relay_exec "
++            "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
++            "WHERE n.nspname = 'public' "
++            "  AND p.proname IN ("
++            "    'kb_auth_ensure_server_admin_role', 'register_remote_runner', "
++            "    'peek_runner_enrollment_token', 'enroll_remote_runner_with_id', "
++            "    'normalize_scm_repo_url', 'claim_outbox_batch', "
++            "    'mark_outbox_published', 'mark_outbox_failed'"
++            "  )"
++        )
++        by_name = {r["proname"]: r for r in acl_rows}
++        assert by_name["kb_auth_ensure_server_admin_role"]["app_exec"] is False
++        assert by_name["register_remote_runner"]["app_exec"] is False
++        assert by_name["peek_runner_enrollment_token"]["app_exec"] is True
++        assert by_name["enroll_remote_runner_with_id"]["app_exec"] is True
++        assert by_name["claim_outbox_batch"]["app_exec"] is False
++        assert by_name["claim_outbox_batch"]["relay_exec"] is True
++        assert by_name["mark_outbox_published"]["app_exec"] is False
++        assert by_name["mark_outbox_published"]["relay_exec"] is True
++        assert by_name["mark_outbox_failed"]["app_exec"] is False
++        assert by_name["mark_outbox_failed"]["relay_exec"] is True
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        dropped_helpers = await harness.fetch(
++            "SELECT p.proname FROM pg_proc p "
++            "JOIN pg_namespace n ON n.oid = p.pronamespace "
++            "WHERE n.nspname = 'public' "
++            "  AND p.proname IN ("
++            "    'peek_runner_enrollment_token', 'enroll_remote_runner_with_id', "
++            "    'normalize_scm_repo_url'"
++            "  )"
++        )
++        assert dropped_helpers == []
++
++        # 3. Re-upgrade to head
++        await harness.upgrade("p6_40_harden_security_definer_rpcs")
++
++        reup_acl = await harness.fetch(
++            "SELECT p.proname, "
++            "  has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS app_exec "
++            "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
++            "WHERE n.nspname = 'public' AND p.proname = 'claim_outbox_batch'"
++        )
++        assert len(reup_acl) == 1
++        assert reup_acl[0]["app_exec"] is False
+diff --git a/database/tests/test_sec_dbrls_003.py b/database/tests/test_sec_dbrls_003.py
+new file mode 100644
+index 00000000..7ce1330d
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_003.py
+@@ -0,0 +1,745 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-746 (SEC-DBRLS-003).
++
++Covers all 4 mandatory test categories under non-superuser roles (kanban_app,
++kanban_relay, app_rls_reader) with FORCE RLS:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit / Bypass Closure (SEC-DBRLS-003 Negative Security Invariant)
++3. Environment & Mode Compatibility Parity (CredentialBoundary GUCs, kanban_relay)
++4. Resource, Concurrency & Boundary Limits (Runner tokens, SAVEPOINT, malformed GUCs)
++"""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING, Literal
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import SQLAlchemyError
++
++from database.rls.context import RLSContext, bind_rls_context
++from database.tests.test_p1_14_rls_policies import (
++    _create_project,
++    _create_user,
++    _create_workspace,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++ZERO_UUID = uuid.UUID(int=0)
++_HASH_PREFIX = "$argon2id$v=19$m=65536,t=3,p=4$"
++
++
++def _fake_hash(suffix: str) -> str:
++    """Build deterministic synthetic Argon2-shaped digest marker for tests."""
++    return f"{_HASH_PREFIX}{suffix}"
++
++
++async def _bind_clean(
++    session: AsyncSession,
++    *,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    aal_level: int = 1,
++) -> None:
++    """Bind clean RLS GUCs clearing optional credential boundary overrides."""
++    aal_val: Literal[1, 2] = 2 if aal_level == 2 else 1
++    await bind_rls_context(
++        session,
++        RLSContext(
++            principal_id=principal_id,
++            workspace_id=workspace_id,
++            aal_level=aal_val,
++        ),
++    )
++    await session.execute(
++        text(
++            "SELECT set_config('app.ephemeral_project_id', '', true), "
++            "set_config('app.credential_workspaces', '', true), "
++            "set_config('app.credential_projects', '', true), "
++            "set_config('app.credential_capability_mask', '', true)"
++        )
++    )
++
++
++async def _seed_user_with_role(
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    *,
++    role: str,
++    display_name: str = "User",
++) -> uuid.UUID:
++    """Create user and principal in ws_id and grant a single role_binding."""
++    uid, _ = await _create_user(session, ws_id, display_name=display_name)
++    scope_type = "server" if role == "SERVER_ADMIN" else "workspace"
++    await session.execute(
++        text(
++            "INSERT INTO role_bindings "
++            "(id, workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:id, :ws, :pid, :role, :scope, NULL)"
++        ),
++        {
++            "id": uuid.uuid4(),
++            "ws": ws_id,
++            "pid": uid,
++            "role": role,
++            "scope": scope_type,
++        },
++    )
++    return uid
++
++
++async def _seed_local_cred(
++    session: AsyncSession,
++    *,
++    principal_id: uuid.UUID,
++    username: str,
++    digest_value: str,
++) -> None:
++    """Insert a local_admin_credentials row as superuser."""
++    await session.execute(
++        text(
++            "INSERT INTO local_admin_credentials (principal_id, username, password_hash) "
++            "VALUES (:pid, :uname, :phash)"
++        ),
++        {"pid": principal_id, "uname": username, "phash": digest_value},
++    )
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_01a_authorized_workspace_password_and_activity(
++    db_session: AsyncSession,
++) -> None:
++    """Verify workspace, password, and activity RPCs work for authorized callers."""
++    ws_a = await _create_workspace(db_session, slug=f"sec003-a-{uuid.uuid4().hex[:6]}")
++    ws_b = await _create_workspace(db_session, slug=f"sec003-b-{uuid.uuid4().hex[:6]}")
++    server_admin = await _seed_user_with_role(
++        db_session, ws_a, role="SERVER_ADMIN", display_name="SA"
++    )
++    ws_admin = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_ADMIN", display_name="WA"
++    )
++    member = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_MEMBER", display_name="Mem"
++    )
++    await _seed_local_cred(
++        db_session,
++        principal_id=server_admin,
++        username=f"sa_{uuid.uuid4().hex[:6]}",
++        digest_value=_fake_hash("sa_init"),
++    )
++    await _seed_local_cred(
++        db_session,
++        principal_id=member,
++        username=f"mem_{uuid.uuid4().hex[:6]}",
++        digest_value=_fake_hash("mem_init"),
++    )
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=ws_admin, workspace_id=ws_a, aal_level=2)
++
++    assert (
++        await db_session.scalar(
++            text("SELECT kb_auth.workspace_is_admin(:ws, :pid)"),
++            {"ws": ws_a, "pid": ws_admin},
++        )
++    ) is True
++
++    icon_row = (
++        await db_session.execute(
++            text("SELECT * FROM kb_auth.workspace_set_icon(:ws, :pid, 'emoji', '🚀')"),
++            {"ws": ws_a, "pid": ws_admin},
++        )
++    ).first()
++    assert icon_row is not None
++    assert icon_row[4] == "🚀"
++
++    got_icon = (
++        await db_session.execute(
++            text("SELECT * FROM kb_auth.workspace_get_icon(:ws, :pid)"),
++            {"ws": ws_a, "pid": ws_admin},
++        )
++    ).first()
++    assert got_icon is not None
++    assert got_icon[2] == "🚀"
++
++    created_ws = (
++        await db_session.execute(
++            text(
++                "SELECT * FROM kb_auth_create_workspace('Created WS', :slug, :pid, 'letters', NULL)"
++            ),
++            {"slug": f"created-{uuid.uuid4().hex[:6]}", "pid": ws_admin},
++        )
++    ).first()
++    assert created_ws is not None
++
++    # WORKSPACE_ADMIN+AAL2 resets non-server-admin member password in same workspace
++    await db_session.execute(
++        text("SELECT kb_auth.local_set_password_hash(:pid, :h)"),
++        {"pid": member, "h": _fake_hash("wa_reset")},
++    )
++
++    # SERVER_ADMIN+AAL2 switches workspace and resets member password
++    await _bind_clean(db_session, principal_id=server_admin, workspace_id=ws_a, aal_level=2)
++    sw = (
++        await db_session.execute(
++            text("SELECT * FROM kb_auth_switch_workspace(:ws, :pid)"),
++            {"ws": ws_b, "pid": server_admin},
++        )
++    ).first()
++    assert sw is not None
++    assert sw[0] == ws_b
++
++    await db_session.execute(
++        text("SELECT kb_auth.local_set_password_hash(:pid, :h)"),
++        {"pid": member, "h": _fake_hash("sa_reset")},
++    )
++
++    # Member updates own password ONLY with matching p_expected_current_hash
++    await _bind_clean(db_session, principal_id=member, workspace_id=ws_a, aal_level=1)
++    await db_session.execute(
++        text("SELECT kb_auth.local_set_password_hash(:pid, :h, :exp)"),
++        {"pid": member, "h": _fake_hash("mem_self"), "exp": _fake_hash("sa_reset")},
++    )
++
++    act_id = await db_session.scalar(
++        text("SELECT append_activity(:ws, NULL, NULL, :actor, 'HAPPY_EVENT', '{}'::jsonb)"),
++        {"ws": ws_a, "actor": member},
++    )
++    assert act_id is not None
++
++
++@pytest.mark.asyncio
++async def test_01b_authorized_webhook_runner_and_outbox(
++    db_session: AsyncSession,
++) -> None:
++    """Verify normalized webhook match, runner enrollment, and kanban_relay outbox RPCs."""
++    ws_a = await _create_workspace(db_session, slug=f"sec003-w-{uuid.uuid4().hex[:6]}")
++    ws_admin = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_ADMIN", display_name="WA2"
++    )
++    proj_a, _, _ = await _create_project(db_session, ws_a, ws_admin, identifier="SECW")
++
++    binding_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO project_repo_bindings "
++            "(id, workspace_id, project_id, slug, remote_url, default_ref, "
++            " access_mode, wrapped_webhook_secret, webhook_secret_dek_kid, created_by) "
++            "VALUES (:id, :ws, :proj, :slug, 'https://github.com/AcmeOrg/App-Repo.git', "
++            " 'main', 'bare_git_tools', :sec, 'kek-v1', :cby)"
++        ),
++        {
++            "id": binding_id,
++            "ws": ws_a,
++            "proj": proj_a,
++            "slug": f"repo-{uuid.uuid4().hex[:6]}",
++            "sec": b"\x00\x04testsecret",
++            "cby": ws_admin,
++        },
++    )
++
++    token_sha = hashlib.sha256(b"runner-tok-happy").digest()
++    await db_session.execute(
++        text(
++            "INSERT INTO remote_runner_enrollment_tokens "
++            "(id, workspace_id, pool_slug, token_sha256, expires_at, created_by_id) "
++            "VALUES (:id, :ws, 'linux-amd64', :sha, :exp, :cby)"
++        ),
++        {
++            "id": uuid.uuid4(),
++            "ws": ws_a,
++            "sha": token_sha,
++            "exp": datetime.now(UTC) + timedelta(minutes=15),
++            "cby": ws_admin,
++        },
++    )
++
++    outbox_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO outbox_events (id, workspace_id, topic, payload) "
++            "VALUES (:id, :ws, 'issue.created', '{}'::jsonb)"
++        ),
++        {"id": outbox_id, "ws": ws_a},
++    )
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=ws_admin, workspace_id=ws_a, aal_level=1)
++
++    for url_variant in (
++        "https://github.com/AcmeOrg/App-Repo.git",
++        "https://GITHUB.COM/acmeorg/app-repo/",
++        "git@github.com:AcmeOrg/App-Repo.git",
++        "ssh://git@github.com/AcmeOrg/App-Repo.git",
++    ):
++        found = (
++            await db_session.execute(
++                text("SELECT id, workspace_id FROM find_repo_binding_by_url_for_webhook(:u)"),
++                {"u": url_variant},
++            )
++        ).first()
++        assert found is not None, f"Expected normalized match for {url_variant}"
++        assert found[0] == binding_id
++
++    peeked = (
++        await db_session.execute(
++            text("SELECT * FROM peek_runner_enrollment_token(:sha)"),
++            {"sha": token_sha},
++        )
++    ).first()
++    assert peeked is not None
++    assert peeked[1] == ws_a
++
++    runner_id = uuid.uuid4()
++    enrolled = (
++        await db_session.execute(
++            text(
++                "SELECT * FROM enroll_remote_runner_with_id("
++                ":sha, :rid, 'runner-01.local', :cert, :exp, '{}'::jsonb)"
++            ),
++            {
++                "sha": token_sha,
++                "rid": runner_id,
++                "cert": hashlib.sha256(b"cert1").digest(),
++                "exp": datetime.now(UTC) + timedelta(days=30),
++            },
++        )
++    ).first()
++    assert enrolled is not None
++    assert enrolled[0] == runner_id
++
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_relay"))
++    claimed = (await db_session.execute(text("SELECT id FROM claim_outbox_batch(10)"))).all()
++    assert any(r[0] == outbox_id for r in claimed)
++    pub_count = await db_session.scalar(
++        text("SELECT mark_outbox_published(ARRAY[:oid]::uuid[])"),
++        {"oid": outbox_id},
++    )
++    assert pub_count == 1
++    dlq_res = await db_session.scalar(
++        text("SELECT mark_outbox_failed(:oid, 'transient err', 5)"),
++        {"oid": outbox_id},
++    )
++    assert dlq_res is False
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-DBRLS-003 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_02a_exploit_closure_revokes_and_workspace_spoofing(
++    db_session: AsyncSession,
++) -> None:
++    """Prove internal RPC revokes, workspace principal checks, and webhook exact match."""
++    ws_a = await _create_workspace(db_session, slug=f"exp003-a-{uuid.uuid4().hex[:6]}")
++    ws_b = await _create_workspace(db_session, slug=f"exp003-b-{uuid.uuid4().hex[:6]}")
++    server_admin = await _seed_user_with_role(
++        db_session, ws_a, role="SERVER_ADMIN", display_name="SA2"
++    )
++    ws_admin_a = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_ADMIN", display_name="WA2"
++    )
++    member_a = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_MEMBER", display_name="M2A"
++    )
++    member_b = await _seed_user_with_role(
++        db_session, ws_b, role="WORKSPACE_MEMBER", display_name="M2B"
++    )
++    proj_b, _, _ = await _create_project(db_session, ws_b, member_b, identifier="EXPB")
++    await db_session.execute(
++        text(
++            "INSERT INTO project_repo_bindings "
++            "(id, workspace_id, project_id, slug, remote_url, default_ref, "
++            " access_mode, wrapped_webhook_secret, webhook_secret_dek_kid, created_by) "
++            "VALUES (:id, :ws, :proj, :slug, 'https://github.com/VictimOrg/SecretRepo.git', "
++            " 'main', 'bare_git_tools', :sec, 'kek-v1', :cby)"
++        ),
++        {
++            "id": uuid.uuid4(),
++            "ws": ws_b,
++            "proj": proj_b,
++            "slug": f"victim-{uuid.uuid4().hex[:6]}",
++            "sec": b"\x00\x06victim",
++            "cby": member_b,
++        },
++    )
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=member_a, workspace_id=ws_a, aal_level=1)
++
++    with pytest.raises(SQLAlchemyError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT kb_auth_ensure_server_admin_role(:ws, :pid)"),
++                {"ws": ws_a, "pid": member_a},
++            )
++
++    with pytest.raises(SQLAlchemyError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "SELECT register_remote_runner("
++                    ":rid, :ws, 'default', 'evil.host', :cert, :exp, '{}'::jsonb, NULL)"
++                ),
++                {
++                    "rid": uuid.uuid4(),
++                    "ws": ws_b,
++                    "cert": b"\x01" * 32,
++                    "exp": datetime.now(UTC) + timedelta(days=1),
++                },
++            )
++
++    mismatch_cases: list[tuple[str, dict[str, object]]] = [
++        ("SELECT * FROM kb_auth_switch_workspace(:ws, :pid)", {"ws": ws_b, "pid": server_admin}),
++        ("SELECT * FROM kb_auth_switch_workspace(:ws, :pid)", {"ws": ws_a, "pid": ZERO_UUID}),
++        (
++            "SELECT * FROM kb_auth_create_workspace('Evil', :slug, :pid)",
++            {"slug": f"evil-{uuid.uuid4().hex[:6]}", "pid": server_admin},
++        ),
++        ("SELECT * FROM kb_auth.workspace_get_icon(:ws, :pid)", {"ws": ws_b, "pid": member_b}),
++        ("SELECT kb_auth.workspace_is_admin(:ws, :pid)", {"ws": ws_b, "pid": server_admin}),
++        (
++            "SELECT * FROM kb_auth.workspace_set_icon(:ws, :pid, 'letters')",
++            {"ws": ws_a, "pid": ws_admin_a},
++        ),
++    ]
++    for sql, params in mismatch_cases:
++        with pytest.raises(SQLAlchemyError, match="CALLER_PRINCIPAL_MISMATCH"):
++            async with db_session.begin_nested():
++                await db_session.execute(text(sql), params)
++
++    for probe in (
++        "%",
++        "%%",
++        "",
++        "https://",
++        "github.com",
++        "VictimOrg/SecretRepo",
++        "SecretRepo",
++        "https://github.com/VictimOrg/%",
++        "https://github.com/VictimOrg/SecretRepo/extra",
++    ):
++        rows = (
++            await db_session.execute(
++                text("SELECT id FROM find_repo_binding_by_url_for_webhook(:p)"),
++                {"p": probe},
++            )
++        ).all()
++        assert rows == [], f"Probe {probe!r} unexpectedly leaked repo binding rows"
++
++
++@pytest.mark.asyncio
++async def test_02b_exploit_closure_passwords_activity_and_outbox(
++    db_session: AsyncSession,
++) -> None:
++    """Prove password, activity, and outbox isolation close privilege escalation paths."""
++    ws_a = await _create_workspace(db_session, slug=f"exp003b-a-{uuid.uuid4().hex[:6]}")
++    ws_b = await _create_workspace(db_session, slug=f"exp003b-b-{uuid.uuid4().hex[:6]}")
++    server_admin = await _seed_user_with_role(
++        db_session, ws_a, role="SERVER_ADMIN", display_name="SA3"
++    )
++    ws_admin_a = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_ADMIN", display_name="WA3"
++    )
++    member_a = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_MEMBER", display_name="M3A"
++    )
++    member_b = await _seed_user_with_role(
++        db_session, ws_b, role="WORKSPACE_MEMBER", display_name="M3B"
++    )
++    await _seed_local_cred(
++        db_session,
++        principal_id=server_admin,
++        username=f"sa3_{uuid.uuid4().hex[:6]}",
++        digest_value=_fake_hash("sa3_hash"),
++    )
++    await _seed_local_cred(
++        db_session,
++        principal_id=member_a,
++        username=f"m3a_{uuid.uuid4().hex[:6]}",
++        digest_value=_fake_hash("m3a_hash"),
++    )
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=member_a, workspace_id=ws_a, aal_level=1)
++
++    for sql, params in [
++        ("SELECT kb_auth.local_set_password_hash(:pid, 'x')", {"pid": server_admin}),
++        ("SELECT kb_auth.local_set_password_hash(:pid, 'x')", {"pid": member_a}),
++        ("SELECT kb_auth.local_set_password_hash(:pid, 'x', 'bad')", {"pid": member_a}),
++    ]:
++        with pytest.raises(SQLAlchemyError, match="PASSWORD_UPDATE_FORBIDDEN"):
++            async with db_session.begin_nested():
++                await db_session.execute(text(sql), params)
++
++    await _bind_clean(db_session, principal_id=server_admin, workspace_id=ws_a, aal_level=1)
++    with pytest.raises(SQLAlchemyError, match="PASSWORD_UPDATE_FORBIDDEN"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT kb_auth.local_set_password_hash(:pid, 'x')"),
++                {"pid": member_a},
++            )
++
++    await _bind_clean(db_session, principal_id=ws_admin_a, workspace_id=ws_a, aal_level=2)
++    for forbidden_target in (server_admin, member_b):
++        with pytest.raises(SQLAlchemyError, match="PASSWORD_UPDATE_FORBIDDEN"):
++            async with db_session.begin_nested():
++                await db_session.execute(
++                    text("SELECT kb_auth.local_set_password_hash(:pid, 'x')"),
++                    {"pid": forbidden_target},
++                )
++
++    await _bind_clean(db_session, principal_id=member_a, workspace_id=ws_a, aal_level=1)
++    with pytest.raises(SQLAlchemyError, match="ACTIVITY_WORKSPACE_MISMATCH"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT append_activity(:ws, NULL, NULL, NULL, 'FORGED_WS')"),
++                {"ws": ws_b},
++            )
++    with pytest.raises(SQLAlchemyError, match="ACTIVITY_ACTOR_MISMATCH"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT append_activity(:ws, NULL, NULL, :actor, 'FORGED_ACTOR')"),
++                {"ws": ws_a, "actor": ws_admin_a},
++            )
++    with pytest.raises(SQLAlchemyError, match="ACTIVITY_ACTOR_MISMATCH"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT append_activity(:ws, NULL, NULL, :actor, 'ZERO_ACTOR')"),
++                {"ws": ws_a, "actor": ZERO_UUID},
++            )
++
++    await _bind_clean(db_session, principal_id=ZERO_UUID, workspace_id=ZERO_UUID, aal_level=1)
++    with pytest.raises(SQLAlchemyError, match="ACTIVITY_WORKSPACE_MISMATCH"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT append_activity(:ws, NULL, NULL, NULL, 'ANON_FORGED_WS')"),
++                {"ws": ws_a},
++            )
++
++    outbox_calls: list[tuple[str, dict[str, object]]] = [
++        ("SELECT * FROM claim_outbox_batch(10)", {}),
++        ("SELECT mark_outbox_published(ARRAY[:oid]::uuid[])", {"oid": uuid.uuid4()}),
++        ("SELECT mark_outbox_failed(:oid, 'x', 5)", {"oid": uuid.uuid4()}),
++    ]
++    for ob_sql, ob_params in outbox_calls:
++        with pytest.raises(SQLAlchemyError):
++            async with db_session.begin_nested():
++                await db_session.execute(text(ob_sql), ob_params)
++
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION app_rls_reader"))
++    with pytest.raises(SQLAlchemyError):
++        async with db_session.begin_nested():
++            await db_session.execute(text("SELECT * FROM claim_outbox_batch(10)"))
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_03_mode_and_credential_boundary_parity(db_session: AsyncSession) -> None:
++    """Verify CredentialBoundary GUCs & dedicated kanban_relay role isolation."""
++    ws_a = await _create_workspace(db_session, slug=f"par003-a-{uuid.uuid4().hex[:6]}")
++    ws_b = await _create_workspace(db_session, slug=f"par003-b-{uuid.uuid4().hex[:6]}")
++    server_admin = await _seed_user_with_role(
++        db_session, ws_a, role="SERVER_ADMIN", display_name="PSA"
++    )
++    proj_a, _, _ = await _create_project(db_session, ws_a, server_admin, identifier="PAR3")
++    await _seed_local_cred(
++        db_session,
++        principal_id=server_admin,
++        username=f"psa_{uuid.uuid4().hex[:6]}",
++        digest_value=_fake_hash("psa_hash"),
++    )
++    await db_session.flush()
++
++    relay_attrs = (
++        (
++            await db_session.execute(
++                text(
++                    "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole "
++                    "FROM pg_roles WHERE rolname = 'kanban_relay'"
++                )
++            )
++        )
++        .mappings()
++        .one()
++    )
++    assert relay_attrs["rolsuper"] is False
++    assert relay_attrs["rolbypassrls"] is False
++    assert relay_attrs["rolcreatedb"] is False
++    assert relay_attrs["rolcreaterole"] is False
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_relay"))
++    with pytest.raises(SQLAlchemyError):
++        async with db_session.begin_nested():
++            await db_session.execute(text("SELECT COUNT(*) FROM users"))
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=server_admin, workspace_id=ws_a, aal_level=2)
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.credential_capability_mask', '15', true), "
++            "set_config('app.credential_projects', :proj, true)"
++        ),
++        {"proj": str(proj_a)},
++    )
++
++    is_admin_ws_b = await db_session.scalar(
++        text("SELECT kb_auth.workspace_is_admin(:ws, :pid)"),
++        {"ws": ws_b, "pid": server_admin},
++    )
++    assert is_admin_ws_b is False
++
++    with pytest.raises(SQLAlchemyError, match="FORBIDDEN_WORKSPACE_SWITCH"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT * FROM kb_auth_switch_workspace(:ws, :pid)"),
++                {"ws": ws_b, "pid": server_admin},
++            )
++
++    with pytest.raises(SQLAlchemyError, match="PASSWORD_UPDATE_FORBIDDEN"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT kb_auth.local_set_password_hash(:pid, :h, :exp)"),
++                {
++                    "pid": server_admin,
++                    "h": _fake_hash("scoped_pw"),
++                    "exp": _fake_hash("psa_hash"),
++                },
++            )
++
++    await db_session.execute(
++        text("SELECT set_config('app.ephemeral_project_id', :proj, true)"),
++        {"proj": str(proj_a)},
++    )
++    with pytest.raises(SQLAlchemyError, match="FORBIDDEN_WORKSPACE_CREATE"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT * FROM kb_auth_create_workspace('Eph', :slug, :pid)"),
++                {"slug": f"eph-{uuid.uuid4().hex[:6]}", "pid": server_admin},
++            )
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_04_boundaries_and_savepoint_isolation(db_session: AsyncSession) -> None:
++    """Verify runner token single-consume boundary, malformed GUCs, and SAVEPOINT cleanup."""
++    ws_a = await _create_workspace(db_session, slug=f"bnd003-a-{uuid.uuid4().hex[:6]}")
++    ws_admin = await _seed_user_with_role(
++        db_session, ws_a, role="WORKSPACE_ADMIN", display_name="BA"
++    )
++    valid_sha = hashlib.sha256(b"single-use-tok").digest()
++    expired_sha = hashlib.sha256(b"expired-tok").digest()
++    await db_session.execute(
++        text(
++            "INSERT INTO remote_runner_enrollment_tokens "
++            "(id, workspace_id, pool_slug, token_sha256, expires_at, created_by_id) "
++            "VALUES (:id1, :ws, 'pool-1', :sha1, :exp_ok, :cby), "
++            "       (:id2, :ws, 'pool-1', :sha2, :exp_bad, :cby)"
++        ),
++        {
++            "id1": uuid.uuid4(),
++            "id2": uuid.uuid4(),
++            "ws": ws_a,
++            "sha1": valid_sha,
++            "sha2": expired_sha,
++            "exp_ok": datetime.now(UTC) + timedelta(minutes=10),
++            "exp_bad": datetime.now(UTC) - timedelta(minutes=1),
++            "cby": ws_admin,
++        },
++    )
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_clean(db_session, principal_id=ws_admin, workspace_id=ws_a, aal_level=1)
++
++    assert (
++        await db_session.execute(
++            text("SELECT * FROM peek_runner_enrollment_token(:s)"),
++            {"s": b"short"},
++        )
++    ).all() == []
++    assert (
++        await db_session.execute(
++            text("SELECT * FROM peek_runner_enrollment_token(:s)"),
++            {"s": expired_sha},
++        )
++    ).all() == []
++
++    for _ in range(2):
++        assert (
++            len(
++                (
++                    await db_session.execute(
++                        text("SELECT * FROM peek_runner_enrollment_token(:s)"),
++                        {"s": valid_sha},
++                    )
++                ).all()
++            )
++            == 1
++        )
++
++    rid_1 = uuid.uuid4()
++    res1 = (
++        await db_session.execute(
++            text(
++                "SELECT * FROM enroll_remote_runner_with_id("
++                ":s, :rid, 'r1.local', :cert, :exp, '{}'::jsonb)"
++            ),
++            {
++                "s": valid_sha,
++                "rid": rid_1,
++                "cert": hashlib.sha256(b"c1").digest(),
++                "exp": datetime.now(UTC) + timedelta(days=10),
++            },
++        )
++    ).all()
++    assert len(res1) == 1
++    res2 = (
++        await db_session.execute(
++            text(
++                "SELECT * FROM enroll_remote_runner_with_id("
++                ":s, :rid, 'r2.local', :cert, :exp, '{}'::jsonb)"
++            ),
++            {
++                "s": valid_sha,
++                "rid": uuid.uuid4(),
++                "cert": hashlib.sha256(b"c2").digest(),
++                "exp": datetime.now(UTC) + timedelta(days=10),
++            },
++        )
++    ).all()
++    assert res2 == []
++
++    await db_session.execute(text("SELECT set_config('app.aal_level', 'not_an_int', true)"))
++    with pytest.raises(SQLAlchemyError, match="PASSWORD_UPDATE_FORBIDDEN"):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT kb_auth.local_set_password_hash(:pid, 'x')"),
++                {"pid": ws_admin},
++            )
++
++    ok_act = await db_session.scalar(
++        text("SELECT append_activity(:ws, NULL, NULL, :actor, 'POST_SP_OK')"),
++        {"ws": ws_a, "actor": ws_admin},
++    )
++    assert ok_act is not None
+diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
+index ddbbfdbf..f3bbcb32 100644
+--- a/kanban/api/v1/oauth.py
++++ b/kanban/api/v1/oauth.py
+@@ -835,7 +835,19 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+         }
+         return _redirect_with_params(redirect_uri, params)
+ 
+-    # 11. Target scope & workspace resolution
++    # 11. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true), "
++            "set_config('app.aal_level', :aal, true)"
++        ),
++        {
++            "p_id": str(caller.principal_id),
++            "w_id": str(caller.workspace_id),
++            "aal": str(caller.aal_level),
++        },
++    )
+     try:
+         surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
+             session=session,
+@@ -1059,7 +1071,19 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+         }
+         return _redirect_with_params(redirect_uri, params)
+ 
+-    # 8. Target scope & workspace resolution
++    # 8. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true), "
++            "set_config('app.aal_level', :aal, true)"
++        ),
++        {
++            "p_id": str(caller.principal_id),
++            "w_id": str(caller.workspace_id),
++            "aal": str(caller.aal_level),
++        },
++    )
+     try:
+         surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
+             session=session,
+@@ -1662,16 +1686,19 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+ 
+         import json  # noqa: PLC0415
+ 
++        await session.execute(
++            text("SELECT set_config('app.workspace_id', :ws, true)"),
++            {"ws": str(matched_policy.workspace_id)},
++        )
+         await session.execute(
+             text(
+                 "SELECT append_activity("
+-                "  :ws, NULL, NULL, :actor, 'WORKLOAD_TOKEN_EXCHANGED',"
++                "  :ws, NULL, NULL, NULL, 'WORKLOAD_TOKEN_EXCHANGED',"
+                 "  CAST(:payload AS jsonb)"
+                 ")"
+             ),
+             {
+                 "ws": matched_policy.workspace_id,
+-                "actor": matched_policy.created_by_id,
+                 "payload": json.dumps(
+                     {
+                         "policy_id": str(matched_policy.id),
+@@ -1680,6 +1707,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+                         "subject": validated_claims.get("sub"),
+                         "surface": matched_policy.surface,
+                         "scopes": matched_policy.scopes,
++                        "created_by_id": str(matched_policy.created_by_id),
+                         "jti": jwt_jti,
+                     }
+                 ),
+diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
+index ec2fad89..7d52f58d 100644
+--- a/kanban/api/v1/remote_runners.py
++++ b/kanban/api/v1/remote_runners.py
+@@ -281,10 +281,10 @@ async def enroll_remote_runner_endpoint(
+ 
+     anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
+     async with session_factory.session(anon_ctx) as session:
+-        # 1. Atomically consume token via SECURITY DEFINER helper
++        # 1. Non-destructively validate token via SECURITY DEFINER peek helper
+         consume_stmt = text(
+             "SELECT token_id, workspace_id, pool_slug "
+-            "FROM consume_runner_enrollment_token(:token_sha256)"
++            "FROM peek_runner_enrollment_token(:token_sha256)"
+         )
+         res = await session.execute(consume_stmt, {"token_sha256": token_sha256})
+         row = res.first()
+@@ -299,7 +299,7 @@ async def enroll_remote_runner_endpoint(
+                 detail=detail,
+             )
+ 
+-        token_id, workspace_id, pool_slug = row[0], row[1], row[2]
++        _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
+         runner_id = uuid.uuid4()
+ 
+         # 2. Validate PKCS#10 CSR and sign leaf certificate
+@@ -320,26 +320,32 @@ async def enroll_remote_runner_endpoint(
+                 detail=exc.detail,
+             ) from exc
+ 
+-        # 3. Register runner in remote_runners table
++        # 3. Atomically consume token and register runner via guarded RPC
+         reg_stmt = text(
+-            "SELECT register_remote_runner("
+-            ":runner_id, :workspace_id, :pool_slug, :hostname, "
+-            ":client_cert_sha256, :cert_expires_at, :capabilities_json, :token_id"
++            "SELECT runner_id, workspace_id, pool_slug "
++            "FROM enroll_remote_runner_with_id("
++            ":token_sha256, :runner_id, :hostname, "
++            ":client_cert_sha256, :cert_expires_at, :capabilities_json"
+             ")"
+         )
+-        await session.execute(
++        reg_res = await session.execute(
+             reg_stmt,
+             {
++                "token_sha256": token_sha256,
+                 "runner_id": runner_id,
+-                "workspace_id": workspace_id,
+-                "pool_slug": pool_slug,
+                 "hostname": body.hostname.strip(),
+                 "client_cert_sha256": cert_bundle.client_cert_sha256,
+                 "cert_expires_at": cert_bundle.cert_expires_at,
+                 "capabilities_json": json.dumps(body.capabilities),
+-                "token_id": token_id,
+             },
+         )
++        if reg_res.first() is None:
++            raise ProblemException(
++                code="RUNNER_TOKEN_INVALID",
++                status=401,
++                title="Invalid Enrollment Token",
++                detail="Enrollment token is invalid, expired, or already used.",
++            )
+ 
+     return EnrollRunnerResponse(
+         runner_id=runner_id,
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index a1ecb396..f48a80c9 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -845,8 +845,12 @@ async def change_password(  # noqa: C901
+ 
+         if cred is not None:
+             await session.execute(
+-                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash)"),
+-                {"p_id": principal.principal_id, "hash": new_hash},
++                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash, :expected_hash)"),
++                {
++                    "p_id": principal.principal_id,
++                    "hash": new_hash,
++                    "expected_hash": cred["password_hash"],
++                },
+             )
+         else:
+             p_res = await session.execute(
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index b1c5a5da..c545bb4e 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
+ 
+ from database.models.spine import Workspace
+ from database.models.workspace_settings import WorkspaceSettings
++from database.session import RLSContext
+ from kanban.admin import principal_service
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import FieldError, ProblemException, not_found
+@@ -85,6 +86,9 @@ _ROLE_PRECEDENCE: dict[str, int] = {
+ }
+ _UNKNOWN_ROLE_RANK = 6
+ 
++if TYPE_CHECKING:
++    from collections.abc import Mapping
++
+ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
+ 
+ 
+@@ -1063,6 +1067,52 @@ async def _authorize_workspace_icon_write(
+     await require_admin_aal2(request, caller)
+ 
+ 
++async def _record_workspace_icon_activity(  # noqa: PLR0913
++    request: Request,
++    session: AsyncSession,
++    caller: PrincipalContext,
++    ws_id: uuid.UUID,
++    *,
++    event_type: ActivityEventType,
++    payload: Mapping[str, str],
++) -> None:
++    """Record workspace icon activity under the authorized target workspace context."""
++    if ws_id == caller.workspace_id:
++        await record_activity(
++            session,
++            workspace_id=ws_id,
++            actor_principal_id=caller.principal_id,
++            event_type=event_type,
++            payload=payload,
++        )
++        await session.commit()
++        return
++
++    await session.commit()
++    session_factory = getattr(request.app.state, "session_factory", None)
++    if session_factory is None:
++        return
++    aal2_level = 2
++    aal_val: Literal[1, 2] = 2 if caller.aal_level >= aal2_level else 1
++    target_ctx = RLSContext(
++        principal_id=caller.principal_id,
++        workspace_id=ws_id,
++        token_scopes=caller.token_scopes,
++        aal_level=aal_val,
++        agent_principal_id=caller.agent_principal_id,
++        ephemeral_project_id=caller.ephemeral_project_id,
++        credential_boundary=caller.credential_boundary,
++    )
++    async with session_factory.session(target_ctx) as target_session:
++        await record_activity(
++            target_session,
++            workspace_id=ws_id,
++            actor_principal_id=caller.principal_id,
++            event_type=event_type,
++            payload=payload,
++        )
++
++
+ @router.put(
+     "/{workspace_ref}/icon",
+     response_model=WorkspaceResponse,
+@@ -1112,10 +1162,11 @@ async def put_workspace_icon(
+             .mappings()
+             .one()
+         )
+-        await record_activity(
++        await _record_workspace_icon_activity(
++            request,
+             session,
+-            workspace_id=ws_id,
+-            actor_principal_id=caller.principal_id,
++            caller,
++            ws_id,
+             event_type=ActivityEventType.WORKSPACE_ICON_UPDATED,
+             payload={
+                 "icon_type": "image",
+@@ -1123,7 +1174,6 @@ async def put_workspace_icon(
+                 "sha256": sha_bytes.hex(),
+             },
+         )
+-        await session.commit()
+         return WorkspaceResponse(
+             id=row["workspace_id"],
+             name=row["name"],
+@@ -1172,14 +1222,14 @@ async def delete_workspace_icon(
+             .mappings()
+             .one()
+         )
+-        await record_activity(
++        await _record_workspace_icon_activity(
++            request,
+             session,
+-            workspace_id=ws_id,
+-            actor_principal_id=caller.principal_id,
++            caller,
++            ws_id,
+             event_type=ActivityEventType.WORKSPACE_ICON_REMOVED,
+             payload={"icon_type": "letters"},
+         )
+-        await session.commit()
+         return WorkspaceResponse(
+             id=row["workspace_id"],
+             name=row["name"],
+diff --git a/kanban/auth/local/service.py b/kanban/auth/local/service.py
+index 86b28ab9..2742dc0c 100644
+--- a/kanban/auth/local/service.py
++++ b/kanban/auth/local/service.py
+@@ -120,6 +120,34 @@ class LocalAdminLoginService:
+         ws_res = (await session.execute(ws_stmt)).first()
+         return ws_res[0] if ws_res is not None else uuid.UUID(int=0)
+ 
++    async def _rehash_password(
++        self,
++        session: AsyncSession,
++        principal_id: uuid.UUID,
++        password: str,
++        pepper: bytes,
++        target_hash: str,
++    ) -> None:
++        """Persist upgraded Argon2 hash while temporarily binding verified principal."""
++        new_hash = await hash_password(password, pepper, timeout_seconds=self._timeout_seconds)
++        prev_pid = (
++            await session.execute(text("SELECT current_setting('app.principal_id', true)"))
++        ).scalar_one_or_none() or "00000000-0000-0000-0000-000000000000"
++        await session.execute(
++            text("SELECT set_config('app.principal_id', :pid, true)"),
++            {"pid": str(principal_id)},
++        )
++        try:
++            await session.execute(
++                text("SELECT kb_auth.local_set_password_hash(:pid, :hash, :expected)"),
++                {"pid": principal_id, "hash": new_hash, "expected": target_hash},
++            )
++        finally:
++            await session.execute(
++                text("SELECT set_config('app.principal_id', :prev_pid, true)"),
++                {"prev_pid": prev_pid},
++            )
++
+     async def login(  # noqa: PLR0913
+         self,
+         session: AsyncSession,
+@@ -170,13 +198,7 @@ class LocalAdminLoginService:
+ 
+         if card_ok and candidate_ok and verified and principal_id is not None:
+             if needs_rehash(target_hash):
+-                new_hash = await hash_password(
+-                    password, pepper, timeout_seconds=self._timeout_seconds
+-                )
+-                await session.execute(
+-                    text("SELECT kb_auth.local_set_password_hash(:pid, :hash)"),
+-                    {"pid": principal_id, "hash": new_hash},
+-                )
++                await self._rehash_password(session, principal_id, password, pepper, target_hash)
+ 
+             await self._rate_limiter.reset(AUTH_LOGIN_ACCOUNT, account_key)
+ 
+diff --git a/kanban/auth/mfa/policy.py b/kanban/auth/mfa/policy.py
+index bbb03233..03f7e74d 100644
+--- a/kanban/auth/mfa/policy.py
++++ b/kanban/auth/mfa/policy.py
+@@ -4,7 +4,6 @@
+ 
+ from __future__ import annotations
+ 
+-import uuid
+ from dataclasses import replace
+ from datetime import UTC, datetime
+ from typing import Annotated, Final, Literal, cast
+@@ -137,14 +136,18 @@ class _RequireAal2:
+         if principal.session_id is not None:
+             session_factory = getattr(request.app.state, "session_factory", None)
+             if session_factory is not None:
+-                anon_ctx = RLSContext(
+-                    principal_id=uuid.UUID(int=0),
+-                    workspace_id=uuid.UUID(int=0),
++                aal_val = cast(
++                    "Literal[1, 2]",
++                    principal.aal_level if principal.aal_level in (1, 2) else 1,
++                )
++                touch_ctx = RLSContext(
++                    principal_id=principal.principal_id,
++                    workspace_id=principal.workspace_id,
+                     token_scopes=("session",),
+-                    aal_level=1,
++                    aal_level=aal_val,
+                 )
+                 idle_sec = self.max_age_seconds or ADMIN_AAL2_MAX_AGE_SECONDS
+-                async with session_factory.session(anon_ctx) as session:
++                async with session_factory.session(touch_ctx) as session:
+                     res = await session.execute(
+                         text(
+                             "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
+@@ -342,13 +345,17 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
+         )
+ 
+     if principal.session_id is not None:
+-        anon_ctx = RLSContext(
+-            principal_id=uuid.UUID(int=0),
+-            workspace_id=uuid.UUID(int=0),
++        aal_val = cast(
++            "Literal[1, 2]",
++            principal.aal_level if principal.aal_level in (1, 2) else 1,
++        )
++        touch_ctx = RLSContext(
++            principal_id=principal.principal_id,
++            workspace_id=principal.workspace_id,
+             token_scopes=("session",),
+-            aal_level=1,
++            aal_level=aal_val,
+         )
+-        async with session_factory.session(anon_ctx) as session:
++        async with session_factory.session(touch_ctx) as session:
+             touch_res = await session.execute(
+                 text(
+                     "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
+diff --git a/kanban/issues/lease_sweeper.py b/kanban/issues/lease_sweeper.py
+index 341e6750..2e8935d8 100644
+--- a/kanban/issues/lease_sweeper.py
++++ b/kanban/issues/lease_sweeper.py
+@@ -69,25 +69,27 @@ class LeaseExpirySweeper:
+                     "lease_id": str(lease.id),
+                     "fencing_token": lease.fencing_token,
+                     "expired_at": lease.expires_at.isoformat(),
++                    "principal_id": str(lease.principal_id),
+                 },
+                 ensure_ascii=False,
+             )
+-            # Record activity ledger entry
++            # Record activity ledger entry inside a savepoint so a ledger failure
++            # never aborts lease deletion. Use system actor (NULL) to obey SEC-DBRLS-003.
+             try:
+-                await session.execute(
+-                    text(
+-                        "SELECT append_activity("
+-                        "  :ws, :oid, CAST('issue' AS object_kind), :actor, 'ISSUE_LEASE_EXPIRED',"
+-                        "  CAST(:payload AS jsonb)"
+-                        ")"
+-                    ),
+-                    {
+-                        "ws": lease.workspace_id,
+-                        "oid": lease.issue_id,
+-                        "actor": lease.principal_id,
+-                        "payload": payload_str,
+-                    },
+-                )
++                async with session.begin_nested():
++                    await session.execute(
++                        text(
++                            "SELECT append_activity("
++                            "  :ws, :oid, CAST('issue' AS object_kind), NULL,"
++                            "  'ISSUE_LEASE_EXPIRED', CAST(:payload AS jsonb)"
++                            ")"
++                        ),
++                        {
++                            "ws": lease.workspace_id,
++                            "oid": lease.issue_id,
++                            "payload": payload_str,
++                        },
++                    )
+             except Exception as exc:  # noqa: BLE001
+                 logger.debug("Failed appending ISSUE_LEASE_EXPIRED activity: %s", exc)
+ 
+diff --git a/kanban/tests/api/test_entity_icons.py b/kanban/tests/api/test_entity_icons.py
+index cb6beda3..a918e0e8 100644
+--- a/kanban/tests/api/test_entity_icons.py
++++ b/kanban/tests/api/test_entity_icons.py
+@@ -718,3 +718,28 @@ async def test_project_icons_and_workspace_metadata(
+     assert res_p_del.status_code == 200
+     assert res_p_del.json()["icon_type"] == "letters"
+     assert res_p_del.json()["icon_url"] is None
++
++
++async def test_cross_ws_icon_activity_session_factory_none_fallback() -> None:
++    """Verify _record_workspace_icon_activity returns cleanly if session_factory is None."""
++    from types import SimpleNamespace  # noqa: PLC0415
++    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
++
++    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++    from kanban.api.v1.workspaces import _record_workspace_icon_activity  # noqa: PLC0415
++    from kanban.services.activity import ActivityEventType  # noqa: PLC0415
++
++    req = MagicMock()
++    req.app = SimpleNamespace(state=SimpleNamespace(session_factory=None))
++    sess = MagicMock()
++    sess.commit = AsyncMock()
++    caller = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=2)
++    await _record_workspace_icon_activity(
++        req,
++        sess,
++        caller,
++        uuid.uuid4(),
++        event_type=ActivityEventType.WORKSPACE_ICON_REMOVED,
++        payload={"icon_type": "letters"},
++    )
++    sess.commit.assert_awaited_once()
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index ad4f074e..365209c5 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -716,11 +716,23 @@ async def test_case_7_unit_coverage_direct_invocations(
+         ),
+         {"id": agent_id, "ws_id": ws_id},
+     )
++    await db_session.execute(
++        text(
++            "INSERT INTO role_bindings "
++            "(id, workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:id, :ws_id, :p_id, 'SERVER_ADMIN', 'server', NULL)"
++        ),
++        {"id": uuid.uuid4(), "ws_id": ws_id, "p_id": agent_id},
++    )
+     agent_caller = PrincipalContext(
+         principal_id=agent_id,
+         workspace_id=ws_id,
+         aal_level=1,
+     )
++    await db_session.execute(
++        text("SELECT set_config('app.principal_id', :p_id, true)"),
++        {"p_id": str(agent_id)},
++    )
+     req_valid = Request(scope={"type": "http", "app": app, "headers": []})
+     created = await create_workspace_endpoint(
+         body=CreateWorkspaceRequest(name="Agent WS", slug=f"agent-{uuid.uuid4().hex[:8]}"),
+diff --git a/kanban/tests/auth/test_local_login.py b/kanban/tests/auth/test_local_login.py
+index f1f61d3b..ef4e4abb 100644
+--- a/kanban/tests/auth/test_local_login.py
++++ b/kanban/tests/auth/test_local_login.py
+@@ -782,11 +782,17 @@ async def test_case_10_login_rehash_and_resilience(
+     )
+ 
+     ctx = RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=1)
+-    # Set legacy hash in database
++    # Set legacy hash in database (pass verified current hash for SEC-DBRLS-003)
+     async with factory.session(ctx) as db_sess:
++        curr_hash = (
++            await db_sess.execute(
++                text("SELECT password_hash FROM kb_auth.local_get_credential_by_principal(:pid)"),
++                {"pid": p_id},
++            )
++        ).scalar_one()
+         await db_sess.execute(
+-            text("SELECT kb_auth.local_set_password_hash(:pid, :hash)"),
+-            {"pid": p_id, "hash": legacy_hash},
++            text("SELECT kb_auth.local_set_password_hash(:pid, :hash, :expected)"),
++            {"pid": p_id, "hash": legacy_hash, "expected": curr_hash},
+         )
+ 
+     # Test _get_pepper() resolution path when auth_pepper is None
+diff --git a/kanban/tests/issues/test_issue_leases_and_fencing.py b/kanban/tests/issues/test_issue_leases_and_fencing.py
+index f3ae98a1..86049fbc 100644
+--- a/kanban/tests/issues/test_issue_leases_and_fencing.py
++++ b/kanban/tests/issues/test_issue_leases_and_fencing.py
+@@ -37,7 +37,7 @@ from kanban.issues.lease_service import (
+ from kanban.issues.lease_sweeper import LeaseExpirySweeper
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Awaitable, Callable
++    from collections.abc import AsyncIterator, Awaitable, Callable
+ 
+     import httpx
+ 
+@@ -486,3 +486,102 @@ async def test_update_issue_row_version_cas_and_lease_check(
+     del_resp = await api_env.client.delete(f"/api/v1/issues/{issue_key}/lease")
+     assert del_resp.status_code == 200
+     assert del_resp.json()["released"] is True
++
++
++async def test_lease_sweeper_savepoint_and_run_loop(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify LeaseExpirySweeper handles empty sweeps, activity failures, and run loop."""
++    import asyncio  # noqa: PLC0415
++    from contextlib import asynccontextmanager  # noqa: PLC0415
++    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
++
++    admin = await make_user("admin_sw_cov", workspace_role="WORKSPACE_ADMIN")
++    await make_project("LS4", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client_admin = as_principal(admin)
++    create_res = await client_admin.post(
++        "/api/v1/projects/LS4/issues",
++        json={"summary": "Sweeper coverage issue", "description_markdown": "Init"},
++    )
++    assert create_res.status_code == 201
++    issue_id = uuid.UUID(create_res.json()["id"])
++
++    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
++    ctx_admin = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2)
++
++    # 1. Empty sweep returns 0
++    sweeper = LeaseExpirySweeper(session_factory=factory, sweep_interval_s=0.01)
++    async with factory.session(ctx_admin) as session:
++        assert await sweeper.sweep_once(session) == 0
++
++    # 2. If append_activity raises inside savepoint, lease deletion still succeeds
++    expired_time = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5)
++    async with factory.session(ctx_admin) as session:
++        session.add(
++            IssueLease(
++                workspace_id=admin.workspace_id,
++                issue_id=issue_id,
++                principal_id=admin.id,
++                fencing_token=1,
++                expires_at=expired_time,
++                created_at=expired_time,
++                updated_at=expired_time,
++                heartbeat_at=expired_time,
++            )
++        )
++        await session.commit()
++
++    async with factory.session(ctx_admin) as session:
++        orig_execute = session.execute
++
++        async def _fail_activity(stmt: object, *args: object, **kwargs: object) -> object:
++            if "append_activity" in str(stmt):
++                msg = "simulated activity failure"
++                raise RuntimeError(msg)
++            return await orig_execute(stmt, *args, **kwargs)
++
++        session.execute = _fail_activity
++        purged = await sweeper.sweep_once(session)
++        await session.commit()
++        assert purged == 1
++
++    async with factory.session(ctx_admin) as session:
++        assert await get_active_lease(session, issue_id) is None
++
++    # 3. run() loop exercises poll, error branch, and clean cancellation via stop_event
++    stop_event = asyncio.Event()
++
++    class _FailingFactory:
++        @asynccontextmanager
++        async def session(self, _ctx: RLSContext) -> AsyncIterator[object]:
++            stop_event.set()
++            if stop_event.is_set():
++                msg = "simulated poll failure"
++                raise RuntimeError(msg)
++            yield MagicMock()
++
++    loop_sweeper = LeaseExpirySweeper(
++        session_factory=cast("Any", _FailingFactory()),
++        sweep_interval_s=0.001,
++    )
++    await asyncio.wait_for(loop_sweeper.run(stop_event), timeout=2.0)
++
++    stop_ok = asyncio.Event()
++    ok_session = MagicMock()
++    ok_session.commit = AsyncMock()
++
++    class _OkFactory:
++        @asynccontextmanager
++        async def session(self, _ctx: RLSContext) -> AsyncIterator[object]:
++            stop_ok.set()
++            yield ok_session
++
++    ok_sweeper = LeaseExpirySweeper(
++        session_factory=cast("Any", _OkFactory()),
++        sweep_interval_s=0.001,
++    )
++    ok_sweeper.sweep_once = AsyncMock(return_value=0)  # type: ignore[method-assign]
++    await asyncio.wait_for(ok_sweeper.run(stop_ok), timeout=2.0)
+diff --git a/kanban/tests/runners/test_pki_and_enrollment.py b/kanban/tests/runners/test_pki_and_enrollment.py
+index a7f50a7a..9a3c3ae4 100644
+--- a/kanban/tests/runners/test_pki_and_enrollment.py
++++ b/kanban/tests/runners/test_pki_and_enrollment.py
+@@ -26,7 +26,7 @@ from kanban.runners.pki import (
+ from kanban.security.keys import KeyMaterial
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Awaitable, Callable
++    from collections.abc import AsyncIterator, Awaitable, Callable
+ 
+     import httpx
+     from sqlalchemy.ext.asyncio import AsyncSession
+@@ -560,3 +560,60 @@ def test_csr_crypto_and_policy_rejections() -> None:
+     )
+     issued_bc = validate_and_sign_csr(leaf_bc_csr, ws_id, "pool", uuid.uuid4(), km)
+     assert issued_bc.client_cert_sha256
++
++
++async def test_enroll_remote_runner_concurrent_token_race_returns_401(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify enroll returns 401 RUNNER_TOKEN_INVALID if token is consumed mid-flight."""
++    admin = await make_user("runner_race_adm", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, admin.id)
++    c_admin = as_principal(admin, aal_level=2)
++    tok_resp = await c_admin.post(
++        "/api/v1/admin/agent-runners/enrollment-tokens",
++        json={"pool_slug": "race-pool"},
++    )
++    assert tok_resp.status_code == 201
++    token = tok_resp.json()["enrollment_token"]
++
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    orig_sf = app.state.session_factory
++    from contextlib import asynccontextmanager  # noqa: PLC0415
++
++    class _RaceSessionFactory:
++        @asynccontextmanager
++        async def session(self, ctx: object) -> AsyncIterator[object]:
++            async with orig_sf.session(ctx) as real_sess:
++                orig_exec = real_sess.execute
++
++                async def _exec(stmt: object, *a: object, **kw: object) -> object:
++                    if "enroll_remote_runner_with_id" in str(stmt):
++                        from unittest.mock import MagicMock  # noqa: PLC0415
++
++                        res = MagicMock()
++                        res.first.return_value = None
++                        return res
++                    return await orig_exec(stmt, *a, **kw)
++
++                monkeypatch.setattr(real_sess, "execute", _exec)
++                yield real_sess
++
++    app.state.session_factory = _RaceSessionFactory()
++    try:
++        ec_key = ec.generate_private_key(ec.SECP256R1())
++        csr_pem = _generate_csr(ec_key, cn="race-runner")
++        enroll_resp = await api_env.client.post(
++            "/api/v1/agent-runners/enroll",
++            json={
++                "enrollment_token": token,
++                "hostname": "race-node",
++                "csr_pem": csr_pem,
++            },
++        )
++        assert enroll_resp.status_code == 401
++        assert enroll_resp.json()["code"] == "RUNNER_TOKEN_INVALID"
++    finally:
++        app.state.session_factory = orig_sf
+diff --git a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
+index 6c0f98ba..12904ebf 100644
+--- a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
++++ b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import hmac
++import os
+ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING
+@@ -14,12 +15,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
+ import httpx
+ import pytest
+ from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+ 
+ from database.models.webhooks import WebhookDelivery, WebhookSubscription
+ from database.models.workspace_settings import WorkspaceSettings
+ from database.outbox.broker import OutboxEnvelope, enqueue_outbox_event
+ from database.outbox.relay import OutboxRelay
+ from database.session import RLSContext
++from database.testing.pg_harness import build_dsn
+ from kanban.security.envelope import StaticKekProvider, seal_bound
+ from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
+ 
+@@ -632,12 +635,20 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+ 
+ async def test_outbox_relay_event_hook_invocation(
+     api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
+     make_user: Callable[..., Awaitable[SeededUser]],
+ ) -> None:
+-    """OutboxRelay executes registered event_hooks during drain_once."""
++    """OutboxRelay executes registered event_hooks under dedicated kanban_relay role."""
+     admin = await make_user("admin_relay_hook", workspace_role="WORKSPACE_ADMIN")
+     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
+-    engine = app.state.session_factory.engine
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    relay_engine = create_async_engine(
++        build_dsn(
++            database=pg_worker_db.url.database or "kanban_test",
++            host=socket_dir,
++            user="kanban_relay",
++        )
++    )
+ 
+     called_envelopes: list[OutboxEnvelope] = []
+ 
+@@ -648,7 +659,7 @@ async def test_outbox_relay_event_hook_invocation(
+     mock_broker.publish = AsyncMock()
+ 
+     relay = OutboxRelay(
+-        engine=engine,
++        engine=relay_engine,
+         listen_dsn="postgresql://localhost/dummy",
+         broker=mock_broker,
+         event_hooks=[sample_hook],
+@@ -662,19 +673,22 @@ async def test_outbox_relay_event_hook_invocation(
+     relay.add_event_hook(added_hook)
+ 
+     admin_ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
+-    async with app.state.session_factory.session(admin_ctx) as session:
+-        event_id = await enqueue_outbox_event(
+-            session,
+-            workspace_id=admin.workspace_id,
+-            topic="test.event",
+-            payload={"hello": "world"},
+-        )
+-        await session.commit()
+-
+-    drained = await relay.drain_once()
+-    assert drained == 1
+-    assert len(called_envelopes) == 1
+-    assert called_envelopes[0].id == event_id
+-    assert called_envelopes[0].topic == "test.event"
+-    assert len(added_envelopes) == 1
+-    assert added_envelopes[0].id == event_id
++    try:
++        async with app.state.session_factory.session(admin_ctx) as session:
++            event_id = await enqueue_outbox_event(
++                session,
++                workspace_id=admin.workspace_id,
++                topic="test.event",
++                payload={"hello": "world"},
++            )
++            await session.commit()
++
++        drained = await relay.drain_once()
++        assert drained == 1
++        assert len(called_envelopes) == 1
++        assert called_envelopes[0].id == event_id
++        assert called_envelopes[0].topic == "test.event"
++        assert len(added_envelopes) == 1
++        assert added_envelopes[0].id == event_id
++    finally:
++        await relay_engine.dispose()
