@@ -18,17 +18,24 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request  # noqa: TC002
 
 from database.models.mcp_api_key import McpApiKey
 from database.models.projects import Project
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
+from kanban.auth.mfa.policy import require_aal2
 from kanban.security.mcp_keys import (
     mint_mcp_api_key,
     revoke_mcp_api_key,
 )
 
 REQUIRED_AAL2_LEVEL: Final[int] = 2
+AAL2_MAX_AGE_SECONDS: Final[int] = 900
+MAX_KEY_SCOPES: Final[int] = 16
+MAX_KEY_CIDRS: Final[int] = 64
+MAX_KEY_PROJECTS: Final[int] = 256
+MAX_KEY_TOOLS: Final[int] = 256
 
 router = APIRouter(prefix="/mcp-keys", tags=["mcp-keys"])
 
@@ -67,12 +74,54 @@ class UnifiedMcpKeyMintRequest(BaseModel):
     def validate_allowed_cidrs(cls, v: list[str] | None) -> list[str] | None:
         """Validate that all allowed CIDR blocks are valid IPv4/IPv6 networks."""
         if v is not None:
+            if len(v) > MAX_KEY_CIDRS:
+                msg = f"Too many CIDR blocks (maximum {MAX_KEY_CIDRS})."
+                raise ValueError(msg)
             for c in v:
                 try:
                     ipaddress.ip_network(c.strip(), strict=False)
                 except ValueError as exc:
                     msg = f"Invalid CIDR block: {c}"
                     raise ValueError(msg) from exc
+        return v
+
+    @field_validator("scopes")
+    @classmethod
+    def validate_scopes_bound(cls, v: list[str] | None) -> list[str] | None:
+        """Validate scopes count bound."""
+        if v is not None and len(v) > MAX_KEY_SCOPES:
+            msg = f"Too many scopes specified (maximum {MAX_KEY_SCOPES})."
+            raise ValueError(msg)
+        return v
+
+    @field_validator("allowed_project_ids")
+    @classmethod
+    def validate_allowed_project_ids_bound(
+        cls,
+        v: list[uuid.UUID] | None,
+    ) -> list[uuid.UUID] | None:
+        """Validate allowed project IDs count bound."""
+        if v is not None and len(v) > MAX_KEY_PROJECTS:
+            msg = f"Too many allowed project IDs (maximum {MAX_KEY_PROJECTS})."
+            raise ValueError(msg)
+        return v
+
+    @field_validator("allowed_projects")
+    @classmethod
+    def validate_allowed_projects_bound(cls, v: list[str] | None) -> list[str] | None:
+        """Validate allowed project references count bound."""
+        if v is not None and len(v) > MAX_KEY_PROJECTS:
+            msg = f"Too many allowed projects (maximum {MAX_KEY_PROJECTS})."
+            raise ValueError(msg)
+        return v
+
+    @field_validator("allowed_tools", "disabled_tools")
+    @classmethod
+    def validate_tools_bound(cls, v: list[str] | None) -> list[str] | None:
+        """Validate tool allowlist/denylist count bound."""
+        if v is not None and len(v) > MAX_KEY_TOOLS:
+            msg = f"Too many tool entries (maximum {MAX_KEY_TOOLS})."
+            raise ValueError(msg)
         return v
 
 
@@ -316,9 +365,24 @@ async def mint_unified_mcp_key(  # noqa: C901
     body: UnifiedMcpKeyMintRequest,
     caller: Caller,
     session: Session,
+    request: Request,
     response: Response,
 ) -> UnifiedMcpKeyMintResponse:
     """Mint a scoped MCP API key returning the one-time plaintext token."""
+    if (
+        caller.is_mcp_credential
+        or caller.session_id is None
+        or caller.credential_boundary is not None
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Interactive Session Required",
+            detail="Minting MCP API keys requires an interactive browser session with fresh AAL2.",
+        )
+
+    caller = await require_aal2(max_age_seconds=AAL2_MAX_AGE_SECONDS)(request, caller)
+
     resolved_scope_tier = "global" if body.scope_tier in ("global", "server") else body.scope_tier
     target_workspace_id = None if resolved_scope_tier == "global" else caller.workspace_id
     target_principal_id = (

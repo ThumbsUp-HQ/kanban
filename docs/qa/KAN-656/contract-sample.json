@@ -1,0 +1,38 @@
+{
+  "ticket": "KAN-656",
+  "invariant": "SEC-AUTH-002",
+  "endpoint": "POST /api/v1/mcp-keys",
+  "interactive_aal2_request": {
+    "auth": "Session cookie + X-CSRF-Token (aal_level=2, age <= 900s)",
+    "response_status": 201,
+    "response_shape": {
+      "id": "uuid",
+      "key_prefix": "kb_agt_",
+      "surface": "agent",
+      "scope_tier": "project",
+      "allowed_projects": ["S2P"]
+    }
+  },
+  "bearer_token_rejection": {
+    "auth": "Authorization: Bearer kb_agt_... (or kb_adm_..., OAuth JWT, Workload JWT)",
+    "response_status": 403,
+    "response_body": {
+      "code": "FORBIDDEN",
+      "status": 403,
+      "title": "Interactive Session Required",
+      "detail": "Minting MCP API keys requires an interactive browser session with fresh AAL2."
+    }
+  },
+  "aal1_or_stale_aal2_rejection": {
+    "auth": "Interactive browser session at aal_level=1 or aal2 age > 900s",
+    "response_status": 403,
+    "response_codes": ["AAL2_REQUIRED", "AAL2_STALE"]
+  },
+  "fail_closed_service_default": {
+    "function": "kanban.security.mcp_keys.mint_mcp_api_key",
+    "condition": "caller_aal_level is None and (app.aal_level unset/non-int or SQLAlchemyError)",
+    "effective_aal": 1,
+    "privileged_mint_status": 403,
+    "privileged_mint_code": "AAL2_REQUIRED"
+  }
+}

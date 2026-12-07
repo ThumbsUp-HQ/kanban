@@ -304,14 +304,16 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
     if scope_tier == "server":
         scope_tier = "global"
 
-    # Resolve effective AAL level early for privilege and scope checks
+    # Resolve effective AAL level early for privilege and scope checks (fail closed to AAL1)
     if caller_aal_level is None:
         try:
             stmt_aal = text("SELECT NULLIF(current_setting('app.aal_level', true), '')::integer")
             sess_aal = (await session.execute(stmt_aal)).scalar_one_or_none()
-            effective_aal = sess_aal if sess_aal is not None else REQUIRED_SERVICE_BOT_AAL
+            effective_aal = (
+                sess_aal if isinstance(sess_aal, int) and not isinstance(sess_aal, bool) else 1
+            )
         except SQLAlchemyError:
-            effective_aal = REQUIRED_SERVICE_BOT_AAL
+            effective_aal = 1
     else:
         effective_aal = caller_aal_level
 
