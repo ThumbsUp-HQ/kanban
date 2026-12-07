@@ -30,10 +30,12 @@ class _FakeEnvelope(OutboxEventLike):
         workspace_id: uuid.UUID,
         object_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
+        topic: str = "issue.updated",
     ) -> None:
         self.workspace_id = workspace_id
         self.object_id = object_id
         self.project_id = project_id
+        self.topic = topic
 
 
 @pytest.mark.asyncio
@@ -158,17 +160,22 @@ async def test_authorize_event_recipients_fallback_to_project(
 
 
 @pytest.mark.asyncio
-async def test_authorize_event_recipients_no_target_id_authorizes_all(
+async def test_authorize_event_recipients_no_target_id_fails_closed(
     pg_worker_db: AsyncEngine,
 ) -> None:
-    """Test event with no object_id and no project_id authorizes all candidate principals."""
+    """Object-less non-allowlisted events must fail closed rather than broadcast."""
     factory = RLSSessionFactory(pg_worker_db)
     ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=1)
     async with factory.session(ctx) as session:
-        envelope = _FakeEnvelope(workspace_id=ctx.workspace_id, object_id=None, project_id=None)
+        envelope = _FakeEnvelope(
+            workspace_id=ctx.workspace_id,
+            object_id=None,
+            project_id=None,
+            topic="issue.updated",
+        )
         p1, p2 = uuid.uuid4(), uuid.uuid4()
         authorized = await authorize_event_recipients(session, envelope, [p1, p2])
-        assert authorized == {p1, p2}
+        assert authorized == set()
 
 
 @pytest.mark.asyncio

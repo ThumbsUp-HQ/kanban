@@ -1,0 +1,31 @@
+{
+  "ticket": "KAN-794",
+  "finding": "SEC-RLTIME-004",
+  "cwe": "CWE-863",
+  "branch": "fix/KAN-794-realtime-rls-replay-filter",
+  "base_commit": "22393015",
+  "contracts": {
+    "rls_filter": {
+      "excluded_client_topic_prefixes": ["security.", "internal.", "system.", "audit."],
+      "workspace_allowlisted_topics": ["workspace.updated"],
+      "object_less_non_notification_default": "FAIL_CLOSED_EMPTY_SET",
+      "sticky_null_object_id": "FAIL_CLOSED_EMPTY_SET",
+      "workspace_updated_authorized_roles": ["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"],
+      "workspace_updated_denied_roles": ["WORKSPACE_GUEST", "PROJECT_ADMIN", "MEMBER", "NONE"]
+    },
+    "replay": {
+      "excluded_topics_behavior": "DROPPED_NEVER_REPLAYED",
+      "sticky_without_object_id_behavior": "DROPPED_NEVER_REPLAYED",
+      "unallowlisted_object_less_behavior": "DROPPED_NEVER_REPLAYED",
+      "allowlisted_workspace_topic_gate": "authorize_workspace_principals"
+    },
+    "hub": {
+      "workspace_channel_requirements": {
+        "status": "ACTIVE",
+        "excluded_principal_type": "SCRIPT_EPHEMERAL",
+        "excluded_role": "WORKSPACE_GUEST",
+        "stickies_requires_non_guest_role": true
+      }
+    }
+  }
+}

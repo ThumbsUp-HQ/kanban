@@ -584,13 +584,67 @@ class RealtimeHub:
             )
         )
 
+    async def _principal_can_subscribe_workspace(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+        *,
+        require_role: bool = False,
+    ) -> bool:
+        """Verify active non-guest workspace membership for workspace channel subscriptions."""
+        await session.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws_id, true), "
+                "       set_config('app.principal_id', :pid, true)"
+            ),
+            {"pid": str(principal_id), "ws_id": str(workspace_id)},
+        )
+        stmt = text(
+            """
+            SELECT
+                EXISTS (
+                    SELECT 1
+                    FROM principals p
+                    WHERE p.id = :pid
+                      AND p.workspace_id = :ws_id
+                      AND p.status = 'ACTIVE'
+                      AND p.principal_type <> 'SCRIPT_EPHEMERAL'
+                ) AS is_active_principal,
+                EXISTS (
+                    SELECT 1
+                    FROM role_bindings rb
+                    WHERE rb.workspace_id = :ws_id
+                      AND rb.role = 'WORKSPACE_GUEST'
+                      AND rb.scope_type = 'workspace'
+                      AND rb.principal_id = ANY(app_effective_principal_set_for(:pid))
+                ) AS is_workspace_guest,
+                EXISTS (
+                    SELECT 1
+                    FROM role_bindings rb
+                    WHERE rb.workspace_id = :ws_id
+                      AND rb.role <> 'WORKSPACE_GUEST'
+                      AND rb.principal_id = ANY(app_effective_principal_set_for(:pid))
+                ) AS has_non_guest_role
+            """
+        )
+        row = (await session.execute(stmt, {"pid": principal_id, "ws_id": workspace_id})).first()
+        if row is None or not bool(row[0]) or bool(row[1]):
+            return False
+        return not (require_role and not bool(row[2]))
+
     async def _resolve_workspace_channel(
         self,
         session: AsyncSession,
         workspace_id: uuid.UUID,
         raw_id: str,
+        principal_id: uuid.UUID | None = None,
     ) -> tuple[str, uuid.UUID, str] | None:
         if raw_id == "stickies":
+            if principal_id is not None and not await self._principal_can_subscribe_workspace(
+                session, workspace_id, principal_id, require_role=True
+            ):
+                return None
             return ("workspace:stickies", workspace_id, "workspace")
 
         try:
@@ -603,6 +657,10 @@ class RealtimeHub:
             target_uuid = uuid.UUID(str(row[0]))
 
         if target_uuid != workspace_id:
+            return None
+        if principal_id is not None and not await self._principal_can_subscribe_workspace(
+            session, workspace_id, principal_id, require_role=False
+        ):
             return None
         return (f"workspace:{target_uuid}", target_uuid, "workspace")
 
@@ -752,7 +810,9 @@ class RealtimeHub:
 
         result: tuple[str, uuid.UUID, str] | None = None
         if kind == "workspace":
-            result = await self._resolve_workspace_channel(session, workspace_id, raw_id)
+            result = await self._resolve_workspace_channel(
+                session, workspace_id, raw_id, principal_id=principal_id
+            )
         elif kind == "project":
             result = await self._resolve_project_channel(
                 session, workspace_id, principal_id, raw_id
@@ -1045,7 +1105,46 @@ class RealtimeHub:
                     else None
                 )
 
+        await self._filter_authorized_workspace_channels(
+            session, workspace_id, principal_id, resolved
+        )
         return resolved
+
+    async def _filter_authorized_workspace_channels(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+        resolved: dict[str, tuple[str, uuid.UUID, str] | None],
+    ) -> None:
+        """Clear workspace channel entries when the principal lacks workspace membership."""
+        workspace_keys = [
+            (ch, val[0] == "workspace:stickies")
+            for ch, val in resolved.items()
+            if val is not None and val[2] == "workspace"
+        ]
+        if not workspace_keys:
+            return
+
+        need_basic = any(not is_stickies for _, is_stickies in workspace_keys)
+        need_stickies = any(is_stickies for _, is_stickies in workspace_keys)
+        can_basic = (
+            await self._principal_can_subscribe_workspace(
+                session, workspace_id, principal_id, require_role=False
+            )
+            if need_basic
+            else False
+        )
+        can_stickies = (
+            await self._principal_can_subscribe_workspace(
+                session, workspace_id, principal_id, require_role=True
+            )
+            if need_stickies
+            else False
+        )
+        for ch, is_stickies in workspace_keys:
+            if not (can_stickies if is_stickies else can_basic):
+                resolved[ch] = None
 
     async def handle_subscribe(
         self,

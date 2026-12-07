@@ -17,6 +17,7 @@ import asyncio
 import json
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -309,9 +310,15 @@ async def test_sec_rltime_001_slow_client_stall_isolated_and_revocation_sla_pres
     await hub.register_connection(revoked_conn)
 
     try:
-        # 1. Publish workspace event matching both slow_conn and healthy_conn
+        # 1. Publish project event matching both slow_conn and healthy_conn via workspace sub
         t_start = time.monotonic()
-        await broker.publish(_make_envelope(ws_id, seq=501, payload={"title": "Fanout Check"}))
+        await broker.publish(
+            replace(
+                _make_envelope(ws_id, seq=501, payload={"title": "Fanout Check"}),
+                project_id=fixtures["proj_id"],
+                topic="project.updated",
+            )
+        )
 
         # 2. Immediately publish security.session_revoked on another workspace
         await broker.publish(
@@ -393,7 +400,14 @@ async def test_sec_rltime_001_queue_overflow_evicts_slow_consumer_without_blocki
             # Event 1 enters writer (in-flight), Events 2 & 3 fill queue (maxsize=2),
             # Event 4 triggers QueueFull immediate eviction.
             for seq in range(1, 5):
-                await hub.dispatch_envelope(session, _make_envelope(ws_id, seq=seq))
+                await hub.dispatch_envelope(
+                    session,
+                    replace(
+                        _make_envelope(ws_id, seq=seq),
+                        project_id=fixtures["proj_id"],
+                        topic="project.updated",
+                    ),
+                )
 
         await asyncio.sleep(0.02)
         assert len(healthy_ws.sent_texts) == 4
@@ -509,7 +523,13 @@ async def test_sec_rltime_001_per_connection_exception_isolation(
 
     try:
         # 1. Standard fan-out: failing WS & failing custom connection must not stop healthy_conn
-        await broker.publish(_make_envelope(ws_id, seq=601, payload={"title": "Isolated"}))
+        await broker.publish(
+            replace(
+                _make_envelope(ws_id, seq=601, payload={"title": "Isolated"}),
+                project_id=fixtures["proj_id"],
+                topic="project.updated",
+            )
+        )
         await asyncio.sleep(0.05)
 
         assert len(healthy_ws.sent_texts) == 1
