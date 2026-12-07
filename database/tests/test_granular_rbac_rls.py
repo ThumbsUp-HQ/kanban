@@ -40,7 +40,7 @@ async def _create_workspace_with_user(
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """Create workspace and active user with role binding under migrator authority."""
     _orig_user = await session.scalar(text("SELECT current_user"))
-    await session.execute(text("RESET SESSION AUTHORIZATION"))
+    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
 
     ws_id = uuid.uuid4()
     ws = Workspace(id=ws_id, slug=f"{slug_prefix}-{ws_id.hex[:8]}", name=f"{slug_prefix} Workspace")
@@ -377,7 +377,7 @@ async def test_mask_derivation_and_era_rebuild_additive_union(
         app_session, "multi-role", role=RbacRole.WORKSPACE_MEMBER
     )
 
-    await app_session.execute(text("RESET SESSION AUTHORIZATION"))
+    await app_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
 
     # Create a project and object
     p_id = uuid.uuid4()

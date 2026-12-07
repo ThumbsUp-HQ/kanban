@@ -13,12 +13,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from database.models.activity import ActivityRecord
 from database.models.activity_key import ActivityRecordKey
 from database.models.issues import CommentReaction, Issue, IssueComment
-from database.models.principals import EffectiveResourceAccess, Principal, RoleBinding
+from database.models.principals import Principal, RoleBinding
 from database.models.projects import Project
 from database.models.spine import ObjectRecord
 from database.models.workflow import WorkflowGateTranscript
@@ -281,15 +281,24 @@ async def _resolve_actors(  # noqa: C901
     ):
         caller_is_admin = True
 
-    # Query project membership from effective_resource_access if project_id is provided
+    # Query project membership via capability-gated helper if project_id is provided
     project_members: set[uuid.UUID] = set()
-    if project_id is not None:
-        era_stmt = select(EffectiveResourceAccess.principal_id).where(
-            EffectiveResourceAccess.object_id == project_id,
-            EffectiveResourceAccess.principal_id.in_(actor_ids),
-            EffectiveResourceAccess.effective_mask > 0,
+    if project_id is not None and actor_ids:
+        era_rows = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT filter_principals_with_object_view("
+                        "  :proj_id, CAST(:pids AS uuid[]), TRUE"
+                        ")"
+                    ),
+                    {"proj_id": project_id, "pids": list(actor_ids)},
+                )
+            )
+            .scalars()
+            .all()
         )
-        project_members = set((await session.execute(era_stmt)).scalars().all())
+        project_members = set(era_rows)
 
     # Query objects spine for handles / slugs
     obj_stmt = select(ObjectRecord.id, ObjectRecord.canonical_key).where(

@@ -86,15 +86,15 @@ async def _verify_lead_eligible(
         await session.execute(
             text(
                 "SELECT 1 FROM principals p "
-                "JOIN effective_resource_access era ON era.principal_id = p.id "
                 "WHERE p.id = :lead_id "
                 "  AND p.workspace_id = :ws_id "
                 "  AND p.status = 'ACTIVE' "
                 "  AND p.principal_type IN ('USER', 'AGENT') "
-                "  AND era.object_id = :proj_id "
-                "  AND era.workspace_id = :ws_id "
-                "  AND (era.allow_mask & 1) = 1 "
-                "  AND (era.deny_mask & 1) = 0"
+                "  AND EXISTS ("
+                "      SELECT 1 FROM filter_principals_with_object_view("
+                "          :proj_id, ARRAY[:lead_id]::uuid[]"
+                "      )"
+                "  )"
             ),
             {
                 "lead_id": lead_id,

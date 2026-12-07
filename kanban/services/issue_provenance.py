@@ -215,14 +215,9 @@ async def _validate_target_creator_eligibility(
     has_view = (
         await session.execute(
             text(
-                "SELECT 1 FROM effective_resource_access era "
-                "WHERE era.object_id = :proj_id "
-                "  AND era.principal_id = :uid "
-                "  AND era.workspace_id = :ws "
-                "  AND (era.allow_mask & 1) = 1 "
-                "  AND (era.deny_mask & 1) = 0"
+                "SELECT 1 FROM filter_principals_with_object_view(  :proj_id, ARRAY[:uid]::uuid[])"
             ),
-            {"proj_id": project_id, "uid": target_user_id, "ws": workspace_id},
+            {"proj_id": project_id, "uid": target_user_id},
         )
     ).scalar_one_or_none()
     if not has_view:

@@ -1,0 +1,2201 @@
+diff --git a/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.down.sql b/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.down.sql
+new file mode 100644
+index 00000000..449d0424
+--- /dev/null
++++ b/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.down.sql
+@@ -0,0 +1,319 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Revert p6_47_harden_rbac_triggers_and_era back to p6_46_harden_tenant_rls_membership state.
++
++DROP POLICY IF EXISTS issue_leases_delete_rls ON issue_leases;
++CREATE POLICY issue_leases_delete_rls ON issue_leases
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR principal_id = ANY(app_effective_principal_set())
++            OR app_principal_has_role(workspace_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_delete_rls ON report_templates;
++CREATE POLICY report_templates_delete_rls ON report_templates
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(workspace_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_update_rls ON report_templates;
++CREATE POLICY report_templates_update_rls ON report_templates
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(workspace_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])
++            )
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(workspace_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_insert_rls ON report_templates;
++CREATE POLICY report_templates_insert_rls ON report_templates
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND (
++            app_principal_has_role(workspace_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_select_rls ON report_templates;
++CREATE POLICY report_templates_select_rls ON report_templates
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND cardinality(app_effective_principal_set()) > 0
++        AND (
++            project_id IS NULL
++            OR app_has_object_capability(project_id, 1)
++        )
++    );
++
++DROP FUNCTION IF EXISTS authorize_realtime_event_recipients(UUID, UUID, UUID[]);
++DROP FUNCTION IF EXISTS list_project_assignee_suggestions(UUID, TEXT, INTEGER);
++DROP FUNCTION IF EXISTS filter_principals_with_object_view(UUID, UUID[], BOOLEAN);
++
++DROP POLICY IF EXISTS effective_resource_access_select_rls ON effective_resource_access;
++CREATE POLICY effective_resource_access_select_rls ON effective_resource_access
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND cardinality(app_effective_principal_set()) > 0
++    );
++
++DROP TRIGGER IF EXISTS trg_principal_role_labels_after_sync ON principal_role_labels;
++
++CREATE OR REPLACE FUNCTION principal_role_labels_after_sync_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_sys_role TEXT;
++BEGIN
++    IF TG_OP = 'INSERT' THEN
++        SELECT system_role INTO v_sys_role FROM rbac_roles WHERE id = NEW.role_id;
++        IF v_sys_role IS NOT NULL THEN
++            IF v_sys_role = 'SERVER_ADMIN' THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'SERVER_ADMIN'::rbac_role, 'server', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_sys_role = 'WORKSPACE_ADMIN' AND NEW.project_id IS NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_ADMIN'::rbac_role, 'workspace', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_sys_role = 'WORKSPACE_GUEST' AND NEW.project_id IS NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_GUEST'::rbac_role, 'workspace', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_sys_role = 'WORKSPACE_MEMBER' THEN
++                IF NEW.project_id IS NULL THEN
++                    INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                    VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_MEMBER'::rbac_role, 'workspace', NULL)
++                    ON CONFLICT DO NOTHING;
++                ELSE
++                    INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                    VALUES (NEW.workspace_id, NEW.principal_id, 'MEMBER'::rbac_role, 'project', NEW.project_id)
++                    ON CONFLICT DO NOTHING;
++                END IF;
++            ELSIF v_sys_role = 'PROJECT_ADMIN' AND NEW.project_id IS NOT NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'PROJECT_ADMIN'::rbac_role, 'project', NEW.project_id)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_sys_role = 'VIEWER' AND NEW.project_id IS NOT NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'VIEWER'::rbac_role, 'project', NEW.project_id)
++                ON CONFLICT DO NOTHING;
++            END IF;
++        END IF;
++        PERFORM rebuild_effective_access_for_workspace(NEW.workspace_id);
++    ELSIF TG_OP = 'DELETE' THEN
++        SELECT system_role INTO v_sys_role FROM rbac_roles WHERE id = OLD.role_id;
++        IF v_sys_role IS NOT NULL THEN
++            IF v_sys_role = 'SERVER_ADMIN' THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'SERVER_ADMIN'::rbac_role
++                  AND scope_type = 'server';
++            ELSIF v_sys_role = 'WORKSPACE_ADMIN' AND OLD.project_id IS NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'WORKSPACE_ADMIN'::rbac_role
++                  AND scope_type = 'workspace';
++            ELSIF v_sys_role = 'WORKSPACE_GUEST' AND OLD.project_id IS NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'WORKSPACE_GUEST'::rbac_role
++                  AND scope_type = 'workspace';
++            ELSIF v_sys_role = 'WORKSPACE_MEMBER' THEN
++                IF OLD.project_id IS NULL THEN
++                    DELETE FROM role_bindings
++                    WHERE workspace_id = OLD.workspace_id
++                      AND principal_id = OLD.principal_id
++                      AND role = 'WORKSPACE_MEMBER'::rbac_role
++                      AND scope_type = 'workspace';
++                ELSE
++                    DELETE FROM role_bindings
++                    WHERE workspace_id = OLD.workspace_id
++                      AND principal_id = OLD.principal_id
++                      AND role = 'MEMBER'::rbac_role
++                      AND scope_type = 'project'
++                      AND project_id = OLD.project_id;
++                END IF;
++            ELSIF v_sys_role = 'PROJECT_ADMIN' AND OLD.project_id IS NOT NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'PROJECT_ADMIN'::rbac_role
++                  AND scope_type = 'project'
++                  AND project_id = OLD.project_id;
++            ELSIF v_sys_role = 'VIEWER' AND OLD.project_id IS NOT NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'VIEWER'::rbac_role
++                  AND scope_type = 'project'
++                  AND project_id = OLD.project_id;
++            END IF;
++        END IF;
++        PERFORM rebuild_effective_access_for_workspace(OLD.workspace_id);
++    END IF;
++    RETURN NULL;
++END;
++$$;
++
++CREATE TRIGGER trg_principal_role_labels_after_sync
++    AFTER INSERT OR DELETE ON principal_role_labels
++    FOR EACH ROW
++    EXECUTE FUNCTION principal_role_labels_after_sync_trg();
++
++CREATE OR REPLACE FUNCTION principal_role_labels_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_role RECORD;
++    v_proj UUID;
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator', 'kanban_test') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    v_proj := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
++
++    SELECT id, slug, system_role INTO v_role
++    FROM rbac_roles
++    WHERE id = (CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END);
++
++    IF v_role.slug = 'system-admin' OR v_role.system_role = 'SERVER_ADMIN' OR EXISTS (
++        SELECT 1 FROM rbac_role_permissions
++        WHERE role_id = v_role.id AND permission_key LIKE 'workspace:%' AND effect = 'ALLOW'
++    ) THEN
++        IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++            RAISE EXCEPTION 'ROLE_ESCALATION_DENIED: binding or unbinding a role with workspace permissions requires SERVER_ADMIN'
++                USING ERRCODE = '42501';
++        END IF;
++    END IF;
++
++    IF v_proj IS NULL THEN
++        IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++            RAISE EXCEPTION 'INSUFFICIENT_CAPABILITY: assigning workspace role labels requires workspace or server admin'
++                USING ERRCODE = '42501';
++        END IF;
++    ELSE
++        IF NOT app_principal_has_role(v_proj, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']) THEN
++            RAISE EXCEPTION 'INSUFFICIENT_CAPABILITY: assigning project role labels requires project admin'
++                USING ERRCODE = '42501';
++        END IF;
++    END IF;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
++
++CREATE OR REPLACE FUNCTION rbac_roles_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator', 'kanban_test') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++        RAISE EXCEPTION 'INSUFFICIENT_CAPABILITY: role creation/modification requires workspace or server admin'
++            USING ERRCODE = '42501';
++    END IF;
++
++    IF (TG_OP IN ('UPDATE', 'DELETE')) THEN
++        IF OLD.slug = 'system-admin' OR OLD.system_role = 'SERVER_ADMIN' OR EXISTS (
++            SELECT 1 FROM rbac_role_permissions
++            WHERE role_id = OLD.id AND permission_key LIKE 'workspace:%' AND effect = 'ALLOW'
++        ) THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++                RAISE EXCEPTION 'WORKSPACE_PERMISSION_LOCKED: only SERVER_ADMIN can modify or delete roles with workspace permissions'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++    END IF;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
++
++CREATE OR REPLACE FUNCTION rbac_role_permissions_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_perm TEXT;
++    v_proj UUID;
++    v_role_id UUID;
++    v_ws UUID;
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator', 'kanban_test') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    v_perm := CASE WHEN TG_OP = 'DELETE' THEN OLD.permission_key ELSE NEW.permission_key END;
++    v_proj := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
++    v_role_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END;
++    v_ws := CASE WHEN TG_OP = 'DELETE' THEN OLD.workspace_id ELSE NEW.workspace_id END;
++
++    IF v_perm LIKE 'workspace:%' THEN
++        IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++            RAISE EXCEPTION 'WORKSPACE_PERMISSION_LOCKED: only SERVER_ADMIN can modify workspace:* permissions'
++                USING ERRCODE = '42501';
++        END IF;
++    END IF;
++
++    IF v_perm NOT LIKE 'workspace:%' THEN
++        IF v_proj IS NULL THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++                RAISE EXCEPTION 'INSUFFICIENT_CAPABILITY: modifying workspace permissions requires workspace or server admin'
++                    USING ERRCODE = '42501';
++            END IF;
++        ELSE
++            IF NOT app_principal_has_role(v_proj, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']) THEN
++                RAISE EXCEPTION 'INSUFFICIENT_CAPABILITY: modifying project permissions requires project admin'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++    END IF;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
+diff --git a/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.up.sql b/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.up.sql
+new file mode 100644
+index 00000000..f8b0ffc9
+--- /dev/null
++++ b/database/migrations/sql/p6_47_harden_rbac_triggers_and_era.up.sql
+@@ -0,0 +1,659 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-790 / SEC-DBRLS-010 (CWE-863):
++-- 1. Remove 'kanban_test' governance backdoor from all three RBAC governance triggers.
++-- 2. Validate both OLD and NEW rows on UPDATE in principal_role_labels_governance_trg()
++--    and rbac_role_permissions_governance_trg().
++-- 3. Extend trg_principal_role_labels_after_sync to AFTER INSERT OR UPDATE OR DELETE
++--    so role_bindings and effective_resource_access stay synchronized on UPDATE.
++-- 4. Restrict effective_resource_access_select_rls to caller's own principals or workspace/server admins,
++--    and provide narrow capability-gated helpers for legitimate multi-principal UI/hub checks.
++-- 5. Fix app_principal_has_role(workspace_id, ...) -> NULL in report_templates and issue_leases_delete_rls.
++
++-- =============================================================================
++-- 1. Harden rbac_role_permissions_governance_trg (remove kanban_test, check OLD+NEW)
++-- =============================================================================
++CREATE OR REPLACE FUNCTION rbac_role_permissions_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_perm TEXT;
++    v_proj UUID;
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    -- Validate OLD tuple on UPDATE/DELETE and NEW tuple on INSERT/UPDATE
++    FOR v_perm, v_proj IN
++        SELECT perm, proj FROM (
++            SELECT OLD.permission_key AS perm, OLD.project_id AS proj
++            WHERE TG_OP IN ('UPDATE', 'DELETE')
++            UNION ALL
++            SELECT NEW.permission_key AS perm, NEW.project_id AS proj
++            WHERE TG_OP IN ('INSERT', 'UPDATE')
++        ) t
++    LOOP
++        IF v_perm LIKE 'workspace:%' THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++                RAISE EXCEPTION
++                    'WORKSPACE_PERMISSION_LOCKED: only SERVER_ADMIN can modify workspace:* permissions'
++                    USING ERRCODE = '42501';
++            END IF;
++        ELSE
++            IF v_proj IS NULL THEN
++                IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++                    RAISE EXCEPTION
++                        'INSUFFICIENT_CAPABILITY: modifying workspace permissions requires workspace or server admin'
++                        USING ERRCODE = '42501';
++                END IF;
++            ELSE
++                IF NOT app_principal_has_role(
++                    v_proj, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                ) THEN
++                    RAISE EXCEPTION
++                        'INSUFFICIENT_CAPABILITY: modifying project permissions requires project admin'
++                        USING ERRCODE = '42501';
++                END IF;
++            END IF;
++        END IF;
++    END LOOP;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
++
++ALTER FUNCTION rbac_role_permissions_governance_trg() OWNER TO kanban_migrator;
++
++-- =============================================================================
++-- 2. Harden rbac_roles_governance_trg (remove kanban_test, guard NEW too)
++-- =============================================================================
++CREATE OR REPLACE FUNCTION rbac_roles_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++        RAISE EXCEPTION
++            'INSUFFICIENT_CAPABILITY: role creation/modification requires workspace or server admin'
++            USING ERRCODE = '42501';
++    END IF;
++
++    IF TG_OP IN ('UPDATE', 'DELETE') THEN
++        IF OLD.slug = 'system-admin' OR OLD.system_role = 'SERVER_ADMIN' OR EXISTS (
++            SELECT 1 FROM rbac_role_permissions
++            WHERE role_id = OLD.id AND permission_key LIKE 'workspace:%' AND effect = 'ALLOW'
++        ) THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++                RAISE EXCEPTION
++                    'WORKSPACE_PERMISSION_LOCKED: only SERVER_ADMIN can modify or delete roles with workspace permissions'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++    END IF;
++
++    IF TG_OP IN ('INSERT', 'UPDATE') THEN
++        IF NEW.slug = 'system-admin' OR NEW.system_role = 'SERVER_ADMIN' THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++                RAISE EXCEPTION
++                    'WORKSPACE_PERMISSION_LOCKED: only SERVER_ADMIN can create or assign SERVER_ADMIN system role'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++    END IF;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
++
++ALTER FUNCTION rbac_roles_governance_trg() OWNER TO kanban_migrator;
++
++-- =============================================================================
++-- 3. Harden principal_role_labels_governance_trg (remove kanban_test, check OLD+NEW)
++-- =============================================================================
++CREATE OR REPLACE FUNCTION principal_role_labels_governance_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_check RECORD;
++    v_role RECORD;
++BEGIN
++    IF CURRENT_USER IN ('postgres', 'kanban_migrator') THEN
++        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++    END IF;
++
++    FOR v_check IN
++        SELECT role_id, project_id FROM (
++            SELECT OLD.role_id AS role_id, OLD.project_id AS project_id
++            WHERE TG_OP IN ('UPDATE', 'DELETE')
++            UNION ALL
++            SELECT NEW.role_id AS role_id, NEW.project_id AS project_id
++            WHERE TG_OP IN ('INSERT', 'UPDATE')
++        ) t
++    LOOP
++        SELECT id, slug, system_role INTO v_role
++        FROM rbac_roles
++        WHERE id = v_check.role_id;
++
++        IF v_role.slug = 'system-admin' OR v_role.system_role = 'SERVER_ADMIN' OR EXISTS (
++            SELECT 1 FROM rbac_role_permissions
++            WHERE role_id = v_role.id AND permission_key LIKE 'workspace:%' AND effect = 'ALLOW'
++        ) THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++                RAISE EXCEPTION
++                    'ROLE_ESCALATION_DENIED: binding or unbinding a role with workspace permissions requires SERVER_ADMIN'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++
++        IF v_check.project_id IS NULL THEN
++            IF NOT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']) THEN
++                RAISE EXCEPTION
++                    'INSUFFICIENT_CAPABILITY: assigning workspace role labels requires workspace or server admin'
++                    USING ERRCODE = '42501';
++            END IF;
++        ELSE
++            IF NOT app_principal_has_role(
++                v_check.project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++            ) THEN
++                RAISE EXCEPTION
++                    'INSUFFICIENT_CAPABILITY: assigning project role labels requires project admin'
++                    USING ERRCODE = '42501';
++            END IF;
++        END IF;
++    END LOOP;
++
++    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
++END;
++$$;
++
++ALTER FUNCTION principal_role_labels_governance_trg() OWNER TO kanban_migrator;
++
++-- =============================================================================
++-- 4. Extend principal_role_labels_after_sync_trg & trigger to AFTER INSERT OR UPDATE OR DELETE
++-- =============================================================================
++CREATE OR REPLACE FUNCTION principal_role_labels_after_sync_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_old_sys_role TEXT;
++    v_new_sys_role TEXT;
++BEGIN
++    IF TG_OP IN ('UPDATE', 'DELETE') THEN
++        SELECT system_role INTO v_old_sys_role FROM rbac_roles WHERE id = OLD.role_id;
++        IF v_old_sys_role IS NOT NULL AND NOT EXISTS (
++            SELECT 1
++            FROM principal_role_labels prl2
++            JOIN rbac_roles rr2 ON rr2.id = prl2.role_id
++            WHERE prl2.workspace_id = OLD.workspace_id
++              AND prl2.principal_id = OLD.principal_id
++              AND prl2.project_id IS NOT DISTINCT FROM OLD.project_id
++              AND rr2.system_role = v_old_sys_role
++        ) THEN
++            IF v_old_sys_role = 'SERVER_ADMIN' THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'SERVER_ADMIN'::rbac_role
++                  AND scope_type = 'server';
++            ELSIF v_old_sys_role = 'WORKSPACE_ADMIN' AND OLD.project_id IS NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'WORKSPACE_ADMIN'::rbac_role
++                  AND scope_type = 'workspace';
++            ELSIF v_old_sys_role = 'WORKSPACE_GUEST' AND OLD.project_id IS NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'WORKSPACE_GUEST'::rbac_role
++                  AND scope_type = 'workspace';
++            ELSIF v_old_sys_role = 'WORKSPACE_MEMBER' THEN
++                IF OLD.project_id IS NULL THEN
++                    DELETE FROM role_bindings
++                    WHERE workspace_id = OLD.workspace_id
++                      AND principal_id = OLD.principal_id
++                      AND role = 'WORKSPACE_MEMBER'::rbac_role
++                      AND scope_type = 'workspace';
++                ELSE
++                    DELETE FROM role_bindings
++                    WHERE workspace_id = OLD.workspace_id
++                      AND principal_id = OLD.principal_id
++                      AND role = 'MEMBER'::rbac_role
++                      AND scope_type = 'project'
++                      AND project_id = OLD.project_id;
++                END IF;
++            ELSIF v_old_sys_role = 'PROJECT_ADMIN' AND OLD.project_id IS NOT NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'PROJECT_ADMIN'::rbac_role
++                  AND scope_type = 'project'
++                  AND project_id = OLD.project_id;
++            ELSIF v_old_sys_role = 'VIEWER' AND OLD.project_id IS NOT NULL THEN
++                DELETE FROM role_bindings
++                WHERE workspace_id = OLD.workspace_id
++                  AND principal_id = OLD.principal_id
++                  AND role = 'VIEWER'::rbac_role
++                  AND scope_type = 'project'
++                  AND project_id = OLD.project_id;
++            END IF;
++        END IF;
++    END IF;
++
++    IF TG_OP IN ('INSERT', 'UPDATE') THEN
++        SELECT system_role INTO v_new_sys_role FROM rbac_roles WHERE id = NEW.role_id;
++        IF v_new_sys_role IS NOT NULL THEN
++            IF v_new_sys_role = 'SERVER_ADMIN' THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'SERVER_ADMIN'::rbac_role, 'server', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_new_sys_role = 'WORKSPACE_ADMIN' AND NEW.project_id IS NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_ADMIN'::rbac_role, 'workspace', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_new_sys_role = 'WORKSPACE_GUEST' AND NEW.project_id IS NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_GUEST'::rbac_role, 'workspace', NULL)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_new_sys_role = 'WORKSPACE_MEMBER' THEN
++                IF NEW.project_id IS NULL THEN
++                    INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                    VALUES (NEW.workspace_id, NEW.principal_id, 'WORKSPACE_MEMBER'::rbac_role, 'workspace', NULL)
++                    ON CONFLICT DO NOTHING;
++                ELSE
++                    INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                    VALUES (NEW.workspace_id, NEW.principal_id, 'MEMBER'::rbac_role, 'project', NEW.project_id)
++                    ON CONFLICT DO NOTHING;
++                END IF;
++            ELSIF v_new_sys_role = 'PROJECT_ADMIN' AND NEW.project_id IS NOT NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'PROJECT_ADMIN'::rbac_role, 'project', NEW.project_id)
++                ON CONFLICT DO NOTHING;
++            ELSIF v_new_sys_role = 'VIEWER' AND NEW.project_id IS NOT NULL THEN
++                INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id)
++                VALUES (NEW.workspace_id, NEW.principal_id, 'VIEWER'::rbac_role, 'project', NEW.project_id)
++                ON CONFLICT DO NOTHING;
++            END IF;
++        END IF;
++    END IF;
++
++    IF TG_OP = 'DELETE' THEN
++        PERFORM rebuild_effective_access_for_workspace(OLD.workspace_id);
++    ELSIF TG_OP = 'INSERT' THEN
++        PERFORM rebuild_effective_access_for_workspace(NEW.workspace_id);
++    ELSE
++        IF OLD.workspace_id IS DISTINCT FROM NEW.workspace_id THEN
++            PERFORM rebuild_effective_access_for_workspace(OLD.workspace_id);
++        END IF;
++        PERFORM rebuild_effective_access_for_workspace(NEW.workspace_id);
++    END IF;
++
++    RETURN NULL;
++END;
++$$;
++
++ALTER FUNCTION principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
++
++DROP TRIGGER IF EXISTS trg_principal_role_labels_after_sync ON principal_role_labels;
++CREATE TRIGGER trg_principal_role_labels_after_sync
++    AFTER INSERT OR UPDATE OR DELETE ON principal_role_labels
++    FOR EACH ROW
++    EXECUTE FUNCTION principal_role_labels_after_sync_trg();
++
++-- =============================================================================
++-- 5. Restrict effective_resource_access_select_rls to own principals or admins
++-- =============================================================================
++DROP POLICY IF EXISTS effective_resource_access_select_rls ON effective_resource_access;
++CREATE POLICY effective_resource_access_select_rls ON effective_resource_access
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            principal_id = ANY (app_effective_principal_set())
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++        )
++    );
++
++-- =============================================================================
++-- 6. Narrow capability-gated ERA helpers for non-admin assignee/lead/hub/activity checks
++-- =============================================================================
++CREATE OR REPLACE FUNCTION filter_principals_with_object_view(
++    p_object_id UUID,
++    p_principal_ids UUID[],
++    p_require_any_bit BOOLEAN DEFAULT FALSE
++)
++RETURNS SETOF UUID
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := app_current_workspace_id();
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++BEGIN
++    IF p_object_id IS NULL OR p_principal_ids IS NULL OR cardinality(p_principal_ids) = 0 THEN
++        RETURN;
++    END IF;
++
++    IF v_ws IS NULL AND v_is_privileged THEN
++        SELECT o.workspace_id INTO v_ws FROM objects o WHERE o.id = p_object_id;
++    END IF;
++
++    IF v_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    -- Anti-enumeration gate: caller must hold VIEW on p_object_id or workspace/server admin
++    IF NOT v_is_privileged AND NOT (
++        app_has_object_capability(p_object_id, 1)
++        OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++    ) THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT DISTINCT era.principal_id
++    FROM effective_resource_access era
++    JOIN principals p ON p.id = era.principal_id
++    WHERE era.workspace_id = v_ws
++      AND era.object_id = p_object_id
++      AND era.principal_id = ANY (p_principal_ids)
++      AND p.workspace_id = v_ws
++      AND p.status = 'ACTIVE'
++      AND (
++          (p_require_any_bit AND era.effective_mask > 0)
++          OR (NOT p_require_any_bit AND (era.allow_mask & 1) = 1 AND (era.deny_mask & 1) = 0)
++      );
++END;
++$$;
++
++ALTER FUNCTION filter_principals_with_object_view(UUID, UUID[], BOOLEAN) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION filter_principals_with_object_view(UUID, UUID[], BOOLEAN) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION filter_principals_with_object_view(UUID, UUID[], BOOLEAN)
++    TO kanban_app, kanban_migrator, app_rls_reader;
++
++CREATE OR REPLACE FUNCTION list_project_assignee_suggestions(
++    p_project_id UUID,
++    p_pattern TEXT DEFAULT NULL,
++    p_limit INTEGER DEFAULT 25
++)
++RETURNS TABLE (
++    id UUID,
++    handle TEXT,
++    display_name TEXT,
++    type TEXT
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := app_current_workspace_id();
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++    v_clamped_limit INTEGER := GREATEST(1, LEAST(COALESCE(p_limit, 25), 50));
++BEGIN
++    IF p_project_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    IF v_ws IS NULL AND v_is_privileged THEN
++        SELECT p.workspace_id INTO v_ws FROM projects p WHERE p.id = p_project_id;
++    END IF;
++
++    IF v_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged AND NOT (
++        app_has_object_capability(p_project_id, 1)
++        OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++    ) THEN
++        RETURN;
++    END IF;
++
++    IF p_pattern IS NOT NULL AND p_pattern <> '' THEN
++        RETURN QUERY
++        SELECT
++            p.id AS id,
++            o.canonical_key AS handle,
++            p.display_name AS display_name,
++            p.principal_type::text AS type
++        FROM principals p
++        JOIN objects o ON o.id = p.id
++        JOIN effective_resource_access era ON era.principal_id = p.id
++        WHERE era.object_id = p_project_id
++          AND era.workspace_id = v_ws
++          AND (era.allow_mask & 1) = 1
++          AND (era.deny_mask & 1) = 0
++          AND p.workspace_id = v_ws
++          AND p.status = 'ACTIVE'
++          AND p.principal_type IN ('USER', 'AGENT')
++          AND (
++              o.canonical_key ILIKE p_pattern ESCAPE '\'
++              OR p.display_name ILIKE p_pattern ESCAPE '\'
++          )
++        ORDER BY p.display_name ASC, o.canonical_key ASC
++        LIMIT v_clamped_limit;
++    ELSE
++        RETURN QUERY
++        SELECT
++            p.id AS id,
++            o.canonical_key AS handle,
++            p.display_name AS display_name,
++            p.principal_type::text AS type
++        FROM principals p
++        JOIN objects o ON o.id = p.id
++        JOIN effective_resource_access era ON era.principal_id = p.id
++        WHERE era.object_id = p_project_id
++          AND era.workspace_id = v_ws
++          AND (era.allow_mask & 1) = 1
++          AND (era.deny_mask & 1) = 0
++          AND p.workspace_id = v_ws
++          AND p.status = 'ACTIVE'
++          AND p.principal_type IN ('USER', 'AGENT')
++        ORDER BY p.display_name ASC, o.canonical_key ASC
++        LIMIT v_clamped_limit;
++    END IF;
++END;
++$$;
++
++ALTER FUNCTION list_project_assignee_suggestions(UUID, TEXT, INTEGER) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION list_project_assignee_suggestions(UUID, TEXT, INTEGER) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION list_project_assignee_suggestions(UUID, TEXT, INTEGER)
++    TO kanban_app, kanban_migrator, app_rls_reader;
++
++CREATE OR REPLACE FUNCTION authorize_realtime_event_recipients(
++    p_object_id UUID,
++    p_workspace_id UUID,
++    p_candidate_ids UUID[]
++)
++RETURNS SETOF UUID
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_cur_pid_str TEXT := NULLIF(current_setting('app.principal_id', true), '');
++    v_cred_mask_str TEXT := NULLIF(current_setting('app.credential_capability_mask', true), '');
++    v_agent_pid_str TEXT := NULLIF(current_setting('app.agent_principal_id', true), '');
++    v_agent_pid UUID;
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++BEGIN
++    IF p_object_id IS NULL OR p_workspace_id IS NULL
++       OR p_candidate_ids IS NULL OR cardinality(p_candidate_ids) = 0 THEN
++        RETURN;
++    END IF;
++
++    -- Fail closed for unprivileged/unbound kanban_app calls while permitting hub (00000000-...) & superusers
++    IF NOT v_is_privileged
++       AND COALESCE(v_cur_pid_str, '') <> '00000000-0000-0000-0000-000000000000'
++    THEN
++        IF v_cur_pid_str IS NULL OR NOT (
++            app_has_object_capability(p_object_id, 1)
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++        ) THEN
++            RETURN;
++        END IF;
++    END IF;
++
++    IF v_cred_mask_str IS NOT NULL AND (v_cred_mask_str::integer & 1) <> 1 THEN
++        RETURN;
++    END IF;
++
++    IF v_agent_pid_str IS NOT NULL THEN
++        v_agent_pid := v_agent_pid_str::uuid;
++        IF NOT EXISTS (
++            SELECT 1
++            FROM effective_resource_access agent_era
++            WHERE agent_era.object_id = p_object_id
++              AND agent_era.workspace_id = p_workspace_id
++              AND agent_era.principal_id = ANY (app_effective_principal_set_for(v_agent_pid))
++              AND (agent_era.allow_mask & 1) = 1
++              AND (agent_era.deny_mask & 1) = 0
++        ) THEN
++            RETURN;
++        END IF;
++    END IF;
++
++    RETURN QUERY
++    SELECT DISTINCT era.principal_id
++    FROM effective_resource_access era
++    JOIN principals p ON p.id = era.principal_id
++    WHERE era.object_id = p_object_id
++      AND era.workspace_id = p_workspace_id
++      AND era.principal_id = ANY (p_candidate_ids)
++      AND p.workspace_id = p_workspace_id
++      AND p.status = 'ACTIVE'
++      AND (era.allow_mask & 1) = 1
++      AND (era.deny_mask & 1) = 0;
++END;
++$$;
++
++ALTER FUNCTION authorize_realtime_event_recipients(UUID, UUID, UUID[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION authorize_realtime_event_recipients(UUID, UUID, UUID[]) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION authorize_realtime_event_recipients(UUID, UUID, UUID[])
++    TO kanban_app, kanban_migrator;
++
++-- =============================================================================
++-- 7. Fix report_templates & issue_leases_delete_rls passing workspace_id as p_project_id
++-- =============================================================================
++DROP POLICY IF EXISTS report_templates_select_rls ON report_templates;
++CREATE POLICY report_templates_select_rls ON report_templates
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
++        AND (
++            project_id IS NULL
++            OR app_has_object_capability(project_id, 1)
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_insert_rls ON report_templates;
++CREATE POLICY report_templates_insert_rls ON report_templates
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND (
++            app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(
++                    project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                )
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_update_rls ON report_templates;
++CREATE POLICY report_templates_update_rls ON report_templates
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(
++                    project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                )
++            )
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(
++                    project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                )
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS report_templates_delete_rls ON report_templates;
++CREATE POLICY report_templates_delete_rls ON report_templates
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND NOT is_builtin
++        AND (
++            app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++            OR (
++                project_id IS NOT NULL
++                AND app_principal_has_role(
++                    project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                )
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS issue_leases_delete_rls ON issue_leases;
++CREATE POLICY issue_leases_delete_rls ON issue_leases
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR principal_id = ANY (app_effective_principal_set())
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++        )
++    );
+diff --git a/database/migrations/versions/p6_47_harden_rbac_triggers_and_era.py b/database/migrations/versions/p6_47_harden_rbac_triggers_and_era.py
+new file mode 100644
+index 00000000..bd3085db
+--- /dev/null
++++ b/database/migrations/versions/p6_47_harden_rbac_triggers_and_era.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Harden RBAC governance triggers, effective_resource_access, and policy scope.
++
++Revision ID: p6_47_harden_rbac_triggers_and_era
++Revises: p6_46_harden_tenant_rls_membership
++Create Date: 2026-12-07 20:56:23.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_47_harden_rbac_triggers_and_era"
++down_revision: str | None = "p6_46_harden_tenant_rls_membership"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_47_harden_rbac_triggers_and_era migration."""
++    execute_sql_file("p6_47_harden_rbac_triggers_and_era.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_47_harden_rbac_triggers_and_era migration."""
++    execute_sql_file("p6_47_harden_rbac_triggers_and_era.down.sql")
+diff --git a/database/tests/migrations/test_p6_47_harden_rbac_triggers_and_era_migration.py b/database/tests/migrations/test_p6_47_harden_rbac_triggers_and_era_migration.py
+new file mode 100644
+index 00000000..062c5be6
+--- /dev/null
++++ b/database/tests/migrations/test_p6_47_harden_rbac_triggers_and_era_migration.py
+@@ -0,0 +1,93 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_47_harden_rbac_triggers_and_era."""
++
++from __future__ import annotations
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_47_harden_rbac_triggers_and_era_migration_lifecycle() -> None:
++    """Verify p6_47 upgrade hardens RBAC triggers/policies and downgrade reverts cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_47_harden_rbac_triggers_and_era")
++        assert prev_rev == "p6_46_harden_tenant_rls_membership"
++
++        async def _assert_hardened() -> None:
++            fn_rows = await harness.fetch(
++                "SELECT proname, pg_get_functiondef(p.oid) AS fn_def "
++                "FROM pg_proc p "
++                "JOIN pg_namespace n ON n.oid = p.pronamespace "
++                "WHERE n.nspname = 'public' "
++                "  AND proname IN ("
++                "      'rbac_role_permissions_governance_trg', "
++                "      'rbac_roles_governance_trg', "
++                "      'principal_role_labels_governance_trg', "
++                "      'principal_role_labels_after_sync_trg', "
++                "      'filter_principals_with_object_view', "
++                "      'list_project_assignee_suggestions', "
++                "      'authorize_realtime_event_recipients'"
++                "  )"
++            )
++            by_name = {r["proname"]: r["fn_def"] for r in fn_rows}
++            assert len(by_name) == 7
++            for gov_fn in (
++                "rbac_role_permissions_governance_trg",
++                "rbac_roles_governance_trg",
++                "principal_role_labels_governance_trg",
++            ):
++                assert "kanban_test" not in by_name[gov_fn]
++            assert (
++                "TG_OP IN ('UPDATE', 'DELETE')" in by_name["principal_role_labels_governance_trg"]
++            )
++            assert (
++                "TG_OP IN ('UPDATE', 'DELETE')" in by_name["principal_role_labels_after_sync_trg"]
++            )
++
++            trg_ev = await harness.fetch(
++                "SELECT tgtype FROM pg_trigger "
++                "WHERE tgname = 'trg_principal_role_labels_after_sync'"
++            )
++            assert len(trg_ev) == 1
++            # PostgreSQL AFTER (bit 0 = 0), ROW (bit 0 = 1 -> tgtype & 1),
++            # INSERT (4) | DELETE (8) | UPDATE (16) -> (tgtype & 28) == 28
++            assert (trg_ev[0]["tgtype"] & 28) == 28
++
++            era_qual = await harness.fetchval(
++                "SELECT qual FROM pg_policies "
++                "WHERE tablename = 'effective_resource_access' "
++                "  AND policyname = 'effective_resource_access_select_rls'"
++            )
++            assert "principal_id = ANY" in str(era_qual)
++
++            rt_ins = await harness.fetchval(
++                "SELECT with_check FROM pg_policies "
++                "WHERE tablename = 'report_templates' "
++                "  AND policyname = 'report_templates_insert_rls'"
++            )
++            assert "app_principal_has_role(NULL::uuid" in str(
++                rt_ins
++            ) or "app_principal_has_role(NULL" in str(rt_ins)
++
++        # 1. Upgrade to p6_47_harden_rbac_triggers_and_era
++        await harness.upgrade("p6_47_harden_rbac_triggers_and_era")
++        await _assert_hardened()
++
++        # 2. Downgrade to p6_46_harden_tenant_rls_membership
++        await harness.downgrade(prev_rev)
++        down_cnt = await harness.fetchval(
++            "SELECT count(*) FROM pg_proc "
++            "WHERE proname IN ("
++            "  'filter_principals_with_object_view', "
++            "  'list_project_assignee_suggestions', "
++            "  'authorize_realtime_event_recipients'"
++            ")"
++        )
++        assert down_cnt == 0
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_47_harden_rbac_triggers_and_era")
++        await _assert_hardened()
+diff --git a/database/tests/test_granular_rbac_rls.py b/database/tests/test_granular_rbac_rls.py
+index c056ebf1..9b4bb2c2 100644
+--- a/database/tests/test_granular_rbac_rls.py
++++ b/database/tests/test_granular_rbac_rls.py
+@@ -40,7 +40,7 @@ async def _create_workspace_with_user(
+ ) -> tuple[uuid.UUID, uuid.UUID]:
+     """Create workspace and active user with role binding under migrator authority."""
+     _orig_user = await session.scalar(text("SELECT current_user"))
+-    await session.execute(text("RESET SESSION AUTHORIZATION"))
++    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+ 
+     ws_id = uuid.uuid4()
+     ws = Workspace(id=ws_id, slug=f"{slug_prefix}-{ws_id.hex[:8]}", name=f"{slug_prefix} Workspace")
+@@ -377,7 +377,7 @@ async def test_mask_derivation_and_era_rebuild_additive_union(
+         app_session, "multi-role", role=RbacRole.WORKSPACE_MEMBER
+     )
+ 
+-    await app_session.execute(text("RESET SESSION AUTHORIZATION"))
++    await app_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+ 
+     # Create a project and object
+     p_id = uuid.uuid4()
+diff --git a/database/tests/test_sec_dbrls_008.py b/database/tests/test_sec_dbrls_008.py
+index 7bcc7592..a67e4886 100644
+--- a/database/tests/test_sec_dbrls_008.py
++++ b/database/tests/test_sec_dbrls_008.py
+@@ -151,6 +151,7 @@ async def _seed_workspace_bundle(session: AsyncSession, slug_prefix: str) -> dic
+         {"ws": ws_id},
+     )
+     assert isinstance(role_id, uuid.UUID)
++    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+     await session.execute(
+         text(
+             "INSERT INTO principal_role_labels (workspace_id, principal_id, role_id) "
+@@ -158,6 +159,7 @@ async def _seed_workspace_bundle(session: AsyncSession, slug_prefix: str) -> dic
+         ),
+         {"ws": ws_id, "pid": member_id, "rid": role_id},
+     )
++    await session.execute(text("RESET SESSION AUTHORIZATION"))
+ 
+     # 7-12. OAuth tables
+     oauth_client_uuid = uuid.uuid4()
+diff --git a/database/tests/test_sec_dbrls_010.py b/database/tests/test_sec_dbrls_010.py
+new file mode 100644
+index 00000000..b2637633
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_010.py
+@@ -0,0 +1,597 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-790 (SEC-DBRLS-010, CWE-863).
++
++Covers all 4 mandatory test categories at the database, trigger, and RLS layers:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit / Bypass Closure (UPDATE OLD+NEW escalation, kanban_test removal, ERA enum)
++3. Environment & Mode Compatibility Parity (AFTER UPDATE sync, credential_projects)
++4. Resource, Concurrency & Boundary Limits (NULL/empty, clamp, SET LOCAL ROLE, SAVEPOINT)
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
++
++from database.rls.context import RLSContext, bind_rls_context
++from database.tests.test_p1_14_rls_policies import (
++    _create_project,
++    _create_user,
++    _create_workspace,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++async def _seed_rbac_env(session: AsyncSession, tag: str) -> dict[str, Any]:
++    """Seed one workspace with SERVER_ADMIN, WORKSPACE_ADMIN, PROJECT_ADMIN, MEMBER, VIEWER."""
++    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
++    ws_id = await _create_workspace(session, f"dbrls010-{tag}-{uuid.uuid4().hex[:6]}")
++    await session.execute(text("SELECT seed_workspace_rbac_roles(:ws)"), {"ws": ws_id})
++
++    _, srv_admin = await _create_user(session, ws_id, f"srv-{tag}")
++    _, ws_admin = await _create_user(session, ws_id, f"wsa-{tag}")
++    _, proj_admin = await _create_user(session, ws_id, f"pad-{tag}")
++    _, member = await _create_user(session, ws_id, f"mem-{tag}")
++    _, viewer = await _create_user(session, ws_id, f"viw-{tag}")
++    _, outsider = await _create_user(session, ws_id, f"out-{tag}")
++    _, promotee = await _create_user(session, ws_id, f"prm-{tag}")
++
++    role_rows = (
++        await session.execute(
++            text("SELECT slug, id FROM rbac_roles WHERE workspace_id = :ws"),
++            {"ws": ws_id},
++        )
++    ).all()
++    roles: dict[str, uuid.UUID] = {str(row[0]): row[1] for row in role_rows}
++
++    proj_a_ident = f"A{uuid.uuid4().hex[:4].upper()}"
++    proj_a, st_a, prio_a = await _create_project(session, ws_id, proj_admin, proj_a_ident)
++    proj_b_ident = f"B{uuid.uuid4().hex[:4].upper()}"
++    proj_b, _, _ = await _create_project(session, ws_id, srv_admin, proj_b_ident)
++
++    # Seed initial role_bindings + principal_role_labels under kanban_migrator authority
++    for pid, slug, proj in [
++        (srv_admin, "system-admin", None),
++        (ws_admin, "workspace-admin", None),
++        (proj_admin, "project-admin", proj_a),
++        (member, "users", proj_a),
++        (viewer, "viewer", proj_a),
++    ]:
++        await session.execute(
++            text(
++                "INSERT INTO principal_role_labels "
++                "(workspace_id, principal_id, role_id, project_id) "
++                "VALUES (:ws, :pid, :rid, :proj)"
++            ),
++            {"ws": ws_id, "pid": pid, "rid": roles[slug], "proj": proj},
++        )
++
++    seq = await session.scalar(text("SELECT allocate_issue_sequence(:pid)"), {"pid": proj_a})
++    issue_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "SELECT register_object("
++            "  'issue'::object_kind, :ws, :proj, :ckey, 'KAN-790 Test Issue', :uid, :id"
++            ")"
++        ),
++        {
++            "ws": ws_id,
++            "proj": proj_a,
++            "ckey": f"{proj_a_ident}-{seq}",
++            "uid": proj_admin,
++            "id": issue_id,
++        },
++    )
++    await session.execute(
++        text(
++            "INSERT INTO issues ("
++            "  id, workspace_id, project_id, sequence_id, summary, "
++            "  description_markdown, state_id, priority_id, created_by_id, "
++            "  original_created_by_id, board_rank"
++            ") VALUES ("
++            "  :id, :ws, :proj, :seq, 'Test Issue', 'Body', :st, :pr, :uid, :uid, '0|hzzzzz:'"
++            ")"
++        ),
++        {
++            "id": issue_id,
++            "ws": ws_id,
++            "proj": proj_a,
++            "seq": seq,
++            "st": st_a,
++            "pr": prio_a,
++            "uid": proj_admin,
++        },
++    )
++    await session.execute(text("SELECT rebuild_effective_access_for_workspace(:ws)"), {"ws": ws_id})
++    await session.execute(text("RESET SESSION AUTHORIZATION"))
++
++    return {
++        "ws_id": ws_id,
++        "srv_admin": srv_admin,
++        "ws_admin": ws_admin,
++        "proj_admin": proj_admin,
++        "member": member,
++        "viewer": viewer,
++        "outsider": outsider,
++        "promotee": promotee,
++        "proj_a": proj_a,
++        "proj_b": proj_b,
++        "issue_id": issue_id,
++        "roles": roles,
++    }
++
++
++async def _bind_app(session: AsyncSession, ctx: RLSContext) -> None:
++    """Drop to non-superuser kanban_app and bind transaction-local RLS GUCs."""
++    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await bind_rls_context(session, ctx)
++
++
++@pytest.mark.asyncio
++async def test_cat1_positive_authorized_rbac_era_and_report_lease_flows(
++    db_session: AsyncSession,
++) -> None:
++    """Category 1 (Positive): authorized RBAC edits, ERA helpers, report templates, leases."""
++    env = await _seed_rbac_env(db_session, "cat1")
++    ws_id = env["ws_id"]
++    roles = env["roles"]
++
++    # 1. SERVER_ADMIN can bind and update system-admin labels and workspace:* role perms
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["srv_admin"]))
++    await db_session.execute(
++        text(
++            "INSERT INTO principal_role_labels "
++            "(workspace_id, principal_id, role_id, project_id) "
++            "VALUES (:ws, :pid, :rid, NULL)"
++        ),
++        {"ws": ws_id, "pid": env["promotee"], "rid": roles["viewer"]},
++    )
++    await db_session.execute(
++        text(
++            "UPDATE principal_role_labels SET role_id = :new_rid "
++            "WHERE workspace_id = :ws AND principal_id = :pid"
++        ),
++        {"new_rid": roles["system-admin"], "ws": ws_id, "pid": env["promotee"]},
++    )
++    is_srv = await db_session.scalar(
++        text(
++            "SELECT EXISTS(SELECT 1 FROM role_bindings "
++            "WHERE workspace_id = :ws AND principal_id = :pid AND role = 'SERVER_ADMIN')"
++        ),
++        {"ws": ws_id, "pid": env["promotee"]},
++    )
++    assert is_srv is True
++
++    # 2. WORKSPACE_ADMIN (unscoped) can insert/update/delete workspace report_templates
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["ws_admin"]))
++    tpl_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO report_templates "
++            "(id, workspace_id, project_id, slug, name, template_markdown) "
++            "VALUES (:id, :ws, NULL, 'ws-tpl', 'Workspace Report', '# Report')"
++        ),
++        {"id": tpl_id, "ws": ws_id},
++    )
++    await db_session.execute(
++        text("UPDATE report_templates SET name = 'Updated WS Report' WHERE id = :id"),
++        {"id": tpl_id},
++    )
++    await db_session.execute(text("DELETE FROM report_templates WHERE id = :id"), {"id": tpl_id})
++
++    # 3. MEMBER with VIEW on proj_a can query assignee suggestions & filter RPC
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["member"]))
++    sug_rows = (
++        await db_session.execute(
++            text("SELECT id, handle, type FROM list_project_assignee_suggestions(:proj, NULL, 25)"),
++            {"proj": env["proj_a"]},
++        )
++    ).all()
++    sug_ids = {r.id for r in sug_rows}
++    assert env["member"] in sug_ids
++    assert env["viewer"] in sug_ids
++    assert env["outsider"] not in sug_ids
++
++    filtered = set(
++        (
++            await db_session.scalars(
++                text("SELECT * FROM filter_principals_with_object_view(:obj, :pids, FALSE)"),
++                {
++                    "obj": env["proj_a"],
++                    "pids": [env["member"], env["viewer"], env["outsider"]],
++                },
++            )
++        ).all()
++    )
++    assert filtered == {env["member"], env["viewer"]}
++
++    # Member's direct SELECT on effective_resource_access returns strictly own principal rows
++    own_era_principals = set(
++        (
++            await db_session.scalars(
++                text(
++                    "SELECT DISTINCT principal_id FROM effective_resource_access "
++                    "WHERE workspace_id = :ws"
++                ),
++                {"ws": ws_id},
++            )
++        ).all()
++    )
++    assert own_era_principals == {env["member"]}
++
++
++@pytest.mark.asyncio
++async def test_cat2_exploit_triggers_update_bypass_kanban_test_and_era_enum(
++    db_session: AsyncSession,
++) -> None:
++    """Category 2 (Exploit): block UPDATE OLD+NEW, kanban_test role, and ERA enumeration."""
++    env = await _seed_rbac_env(db_session, "cat2")
++    ws_id = env["ws_id"]
++    roles = env["roles"]
++
++    # Exploit 2a: kanban_test role (not kanban_migrator or postgres) cannot bypass triggers
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    cur_user = await db_session.scalar(text("SELECT current_user"))
++    assert cur_user == "kanban_test"
++    await bind_rls_context(db_session, RLSContext(workspace_id=ws_id, principal_id=env["member"]))
++    checks: list[tuple[str, dict[str, Any], str]] = [
++        (
++            (
++                "INSERT INTO rbac_roles (id, workspace_id, slug, name, color_hex, is_system) "
++                "VALUES (:id, :ws, 'hack', 'Hack', '#112233', FALSE)"
++            ),
++            {"id": uuid.uuid4(), "ws": ws_id},
++            "rbac_roles_governance_trg",
++        ),
++        (
++            (
++                "INSERT INTO rbac_role_permissions "
++                "(workspace_id, role_id, permission_key, effect) "
++                "VALUES (:ws, :rid, 'issue:view', 'ALLOW')"
++            ),
++            {"ws": ws_id, "rid": roles["users"]},
++            "rbac_role_permissions_governance_trg",
++        ),
++        (
++            (
++                "INSERT INTO principal_role_labels "
++                "(workspace_id, principal_id, role_id, project_id) "
++                "VALUES (:ws, :pid, :rid, :proj)"
++            ),
++            {"ws": ws_id, "pid": env["outsider"], "rid": roles["viewer"], "proj": env["proj_a"]},
++            "principal_role_labels_governance_trg",
++        ),
++    ]
++    for stmt, params, label in checks:
++        await db_session.execute(text("SAVEPOINT sp_kanban_test"))
++        with pytest.raises(DBAPIError) as exc_info:
++            await db_session.execute(text(stmt), params)
++        assert getattr(exc_info.value.orig, "pgcode", None) == "42501", label
++        await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_kanban_test"))
++
++    # Exploit 2b: WORKSPACE_ADMIN cannot UPDATE a system-admin principal_role_label row
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["ws_admin"]))
++    await db_session.execute(text("SAVEPOINT sp_downgrade_sa"))
++    with pytest.raises(DBAPIError) as exc_info:
++        await db_session.execute(
++            text(
++                "UPDATE principal_role_labels SET role_id = :viewer_rid "
++                "WHERE workspace_id = :ws AND principal_id = :srv AND role_id = :sa_rid"
++            ),
++            {
++                "viewer_rid": roles["viewer"],
++                "ws": ws_id,
++                "srv": env["srv_admin"],
++                "sa_rid": roles["system-admin"],
++            },
++        )
++    assert getattr(exc_info.value.orig, "pgcode", None) == "42501"
++    assert "ROLE_ESCALATION_DENIED" in str(exc_info.value)
++    await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_downgrade_sa"))
++
++    # Exploit 2c: WORKSPACE_ADMIN cannot escalate existing project label to system-admin
++    await db_session.execute(text("SAVEPOINT sp_escalate_sa"))
++    with pytest.raises(DBAPIError) as exc_info:
++        await db_session.execute(
++            text(
++                "UPDATE principal_role_labels SET role_id = :sa_rid, project_id = NULL "
++                "WHERE workspace_id = :ws AND principal_id = :pid"
++            ),
++            {"sa_rid": roles["system-admin"], "ws": ws_id, "pid": env["viewer"]},
++        )
++    assert getattr(exc_info.value.orig, "pgcode", None) == "42501"
++    await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_escalate_sa"))
++
++    # Exploit 2d: PROJECT_ADMIN cannot modify OLD or NEW workspace-wide rbac_role_permissions
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
++    ws_perm_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO rbac_role_permissions "
++            "(id, workspace_id, role_id, project_id, permission_key, effect) "
++            "VALUES (:id, :ws, :rid, NULL, 'issue:link', 'ALLOW')"
++        ),
++        {"id": ws_perm_id, "ws": ws_id, "rid": roles["viewer"]},
++    )
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["proj_admin"]))
++    await db_session.execute(text("SAVEPOINT sp_perm_old"))
++    with pytest.raises(DBAPIError) as exc_info:
++        await db_session.execute(
++            text("UPDATE rbac_role_permissions SET project_id = :proj WHERE id = :id"),
++            {"proj": env["proj_a"], "id": ws_perm_id},
++        )
++    assert getattr(exc_info.value.orig, "pgcode", None) == "42501"
++    await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_perm_old"))
++
++    # Exploit 2e: WORKSPACE_ADMIN cannot UPDATE rbac_roles to system-admin / SERVER_ADMIN
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["ws_admin"]))
++    custom_rid = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO rbac_roles (id, workspace_id, slug, name, color_hex, is_system) "
++            "VALUES (:id, :ws, 'custom-ok', 'Custom OK', '#445566', FALSE)"
++        ),
++        {"id": custom_rid, "ws": ws_id},
++    )
++    await db_session.execute(text("SAVEPOINT sp_role_upg"))
++    with pytest.raises(DBAPIError) as exc_info:
++        await db_session.execute(
++            text("UPDATE rbac_roles SET system_role = 'SERVER_ADMIN' WHERE id = :id"),
++            {"id": custom_rid},
++        )
++    assert getattr(exc_info.value.orig, "pgcode", None) == "42501"
++    await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_role_upg"))
++
++    # Exploit 2f: Non-admin VIEWER without VIEW on proj_b gets empty results from all 3 ERA RPCs
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["viewer"]))
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM filter_principals_with_object_view(:obj, :pids, FALSE)"),
++            {"obj": env["proj_b"], "pids": [env["srv_admin"], env["ws_admin"]]},
++        )
++    ).all() == []
++    assert (
++        await db_session.execute(
++            text("SELECT id FROM list_project_assignee_suggestions(:proj, NULL, 25)"),
++            {"proj": env["proj_b"]},
++        )
++    ).all() == []
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM authorize_realtime_event_recipients(:obj, :ws, :pids)"),
++            {"obj": env["proj_b"], "ws": ws_id, "pids": [env["srv_admin"], env["ws_admin"]]},
++        )
++    ).all() == []
++
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["outsider"]))
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM filter_principals_with_object_view(:obj, :pids, TRUE)"),
++            {"obj": env["proj_a"], "pids": [env["member"], env["viewer"], env["ws_admin"]]},
++        )
++    ).all() == []
++
++
++@pytest.mark.asyncio
++async def test_cat3_mode_parity_after_update_sync_cred_projects_and_server_admin(
++    db_session: AsyncSession,
++) -> None:
++    """Category 3 (Mode Parity): AFTER UPDATE sync, credential_projects, SERVER_ADMIN."""
++    env = await _seed_rbac_env(db_session, "cat3")
++    ws_id = env["ws_id"]
++    roles = env["roles"]
++
++    # 1. AFTER UPDATE on principal_role_labels synchronizes role_bindings and ERA immediately
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["srv_admin"]))
++    await db_session.execute(
++        text(
++            "UPDATE principal_role_labels SET role_id = :new_rid, project_id = NULL "
++            "WHERE workspace_id = :ws AND principal_id = :pid AND role_id = :old_rid"
++        ),
++        {
++            "new_rid": roles["workspace-admin"],
++            "ws": ws_id,
++            "pid": env["viewer"],
++            "old_rid": roles["viewer"],
++        },
++    )
++    new_rb = (
++        await db_session.scalars(
++            text(
++                "SELECT role::text FROM role_bindings "
++                "WHERE workspace_id = :ws AND principal_id = :pid"
++            ),
++            {"ws": ws_id, "pid": env["viewer"]},
++        )
++    ).all()
++    assert new_rb == ["WORKSPACE_ADMIN"]
++    proj_b_mask = await db_session.scalar(
++        text(
++            "SELECT allow_mask FROM effective_resource_access "
++            "WHERE workspace_id = :ws AND principal_id = :pid AND object_id = :obj"
++        ),
++        {"ws": ws_id, "pid": env["viewer"], "obj": env["proj_b"]},
++    )
++    assert proj_b_mask is not None
++    assert (proj_b_mask & 1) == 1
++
++    # 2. issue_leases_delete_rls: project-scoped cred rejected; unscoped admin deletes
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
++    lease_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO issue_leases "
++            "(id, workspace_id, issue_id, principal_id, fencing_token, expires_at) "
++            "VALUES (:id, :ws, :iss, :pid, 1, clock_timestamp() + interval '5 minutes')"
++        ),
++        {"id": lease_id, "ws": ws_id, "iss": env["issue_id"], "pid": env["member"]},
++    )
++    await _bind_app(
++        db_session,
++        RLSContext(
++            workspace_id=ws_id,
++            principal_id=env["ws_admin"],
++            credential_projects=(env["proj_b"],),
++        ),
++    )
++    blocked_del = await db_session.scalar(
++        text("DELETE FROM issue_leases WHERE id = :id RETURNING id"),
++        {"id": lease_id},
++    )
++    assert blocked_del is None
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["ws_admin"]))
++    deleted = await db_session.scalar(
++        text("DELETE FROM issue_leases WHERE id = :id RETURNING id"),
++        {"id": lease_id},
++    )
++    assert deleted == lease_id
++
++    # 3. SERVER_ADMIN from another workspace can view report_templates under select policy
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
++    other_ws = await _create_workspace(db_session, f"dbrls010-other-{uuid.uuid4().hex[:6]}")
++    _, other_srv = await _create_user(db_session, other_ws, "other-srv")
++    await db_session.execute(
++        text(
++            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:ws, :pid, 'SERVER_ADMIN', 'server', NULL)"
++        ),
++        {"ws": other_ws, "pid": other_srv},
++    )
++    tpl_id = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO report_templates "
++            "(id, workspace_id, project_id, slug, name, template_markdown) "
++            "VALUES (:id, :ws, NULL, 'srv-vis', 'Server Visible', '# Hi')"
++        ),
++        {"id": tpl_id, "ws": ws_id},
++    )
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=other_srv))
++    seen_tpl = await db_session.scalar(
++        text("SELECT id FROM report_templates WHERE id = :id"),
++        {"id": tpl_id},
++    )
++    assert seen_tpl == tpl_id
++
++
++@pytest.mark.asyncio
++async def test_cat4_boundaries_nulls_clamping_agent_and_savepoint_isolation(
++    db_session: AsyncSession,
++) -> None:
++    """Category 4 (Boundary): NULL/empty inputs, clamp, SET LOCAL ROLE, SAVEPOINT."""
++    env = await _seed_rbac_env(db_session, "cat4")
++    ws_id = env["ws_id"]
++    roles = env["roles"]
++
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["member"]))
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM filter_principals_with_object_view(:obj, ARRAY[]::uuid[], FALSE)"),
++            {"obj": env["proj_a"]},
++        )
++    ).all() == []
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM authorize_realtime_event_recipients(:obj, :ws, NULL)"),
++            {"obj": env["proj_a"], "ws": ws_id},
++        )
++    ).all() == []
++
++    rows_min = (
++        await db_session.execute(
++            text("SELECT id FROM list_project_assignee_suggestions(:proj, 'nonexistent_xyz', 0)"),
++            {"proj": env["proj_a"]},
++        )
++    ).all()
++    assert rows_min == []
++    rows_max = (
++        await db_session.execute(
++            text("SELECT id FROM list_project_assignee_suggestions(:proj, NULL, 99999)"),
++            {"proj": env["proj_a"]},
++        )
++    ).all()
++    assert 1 <= len(rows_max) <= 50
++
++    # Even under SET LOCAL ROLE kanban_app (session_user remains kanban_test), viewer stays blocked
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++    await bind_rls_context(db_session, RLSContext(workspace_id=ws_id, principal_id=env["viewer"]))
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM filter_principals_with_object_view(:obj, :pids, FALSE)"),
++            {"obj": env["proj_b"], "pids": [env["srv_admin"]]},
++        )
++    ).all() == []
++    await db_session.execute(text("RESET ROLE"))
++
++    # authorize_realtime_event_recipients fails closed if credential_capability_mask lacks VIEW
++    await _bind_app(
++        db_session,
++        RLSContext(workspace_id=ws_id, principal_id=env["srv_admin"], credential_capability_mask=0),
++    )
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM authorize_realtime_event_recipients(:obj, :ws, :pids)"),
++            {"obj": env["proj_a"], "ws": ws_id, "pids": [env["member"]]},
++        )
++    ).all() == []
++
++    # Fails closed if agent_principal_id lacks VIEW on target object
++    await _bind_app(
++        db_session,
++        RLSContext(
++            workspace_id=ws_id, principal_id=uuid.UUID(int=0), agent_principal_id=env["outsider"]
++        ),
++    )
++    assert (
++        await db_session.scalars(
++            text("SELECT * FROM authorize_realtime_event_recipients(:obj, :ws, :pids)"),
++            {"obj": env["proj_a"], "ws": ws_id, "pids": [env["member"]]},
++        )
++    ).all() == []
++
++    # Hub (uuid(0)) succeeds when no blocking agent/cred mask restricts VIEW
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=uuid.UUID(int=0)))
++    hub_ok = set(
++        (
++            await db_session.scalars(
++                text("SELECT * FROM authorize_realtime_event_recipients(:obj, :ws, :pids)"),
++                {"obj": env["proj_a"], "ws": ws_id, "pids": [env["member"], env["outsider"]]},
++            )
++        ).all()
++    )
++    assert hub_ok == {env["member"]}
++
++    # SAVEPOINT rollback leaves prior label, role_bindings, and ERA untouched
++    await _bind_app(db_session, RLSContext(workspace_id=ws_id, principal_id=env["srv_admin"]))
++    await db_session.execute(text("SAVEPOINT sp_update_rollback"))
++    await db_session.execute(
++        text(
++            "UPDATE principal_role_labels SET role_id = :new_rid, project_id = NULL "
++            "WHERE workspace_id = :ws AND principal_id = :pid AND role_id = :old_rid"
++        ),
++        {
++            "new_rid": roles["workspace-admin"],
++            "ws": ws_id,
++            "pid": env["member"],
++            "old_rid": roles["users"],
++        },
++    )
++    await db_session.execute(text("ROLLBACK TO SAVEPOINT sp_update_rollback"))
++    rb_after = (
++        await db_session.scalars(
++            text(
++                "SELECT role::text FROM role_bindings "
++                "WHERE workspace_id = :ws AND principal_id = :pid"
++            ),
++            {"ws": ws_id, "pid": env["member"]},
++        )
++    ).all()
++    assert rb_after == ["MEMBER"]
+diff --git a/kanban/issues/tree_service.py b/kanban/issues/tree_service.py
+index 7e3b92ac..85261fc4 100644
+--- a/kanban/issues/tree_service.py
++++ b/kanban/issues/tree_service.py
+@@ -661,25 +661,21 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
+                         extra={"hint": a_str},
+                     )
+ 
+-                # Check effective_resource_access for project VIEW capability
++                # Check capability-gated helper for project VIEW capability
+                 era_row = (
+                     await session.execute(
+                         text(
+-                            "SELECT allow_mask, deny_mask FROM effective_resource_access "
+-                            "WHERE object_id = :project_id "
+-                            "  AND principal_id = :principal_id "
+-                            "  AND workspace_id = :workspace_id "
++                            "SELECT 1 FROM filter_principals_with_object_view("
++                            "  :project_id, ARRAY[:principal_id]::uuid[]"
++                            ")"
+                         ),
+                         {
+                             "project_id": project.id,
+                             "principal_id": found_user_id,
+-                            "workspace_id": caller.workspace_id,
+                         },
+                     )
+                 ).first()
+-                has_view = False
+-                if era_row is not None and (era_row[0] & 1) == 1 and (era_row[1] & 1) == 0:
+-                    has_view = True
++                has_view = era_row is not None
+                 if not has_view:
+                     rb_count = (
+                         await session.execute(
+diff --git a/kanban/realtime/rls_filter.py b/kanban/realtime/rls_filter.py
+index bc2092ae..42a0a38d 100644
+--- a/kanban/realtime/rls_filter.py
++++ b/kanban/realtime/rls_filter.py
+@@ -149,77 +149,17 @@ async def authorize_event_recipients(
+         workspace_id = uuid.UUID(str(ws_val))
+ 
+     candidates_list = list(candidates_set)
+-    await session.execute(
+-        text("SELECT set_config('app.workspace_id', :ws_id, true)"),
+-        {"ws_id": str(workspace_id)},
+-    )
+-    active_pid = await session.scalar(
+-        text(
+-            "SELECT set_config("
+-            "  'app.principal_id',"
+-            "  COALESCE("
+-            "    NULLIF("
+-            "      CASE WHEN cardinality(app_effective_principal_set()) > 0 "
+-            "           THEN current_setting('app.principal_id', true) "
+-            "      END, ''"
+-            "    ),"
+-            "    (SELECT p_id::text "
+-            "     FROM unnest(CAST(:pids AS uuid[])) AS p_id "
+-            "     WHERE cardinality(app_effective_principal_set_for(p_id)) > 0 "
+-            "     LIMIT 1),"
+-            "    ''"
+-            "  ),"
+-            "  true"
+-            ")"
+-        ),
+-        {"pids": candidates_list},
+-    )
+-    if not active_pid:
+-        return set()
+-
+     rows = (
+         await session.scalars(
+             text(
+-                "SELECT DISTINCT era.principal_id "
+-                "FROM effective_resource_access era "
+-                "JOIN principals p ON p.id = era.principal_id "
+-                "WHERE era.object_id = :obj_id "
+-                "  AND era.workspace_id = :ws_id "
+-                "  AND era.principal_id = ANY (CAST(:pids AS uuid[])) "
+-                "  AND p.workspace_id = :ws_id "
+-                "  AND p.status = 'ACTIVE' "
+-                "  AND (era.allow_mask & 1) = 1 "
+-                "  AND (era.deny_mask & 1) = 0 "
+-                "  AND ("
+-                "      COALESCE("
+-                "          NULLIF("
+-                "              current_setting('app.credential_capability_mask', true), ''"
+-                "          )::integer,"
+-                "          1"
+-                "      ) & 1"
+-                "  ) = 1 "
+-                "  AND ("
+-                "      NULLIF(current_setting('app.agent_principal_id', true), '') IS NULL "
+-                "      OR EXISTS ("
+-                "          SELECT 1 FROM effective_resource_access agent_era "
+-                "          WHERE agent_era.object_id = era.object_id "
+-                "            AND agent_era.workspace_id = :ws_id "
+-                "            AND agent_era.principal_id = ANY ("
+-                "                app_effective_principal_set_for("
+-                "                    NULLIF("
+-                "                        current_setting('app.agent_principal_id', true), ''"
+-                "                    )::uuid"
+-                "                )"
+-                "            )"
+-                "            AND (agent_era.allow_mask & 1) = 1 "
+-                "            AND (agent_era.deny_mask & 1) = 0"
+-                "      )"
+-                "  )"
++                "SELECT authorize_realtime_event_recipients("
++                "  :obj_id, :ws_id, CAST(:pids AS uuid[])"
++                ")"
+             ),
+             {
+                 "obj_id": target_id,
+-                "pids": candidates_list,
+                 "ws_id": workspace_id,
++                "pids": candidates_list,
+             },
+         )
+     ).all()
+diff --git a/kanban/services/activity_feed.py b/kanban/services/activity_feed.py
+index 9c714730..3d308e3b 100644
+--- a/kanban/services/activity_feed.py
++++ b/kanban/services/activity_feed.py
+@@ -13,12 +13,12 @@ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Any, Final
+ 
+-from sqlalchemy import func, select
++from sqlalchemy import func, select, text
+ 
+ from database.models.activity import ActivityRecord
+ from database.models.activity_key import ActivityRecordKey
+ from database.models.issues import CommentReaction, Issue, IssueComment
+-from database.models.principals import EffectiveResourceAccess, Principal, RoleBinding
++from database.models.principals import Principal, RoleBinding
+ from database.models.projects import Project
+ from database.models.spine import ObjectRecord
+ from database.models.workflow import WorkflowGateTranscript
+@@ -281,15 +281,24 @@ async def _resolve_actors(  # noqa: C901
+     ):
+         caller_is_admin = True
+ 
+-    # Query project membership from effective_resource_access if project_id is provided
++    # Query project membership via capability-gated helper if project_id is provided
+     project_members: set[uuid.UUID] = set()
+-    if project_id is not None:
+-        era_stmt = select(EffectiveResourceAccess.principal_id).where(
+-            EffectiveResourceAccess.object_id == project_id,
+-            EffectiveResourceAccess.principal_id.in_(actor_ids),
+-            EffectiveResourceAccess.effective_mask > 0,
++    if project_id is not None and actor_ids:
++        era_rows = (
++            (
++                await session.execute(
++                    text(
++                        "SELECT filter_principals_with_object_view("
++                        "  :proj_id, CAST(:pids AS uuid[]), TRUE"
++                        ")"
++                    ),
++                    {"proj_id": project_id, "pids": list(actor_ids)},
++                )
++            )
++            .scalars()
++            .all()
+         )
+-        project_members = set((await session.execute(era_stmt)).scalars().all())
++        project_members = set(era_rows)
+ 
+     # Query objects spine for handles / slugs
+     obj_stmt = select(ObjectRecord.id, ObjectRecord.canonical_key).where(
+diff --git a/kanban/services/assignees.py b/kanban/services/assignees.py
+index ad60fce7..3607c813 100644
+--- a/kanban/services/assignees.py
++++ b/kanban/services/assignees.py
+@@ -136,21 +136,17 @@ async def _add_principal_assignee(
+     if p_row is None:
+         _assignee_not_eligible()
+ 
+-    # Check effective_resource_access for project VIEW bit set and DENY bit clear
++    # Check capability-gated helper for project VIEW bit set and DENY bit clear
+     era_row = (
+         await session.execute(
+             text(
+-                "SELECT 1 FROM effective_resource_access "
+-                "WHERE object_id = :project_id "
+-                "  AND principal_id = :principal_id "
+-                "  AND workspace_id = :workspace_id "
+-                "  AND (allow_mask & 1) = 1 "
+-                "  AND (deny_mask & 1) = 0"
++                "SELECT 1 FROM filter_principals_with_object_view("
++                "  :project_id, ARRAY[:principal_id]::uuid[]"
++                ")"
+             ),
+             {
+                 "project_id": issue.project_id,
+                 "principal_id": target_id,
+-                "workspace_id": caller.workspace_id,
+             },
+         )
+     ).first()
+@@ -421,61 +417,25 @@ async def get_assignee_suggestions(
+         )
+ 
+     clamped_limit = max(1, min(MAX_SUGGESTION_LIMIT, limit))
+-    params: dict[str, Any] = {
+-        "project_id": project.id,
+-        "workspace_id": caller.workspace_id,
+-        "limit": clamped_limit,
+-    }
+-    if q:
+-        escaped_q = escape_like(q)
+-        params["pattern"] = f"{escaped_q}%"
+-        query_sql = (
+-            "SELECT "
+-            "  p.id AS id, "
+-            "  o.canonical_key AS handle, "
+-            "  p.display_name AS display_name, "
+-            "  p.principal_type AS type "
+-            "FROM principals p "
+-            "JOIN objects o ON o.id = p.id "
+-            "JOIN effective_resource_access era ON era.principal_id = p.id "
+-            "WHERE era.object_id = :project_id "
+-            "  AND era.workspace_id = :workspace_id "
+-            "  AND (era.allow_mask & 1) = 1 "
+-            "  AND (era.deny_mask & 1) = 0 "
+-            "  AND p.workspace_id = :workspace_id "
+-            "  AND p.status = 'ACTIVE' "
+-            "  AND p.principal_type IN ('USER', 'AGENT') "
+-            "  AND ( "
+-            "    o.canonical_key ILIKE :pattern ESCAPE '\\' "
+-            "    OR p.display_name ILIKE :pattern ESCAPE '\\' "
+-            "  ) "
+-            "ORDER BY p.display_name ASC, o.canonical_key ASC "
+-            "LIMIT :limit"
+-        )
+-    else:
+-        query_sql = (
+-            "SELECT "
+-            "  p.id AS id, "
+-            "  o.canonical_key AS handle, "
+-            "  p.display_name AS display_name, "
+-            "  p.principal_type AS type "
+-            "FROM principals p "
+-            "JOIN objects o ON o.id = p.id "
+-            "JOIN effective_resource_access era ON era.principal_id = p.id "
+-            "WHERE era.object_id = :project_id "
+-            "  AND era.workspace_id = :workspace_id "
+-            "  AND (era.allow_mask & 1) = 1 "
+-            "  AND (era.deny_mask & 1) = 0 "
+-            "  AND p.workspace_id = :workspace_id "
+-            "  AND p.status = 'ACTIVE' "
+-            "  AND p.principal_type IN ('USER', 'AGENT') "
+-            "ORDER BY p.display_name ASC, o.canonical_key ASC "
+-            "LIMIT :limit"
++    pattern: str | None = f"{escape_like(q)}%" if q else None
++    stmt = text(
++        "SELECT id, handle, display_name, type "
++        "FROM list_project_assignee_suggestions(:project_id, :pattern, :limit)"
++    )
++    rows = (
++        (
++            await session.execute(
++                stmt,
++                {
++                    "project_id": project.id,
++                    "pattern": pattern,
++                    "limit": clamped_limit,
++                },
++            )
+         )
+-
+-    stmt = text(query_sql)
+-
+-    rows = (await session.execute(stmt, params)).mappings().all()
++        .mappings()
++        .all()
++    )
+ 
+     items = [
+         AssigneeSuggestionItem(
+diff --git a/kanban/services/issue_provenance.py b/kanban/services/issue_provenance.py
+index 7490d983..847a7954 100644
+--- a/kanban/services/issue_provenance.py
++++ b/kanban/services/issue_provenance.py
+@@ -215,14 +215,9 @@ async def _validate_target_creator_eligibility(
+     has_view = (
+         await session.execute(
+             text(
+-                "SELECT 1 FROM effective_resource_access era "
+-                "WHERE era.object_id = :proj_id "
+-                "  AND era.principal_id = :uid "
+-                "  AND era.workspace_id = :ws "
+-                "  AND (era.allow_mask & 1) = 1 "
+-                "  AND (era.deny_mask & 1) = 0"
++                "SELECT 1 FROM filter_principals_with_object_view(  :proj_id, ARRAY[:uid]::uuid[])"
+             ),
+-            {"proj_id": project_id, "uid": target_user_id, "ws": workspace_id},
++            {"proj_id": project_id, "uid": target_user_id},
+         )
+     ).scalar_one_or_none()
+     if not has_view:
+diff --git a/kanban/services/modules.py b/kanban/services/modules.py
+index 3de9ba52..13fa2189 100644
+--- a/kanban/services/modules.py
++++ b/kanban/services/modules.py
+@@ -70,15 +70,15 @@ async def _verify_lead_eligible(
+         await session.execute(
+             text(
+                 "SELECT 1 FROM principals p "
+-                "JOIN effective_resource_access era ON era.principal_id = p.id "
+                 "WHERE p.id = :lead_id "
+                 "  AND p.workspace_id = :ws_id "
+                 "  AND p.status = 'ACTIVE' "
+                 "  AND p.principal_type IN ('USER', 'AGENT') "
+-                "  AND era.object_id = :proj_id "
+-                "  AND era.workspace_id = :ws_id "
+-                "  AND (era.allow_mask & 1) = 1 "
+-                "  AND (era.deny_mask & 1) = 0"
++                "  AND EXISTS ("
++                "      SELECT 1 FROM filter_principals_with_object_view("
++                "          :proj_id, ARRAY[:lead_id]::uuid[]"
++                "      )"
++                "  )"
+             ),
+             {
+                 "lead_id": lead_id,
+diff --git a/kanban/services/notifications.py b/kanban/services/notifications.py
+index 675d528d..cb3f088c 100644
+--- a/kanban/services/notifications.py
++++ b/kanban/services/notifications.py
+@@ -14,11 +14,10 @@ import uuid
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Final
+ 
+-from sqlalchemy import insert, select, tuple_, update
++from sqlalchemy import insert, select, text, tuple_, update
+ 
+ from database.models import (
+     ActivityRecord,
+-    EffectiveResourceAccess,
+     Issue,
+     IssueSubscription,
+     Notification,
+@@ -334,12 +333,10 @@ async def _principal_has_view(
+     session: AsyncSession, principal_id: uuid.UUID, issue_id: uuid.UUID
+ ) -> bool:
+     """Return True if principal currently holds VIEW capability on the issue."""
+-    era_stmt = select(EffectiveResourceAccess.principal_id).where(
+-        EffectiveResourceAccess.object_id == issue_id,
+-        EffectiveResourceAccess.principal_id == principal_id,
+-        (EffectiveResourceAccess.allow_mask.op("&")(1) == 1),
+-        (EffectiveResourceAccess.deny_mask.op("&")(1) == 0),
+-    )
++    era_stmt = text(
++        "SELECT 1 FROM filter_principals_with_object_view("
++        ":issue_id, ARRAY[:principal_id]::uuid[]) LIMIT 1"
++    ).bindparams(issue_id=issue_id, principal_id=principal_id)
+     return (await session.execute(era_stmt)).first() is not None
+ 
+ 
+@@ -404,14 +401,18 @@ async def _deliver_notifications(
+     if not candidates:
+         return
+ 
+-    # Check live VIEW capability in effective_resource_access
+-    era_stmt = select(EffectiveResourceAccess.principal_id).where(
+-        EffectiveResourceAccess.object_id == issue_id,
+-        EffectiveResourceAccess.principal_id.in_(candidates),
+-        (EffectiveResourceAccess.allow_mask.op("&")(1) == 1),
+-        (EffectiveResourceAccess.deny_mask.op("&")(1) == 0),
++    # Check live VIEW capability via capability-gated helper
++    authorized_rows = (
++        (
++            await session.execute(
++                text("SELECT filter_principals_with_object_view(:obj_id, CAST(:pids AS uuid[]))"),
++                {"obj_id": issue_id, "pids": candidates},
++            )
++        )
++        .scalars()
++        .all()
+     )
+-    authorized_set = set((await session.execute(era_stmt)).scalars().all())
++    authorized_set = set(authorized_rows)
+     eligible = [p for p in candidates if p in authorized_set]
+ 
+     if not eligible:
+diff --git a/kanban/tests/api/test_sec_rbac_003.py b/kanban/tests/api/test_sec_rbac_003.py
+index 184dd64d..8e7a2d8c 100644
+--- a/kanban/tests/api/test_sec_rbac_003.py
++++ b/kanban/tests/api/test_sec_rbac_003.py
+@@ -435,7 +435,8 @@ async def test_case_3_db_role_check_fallback_and_non_admin_union(
+         db_session, ws_id, grp_id, role="VIEWER", scope_type="project", project_id=proj_a
+     )
+ 
+-    # Custom role + custom permission + builtin slug role label
++    # Custom role + custom permission + builtin slug role label (seeded under migrator authority)
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+     custom_role = RbacRoleModel(
+         id=uuid.uuid4(),
+         workspace_id=ws_id,
+@@ -479,6 +480,8 @@ async def test_case_3_db_role_check_fallback_and_non_admin_union(
+         ),
+         {"ws": ws_id, "pid": grp_id, "rid": builtin_label_role.id, "proj": proj_b},
+     )
++    await db_session.flush()
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
+ 
+     # Direct resource ACL entries on issue_a covering all Capability branches + DENY
+     await add_acl_entry(
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index 365209c5..62b4b621 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -1257,7 +1257,8 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
+     ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
+     await _seed_active_totp(db_session, member_id)
+ 
+-    # Grant custom RBAC role carrying workspace:create to member_id
++    # Grant custom RBAC role carrying workspace:create (seeded under migrator authority)
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+     role_id = uuid.uuid4()
+     await db_session.execute(
+         text(
+@@ -1280,6 +1281,7 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
+         ),
+         {"id": uuid.uuid4(), "ws": ws_id, "pid": member_id, "rid": role_id},
+     )
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
+ 
+     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+     session_service = SessionService(key_material.session_hmac_key)

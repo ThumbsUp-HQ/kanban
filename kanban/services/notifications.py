@@ -18,7 +18,6 @@ from sqlalchemy import insert, select, text, tuple_, update
 
 from database.models import (
     ActivityRecord,
-    EffectiveResourceAccess,
     Issue,
     IssueSubscription,
     Notification,
@@ -385,12 +384,10 @@ async def _principal_has_view(
     session: AsyncSession, principal_id: uuid.UUID, issue_id: uuid.UUID
 ) -> bool:
     """Return True if principal currently holds VIEW capability on the issue."""
-    era_stmt = select(EffectiveResourceAccess.principal_id).where(
-        EffectiveResourceAccess.object_id == issue_id,
-        EffectiveResourceAccess.principal_id == principal_id,
-        (EffectiveResourceAccess.allow_mask.op("&")(1) == 1),
-        (EffectiveResourceAccess.deny_mask.op("&")(1) == 0),
-    )
+    era_stmt = text(
+        "SELECT 1 FROM filter_principals_with_object_view("
+        ":issue_id, ARRAY[:principal_id]::uuid[]) LIMIT 1"
+    ).bindparams(issue_id=issue_id, principal_id=principal_id)
     return (await session.execute(era_stmt)).first() is not None
 
 
@@ -455,14 +452,18 @@ async def _deliver_notifications(
     if not candidates:
         return
 
-    # Check live VIEW capability in effective_resource_access
-    era_stmt = select(EffectiveResourceAccess.principal_id).where(
-        EffectiveResourceAccess.object_id == issue_id,
-        EffectiveResourceAccess.principal_id.in_(candidates),
-        (EffectiveResourceAccess.allow_mask.op("&")(1) == 1),
-        (EffectiveResourceAccess.deny_mask.op("&")(1) == 0),
+    # Check live VIEW capability via capability-gated helper
+    authorized_rows = (
+        (
+            await session.execute(
+                text("SELECT filter_principals_with_object_view(:obj_id, CAST(:pids AS uuid[]))"),
+                {"obj_id": issue_id, "pids": candidates},
+            )
+        )
+        .scalars()
+        .all()
     )
-    authorized_set = set((await session.execute(era_stmt)).scalars().all())
+    authorized_set = set(authorized_rows)
     eligible = [p for p in candidates if p in authorized_set]
 
     if not eligible:

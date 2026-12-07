@@ -1260,7 +1260,8 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
     ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
     await _seed_active_totp(db_session, member_id)
 
-    # Grant custom RBAC role carrying workspace:create to member_id
+    # Grant custom RBAC role carrying workspace:create (seeded under migrator authority)
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
     role_id = uuid.uuid4()
     await db_session.execute(
         text(
@@ -1283,6 +1284,7 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
         ),
         {"id": uuid.uuid4(), "ws": ws_id, "pid": member_id, "rid": role_id},
     )
+    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
 
     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
     session_service = SessionService(key_material.session_hmac_key)

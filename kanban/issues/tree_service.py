@@ -670,25 +670,21 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                         extra={"hint": a_str},
                     )
 
-                # Check effective_resource_access for project VIEW capability
+                # Check capability-gated helper for project VIEW capability
                 era_row = (
                     await session.execute(
                         text(
-                            "SELECT allow_mask, deny_mask FROM effective_resource_access "
-                            "WHERE object_id = :project_id "
-                            "  AND principal_id = :principal_id "
-                            "  AND workspace_id = :workspace_id "
+                            "SELECT 1 FROM filter_principals_with_object_view("
+                            "  :project_id, ARRAY[:principal_id]::uuid[]"
+                            ")"
                         ),
                         {
                             "project_id": project.id,
                             "principal_id": found_user_id,
-                            "workspace_id": caller.workspace_id,
                         },
                     )
                 ).first()
-                has_view = False
-                if era_row is not None and (era_row[0] & 1) == 1 and (era_row[1] & 1) == 0:
-                    has_view = True
+                has_view = era_row is not None
                 if not has_view:
                     rb_count = (
                         await session.execute(

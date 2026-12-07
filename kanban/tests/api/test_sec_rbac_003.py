@@ -480,7 +480,8 @@ async def test_case_3_db_role_check_fallback_and_non_admin_union(
         db_session, ws_id, grp_id, role="VIEWER", scope_type="project", project_id=proj_a
     )
 
-    # Custom role + custom permission + builtin slug role label
+    # Custom role + custom permission + builtin slug role label (seeded under migrator authority)
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
     custom_role = RbacRoleModel(
         id=uuid.uuid4(),
         workspace_id=ws_id,
@@ -524,6 +525,8 @@ async def test_case_3_db_role_check_fallback_and_non_admin_union(
         ),
         {"ws": ws_id, "pid": grp_id, "rid": builtin_label_role.id, "proj": proj_b},
     )
+    await db_session.flush()
+    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
 
     # Direct resource ACL entries on issue_a covering all Capability branches + DENY
     await add_acl_entry(

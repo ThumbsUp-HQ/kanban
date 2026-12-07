@@ -250,77 +250,17 @@ async def authorize_event_recipients(  # noqa: PLR0911
         workspace_id = uuid.UUID(str(ws_val))
 
     candidates_list = list(candidates_set)
-    await session.execute(
-        text("SELECT set_config('app.workspace_id', :ws_id, true)"),
-        {"ws_id": str(workspace_id)},
-    )
-    active_pid = await session.scalar(
-        text(
-            "SELECT set_config("
-            "  'app.principal_id',"
-            "  COALESCE("
-            "    NULLIF("
-            "      CASE WHEN cardinality(app_effective_principal_set()) > 0 "
-            "           THEN current_setting('app.principal_id', true) "
-            "      END, ''"
-            "    ),"
-            "    (SELECT p_id::text "
-            "     FROM unnest(CAST(:pids AS uuid[])) AS p_id "
-            "     WHERE cardinality(app_effective_principal_set_for(p_id)) > 0 "
-            "     LIMIT 1),"
-            "    ''"
-            "  ),"
-            "  true"
-            ")"
-        ),
-        {"pids": candidates_list},
-    )
-    if not active_pid:
-        return set()
-
     rows = (
         await session.scalars(
             text(
-                "SELECT DISTINCT era.principal_id "
-                "FROM effective_resource_access era "
-                "JOIN principals p ON p.id = era.principal_id "
-                "WHERE era.object_id = :obj_id "
-                "  AND era.workspace_id = :ws_id "
-                "  AND era.principal_id = ANY (CAST(:pids AS uuid[])) "
-                "  AND p.workspace_id = :ws_id "
-                "  AND p.status = 'ACTIVE' "
-                "  AND (era.allow_mask & 1) = 1 "
-                "  AND (era.deny_mask & 1) = 0 "
-                "  AND ("
-                "      COALESCE("
-                "          NULLIF("
-                "              current_setting('app.credential_capability_mask', true), ''"
-                "          )::integer,"
-                "          1"
-                "      ) & 1"
-                "  ) = 1 "
-                "  AND ("
-                "      NULLIF(current_setting('app.agent_principal_id', true), '') IS NULL "
-                "      OR EXISTS ("
-                "          SELECT 1 FROM effective_resource_access agent_era "
-                "          WHERE agent_era.object_id = era.object_id "
-                "            AND agent_era.workspace_id = :ws_id "
-                "            AND agent_era.principal_id = ANY ("
-                "                app_effective_principal_set_for("
-                "                    NULLIF("
-                "                        current_setting('app.agent_principal_id', true), ''"
-                "                    )::uuid"
-                "                )"
-                "            )"
-                "            AND (agent_era.allow_mask & 1) = 1 "
-                "            AND (agent_era.deny_mask & 1) = 0"
-                "      )"
-                "  )"
+                "SELECT authorize_realtime_event_recipients("
+                "  :obj_id, :ws_id, CAST(:pids AS uuid[])"
+                ")"
             ),
             {
                 "obj_id": target_id,
-                "pids": candidates_list,
                 "ws_id": workspace_id,
+                "pids": candidates_list,
             },
         )
     ).all()
