@@ -39,15 +39,16 @@ def test_caddyfile_blocks_internal_routes_with_404() -> None:
     assert CADDYFILE_PATH.is_file(), f"Missing Caddyfile at {CADDYFILE_PATH}"
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
 
-    # Verify named matcher and response
-    matcher_pattern = re.compile(
-        r"@internal_routes\s+path\s+/internal/\*\s+/api/v1/internal/\*",
+    # Verify hardened case-insensitive path_regexp matcher and early handle block
+    assert "@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)" in content, (
+        "Missing hardened @internal_routes path_regexp matcher for /internal/*"
+    )
+
+    respond_pattern = re.compile(
+        r"handle\s+@internal_routes\s*\{\s*respond\s+404\s*\}",
         re.MULTILINE,
     )
-    assert matcher_pattern.search(content), "Missing @internal_routes matcher for /internal/*"
-
-    respond_pattern = re.compile(r"respond\s+@internal_routes\s+404", re.MULTILINE)
-    assert respond_pattern.search(content), "Missing respond @internal_routes 404 directive"
+    assert respond_pattern.search(content), "Missing handle @internal_routes { respond 404 }"
 
 
 def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
