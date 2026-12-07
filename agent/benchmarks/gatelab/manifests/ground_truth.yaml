@@ -1,5 +1,5 @@
 schema_version: 1
-fixture_repo_url: "https://github.com/adamoutler/kanban-gatelab-fixture.git"
+fixture_repo_url: "https://github.com/ThumbsUp-HQ/kanban-gatelab-fixture.git"
 pinned_commit_sha: "f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
 
 tickets:

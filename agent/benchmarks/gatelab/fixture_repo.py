@@ -26,7 +26,7 @@ __all__ = [
 
 _GIT_BIN: Final[str] = shutil.which("git") or "/usr/bin/git"
 MANIFESTS_DIR: Final[Path] = Path(__file__).resolve().parent / "manifests"
-DEFAULT_FIXTURE_REPO_URL: Final[str] = "https://github.com/adamoutler/kanban-gatelab-fixture.git"
+DEFAULT_FIXTURE_REPO_URL: Final[str] = "https://github.com/ThumbsUp-HQ/kanban-gatelab-fixture.git"
 DEFAULT_PINNED_COMMIT_SHA: Final[str] = "f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
 SYNTHETIC_GIT_DATE: Final[str] = "2026-12-06T12:00:00Z"
 

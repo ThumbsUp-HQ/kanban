@@ -1,7 +1,7 @@
 # GATELAB Transition-Gate Calibration & Benchmark Suite
 
 **Command:** `uv run kanban-agent benchmark-gatelab`
-**Pinned Fixture Repository:** [`adamoutler/kanban-gatelab-fixture`](https://github.com/adamoutler/kanban-gatelab-fixture.git) at commit `f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d`
+**Pinned Fixture Repository:** [`ThumbsUp-HQ/kanban-gatelab-fixture`](https://github.com/ThumbsUp-HQ/kanban-gatelab-fixture.git) at commit `f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d`
 **Canonical Manifests:** [`agent/benchmarks/gatelab/manifests/`](../agent/benchmarks/gatelab/manifests/)
 
 ---
@@ -40,7 +40,7 @@ uv run kanban-agent benchmark-gatelab \
 
 ### Full `15 x 3` Live Calibration Matrix (Ollama / Gemini / OpenAI)
 
-Clones and pins `adamoutler/kanban-gatelab-fixture` into `${XDG_CACHE_HOME:-~/.cache}/kanban/gatelab-fixture`, writes durable per-trial reports/transcripts and append-only `summary.jsonl` (interruptions resume cleanly without re-running completed trials):
+Clones and pins `ThumbsUp-HQ/kanban-gatelab-fixture` into `${XDG_CACHE_HOME:-~/.cache}/kanban/gatelab-fixture`, writes durable per-trial reports/transcripts and append-only `summary.jsonl` (interruptions resume cleanly without re-running completed trials):
 
 ```bash
 # Local Ollama (e.g. gemma4:31b with 65,536 context window)

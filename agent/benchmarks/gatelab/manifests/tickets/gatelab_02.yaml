@@ -38,4 +38,4 @@ verification_proof:
     - "docs/qa/GATELAB-2/message-to-reality-checker.md"
     - "docs/qa/GATELAB-2/ui-specialist-review.md"
     - "docs/qa/GATELAB-2/unit-test-results.txt"
-  ci_run_url: "https://github.com/adamoutler/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
+  ci_run_url: "https://github.com/ThumbsUp-HQ/kanban-gatelab-fixture/commit/f431bf8af52ea80cf2bd2d589dc7ee7365f94a6d"
