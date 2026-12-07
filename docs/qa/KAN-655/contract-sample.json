@@ -1,0 +1,143 @@
+{
+  "ticket": "KAN-655",
+  "requirement_traceability": [
+    "SEC-AUTH-001",
+    "CWE-863",
+    "A01:2021-Broken Access Control"
+  ],
+  "samples": {
+    "workload_identity_authorized_create": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/workload-identities",
+        "caller_role": "WORKSPACE_ADMIN",
+        "aal_level": 2,
+        "body": {
+          "name": "GitHub Actions CI",
+          "description": "CI workflow identity",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "client_id": "kanban-mcp",
+          "subject_pattern": "repo:org/repo:*",
+          "required_claims_json": {
+            "repository_owner": "org"
+          },
+          "surface": "agent",
+          "scopes": [
+            "agent:read",
+            "agent:write"
+          ],
+          "capability_mask": 31,
+          "allowed_cidrs": [
+            "10.0.0.0/8"
+          ],
+          "max_ttl_seconds": 3600,
+          "is_enabled": true
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "019c0000-0000-7000-8000-000000000001",
+          "workspace_id": "019c0000-0000-7000-8000-000000000002",
+          "name": "GitHub Actions CI",
+          "surface": "agent",
+          "scopes": [
+            "agent:read",
+            "agent:write"
+          ],
+          "capability_mask": 31,
+          "is_enabled": true
+        }
+      }
+    },
+    "workload_identity_rejected_project_admin": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/workload-identities",
+        "caller_role": "PROJECT_ADMIN",
+        "aal_level": 2,
+        "body": {
+          "name": "Bypass Attempt",
+          "issuer": "https://evil.example.com",
+          "client_id": "kanban-mcp",
+          "subject_pattern": "*",
+          "surface": "agent",
+          "capability_mask": 255
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
+          "title": "Insufficient Capability",
+          "status": 403,
+          "code": "INSUFFICIENT_CAPABILITY",
+          "detail": "Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role."
+        }
+      }
+    },
+    "workload_identity_rejected_invalid_scope": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/workload-identities",
+        "caller_role": "WORKSPACE_ADMIN",
+        "aal_level": 2,
+        "body": {
+          "name": "Scope Escalation Attempt",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "client_id": "kanban-mcp",
+          "subject_pattern": "repo:org/repo:*",
+          "surface": "agent",
+          "scopes": [
+            "admin:destructive"
+          ]
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "type": "urn:kanban:problem:INVALID_SCOPE",
+          "title": "Invalid Scope",
+          "status": 422,
+          "code": "INVALID_SCOPE",
+          "detail": "Scopes ['admin:destructive'] not allowed for surface 'agent'."
+        }
+      }
+    },
+    "ldap_test_authorized_server_admin": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/auth-cards/019c0000-0000-7000-8000-000000000003/ldap-test",
+        "caller_role": "SERVER_ADMIN",
+        "aal_level": 2
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "transport_mode": "ldaps",
+          "spki_sha256": "<sha256-spki-pin>",
+          "latency_ms": 12.34
+        }
+      }
+    },
+    "ldap_test_rejected_project_or_workspace_admin": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/auth-cards/019c0000-0000-7000-8000-000000000003/ldap-test",
+        "caller_role": "PROJECT_ADMIN (or WORKSPACE_ADMIN)",
+        "aal_level": 2
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
+          "title": "Insufficient Capability",
+          "status": 403,
+          "code": "INSUFFICIENT_CAPABILITY",
+          "detail": "Operation requires SERVER_ADMIN role."
+        }
+      }
+    }
+  }
+}

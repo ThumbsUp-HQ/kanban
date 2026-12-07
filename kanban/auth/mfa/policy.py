@@ -7,7 +7,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Annotated, Final, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
 
 from fastapi import Depends
 from sqlalchemy import text
@@ -17,6 +17,9 @@ from database.session import RLSContext
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException
 
+if TYPE_CHECKING:
+    from database.session import RLSSessionFactory
+
 AAL2_LEVEL: Final[int] = 2
 ADMIN_AAL2_MAX_AGE_SECONDS: Final[int] = 900
 
@@ -25,6 +28,8 @@ __all__ = [
     "assert_admin_routes_protected",
     "require_aal2",
     "require_admin_aal2",
+    "require_server_admin_aal2",
+    "require_workspace_or_server_admin_aal2",
 ]
 
 
@@ -380,6 +385,113 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
         request.state.aal2_expires_at = exp_dt
 
     return principal
+
+
+async def _resolve_admin_target_workspace(
+    request: Request,
+    principal: PrincipalContext,
+    session_factory: RLSSessionFactory,
+) -> uuid.UUID:
+    """Resolve target workspace from X-KB-Scope-Workspace and enforce credential boundary."""
+    target_ws_id = principal.workspace_id
+    scope_ws = request.headers.get("x-kb-scope-workspace")
+    if scope_ws:
+        scope_ws_clean = scope_ws.strip()
+        try:
+            target_ws_id = uuid.UUID(scope_ws_clean)
+        except ValueError:
+            lookup_ctx = RLSContext(
+                principal_id=principal.principal_id,
+                workspace_id=uuid.UUID(int=0),
+                token_scopes=("auth",),
+                aal_level=1,
+            )
+            async with session_factory.session(lookup_ctx) as lookup_session:
+                res_ws = (
+                    await lookup_session.execute(
+                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                        {"ident": scope_ws_clean},
+                    )
+                ).scalar_one_or_none()
+                if isinstance(res_ws, uuid.UUID):
+                    target_ws_id = res_ws
+
+    if (
+        principal.credential_boundary is not None
+        and not principal.credential_boundary.allows_workspace(target_ws_id)
+    ):
+        raise ProblemException(
+            code="CREDENTIAL_SCOPE_VIOLATION",
+            status=403,
+            title="Credential Scope Violation",
+            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
+        )
+    return target_ws_id
+
+
+async def _require_admin_roles_aal2(
+    request: Request,
+    principal: PrincipalContext,
+    *,
+    allowed_roles: tuple[str, ...],
+    detail: str,
+) -> PrincipalContext:
+    """Enforce that an AAL2-verified admin holds one of the allowed roles in target workspace."""
+    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        msg = "Session factory is not configured on app.state.session_factory"
+        raise RuntimeError(msg)
+
+    target_ws_id = await _resolve_admin_target_workspace(request, principal, session_factory)
+    rls_ctx = RLSContext(
+        principal_id=principal.principal_id,
+        workspace_id=target_ws_id,
+        token_scopes=principal.token_scopes,
+        aal_level=cast("Literal[1, 2]", principal.aal_level),
+        agent_principal_id=principal.agent_principal_id,
+        ephemeral_project_id=principal.ephemeral_project_id,
+        credential_boundary=getattr(principal, "credential_boundary", None),
+    )
+
+    async with session_factory.session(rls_ctx) as db_session:
+        stmt = text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))")
+        has_role = bool(
+            (await db_session.execute(stmt, {"roles": list(allowed_roles)})).scalar_one()
+        )
+    if not has_role:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail=detail,
+        )
+    return principal
+
+
+async def require_workspace_or_server_admin_aal2(
+    request: Request,
+    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
+) -> PrincipalContext:
+    """Enforce AAL2 plus SERVER_ADMIN or WORKSPACE_ADMIN role in the target workspace."""
+    return await _require_admin_roles_aal2(
+        request,
+        principal,
+        allowed_roles=("SERVER_ADMIN", "WORKSPACE_ADMIN"),
+        detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+    )
+
+
+async def require_server_admin_aal2(
+    request: Request,
+    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
+) -> PrincipalContext:
+    """Enforce AAL2 plus SERVER_ADMIN role."""
+    return await _require_admin_roles_aal2(
+        request,
+        principal,
+        allowed_roles=("SERVER_ADMIN",),
+        detail="Operation requires SERVER_ADMIN role.",
+    )
 
 
 def _has_dependency(dependant: object, target: object) -> bool:
