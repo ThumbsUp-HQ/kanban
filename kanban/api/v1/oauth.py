@@ -2049,7 +2049,31 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         jwt_jti = str(uuid.uuid4())
         surface_url = f"{base_url}/mcp/{matched_policy.surface}"
 
-        sub_principal = str(matched_policy.created_by_id or matched_policy.id)
+        if _is_real_pg_session(session):
+            service_principal_uuid = (
+                await session.execute(
+                    text("SELECT ensure_workload_service_principal(:ws, :pid, :pname)"),
+                    {
+                        "ws": matched_policy.workspace_id,
+                        "pid": matched_policy.id,
+                        "pname": matched_policy.name,
+                    },
+                )
+            ).scalar_one_or_none()
+            if service_principal_uuid is None:
+                err = "invalid_grant"
+                desc = "Workload identity policy or bound service principal is inactive"
+                raise OAuth2Error(err, desc, 400)
+        else:
+            raw_sp = getattr(matched_policy, "service_principal_id", None)
+            if isinstance(raw_sp, uuid.UUID):
+                service_principal_uuid = raw_sp
+            else:
+                service_principal_uuid = uuid.uuid5(
+                    uuid.NAMESPACE_OID, f"workload-service-principal:{matched_policy.id}"
+                )
+
+        sub_principal = str(service_principal_uuid)
         claims_out: dict[str, Any] = {
             "iss": base_url,
             "sub": sub_principal,
@@ -2098,6 +2122,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
                         "surface": matched_policy.surface,
                         "scopes": matched_policy.scopes,
                         "created_by_id": str(matched_policy.created_by_id),
+                        "service_principal_id": sub_principal,
                         "jti": jwt_jti,
                     }
                 ),
@@ -2121,6 +2146,88 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
     raise OAuth2Error(err, desc, 400)
 
 
+async def _revoke_access_token_jwt(
+    session: AsyncSession,
+    eff_token: str,
+    now: datetime,
+) -> None:
+    """Revoke an OAuth or workload JWT access token by persisting its JTI fail-closed."""
+    claims: dict[str, Any] | None = None
+    with contextlib.suppress(Exception):
+        claims = verify_access_token(eff_token, now=0)
+    if claims is None:
+        return
+
+    jti_uuid: uuid.UUID | None = None
+    ws_uuid: uuid.UUID | None = None
+    grant_uuid: uuid.UUID | None = None
+    exp_dt: datetime | None = None
+    with contextlib.suppress(ValueError, TypeError, OverflowError):
+        jti_str = claims.get("jti")
+        ws_id_str = claims.get("ws")
+        grant_id_str = claims.get("grant_id")
+        exp_ts = float(claims.get("exp", time.time() + 900))
+        if jti_str and ws_id_str:
+            jti_uuid = uuid.UUID(str(jti_str))
+            ws_uuid = uuid.UUID(str(ws_id_str))
+            exp_dt = datetime.fromtimestamp(exp_ts, tz=UTC)
+            if grant_id_str:
+                grant_uuid = uuid.UUID(str(grant_id_str))
+
+    if jti_uuid is None or ws_uuid is None or exp_dt is None:
+        return
+
+    if grant_uuid is not None:
+        sub_str = claims.get("sub")
+        if _is_real_pg_session(session) and sub_str:
+            with contextlib.suppress(ValueError):
+                sub_uuid = uuid.UUID(str(sub_str))
+                await session.execute(
+                    text(
+                        "SELECT set_config('app.workspace_id', :ws, true), "
+                        "set_config('app.principal_id', :pid, true)"
+                    ),
+                    {"ws": str(ws_uuid), "pid": str(sub_uuid)},
+                )
+
+        revoked_jti = OAuthRevokedJti(
+            jti=jti_uuid,
+            grant_id=grant_uuid,
+            workspace_id=ws_uuid,
+            expires_at=exp_dt,
+            revoked_at=now,
+        )
+        session.add(revoked_jti)
+        await revoke_grant_family(session, grant_uuid, ws_uuid)
+        await session.commit()
+        return
+
+    if _is_real_pg_session(session):
+        revoked_ok = (
+            await session.execute(
+                text("SELECT revoke_workload_jwt_jti(:ws, :jti, :exp)"),
+                {"ws": ws_uuid, "jti": jti_uuid, "exp": exp_dt},
+            )
+        ).scalar_one_or_none()
+        if not revoked_ok:
+            await session.rollback()
+            err = "server_error"
+            desc = "Failed to persist workload token revocation"
+            raise OAuth2Error(err, desc, 500)
+        await session.commit()
+        return
+
+    revoked_jti = OAuthRevokedJti(
+        jti=jti_uuid,
+        grant_id=None,
+        workspace_id=ws_uuid,
+        expires_at=exp_dt,
+        revoked_at=now,
+    )
+    session.add(revoked_jti)
+    await session.commit()
+
+
 @oauth_root_router.post(
     "/oauth/revoke",
     summary="OAuth Token Revocation (RFC 7009)",
@@ -2142,39 +2249,7 @@ async def oauth_revoke_endpoint(
 
     # 1. Access token JWT revocation
     if eff_token.startswith("eyJ"):
-        with contextlib.suppress(Exception):
-            claims = verify_access_token(eff_token, now=0)
-            jti_str = claims.get("jti")
-            grant_id_str = claims.get("grant_id")
-            ws_id_str = claims.get("ws")
-            exp_ts = float(claims.get("exp", time.time() + 900))
-
-            if jti_str and grant_id_str and ws_id_str:
-                jti_uuid = uuid.UUID(jti_str)
-                grant_uuid = uuid.UUID(grant_id_str)
-                ws_uuid = uuid.UUID(ws_id_str)
-                sub_str = claims.get("sub")
-                if _is_real_pg_session(session) and sub_str:
-                    with contextlib.suppress(ValueError):
-                        sub_uuid = uuid.UUID(str(sub_str))
-                        await session.execute(
-                            text(
-                                "SELECT set_config('app.workspace_id', :ws, true), "
-                                "set_config('app.principal_id', :pid, true)"
-                            ),
-                            {"ws": str(ws_uuid), "pid": str(sub_uuid)},
-                        )
-
-                revoked_jti = OAuthRevokedJti(
-                    jti=jti_uuid,
-                    grant_id=grant_uuid,
-                    workspace_id=ws_uuid,
-                    expires_at=datetime.fromtimestamp(exp_ts, tz=UTC),
-                    revoked_at=now,
-                )
-                session.add(revoked_jti)
-                await revoke_grant_family(session, grant_uuid, ws_uuid)
-                await session.commit()
+        await _revoke_access_token_jwt(session, eff_token, now)
         return JSONResponse({}, status_code=200)
 
     # 2. Refresh token revocation

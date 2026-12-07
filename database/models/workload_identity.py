@@ -110,6 +110,12 @@ class WorkloadIdentityPolicy(Base):
         ForeignKey("principals.id", ondelete="SET NULL"),
         nullable=True,
     )
+    service_principal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("principals.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

@@ -1,0 +1,30 @@
+{
+  "ticket": "KAN-825",
+  "finding": "SEC-AUTH-010",
+  "workload_exchange": {
+    "endpoint": "POST /oauth/token",
+    "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+    "sub_claim_source": "ensure_workload_service_principal(workspace_id, policy_id, policy.name) -> SERVICE_PRINCIPAL UUID (never created_by_id)",
+    "inactive_principal_error": {
+      "status": 400,
+      "error": "invalid_grant",
+      "error_description": "Workload identity policy or bound service principal is inactive"
+    }
+  },
+  "workload_revocation": {
+    "endpoint": "POST /oauth/revoke",
+    "workload_jwt_grant_id": null,
+    "persistence": "SELECT revoke_workload_jwt_jti(:ws, :jti, :exp) -> oauth_revoked_jtis(jti, grant_id=NULL, workspace_id, expires_at, revoked_at)",
+    "db_error_behavior": "Fail closed with 500 server_error / propagated SQLAlchemyError (never silent HTTP 200)"
+  },
+  "workload_introspection": {
+    "function": "kanban.security.mcp_keys.introspect_subject_token",
+    "checks": [
+      "check_oauth_token_status(NULL, :jti, NULL) -> jti_revoked == False",
+      "check_workload_policy_status(:ws_id, :pol_id, :p_id) -> policy_enabled == True AND principal_active == True"
+    ],
+    "rejected_result": {
+      "active": false
+    }
+  }
+}
