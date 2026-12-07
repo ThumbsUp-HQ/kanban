@@ -12,7 +12,7 @@ async def test_p6_42_attachment_references_migration_lifecycle() -> None:
     """Verify p6_42_attachment_references upgrade and downgrade revert cleanly."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_42_attachment_references")
-        assert prev_rev == "p6_41_harden_email_automerge_and_switch"
+        assert prev_rev == "p6_42_harden_outbox_rls_and_replay"
 
         # 1. Upgrade to p6_42_attachment_references
         await harness.upgrade("p6_42_attachment_references")

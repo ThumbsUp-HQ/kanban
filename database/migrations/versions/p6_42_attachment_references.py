@@ -3,7 +3,7 @@
 """Add indexed attachment_references table and triggers for public share reference tracking.
 
 Revision ID: p6_42_attachment_references
-Revises: p6_41_harden_email_automerge_and_switch
+Revises: p6_42_harden_outbox_rls_and_replay
 Create Date: 2026-12-07 19:50:38.000000
 """
 
@@ -13,7 +13,7 @@ from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
 revision: str = "p6_42_attachment_references"
-down_revision: str | None = "p6_41_harden_email_automerge_and_switch"
+down_revision: str | None = "p6_42_harden_outbox_rls_and_replay"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -397,7 +397,7 @@ index 00000000..962f7b95
 +"""Add indexed attachment_references table and triggers for public share reference tracking.
 +
 +Revision ID: p6_42_attachment_references
-+Revises: p6_41_harden_email_automerge_and_switch
++Revises: p6_42_harden_outbox_rls_and_replay
 +Create Date: 2026-12-07 19:50:38.000000
 +"""
 +
@@ -407,7 +407,7 @@ index 00000000..962f7b95
 +
 +# revision identifiers, used by Alembic.
 +revision: str = "p6_42_attachment_references"
-+down_revision: str | None = "p6_41_harden_email_automerge_and_switch"
++down_revision: str | None = "p6_42_harden_outbox_rls_and_replay"
 +branch_labels: str | Sequence[str] | None = None
 +depends_on: str | Sequence[str] | None = None
 +
@@ -514,7 +514,7 @@ index 00000000..b61bf4b9
 +    """Verify p6_42_attachment_references upgrade and downgrade revert cleanly."""
 +    async with MigrationHarness() as harness:
 +        prev_rev = harness.previous_of("p6_42_attachment_references")
-+        assert prev_rev == "p6_41_harden_email_automerge_and_switch"
++        assert prev_rev == "p6_42_harden_outbox_rls_and_replay"
 +
 +        # 1. Upgrade to p6_42_attachment_references
 +        await harness.upgrade("p6_42_attachment_references")
