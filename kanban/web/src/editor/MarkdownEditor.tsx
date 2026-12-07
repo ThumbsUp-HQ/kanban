@@ -35,6 +35,7 @@ import {
 import { pruneHiddenDom } from './clipboard/hiddenDomPruner';
 import { SanitizedPastePill } from './clipboard/SanitizedPastePill';
 import { EmojiHint } from '../components/emoji/EmojiHint';
+import { useCachedAirGapMode } from '../app/useSystemStatus';
 import './MarkdownEditor.css';
 
 // Ensure Mermaid extension is registered in surface factory
@@ -54,6 +55,7 @@ export interface MarkdownEditorProps {
   issueId?: string | undefined;
   objectId?: string | null | undefined;
   enableSparkle?: boolean | undefined;
+  airGapMode?: boolean | undefined;
   onAnnounce?: ((message: string) => void) | undefined;
 }
 
@@ -78,8 +80,11 @@ export function MarkdownEditor({
   issueId,
   objectId,
   enableSparkle,
+  airGapMode: airGapModeProp,
   onAnnounce,
 }: MarkdownEditorProps): JSX.Element {
+  const cachedAirGapMode = useCachedAirGapMode();
+  const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [viewInstance, setViewInstance] = useState<EditorView | null>(null);
@@ -185,7 +190,7 @@ export function MarkdownEditor({
       editable: () => !readOnly,
       nodeViews: {
         ...createEditorNodeViews(surface),
-        ...createMediaNodeViews(),
+        ...createMediaNodeViews({ airGapMode: effectiveAirGapMode }),
       },
       attributes: {
         'aria-label': ariaLabel,
@@ -221,7 +226,7 @@ export function MarkdownEditor({
       viewRef.current = null;
       setViewInstance(null);
     };
-  }, [surface, isRawMode, ariaLabel, readOnly, getPlugins]);
+  }, [surface, isRawMode, ariaLabel, readOnly, effectiveAirGapMode, getPlugins]);
 
   // Synchronize external value changes with ProseMirror state when in WYSIWYG mode
   useEffect(() => {

@@ -1,0 +1,1021 @@
+diff --git a/kanban/web/e2e/sec-webui-001.spec.ts b/kanban/web/e2e/sec-webui-001.spec.ts
+new file mode 100644
+index 00000000..db74f5d1
+--- /dev/null
++++ b/kanban/web/e2e/sec-webui-001.spec.ts
+@@ -0,0 +1,220 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { copyFileSync, mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from './support/test';
++import { loadFixture, mockApi, type MockHandlers } from './support/mockApi';
++import { annotatedScreenshot } from './support/annotate';
++
++const SCREENSHOT_DIR = resolve(
++  import.meta.dirname,
++  '../../../docs/qa/KAN-663/screenshots',
++);
++
++mkdirSync(SCREENSHOT_DIR, { recursive: true });
++
++const ISSUE_ID = '66300000-0000-7000-8000-000000000663';
++const ATT_PDF_ID = '66300000-0000-7000-8000-000000000001';
++
++function createMocks(airGapMode: boolean): MockHandlers {
++  const meAdam = loadFixture('me-adam');
++  const projectKan = loadFixture('project-kan');
++  const baseStatus = loadFixture<Record<string, unknown>>('system-status-prod');
++
++  const commentBody = [
++    `Authorized PDF: [verified-spec.pdf](attachment://att_${ATT_PDF_ID})`,
++    '',
++    'Spoofed external PDF: [spoofed-invoice.pdf](https://evil.example/api/v1/media-proxy?/attachments/1234.pdf)',
++    '',
++    'Blocked Air-Gap image: ![tracker](https://evil.example/tracker.png)',
++    '',
++    'Blocked traversal: [traversal.pdf](attachment://../../api/v1/admin/keys)',
++  ].join('\n');
++
++  const issue = {
++    id: ISSUE_ID,
++    object_id: ISSUE_ID,
++    key: 'KAN-663',
++    project_key: 'KAN',
++    project_name: 'Platform Core',
++    summary: 'SEC-WEBUI-001 Media Resolver & Air-Gap Hardening',
++    description_markdown: [
++      `Attached spec: [spec-desc.pdf](attachment://att_${ATT_PDF_ID})`,
++      '',
++      '![airgap-desc](https://evil.example/pixel.png)',
++    ].join('\n'),
++    priority: {
++      id: 'prio-high',
++      slug: 'high',
++      label: 'High',
++      emoji: '⚡',
++      sort_order: 2,
++      sla_target: null,
++    },
++    state: {
++      id: 'st-in-progress',
++      name: 'In Progress',
++      group: 'started',
++    },
++    archived_at: null,
++    capabilities: ['VIEW', 'COMMENT', 'EDIT'],
++    issue_permissions: ['issue:comment', 'field:modify_description'],
++    editable_fields: ['description_markdown'],
++    assignees: [],
++    labels: [],
++    dependencies: [],
++    attachments: [],
++    created_at: '2026-12-07T10:00:00Z',
++    updated_at: '2026-12-07T12:00:00Z',
++    etag: '"etag-kan-663"',
++  };
++
++  const commentItem = {
++    id: 'cmt-663-1',
++    issue_id: ISSUE_ID,
++    parent_comment_id: null,
++    author_id: '01930000-0000-7000-8000-000000000001',
++    author: {
++      id: '01930000-0000-7000-8000-000000000001',
++      handle: 'adam',
++      display_name: 'Adam Outler',
++      is_agent: false,
++    },
++    body_markdown: commentBody,
++    body_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
++    permalink: '/projects/KAN/issues/KAN-663#comment-cmt-663-1',
++    created_at: '2026-12-07T12:05:00Z',
++    updated_at: '2026-12-07T12:05:00Z',
++    edited_at: null,
++    deleted: false,
++    etag: '"cmt-etag-663"',
++    mentions: [],
++    reactions: [],
++    replies: [],
++  };
++
++  return {
++    'GET /api/v1/me': { json: meAdam },
++    'GET /api/v1/auth/me': { json: meAdam },
++    'GET /api/v1/users/me': { json: meAdam },
++    'GET /api/v1/auth/session': {
++      json: { authenticated: true, aal_level: 2, csrf_token: 'test-csrf-token', user: meAdam },
++    },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/system/status': {
++      json: { ...baseStatus, air_gap_mode: airGapMode },
++    },
++    'GET /api/v1/workspaces': {
++      json: {
++        items: [{ id: 'ws-default', slug: 'kanban', name: '👍kanban Workspace', is_current: true }],
++        active_workspace_id: 'ws-default',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/projects': { json: [projectKan] },
++    'GET /api/v1/projects/KAN': { json: projectKan },
++    'GET /api/v1/projects/KAN/states': {
++      json: [{ id: 'st-in-progress', name: 'In Progress', group: 'started', sort_order: 2 }],
++    },
++    'GET /api/v1/projects/KAN/priorities': {
++      json: {
++        items: [{ id: 'prio-high', slug: 'high', label: 'High', emoji: '⚡', sort_order: 2 }],
++      },
++    },
++    'GET /api/v1/projects/KAN/cycles': { json: [] },
++    'GET /api/v1/projects/KAN/modules': { json: [] },
++    'GET /api/v1/projects/KAN/labels': { json: [] },
++    'GET /api/v1/projects/KAN/views': { json: [] },
++    'GET /api/v1/projects/KAN/members': { json: [] },
++    'GET /api/v1/projects/KAN/custom-fields': { json: [] },
++    'GET /api/v1/issues/:id/subscription': { json: { subscribed: false, muted: false } },
++    'GET /api/v1/objects/:id/canonical-url': {
++      json: { canonical_url: '/projects/KAN/issues/KAN-663' },
++    },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-kan-142') },
++    'GET /api/v1/projects/KAN/assignee-suggestions': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/issues': {
++      json: { items: [issue], total: 1 },
++    },
++    'GET /api/v1/issues/KAN-663': { json: issue },
++    'GET /api/v1/issues/KAN-663/activity': {
++      json: {
++        tab: 'all',
++        counts: { all: 1, comments: 1, history: 0, gates: 0 },
++        items: [],
++        next_cursor: null,
++      },
++    },
++    'GET /api/v1/issues/KAN-663/comments': {
++      json: { items: [commentItem], next_cursor: null },
++    },
++    [`GET /api/v1/attachments/${ATT_PDF_ID}/meta`]: {
++      json: {
++        byte_size: 42000,
++        page_count: 3,
++        blob_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
++      },
++    },
++  };
++}
++
++test.describe('KAN-663 / SEC-WEBUI-001 Media Security & Air-Gap E2E', () => {
++  test('01-sec-webui-001-airgap-pdf-hardening: verifies valid PDF card, blocked spoof/traversal, and wired airGapMode', async ({
++    page,
++  }, testInfo) => {
++    const project = testInfo.project.name;
++    test.skip(
++      project !== 'desktop' && project !== 'tablet' && project !== 'mobile',
++      'Capture desktop, tablet, and mobile viewports',
++    );
++
++    const handlers = createMocks(true);
++    await page.unroute('**/api/v1/**');
++    await mockApi(page, handlers);
++
++    await page.goto('/projects/KAN/issues/KAN-663');
++    await expect(page.getByText('verified-spec.pdf')).toBeVisible();
++
++    // 1. Valid attachment PDF renders trusted PdfAttachmentCard with ?download=1
++    const validDownload = page.getByRole('link', { name: 'Download verified-spec.pdf' });
++    await expect(validDownload).toBeVisible();
++    await expect(validDownload).toHaveAttribute(
++      'href',
++      `/api/v1/attachments/${ATT_PDF_ID}?download=1`,
++    );
++
++    // 2. Spoofed external /media-proxy PDF link MUST NOT render PdfAttachmentCard
++    await expect(page.getByRole('link', { name: 'Download spoofed-invoice.pdf' })).toHaveCount(0);
++    await expect(page.getByRole('link', { name: 'spoofed-invoice.pdf' })).toBeVisible();
++
++    // 3. Traversal attachment:// link MUST NOT render PdfAttachmentCard or download link
++    await expect(page.getByRole('link', { name: 'Download traversal.pdf' })).toHaveCount(0);
++
++    // 4. Wired airGapMode blocks external images with Air-Gap shield placeholder
++    const airgapShield = page.locator('.media-airgap-placeholder').first();
++    await expect(airgapShield).toBeVisible();
++    await expect(airgapShield).toContainText('External image blocked in Air-Gap Local-Only Mode');
++    await expect(page.locator('img[src*="evil.example"]')).toHaveCount(0);
++
++    await airgapShield.scrollIntoViewIfNeeded();
++    const outPath = await annotatedScreenshot(page, testInfo, {
++      name: '01-sec-webui-001-airgap-pdf',
++      annotations: [
++        {
++          selector: '.kb-pdf-card',
++          label: '1',
++          note: 'Valid internal attachment:// PDF Card (?download=1)',
++        },
++        {
++          selector: '.media-airgap-placeholder',
++          label: '2',
++          note: 'Wired airGapMode blocks external image (zero fetch)',
++        },
++      ],
++    });
++    copyFileSync(outPath, resolve(SCREENSHOT_DIR, `01-sec-webui-001-${project}.png`));
++  });
++});
+diff --git a/kanban/web/src/app/useSystemStatus.ts b/kanban/web/src/app/useSystemStatus.ts
+index fb6277d8..543a0a05 100644
+--- a/kanban/web/src/app/useSystemStatus.ts
++++ b/kanban/web/src/app/useSystemStatus.ts
+@@ -78,3 +78,23 @@ export function useSystemStatus(): UseQueryResult<SystemStatus> {
+     queryClient,
+   );
+ }
++
++/**
++ * Subscribe reactively to cached system status air_gap_mode without firing duplicate fetches
++ * when leaf editor/preview components render inside isolated QueryClient harnesses.
++ */
++export function useCachedAirGapMode(): boolean {
++  const contextClient = useContext(QueryClientContext);
++  const queryClient = contextClient ?? getFallbackQueryClient();
++
++  const { data } = useQuery<SystemStatus>(
++    {
++      queryKey: qk.systemStatus(),
++      staleTime: 60000,
++      enabled: false,
++    },
++    queryClient,
++  );
++
++  return Boolean(data?.air_gap_mode);
++}
+diff --git a/kanban/web/src/components/attachments/PdfAttachmentCard.tsx b/kanban/web/src/components/attachments/PdfAttachmentCard.tsx
+index 88d7cfba..93160e69 100644
+--- a/kanban/web/src/components/attachments/PdfAttachmentCard.tsx
++++ b/kanban/web/src/components/attachments/PdfAttachmentCard.tsx
+@@ -15,6 +15,14 @@ export interface PdfAttachmentCardProps {
+   readonly testId?: string | undefined;
+ }
+ 
++export function isSafePdfDownloadUrl(rawUrl: string): boolean {
++  const trimmed = rawUrl.trim();
++  if (!trimmed) {
++    return false;
++  }
++  return trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('\\');
++}
++
+ export function formatByteSize(bytes: number | undefined): string {
+   if (bytes === undefined || bytes <= 0) {
+     return '';
+@@ -44,14 +52,22 @@ export function PdfAttachmentCard({
+ }: PdfAttachmentCardProps): JSX.Element {
+   const [fetchedMeta, setFetchedMeta] = useState<AttachmentMetaFetched | null>(null);
+ 
++  const safeDownloadUrl = isSafePdfDownloadUrl(downloadUrl) ? downloadUrl.trim() : null;
++
+   useEffect(() => {
+-    if (initialByteSize !== undefined && initialPageCount !== undefined && initialSha256 !== undefined) {
++    if (
++      !safeDownloadUrl ||
++      !safeDownloadUrl.startsWith('/api/v1/attachments/') ||
++      (initialByteSize !== undefined &&
++        initialPageCount !== undefined &&
++        initialSha256 !== undefined)
++    ) {
+       return;
+     }
+ 
+     const match =
+-      /\/attachments\/([0-9a-fA-F-]+)/i.exec(downloadUrl) ??
+-      /att_([0-9a-fA-F-]+)/i.exec(downloadUrl);
++      /\/attachments\/([0-9a-fA-F-]+)/i.exec(safeDownloadUrl) ??
++      /att_([0-9a-fA-F-]+)/i.exec(safeDownloadUrl);
+     const attId = match?.[1];
+     if (!attId) {
+       return;
+@@ -73,7 +89,7 @@ export function PdfAttachmentCard({
+     return () => {
+       active = false;
+     };
+-  }, [downloadUrl, initialByteSize, initialPageCount, initialSha256]);
++  }, [safeDownloadUrl, initialByteSize, initialPageCount, initialSha256]);
+ 
+   const effectiveByteSize = initialByteSize ?? fetchedMeta?.byte_size;
+   const effectivePageCount = initialPageCount ?? fetchedMeta?.page_count;
+@@ -85,11 +101,13 @@ export function PdfAttachmentCard({
+     : null;
+ 
+   // Append ?download=1 (or &download=1 if URL already contains query parameters)
+-  const hrefWithDownload = downloadUrl.includes('download=1')
+-    ? downloadUrl
+-    : downloadUrl.includes('?')
+-      ? `${downloadUrl}&download=1`
+-      : `${downloadUrl}?download=1`;
++  const hrefWithDownload = safeDownloadUrl
++    ? safeDownloadUrl.includes('download=1')
++      ? safeDownloadUrl
++      : safeDownloadUrl.includes('?')
++        ? `${safeDownloadUrl}&download=1`
++        : `${safeDownloadUrl}?download=1`
++    : null;
+ 
+   return (
+     <span
+@@ -125,17 +143,27 @@ export function PdfAttachmentCard({
+         </span>
+       </span>
+       <span className="kb-pdf-card__actions">
+-        <a
+-          href={hrefWithDownload}
+-          download={filename}
+-          className="kb-pdf-card__download"
+-          target="_blank"
+-          rel="noopener noreferrer"
+-          aria-label={`Download ${filename}`}
+-          data-testid={`${testId}-download`}
+-        >
+-          ⬇ Download
+-        </a>
++        {hrefWithDownload ? (
++          <a
++            href={hrefWithDownload}
++            download={filename}
++            className="kb-pdf-card__download"
++            target="_blank"
++            rel="noopener noreferrer"
++            aria-label={`Download ${filename}`}
++            data-testid={`${testId}-download`}
++          >
++            ⬇ Download
++          </a>
++        ) : (
++          <span
++            className="kb-pdf-card__download"
++            aria-disabled="true"
++            data-testid={`${testId}-blocked`}
++          >
++            Blocked URL
++          </span>
++        )}
+       </span>
+     </span>
+   );
+diff --git a/kanban/web/src/editor/MarkdownEditor.tsx b/kanban/web/src/editor/MarkdownEditor.tsx
+index dda16cc4..24bb886f 100644
+--- a/kanban/web/src/editor/MarkdownEditor.tsx
++++ b/kanban/web/src/editor/MarkdownEditor.tsx
+@@ -35,6 +35,7 @@ import {
+ import { pruneHiddenDom } from './clipboard/hiddenDomPruner';
+ import { SanitizedPastePill } from './clipboard/SanitizedPastePill';
+ import { EmojiHint } from '../components/emoji/EmojiHint';
++import { useCachedAirGapMode } from '../app/useSystemStatus';
+ import './MarkdownEditor.css';
+ 
+ // Ensure Mermaid extension is registered in surface factory
+@@ -54,6 +55,7 @@ export interface MarkdownEditorProps {
+   issueId?: string | undefined;
+   objectId?: string | null | undefined;
+   enableSparkle?: boolean | undefined;
++  airGapMode?: boolean | undefined;
+   onAnnounce?: ((message: string) => void) | undefined;
+ }
+ 
+@@ -78,8 +80,11 @@ export function MarkdownEditor({
+   issueId,
+   objectId,
+   enableSparkle,
++  airGapMode: airGapModeProp,
+   onAnnounce,
+ }: MarkdownEditorProps): JSX.Element {
++  const cachedAirGapMode = useCachedAirGapMode();
++  const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
+   const mountRef = useRef<HTMLDivElement | null>(null);
+   const viewRef = useRef<EditorView | null>(null);
+   const [viewInstance, setViewInstance] = useState<EditorView | null>(null);
+@@ -185,7 +190,7 @@ export function MarkdownEditor({
+       editable: () => !readOnly,
+       nodeViews: {
+         ...createEditorNodeViews(surface),
+-        ...createMediaNodeViews(),
++        ...createMediaNodeViews({ airGapMode: effectiveAirGapMode }),
+       },
+       attributes: {
+         'aria-label': ariaLabel,
+@@ -221,7 +226,7 @@ export function MarkdownEditor({
+       viewRef.current = null;
+       setViewInstance(null);
+     };
+-  }, [surface, isRawMode, ariaLabel, readOnly, getPlugins]);
++  }, [surface, isRawMode, ariaLabel, readOnly, effectiveAirGapMode, getPlugins]);
+ 
+   // Synchronize external value changes with ProseMirror state when in WYSIWYG mode
+   useEffect(() => {
+diff --git a/kanban/web/src/editor/media/MediaNodeViews.test.tsx b/kanban/web/src/editor/media/MediaNodeViews.test.tsx
+index c50a7198..2d6237f0 100644
+--- a/kanban/web/src/editor/media/MediaNodeViews.test.tsx
++++ b/kanban/web/src/editor/media/MediaNodeViews.test.tsx
+@@ -34,8 +34,9 @@ describe('MediaNodeViews and NodeView Extensions', () => {
+     const viewMock = {} as unknown as EditorView;
+ 
+     // Test standard image
++    const sampleUuid = '0196ed42-1111-7000-8000-000000009988';
+     const imgNode = editorSchema.nodes.image.create({
+-      src: 'attachment://att-9988',
++      src: `attachment://att_${sampleUuid}`,
+       alt: 'Architecture Diagram',
+     });
+ 
+@@ -55,7 +56,7 @@ describe('MediaNodeViews and NodeView Extensions', () => {
+ 
+     try {
+       await waitFor(() => {
+-        expect(resolveAttachmentSpy).toHaveBeenCalledWith('att-9988');
++        expect(resolveAttachmentSpy).toHaveBeenCalledWith(sampleUuid);
+       });
+ 
+       // Test update
+diff --git a/kanban/web/src/editor/media/MediaViewport.test.tsx b/kanban/web/src/editor/media/MediaViewport.test.tsx
+index 0462d191..965d039d 100644
+--- a/kanban/web/src/editor/media/MediaViewport.test.tsx
++++ b/kanban/web/src/editor/media/MediaViewport.test.tsx
+@@ -527,7 +527,7 @@ describe('MediaViewport & Lightbox Components', () => {
+   it('renders fallback card with ?download=1 link when image fails to load', () => {
+     render(
+       <MediaViewport
+-        src="attachment://att_broken_svg"
++        src="attachment://att_0196ed42-1111-7000-8000-000000000530"
+         alt="Broken diagram"
+         safeFilename="diagram.svg"
+         testId="test-err"
+@@ -541,7 +541,9 @@ describe('MediaViewport & Lightbox Components', () => {
+     expect(fallback.textContent).toContain('Unable to render media preview');
+     expect(screen.queryByTestId('test-err-controls')).toBeNull();
+     const dlLink = screen.getByTestId('test-err-error-download');
+-    expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
++    expect(dlLink.getAttribute('href')).toBe(
++      '/api/v1/attachments/0196ed42-1111-7000-8000-000000000530?download=1',
++    );
+     expect(dlLink.getAttribute('download')).toBe('diagram.svg');
+   });
+ 
+@@ -654,13 +656,13 @@ describe('MediaViewport & Lightbox Components', () => {
+ 
+     rerender(
+       <MediaViewport
+-        src="attachment://att_q"
++        src="attachment://att_0196ed42-1111-7000-8000-000000000657"
+         resolveAttachmentUrl={(id) => `/api/v1/attachments/${id}?sig=1`}
+         testId="test-kan583"
+       />,
+     );
+     expect(screen.getByTestId('test-kan583-download').getAttribute('href')).toBe(
+-      '/api/v1/attachments/q?sig=1&download=1',
++      '/api/v1/attachments/0196ed42-1111-7000-8000-000000000657?sig=1&download=1',
+     );
+ 
+     rerender(<MediaViewport src="http://internal.lan/chart.png" testId="test-kan583" />);
+diff --git a/kanban/web/src/editor/media/__tests__/SEC_WEBUI_001.test.tsx b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_001.test.tsx
+new file mode 100644
+index 00000000..7be1fb82
+--- /dev/null
++++ b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_001.test.tsx
+@@ -0,0 +1,223 @@
++/**
++ * Security & regression tests for KAN-663 / SEC-WEBUI-001:
++ * mediaUrlResolver proxy spoofing, attachment:// traversal, data:image/svg+xml, and airGapMode.
++ */
++
++import React from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, act } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { resolveMediaUrl } from '../mediaUrlResolver';
++import { SafeMarkdownPreview } from '../../../features/activity/SafeMarkdownPreview';
++import { PdfAttachmentCard, isSafePdfDownloadUrl } from '../../../components/attachments/PdfAttachmentCard';
++import { MarkdownEditor } from '../../MarkdownEditor';
++import { qk } from '../../../api/queryKeys';
++import type { SystemStatus } from '../../../app/useSystemStatus';
++
++const VALID_UUID = '0196ed42-1111-7000-8000-000000000663';
++
++function renderWithSystemStatus(ui: React.ReactElement, airGapMode: boolean): ReturnType<typeof render> {
++  const client = new QueryClient({
++    defaultOptions: {
++      queries: { retry: false, staleTime: Infinity },
++    },
++  });
++  const status: SystemStatus = {
++    deployment_mode: 'standalone',
++    persistent_volume: true,
++    air_gap_mode: airGapMode,
++    local_llm_endpoint_host: null,
++  };
++  client.setQueryData(qk.systemStatus(), status);
++  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
++}
++
++describe('KAN-663 / SEC-WEBUI-001 hardening', () => {
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('Case 1: Authorized Happy-Path Non-Regression preserves attachment, raster data, and proxy URLs', () => {
++    const attCanonical = resolveMediaUrl(`attachment://att_${VALID_UUID}`);
++    expect(attCanonical.kind).toBe('attachment');
++    expect(attCanonical.url).toBe(`/api/v1/attachments/${VALID_UUID}`);
++
++    const attLegacy = resolveMediaUrl(`attachment://${VALID_UUID}`);
++    expect(attLegacy.kind).toBe('attachment');
++    expect(attLegacy.url).toBe(`/api/v1/attachments/${VALID_UUID}`);
++
++    for (const mime of ['png', 'jpeg', 'jpg', 'webp', 'gif']) {
++      const uri = `data:image/${mime};base64,AAAA`;
++      const res = resolveMediaUrl(uri);
++      expect(res.kind).toBe('data');
++      expect(res.url).toBe(uri);
++    }
++
++    const relProxy = resolveMediaUrl('/api/v1/media-proxy?u=https%3A%2F%2Fcdn.example%2Fa.png');
++    expect(relProxy.kind).toBe('proxied-external');
++    expect(relProxy.isExternalProxied).toBe(true);
++
++    const md = [
++      `[spec.pdf](attachment://att_${VALID_UUID})`,
++      '',
++      `[legacy.pdf](/api/v1/attachments/${VALID_UUID})`,
++      '',
++      '![chart](https://cdn.example.com/chart.png)',
++    ].join('\n');
++
++    render(<SafeMarkdownPreview markdown={md} />);
++    const dlSpec = screen.getByRole('link', { name: 'Download spec.pdf' });
++    expect(dlSpec.getAttribute('href')).toBe(`/api/v1/attachments/${VALID_UUID}?download=1`);
++    const dlLegacy = screen.getByRole('link', { name: 'Download legacy.pdf' });
++    expect(dlLegacy.getAttribute('href')).toBe(`/api/v1/attachments/${VALID_UUID}?download=1`);
++  });
++
++  it('Case 2: Closes SEC-WEBUI-001 media-proxy spoofing, attachment:// traversal, svg data URI, /\\ paths, and airGapMode wiring', () => {
++    // 1. External URL spoof containing /api/v1/media-proxy is never returned unproxied
++    const spoofedProxy = 'https://evil.example/api/v1/media-proxy?/attachments/1234.pdf';
++    const resolvedSpoof = resolveMediaUrl(spoofedProxy);
++    expect(resolvedSpoof.kind).toBe('proxied-external');
++    expect(resolvedSpoof.url).toBe(`/api/v1/media-proxy?u=${encodeURIComponent(spoofedProxy)}`);
++    expect(resolvedSpoof.url).not.toBe(spoofedProxy);
++
++    // 2. attachment:// path traversal and non-UUID IDs fail closed
++    for (const hostileAtt of [
++      'attachment://../../api/v1/admin/keys',
++      'attachment://att_../../secret',
++      'attachment://not-a-uuid',
++      `attachment://${VALID_UUID}?evil=1`,
++      'attachment://',
++    ]) {
++      const res = resolveMediaUrl(hostileAtt);
++      expect(res.kind).toBe('invalid');
++      expect(res.url).toBe('');
++    }
++
++    // 3. data:image/svg+xml blocked fail-closed
++    for (const svgUri of [
++      'data:image/svg+xml,<svg onload="alert(1)"/>',
++      'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+',
++      'DATA:IMAGE/SVG+XML,<svg/>',
++    ]) {
++      const res = resolveMediaUrl(svgUri);
++      expect(res.kind).toBe('invalid');
++      expect(res.url).toBe('');
++    }
++
++    // 4. Backslash-prefixed /\ relative path rejected
++    const backslashPath = resolveMediaUrl('/\\evil.example/payload.png');
++    expect(backslashPath.kind).toBe('invalid');
++    expect(backslashPath.url).toBe('');
++
++    // 5. SafeMarkdownPreview blocks spoofed PDF attachment card links
++    const spoofMd = [
++      `[invoice.pdf](${spoofedProxy})`,
++      '',
++      '[nonapi.pdf](/x/attachments/y/file.pdf)',
++      '',
++      '[traversal.pdf](attachment://../../api/v1/admin/keys)',
++    ].join('\n');
++    const { container } = render(<SafeMarkdownPreview markdown={spoofMd} />);
++    expect(container.querySelector('.kb-pdf-card')).toBeNull();
++    expect(screen.queryByRole('link', { name: 'Download invoice.pdf' })).toBeNull();
++    expect(screen.queryByRole('link', { name: 'Download traversal.pdf' })).toBeNull();
++
++    // 6. PdfAttachmentCard blocks external / protocol-relative / backslash downloadUrl & skips meta fetch
++    const fetchSpy = vi.spyOn(globalThis, 'fetch');
++    render(
++      <PdfAttachmentCard
++        filename="evil.pdf"
++        downloadUrl="https://evil.example/api/v1/attachments/0196ed42-1111-7000-8000-000000000001"
++      />,
++    );
++    expect(screen.queryByRole('link', { name: 'Download evil.pdf' })).toBeNull();
++    expect(screen.getByTestId('pdf-attachment-card-blocked').textContent).toBe('Blocked URL');
++    expect(fetchSpy).not.toHaveBeenCalled();
++
++    expect(isSafePdfDownloadUrl('https://evil.example/a.pdf')).toBe(false);
++    expect(isSafePdfDownloadUrl('//evil.example/a.pdf')).toBe(false);
++    expect(isSafePdfDownloadUrl('/\\evil.example/a.pdf')).toBe(false);
++    expect(isSafePdfDownloadUrl('javascript:alert(1)')).toBe(false);
++    expect(isSafePdfDownloadUrl('')).toBe(false);
++
++    // 7. airGapMode wired from useSystemStatus() blocks external images in BOTH SafeMarkdownPreview and MarkdownEditor
++    renderWithSystemStatus(
++      <div>
++        <SafeMarkdownPreview markdown="![tracker](https://evil.example/pixel.png)" />
++        <MarkdownEditor
++          surface="comment"
++          value="![ed](https://evil.example/editor-pixel.png)"
++          onChange={vi.fn()}
++          ariaLabel="Air-gapped comment editor"
++        />
++      </div>,
++      true,
++    );
++    const blockedBadges = screen.getAllByText(/External image blocked in Air-Gap Local-Only Mode/i);
++    expect(blockedBadges.length).toBeGreaterThanOrEqual(2);
++    expect(document.querySelector('img[src*="evil.example"]')).toBeNull();
++    expect(document.querySelector('img[src*="media-proxy"]')).toBeNull();
++  });
++
++  it('Case 3: Mode parity honors airGapMode override, attachment links, and zero inline JSX style', () => {
++    // Explicit airGapMode=false overrides cached air_gap_mode=true for isolated preview harness
++    const { container } = renderWithSystemStatus(
++      <SafeMarkdownPreview
++        airGapMode={false}
++        markdown={[
++          '![proxied](https://cdn.example.org/img.png)',
++          '',
++          `[link-doc](attachment://att_${VALID_UUID})`,
++          '',
++          '[bad-link](attachment://../../bad)',
++        ].join('\n')}
++        resolveAttachmentUrl={(id) => `/api/v1/attachments/${id}?signed=yes`}
++      />,
++      true,
++    );
++    const proxiedImg = container.querySelector('img[src*="/api/v1/media-proxy"]');
++    expect(proxiedImg).not.toBeNull();
++    const attAnchor = screen.getByRole('link', { name: 'link-doc' });
++    expect(attAnchor.getAttribute('href')).toBe(
++      `/api/v1/attachments/${VALID_UUID}?signed=yes`,
++    );
++    expect(screen.queryByRole('link', { name: 'bad-link' })).toBeNull();
++
++    // Zero inline style attributes on SafeMarkdownPreview & PdfAttachmentCard wrapper nodes (only CSSOM transform on MediaViewport img)
++    expect(container.querySelector('.safe-md-preview [style]:not(.media-viewport__img)')).toBeNull();
++  });
++
++  it('Case 4: Boundary limits handle uppercase attachment UUIDs, URL query merging, and editor unmount', () => {
++    const upperUuid = VALID_UUID.toUpperCase();
++    const resUpper = resolveMediaUrl(`attachment://att_${upperUuid}`);
++    expect(resUpper.kind).toBe('attachment');
++    expect(resUpper.url).toBe(`/api/v1/attachments/${encodeURIComponent(upperUuid)}`);
++
++    // Boundary: case-insensitive http URL in airGapMode? Wait: verify lowercase / malformed URL fails safely
++    expect(resolveMediaUrl('http://[::1]:bad').kind).toBe('invalid');
++    expect(resolveMediaUrl('  \t\n  ').kind).toBe('invalid');
++
++    render(<PdfAttachmentCard filename="empty-id.pdf" downloadUrl="/api/v1/attachments/" testId="pdf-empty-id" />);
++    expect(screen.getByTestId('pdf-empty-id-download').getAttribute('href')).toBe(
++      '/api/v1/attachments/?download=1',
++    );
++
++    const { unmount } = render(
++      <MarkdownEditor
++        surface="description"
++        value="![ok](https://cdn.example.com/ok.png)"
++        onChange={vi.fn()}
++        ariaLabel="Air-gap boundary editor"
++        airGapMode={true}
++      />,
++    );
++    expect(screen.getByText(/External image blocked in Air-Gap Local-Only Mode/i)).toBeDefined();
++    act(() => {
++      unmount();
++    });
++  });
++});
+diff --git a/kanban/web/src/editor/media/mediaUrlResolver.test.ts b/kanban/web/src/editor/media/mediaUrlResolver.test.ts
+index 20efae22..c309212e 100644
+--- a/kanban/web/src/editor/media/mediaUrlResolver.test.ts
++++ b/kanban/web/src/editor/media/mediaUrlResolver.test.ts
+@@ -26,11 +26,11 @@ describe('mediaUrlResolver', () => {
+     expect(result.isExternalProxied).toBe(true);
+     expect(result.url).toBe(preProxied);
+ 
+-    const fullPreProxied = 'https://kanban.hackedyour.info/api/v1/media-proxy?u=abc';
+-    const resultFull = resolveMediaUrl(fullPreProxied);
++    const fullExternal = 'https://kanban.hackedyour.info/api/v1/media-proxy?u=abc';
++    const resultFull = resolveMediaUrl(fullExternal);
+     expect(resultFull.kind).toBe('proxied-external');
+     expect(resultFull.isExternalProxied).toBe(true);
+-    expect(resultFull.url).toBe(fullPreProxied);
++    expect(resultFull.url).toBe(`/api/v1/media-proxy?u=${encodeURIComponent(fullExternal)}`);
+   });
+ 
+   it('blocks external images with zero network calls in air_gap_mode', () => {
+@@ -45,16 +45,17 @@ describe('mediaUrlResolver', () => {
+   });
+ 
+   it('resolves attachment:// URLs with and without attachment map', () => {
+-    const raw = 'attachment://att-9988-uuid';
++    const uuid = '0196ed42-1111-7000-8000-000000009988';
++    const raw = `attachment://att_${uuid}`;
+     const withoutMap = resolveMediaUrl(raw);
+     expect(withoutMap.kind).toBe('attachment');
+-    expect(withoutMap.url).toBe('/api/v1/attachments/att-9988-uuid');
++    expect(withoutMap.url).toBe(`/api/v1/attachments/${uuid}`);
+     expect(withoutMap.isExternalProxied).toBe(false);
+     expect(withoutMap.isAirGapBlocked).toBe(false);
+ 
+     const withMap = resolveMediaUrl(raw, {
+       attachmentMap: {
+-        'att-9988-uuid': '/custom/signed/download/url',
++        [uuid]: '/custom/signed/download/url',
+       },
+     });
+     expect(withMap.kind).toBe('attachment');
+diff --git a/kanban/web/src/editor/media/mediaUrlResolver.ts b/kanban/web/src/editor/media/mediaUrlResolver.ts
+index de654871..86ee54b8 100644
+--- a/kanban/web/src/editor/media/mediaUrlResolver.ts
++++ b/kanban/web/src/editor/media/mediaUrlResolver.ts
+@@ -29,6 +29,10 @@ export interface ResolvedMediaUrl {
+   readonly originalHost?: string;
+ }
+ 
++const SAFE_RASTER_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif)(?:;|,)/i;
++const ATTACHMENT_UUID_RE =
++  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
+ /**
+  * Resolves an arbitrary image source URL against security, proxy, and air-gap policies.
+  */
+@@ -59,7 +63,7 @@ export function resolveMediaUrl(
+     };
+   }
+ 
+-  if (trimmed.startsWith('data:image/')) {
++  if (SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) {
+     return {
+       kind: 'data',
+       url: trimmed,
+@@ -73,14 +77,24 @@ export function resolveMediaUrl(
+   // CASCADING CONTRACT [URI-02]: Resolve canonical attachment://att_<uuid> and legacy attachment://<uuid>
+   // (while step 3 preserves legacy /api/v1/attachments/<uuid> relative paths).
+   if (trimmed.startsWith('attachment://')) {
+-    const rawId = trimmed.replace('attachment://', '');
++    const rawId = trimmed.slice('attachment://'.length);
+     const cleanId = rawId.replace(/^att_/, '');
++    if (!ATTACHMENT_UUID_RE.test(cleanId)) {
++      return {
++        kind: 'invalid',
++        url: '',
++        originalUrl: trimmed,
++        isExternalProxied: false,
++        isAirGapBlocked: false,
++      };
++    }
++    const safeId = encodeURIComponent(cleanId);
+     const mapped =
+       options.resolveAttachmentUrl?.(cleanId) ??
+       options.resolveAttachmentUrl?.(rawId) ??
+       options.attachmentMap?.[cleanId] ??
+       options.attachmentMap?.[rawId];
+-    const resolvedUrl = mapped ?? `/api/v1/attachments/${cleanId}`;
++    const resolvedUrl = mapped ?? `/api/v1/attachments/${safeId}`;
+     return {
+       kind: 'attachment',
+       url: resolvedUrl,
+@@ -90,8 +104,8 @@ export function resolveMediaUrl(
+     };
+   }
+ 
+-  // 3. Handle relative paths
+-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
++  // 3. Handle relative paths (reject protocol-relative // and backslash-prefixed /\)
++  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+     const isProxy = trimmed.startsWith('/api/v1/media-proxy');
+     return {
+       kind: isProxy ? 'proxied-external' : 'relative',
+@@ -131,19 +145,7 @@ export function resolveMediaUrl(
+       };
+     }
+ 
+-    // Already routed through /api/v1/media-proxy?
+-    if (trimmed.includes('/api/v1/media-proxy')) {
+-      return {
+-        kind: 'proxied-external',
+-        url: trimmed,
+-        originalUrl: trimmed,
+-        isExternalProxied: true,
+-        isAirGapBlocked: false,
+-        originalHost: parsedHost,
+-      };
+-    }
+-
+-    // Route through anonymous media-proxy
++    // Route through anonymous media-proxy (external URLs are never returned unproxied)
+     const proxyUrl = `/api/v1/media-proxy?u=${encodeURIComponent(trimmed)}`;
+     return {
+       kind: 'proxied-external',
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+index b0742731..110b83b4 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+@@ -104,13 +104,14 @@ describe('SafeMarkdownPreview', () => {
+     });
+ 
+     it('renders PDF attachment links as PdfAttachmentCard', () => {
+-      const markdown = 'See attached doc: [specification.pdf](attachment://att_spec_1)';
++      const uuid = '0196ed42-1111-7000-8000-000000000107';
++      const markdown = `See attached doc: [specification.pdf](attachment://att_${uuid})`;
+       render(<SafeMarkdownPreview markdown={markdown} />);
+ 
+       expect(screen.getByTestId('p-0-pdf-0')).toBeDefined();
+       expect(screen.getByText('specification.pdf')).toBeDefined();
+       const link = screen.getByRole('link', { name: 'Download specification.pdf' });
+-      expect(link.getAttribute('href')).toBe('/api/v1/attachments/spec_1?download=1');
++      expect(link.getAttribute('href')).toBe(`/api/v1/attachments/${uuid}?download=1`);
+       expect(link.getAttribute('download')).toBe('specification.pdf');
+     });
+ 
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+index cd258aa8..b25f2092 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+@@ -15,6 +15,7 @@ import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
+ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
+ import { Callout } from '../../components/ui/Callout';
+ import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
++import { useCachedAirGapMode } from '../../app/useSystemStatus';
+ 
+ export type CommentBodyRenderer = (markdown: string) => ReactNode;
+ 
+@@ -33,6 +34,7 @@ interface SafeMarkdownPreviewProps {
+   readonly className?: string;
+   readonly disableMedia?: boolean;
+   readonly suppressRawHtml?: boolean;
++  readonly airGapMode?: boolean | undefined;
+   readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
+ }
+ 
+@@ -105,6 +107,7 @@ export interface RenderContext {
+   svgIdx: number;
+   disableMedia: boolean;
+   suppressRawHtml: boolean;
++  airGapMode?: boolean | undefined;
+   resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
+ }
+ 
+@@ -112,6 +115,7 @@ interface InlineOptions {
+   readonly pdfCounterRef?: { count: number };
+   readonly disableMedia?: boolean;
+   readonly suppressRawHtml?: boolean;
++  readonly airGapMode?: boolean;
+   readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
+ }
+ 
+@@ -124,11 +128,13 @@ export function renderInlineNodes(
+   const pdfRef = options?.pdfCounterRef ?? { count: 0 };
+   const disableMedia = Boolean(options?.disableMedia);
+   const suppressRawHtml = Boolean(options?.suppressRawHtml);
++  const airGapMode = Boolean(options?.airGapMode);
+   const resolveAttachmentUrl = options?.resolveAttachmentUrl;
+   const nextOpts: InlineOptions = {
+     pdfCounterRef: pdfRef,
+     disableMedia,
+     suppressRawHtml,
++    airGapMode,
+     resolveAttachmentUrl,
+   };
+   const out: ReactNode[] = [];
+@@ -194,6 +200,7 @@ export function renderInlineNodes(
+               key={key}
+               src={imgUrl}
+               alt={imgAlt}
++              airGapMode={airGapMode}
+               resolveAttachmentUrl={resolveAttachmentUrl}
+               testId={`${keyPrefix}-media-${String(idx)}`}
+             />,
+@@ -211,36 +218,55 @@ export function renderInlineNodes(
+         if (linkUrl && isSafeUrl(linkUrl)) {
+           const lowerUrl = linkUrl.toLowerCase();
+           const lowerText = linkLabel.toLowerCase();
++          const isAttachmentProto = lowerUrl.startsWith('attachment://');
++          const isRelativeAttachmentPath =
++            lowerUrl.startsWith('/api/v1/attachments/') &&
++            !lowerUrl.startsWith('//') &&
++            !lowerUrl.includes('\\');
+           const isPdfAttachment =
+             !disableMedia &&
+-            (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
++            (isAttachmentProto || isRelativeAttachmentPath) &&
+             (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
+ 
+           if (isPdfAttachment) {
+-            const pdfIdx = pdfRef.count++;
+-            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
+-            out.push(
+-              <PdfAttachmentCard
+-                key={key}
+-                filename={linkLabel || 'attachment.pdf'}
+-                downloadUrl={resolved.url}
+-                testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
+-              />,
+-            );
+-          } else if (lowerUrl.startsWith('attachment://') && resolveAttachmentUrl) {
+-            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
+-            out.push(
+-              <a
+-                key={key}
+-                href={resolved.url}
+-                target="_blank"
+-                rel="noopener noreferrer"
+-                className="safe-md__link"
+-                title={node.title ?? undefined}
+-              >
+-                {linkChildren}
+-              </a>,
+-            );
++            const resolved = resolveMediaUrl(linkUrl, {
++              resolveAttachmentUrl,
++              airGapMode,
++            });
++            if (resolved.url && (resolved.kind === 'attachment' || resolved.kind === 'relative')) {
++              const pdfIdx = pdfRef.count++;
++              out.push(
++                <PdfAttachmentCard
++                  key={key}
++                  filename={linkLabel || 'attachment.pdf'}
++                  downloadUrl={resolved.url}
++                  testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
++                />,
++              );
++            } else {
++              out.push(linkLabel || 'attachment.pdf');
++            }
++          } else if (isAttachmentProto && resolveAttachmentUrl) {
++            const resolved = resolveMediaUrl(linkUrl, {
++              resolveAttachmentUrl,
++              airGapMode,
++            });
++            if (resolved.url && resolved.kind === 'attachment') {
++              out.push(
++                <a
++                  key={key}
++                  href={resolved.url}
++                  target="_blank"
++                  rel="noopener noreferrer"
++                  className="safe-md__link"
++                  title={node.title ?? undefined}
++                >
++                  {linkChildren}
++                </a>,
++              );
++            } else {
++              out.push(linkChildren);
++            }
+           } else if (isGateTranscriptUrl(linkUrl)) {
+             out.push(
+               <a
+@@ -377,6 +403,7 @@ function inlineOptsFromCtx(ctx: RenderContext): InlineOptions {
+   return {
+     disableMedia: ctx.disableMedia,
+     suppressRawHtml: ctx.suppressRawHtml,
++    airGapMode: Boolean(ctx.airGapMode),
+     resolveAttachmentUrl: ctx.resolveAttachmentUrl,
+   };
+ }
+@@ -782,8 +809,12 @@ export function SafeMarkdownPreview({
+   className = 'safe-md-preview',
+   disableMedia = false,
+   suppressRawHtml = false,
++  airGapMode: airGapModeProp,
+   resolveAttachmentUrl,
+ }: SafeMarkdownPreviewProps): JSX.Element {
++  const cachedAirGapMode = useCachedAirGapMode();
++  const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
++
+   if (customRenderer) {
+     const customResult = customRenderer(markdown);
+     if (customResult !== null && customResult !== undefined) {
+@@ -798,6 +829,7 @@ export function SafeMarkdownPreview({
+     svgIdx: 0,
+     disableMedia,
+     suppressRawHtml,
++    airGapMode: effectiveAirGapMode,
+     resolveAttachmentUrl,
+   };
+   const blocks = renderBlockNodes(tree.children ?? [], ctx);

@@ -78,3 +78,23 @@ export function useSystemStatus(): UseQueryResult<SystemStatus> {
     queryClient,
   );
 }
+
+/**
+ * Subscribe reactively to cached system status air_gap_mode without firing duplicate fetches
+ * when leaf editor/preview components render inside isolated QueryClient harnesses.
+ */
+export function useCachedAirGapMode(): boolean {
+  const contextClient = useContext(QueryClientContext);
+  const queryClient = contextClient ?? getFallbackQueryClient();
+
+  const { data } = useQuery<SystemStatus>(
+    {
+      queryKey: qk.systemStatus(),
+      staleTime: 60000,
+      enabled: false,
+    },
+    queryClient,
+  );
+
+  return Boolean(data?.air_gap_mode);
+}

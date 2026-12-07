@@ -104,13 +104,14 @@ describe('SafeMarkdownPreview', () => {
     });
 
     it('renders PDF attachment links as PdfAttachmentCard', () => {
-      const markdown = 'See attached doc: [specification.pdf](attachment://att_spec_1)';
+      const uuid = '0196ed42-1111-7000-8000-000000000107';
+      const markdown = `See attached doc: [specification.pdf](attachment://att_${uuid})`;
       render(<SafeMarkdownPreview markdown={markdown} />);
 
       expect(screen.getByTestId('p-0-pdf-0')).toBeDefined();
       expect(screen.getByText('specification.pdf')).toBeDefined();
       const link = screen.getByRole('link', { name: 'Download specification.pdf' });
-      expect(link.getAttribute('href')).toBe('/api/v1/attachments/spec_1?download=1');
+      expect(link.getAttribute('href')).toBe(`/api/v1/attachments/${uuid}?download=1`);
       expect(link.getAttribute('download')).toBe('specification.pdf');
     });
 
