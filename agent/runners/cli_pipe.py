@@ -7,15 +7,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import signal
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 import yaml
 
+from agent.context.verdict import VerdictParseError, parse_verdict_output
 from agent.providers.base import CLIRunRequest, CLIRunResult
 from agent.providers.errors import ProviderTimeout
 from agent.runners.repo_snapshot import RoRepoSnapshotManager
@@ -43,6 +45,173 @@ __all__ = [
 
 MAX_STDOUT_BYTES: int = 1_048_576  # 1 MiB
 MAX_STDERR_BYTES: int = 262_144  # 256 KiB
+MAX_SECCOMP_POLICY_BYTES: Final[int] = 262_144
+DEFAULT_SECCOMP_POLICY_PATH: Final[Path] = Path(__file__).resolve().parent / "seccomp_cli.kafel"
+
+_FORBIDDEN_SECCOMP_SYSCALLS: Final[frozenset[str]] = frozenset(
+    {
+        "ptrace",
+        "mount",
+        "umount2",
+        "pivot_root",
+        "chroot",
+        "unshare",
+        "setns",
+        "clone3",
+        "bpf",
+        "perf_event_open",
+        "userfaultfd",
+        "io_uring_setup",
+        "io_uring_enter",
+        "keyctl",
+        "add_key",
+        "request_key",
+        "kexec_load",
+        "init_module",
+        "finit_module",
+        "acct",
+        "swapon",
+        "reboot",
+        "syslog",
+    }
+)
+_RE_KAFEL_BLOCK_COMMENT: Final[re.Pattern[str]] = re.compile(r"/\*.*?\*/", re.DOTALL)
+_RE_KAFEL_LINE_COMMENT: Final[re.Pattern[str]] = re.compile(r"(?:#|//)[^\n]*")
+_RE_KAFEL_DEFAULT_ALLOW: Final[re.Pattern[str]] = re.compile(r"\bDEFAULT\s+ALLOW\b")
+_RE_KAFEL_DEFAULT_FAIL_CLOSED: Final[re.Pattern[str]] = re.compile(
+    r"\bDEFAULT\s+(?:ERRNO\s*\(\s*\d+\s*\)|(?:KILL_PROCESS|KILL_THREAD|KILL)\b)"
+)
+_RE_KAFEL_ALLOW_HEADER: Final[re.Pattern[str]] = re.compile(r"\bALLOW\s*\{")
+_RE_IDENT: Final[re.Pattern[str]] = re.compile(r"\b([a-z_][a-z0-9_]*)\b")
+
+
+def _extract_kafel_allow_blocks(clean_policy: str) -> list[str]:
+    """Extract balanced-brace bodies of all ALLOW { ... } blocks."""
+    blocks: list[str] = []
+    for match in _RE_KAFEL_ALLOW_HEADER.finditer(clean_policy):
+        depth = 1
+        idx = match.end()
+        start = idx
+        while idx < len(clean_policy) and depth > 0:
+            ch = clean_policy[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            idx += 1
+        if depth == 0:
+            blocks.append(clean_policy[start : idx - 1])
+    return blocks
+
+
+def _read_seccomp_policy_text(policy_path: Path | None) -> tuple[Path, str]:
+    """Resolve and read a seccomp policy file, failing closed on missing/unreadable files."""
+    if policy_path is None:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail="Seccomp policy path is required; refusing to execute nsjail without seccomp",
+        )
+
+    try:
+        resolved = policy_path.resolve()
+        is_readable_file = resolved.is_file() and os.access(resolved, os.R_OK)
+        size = resolved.stat().st_size if is_readable_file else 0
+    except OSError as exc:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Failed to stat seccomp policy {policy_path}: {exc}",
+        ) from exc
+
+    if not is_readable_file:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Seccomp policy file missing or unreadable: {resolved}",
+        )
+    if size == 0 or size > MAX_SECCOMP_POLICY_BYTES:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Seccomp policy file has invalid size ({size} bytes): {resolved}",
+        )
+
+    try:
+        raw_text = resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Failed to read seccomp policy {resolved}: {exc}",
+        ) from exc
+    return resolved, raw_text
+
+
+def _validate_kafel_policy_syntax(raw_text: str, resolved: Path) -> None:
+    """Validate that seccomp policy text uses fail-closed Kafel syntax, not JSON/OCI."""
+    stripped = raw_text.lstrip()
+    if not stripped:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Seccomp policy file is empty: {resolved}",
+        )
+    if resolved.suffix.lower() == ".json" or stripped.startswith(("{", "[")):
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=(
+                f"Seccomp policy {resolved} uses JSON/OCI format; "
+                "nsjail --seccomp_policy requires Kafel syntax"
+            ),
+        )
+
+    clean = _RE_KAFEL_BLOCK_COMMENT.sub(" ", raw_text)
+    clean = _RE_KAFEL_LINE_COMMENT.sub(" ", clean)
+
+    if _RE_KAFEL_DEFAULT_ALLOW.search(clean) or not _RE_KAFEL_DEFAULT_FAIL_CLOSED.search(clean):
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=(
+                f"Seccomp policy {resolved} must declare a fail-closed DEFAULT ERRNO/KILL action"
+            ),
+        )
+
+    allow_blocks = _extract_kafel_allow_blocks(clean)
+    if not allow_blocks:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Seccomp policy {resolved} lacks a valid Kafel ALLOW {{ ... }} block",
+        )
+
+    allowed_idents: set[str] = set()
+    for block in allow_blocks:
+        allowed_idents.update(_RE_IDENT.findall(block))
+    if not allowed_idents:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=f"Seccomp policy {resolved} has an empty ALLOW block",
+        )
+    forbidden_found = sorted(allowed_idents & _FORBIDDEN_SECCOMP_SYSCALLS)
+    if forbidden_found:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail=(
+                f"Seccomp policy {resolved} allows forbidden escape syscall(s): "
+                f"{', '.join(forbidden_found)}"
+            ),
+        )
+
+
+def _validate_kafel_seccomp_policy(policy_path: Path | None) -> Path:
+    """Validate that a Kafel seccomp policy exists and is fail-closed; raise if not."""
+    resolved, raw_text = _read_seccomp_policy_text(policy_path)
+    _validate_kafel_policy_syntax(raw_text, resolved)
+    return resolved
+
+
+def _is_nsjail_seccomp_rejection(stderr: bytes) -> bool:
+    """Return True if nsjail stderr indicates seccomp/Kafel policy rejection."""
+    lowered = stderr.decode("utf-8", errors="replace").lower()
+    if "kafel" in lowered:
+        return True
+    return "seccomp" in lowered and any(
+        tok in lowered for tok in ("policy", "compile", "parse", "invalid", "error", "failed")
+    )
 
 
 class CliRunnerExitError(RuntimeError):
@@ -105,6 +274,110 @@ class CLISubprocessRunner(Protocol):
         ...
 
 
+def _kill_proc_group(proc: asyncio.subprocess.Process, pgid: int) -> None:
+    """Send SIGKILL to the subprocess process group if still running."""
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+def _close_proc_transport(proc: asyncio.subprocess.Process) -> None:
+    """Close underlying asyncio subprocess transport so proc.wait() cannot hang on unread pipes."""
+    transport = getattr(proc, "_transport", None)
+    if transport is not None:
+        with contextlib.suppress(OSError, RuntimeError):
+            transport.close()
+
+
+async def _cleanup_exec_tasks(
+    tasks: list[asyncio.Task[Any]],
+    proc: asyncio.subprocess.Process,
+    pgid: int,
+    *,
+    close_transport: bool = True,
+) -> None:
+    """Kill process group, cancel pending stream tasks, and reap child process."""
+    _kill_proc_group(proc, pgid)
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    if proc.returncode is None:
+        if close_transport:
+            _close_proc_transport(proc)
+        with contextlib.suppress(TimeoutError, OSError):
+            await asyncio.wait_for(proc.wait(), timeout=0.5)
+
+
+async def _read_stdout_bounded(
+    stream: asyncio.StreamReader | None,
+    buf: bytearray,
+    proc: asyncio.subprocess.Process,
+    pgid: int,
+) -> bytes:
+    """Read stdout up to MAX_STDOUT_BYTES, killing child immediately if exceeded."""
+    if stream is None:
+        return b""
+    while True:
+        chunk = await stream.read(8192)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > MAX_STDOUT_BYTES:
+            _kill_proc_group(proc, pgid)
+            raise CliStdoutTooLargeError(len(buf), MAX_STDOUT_BYTES)
+    return bytes(buf)
+
+
+async def _read_stderr_drained(
+    stream: asyncio.StreamReader | None,
+    buf: bytearray,
+) -> bytes:
+    """Drain stderr to EOF while capping retained buffer at MAX_STDERR_BYTES."""
+    if stream is None:
+        return b""
+    while True:
+        chunk = await stream.read(8192)
+        if not chunk:
+            break
+        remaining = MAX_STDERR_BYTES - len(buf)
+        if remaining > 0:
+            buf.extend(chunk[:remaining])
+    return bytes(buf)
+
+
+async def _drain_remaining_stream(
+    stream: asyncio.StreamReader | None,
+    buf: bytearray,
+    max_cap: int,
+) -> None:
+    """Drain any remaining buffered pipe bytes after timeout kill."""
+    if stream is None or len(buf) >= max_cap:
+        return
+    with contextlib.suppress(TimeoutError, OSError, ValueError):
+        rem = await asyncio.wait_for(stream.read(max_cap - len(buf)), timeout=0.05)
+        if rem:
+            buf.extend(rem)
+
+
+async def _feed_process_stdin(
+    stream: asyncio.StreamWriter | None,
+    stdin_bytes: bytes,
+) -> None:
+    """Write stdin payload to child process and close pipe."""
+    if stream is None:
+        return
+    try:
+        if stdin_bytes:
+            stream.write(stdin_bytes)
+            await stream.drain()
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
 class NsjailCLISubprocessRunner:
     """Spawns CLI processes inside unprivileged nsjail user namespace sandbox."""
 
@@ -113,7 +386,7 @@ class NsjailCLISubprocessRunner:
         *,
         nsjail_bin: Path = Path("/usr/bin/nsjail"),
         launcher: SubprocessLauncher | None = None,
-        seccomp_policy: Path | None = Path("deploy/seccomp/sandbox-profile.json"),
+        seccomp_policy: Path | None = DEFAULT_SECCOMP_POLICY_PATH,
     ) -> None:
         """Initialize NsjailCLISubprocessRunner with binary path and launcher."""
         self.nsjail_bin = nsjail_bin
@@ -127,7 +400,8 @@ class NsjailCLISubprocessRunner:
         mount_spec: object = None,
         env: dict[str, str] | None = None,
     ) -> CLIRunResult:
-        """Run CLI command inside nsjail, failing closed if userns is unavailable."""
+        """Run CLI command inside nsjail, failing closed if sandbox or seccomp is unavailable."""
+        validated_seccomp_path = _validate_kafel_seccomp_policy(self.seccomp_policy)
         probe = probe_nsjail_userns(nsjail_bin=self.nsjail_bin, runner=self.launcher)
         if not probe.available:
             raise SandboxUnavailableError(
@@ -184,8 +458,7 @@ class NsjailCLISubprocessRunner:
         if config_file_path is not None:
             nsjail_argv.extend(["--config", str(config_file_path)])
 
-        if self.seccomp_policy is not None and self.seccomp_policy.exists():
-            nsjail_argv.extend(["--seccomp_policy", str(self.seccomp_policy)])
+        nsjail_argv.extend(["--seccomp_policy", str(validated_seccomp_path)])
 
         nsjail_argv.append("--")
         nsjail_argv.extend(req.argv)
@@ -212,6 +485,13 @@ class NsjailCLISubprocessRunner:
             if config_file_path is not None:
                 config_file_path.unlink(missing_ok=True)
 
+        if rc != 0 and not stdout.strip() and _is_nsjail_seccomp_rejection(stderr):
+            scrubbed = scrub_text(stderr.decode("utf-8", errors="replace")).strip()
+            raise SandboxUnavailableError(
+                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+                detail=f"nsjail rejected seccomp policy: {scrubbed}",
+            )
+
         duration_ms = (time.monotonic() - start_time) * 1000.0
         return CLIRunResult(
             stdout=stdout,
@@ -220,7 +500,7 @@ class NsjailCLISubprocessRunner:
             duration_ms=duration_ms,
         )
 
-    async def _exec_process(  # noqa: C901, PLR0915
+    async def _exec_process(
         self,
         argv: list[str],
         *,
@@ -228,7 +508,7 @@ class NsjailCLISubprocessRunner:
         timeout_s: float,
         env: dict[str, str],
     ) -> tuple[int, bytes, bytes]:
-        """Execute command asynchronously with process group kill on timeout."""
+        """Execute command asynchronously with bounded streams and process group kill."""
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdin=asyncio.subprocess.PIPE,
@@ -238,75 +518,29 @@ class NsjailCLISubprocessRunner:
             start_new_session=True,
         )
 
-        cap_stdout = MAX_STDOUT_BYTES + 1
-        cap_stderr = MAX_STDERR_BYTES + 1
         stdout_buf = bytearray()
         stderr_buf = bytearray()
-
-        async def _read_stream(
-            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
-        ) -> bytes:
-            if stream is None:
-                return b""
-            while len(buf) < max_cap:
-                chunk = await stream.read(min(8192, max_cap - len(buf)))
-                if not chunk:
-                    break
-                buf.extend(chunk)
-            return bytes(buf)
-
-        async def _drain_remaining(
-            stream: asyncio.StreamReader | None, buf: bytearray, max_cap: int
-        ) -> None:
-            if stream is None or len(buf) >= max_cap:
-                return
-            with contextlib.suppress(TimeoutError, OSError, ValueError):
-                rem = await asyncio.wait_for(stream.read(max_cap - len(buf)), timeout=0.05)
-                if rem:
-                    buf.extend(rem)
-
-        async def _feed_stdin() -> None:
-            if proc.stdin is not None:
-                with contextlib.suppress(OSError):
-                    proc.stdin.write(stdin_bytes)
-                    await proc.stdin.drain()
-                    proc.stdin.close()
-
         pgid = proc.pid
+        tasks: list[asyncio.Task[Any]] = [
+            asyncio.create_task(_feed_process_stdin(proc.stdin, stdin_bytes)),
+            asyncio.create_task(_read_stdout_bounded(proc.stdout, stdout_buf, proc, pgid)),
+            asyncio.create_task(_read_stderr_drained(proc.stderr, stderr_buf)),
+        ]
         try:
             async with asyncio.timeout(timeout_s):
-                _, stdout, stderr = await asyncio.gather(
-                    _feed_stdin(),
-                    _read_stream(proc.stdout, stdout_buf, cap_stdout),
-                    _read_stream(proc.stderr, stderr_buf, cap_stderr),
-                )
+                _, stdout, stderr = await asyncio.gather(*tasks)
                 await proc.wait()
         except TimeoutError as err:
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-                    os.killpg(pgid, signal.SIGKILL)
-                with contextlib.suppress(OSError):
-                    await proc.wait()
-            await _drain_remaining(proc.stdout, stdout_buf, cap_stdout)
-            await _drain_remaining(proc.stderr, stderr_buf, cap_stderr)
+            await _cleanup_exec_tasks(tasks, proc, pgid, close_transport=False)
+            await _drain_remaining_stream(proc.stdout, stdout_buf, MAX_STDOUT_BYTES)
+            await _drain_remaining_stream(proc.stderr, stderr_buf, MAX_STDERR_BYTES)
             msg = "GATE_TIMEOUT"
             gate_err = GateTimeoutError(msg)
             gate_err.partial_stdout = bytes(stdout_buf)  # type: ignore[attr-defined]
             gate_err.partial_stderr = bytes(stderr_buf)  # type: ignore[attr-defined]
             raise gate_err from err
-        except asyncio.CancelledError:
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-                    os.killpg(pgid, signal.SIGKILL)
-                with contextlib.suppress(OSError):
-                    await proc.wait()
-            raise
         finally:
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-                    os.killpg(pgid, signal.SIGKILL)
-                with contextlib.suppress(OSError):
-                    await proc.wait()
+            await _cleanup_exec_tasks(tasks, proc, pgid)
 
         return proc.returncode if proc.returncode is not None else 0, stdout, stderr
 
@@ -463,6 +697,24 @@ class CliPipeHarness:
                         result = await run_task
                     else:
                         result = await self.runner.run(req, mount_spec=mount_spec, env=env)
+            except CliStdoutTooLargeError as err:
+                elapsed_ms = (time.monotonic() - start_t) * 1000.0
+                self.last_metadata = CliPipeRunMetadata(
+                    argv=validated.argv,
+                    exit_code=-9,
+                    duration_ms=elapsed_ms,
+                    stdout_bytes_len=err.size,
+                    stderr_bytes_len=0,
+                    whiteout_count=whiteout_count,
+                )
+                if collector is not None:
+                    collector.set_outcome(
+                        "error",
+                        is_partial=True,
+                        error_code="CLI_STDOUT_TOO_LARGE",
+                        duration_ms=round(elapsed_ms),
+                    )
+                raise
             except (TimeoutError, ProviderTimeout) as err:
                 if collector is not None:
                     partial_out = getattr(err, "partial_stdout", None) or getattr(
@@ -521,14 +773,15 @@ class CliPipeHarness:
                 raise CliStdoutTooLargeError(len(result.stdout), MAX_STDOUT_BYTES)
 
             if result.exit_code != 0:
-                has_verdict = False
+                has_valid_verdict = False
                 if result.stdout:
-                    with contextlib.suppress(UnicodeDecodeError):
-                        decoded = result.stdout.decode("utf-8", errors="replace")
-                        if "kb-transition-verdict/v1" in decoded:
-                            has_verdict = True
+                    try:
+                        parse_verdict_output(result.stdout, ctx)
+                        has_valid_verdict = True
+                    except VerdictParseError:
+                        has_valid_verdict = False
 
-                if not has_verdict:
+                if not has_valid_verdict:
                     raw_err = result.stderr.decode("utf-8", errors="replace")
                     scrubbed_err = scrub_text(raw_err).strip()
                     fallback_msg = f"CLI exited with exit status {result.exit_code}"
