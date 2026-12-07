@@ -273,6 +273,21 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
         "verdict_nonce": "nonce-1234",
         "delimiter": "===TEST===",
     }
+    observed_tool_events: list[dict[str, Any]] = []
+    orig_handle_frame = hub.handle_frame
+
+    def _recording_handle_frame(
+        runner_id: uuid.UUID,
+        frame_data: dict[str, Any] | None = None,
+        *,
+        frame: dict[str, Any] | None = None,
+    ) -> None:
+        orig_handle_frame(runner_id, frame_data, frame=frame)
+        payload = frame if frame is not None else (frame_data or {})
+        if payload.get("type") == "job.tool_event":
+            observed_tool_events.append(payload)
+
+    hub.handle_frame = _recording_handle_frame  # type: ignore[method-assign]
     res_in_app = await hub.dispatch_job(
         workspace_id=workspace_id,
         pool_slug=pool_slug,
@@ -294,7 +309,8 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
         timeout_s=5.0,
     )
     assert len(res_in_app) > 0
-    assert len(hub._tool_events) >= 2
+    assert len(observed_tool_events) >= 2
+    assert hub.get_job_tool_events("job-e2e-in-app") == []
 
     # 2. Dispatch cli_pipe job via hub
     ctx_cli = {
@@ -324,7 +340,7 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
         timeout_s=5.0,
     )
     assert b"approve" in res_cli
-    tool_events_str = [e.get("tool_name") for e in hub._tool_events]
+    tool_events_str = [e.get("tool_name") for e in observed_tool_events]
     print(f"\n[mTLS Loopback] In-App SDK tool events: {tool_events_str}")
     print(f"[mTLS Loopback] CLI Pipe verdict bytes received: {len(res_cli)} bytes")
 

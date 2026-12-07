@@ -98,8 +98,9 @@ async def test_case_1_positive_job_dispatch_and_result(
             "status": "passed",
         },
     )
-    assert len(hub._tool_events) == 1
-    assert hub._tool_events[0]["job_id"] == job_id
+    job_events = hub.get_job_tool_events(job_id)
+    assert len(job_events) == 1
+    assert job_events[0]["job_id"] == job_id
 
     # Runner 1 sends result
     b64_out = base64.b64encode(b"success").decode("ascii")
@@ -170,7 +171,7 @@ def test_case_3_cross_runner_tool_event_forgery_blocked(
             },
         )
     assert exc_info.value.code == "CROSS_RUNNER_FORGERY_DETECTED"
-    assert len(hub._tool_events) == 0, "Forged tool events must not be recorded"
+    assert len(hub.get_job_tool_events(job_id)) == 0, "Forged tool events must not be recorded"
 
 
 def test_case_4_unknown_job_id_forgery_blocked(

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MAX_FRAME_BYTES",
+    "MAX_JOB_TOOL_EVENTS",
     "ChallengeHelloFrame",
     "ChallengeResponseFrame",
     "ConnectedRunner",
@@ -50,6 +51,7 @@ __all__ = [
 ]
 
 MAX_FRAME_BYTES: Final[int] = 1_310_720
+MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
 HEARTBEAT_INTERVAL_S: Final[int] = 15
 DEAD_EVICTION_S: Final[float] = 45.0
 
@@ -256,7 +258,6 @@ class RunnerWssHub:
         self._time_func: Callable[[], float] = (
             time_func if time_func is not None else time.monotonic
         )
-        self._tool_events: list[dict[str, Any]] = []
         self._job_tool_events: dict[str, list[dict[str, Any]]] = {}
 
     def set_time_func(self, time_func: Callable[[], float]) -> None:
@@ -313,6 +314,7 @@ class RunnerWssHub:
         for job_id in list(runner.active_jobs):
             fut = self._pending_jobs.pop(job_id, None)
             self._job_to_runner.pop(job_id, None)
+            self._job_tool_events.pop(job_id, None)
             if fut and not fut.done():
                 fut.set_exception(exc_cls(fail_code, f"Runner {reason} during execution"))
         runner.active_jobs.clear()
@@ -372,6 +374,7 @@ class RunnerWssHub:
             runner.active_jobs.discard(job_id)
         fut = self._pending_jobs.pop(job_id, None)
         self._job_to_runner.pop(job_id, None)
+        self._job_tool_events.pop(job_id, None)
         if fut and not fut.done():
             fut.cancel()
         return True
@@ -379,6 +382,41 @@ class RunnerWssHub:
     def notify_runner_revoked(self, runner_id: uuid.UUID) -> None:
         """Notify that a runner was revoked, cancelling its pending jobs and evicting it."""
         self.unregister_runner(runner_id, reason="revoked")
+
+    def _handle_tool_event(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
+        """Validate ownership, scrub, and record a bounded per-job tool event."""
+        event = JobToolEventFrame.model_validate(data)
+        owner_runner_id = self._job_to_runner.get(event.job_id)
+        if owner_runner_id is None or owner_runner_id != runner_id:
+            msg = (
+                f"Cross-runner tool event forgery: runner {runner_id} does not own "
+                f"job {event.job_id} (assigned to {owner_runner_id})"
+            )
+            logger.warning(msg)
+            err_code = "CROSS_RUNNER_FORGERY_DETECTED"
+            raise CrossRunnerJobForgeryError(err_code, msg)
+        scrubbed_event = scrub_transcript_payload(event.model_dump())
+        job_events = self._job_tool_events.setdefault(event.job_id, [])
+        if len(job_events) < MAX_JOB_TOOL_EVENTS:
+            job_events.append(scrubbed_event)
+
+    def _handle_job_result(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
+        """Validate ownership and resolve pending job future with scrubbed payload."""
+        res = JobResultFrame.model_validate(data)
+        owner_runner_id = self._job_to_runner.get(res.job_id)
+        if owner_runner_id is None or owner_runner_id != runner_id:
+            msg = (
+                f"Cross-runner result forgery: runner {runner_id} does not own "
+                f"job {res.job_id} (assigned to {owner_runner_id})"
+            )
+            logger.warning(msg)
+            err_code = "CROSS_RUNNER_FORGERY_DETECTED"
+            raise CrossRunnerJobForgeryError(err_code, msg)
+        fut = self._pending_jobs.get(res.job_id)
+        if fut and not fut.done():
+            dumped = res.model_dump()
+            dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
+            fut.set_result(scrub_transcript_payload(dumped))
 
     def handle_frame(
         self,
@@ -388,7 +426,13 @@ class RunnerWssHub:
         frame: dict[str, Any] | None = None,
     ) -> None:
         """Handle incoming parsed JSON frame from a runner."""
-        data = frame if frame is not None else (frame_data or {})
+        raw_payload: object = (
+            frame if frame is not None else (frame_data if frame_data is not None else {})
+        )
+        if not isinstance(raw_payload, dict):
+            msg = "Remote runner frame payload must be a JSON object"
+            raise TypeError(msg)
+        data: dict[str, Any] = raw_payload
         runner = self._runners.get(runner_id)
         if runner is None:
             return
@@ -406,35 +450,9 @@ class RunnerWssHub:
             runner.last_heartbeat_at = self._time_func()
             runner.active_jobs = set(hb.active_jobs)
         elif frame_type == "job.tool_event":
-            event = JobToolEventFrame.model_validate(data)
-            owner_runner_id = self._job_to_runner.get(event.job_id)
-            if owner_runner_id is None or owner_runner_id != runner_id:
-                msg = (
-                    f"Cross-runner tool event forgery: runner {runner_id} does not own "
-                    f"job {event.job_id} (assigned to {owner_runner_id})"
-                )
-                logger.warning(msg)
-                err_code = "CROSS_RUNNER_FORGERY_DETECTED"
-                raise CrossRunnerJobForgeryError(err_code, msg)
-            scrubbed_event = scrub_transcript_payload(event.model_dump())
-            self._tool_events.append(scrubbed_event)
-            self._job_tool_events.setdefault(event.job_id, []).append(scrubbed_event)
+            self._handle_tool_event(runner_id, data)
         elif frame_type == "job.result":
-            res = JobResultFrame.model_validate(data)
-            owner_runner_id = self._job_to_runner.get(res.job_id)
-            if owner_runner_id is None or owner_runner_id != runner_id:
-                msg = (
-                    f"Cross-runner result forgery: runner {runner_id} does not own "
-                    f"job {res.job_id} (assigned to {owner_runner_id})"
-                )
-                logger.warning(msg)
-                err_code = "CROSS_RUNNER_FORGERY_DETECTED"
-                raise CrossRunnerJobForgeryError(err_code, msg)
-            fut = self._pending_jobs.get(res.job_id)
-            if fut and not fut.done():
-                dumped = res.model_dump()
-                dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
-                fut.set_result(scrub_transcript_payload(dumped))
+            self._handle_job_result(runner_id, data)
 
     def get_job_tool_events(self, job_id: str) -> list[dict[str, Any]]:
         """Return scrubbed tool events recorded for a specific remote runner job."""
@@ -494,6 +512,7 @@ class RunnerWssHub:
             runner.active_jobs.discard(job_id)
             self._pending_jobs.pop(job_id, None)
             self._job_to_runner.pop(job_id, None)
+            self._job_tool_events.pop(job_id, None)
             msg = "REMOTE_RUNNER_DISCONNECTED"
             raise RemoteRunnerDisconnectedError(msg) from exc
 
@@ -515,6 +534,7 @@ class RunnerWssHub:
             runner.active_jobs.discard(job_id)
             self._pending_jobs.pop(job_id, None)
             self._job_to_runner.pop(job_id, None)
+            self._job_tool_events.pop(job_id, None)
 
         status = result.get("status")
         exit_code = result.get("exit_code")

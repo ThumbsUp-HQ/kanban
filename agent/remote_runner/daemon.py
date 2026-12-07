@@ -162,8 +162,8 @@ class RunnerDaemon:
                 if self._stop_event.is_set():
                     break
                 # Check for 4003 close code
-                close_code = getattr(exc, "code", None) or getattr(
-                    getattr(exc, "rcvd", None), "code", None
+                close_code = getattr(getattr(exc, "rcvd", None), "code", None) or getattr(
+                    exc, "code", None
                 )
                 if close_code == CLOSE_CODE_REVOKED:
                     self.stop()
@@ -182,6 +182,9 @@ class RunnerDaemon:
 
     def _sign_challenge(self, nonce: str, runner_id: str | uuid.UUID) -> str:
         """Sign Proof-of-Possession challenge using leaf certificate's private key."""
+        if str(runner_id) != str(self.runner_id):
+            msg = f"Refusing PoP challenge signature for mismatched runner_id {runner_id}"
+            raise ValueError(msg)
         cert_path = self.config.client_cert_path or self.config.cert_path
         key_path = self.config.client_key_path or self.config.key_path
         if cert_path is None or key_path is None:
@@ -213,6 +216,44 @@ class RunnerDaemon:
 
         return base64.b64encode(sig).decode("ascii")
 
+    async def _perform_handshake(self, ws: Any) -> None:
+        """Send HelloFrame, answer matching PoP challenge if requested, and verify HelloAckFrame."""
+        hello = HelloFrame(
+            schema="kb-runner-ws/v1",
+            runner_id=self.runner_id,
+            max_concurrency=self.config.max_concurrency,
+            capabilities=self.config.capabilities,
+        )
+        await ws.send(hello.model_dump_json(by_alias=True))
+
+        raw_msg = await ws.recv()
+        data = json.loads(raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg)
+
+        if isinstance(data, dict) and data.get("type") == "challenge_hello":
+            ch_frame = ChallengeHelloFrame.model_validate(data)
+            if ch_frame.runner_id != self.runner_id:
+                msg = f"Handshake PoP challenge runner_id mismatch: {ch_frame.runner_id}"
+                raise ValueError(msg)
+            sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
+            pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
+            await ws.send(pop_resp.model_dump_json())
+
+            raw_msg = await ws.recv()
+            data = json.loads(raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg)
+
+        HelloAckFrame.model_validate(data)
+
+    async def _cleanup_running_tasks(self) -> None:
+        """Cancel and drain active job tasks on disconnect so stale results cannot leak."""
+        for task in list(self._running_tasks.values()):
+            if not task.done():
+                task.cancel()
+        for task in list(self._running_tasks.values()):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._running_tasks.clear()
+        self._active_jobs.clear()
+
     async def _connect_and_run(self, wss_url: str, ssl_ctx: ssl.SSLContext) -> None:
         """Establish mTLS WSS connection and handle messages until disconnected."""
         async with self.ws_connector(
@@ -221,61 +262,37 @@ class RunnerDaemon:
             max_size=1_310_720,
         ) as ws:
             self._ws = ws
+            await self._perform_handshake(ws)
 
-            # 1. Perform Hello handshake
-            hello = HelloFrame(
-                schema="kb-runner-ws/v1",
-                runner_id=self.runner_id,
-                max_concurrency=self.config.max_concurrency,
-                capabilities=self.config.capabilities,
-            )
-            await ws.send(hello.model_dump_json(by_alias=True))
-
-            raw_msg = await ws.recv()
-            if isinstance(raw_msg, bytes):
-                raw_msg = raw_msg.decode("utf-8")
-            data = json.loads(raw_msg)
-
-            if data.get("type") == "challenge_hello":
-                ch_frame = ChallengeHelloFrame.model_validate(data)
-                sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
-                pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
-                await ws.send(pop_resp.model_dump_json())
-
-                raw_msg = await ws.recv()
-                if isinstance(raw_msg, bytes):
-                    raw_msg = raw_msg.decode("utf-8")
-                data = json.loads(raw_msg)
-
-            HelloAckFrame.model_validate(data)
-
-            # 2. Launch background heartbeat task
             heartbeat_task = asyncio.create_task(self._heartbeat_loop(ws))
             try:
-                # 3. Main receive loop
                 async for raw_msg in ws:
                     if self._stop_event.is_set():
                         break
                     msg_text = raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg
                     msg_dict = json.loads(msg_text)
+                    if not isinstance(msg_dict, dict):
+                        logger.warning("Ignoring non-object WebSocket frame")
+                        continue
                     msg_type = msg_dict.get("type")
 
                     if msg_type == "challenge_hello":
-                        ch_frame = ChallengeHelloFrame.model_validate(msg_dict)
-                        sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
-                        pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
-                        await ws.send(pop_resp.model_dump_json())
-                    elif msg_type == "job.dispatch":
-                        dispatch = JobDispatchFrame.model_validate(msg_dict)
-                        self._spawn_job(dispatch)
+                        logger.warning(
+                            "Rejecting post-handshake challenge_hello frame (runner_id=%s)",
+                            msg_dict.get("runner_id"),
+                        )
+                        msg = "Post-handshake challenge_hello frame rejected"
+                        raise ValueError(msg)
+                    if msg_type == "job.dispatch":
+                        self._spawn_job(JobDispatchFrame.model_validate(msg_dict))
                     elif msg_type == "job.cancel":
-                        cancel = JobCancelFrame.model_validate(msg_dict)
-                        self._cancel_job(cancel.job_id)
+                        self._cancel_job(JobCancelFrame.model_validate(msg_dict).job_id)
             finally:
                 heartbeat_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await heartbeat_task
                 self._ws = None
+                await self._cleanup_running_tasks()
 
     def _spawn_job(self, dispatch: JobDispatchFrame) -> None:
         """Spawn concurrent job execution under semaphore guard."""
