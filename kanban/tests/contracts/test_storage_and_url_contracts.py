@@ -421,7 +421,9 @@ def _assert_agent_runtime_parity(
         assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
             f"{label} agent-runtime missing shared git_mirrors_data mount"
         )
-    assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
+    assert any(
+        t == "/run/kanban" or t.startswith("/run/kanban:") for t in (agent_svc.get("tmpfs") or [])
+    )
     assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
         f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
     )
@@ -511,7 +513,9 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
         assert expected_api_mounts.issubset(api_vols), f"{label} {api_service_name} missing mounts"
 
         api_tmpfs = set(api_svc.get("tmpfs") or [])
-        assert "/run/kanban" in api_tmpfs, f"{label} {api_service_name} missing /run/kanban tmpfs"
+        assert any(t == "/run/kanban" or t.startswith("/run/kanban:") for t in api_tmpfs), (
+            f"{label} {api_service_name} missing /run/kanban tmpfs"
+        )
 
         _assert_agent_runtime_parity(label, services["agent-runtime"], raw_yaml)
 
@@ -525,10 +529,10 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
             f"{label} {sandbox_name} must stay strictly on sandbox_net"
         )
         sandbox_tmpfs = set(sandbox_svc.get("tmpfs") or [])
-        assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs, (
-            f"{label} {sandbox_name} missing isolated sandbox tmpfs"
-        )
-        assert "/run/kanban" not in sandbox_tmpfs, (
+        assert any(
+            t.startswith("/run/kanban/sandbox:uid=10001,gid=10001,mode=0700") for t in sandbox_tmpfs
+        ), f"{label} {sandbox_name} missing isolated sandbox tmpfs"
+        assert not any(t == "/run/kanban" or t.startswith("/run/kanban:") for t in sandbox_tmpfs), (
             f"{label} {sandbox_name} must never share root /run/kanban STOR-07 wholesale"
         )
         if api_service_name == "kanban-api":

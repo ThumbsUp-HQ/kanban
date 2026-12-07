@@ -1,0 +1,83 @@
+=== 1. Required KAN-734 + Storage Contract Suite (-W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 15 items
+
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_valkey_acl_and_nonroot_services_configured PASSED [  6%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_blocks_executable_unbounded_tmpfs_and_unauth_valkey PASSED [ 13%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_uid_owned_runtime_tmpfs_and_network_policy_parity PASSED [ 20%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_tmpfs_size_caps_bounded PASSED [ 26%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 33%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 40%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 46%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 53%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 60%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 73%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 86%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 93%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+============================== 15 passed in 3.95s ==============================
+
+=== 2. Compose Hardening & Network Regression Suite + Coverage (-W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 33 items
+
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_valkey_acl_and_nonroot_services_configured PASSED [  3%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_blocks_executable_unbounded_tmpfs_and_unauth_valkey PASSED [  6%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_uid_owned_runtime_tmpfs_and_network_policy_parity PASSED [  9%]
+tests/deploy/test_sec_infra_010.py::test_sec_infra_010_tmpfs_size_caps_bounded PASSED [ 12%]
+tests/deploy/test_sec_infra_009.py::test_sec_infra_009_scoped_service_key_signs_valid_agent_runtime_auth PASSED [ 15%]
+tests/deploy/test_sec_infra_009.py::test_sec_infra_009_blocks_master_kek_and_writable_mirrors_on_agent_runtime PASSED [ 18%]
+tests/deploy/test_sec_infra_009.py::test_sec_infra_009_egress_allowlist_and_compose_network_policy_parity PASSED [ 21%]
+tests/deploy/test_sec_infra_009.py::test_sec_infra_009_service_key_file_fails_closed_on_missing_or_invalid_key PASSED [ 24%]
+tests/deploy/test_sec_infra_008.py::test_sec_infra_008_compose_role_separation_and_initdb PASSED [ 27%]
+tests/deploy/test_sec_infra_008.py::test_sec_infra_008_blocks_superuser_and_migrator_secrets_in_app_services PASSED [ 30%]
+tests/deploy/test_sec_infra_008.py::test_sec_infra_008_parity_with_bootstrap_roles_and_compose_network_policy PASSED [ 33%]
+tests/deploy/test_sec_infra_008.py::test_sec_infra_008_initdb_fails_closed_on_missing_or_empty_secrets PASSED [ 36%]
+scripts/tests/test_check_compose_networks.py::test_positive_committed_fixture PASSED [ 39%]
+scripts/tests/test_check_compose_networks.py::test_negative_mcp_server_joins_data_net PASSED [ 42%]
+scripts/tests/test_check_compose_networks.py::test_negative_data_net_internal_false PASSED [ 45%]
+scripts/tests/test_check_compose_networks.py::test_negative_postgres_publishes_ports PASSED [ 48%]
+scripts/tests/test_check_compose_networks.py::test_negative_plaintext_secret_environment PASSED [ 51%]
+scripts/tests/test_check_compose_networks.py::test_negative_plaintext_secret_environment_list PASSED [ 54%]
+scripts/tests/test_check_compose_networks.py::test_negative_missing_cap_drop_and_no_new_privileges PASSED [ 57%]
+scripts/tests/test_check_compose_networks.py::test_boundary_missing_or_invalid_json PASSED [ 60%]
+scripts/tests/test_check_compose_networks.py::test_boundary_script_sandbox_profile_and_networks PASSED [ 63%]
+scripts/tests/test_check_compose_networks.py::test_boundary_dynamic_collector_subprocess_failure PASSED [ 66%]
+scripts/tests/test_check_compose_networks.py::test_boundary_dynamic_collector_exception PASSED [ 69%]
+scripts/tests/test_check_compose_networks.py::test_boundary_top_level_services_invalid PASSED [ 72%]
+scripts/tests/test_check_compose_networks.py::test_boundary_missing_and_unexpected_services PASSED [ 75%]
+scripts/tests/test_check_compose_networks.py::test_boundary_top_level_networks_invalid PASSED [ 78%]
+scripts/tests/test_check_compose_networks.py::test_boundary_missing_network_in_definition PASSED [ 81%]
+scripts/tests/test_check_compose_networks.py::test_boundary_non_dict_config_payload PASSED [ 84%]
+scripts/tests/test_check_compose_networks.py::test_boundary_dynamic_collector_success PASSED [ 87%]
+scripts/tests/test_check_compose_networks.py::test_boundary_dynamic_collector_non_dict_stdout PASSED [ 90%]
+scripts/tests/test_check_compose_networks.py::test_boundary_script_sandbox_omitted PASSED [ 93%]
+scripts/tests/test_check_compose_networks.py::test_environment_file_variables_are_allowed PASSED [ 96%]
+scripts/tests/test_check_compose_networks.py::test_environment_list_without_secrets PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+tests/deploy/test_sec_infra_010.py      74      0     24      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                   74      0     24      0   100%
+============================== 33 passed in 3.01s ==============================
+
+=== 3. Makefile compose-check Verification ===
+PASS: Docker Compose network isolation and hardening policies verified.
+COMPOSE_CHECK_CLEAN_OK

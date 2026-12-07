@@ -3,6 +3,7 @@ services:
     image: caddy:2.8-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
     restart: unless-stopped
     read_only: true
+    user: "65532:65532"
     cap_drop:
       - ALL
     cap_add:
@@ -12,8 +13,8 @@ services:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /var/run
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run:rw,noexec,nosuid,nodev,size=16m
     ports:
       - "80:80"
       - "443:443"
@@ -46,8 +47,8 @@ services:
     mem_limit: 512m
     # CASCADING CONTRACT [STOR-07]: Ephemeral runtime sockets & status only; never stateful blobs.
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-02, STOR-03, STOR-04, STOR-05]: Persistent stateful volumes.
     volumes:
       - attachments_data:/var/lib/kanban/data/attachments
@@ -61,6 +62,7 @@ services:
       KANBAN_DB_NAME: "kanban"
       KANBAN_DB_USER: "kanban_app"
       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -86,6 +88,7 @@ services:
         condition: service_completed_successfully
     secrets:
       - kanban_app_password
+      - valkey_acl
       - master_kek
 
   kanban-migrate:
@@ -100,7 +103,7 @@ services:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       KANBAN_DB_HOST: "postgres"
       KANBAN_DB_PORT: "5432"
@@ -128,7 +131,7 @@ services:
     pids_limit: 100
     mem_limit: 512m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
     command:
@@ -156,8 +159,8 @@ services:
     pids_limit: 100
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-03]: Read-only bare git mirrors volume shared with kanban-api (SEC-INFRA-009).
     volumes:
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro
@@ -190,8 +193,8 @@ services:
     mem_limit: 256m
     # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
     tmpfs:
-      - /tmp
-      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
     command: ["run"]
@@ -215,7 +218,7 @@ services:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       KANBAN_DB_HOST: "postgres"
       KANBAN_DB_PORT: "5432"
@@ -235,6 +238,7 @@ services:
     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
     restart: unless-stopped
     read_only: true
+    user: "999:999"
     cap_drop:
       - ALL
     security_opt:
@@ -242,8 +246,8 @@ services:
     pids_limit: 200
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /var/run/postgresql
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=999,gid=999
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/compose/init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
@@ -267,20 +271,24 @@ services:
     image: valkey/valkey:8.0-alpine@sha256:19f0b3d350f5e6de618086d79ecdc9c474ab159bebb16ed95a92e4211562fee5
     restart: unless-stopped
     read_only: true
+    user: "999:999"
     cap_drop:
       - ALL
     security_opt:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
+    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
       - valkeydata:/data
     networks:
       - data_net
+    secrets:
+      - valkey_acl
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD-SHELL", "valkey-cli -a \"$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p' /run/secrets/valkey_acl | head -n1)\" --no-auth-warning ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -308,6 +316,8 @@ secrets:
     file: ./deploy/secrets/kanban_migrator_password.txt
   agent_runtime_key:
     file: ./deploy/secrets/agent_runtime_key.txt
+  valkey_acl:
+    file: ./deploy/secrets/valkey_acl.txt
   master_kek:
     file: ./deploy/secrets/master_kek.txt
 
