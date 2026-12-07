@@ -708,7 +708,7 @@ def test_python_packages_skips_empty_name(
         json.dumps(
             [
                 {"Name": "", "Version": "1.0.0", "License": "MIT"},
-                {"Name": "kanban-test", "Version": "1.0.0", "License": "MIT"},
+                {"Name": "kanban-core", "Version": "1.0.0", "License": "MIT"},
             ]
         ),
         encoding="utf-8",

@@ -1,0 +1,10 @@
+d084252472e7c6a937aca33b249c03c9f9b587c8fac5519b4de5de0770df22c7  scripts/license_gate.py
+4f22fcae791687fc82ceb2933ff8d26dfdb2e114894bffaf5e4f4ba93884f0e8  scripts/tests/test_license_gate.py
+2e272d80d6d2d8ab446558843ace02b822ad51fcf0b711db12358fd6a205b344  tests/deploy/test_sec_infra_012.py
+7827b938626897ebc91612fc226f45befd0c1115928888acae1fc3ea7d922eff  docs/qa/KAN-736/git-diff.patch
+840e968cd261dacd9715df64f5e81fe0665ea29c6a101dcde55228957ab9b8d1  docs/qa/KAN-736/unit-test-results.txt
+a8e841d56e2f3f53dde8e8dfec7c0c5b167145f5b55b9a1d979a876a844ddadb  docs/qa/KAN-736/build-check.txt
+a8e841d56e2f3f53dde8e8dfec7c0c5b167145f5b55b9a1d979a876a844ddadb  docs/qa/KAN-736/build-or-typecheck.txt
+45ef1b04a8aff3660600f5541c7d582c0c155a60babd71db1d42a717a103018a  docs/qa/KAN-736/ui-specialist-review.md
+5791bbdd35dc9c8f7332f9615da2a66a95bdcd57a0cbc85c60f6139a392e2fa9  docs/qa/KAN-736/api-specialist-review.md
+718b4747e00ca5b1debfbc0d8890bc0d741086c1ca515087b75a86b9c087f106  docs/qa/KAN-736/message-to-reality-checker.md

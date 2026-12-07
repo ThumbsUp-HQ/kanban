@@ -81,6 +81,30 @@ ALLOW_SET: frozenset[str] = frozenset(
     }
 )
 
+# Approved permissive SPDX exceptions allowed with a permissive base license
+ALLOWED_WITH_EXCEPTIONS: frozenset[str] = frozenset(
+    {
+        "llvm-exception",
+        "u-boot-exception-2.0",
+        "bison-exception-2.2",
+        "mif-exception",
+    }
+)
+
+# Exact repository workspace package names (no prefix wildcard bypasses)
+WORKSPACE_PACKAGES: frozenset[str] = frozenset(
+    {
+        "kanban",
+        "kanban-platform",
+        "kanban-monorepo",
+        "kanban-database",
+        "kanban-core",
+        "kanban-mcp",
+        "kanban-agent",
+        "@kanban/web",
+    }
+)
+
 # Denylist prefixes representing copyleft or non-permissive terms
 DENY_PREFIXES: tuple[str, ...] = (
     "GPL",
@@ -148,13 +172,21 @@ PARENTHESIZED_PHRASES: dict[str, str] = {
 }
 
 
-def is_non_waivable(license_str: str) -> bool:
-    """Check if a license string is a strictly non-waivable copyleft license.
+def _extract_atoms(license_expr: str) -> list[str]:
+    if not license_expr or not license_expr.strip():
+        return []
+    return [tok for tok in tokenize_expression(license_expr) if tok not in {"(", ")", "AND", "OR"}]
 
-    GPL, AGPL, and SSPL licenses can never be waived by allowlist entries.
-    LGPL is excluded here as it can be waived under dynamic linkage.
-    """
-    cleaned = license_str.strip("() \t\n\r").upper()
+
+def _atom_is_lgpl(atom: str) -> bool:
+    base = re.split(r"\s+with\s+", atom.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    cleaned = " ".join(base.strip("() \t\n\r").upper().split())
+    return cleaned.startswith(("LGPL", "GNU LESSER"))
+
+
+def _atom_is_non_waivable(atom: str) -> bool:
+    base = re.split(r"\s+with\s+", atom.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    cleaned = " ".join(base.strip("() \t\n\r").upper().split())
     if cleaned.startswith(("LGPL", "GNU LESSER")):
         return False
     return cleaned.startswith(
@@ -169,6 +201,38 @@ def is_non_waivable(license_str: str) -> bool:
     )
 
 
+def _normalize_license_for_match(license_expr: str) -> str:
+    tokens = tokenize_expression(license_expr)
+    norm_parts: list[str] = []
+    for tok in tokens:
+        if tok in {"(", ")", "AND", "OR"}:
+            norm_parts.append(tok)
+        else:
+            collapsed = " ".join(tok.strip().split())
+            mapped = NORMALIZATION_MAP.get(collapsed.lower(), collapsed)
+            norm_parts.append(mapped.lower())
+    return " ".join(norm_parts)
+
+
+def is_non_waivable(license_str: str) -> bool:
+    """Check if a license expression contains a non-waivable copyleft license atom.
+
+    GPL, AGPL, and SSPL licenses can never be waived by allowlist entries.
+    LGPL is excluded here as it can be waived under dynamic linkage.
+    """
+    return any(_atom_is_non_waivable(atom) for atom in _extract_atoms(license_str))
+
+
+def _evaluate_with_clause(base_part: str, exc_part: str) -> Verdict:
+    base_verdict = evaluate_atom(base_part)
+    exc_norm = " ".join(exc_part.strip().split()).lower()
+    if base_verdict == Verdict.DENY or "commons" in exc_norm:
+        return Verdict.DENY
+    if base_verdict == Verdict.ALLOW and exc_norm in ALLOWED_WITH_EXCEPTIONS:
+        return Verdict.ALLOW
+    return Verdict.UNKNOWN
+
+
 def evaluate_atom(atom: str) -> Verdict:
     """Evaluate a single atomic license identifier."""
     cleaned = " ".join(atom.strip().split())
@@ -180,10 +244,8 @@ def evaluate_atom(atom: str) -> Verdict:
         cleaned = NORMALIZATION_MAP[lowered]
 
     if " with " in cleaned.lower():
-        parts = re.split(r"\s+with\s+", cleaned, maxsplit=1, flags=re.IGNORECASE)
-        base_verdict = evaluate_atom(parts[0])
-        if base_verdict == Verdict.ALLOW:
-            return Verdict.ALLOW
+        base_part, exc_part = re.split(r"\s+with\s+", cleaned, maxsplit=1, flags=re.IGNORECASE)
+        return _evaluate_with_clause(base_part, exc_part)
 
     upper_cleaned = cleaned.upper()
     for prefix in DENY_PREFIXES:
@@ -204,7 +266,7 @@ def tokenize_expression(expr: str) -> list[str]:
         processed = re.sub(re.escape(phrase), replacement, processed, flags=re.IGNORECASE)
 
     processed = re.sub(r"\s+/\s+", " OR ", processed)
-    processed = re.sub(r"\s*;\s*", " OR ", processed)
+    processed = re.sub(r"\s*;\s*", " AND ", processed)
     spaced = processed.replace("(", " ( ").replace(")", " ) ")
     raw_tokens = spaced.split()
 
@@ -249,7 +311,10 @@ class _Parser:
     def parse(self) -> Verdict:
         if not self.tokens:
             return Verdict.UNKNOWN
-        return self.parse_or()
+        verdict = self.parse_or()
+        if self.pos != len(self.tokens):
+            return Verdict.UNKNOWN
+        return verdict
 
     def parse_or(self) -> Verdict:
         left = self.parse_and()
@@ -282,8 +347,9 @@ class _Parser:
         if tok == "(":
             self.consume("(")
             res = self.parse_or()
-            if self.current == ")":
-                self.consume(")")
+            if self.current != ")":
+                return Verdict.UNKNOWN
+            self.consume(")")
             return res
         if tok is None or tok == ")":
             return Verdict.UNKNOWN
@@ -357,8 +423,7 @@ def validate_allowlist_entry(item: object, idx: int) -> AllowlistEntry:
         raise AllowlistError(msg)
 
     linkage: str | None = None
-    upper_lic = license_str.upper()
-    if upper_lic.startswith(("LGPL", "GNU LESSER")):
+    if any(_atom_is_lgpl(atom) for atom in _extract_atoms(license_str)):
         if "linkage" not in item:
             msg = f"Entry #{idx} for '{package}': 'linkage' field is required for LGPL licenses"
             raise AllowlistError(msg)
@@ -469,8 +534,8 @@ def collect_node_packages(json_path: Path | None) -> dict[str, Any]:
             raise CollectorError(msg) from exc
     else:
         if not shutil.which("pnpm"):
-            sys.stderr.write("WARNING: pnpm not found in PATH; skipping Node license checks\n")
-            return {}
+            msg = "pnpm not found in PATH; cannot verify Node dependency licenses"
+            raise CollectorError(msg)
         cmd = ["pnpm", "exec", "license-checker", "--json", "--start", "."]
         try:
             proc = subprocess.run(  # noqa: S603
@@ -502,11 +567,8 @@ def collect_node_packages(json_path: Path | None) -> dict[str, Any]:
 
 
 def is_workspace_package(name: str) -> bool:
-    """Return True if package is a workspace member or the root project."""
-    lowered = name.lower()
-    return lowered in {"kanban", "kanban-platform", "kanban-monorepo"} or lowered.startswith(
-        ("kanban-", "@kanban/")
-    )
+    """Return True if package is an exact repository workspace package."""
+    return name.strip().lower() in WORKSPACE_PACKAGES
 
 
 def find_matching_entry(
@@ -514,15 +576,23 @@ def find_matching_entry(
     ecosystem: str,
     package: str,
     version: str,
+    observed_license: str | None = None,
 ) -> AllowlistEntry | None:
     """Find a matching exception entry in the allowlist."""
     pkg_lowered = package.lower()
+    norm_observed = (
+        _normalize_license_for_match(observed_license) if observed_license is not None else None
+    )
     for entry in entries:
         if (
             entry.ecosystem.lower() == ecosystem.lower()
             and entry.package.lower() == pkg_lowered
             and entry.version == version
         ):
+            if norm_observed is not None and (
+                _normalize_license_for_match(entry.license) != norm_observed
+            ):
+                continue
             return entry
     return None
 
@@ -548,7 +618,7 @@ def evaluate_python_dependencies(
         if verdict == Verdict.ALLOW:
             continue
 
-        match = find_matching_entry(entries, "python", name, version)
+        match = find_matching_entry(entries, "python", name, version, lic)
         if match is not None:
             if match.is_non_waivable or is_non_waivable(lic):
                 sys.stderr.write(
@@ -585,7 +655,7 @@ def evaluate_node_dependencies(
         count += 1
         raw_licenses = info.get("licenses")
         if isinstance(raw_licenses, list):
-            lic = " OR ".join(f"({str(x).strip()})" for x in raw_licenses if str(x).strip())
+            lic = " AND ".join(f"({str(x).strip()})" for x in raw_licenses if str(x).strip())
         elif raw_licenses is not None:
             lic = str(raw_licenses).strip()
         else:
@@ -595,7 +665,7 @@ def evaluate_node_dependencies(
         if verdict == Verdict.ALLOW:
             continue
 
-        match = find_matching_entry(entries, "node", pkg_name, version)
+        match = find_matching_entry(entries, "node", pkg_name, version, lic)
         if match is not None:
             if match.is_non_waivable or is_non_waivable(lic):
                 sys.stderr.write(
