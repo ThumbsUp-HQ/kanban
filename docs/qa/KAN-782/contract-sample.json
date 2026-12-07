@@ -1,0 +1,33 @@
+{
+  "ticket": "KAN-782",
+  "finding": "SEC-RBAC-014",
+  "endpoint": "POST /api/v1/admin/projects/blueprint:plan",
+  "non_creator_uniform_forbidden_response": {
+    "status": 403,
+    "code": "INSUFFICIENT_CAPABILITY",
+    "title": "Insufficient Capability",
+    "detail": "Operation requires project creation privilege or ADMIN capability on target project."
+  },
+  "oracle_closure_probes": [
+    "GHOST14 (missing identifier) -> 403 INSUFFICIENT_CAPABILITY (identical detail)",
+    "PRIV14 (private project without access) -> 403 INSUFFICIENT_CAPABILITY (identical detail)",
+    "PUB14 (VIEW-only project without ADMIN) -> 403 INSUFFICIENT_CAPABILITY (identical detail)"
+  ],
+  "apply_locking": {
+    "savepoint": "async with session.begin_nested()",
+    "plan_verification": "compute_plan(session, caller, blueprint, for_update=True)",
+    "row_locks": [
+      "SELECT projects ... FOR UPDATE (existing project)",
+      "SELECT workspaces.id ... FOR UPDATE (new project)"
+    ],
+    "stale_plan_error": {
+      "status": 409,
+      "code": "PLAN_STALE"
+    }
+  },
+  "transition_bypass_reset": {
+    "guc": "app.transition_exec_id",
+    "mechanism": "try ... finally: set_config('app.transition_exec_id', prev_exec_id or '', true)",
+    "post_apply_setting": ""
+  }
+}

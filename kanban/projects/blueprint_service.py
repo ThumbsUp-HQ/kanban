@@ -33,8 +33,9 @@ from database.models import (
     ProjectModuleDefault,
     ProjectPriority,
     WorkflowState,
+    Workspace,
 )
-from kanban.api.problems import ProblemException
+from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.features import ProjectFeatureOverridesPatch
 from kanban.api.v1.schemas.project_config import (
     EXCLUSIVE_GROUP_PATTERN,
@@ -42,7 +43,7 @@ from kanban.api.v1.schemas.project_config import (
     MAX_EMOJI_LENGTH,
 )
 from kanban.content.icon_validator import validate_custom_emoji
-from kanban.security.permissions import Capability, require_capability
+from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.features import (
     apply_project_overrides_patch,
@@ -213,24 +214,51 @@ def _slugify_priority(name: str) -> str:
     return slug[:32]
 
 
+def _raise_uniform_blueprint_forbidden() -> None:
+    """Raise a uniform 403 error preventing project identifier existence enumeration."""
+    raise ProblemException(
+        code="INSUFFICIENT_CAPABILITY",
+        status=403,
+        title="Insufficient Capability",
+        detail=(
+            "Operation requires project creation privilege or ADMIN capability on target project."
+        ),
+    )
+
+
 async def compute_plan(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
     blueprint: ProjectBlueprint,
+    *,
+    for_update: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Calculate the declarative diff against the current project configuration."""
-    # Look for existing project in caller's workspace
+    try:
+        await _require_project_creator(session, caller)
+        can_create_project = True
+    except ProblemException:
+        can_create_project = False
+
+    # Look for existing project in caller's workspace (locking row when for_update is requested)
     stmt = select(Project).where(
         Project.workspace_id == caller.workspace_id,
         Project.identifier == blueprint.identifier,
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     project = (await session.execute(stmt)).scalar_one_or_none()
 
     changes: dict[str, Any] = {}
 
     if project is None:
-        # Caller must hold project creation privilege
-        await _require_project_creator(session, caller)
+        # Must hold project creation privilege; raise uniform 403 to prevent existence oracle
+        if not can_create_project:
+            _raise_uniform_blueprint_forbidden()
+        if for_update:
+            await session.execute(
+                select(Workspace.id).where(Workspace.id == caller.workspace_id).with_for_update()
+            )
 
         # New project plan
         changes["project"] = {
@@ -271,8 +299,19 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
         plan_sha256 = _canonical_plan_hash(blueprint.identifier, changes)
         return changes, plan_sha256
 
-    # Existing project: verify ADMIN capability
-    await require_capability(session, caller, project.id, Capability.ADMIN)
+    # Existing project: enforce ADMIN capability without leaking existence to non-creators
+    caps = await evaluate_capabilities(session, caller, project.id)
+    if Capability.VIEW not in caps or Capability.ADMIN not in caps:
+        if not can_create_project:
+            _raise_uniform_blueprint_forbidden()
+        if Capability.VIEW not in caps:
+            not_found()
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Operation requires ADMIN capability on target project.",
+        )
 
     # 1. Project level metadata
     if blueprint.name != project.name:
@@ -508,22 +547,25 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
     plan_sha256: str,
 ) -> dict[str, Any]:
     """Atomically apply the declarative blueprint if plan_sha256 matches."""
-    # Recompute plan to ensure freshness
-    changes, current_sha256 = await compute_plan(session, caller, blueprint)
-
-    if plan_sha256 != current_sha256:
-        raise ProblemException(
-            code="PLAN_STALE",
-            status=409,
-            title="Plan Stale",
-            detail="Project configuration changed since plan was generated",
-        )
-
-    # Perform atomic application
+    # Perform atomic application with FOR UPDATE lock held across plan verification and mutation
     async with session.begin_nested():
-        stmt = select(Project).where(
-            Project.workspace_id == caller.workspace_id,
-            Project.identifier == blueprint.identifier,
+        changes, current_sha256 = await compute_plan(session, caller, blueprint, for_update=True)
+
+        if plan_sha256 != current_sha256:
+            raise ProblemException(
+                code="PLAN_STALE",
+                status=409,
+                title="Plan Stale",
+                detail="Project configuration changed since plan was generated",
+            )
+
+        stmt = (
+            select(Project)
+            .where(
+                Project.workspace_id == caller.workspace_id,
+                Project.identifier == blueprint.identifier,
+            )
+            .with_for_update()
         )
         project = (await session.execute(stmt)).scalar_one_or_none()
         is_new_project = project is None
@@ -641,19 +683,30 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
                 curr_state_map[bp_st.name] = new_st
         await session.flush()
 
-        # 2. State migrations
+        # 2. State migrations (reset app.transition_exec_id immediately after UPDATE)
         for old_name, new_name in blueprint.state_migrations.items():
             if old_name in curr_state_map and new_name in curr_state_map:
                 old_state = curr_state_map[old_name]
                 target_state = curr_state_map[new_name]
+                prev_exec_id = (
+                    await session.execute(
+                        text("SELECT current_setting('app.transition_exec_id', true)")
+                    )
+                ).scalar_one_or_none()
                 await session.execute(
                     text("SELECT set_config('app.transition_exec_id', 'bypass', true)")
                 )
-                await session.execute(
-                    update(Issue)
-                    .where(Issue.state_id == old_state.id)
-                    .values(state_id=target_state.id)
-                )
+                try:
+                    await session.execute(
+                        update(Issue)
+                        .where(Issue.state_id == old_state.id)
+                        .values(state_id=target_state.id)
+                    )
+                finally:
+                    await session.execute(
+                        text("SELECT set_config('app.transition_exec_id', :prev, true)"),
+                        {"prev": prev_exec_id or ""},
+                    )
         await session.flush()
 
         # 3. State deletions
