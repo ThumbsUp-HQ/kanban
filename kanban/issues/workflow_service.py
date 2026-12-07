@@ -255,6 +255,102 @@ async def _resolve_state_by_ref(
     )
 
 
+async def _get_enabled_transition_hook_kinds(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    from_state_id: uuid.UUID,
+    to_state_id: uuid.UUID,
+) -> list[str]:
+    """Return hook_kind values for enabled workflow hooks matching this transition."""
+    hooks_res = await session.execute(
+        select(WorkflowTransitionHook.hook_kind).where(
+            WorkflowTransitionHook.project_id == project_id,
+            WorkflowTransitionHook.to_state_id == to_state_id,
+            WorkflowTransitionHook.is_enabled.is_(True),
+            or_(
+                WorkflowTransitionHook.from_state_id == from_state_id,
+                WorkflowTransitionHook.from_state_id.is_(None),
+            ),
+        )
+    )
+    return list(hooks_res.scalars().all())
+
+
+async def _execute_hooks_or_gate(  # noqa: PLR0913
+    session: AsyncSession,
+    caller: PrincipalContext,
+    issue: Issue,
+    from_state: WorkflowState,
+    target_state: WorkflowState,
+    *,
+    has_hooks: bool,
+    engine_if_match: str | None = None,
+    is_complete_work: bool = False,
+    verification_proof: dict[str, Any] | None = None,
+    reset_rework_on_human: bool = False,
+) -> GateHoldResult | None:
+    """Route transition through TransitionEngine when DB hooks exist, else WorkflowGateHook."""
+    gate_hold: GateHoldResult | None = None
+    if has_hooks:
+        from kanban.workflows.engine import TransitionEngine  # noqa: PLC0415
+
+        engine = TransitionEngine(session)
+        outcome = await engine.execute_transition(
+            issue_key=str(issue.id),
+            to_state=target_state.id,
+            actor=caller,
+            if_match=engine_if_match,
+            is_complete_work=is_complete_work,
+            verification_proof=verification_proof,
+        )
+        if outcome.status_code == _HTTP_ACCEPTED or outcome.status == "pending_agent_gate":
+            active_ag = (
+                outcome.field_updates.get("active_agent", "") if outcome.field_updates else ""
+            )
+            gate_hold = GateHoldResult(
+                execution_id=outcome.execution_id
+                or (uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4()),
+                active_agent=active_ag,
+                from_state=from_state.name,
+                to_state=target_state.name,
+            )
+            issue.pending_transition_exec_id = gate_hold.execution_id
+        return gate_hold
+
+    hook = get_workflow_gate_hook()
+    gate_hold = await hook.evaluate_transition(
+        session,
+        caller,
+        issue,
+        from_state,
+        target_state,
+        verification_proof=verification_proof,
+    )
+    if gate_hold is not None:
+        issue.pending_transition_exec_id = gate_hold.execution_id
+    elif issue.state_id != target_state.id:
+        await session.execute(text("SELECT set_config('app.transition_exec_id', 'bypass', true)"))
+        old_id = issue.state_id
+        issue.state_id = target_state.id
+        if reset_rework_on_human and not caller.is_agent_or_mcp_caller:
+            issue.rework_rejection_streak = 0
+            issue.rework_tripped_at = None
+        await record_activity(
+            session,
+            workspace_id=caller.workspace_id,
+            object_id=issue.id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
+            payload={
+                "from_state_id": str(old_id),
+                "to_state_id": str(target_state.id),
+                "from_state": from_state.name,
+                "to_state": target_state.name,
+            },
+        )
+    return gate_hold
+
+
 async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     session: AsyncSession,
     caller: PrincipalContext,
@@ -402,29 +498,24 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Current issue state could not be resolved",
         )
 
-    # Evaluate gate hook
-    hook = get_workflow_gate_hook()
-    gate_hold = await hook.evaluate_transition(session, caller, issue, from_state, started_state)
-
-    if gate_hold is not None:
-        issue.pending_transition_exec_id = gate_hold.execution_id
-    elif issue.state_id != started_state.id:
-        await session.execute(text("SELECT set_config('app.transition_exec_id', 'bypass', true)"))
-        old_id = issue.state_id
-        issue.state_id = started_state.id
-        await record_activity(
-            session,
-            workspace_id=caller.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=caller.principal_id,
-            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
-            payload={
-                "from_state_id": str(old_id),
-                "to_state_id": str(started_state.id),
-                "from_state": from_state.name,
-                "to_state": started_state.name,
-            },
+    # Evaluate DB hooks via TransitionEngine when transitioning into started_state;
+    # else use WorkflowGateHook (for hookless projects or same-state plan updates).
+    has_hooks = False
+    if issue.state_id != started_state.id:
+        hook_kinds = await _get_enabled_transition_hook_kinds(
+            session, issue.project_id, from_state.id, started_state.id
         )
+        has_hooks = bool(hook_kinds)
+
+    gate_hold = await _execute_hooks_or_gate(
+        session,
+        caller,
+        issue,
+        from_state,
+        started_state,
+        has_hooks=has_hooks,
+        engine_if_match=None,
+    )
 
     proj = await session.get(Project, issue.project_id)
     p_ident = proj.identifier if proj else "ISSUE"
@@ -462,7 +553,7 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     return issue, from_state, started_state, comment_ref, gate_hold, lease
 
 
-async def transition_ticket(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+async def transition_ticket(  # noqa: PLR0913, PLR0917
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
@@ -532,80 +623,22 @@ async def transition_ticket(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="comment_markdown length must be <= 65536 bytes",
         )
 
-    hooks_stmt = (
-        select(WorkflowTransitionHook.id)
-        .where(
-            WorkflowTransitionHook.project_id == issue.project_id,
-            WorkflowTransitionHook.to_state_id == target_state.id,
-            WorkflowTransitionHook.is_enabled.is_(True),
-            or_(
-                WorkflowTransitionHook.from_state_id == from_state.id,
-                WorkflowTransitionHook.from_state_id.is_(None),
-            ),
-        )
-        .limit(1)
+    hook_kinds = await _get_enabled_transition_hook_kinds(
+        session, issue.project_id, from_state.id, target_state.id
     )
-    has_hooks = (await session.execute(hooks_stmt)).scalar_one_or_none() is not None
+    has_hooks = bool(hook_kinds)
 
-    gate_hold: GateHoldResult | None = None
-    if has_hooks:
-        from kanban.workflows.engine import TransitionEngine  # noqa: PLC0415
-
-        engine = TransitionEngine(session)
-        outcome = await engine.execute_transition(
-            issue_key=str(issue.id),
-            to_state=target_state.id,
-            actor=caller,
-            if_match=if_match,
-            verification_proof=verification_proof,
-        )
-        if outcome.status_code == _HTTP_ACCEPTED or outcome.status == "pending_agent_gate":
-            active_ag = (
-                outcome.field_updates.get("active_agent", "") if outcome.field_updates else ""
-            )
-            gate_hold = GateHoldResult(
-                execution_id=outcome.execution_id
-                or (uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4()),
-                active_agent=active_ag,
-                from_state=from_state.name,
-                to_state=target_state.name,
-            )
-            issue.pending_transition_exec_id = gate_hold.execution_id
-    else:
-        hook = get_workflow_gate_hook()
-        gate_hold = await hook.evaluate_transition(
-            session,
-            caller,
-            issue,
-            from_state,
-            target_state,
-            verification_proof=verification_proof,
-        )
-
-        if gate_hold is not None:
-            issue.pending_transition_exec_id = gate_hold.execution_id
-        elif issue.state_id != target_state.id:
-            await session.execute(
-                text("SELECT set_config('app.transition_exec_id', 'bypass', true)")
-            )
-            old_id = issue.state_id
-            issue.state_id = target_state.id
-            if not caller.is_agent_or_mcp_caller:
-                issue.rework_rejection_streak = 0
-                issue.rework_tripped_at = None
-            await record_activity(
-                session,
-                workspace_id=caller.workspace_id,
-                object_id=issue.id,
-                actor_principal_id=caller.principal_id,
-                event_type=ActivityEventType.ISSUE_STATE_CHANGED,
-                payload={
-                    "from_state_id": str(old_id),
-                    "to_state_id": str(target_state.id),
-                    "from_state": from_state.name,
-                    "to_state": target_state.name,
-                },
-            )
+    gate_hold = await _execute_hooks_or_gate(
+        session,
+        caller,
+        issue,
+        from_state,
+        target_state,
+        has_hooks=has_hooks,
+        engine_if_match=if_match,
+        verification_proof=verification_proof,
+        reset_rework_on_human=True,
+    )
 
     if comment_markdown:
         encoded = comment_markdown.encode("utf-8")
@@ -872,22 +905,24 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Current issue state could not be resolved",
         )
 
-    hooks_res = await session.execute(
-        select(WorkflowTransitionHook.hook_kind).where(
-            WorkflowTransitionHook.project_id == issue.project_id,
-            WorkflowTransitionHook.to_state_id == target_state.id,
-            WorkflowTransitionHook.is_enabled.is_(True),
-            or_(
-                WorkflowTransitionHook.from_state_id == from_state.id,
-                WorkflowTransitionHook.from_state_id.is_(None),
-            ),
-        )
+    hook_kinds = await _get_enabled_transition_hook_kinds(
+        session, issue.project_id, from_state.id, target_state.id
     )
-    hook_kinds = list(hooks_res.scalars().all())
     has_hooks = bool(hook_kinds)
     has_agent_interceptor = "agent_interceptor" in hook_kinds
 
-    if verification_proof:
+    if verification_proof is None:
+        if not has_agent_interceptor:
+            raise ProblemException(
+                code="QA_VERDICT_NOT_READY",
+                status=422,
+                title="QA Verdict Not Ready",
+                detail=(
+                    "verification_proof.reality_checker is required with READY verdict and "
+                    "grade A, A- or A+ when no active agent_interceptor hook is attached"
+                ),
+            )
+    else:
         proj = await session.get(Project, issue.project_id)
         issue_key = f"{proj.identifier}-{issue.sequence_id}" if proj else str(issue.id)
         try:
@@ -938,64 +973,17 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             )
 
     # 3. Evaluate transition hooks / gate hook
-
-    gate_hold: GateHoldResult | None = None
-    if has_hooks:
-        from kanban.workflows.engine import TransitionEngine  # noqa: PLC0415
-
-        engine = TransitionEngine(session)
-        outcome = await engine.execute_transition(
-            issue_key=str(issue.id),
-            to_state=target_state.id,
-            actor=caller,
-            if_match=if_match,
-            is_complete_work=True,
-            verification_proof=verification_proof,
-        )
-        if outcome.status_code == _HTTP_ACCEPTED or outcome.status == "pending_agent_gate":
-            active_ag = (
-                outcome.field_updates.get("active_agent", "") if outcome.field_updates else ""
-            )
-            gate_hold = GateHoldResult(
-                execution_id=outcome.execution_id
-                or (uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4()),
-                active_agent=active_ag,
-                from_state=from_state.name,
-                to_state=target_state.name,
-            )
-            issue.pending_transition_exec_id = gate_hold.execution_id
-    else:
-        hook = get_workflow_gate_hook()
-        gate_hold = await hook.evaluate_transition(
-            session,
-            caller,
-            issue,
-            from_state,
-            target_state,
-            verification_proof=verification_proof,
-        )
-
-        if gate_hold is not None:
-            issue.pending_transition_exec_id = gate_hold.execution_id
-        elif issue.state_id != target_state.id:
-            await session.execute(
-                text("SELECT set_config('app.transition_exec_id', 'bypass', true)")
-            )
-            old_id = issue.state_id
-            issue.state_id = target_state.id
-            await record_activity(
-                session,
-                workspace_id=caller.workspace_id,
-                object_id=issue.id,
-                actor_principal_id=caller.principal_id,
-                event_type=ActivityEventType.ISSUE_STATE_CHANGED,
-                payload={
-                    "from_state_id": str(old_id),
-                    "to_state_id": str(target_state.id),
-                    "from_state": from_state.name,
-                    "to_state": target_state.name,
-                },
-            )
+    gate_hold = await _execute_hooks_or_gate(
+        session,
+        caller,
+        issue,
+        from_state,
+        target_state,
+        has_hooks=has_hooks,
+        engine_if_match=if_match,
+        is_complete_work=True,
+        verification_proof=verification_proof,
+    )
 
     # 4. Post summary comment with rendered proof table
     comment_content = render_proof_table(summary_markdown, verification_proof)

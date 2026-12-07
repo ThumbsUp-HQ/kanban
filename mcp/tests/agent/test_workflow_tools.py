@@ -179,15 +179,16 @@ async def test_transition_ticket_help_and_guards(agent_test_env: AgentTestEnv) -
     assert h_res["isError"] is False
     assert "transition_ticket" in h_res["content"][0]["text"]
 
-    # KAN-537: transition to Done routes through the same server-side complete_work gate
+    # KAN-537 / SEC-SNDBX-001: transition to Done routes through the server-side complete_work
+    # gate and fails closed when verification_proof is omitted without an agent_interceptor
     guard_res = await _call_tool(
         env,
         "transition_ticket",
         {"identifier": "KAN-142", "to_state": "Done"},
         subject_token=env.token_adam,
     )
-    assert guard_res["isError"] is False
-    assert "transitioned" in guard_res["content"][0]["text"]
+    assert guard_res["isError"] is True
+    assert "QA_VERDICT_NOT_READY" in guard_res["content"][0]["text"]
 
 
 async def test_transition_ticket_positive_execution(agent_test_env: AgentTestEnv) -> None:

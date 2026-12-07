@@ -445,6 +445,7 @@ class TransitionEngine:
                     error_code="SYNC_HOOK_BUDGET_EXCEEDED",
                     detail=f"Sync hook budget of {SYNC_TOTAL_BUDGET_MS}ms exceeded",
                     duration_us=int(elapsed_ms * 1000),
+                    target_state=target_state,
                 )
                 continue
 
@@ -461,6 +462,7 @@ class TransitionEngine:
                     error_code="SYNC_HOOK_OUTPUT_INVALID",
                     detail="Approved wasm module binary not found",
                     duration_us=0,
+                    target_state=target_state,
                 )
                 continue
 
@@ -507,6 +509,7 @@ class TransitionEngine:
                     error_code=err_code,
                     detail=ex.message,
                     duration_us=duration_us,
+                    target_state=target_state,
                 )
                 continue
             except Exception as ex:  # noqa: BLE001
@@ -519,6 +522,7 @@ class TransitionEngine:
                     error_code="SYNC_HOOK_OUTPUT_INVALID",
                     detail=f"Hook execution failed: {ex}",
                     duration_us=duration_us,
+                    target_state=target_state,
                 )
                 continue
 
@@ -545,6 +549,7 @@ class TransitionEngine:
                     error_code="SYNC_HOOK_OUTPUT_INVALID",
                     detail="Hook returned output without valid decision or allowed field",
                     duration_us=duration_us,
+                    target_state=target_state,
                 )
                 continue
 
@@ -587,7 +592,8 @@ class TransitionEngine:
                     try:
                         validate_field_updates(hook.allowed_mutable_fields, field_updates)
                     except ProblemException:
-                        if hook.failure_policy == "fail_open_warn":
+                        is_completed_target = target_state.state_group == "completed"
+                        if hook.failure_policy == "fail_open_warn" and not is_completed_target:
                             await self._record_invocation(
                                 session=session,
                                 workspace_id=issue.workspace_id,
@@ -786,9 +792,15 @@ class TransitionEngine:
         error_code: str,
         detail: str,
         duration_us: int,
+        *,
+        target_state: WorkflowState | None = None,
     ) -> None:
         """Handle synchronous hook budget, execution, or validation failure."""
-        if hook.failure_policy == "fail_open_warn":
+        resolved_target = target_state or await session.get(WorkflowState, execution.to_state_id)
+        is_completed_target = (
+            resolved_target is not None and resolved_target.state_group == "completed"
+        )
+        if hook.failure_policy == "fail_open_warn" and not is_completed_target:
             await self._record_invocation(
                 session=session,
                 workspace_id=issue.workspace_id,
@@ -896,8 +908,11 @@ class TransitionEngine:
                     output_payload=output_json,
                     error_code=error_code,
                 )
+                target_st = await session.get(WorkflowState, execution.to_state_id)
+                is_completed_target = target_st is not None and target_st.state_group == "completed"
                 if status == "rejected" or (
-                    status == "error" and hook.failure_policy != "fail_open_warn"
+                    status == "error"
+                    and (hook.failure_policy != "fail_open_warn" or is_completed_target)
                 ):
                     await record_activity(
                         session=session,

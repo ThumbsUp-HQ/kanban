@@ -1,0 +1,41 @@
+=== 1. Feature Tests (test_sec_sndbx_001.py, -W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-sndbx-5a11df68/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-sndbx-5a11df68
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 6 items
+
+kanban/tests/workflows/test_sec_sndbx_001.py::test_01_authorized_happy_path_non_regression PASSED [ 16%]
+kanban/tests/workflows/test_sec_sndbx_001.py::test_02_sec_sndbx_001_begin_work_and_complete_work_bypass_closure PASSED [ 33%]
+kanban/tests/workflows/test_sec_sndbx_001.py::test_02b_sec_sndbx_001_sync_fail_open_on_completed_and_manifest_chaining PASSED [ 50%]
+kanban/tests/workflows/test_sec_sndbx_001.py::test_03_environment_and_mode_compatibility_parity PASSED [ 66%]
+kanban/tests/workflows/test_sec_sndbx_001.py::test_04_resource_concurrency_and_boundary_limits PASSED [ 83%]
+kanban/tests/workflows/test_sec_sndbx_001.py::test_05_workflow_service_and_engine_edge_branches PASSED [100%]
+
+============================== 6 passed in 4.99s ===============================
+
+=== 2. Ticket DoD Suite (test_sec_sndbx_001.py + kanban/tests/sandbox/) ===
+........................................................................ [ 73%]
+..........................                                               [100%]
+98 passed in 9.98s
+
+=== 3. MCP Agent Workflow Regression Suite ===
+...................................................                      [100%]
+51 passed in 3.48s
+
+=== 4. Full Workflow, Issue & API Regression Suite + Branch Coverage ===
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+............................................................             [100%]
+204 passed in 165.56s (0:02:45)
+Name                                           Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------
+kanban/issues/workflow_service.py                340     11    134     15    95%   191->198, 195->198, 223->228, 369->372, 494, 576, 611, 646, 712, 718, 740, 758->737, 760->737, 820, 901, 992-993
+kanban/tests/workflows/test_sec_sndbx_001.py     436      0      2      0   100%
+kanban/workflows/async_gate.py                   571     14    162     24    95%   80->78, 139, 229, 345->353, 441->449, 570, 572->574, 575->583, 681, 760, 792->836, 830, 1013->1012, 1051-1052, 1069->1073, 1092->1100, 1236-1237, 1420, 1423->1467, 1542->1545, 1565->1570, 1574->1577, 1623, 1638->1629, 1664-1665, 1693->1656
+kanban/workflows/engine.py                       401      5    110     14    96%   142->146, 204, 344, 560, 591->645, 674->683, 738->758, 740->758, 745->750, 773, 870->exit, 878->exit, 991, 1298->1029
+------------------------------------------------------------------------------------------
+TOTAL                                           1748     30    408     53    96%
+EXIT_CODE=0

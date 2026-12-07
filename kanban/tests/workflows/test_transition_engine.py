@@ -639,13 +639,15 @@ async def test_case_6_boundary_timeout_fail_open_wildcard_disabled(
     assert t1_resp.status_code == 422, t1_resp.text
     assert t1_resp.json()["code"] in ("HOOK_TIMEOUT", "SYNC_HOOK_BUDGET_EXCEEDED")
 
-    # (b) Timeout with fail_open_warn -> 200, state changed
+    # (b) Timeout with fail_open_warn on completed target ('Done') still fails closed (422),
+    # while fail_open_warn on non-completed target ('In Progress') succeeds (200)
     await api_env.seed.execute(
         text("UPDATE workflow_transition_hooks SET is_enabled = FALSE WHERE id = :id"),
         {"id": hook_closed.id},
     )
     await api_env.seed.commit()
 
+    in_prog_id = states["In Progress"]
     await create_hook(
         api_env.seed,
         api_env.workspace_id,
@@ -654,7 +656,28 @@ async def test_case_6_boundary_timeout_fail_open_wildcard_disabled(
         to_state_id=done_id,
         from_state_id=None,
         sort_rank="10",
-        name="timeout_open",
+        name="timeout_open_done",
+        hook_kind="sync_validator",
+        fail_mode="fail_open_warn",
+        wasm_module_sha256=loop_sha,
+    )
+
+    t2_done_resp = await client.post(
+        f"/api/v1/issues/{issue_key}/transitions",
+        json={"to_state": "Done"},
+    )
+    assert t2_done_resp.status_code == 422, t2_done_resp.text
+    assert t2_done_resp.json()["code"] in ("HOOK_TIMEOUT", "SYNC_HOOK_BUDGET_EXCEEDED")
+
+    await create_hook(
+        api_env.seed,
+        api_env.workspace_id,
+        proj_id,
+        admin.id,
+        to_state_id=in_prog_id,
+        from_state_id=None,
+        sort_rank="10",
+        name="timeout_open_in_prog",
         hook_kind="sync_validator",
         fail_mode="fail_open_warn",
         wasm_module_sha256=loop_sha,
@@ -662,11 +685,11 @@ async def test_case_6_boundary_timeout_fail_open_wildcard_disabled(
 
     t2_resp = await client.post(
         f"/api/v1/issues/{issue_key}/transitions",
-        json={"to_state": "Done"},
+        json={"to_state": "In Progress"},
     )
     assert t2_resp.status_code == 200, t2_resp.text
     assert t2_resp.json()["status"] == "approved"
-    assert t2_resp.json()["state"] == "Done"
+    assert t2_resp.json()["state"] == "In Progress"
 
     # (c) Wildcard hook (from_state_id IS NULL) applies from any state
     await api_env.seed.execute(text("UPDATE workflow_transition_hooks SET is_enabled = FALSE"))
@@ -1472,6 +1495,7 @@ async def test_transition_mutator_fail_open_warn(
     client = as_principal(admin)
 
     states = await _get_states(api_env.seed, proj_id)
+    in_prog_id = states["In Progress"]
     done_id = states["Done"]
 
     resp = await client.post(
@@ -1491,10 +1515,24 @@ async def test_transition_mutator_fail_open_warn(
         api_env.workspace_id,
         proj_id,
         admin.id,
+        to_state_id=in_prog_id,
+        from_state_id=None,
+        sort_rank="10",
+        name="fow_mutator_in_prog",
+        hook_kind="sync_mutator",
+        wasm_module_sha256=real_sha,
+        allowed_mutable_fields=["labels"],
+        fail_mode="fail_open_warn",
+    )
+    await create_hook(
+        api_env.seed,
+        api_env.workspace_id,
+        proj_id,
+        admin.id,
         to_state_id=done_id,
         from_state_id=None,
         sort_rank="10",
-        name="fow_mutator",
+        name="fow_mutator_done",
         hook_kind="sync_mutator",
         wasm_module_sha256=real_sha,
         allowed_mutable_fields=["labels"],
@@ -1507,7 +1545,14 @@ async def test_transition_mutator_fail_open_warn(
 
     monkeypatch.setattr(TierAWasmRunner, "run_sync", mock_run_disallowed_mut)
 
-    resp_fow = await client.post(f"/api/v1/issues/{key}/transitions", json={"to_state": "Done"})
-    # Since failure_policy is fail_open_warn, transition succeeds (200) despite disallowed mutation
+    # On non-completed state (In Progress), fail_open_warn logs warning and succeeds (200)
+    resp_fow = await client.post(
+        f"/api/v1/issues/{key}/transitions", json={"to_state": "In Progress"}
+    )
     assert resp_fow.status_code == 200
-    assert resp_fow.json()["state"] == "Done"
+    assert resp_fow.json()["state"] == "In Progress"
+
+    # On completed state (Done), fail_open_warn MUST fail closed (422 HOOK_MUTATION_NOT_ALLOWED)
+    resp_done = await client.post(f"/api/v1/issues/{key}/transitions", json={"to_state": "Done"})
+    assert resp_done.status_code == 422
+    assert resp_done.json()["code"] == "HOOK_MUTATION_NOT_ALLOWED"

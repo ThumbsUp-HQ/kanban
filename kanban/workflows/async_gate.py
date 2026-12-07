@@ -7,11 +7,12 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import hmac
 import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import ProgrammingError
 
 from database.models.agent_definition import AgentDefinition
@@ -38,6 +39,7 @@ from kanban.workflows.gate_types import (
     LinkSpec,
     resolve_effective_gate_timeout_ms,
 )
+from kanban.workflows.manifest import compute_hook_manifest_sha256
 from kanban.workflows.mutations import apply_field_updates, validate_field_updates
 from kanban.workflows.transcripts import (
     build_transcript_api_url,
@@ -230,6 +232,163 @@ async def _ensure_agent_acl_and_role_best_effort(
         )
 
 
+def _is_valid_hook_manifest(hook: WorkflowTransitionHook) -> bool:
+    """Verify compute_hook_manifest_sha256 matches persisted hook.manifest_sha256."""
+    if not hook.manifest_sha256:
+        return False
+    recomputed = compute_hook_manifest_sha256(
+        hook_kind=hook.hook_kind,
+        wasm_module_sha256=hook.wasm_module_sha256,
+        agent_definition_id=hook.agent_definition_id,
+        allowed_mutable_fields=hook.allowed_mutable_fields,
+        failure_policy=hook.failure_policy,
+        from_state_id=hook.from_state_id,
+        to_state_id=hook.to_state_id,
+    )
+    return hmac.compare_digest(recomputed, bytes(hook.manifest_sha256))
+
+
+async def _reject_manifest_mismatch(
+    session: AsyncSession,
+    *,
+    execution: WorkflowTransitionExecution,
+    issue: Issue,
+    hook: WorkflowTransitionHook,
+    invocation: WorkflowHookInvocation | None = None,
+) -> None:
+    """Fail closed on agent_interceptor manifest mismatch and raise HOOK_MANIFEST_MISMATCH."""
+    now = dt.datetime.now(dt.UTC)
+    reason = f"Cryptographic manifest mismatch on hook '{hook.name}'"
+    if invocation is not None:
+        invocation.status = "error"
+        invocation.error_code = "HOOK_MANIFEST_MISMATCH"
+        invocation.completed_at = now
+    else:
+        err_inv = WorkflowHookInvocation(
+            id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+            workspace_id=execution.workspace_id,
+            execution_id=execution.id,
+            hook_id=hook.id,
+            hook_kind=hook.hook_kind,
+            status="error",
+            error_code="HOOK_MANIFEST_MISMATCH",
+            started_at=now,
+            completed_at=now,
+            duration_us=0,
+        )
+        session.add(err_inv)
+    execution.status = "rejected"
+    execution.verdict_json = {
+        "decision": "reject",
+        "reason": reason,
+        "code": "HOOK_MANIFEST_MISMATCH",
+    }
+    execution.completed_at = now
+    issue.pending_transition_exec_id = None
+    await session.flush()
+    raise ProblemException(
+        code="HOOK_MANIFEST_MISMATCH",
+        status=422,
+        title="Hook Manifest Mismatch",
+        detail=reason,
+        extra={"hook_name": hook.name},
+    )
+
+
+async def _find_next_agent_hooks(
+    session: AsyncSession,
+    execution: WorkflowTransitionExecution,
+    current_hook: WorkflowTransitionHook,
+) -> list[WorkflowTransitionHook]:
+    """Query remaining enabled agent_interceptor hooks matching execution's transition."""
+    remaining_stmt = (
+        select(WorkflowTransitionHook)
+        .where(
+            WorkflowTransitionHook.project_id == execution.project_id,
+            WorkflowTransitionHook.to_state_id == execution.to_state_id,
+            WorkflowTransitionHook.is_enabled.is_(True),
+            WorkflowTransitionHook.hook_kind == "agent_interceptor",
+            or_(
+                WorkflowTransitionHook.from_state_id == execution.from_state_id,
+                WorkflowTransitionHook.from_state_id.is_(None),
+            ),
+        )
+        .order_by(WorkflowTransitionHook.sort_rank.collate("C"), WorkflowTransitionHook.id)
+    )
+    all_agent_hooks = list((await session.execute(remaining_stmt)).scalars().all())
+    current_key = (current_hook.sort_rank, str(current_hook.id))
+    return [h for h in all_agent_hooks if (h.sort_rank, str(h.id)) > current_key]
+
+
+async def _open_next_agent_invocation(
+    session: AsyncSession,
+    *,
+    execution: WorkflowTransitionExecution,
+    issue: Issue,
+    next_hook: WorkflowTransitionHook,
+    now: dt.datetime,
+) -> WorkflowTransitionExecution:
+    """Verify next agent hook manifest and dispatch its running invocation."""
+    if not _is_valid_hook_manifest(next_hook):
+        await _reject_manifest_mismatch(
+            session,
+            execution=execution,
+            issue=issue,
+            hook=next_hook,
+        )
+
+    next_agent_def = (
+        await session.get(AgentDefinition, next_hook.agent_definition_id)
+        if next_hook.agent_definition_id
+        else None
+    )
+    if next_agent_def and next_agent_def.principal_id is not None:
+        await _ensure_agent_acl_and_role(
+            session=session,
+            workspace_id=execution.workspace_id,
+            project_id=execution.project_id,
+            issue_id=issue.id,
+            principal_id=next_agent_def.principal_id,
+        )
+    project = await session.get(Project, execution.project_id)
+    proj_timeout = project.default_gate_timeout_ms if project else None
+    next_timeout = resolve_effective_gate_timeout_ms(
+        hook_timeout_ms=next_hook.timeout_ms,
+        project_default_timeout_ms=proj_timeout,
+        agent_timeout_ms=next_agent_def.timeout_ms if next_agent_def else None,
+    )
+    next_deadline = now + dt.timedelta(milliseconds=next_timeout)
+
+    next_inv = WorkflowHookInvocation(
+        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+        workspace_id=execution.workspace_id,
+        execution_id=execution.id,
+        hook_id=next_hook.id,
+        hook_kind="agent_interceptor",
+        status="running",
+        started_at=now,
+        deadline_at=next_deadline,
+        output_json={"deadline_at": next_deadline.isoformat()},
+    )
+    session.add(next_inv)
+    await session.flush()
+
+    await enqueue_outbox_event(
+        session=session,
+        workspace_id=execution.workspace_id,
+        project_id=execution.project_id,
+        object_id=issue.id,
+        topic=GateEventType.DISPATCH,
+        payload={
+            "execution_id": str(execution.id),
+            "hook_id": str(next_hook.id),
+            "agent_definition_id": str(next_hook.agent_definition_id),
+            "deadline_at": next_deadline.isoformat(),
+        },
+    )
+    return execution
+
+
 class AgentGateDispatcher:
     """Dispatches asynchronous AI/CLI agent transition helpers (KB-P5-18)."""
 
@@ -244,16 +403,12 @@ class AgentGateDispatcher:
         del caller
         now = dt.datetime.now(dt.UTC)
 
-        # 1. Put execution in pending_async status
-        execution.status = "pending_async"
-
-        # 2. Lock and set hold on issue
+        # 1. Lock issue
         issue = await session.get(Issue, execution.issue_id, with_for_update=True)
         if issue is None:  # pragma: no cover
             not_found()
-        issue.pending_transition_exec_id = execution.id
 
-        # 3. Order agent hooks by sort_rank COLLATE "C", id
+        # 2. Order agent hooks by sort_rank COLLATE "C", id and verify cryptographic manifests
         agent_hooks = sorted(
             [h for h in hooks if h.hook_kind == "agent_interceptor"],
             key=lambda h: (h.sort_rank, str(h.id)),
@@ -261,6 +416,19 @@ class AgentGateDispatcher:
         if not agent_hooks:  # pragma: no cover
             msg = "No agent_interceptor hooks provided to AgentGateDispatcher"
             raise ValueError(msg)
+
+        for agent_hook in agent_hooks:
+            if not _is_valid_hook_manifest(agent_hook):
+                await _reject_manifest_mismatch(
+                    session,
+                    execution=execution,
+                    issue=issue,
+                    hook=agent_hook,
+                )
+
+        # 3. Put execution in pending_async status and set hold on issue
+        execution.status = "pending_async"
+        issue.pending_transition_exec_id = execution.id
 
         first_hook = agent_hooks[0]
 
@@ -528,6 +696,15 @@ class GateCoordinator:
         if hook is None:  # pragma: no cover
             not_found()
 
+        if not _is_valid_hook_manifest(hook):
+            await _reject_manifest_mismatch(
+                session,
+                execution=execution,
+                issue=issue,
+                hook=hook,
+                invocation=invocation,
+            )
+
         agent_def = (
             await session.get(AgentDefinition, hook.agent_definition_id)
             if hook.agent_definition_id
@@ -712,23 +889,7 @@ class GateCoordinator:
 
         # 5. Handle APPROVE verdict
         # Check if more agent hooks exist sequentially
-        remaining_stmt = (
-            select(WorkflowTransitionHook)
-            .where(
-                WorkflowTransitionHook.project_id == execution.project_id,
-                WorkflowTransitionHook.to_state_id == execution.to_state_id,
-                WorkflowTransitionHook.is_enabled.is_(True),
-                WorkflowTransitionHook.hook_kind == "agent_interceptor",
-            )
-            .order_by(WorkflowTransitionHook.sort_rank.collate("C"), WorkflowTransitionHook.id)
-        )
-        all_agent_hooks = list((await session.execute(remaining_stmt)).scalars().all())
-        current_rank = hook.sort_rank
-        current_id_str = str(hook.id)
-
-        next_hooks = [
-            h for h in all_agent_hooks if (h.sort_rank, str(h.id)) > (current_rank, current_id_str)
-        ]
+        next_hooks = await _find_next_agent_hooks(session, execution, hook)
 
         if next_hooks:
             # More agent hooks remain: mark current allowed and open next invocation
@@ -742,57 +903,13 @@ class GateCoordinator:
                 "verdict_sha256": verdict_hex,
             }
 
-            next_hook = next_hooks[0]
-            next_agent_def = (
-                await session.get(AgentDefinition, next_hook.agent_definition_id)
-                if next_hook.agent_definition_id
-                else None
+            return await _open_next_agent_invocation(
+                session,
+                execution=execution,
+                issue=issue,
+                next_hook=next_hooks[0],
+                now=now,
             )
-            if next_agent_def and next_agent_def.principal_id is not None:
-                await _ensure_agent_acl_and_role(
-                    session=session,
-                    workspace_id=execution.workspace_id,
-                    project_id=execution.project_id,
-                    issue_id=issue.id,
-                    principal_id=next_agent_def.principal_id,
-                )
-            project = await session.get(Project, execution.project_id)
-            proj_timeout = project.default_gate_timeout_ms if project else None
-            next_timeout = resolve_effective_gate_timeout_ms(
-                hook_timeout_ms=next_hook.timeout_ms,
-                project_default_timeout_ms=proj_timeout,
-                agent_timeout_ms=next_agent_def.timeout_ms if next_agent_def else None,
-            )
-            next_deadline = now + dt.timedelta(milliseconds=next_timeout)
-
-            next_inv = WorkflowHookInvocation(
-                id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
-                workspace_id=execution.workspace_id,
-                execution_id=execution.id,
-                hook_id=next_hook.id,
-                hook_kind="agent_interceptor",
-                status="running",
-                started_at=now,
-                deadline_at=next_deadline,
-                output_json={"deadline_at": next_deadline.isoformat()},
-            )
-            session.add(next_inv)
-            await session.flush()
-
-            await enqueue_outbox_event(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                object_id=issue.id,
-                topic=GateEventType.DISPATCH,
-                payload={
-                    "execution_id": str(execution.id),
-                    "hook_id": str(next_hook.id),
-                    "agent_definition_id": str(next_hook.agent_definition_id),
-                    "deadline_at": next_deadline.isoformat(),
-                },
-            )
-            return execution
 
         # 6. Last agent hook approved: check TOCTOU invariants
         current_desc_bytes = (issue.description_markdown or "").encode("utf-8")
@@ -1174,6 +1291,10 @@ class GateCoordinator:
         if hook is None:  # pragma: no cover
             not_found()
 
+        if not _is_valid_hook_manifest(hook):
+            effective_code = "HOOK_MANIFEST_MISMATCH"
+            detail = f"Cryptographic manifest mismatch on hook '{hook.name}'"
+
         agent_def = (
             await session.get(AgentDefinition, hook.agent_definition_id)
             if hook.agent_definition_id
@@ -1226,77 +1347,16 @@ class GateCoordinator:
             )
 
             # Check if more agent hooks exist sequentially
-            remaining_stmt = (
-                select(WorkflowTransitionHook)
-                .where(
-                    WorkflowTransitionHook.project_id == execution.project_id,
-                    WorkflowTransitionHook.to_state_id == execution.to_state_id,
-                    WorkflowTransitionHook.is_enabled.is_(True),
-                    WorkflowTransitionHook.hook_kind == "agent_interceptor",
-                )
-                .order_by(WorkflowTransitionHook.sort_rank.collate("C"), WorkflowTransitionHook.id)
-            )
-            all_agent_hooks = list((await session.execute(remaining_stmt)).scalars().all())
-            current_rank = hook.sort_rank
-            current_id_str = str(hook.id)
-            next_hooks = [
-                h
-                for h in all_agent_hooks
-                if (h.sort_rank, str(h.id)) > (current_rank, current_id_str)
-            ]
+            next_hooks = await _find_next_agent_hooks(session, execution, hook)
 
             if next_hooks:
-                next_hook = next_hooks[0]
-                next_agent_def = (
-                    await session.get(AgentDefinition, next_hook.agent_definition_id)
-                    if next_hook.agent_definition_id
-                    else None
+                return await _open_next_agent_invocation(
+                    session,
+                    execution=execution,
+                    issue=issue,
+                    next_hook=next_hooks[0],
+                    now=now,
                 )
-                if next_agent_def and next_agent_def.principal_id is not None:
-                    await _ensure_agent_acl_and_role(
-                        session=session,
-                        workspace_id=execution.workspace_id,
-                        project_id=execution.project_id,
-                        issue_id=issue.id,
-                        principal_id=next_agent_def.principal_id,
-                    )
-                project = await session.get(Project, execution.project_id)
-                proj_timeout = project.default_gate_timeout_ms if project else None
-                next_timeout = resolve_effective_gate_timeout_ms(
-                    hook_timeout_ms=next_hook.timeout_ms,
-                    project_default_timeout_ms=proj_timeout,
-                    agent_timeout_ms=next_agent_def.timeout_ms if next_agent_def else None,
-                )
-                next_deadline = now + dt.timedelta(milliseconds=next_timeout)
-
-                next_inv = WorkflowHookInvocation(
-                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
-                    workspace_id=execution.workspace_id,
-                    execution_id=execution.id,
-                    hook_id=next_hook.id,
-                    hook_kind="agent_interceptor",
-                    status="running",
-                    started_at=now,
-                    deadline_at=next_deadline,
-                    output_json={"deadline_at": next_deadline.isoformat()},
-                )
-                session.add(next_inv)
-                await session.flush()
-
-                await enqueue_outbox_event(
-                    session=session,
-                    workspace_id=execution.workspace_id,
-                    project_id=execution.project_id,
-                    object_id=issue.id,
-                    topic=GateEventType.DISPATCH,
-                    payload={
-                        "execution_id": str(execution.id),
-                        "hook_id": str(next_hook.id),
-                        "agent_definition_id": str(next_hook.agent_definition_id),
-                        "deadline_at": next_deadline.isoformat(),
-                    },
-                )
-                return execution
 
             # Last hook with fail_open_warn -> check TOCTOU and commit
             current_desc_bytes = (issue.description_markdown or "").encode("utf-8")
@@ -1653,6 +1713,7 @@ _FAIL_CLOSED_SECURITY_CODES: Final[frozenset[str]] = frozenset(
         "TOOL_NOT_PERMITTED",
         "TOOL_LOOP_LIMIT_EXCEEDED",
         "MCP_CALL_CAP_EXCEEDED",
+        "HOOK_MANIFEST_MISMATCH",
         "HOOK_MUTATION_NOT_ALLOWED",
         "EGRESS_DENIED",
         "POLICY_ERROR",
