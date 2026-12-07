@@ -1,0 +1,1073 @@
+diff --git a/agent/remote_runner/cli.py b/agent/remote_runner/cli.py
+index 5816c97e..26231468 100644
+--- a/agent/remote_runner/cli.py
++++ b/agent/remote_runner/cli.py
+@@ -29,7 +29,6 @@ from cryptography.x509.oid import NameOID
+ from agent.remote_runner.config import (
+     KeyPermissionsError,
+     RunnerConfig,
+-    has_control_chars,
+     load_runner_config,
+     validate_key_permissions,
+ )
+@@ -82,22 +81,14 @@ def _toml_str(value: str) -> str:
+ 
+ 
+ def _resolve_absolute_wss_url(server_url: str, raw_wss_url: str) -> str:
+-    """Validate and resolve a runner WebSocket URL to an absolute ws:// or wss:// URI."""
+-    candidate = raw_wss_url.strip()
+-    if not candidate:
++    """Validate and resolve a runner WebSocket URL strictly to an absolute wss:// URI."""
++    candidate = RunnerConfig.validate_wss_url(raw_wss_url)
++    if candidate is None or not candidate:
+         msg = "Enrollment response missing valid wss_url"
+         raise ValueError(msg)
+-    if has_control_chars(candidate):
+-        msg = "Invalid control character in enrollment wss_url"
+-        raise ValueError(msg)
+     if candidate.startswith("/"):
+         base = RunnerConfig._derive_ws_base(server_url)  # noqa: SLF001
+         return f"{base}{candidate}"
+-    if candidate.startswith(("http://", "https://")):
+-        return RunnerConfig._derive_ws_base(candidate)  # noqa: SLF001
+-    if not candidate.startswith(("ws://", "wss://")):
+-        msg = f"Invalid wss_url scheme in enrollment response: {candidate!r}"
+-        raise ValueError(msg)
+     return candidate
+ 
+ 
+@@ -202,6 +193,71 @@ def default_runner_config_path() -> Path:
+     return state_dir / "runner.toml"
+ 
+ 
++def _build_and_write_configs(
++    state_dir: Path,
++    enrollment_meta: dict[str, str],
++    server_ca_src: Path | None,
++) -> Path:
++    """Validate and atomically write runner.toml and config.yaml with separated server CA."""
++    cert_path = state_dir / "client.crt"
++    key_path = state_dir / "client.key"
++    ca_pem_path = state_dir / "ca.pem"
++    runner_id = enrollment_meta["runner_id"]
++    server_url = enrollment_meta["server_url"]
++    wss_url = enrollment_meta["wss_url"]
++    pool_slug = enrollment_meta["pool_slug"]
++
++    if server_ca_src is not None:
++        explicit_ca_path = state_dir / "server-ca.pem"
++        _write_secure_file(explicit_ca_path, server_ca_src.read_bytes(), mode=0o600)
++        server_ca_path: Path | None = explicit_ca_path
++        tls_use_system_ca = False
++    else:
++        server_ca_path = None
++        tls_use_system_ca = True
++
++    toml_lines = [
++        f"runner_id = {_toml_str(runner_id)}",
++        f"server_url = {_toml_str(server_url)}",
++        f"wss_url = {_toml_str(wss_url)}",
++        f"cert_path = {_toml_str(str(cert_path))}",
++        f"key_path = {_toml_str(str(key_path))}",
++        f"ca_cert_path = {_toml_str(str(ca_pem_path))}",
++        *(
++            [f"tls_ca_cert_path = {_toml_str(str(server_ca_path))}"]
++            if server_ca_path is not None
++            else []
++        ),
++        f"tls_use_system_ca = {'true' if tls_use_system_ca else 'false'}",
++        "allowed_repos = []",
++        f"pool_slug = {_toml_str(pool_slug)}",
++    ]
++    toml_content = "\n".join(toml_lines) + "\n"
++    RunnerConfig.model_validate(tomllib.loads(toml_content))
++
++    runner_toml_path = state_dir / "runner.toml"
++    _write_secure_file(runner_toml_path, toml_content, mode=0o600)
++
++    config_dict: dict[str, Any] = {
++        "runner_id": runner_id,
++        "server_url": server_url,
++        "pool_slug": pool_slug,
++        "client_cert_path": str(cert_path),
++        "client_key_path": str(key_path),
++        "ca_cert_path": str(ca_pem_path),
++        "tls_use_system_ca": tls_use_system_ca,
++        "wss_url": wss_url,
++        "state_dir": str(state_dir),
++        "max_concurrency": 1,
++        "capabilities": {},
++        "repo_mounts": {},
++    }
++    if server_ca_path is not None:
++        config_dict["tls_ca_cert_path"] = str(server_ca_path)
++    _write_secure_file(state_dir / "config.yaml", yaml.safe_dump(config_dict), mode=0o600)
++    return runner_toml_path
++
++
+ def enroll_runner(  # noqa: PLR0913
+     server_url: str,
+     enrollment_token: str,
+@@ -217,18 +273,24 @@ def enroll_runner(  # noqa: PLR0913
+         msg = "Enrollment token is empty"
+         raise ValueError(msg)
+     RunnerConfig.validate_pool_slug(pool_slug)
+-    if has_control_chars(server_url):
+-        msg = "Invalid control character in server_url"
+-        raise ValueError(msg)
++    validated_server_url = RunnerConfig.validate_server_url(server_url)
+     if state_dir.is_symlink():
+         msg = f"Runner state directory must not be a symlink: {state_dir}"
+         raise KeyPermissionsError(msg)
+ 
++    if ca_cert_path is not None:
++        if not ca_cert_path.is_file():
++            msg = f"Explicit CA certificate file not found: {ca_cert_path}"
++            raise FileNotFoundError(msg)
++        verify: Any = str(ca_cert_path)
++    else:
++        verify = True
++
+     host = hostname or socket.gethostname()
+     key_pem, csr_pem = _generate_ecdsa_key_and_csr(host)
+ 
+     # Submit CSR to enrollment endpoint
+-    base_url = server_url.rstrip("/")
++    base_url = validated_server_url.rstrip("/")
+     enroll_url = f"{base_url}/api/v1/agent-runners/enroll"
+     payload = {
+         "enrollment_token": token,
+@@ -237,7 +299,6 @@ def enroll_runner(  # noqa: PLR0913
+         "capabilities": {"os": sys.platform, "python": sys.version.split()[0]},
+     }
+ 
+-    verify: Any = str(ca_cert_path) if ca_cert_path and ca_cert_path.exists() else True
+     if client is not None:
+         resp = client.post(enroll_url, json=payload)
+     else:
+@@ -249,7 +310,7 @@ def enroll_runner(  # noqa: PLR0913
+         raise RuntimeError(msg)
+ 
+     runner_id, client_cert_pem, ca_cert_pem, wss_url = _parse_enrollment_response(
+-        resp.json(), server_url
++        resp.json(), validated_server_url
+     )
+ 
+     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+@@ -259,44 +320,21 @@ def enroll_runner(  # noqa: PLR0913
+     ca_pem_path = state_dir / "ca.pem"
+     ca_crt_path = state_dir / "ca.crt"
+ 
+-    # Validate generated runner.toml before persisting any key/cert/config files.
+-    toml_lines = [
+-        f"runner_id = {_toml_str(runner_id)}",
+-        f"server_url = {_toml_str(server_url)}",
+-        f"wss_url = {_toml_str(wss_url)}",
+-        f"cert_path = {_toml_str(str(cert_path))}",
+-        f"key_path = {_toml_str(str(key_path))}",
+-        f"ca_cert_path = {_toml_str(str(ca_pem_path))}",
+-        "allowed_repos = []",
+-        f"pool_slug = {_toml_str(pool_slug)}",
+-    ]
+-    toml_content = "\n".join(toml_lines) + "\n"
+-    RunnerConfig.model_validate(tomllib.loads(toml_content))
+-
+     _write_secure_file(key_path, key_pem, mode=0o600)
+     _write_secure_file(cert_path, client_cert_pem, mode=0o644)
+     _write_secure_file(ca_pem_path, ca_cert_pem, mode=0o600)
+     _write_secure_file(ca_crt_path, ca_cert_pem, mode=0o644)
+ 
+-    runner_toml_path = state_dir / "runner.toml"
+-    _write_secure_file(runner_toml_path, toml_content, mode=0o600)
+-
+-    # Also generate config.yaml for backwards compatibility with runner_id & absolute wss_url
+-    config_dict = {
+-        "runner_id": runner_id,
+-        "server_url": server_url,
+-        "pool_slug": pool_slug,
+-        "client_cert_path": str(cert_path),
+-        "client_key_path": str(key_path),
+-        "ca_cert_path": str(ca_pem_path),
+-        "wss_url": wss_url,
+-        "state_dir": str(state_dir),
+-        "max_concurrency": 1,
+-        "capabilities": {},
+-        "repo_mounts": {},
+-    }
+-    _write_secure_file(state_dir / "config.yaml", yaml.safe_dump(config_dict), mode=0o600)
+-    return runner_toml_path
++    return _build_and_write_configs(
++        state_dir,
++        {
++            "runner_id": runner_id,
++            "server_url": validated_server_url,
++            "wss_url": wss_url,
++            "pool_slug": pool_slug,
++        },
++        ca_cert_path,
++    )
+ 
+ 
+ def run_daemon(config_path: Path) -> int:
+diff --git a/agent/remote_runner/config.py b/agent/remote_runner/config.py
+index 6b373fb6..f2f1298e 100644
+--- a/agent/remote_runner/config.py
++++ b/agent/remote_runner/config.py
+@@ -9,6 +9,7 @@ import re
+ import stat
+ import sys
+ import tomllib
++import urllib.parse
+ import uuid  # noqa: TC003
+ from pathlib import Path
+ from typing import Any, Final
+@@ -129,6 +130,8 @@ class RunnerConfig(BaseModel):
+ 
+     runner_id: uuid.UUID | None = None
+     wss_url: str | None = None
++    tls_ca_cert_path: Path | None = None
++    tls_use_system_ca: bool = False
+     state_dir: Path | None = None
+     max_concurrency: int = Field(default=1, ge=1, le=8)
+     capabilities: dict[str, Any] = Field(default_factory=dict)
+@@ -149,11 +152,12 @@ class RunnerConfig(BaseModel):
+         elif self.key_path is None and self.client_key_path is not None:
+             self.key_path = self.client_key_path
+ 
+-        if (
+-            self.client_cert_path is None
+-            or self.client_key_path is None
+-            or self.ca_cert_path is None
+-        ):
++        has_trust_source = (
++            self.ca_cert_path is not None
++            or self.tls_ca_cert_path is not None
++            or self.tls_use_system_ca
++        )
++        if self.client_cert_path is None or self.client_key_path is None or not has_trust_source:
+             msg = "Missing required certificate or key paths"
+             raise ValueError(msg)
+         return self
+@@ -167,38 +171,59 @@ class RunnerConfig(BaseModel):
+             raise ValueError(msg)
+         return v
+ 
+-    @field_validator("server_url", "wss_url")
++    @field_validator("server_url")
++    @classmethod
++    def validate_server_url(cls, v: str) -> str:
++        """Enforce https:// scheme (reject cleartext http://, ws://, or bare hosts)."""
++        if has_control_chars(v):
++            msg = "Runner server_url must not contain control characters"
++            raise ValueError(msg)
++        cleaned = v.strip()
++        parsed = urllib.parse.urlsplit(cleaned)
++        if parsed.scheme.lower() != "https" or not parsed.netloc:
++            msg = (
++                f"Invalid server_url {v!r}: strict TLS requires an absolute https:// URL "
++                "(cleartext http:// is forbidden)"
++            )
++            raise ValueError(msg)
++        return cleaned
++
++    @field_validator("wss_url")
+     @classmethod
+-    def validate_no_control_chars(cls, v: str | None) -> str | None:
+-        """Reject ASCII control characters in runner endpoint URLs."""
++    def validate_wss_url(cls, v: str | None) -> str | None:
++        """Enforce wss:// scheme or relative path (reject cleartext ws:// or http://)."""
+         if v is None:
+             return None
+         if has_control_chars(v):
+-            msg = "Runner URL must not contain control characters"
++            msg = "Runner wss_url must not contain control characters"
+             raise ValueError(msg)
+-        return v
++        cleaned = v.strip()
++        if cleaned.startswith("/") and not cleaned.startswith("//"):
++            return cleaned
++        parsed = urllib.parse.urlsplit(cleaned)
++        if parsed.scheme.lower() != "wss" or not parsed.netloc:
++            msg = (
++                f"Invalid wss_url {v!r}: strict TLS requires an absolute wss:// URL "
++                "or root-relative path (cleartext ws:// and http:// are forbidden)"
++            )
++            raise ValueError(msg)
++        return cleaned
+ 
+     @staticmethod
+     def _derive_ws_base(server_url: str) -> str:
+-        base = server_url.strip().rstrip("/")
+-        if base.startswith("http://"):
+-            return "ws://" + base[len("http://") :]
+-        if base.startswith("https://"):
+-            return "wss://" + base[len("https://") :]
+-        if base.startswith(("ws://", "wss://")):
+-            return base
+-        return "wss://" + base
++        validated = RunnerConfig.validate_server_url(server_url).rstrip("/")
++        return "wss://" + validated[len("https://") :]
+ 
+     def resolve_wss_url(self) -> str:
+-        """Resolve full outbound WebSocket URL from server_url or explicit wss_url."""
++        """Resolve full outbound wss:// WebSocket URL (rejecting cleartext downgrades)."""
++        ws_base = self._derive_ws_base(self.server_url)
+         if self.wss_url:
+-            candidate = self.wss_url.strip()
+-            if candidate.startswith("/"):
+-                return f"{self._derive_ws_base(self.server_url)}{candidate}"
+-            if candidate.startswith(("http://", "https://")):
+-                return self._derive_ws_base(candidate)
+-            return candidate
+-        return f"{self._derive_ws_base(self.server_url)}/api/v1/agent-runners/ws"
++            candidate = self.validate_wss_url(self.wss_url)
++            if candidate is not None:
++                if candidate.startswith("/"):
++                    return f"{ws_base}{candidate}"
++                return candidate
++        return f"{ws_base}/api/v1/agent-runners/ws"
+ 
+ 
+ def validate_runner_config(config: RunnerConfig) -> None:
+diff --git a/agent/remote_runner/daemon.py b/agent/remote_runner/daemon.py
+index 1680556d..0b6635b9 100644
+--- a/agent/remote_runner/daemon.py
++++ b/agent/remote_runner/daemon.py
+@@ -100,28 +100,46 @@ class RunnerDaemon:
+         self._reconnect_attempts = 0
+ 
+     def build_ssl_context(self) -> ssl.SSLContext:
+-        """Build strict TLS 1.3 client SSLContext with pinned CA and client cert/key."""
++        """Build strict TLS 1.3 client SSLContext with fail-closed CA/cert/key validation."""
++        tls_ca_path = self.config.tls_ca_cert_path
++        ca_path = self.config.ca_cert_path
++        cert_path = self.config.client_cert_path or self.config.cert_path
++        key_path = self.config.client_key_path or self.config.key_path
++
++        if cert_path is None or not cert_path.is_file():
++            msg = f"Client certificate file not found: {cert_path}"
++            raise FileNotFoundError(msg)
++        if key_path is None or not key_path.is_file():
++            msg = f"Client private key file not found: {key_path}"
++            raise FileNotFoundError(msg)
++        validate_key_permissions(key_path)
++
++        if ca_path is not None and not ca_path.is_file():
++            msg = f"CA certificate file not found: {ca_path}"
++            raise FileNotFoundError(msg)
++
+         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+         ctx.verify_mode = ssl.CERT_REQUIRED
+         ctx.check_hostname = True
+ 
+-        ca_path = self.config.ca_cert_path
+-        cert_path = self.config.client_cert_path or self.config.cert_path
+-        key_path = self.config.client_key_path or self.config.key_path
+-
+-        if ca_path is not None and ca_path.exists():
++        if tls_ca_path is not None:
++            if not tls_ca_path.is_file():
++                msg = f"Server TLS CA certificate file not found: {tls_ca_path}"
++                raise FileNotFoundError(msg)
++            ctx.load_verify_locations(cafile=str(tls_ca_path))
++        elif self.config.tls_use_system_ca:
++            ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
++        else:
++            if ca_path is None or not ca_path.is_file():
++                msg = f"CA certificate file not found: {ca_path}"
++                raise FileNotFoundError(msg)
+             ctx.load_verify_locations(cafile=str(ca_path))
+-        if (
+-            cert_path is not None
+-            and cert_path.exists()
+-            and key_path is not None
+-            and key_path.exists()
+-        ):
+-            ctx.load_cert_chain(
+-                certfile=str(cert_path),
+-                keyfile=str(key_path),
+-            )
++
++        ctx.load_cert_chain(
++            certfile=str(cert_path),
++            keyfile=str(key_path),
++        )
+         return ctx
+ 
+     def compute_backoff(self, attempt: int) -> float:
+@@ -256,6 +274,9 @@ class RunnerDaemon:
+ 
+     async def _connect_and_run(self, wss_url: str, ssl_ctx: ssl.SSLContext) -> None:
+         """Establish mTLS WSS connection and handle messages until disconnected."""
++        if not wss_url.strip().lower().startswith("wss://"):
++            msg = f"Refusing non-wss WebSocket transport: {wss_url!r}"
++            raise ValueError(msg)
+         async with self.ws_connector(
+             wss_url,
+             ssl=ssl_ctx,
+diff --git a/agent/tests/remote_runner/test_config_and_enroll.py b/agent/tests/remote_runner/test_config_and_enroll.py
+index 1cc5f8b6..411742aa 100644
+--- a/agent/tests/remote_runner/test_config_and_enroll.py
++++ b/agent/tests/remote_runner/test_config_and_enroll.py
+@@ -45,9 +45,10 @@ def test_runner_config_defaults_and_validation(tmp_path: Path) -> None:
+     assert cfg.heartbeat_interval_s == 15.0
+     assert cfg.resolve_wss_url() == "wss://kanban.example.com/api/v1/agent-runners/ws"
+ 
+-    # URL resolution variations
++    # Cleartext http:// URL rejected (SEC-RUNNR-006)
+     cfg_http = cfg.model_copy(update={"server_url": "http://localhost:8000"})
+-    assert cfg_http.resolve_wss_url() == "ws://localhost:8000/api/v1/agent-runners/ws"
++    with pytest.raises(ValueError, match="https://"):
++        cfg_http.resolve_wss_url()
+ 
+     cfg_wss = cfg.model_copy(update={"wss_url": "wss://custom.internal/ws"})
+     assert cfg_wss.resolve_wss_url() == "wss://custom.internal/ws"
+@@ -289,19 +290,19 @@ def test_cli_subcommands_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
+ 
+ 
+ def test_runner_config_url_without_scheme(tmp_path: Path) -> None:
+-    """Test URL resolution when server_url lacks http/https prefix."""
++    """Test URL without https:// scheme is rejected fail-closed (SEC-RUNNR-006)."""
+     key_file = tmp_path / "client.key"
+     key_file.write_text("key")
+     key_file.chmod(0o600)
+ 
+-    cfg = RunnerConfig(
+-        server_url="kanban.internal",
+-        pool_slug="test-pool",
+-        client_cert_path=tmp_path / "client.crt",
+-        client_key_path=key_file,
+-        ca_cert_path=tmp_path / "ca.crt",
+-    )
+-    assert cfg.resolve_wss_url() == "wss://kanban.internal/api/v1/agent-runners/ws"
++    with pytest.raises(ValueError, match="https://"):
++        RunnerConfig(
++            server_url="kanban.internal",
++            pool_slug="test-pool",
++            client_cert_path=tmp_path / "client.crt",
++            client_key_path=key_file,
++            ca_cert_path=tmp_path / "ca.crt",
++        )
+ 
+     with pytest.raises(FileNotFoundError):
+         load_runner_config(tmp_path / "missing.yaml")
+diff --git a/agent/tests/remote_runner/test_daemon_e2e.py b/agent/tests/remote_runner/test_daemon_e2e.py
+index 26a96185..b0addfce 100644
+--- a/agent/tests/remote_runner/test_daemon_e2e.py
++++ b/agent/tests/remote_runner/test_daemon_e2e.py
+@@ -594,21 +594,28 @@ def test_daemon_key_permissions_refusal(tmp_path: Path) -> None:
+ 
+ 
+ def test_daemon_ssl_context_variations(tmp_path: Path) -> None:
+-    """Test build_ssl_context when CA or client cert paths are missing."""
++    """Test build_ssl_context fails closed with FileNotFoundError on missing cert or CA files."""
+     key_file = tmp_path / "client.key"
+     key_file.write_text("key")
+     key_file.chmod(0o600)
+ 
+-    cfg_no_ca = RunnerConfig(
++    cfg_no_cert = RunnerConfig(
+         server_url="https://localhost:8000",
+         pool_slug="pool-no-ca",
+         client_cert_path=tmp_path / "missing_client.crt",
+         client_key_path=key_file,
+         ca_cert_path=tmp_path / "missing_ca.crt",
+     )
++    daemon_no_cert = RunnerDaemon(cfg_no_cert)
++    with pytest.raises(FileNotFoundError):
++        daemon_no_cert.build_ssl_context()
++
++    cert_file = tmp_path / "client.crt"
++    cert_file.write_text("cert")
++    cfg_no_ca = cfg_no_cert.model_copy(update={"client_cert_path": cert_file})
+     daemon_no_ca = RunnerDaemon(cfg_no_ca)
+-    ctx = daemon_no_ca.build_ssl_context()
+-    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_3
++    with pytest.raises(FileNotFoundError):
++        daemon_no_ca.build_ssl_context()
+ 
+ 
+ @pytest.mark.enable_socket
+diff --git a/agent/tests/test_sec_runnr_005.py b/agent/tests/test_sec_runnr_005.py
+index 953076d5..1332cdb8 100644
+--- a/agent/tests/test_sec_runnr_005.py
++++ b/agent/tests/test_sec_runnr_005.py
+@@ -184,7 +184,7 @@ def test_sec_runnr_005_positive_enroll_and_compose_contract(tmp_path: Path) -> N
+                 "ca_cert_pem": "ca",
+                 "wss_url": "wss://kanban.internal/ws\nnsjail_bin=/tmp/evil",
+             },
+-            "Invalid control character",
++            "control characters",
+         ),
+         (
+             {
+@@ -193,7 +193,7 @@ def test_sec_runnr_005_positive_enroll_and_compose_contract(tmp_path: Path) -> N
+                 "ca_cert_pem": "ca",
+                 "wss_url": "javascript:alert(1)",
+             },
+-            "Invalid wss_url scheme",
++            "Invalid wss_url",
+         ),
+     ],
+ )
+@@ -229,7 +229,7 @@ def test_sec_runnr_005_toml_escaping_and_input_boundary_guards(tmp_path: Path) -
+             "runner_id": runner_id,
+             "client_cert_pem": "cert-pem",
+             "ca_cert_pem": "ca-pem",
+-            "wss_url": "https://ws.kanban.internal/ws",
++            "wss_url": "wss://ws.kanban.internal/ws",
+         }
+     )
+ 
+@@ -393,17 +393,25 @@ def test_sec_runnr_005_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
+ 
+     for server_url, raw_wss, expected in (
+         (
+-            "http://localhost:8000/",
++            "https://localhost:8443/",
+             "/api/v1/agent-runners/ws",
+-            "ws://localhost:8000/api/v1/agent-runners/ws",
++            "wss://localhost:8443/api/v1/agent-runners/ws",
+         ),
+         (
+             "https://kanban.example.com",
+             "/api/v1/agent-runners/ws",
+             "wss://kanban.example.com/api/v1/agent-runners/ws",
+         ),
+-        ("ws://broker.internal", None, "ws://broker.internal/api/v1/agent-runners/ws"),
+-        ("https://kanban.example.com", "http://alt.internal/ws", "ws://alt.internal/ws"),
++        (
++            "https://broker.internal",
++            None,
++            "wss://broker.internal/api/v1/agent-runners/ws",
++        ),
++        (
++            "https://kanban.example.com",
++            "wss://alt.internal/ws",
++            "wss://alt.internal/ws",
++        ),
+     ):
+         cfg = RunnerConfig(
+             server_url=server_url,
+diff --git a/agent/tests/test_sec_runnr_006.py b/agent/tests/test_sec_runnr_006.py
+new file mode 100644
+index 00000000..81fdb526
+--- /dev/null
++++ b/agent/tests/test_sec_runnr_006.py
+@@ -0,0 +1,515 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security & regression tests for KAN-762 (SEC-RUNNR-006): TLS, wss:// & CA separation."""
++
++from __future__ import annotations
++
++import ipaddress
++import ssl
++import uuid
++from concurrent.futures import ThreadPoolExecutor
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++
++import httpx
++import pytest
++import websockets
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec
++from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
++
++from agent.remote_runner.cli import enroll_runner
++from agent.remote_runner.config import RunnerConfig, load_runner_config
++from agent.remote_runner.daemon import RunnerDaemon
++from agent.testing.fixtures import FixtureCLIRunner, FixtureLLMProvider
++
++_REPO_ROOT = Path(__file__).resolve().parents[2]
++
++
++def _make_ca_and_leaf(
++    *,
++    ca_cn: str,
++    leaf_cn: str,
++    san_localhost: bool = False,
++    eku: x509.ObjectIdentifier,
++) -> tuple[str, str, bytes]:
++    """Generate a self-signed CA cert PEM and signed leaf cert/key PEMs."""
++    now = datetime.now(UTC)
++    ca_key = ec.generate_private_key(ec.SECP256R1())
++    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ca_cn)])
++    ca_cert = (
++        x509.CertificateBuilder()
++        .subject_name(ca_name)
++        .issuer_name(ca_name)
++        .public_key(ca_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - timedelta(days=1))
++        .not_valid_after(now + timedelta(days=30))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
++        .sign(ca_key, hashes.SHA256())
++    )
++
++    leaf_key = ec.generate_private_key(ec.SECP256R1())
++    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, leaf_cn)])
++    builder = (
++        x509.CertificateBuilder()
++        .subject_name(leaf_name)
++        .issuer_name(ca_cert.subject)
++        .public_key(leaf_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - timedelta(days=1))
++        .not_valid_after(now + timedelta(days=30))
++        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
++        .add_extension(x509.ExtendedKeyUsage([eku]), critical=False)
++    )
++    if san_localhost:
++        builder = builder.add_extension(
++            x509.SubjectAlternativeName(
++                [
++                    x509.DNSName("localhost"),
++                    x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
++                ]
++            ),
++            critical=False,
++        )
++    leaf_cert = builder.sign(ca_key, hashes.SHA256())
++
++    ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    leaf_pem = leaf_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    key_pem = leaf_key.private_bytes(
++        encoding=serialization.Encoding.PEM,
++        format=serialization.PrivateFormat.PKCS8,
++        encryption_algorithm=serialization.NoEncryption(),
++    )
++    return ca_pem, leaf_pem, key_pem
++
++
++def _mock_enroll_client(
++    *,
++    runner_id: str,
++    client_cert_pem: str,
++    client_ca_pem: str,
++    wss_url: str = "/api/v1/agent-runners/ws",
++) -> httpx.Client:
++    def _handler(_req: httpx.Request) -> httpx.Response:
++        return httpx.Response(
++            status_code=201,
++            json={
++                "runner_id": runner_id,
++                "client_cert_pem": client_cert_pem,
++                "ca_cert_pem": client_ca_pem,
++                "wss_url": wss_url,
++            },
++        )
++
++    return httpx.Client(transport=httpx.MockTransport(_handler))
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_runnr_006_positive_https_wss_and_ca_separation(
++    tmp_path: Path,
++) -> None:
++    """enroll_runner separates server TLS CA from workspace client-auth CA end-to-end."""
++    # Separate Server Ingress CA vs Workspace Client-Auth CA
++    srv_ca_pem, srv_cert_pem, srv_key_pem = _make_ca_and_leaf(
++        ca_cn="Ingress Server CA",
++        leaf_cn="localhost",
++        san_localhost=True,
++        eku=ExtendedKeyUsageOID.SERVER_AUTH,
++    )
++    ws_ca_pem, cli_cert_pem, cli_key_pem = _make_ca_and_leaf(
++        ca_cn="Workspace Client CA",
++        leaf_cn="runner-leaf",
++        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
++    )
++
++    srv_ca_file = tmp_path / "ingress-ca.pem"
++    srv_ca_file.write_text(srv_ca_pem, encoding="utf-8")
++    srv_cert_file = tmp_path / "srv.crt"
++    srv_cert_file.write_text(srv_cert_pem, encoding="utf-8")
++    srv_key_file = tmp_path / "srv.key"
++    srv_key_file.write_bytes(srv_key_pem)
++
++    # 1. Explicit --ca-cert persists server-ca.pem separately from workspace ca.pem
++    state_explicit = tmp_path / "state-explicit"
++    rid_1 = str(uuid.uuid4())
++    toml_explicit = enroll_runner(
++        server_url="https://localhost:8443",
++        enrollment_token="kb_rnr_enroll_explicit_ca",  # noqa: S106
++        pool_slug="tls-pool",
++        state_dir=state_explicit,
++        ca_cert_path=srv_ca_file,
++        client=_mock_enroll_client(
++            runner_id=rid_1,
++            client_cert_pem=cli_cert_pem,
++            client_ca_pem=ws_ca_pem,
++        ),
++    )
++
++    cfg_explicit = load_runner_config(toml_explicit)
++    assert cfg_explicit.ca_cert_path == state_explicit / "ca.pem"
++    assert cfg_explicit.tls_ca_cert_path == state_explicit / "server-ca.pem"
++    assert cfg_explicit.tls_use_system_ca is False
++    assert (cfg_explicit.tls_ca_cert_path.stat().st_mode & 0o777) == 0o600
++
++    # Replace enrolled dummy key/cert with leaf signed by Workspace Client CA
++    (state_explicit / "client.crt").write_text(cli_cert_pem, encoding="utf-8")
++    (state_explicit / "client.key").write_bytes(cli_key_pem)
++    (state_explicit / "client.key").chmod(0o600)
++
++    # Real TLS 1.3 server: presents Ingress Server CA chain, requires Workspace Client CA
++    server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
++    server_ssl.minimum_version = ssl.TLSVersion.TLSv1_3
++    server_ssl.verify_mode = ssl.CERT_REQUIRED
++    server_ssl.load_cert_chain(certfile=str(srv_cert_file), keyfile=str(srv_key_file))
++    server_ssl.load_verify_locations(cafile=str(state_explicit / "ca.pem"))
++
++    client_ssl = RunnerDaemon(cfg_explicit).build_ssl_context()
++    assert client_ssl.minimum_version == ssl.TLSVersion.TLSv1_3
++
++    server = await websockets.serve(
++        lambda ws: ws.close(),
++        "127.0.0.1",
++        0,
++        ssl=server_ssl,
++    )
++    port = server.sockets[0].getsockname()[1]
++    try:
++        async with websockets.connect(
++            f"wss://127.0.0.1:{port}",
++            ssl=client_ssl,
++        ):
++            pass
++    finally:
++        server.close()
++        await server.wait_closed()
++
++
++def test_sec_runnr_006_positive_system_ca_separation(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Without --ca-cert, enroll_runner verifies with system CA and keeps client CA separate."""
++    ws_ca_pem, cli_cert_pem, cli_key_pem = _make_ca_and_leaf(
++        ca_cn="Workspace Client CA",
++        leaf_cn="runner-leaf",
++        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
++    )
++    state_sys = tmp_path / "state-system"
++    rid_2 = str(uuid.uuid4())
++    captured_verify: list[object] = []
++    orig_client_cls = httpx.Client
++
++    def _capture_httpx(*_a: object, **kw: object) -> httpx.Client:
++        captured_verify.append(kw.get("verify"))
++        return orig_client_cls(
++            transport=httpx.MockTransport(
++                lambda _r: httpx.Response(
++                    201,
++                    json={
++                        "runner_id": rid_2,
++                        "client_cert_pem": cli_cert_pem,
++                        "ca_cert_pem": ws_ca_pem,
++                        "wss_url": "/api/v1/agent-runners/ws",
++                    },
++                )
++            )
++        )
++
++    monkeypatch.setattr(httpx, "Client", _capture_httpx)
++    toml_sys = enroll_runner(
++        server_url="https://kanban.internal",
++        enrollment_token="kb_rnr_enroll_sys_ca",  # noqa: S106
++        pool_slug="tls-pool",
++        state_dir=state_sys,
++    )
++    assert captured_verify == [True]
++    cfg_sys = load_runner_config(toml_sys)
++    assert cfg_sys.tls_use_system_ca is True
++    assert cfg_sys.tls_ca_cert_path is None
++    assert cfg_sys.ca_cert_path == state_sys / "ca.pem"
++
++    # Install matching leaf cert + key pair so load_cert_chain verifies cleanly
++    (state_sys / "client.crt").write_text(cli_cert_pem, encoding="utf-8")
++    (state_sys / "client.key").write_bytes(cli_key_pem)
++    (state_sys / "client.key").chmod(0o600)
++
++    default_cert_calls: list[ssl.Purpose] = []
++    monkeypatch.setattr(
++        ssl.SSLContext,
++        "load_default_certs",
++        lambda _self, purpose=ssl.Purpose.SERVER_AUTH: default_cert_calls.append(purpose),
++    )
++    RunnerDaemon(cfg_sys).build_ssl_context()
++    assert default_cert_calls == [ssl.Purpose.SERVER_AUTH]
++
++
++@pytest.mark.parametrize(
++    "bad_server_url",
++    [
++        "http://kanban.internal",
++        "http://127.0.0.1:8000",
++        "ws://kanban.internal",
++        "ftp://kanban.internal",
++        "https://",
++        "kanban.internal",
++    ],
++)
++def test_sec_runnr_006_cleartext_server_url_rejected(
++    tmp_path: Path,
++    bad_server_url: str,
++) -> None:
++    """Cleartext http://, ws://, and non-https server URLs fail closed everywhere."""
++    key_file = tmp_path / "client.key"
++    key_file.write_text("key", encoding="utf-8")
++    key_file.chmod(0o600)
++    cert_file = tmp_path / "client.crt"
++    cert_file.write_text("cert", encoding="utf-8")
++    ca_file = tmp_path / "ca.pem"
++    ca_file.write_text("ca", encoding="utf-8")
++
++    with pytest.raises(ValueError, match="https://"):
++        RunnerConfig(
++            server_url=bad_server_url,
++            pool_slug="tls-pool",
++            client_cert_path=cert_file,
++            client_key_path=key_file,
++            ca_cert_path=ca_file,
++        )
++
++    valid_cfg = RunnerConfig(
++        server_url="https://kanban.internal",
++        pool_slug="tls-pool",
++        client_cert_path=cert_file,
++        client_key_path=key_file,
++        ca_cert_path=ca_file,
++    )
++    tampered = valid_cfg.model_copy(update={"server_url": bad_server_url})
++    with pytest.raises(ValueError, match="https://"):
++        tampered.resolve_wss_url()
++
++    state_dir = tmp_path / "cleartext-enroll"
++    with pytest.raises(ValueError, match="https://"):
++        enroll_runner(
++            server_url=bad_server_url,
++            enrollment_token="kb_rnr_enroll_cleartext",  # noqa: S106
++            pool_slug="tls-pool",
++            state_dir=state_dir,
++            client=_mock_enroll_client(
++                runner_id=str(uuid.uuid4()),
++                client_cert_pem="cert",
++                client_ca_pem="ca",
++            ),
++        )
++    assert not (state_dir / "client.key").exists()
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_006_cleartext_ws_and_missing_tls_files_fail_closed(
++    tmp_path: Path,
++) -> None:
++    """ws:// URLs, missing --ca-cert, and missing TLS files fail closed without fallback."""
++    key_file = tmp_path / "client.key"
++    key_file.write_text("key", encoding="utf-8")
++    key_file.chmod(0o600)
++    cert_file = tmp_path / "client.crt"
++    cert_file.write_text("cert", encoding="utf-8")
++    ca_file = tmp_path / "ca.pem"
++    ca_file.write_text("ca", encoding="utf-8")
++
++    # 1. ws://, http://, and protocol-relative // in wss_url fail closed
++    for bad_wss in (
++        "ws://kanban.internal/api/v1/agent-runners/ws",
++        "http://kanban.internal/api/v1/agent-runners/ws",
++        "https://kanban.internal/api/v1/agent-runners/ws",
++        "//evil.example/ws",
++    ):
++        with pytest.raises(ValueError, match="wss://"):
++            RunnerConfig(
++                server_url="https://kanban.internal",
++                wss_url=bad_wss,
++                pool_slug="tls-pool",
++                client_cert_path=cert_file,
++                client_key_path=key_file,
++                ca_cert_path=ca_file,
++            )
++
++    valid_cfg = RunnerConfig(
++        server_url="https://kanban.internal",
++        pool_slug="tls-pool",
++        client_cert_path=cert_file,
++        client_key_path=key_file,
++        ca_cert_path=ca_file,
++    )
++    tampered_wss = valid_cfg.model_copy(update={"wss_url": "ws://kanban.internal/ws"})
++    with pytest.raises(ValueError, match="wss://"):
++        tampered_wss.resolve_wss_url()
++
++    # Enrollment rejecting server-returned ws:// response
++    state_ws = tmp_path / "ws-enroll"
++    with pytest.raises(ValueError, match="wss://"):
++        enroll_runner(
++            server_url="https://kanban.internal",
++            enrollment_token="kb_rnr_enroll_ws_resp",  # noqa: S106
++            pool_slug="tls-pool",
++            state_dir=state_ws,
++            client=_mock_enroll_client(
++                runner_id=str(uuid.uuid4()),
++                client_cert_pem="cert",
++                client_ca_pem="ca",
++                wss_url="ws://kanban.internal/api/v1/agent-runners/ws",
++            ),
++        )
++    assert not (state_ws / "client.key").exists()
++
++    # Direct _connect_and_run refuses ws:// even if called internally
++    daemon = RunnerDaemon(valid_cfg)
++    with pytest.raises(ValueError, match="non-wss"):
++        await daemon._connect_and_run(  # noqa: SLF001
++            "ws://kanban.internal/api/v1/agent-runners/ws",
++            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
++        )
++
++    # 2. Missing explicit --ca-cert raises FileNotFoundError before HTTP enrollment
++    http_called = False
++
++    def _no_http(_req: httpx.Request) -> httpx.Response:
++        nonlocal http_called
++        http_called = True
++        return httpx.Response(201, json={})
++
++    with pytest.raises(FileNotFoundError, match="Explicit CA certificate file not found"):
++        enroll_runner(
++            server_url="https://kanban.internal",
++            enrollment_token="kb_rnr_enroll_missing_ca",  # noqa: S106
++            pool_slug="tls-pool",
++            state_dir=tmp_path / "missing-ca-enroll",
++            ca_cert_path=tmp_path / "typo-ca.pem",
++            client=httpx.Client(transport=httpx.MockTransport(_no_http)),
++        )
++    assert http_called is False
++
++    # 3. RunnerDaemon.build_ssl_context fails closed with FileNotFoundError on every missing file
++    for update, match_re in (
++        ({"client_cert_path": tmp_path / "missing.crt"}, "Client certificate file not found"),
++        ({"ca_cert_path": tmp_path / "missing-ca.pem"}, "CA certificate file not found"),
++        ({"tls_ca_cert_path": tmp_path / "missing-tls-ca.pem"}, "Server TLS CA"),
++    ):
++        with pytest.raises(FileNotFoundError, match=match_re):
++            RunnerDaemon(valid_cfg.model_copy(update=update)).build_ssl_context()
++
++    # Missing key_path detected by build_ssl_context directly even if __init__ saw a deleted file
++    temp_key = tmp_path / "ephemeral.key"
++    temp_key.write_text("k", encoding="utf-8")
++    temp_key.chmod(0o600)
++    d_key_missing = RunnerDaemon(
++        valid_cfg.model_copy(update={"client_key_path": temp_key, "key_path": temp_key})
++    )
++    temp_key.unlink()
++    with pytest.raises(FileNotFoundError, match="Client private key file not found"):
++        d_key_missing.build_ssl_context()
++
++
++def test_sec_runnr_006_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
++    """System-CA, explicit tls_ca_cert_path, legacy ca_cert_path & offline fixtures work cleanly."""
++    ca_pem, cert_pem, key_pem = _make_ca_and_leaf(
++        ca_cn="Compat CA",
++        leaf_cn="runner-compat",
++        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
++    )
++    cert_file = tmp_path / "client.crt"
++    cert_file.write_text(cert_pem, encoding="utf-8")
++    key_file = tmp_path / "client.key"
++    key_file.write_bytes(key_pem)
++    key_file.chmod(0o600)
++    ca_file = tmp_path / "ca.pem"
++    ca_file.write_text(ca_pem, encoding="utf-8")
++
++    # System-CA config without ca_cert_path satisfies RunnerConfig
++    cfg_sys = RunnerConfig(
++        server_url="https://kanban.example.com",
++        pool_slug="compat-pool",
++        client_cert_path=cert_file,
++        client_key_path=key_file,
++        tls_use_system_ca=True,
++    )
++    assert cfg_sys.resolve_wss_url() == "wss://kanban.example.com/api/v1/agent-runners/ws"
++    ctx_sys = RunnerDaemon(cfg_sys).build_ssl_context()
++    assert ctx_sys.minimum_version == ssl.TLSVersion.TLSv1_3
++
++    # Explicit tls_ca_cert_path without ca_cert_path satisfies RunnerConfig
++    cfg_tls = RunnerConfig(
++        server_url="https://kanban.example.com",
++        pool_slug="compat-pool",
++        client_cert_path=cert_file,
++        client_key_path=key_file,
++        tls_ca_cert_path=ca_file,
++    )
++    assert RunnerDaemon(cfg_tls).build_ssl_context().verify_mode == ssl.CERT_REQUIRED
++
++    # Offline FixtureCLIRunner & FixtureLLMProvider remain deterministic
++    cli_fixture = FixtureCLIRunner(
++        _REPO_ROOT / "tests" / "fixtures" / "ai" / "cli_agy_approve.yaml"
++    )
++    llm_fixture = FixtureLLMProvider(
++        _REPO_ROOT / "tests" / "fixtures" / "ai" / "gate_approve_simple.yaml"
++    )
++    assert cli_fixture is not None
++    assert llm_fixture is not None
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_006_run_forever_fail_fast_and_concurrent_ssl_build(
++    tmp_path: Path,
++) -> None:
++    """run_forever fails immediately on missing TLS/cleartext wss without reconnect sleeping."""
++    ca_pem, cert_pem, key_pem = _make_ca_and_leaf(
++        ca_cn="Boundary CA",
++        leaf_cn="runner-boundary",
++        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
++    )
++    cert_file = tmp_path / "client.crt"
++    cert_file.write_text(cert_pem, encoding="utf-8")
++    key_file = tmp_path / "client.key"
++    key_file.write_bytes(key_pem)
++    key_file.chmod(0o600)
++    ca_file = tmp_path / "ca.pem"
++    ca_file.write_text(ca_pem, encoding="utf-8")
++
++    sleeps: list[float] = []
++
++    async def _no_sleep(sec: float) -> None:
++        sleeps.append(sec)
++
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal",
++        pool_slug="boundary-pool",
++        client_cert_path=cert_file,
++        client_key_path=key_file,
++        ca_cert_path=ca_file,
++    )
++    daemon_bad_ws = RunnerDaemon(
++        cfg.model_copy(update={"wss_url": "ws://kanban.internal/ws"}),
++        sleep_func=_no_sleep,
++    )
++    with pytest.raises(ValueError, match="wss://"):
++        await daemon_bad_ws.run_forever()
++    assert sleeps == []
++
++    daemon_missing_ca = RunnerDaemon(
++        cfg.model_copy(update={"ca_cert_path": tmp_path / "deleted.pem"}),
++        sleep_func=_no_sleep,
++    )
++    with pytest.raises(FileNotFoundError):
++        await daemon_missing_ca.run_forever()
++    assert sleeps == []
++
++    # Concurrent SSLContext builds across valid configs succeed cleanly
++    def _build_one(_i: int) -> ssl.SSLContext:
++        return RunnerDaemon(cfg).build_ssl_context()
++
++    with ThreadPoolExecutor(max_workers=4) as pool:
++        ctxs = list(pool.map(_build_one, range(4)))
++    assert all(ctx.minimum_version == ssl.TLSVersion.TLSv1_3 for ctx in ctxs)

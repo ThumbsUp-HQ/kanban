@@ -100,28 +100,46 @@ class RunnerDaemon:
         self._reconnect_attempts = 0
 
     def build_ssl_context(self) -> ssl.SSLContext:
-        """Build strict TLS 1.3 client SSLContext with pinned CA and client cert/key."""
+        """Build strict TLS 1.3 client SSLContext with fail-closed CA/cert/key validation."""
+        tls_ca_path = self.config.tls_ca_cert_path
+        ca_path = self.config.ca_cert_path
+        cert_path = self.config.client_cert_path or self.config.cert_path
+        key_path = self.config.client_key_path or self.config.key_path
+
+        if cert_path is None or not cert_path.is_file():
+            msg = f"Client certificate file not found: {cert_path}"
+            raise FileNotFoundError(msg)
+        if key_path is None or not key_path.is_file():
+            msg = f"Client private key file not found: {key_path}"
+            raise FileNotFoundError(msg)
+        validate_key_permissions(key_path)
+
+        if ca_path is not None and not ca_path.is_file():
+            msg = f"CA certificate file not found: {ca_path}"
+            raise FileNotFoundError(msg)
+
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         ctx.verify_mode = ssl.CERT_REQUIRED
         ctx.check_hostname = True
 
-        ca_path = self.config.ca_cert_path
-        cert_path = self.config.client_cert_path or self.config.cert_path
-        key_path = self.config.client_key_path or self.config.key_path
-
-        if ca_path is not None and ca_path.exists():
+        if tls_ca_path is not None:
+            if not tls_ca_path.is_file():
+                msg = f"Server TLS CA certificate file not found: {tls_ca_path}"
+                raise FileNotFoundError(msg)
+            ctx.load_verify_locations(cafile=str(tls_ca_path))
+        elif self.config.tls_use_system_ca:
+            ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        else:
+            if ca_path is None or not ca_path.is_file():
+                msg = f"CA certificate file not found: {ca_path}"
+                raise FileNotFoundError(msg)
             ctx.load_verify_locations(cafile=str(ca_path))
-        if (
-            cert_path is not None
-            and cert_path.exists()
-            and key_path is not None
-            and key_path.exists()
-        ):
-            ctx.load_cert_chain(
-                certfile=str(cert_path),
-                keyfile=str(key_path),
-            )
+
+        ctx.load_cert_chain(
+            certfile=str(cert_path),
+            keyfile=str(key_path),
+        )
         return ctx
 
     def compute_backoff(self, attempt: int) -> float:
@@ -256,6 +274,9 @@ class RunnerDaemon:
 
     async def _connect_and_run(self, wss_url: str, ssl_ctx: ssl.SSLContext) -> None:
         """Establish mTLS WSS connection and handle messages until disconnected."""
+        if not wss_url.strip().lower().startswith("wss://"):
+            msg = f"Refusing non-wss WebSocket transport: {wss_url!r}"
+            raise ValueError(msg)
         async with self.ws_connector(
             wss_url,
             ssl=ssl_ctx,
