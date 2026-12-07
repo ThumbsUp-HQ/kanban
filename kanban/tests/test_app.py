@@ -12,10 +12,12 @@ from starlette.routing import Mount
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from database.session import RLSRoleViolationError, RLSSessionFactory
 from kanban.api.v1.oauth import OAuth2Error
 from kanban.app import (
     _bootstrap_runtime_state,
     _mount_mcp_surfaces,
+    _run_startup_checks,
     create_app,
     lifespan,
 )
@@ -315,3 +317,34 @@ def test_default_settings_and_hosts_parsing() -> None:
     # Test standalone_cleartext_hosts with unsupported type fallback
     s_fallback = Settings(standalone_cleartext_hosts=12345)  # type: ignore[arg-type]
     assert "localhost" in s_fallback.standalone_cleartext_hosts
+
+
+@pytest.mark.asyncio
+async def test_startup_checks_verify_non_bypass_role(test_settings: Settings) -> None:
+    """Verify _run_startup_checks invokes verify_non_bypass_role on real RLSSessionFactory."""
+    app = create_app(test_settings)
+
+    def _factory_with_rows(rows: list[tuple[str, bool, bool, bool]]) -> RLSSessionFactory:
+        mock_result = MagicMock()
+        mock_result.all.return_value = rows
+        mock_conn = AsyncMock()
+        mock_conn.execute.return_value = mock_result
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__.return_value = mock_conn
+        mock_engine = MagicMock()
+        mock_engine.connect.return_value = mock_cm
+        return RLSSessionFactory(mock_engine)
+
+    ok_factory = _factory_with_rows([("kanban_app", False, False, False)])
+    with (
+        patch("kanban.app.verify_schema_head", new_callable=AsyncMock),
+        patch("kanban.app._seed_achievement_catalog_on_startup", new_callable=AsyncMock),
+        patch("kanban.app.mint_setup_token_if_uninitialized", new_callable=AsyncMock),
+    ):
+        await _run_startup_checks(app, ok_factory)
+
+    bad_factory = _factory_with_rows(
+        [("kanban_app", False, False, False), ("agent-runtime", False, False, False)]
+    )
+    with pytest.raises(RLSRoleViolationError):
+        await _run_startup_checks(app, bad_factory)

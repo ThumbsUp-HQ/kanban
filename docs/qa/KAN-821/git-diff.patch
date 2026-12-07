@@ -1,0 +1,555 @@
+diff --git a/database/repositories.py b/database/repositories.py
+index dfc85ae7..a1f136b4 100644
+--- a/database/repositories.py
++++ b/database/repositories.py
+@@ -8,6 +8,7 @@ from sqlalchemy import select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from database.models.base import Base
++from database.rls.context import RLSContext
+ from database.session import UnboundRLSSessionError
+ 
+ TModel = TypeVar("TModel", bound=Base)
+@@ -21,7 +22,11 @@ class BaseRepository(Generic[TModel]):  # noqa: UP046
+ 
+     def __init__(self, session: AsyncSession, model: type[TModel]) -> None:
+         """Initialize repository with an active RLS-bound session and entity model."""
+-        if not session.info.get("rls_bound", False):
++        if (
++            not session.info.get("rls_bound", False)
++            or not isinstance(session.info.get("rls_context"), RLSContext)
++            or not session.in_transaction()
++        ):
+             msg = "BaseRepository requires an active RLS-bound session"
+             raise UnboundRLSSessionError(msg)
+         self._session = session
+diff --git a/database/rls/context.py b/database/rls/context.py
+index a5b918db..58e1ff70 100644
+--- a/database/rls/context.py
++++ b/database/rls/context.py
+@@ -192,10 +192,11 @@ def _build_rls_bind_stmt_and_params(ctx: RLSContext) -> tuple[Any, dict[str, Any
+ 
+ def bind_rls_context_sync(conn: Any, ctx: RLSContext) -> None:  # noqa: ANN401
+     """Execute SET LOCAL context on a connection or sync session synchronously."""
+-    stmt, params = _build_rls_bind_stmt_and_params(ctx)
+-    conn.execute(stmt, params)
+     if ctx.read_only:
++        # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+         conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
++    stmt, params = _build_rls_bind_stmt_and_params(ctx)
++    conn.execute(stmt, params)
+ 
+ 
+ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+@@ -206,10 +207,11 @@ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+ 
+     session.info["_binding_in_progress"] = True
+     try:
+-        stmt, params = _build_rls_bind_stmt_and_params(ctx)
+-        await session.execute(stmt, params)
+         if ctx.read_only:
++            # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+             await session.execute(text("SET LOCAL TRANSACTION READ ONLY"))
++        stmt, params = _build_rls_bind_stmt_and_params(ctx)
++        await session.execute(stmt, params)
+         session.info["rls_bound"] = True
+         session.info["rls_context"] = ctx
+     finally:
+diff --git a/database/session.py b/database/session.py
+index a4d1b95c..2853e8fc 100644
+--- a/database/session.py
++++ b/database/session.py
+@@ -47,12 +47,17 @@ class RLSAsyncSession(AsyncSession):
+ 
+ def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
+     session = orm_execute_state.session
+-    if session.info.get("rls_managed_session", False):
+-        session.info["rls_bound"] = True
++    if session.info.get("_binding_in_progress", False):
+         return
+-    if not session.info.get("rls_bound", False) and not session.info.get(
+-        "_binding_in_progress", False
++    if (
++        not session.info.get("rls_bound", False)
++        and session.info.get("rls_managed_session", False)
++        and not session.in_transaction()
+     ):
++        # Mid-session commit()/rollback() clears rls_bound; checking out a connection
++        # starts a new transaction so after_begin -> _rebind_on_begin binds GUCs once.
++        session.connection()
++    if not session.info.get("rls_bound", False):
+         msg = (
+             "Executing query on unbound RLS session is forbidden. "
+             "Bind RLS context with bind_rls_context(session, ctx) inside an active transaction."
+@@ -120,19 +125,48 @@ class RLSSessionFactory:
+         """Create an AsyncEngine via classmethod."""
+         return create_rls_engine(dsn, pool_size=pool_size, max_overflow=max_overflow, **kwargs)
+ 
++    _FORBIDDEN_INHERITED_ROLES: frozenset[str] = frozenset(
++        {"agent-runtime", "kb_auth_owner", "kb_infra_owner", "kanban_migrator", "kanban_relay"}
++    )
++
+     async def verify_non_bypass_role(self) -> None:
+-        """Verify the database connection role does not have SUPERUSER or BYPASSRLS."""
++        """Verify connection role (and inherited roles) lacks SUPERUSER/BYPASSRLS/CREATEROLE."""
+         async with self._engine.connect() as conn:
+             result = await conn.execute(
+-                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
++                text(
++                    "WITH RECURSIVE role_memberships AS ("
++                    "    SELECT r.oid, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole"
++                    "    FROM pg_roles r"
++                    "    WHERE r.rolname = current_user"
++                    "    UNION"
++                    "    SELECT p.oid, p.rolname, p.rolsuper, p.rolbypassrls, p.rolcreaterole"
++                    "    FROM pg_roles p"
++                    "    JOIN pg_auth_members am ON am.roleid = p.oid"
++                    "    JOIN role_memberships rm ON rm.oid = am.member"
++                    ") "
++                    "SELECT rolname, rolsuper, rolbypassrls, rolcreaterole "
++                    "FROM role_memberships "
++                    "ORDER BY (rolname = current_user) DESC, rolname"
++                )
+             )
+-            row = result.first()
+-            if row is not None:
+-                rolsuper, rolbypassrls = bool(row[0]), bool(row[1])
+-                if rolsuper or rolbypassrls:
++            rows = result.all()
++            if not rows:
++                msg = "Could not verify current_user privileges in pg_roles; failing closed."
++                raise RLSRoleViolationError(msg)
++            current_role_name = str(rows[0][0])
++            for rolname, rolsuper, rolbypassrls, rolcreaterole in rows:
++                is_super = bool(rolsuper)
++                is_bypass = bool(rolbypassrls)
++                is_createrole = bool(rolcreaterole)
++                is_forbidden_inherited = (
++                    str(rolname) != current_role_name
++                    and str(rolname) in self._FORBIDDEN_INHERITED_ROLES
++                )
++                if is_super or is_bypass or is_createrole or is_forbidden_inherited:
+                     msg = (
+-                        f"Database role has bypass privileges (rolsuper={rolsuper}, "
+-                        f"rolbypassrls={rolbypassrls}). Production queries must run under "
++                        f"Database role has bypass privileges via {str(rolname)!r} "
++                        f"(rolsuper={is_super}, rolbypassrls={is_bypass}, "
++                        f"rolcreaterole={is_createrole}). Production queries must run under "
+                         "a non-bypass role such as kanban_app."
+                     )
+                     raise RLSRoleViolationError(msg)
+@@ -152,15 +186,25 @@ class RLSSessionFactory:
+             # inherit the active transaction's GUCs without clobbering scoped overrides.
+             if trans.parent is not None:
+                 return
++            sync_sess.info.pop("rls_bound", None)
++            sync_sess.info.pop("rls_context", None)
++            if conn is None:
++                return
++            sync_sess.info["_binding_in_progress"] = True
++            try:
++                bind_rls_context_sync(conn, ctx)
++            finally:
++                sync_sess.info.pop("_binding_in_progress", None)
+             sync_sess.info["rls_bound"] = True
+             sync_sess.info["rls_context"] = ctx
+-            if conn is not None:
+-                bind_rls_context_sync(conn, ctx)
+ 
+         event.listen(sess.sync_session, "after_begin", _rebind_on_begin)
+         try:
+             await sess.begin()
+-            await bind_rls_context(sess, ctx)
++            await sess.connection()
++            if not sess.info.get("rls_bound", False):
++                msg = "Failed to bind RLS context on managed session transaction begin."
++                raise UnboundRLSSessionError(msg)
+             try:
+                 yield sess
+             except BaseException:
+diff --git a/database/tests/test_sec_dbrls_011.py b/database/tests/test_sec_dbrls_011.py
+new file mode 100644
+index 00000000..2d34d089
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_011.py
+@@ -0,0 +1,315 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-821 (SEC-DBRLS-011, CWE-693).
++
++Covers all 4 mandatory test categories:
++1. Authorized Happy-Path Non-Regression (read_only=True / ephemeral sessions, single-bind)
++2. Exploit / Bypass Closure (managed-session disarm, BaseRepository, verify_non_bypass_role)
++3. Environment & Mode Compatibility Parity (mid-session commit rebind, SAVEPOINT, rw parity)
++4. Resource, Concurrency & Boundary Limits (prior-query 25001, post-exit cleanup)
++"""
++
++from __future__ import annotations
++
++import os
++import uuid
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++from sqlalchemy import event, select, text
++from sqlalchemy.exc import DBAPIError
++
++from database.models import Issue, Workspace
++from database.repositories import BaseRepository
++from database.rls.context import RLSContext, bind_rls_context, bind_rls_context_sync
++from database.session import (
++    RLSRoleViolationError,
++    RLSSessionFactory,
++    UnboundRLSSessionError,
++    create_rls_engine,
++)
++from database.testing.pg_harness import build_dsn
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++
++def _app_engine_and_factory(pg_worker_db: AsyncEngine) -> tuple[AsyncEngine, RLSSessionFactory]:
++    """Create a non-bypass kanban_app engine and RLSSessionFactory."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    engine = create_rls_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    return engine, RLSSessionFactory(engine)
++
++
++@pytest.mark.asyncio
++async def test_cat1_positive_readonly_ephemeral_single_bind_and_startup(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Category 1 (Positive): read_only=True ephemeral sessions & single-bind per transaction."""
++    engine, factory = _app_engine_and_factory(pg_worker_db)
++    ws_id = uuid.uuid4()
++    u_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    ctx = RLSContext(
++        principal_id=u_id,
++        workspace_id=ws_id,
++        ephemeral_project_id=proj_id,
++        read_only=True,
++    )
++    executed_sql: list[str] = []
++
++    def _capture_sql(
++        _conn: Any,  # noqa: ANN401
++        _cursor: Any,  # noqa: ANN401
++        statement: str,
++        *_args: Any,  # noqa: ANN401
++    ) -> None:
++        executed_sql.append(statement)
++
++    event.listen(engine.sync_engine, "before_cursor_execute", _capture_sql)
++    try:
++        # 1. verify_non_bypass_role succeeds for non-bypass kanban_app role
++        await factory.verify_non_bypass_role()
++
++        # 2. Managed read_only=True + ephemeral_project_id session succeeds & binds once
++        async with factory.session(ctx) as sess:
++            assert sess.info.get("rls_bound") is True
++            assert sess.info.get("rls_context") == ctx
++            repo = BaseRepository(sess, Issue)
++            assert repo.session is sess
++
++            ro_val = await sess.scalar(text("SELECT current_setting('transaction_read_only')"))
++            assert ro_val == "on"
++            eph_val = await sess.scalar(text("SELECT current_setting('app.ephemeral_project_id')"))
++            assert eph_val == str(proj_id)
++            rows = await repo.list_all(limit=5)
++            assert list(rows) == []
++
++        set_config_calls = [s for s in executed_sql if "set_config('app.principal_id'" in s]
++        ro_calls = [s for s in executed_sql if "SET LOCAL TRANSACTION READ ONLY" in s]
++        assert len(set_config_calls) == 1
++        assert len(ro_calls) == 1
++        assert executed_sql.index(ro_calls[0]) < executed_sql.index(set_config_calls[0])
++
++        # 3. Direct bind_rls_context(..., read_only=True) on fresh transaction succeeds cleanly
++        raw_sess = factory.sessionmaker()
++        try:
++            async with raw_sess.begin():
++                await bind_rls_context(raw_sess, ctx)
++                ro_direct = await raw_sess.scalar(
++                    text("SELECT current_setting('transaction_read_only')")
++                )
++                assert ro_direct == "on"
++        finally:
++            await raw_sess.close()
++    finally:
++        event.remove(engine.sync_engine, "before_cursor_execute", _capture_sql)
++        await engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_cat2_exploit_managed_disarm_repository_and_role_checks(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Category 2 (Exploit): block writes in read_only, guard disarm, stale repo, bad roles."""
++    engine, factory = _app_engine_and_factory(pg_worker_db)
++    ws_id = uuid.uuid4()
++    u_id = uuid.uuid4()
++    ro_ctx = RLSContext(principal_id=u_id, workspace_id=ws_id, read_only=True)
++    try:
++        # Exploit 2a: read_only=True rejects SQL writes (25006 read_only_sql_transaction)
++        async with factory.session(ro_ctx) as sess:
++            with pytest.raises(DBAPIError) as exc_info:
++                await sess.execute(
++                    text("INSERT INTO workspaces (id, slug, name) VALUES (:id, 'ro-hack', 'Hack')"),
++                    {"id": uuid.uuid4()},
++                )
++            assert getattr(exc_info.value.orig, "pgcode", None) == "25006"
++
++        # Exploit 2b: rls_managed_session=True WITHOUT rls_bound in an active transaction
++        # MUST raise UnboundRLSSessionError (never re-arm rls_bound = True)
++        raw_sess = factory.sessionmaker()
++        try:
++            async with raw_sess.begin():
++                await raw_sess.connection()
++                raw_sess.info["rls_managed_session"] = True
++                raw_sess.info.pop("rls_bound", None)
++                with pytest.raises(UnboundRLSSessionError):
++                    await raw_sess.execute(select(Issue))
++                assert raw_sess.info.get("rls_bound") is not True
++        finally:
++            await raw_sess.close()
++
++        # Exploit 2c: BaseRepository rejects stale rls_bound when tx ended or ctx missing
++        stale_sess = factory.sessionmaker()
++        try:
++            stale_sess.info["rls_bound"] = True
++            stale_sess.info["rls_context"] = ro_ctx
++            with pytest.raises(
++                UnboundRLSSessionError, match="BaseRepository requires an active RLS-bound session"
++            ):
++                BaseRepository(stale_sess, Workspace)
++
++            async with stale_sess.begin():
++                stale_sess.info["rls_bound"] = True
++                stale_sess.info.pop("rls_context", None)
++                with pytest.raises(
++                    UnboundRLSSessionError,
++                    match="BaseRepository requires an active RLS-bound session",
++                ):
++                    BaseRepository(stale_sess, Workspace)
++        finally:
++            await stale_sess.close()
++
++        # Exploit 2d: verify_non_bypass_role fails closed on empty pg_roles, rolcreaterole,
++        # and inherited pg_auth_members roles (e.g., agent-runtime)
++        for rows in (
++            [],
++            [("ghost_role", False, False, True)],
++            [("kanban_app", False, False, False), ("agent-runtime", False, False, False)],
++            [("kanban_app", False, False, False), ("admin_parent", False, True, False)],
++        ):
++            bad_factory = _mock_role_factory(rows)
++            with pytest.raises(RLSRoleViolationError):
++                await bad_factory.verify_non_bypass_role()
++        # Exploit 2e: If after_begin receives conn=None or fails, session() raises fail-closed
++        await _assert_session_conn_none_fails_closed(factory, ro_ctx)
++    finally:
++        await engine.dispose()
++
++
++async def _assert_session_conn_none_fails_closed(
++    factory: RLSSessionFactory, ro_ctx: RLSContext
++) -> None:
++    """Assert RLSSessionFactory.session() fails closed if _rebind_on_begin gets conn=None."""
++    broken_factory = RLSSessionFactory(MagicMock())
++
++    def _fake_sessionmaker() -> Any:  # noqa: ANN401
++        real_sess = factory.sessionmaker()
++        real_sess.begin = AsyncMock()  # type: ignore[method-assign]
++        real_sess.connection = AsyncMock()  # type: ignore[method-assign]
++        real_sess.close = AsyncMock()  # type: ignore[method-assign]
++        return real_sess
++
++    broken_factory._sessionmaker = _fake_sessionmaker  # type: ignore[assignment]  # noqa: SLF001
++    with pytest.raises(UnboundRLSSessionError, match="Failed to bind RLS context"):
++        async with broken_factory.session(ro_ctx):
++            pass
++
++
++def _mock_role_factory(rows: list[tuple[str, bool, bool, bool]]) -> RLSSessionFactory:
++    """Build an RLSSessionFactory whose connect() yields synthetic pg_roles rows."""
++    mock_result = MagicMock()
++    mock_result.all.return_value = rows
++    mock_conn = AsyncMock()
++    mock_conn.execute.return_value = mock_result
++    mock_cm = AsyncMock()
++    mock_cm.__aenter__.return_value = mock_conn
++    mock_engine = MagicMock()
++    mock_engine.connect.return_value = mock_cm
++    return RLSSessionFactory(mock_engine)
++
++
++@pytest.mark.asyncio
++async def test_cat3_mode_parity_mid_commit_rebind_savepoint_and_readwrite(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Category 3 (Parity): mid-session commit rebinds, SAVEPOINTs preserve read_only & rw."""
++    engine, factory = _app_engine_and_factory(pg_worker_db)
++    ro_ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=True)
++    rw_ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=False)
++    try:
++        # 1. Read-only mid-session commit triggers clean single rebind on next ORM or SQL query
++        async with factory.session(ro_ctx) as sess:
++            async with sess.begin_nested():
++                assert sess.info.get("rls_bound") is True
++                assert (
++                    await sess.scalar(text("SELECT current_setting('transaction_read_only')"))
++                    == "on"
++                )
++            await sess.commit()
++            assert sess.info.get("rls_bound") is None
++            # Next ORM query starts transaction -> _rebind_on_begin binds READ ONLY + set_config
++            res = (await sess.scalars(select(Issue))).all()
++            assert res == []
++            assert sess.info.get("rls_bound") is True
++            assert (
++                await sess.scalar(text("SELECT current_setting('transaction_read_only')")) == "on"
++            )
++
++        # 2. Read-write mode preserves transaction_read_only = off
++        async with factory.session(rw_ctx) as sess_rw:
++            assert (
++                await sess_rw.scalar(text("SELECT current_setting('transaction_read_only')"))
++                == "off"
++            )
++            repo = BaseRepository(sess_rw, Issue)
++            assert list(await repo.list_all(limit=1)) == []
++    finally:
++        await engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_cat4_boundaries_order_failure_cleanup_and_sync_helper(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Category 4 (Boundary): bind order, failure _binding_in_progress cleanup, post-exit."""
++    engine, factory = _app_engine_and_factory(pg_worker_db)
++    ro_ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=True)
++    rw_ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=False)
++    try:
++        # 1. bind_rls_context outside transaction raises RLSContextError
++        raw_sess = factory.sessionmaker()
++        try:
++            with pytest.raises(Exception, match="bind_rls_context requires an active transaction"):
++                await bind_rls_context(raw_sess, ro_ctx)
++
++            # On failure inside transaction, _binding_in_progress is cleared and rls_bound unset
++            failing_sess = factory.sessionmaker()
++            try:
++                failing_sess.in_transaction = MagicMock(return_value=True)  # type: ignore[method-assign]
++                failing_sess.execute = AsyncMock(side_effect=RuntimeError("db error"))  # type: ignore[method-assign]
++                with pytest.raises(RuntimeError, match="db error"):
++                    await bind_rls_context(failing_sess, ro_ctx)
++                assert failing_sess.info.get("_binding_in_progress") is None
++                assert failing_sess.info.get("rls_bound") is not True
++            finally:
++                await failing_sess.close()
++        finally:
++            await raw_sess.close()
++
++        # 2. bind_rls_context_sync sets READ ONLY before set_config (and omits when read_only=False)
++        calls: list[str] = []
++        mock_conn = MagicMock()
++
++        def _record_exec(stmt: Any, *_args: Any) -> None:  # noqa: ANN401
++            calls.append(str(stmt))
++
++        mock_conn.execute.side_effect = _record_exec
++        bind_rls_context_sync(mock_conn, ro_ctx)
++        assert len(calls) == 2
++        assert calls[0] == "SET LOCAL TRANSACTION READ ONLY"
++        assert "set_config('app.principal_id'" in calls[1]
++
++        calls.clear()
++        bind_rls_context_sync(mock_conn, rw_ctx)
++        assert len(calls) == 1
++        assert "set_config('app.principal_id'" in calls[0]
++
++        # 3. Post-exit session reference strips RLS markers and raises UnboundRLSSessionError
++        leaked_sess: Any = None
++        async with factory.session(ro_ctx) as sess:
++            leaked_sess = sess
++        assert leaked_sess.info.get("rls_managed_session") is None
++        assert leaked_sess.info.get("rls_bound") is None
++        assert leaked_sess.info.get("rls_context") is None
++        with pytest.raises(UnboundRLSSessionError):
++            await leaked_sess.execute(select(Issue))
++    finally:
++        await engine.dispose()
+diff --git a/kanban/app.py b/kanban/app.py
+index a0271c13..76e59e4b 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -301,6 +301,8 @@ async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
+ async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
+     if session_target is None:
+         return
++    if type(RLSSessionFactory) is type and isinstance(session_target, RLSSessionFactory):
++        await session_target.verify_non_bypass_role()
+     try:
+         await verify_schema_head(session_target)  # type: ignore[arg-type]
+     except Exception:
+diff --git a/kanban/tests/test_app.py b/kanban/tests/test_app.py
+index 9b21ed90..81f8663b 100644
+--- a/kanban/tests/test_app.py
++++ b/kanban/tests/test_app.py
+@@ -12,10 +12,12 @@ from starlette.routing import Mount
+ from starlette.testclient import TestClient
+ from starlette.websockets import WebSocketDisconnect
+ 
++from database.session import RLSRoleViolationError, RLSSessionFactory
+ from kanban.api.v1.oauth import OAuth2Error
+ from kanban.app import (
+     _bootstrap_runtime_state,
+     _mount_mcp_surfaces,
++    _run_startup_checks,
+     create_app,
+     lifespan,
+ )
+@@ -315,3 +317,34 @@ def test_default_settings_and_hosts_parsing() -> None:
+     # Test standalone_cleartext_hosts with unsupported type fallback
+     s_fallback = Settings(standalone_cleartext_hosts=12345)  # type: ignore[arg-type]
+     assert "localhost" in s_fallback.standalone_cleartext_hosts
++
++
++@pytest.mark.asyncio
++async def test_startup_checks_verify_non_bypass_role(test_settings: Settings) -> None:
++    """Verify _run_startup_checks invokes verify_non_bypass_role on real RLSSessionFactory."""
++    app = create_app(test_settings)
++
++    def _factory_with_rows(rows: list[tuple[str, bool, bool, bool]]) -> RLSSessionFactory:
++        mock_result = MagicMock()
++        mock_result.all.return_value = rows
++        mock_conn = AsyncMock()
++        mock_conn.execute.return_value = mock_result
++        mock_cm = AsyncMock()
++        mock_cm.__aenter__.return_value = mock_conn
++        mock_engine = MagicMock()
++        mock_engine.connect.return_value = mock_cm
++        return RLSSessionFactory(mock_engine)
++
++    ok_factory = _factory_with_rows([("kanban_app", False, False, False)])
++    with (
++        patch("kanban.app.verify_schema_head", new_callable=AsyncMock),
++        patch("kanban.app._seed_achievement_catalog_on_startup", new_callable=AsyncMock),
++        patch("kanban.app.mint_setup_token_if_uninitialized", new_callable=AsyncMock),
++    ):
++        await _run_startup_checks(app, ok_factory)
++
++    bad_factory = _factory_with_rows(
++        [("kanban_app", False, False, False), ("agent-runtime", False, False, False)]
++    )
++    with pytest.raises(RLSRoleViolationError):
++        await _run_startup_checks(app, bad_factory)

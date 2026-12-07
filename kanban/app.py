@@ -301,6 +301,8 @@ async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
 async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
     if session_target is None:
         return
+    if type(RLSSessionFactory) is type and isinstance(session_target, RLSSessionFactory):
+        await session_target.verify_non_bypass_role()
     try:
         await verify_schema_head(session_target)  # type: ignore[arg-type]
     except Exception:

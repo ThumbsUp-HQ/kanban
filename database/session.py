@@ -47,12 +47,17 @@ class RLSAsyncSession(AsyncSession):
 
 def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
     session = orm_execute_state.session
-    if session.info.get("rls_managed_session", False):
-        session.info["rls_bound"] = True
+    if session.info.get("_binding_in_progress", False):
         return
-    if not session.info.get("rls_bound", False) and not session.info.get(
-        "_binding_in_progress", False
+    if (
+        not session.info.get("rls_bound", False)
+        and session.info.get("rls_managed_session", False)
+        and not session.in_transaction()
     ):
+        # Mid-session commit()/rollback() clears rls_bound; checking out a connection
+        # starts a new transaction so after_begin -> _rebind_on_begin binds GUCs once.
+        session.connection()
+    if not session.info.get("rls_bound", False):
         msg = (
             "Executing query on unbound RLS session is forbidden. "
             "Bind RLS context with bind_rls_context(session, ctx) inside an active transaction."
@@ -120,19 +125,48 @@ class RLSSessionFactory:
         """Create an AsyncEngine via classmethod."""
         return create_rls_engine(dsn, pool_size=pool_size, max_overflow=max_overflow, **kwargs)
 
+    _FORBIDDEN_INHERITED_ROLES: frozenset[str] = frozenset(
+        {"agent-runtime", "kb_auth_owner", "kb_infra_owner", "kanban_migrator", "kanban_relay"}
+    )
+
     async def verify_non_bypass_role(self) -> None:
-        """Verify the database connection role does not have SUPERUSER or BYPASSRLS."""
+        """Verify connection role (and inherited roles) lacks SUPERUSER/BYPASSRLS/CREATEROLE."""
         async with self._engine.connect() as conn:
             result = await conn.execute(
-                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+                text(
+                    "WITH RECURSIVE role_memberships AS ("
+                    "    SELECT r.oid, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole"
+                    "    FROM pg_roles r"
+                    "    WHERE r.rolname = current_user"
+                    "    UNION"
+                    "    SELECT p.oid, p.rolname, p.rolsuper, p.rolbypassrls, p.rolcreaterole"
+                    "    FROM pg_roles p"
+                    "    JOIN pg_auth_members am ON am.roleid = p.oid"
+                    "    JOIN role_memberships rm ON rm.oid = am.member"
+                    ") "
+                    "SELECT rolname, rolsuper, rolbypassrls, rolcreaterole "
+                    "FROM role_memberships "
+                    "ORDER BY (rolname = current_user) DESC, rolname"
+                )
             )
-            row = result.first()
-            if row is not None:
-                rolsuper, rolbypassrls = bool(row[0]), bool(row[1])
-                if rolsuper or rolbypassrls:
+            rows = result.all()
+            if not rows:
+                msg = "Could not verify current_user privileges in pg_roles; failing closed."
+                raise RLSRoleViolationError(msg)
+            current_role_name = str(rows[0][0])
+            for rolname, rolsuper, rolbypassrls, rolcreaterole in rows:
+                is_super = bool(rolsuper)
+                is_bypass = bool(rolbypassrls)
+                is_createrole = bool(rolcreaterole)
+                is_forbidden_inherited = (
+                    str(rolname) != current_role_name
+                    and str(rolname) in self._FORBIDDEN_INHERITED_ROLES
+                )
+                if is_super or is_bypass or is_createrole or is_forbidden_inherited:
                     msg = (
-                        f"Database role has bypass privileges (rolsuper={rolsuper}, "
-                        f"rolbypassrls={rolbypassrls}). Production queries must run under "
+                        f"Database role has bypass privileges via {str(rolname)!r} "
+                        f"(rolsuper={is_super}, rolbypassrls={is_bypass}, "
+                        f"rolcreaterole={is_createrole}). Production queries must run under "
                         "a non-bypass role such as kanban_app."
                     )
                     raise RLSRoleViolationError(msg)
@@ -152,15 +186,25 @@ class RLSSessionFactory:
             # inherit the active transaction's GUCs without clobbering scoped overrides.
             if trans.parent is not None:
                 return
+            sync_sess.info.pop("rls_bound", None)
+            sync_sess.info.pop("rls_context", None)
+            if conn is None:
+                return
+            sync_sess.info["_binding_in_progress"] = True
+            try:
+                bind_rls_context_sync(conn, ctx)
+            finally:
+                sync_sess.info.pop("_binding_in_progress", None)
             sync_sess.info["rls_bound"] = True
             sync_sess.info["rls_context"] = ctx
-            if conn is not None:
-                bind_rls_context_sync(conn, ctx)
 
         event.listen(sess.sync_session, "after_begin", _rebind_on_begin)
         try:
             await sess.begin()
-            await bind_rls_context(sess, ctx)
+            await sess.connection()
+            if not sess.info.get("rls_bound", False):
+                msg = "Failed to bind RLS context on managed session transaction begin."
+                raise UnboundRLSSessionError(msg)
             try:
                 yield sess
             except BaseException:
