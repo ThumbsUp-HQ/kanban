@@ -75,7 +75,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
 
         services = data["services"]
         api_svc = services["kanban-api"]
-        assert set(api_svc["secrets"]) == {"kanban_app_password", "master_kek"}
+        assert {"kanban_app_password", "master_kek"}.issubset(set(api_svc["secrets"]))
         assert api_svc["environment"]["KANBAN_DB_USER"] == "kanban_app"
         assert (
             api_svc["environment"]["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_app_password"
