@@ -23,6 +23,7 @@ from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import FieldError, ProblemException
 from kanban.api.v1.admin.workspace_settings import require_workspace_or_server_admin
 from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.security.granular_permissions import DEFAULT_BUILTIN_ROLE_PERMISSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -498,7 +499,10 @@ async def _check_role_label_escalation(
     session: AsyncSession, caller: PrincipalContext, role: RbacRoleModel
 ) -> None:
     is_server_admin = await _is_server_admin_caller(session, caller)
-    is_sys_or_server_role = role.slug == "system-admin" or role.system_role == "SERVER_ADMIN"
+    is_sys_or_server_role = (
+        role.slug.lower() in {"system-admin", "server_admin", "server-admin"}
+        or (role.system_role or "").upper() == "SERVER_ADMIN"
+    )
     if is_sys_or_server_role and not is_server_admin:
         raise ProblemException(
             code="ROLE_ESCALATION_DENIED",
@@ -506,9 +510,27 @@ async def _check_role_label_escalation(
             title="Role Escalation Denied",
             detail="Binding or unbinding a role with workspace permissions requires SERVER_ADMIN.",
         )
+    if role.is_system and not is_server_admin:
+        builtin_perms = DEFAULT_BUILTIN_ROLE_PERMISSIONS.get(role.slug, frozenset()) | (
+            DEFAULT_BUILTIN_ROLE_PERMISSIONS.get(role.system_role, frozenset())
+            if role.system_role
+            else frozenset()
+        )
+        if any(p.startswith("workspace:") or p == "*" for p in builtin_perms):
+            raise ProblemException(
+                code="ROLE_ESCALATION_DENIED",
+                status=status.HTTP_403_FORBIDDEN,
+                title="Role Escalation Denied",
+                detail=(
+                    "Binding or unbinding a role with workspace permissions requires SERVER_ADMIN."
+                ),
+            )
     stmt = select(RbacRolePermission.id).where(
         RbacRolePermission.role_id == role.id,
-        RbacRolePermission.permission_key.like("workspace:%"),
+        (
+            RbacRolePermission.permission_key.like("workspace:%")
+            | (RbacRolePermission.permission_key == "*")
+        ),
         RbacRolePermission.effect == "ALLOW",
     )
     if (await session.execute(stmt)).first() is not None and not is_server_admin:

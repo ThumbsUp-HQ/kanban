@@ -206,6 +206,10 @@ DEFAULT_BUILTIN_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ),
 }
 
+RESERVED_BUILTIN_ROLE_SLUGS: frozenset[str] = frozenset(
+    {*(k.lower() for k in DEFAULT_BUILTIN_ROLE_PERMISSIONS), "server-admin", "system_admin"}
+)
+
 
 async def _is_principal_active(session: AsyncSession, principal_id: uuid.UUID) -> bool:
     stmt = select(Principal.status).where(Principal.id == principal_id)
@@ -300,6 +304,8 @@ async def _evaluate_single_principal_permissions(  # noqa: C901, PLR0912, PLR091
         )
     )
     for role_obj in (await session.execute(label_roles_stmt)).scalars().all():
+        if not role_obj.is_system:
+            continue
         if role_obj.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
             granted |= DEFAULT_BUILTIN_ROLE_PERMISSIONS[role_obj.slug]
         if role_obj.system_role in DEFAULT_BUILTIN_ROLE_PERMISSIONS:

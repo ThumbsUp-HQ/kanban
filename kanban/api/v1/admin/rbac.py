@@ -30,6 +30,7 @@ from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.security.granular_permissions import (
     ALL_PERMISSIONS,
     DEFAULT_BUILTIN_ROLE_PERMISSIONS,
+    RESERVED_BUILTIN_ROLE_SLUGS,
     WORKSPACE_PERMISSIONS,
     GranularPermission,
     require_permissions,
@@ -183,9 +184,9 @@ async def list_roles_endpoint(
     results: list[RbacRoleResponse] = []
     for r in roles:
         perms = perms_by_role.get(r.id, [])
-        if not perms and r.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+        if not perms and r.is_system and r.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
             perms = sorted(DEFAULT_BUILTIN_ROLE_PERMISSIONS[r.slug])
-        elif not perms and r.system_role in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+        elif not perms and r.is_system and r.system_role in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
             perms = sorted(DEFAULT_BUILTIN_ROLE_PERMISSIONS[r.system_role])
 
         results.append(
@@ -230,6 +231,20 @@ async def create_role_endpoint(
         session, caller, caller.workspace_id, {GranularPermission.WORKSPACE_CREATE_ROLE.value}
     )
 
+    raw_slug = body.slug.strip() if body.slug is not None else _slugify(body.name)
+    normalized_slug = raw_slug.lower()
+    if (
+        not normalized_slug
+        or normalized_slug in RESERVED_BUILTIN_ROLE_SLUGS
+        or normalized_slug.replace("-", "_") in RESERVED_BUILTIN_ROLE_SLUGS
+    ):
+        raise ProblemException(
+            code="RESERVED_ROLE_SLUG",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Reserved Role Slug",
+            detail="Built-in system role slugs are reserved and cannot be used for custom roles.",
+        )
+
     src_perms: set[str] = set()
     if body.clone_from_role_id is not None:
         src_role = await session.get(RbacRoleModel, body.clone_from_role_id)
@@ -246,7 +261,11 @@ async def create_role_endpoint(
             RbacRolePermission.effect == "ALLOW",
         )
         src_perms = set((await session.execute(src_perms_stmt)).scalars().all())
-        if not src_perms and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+        if (
+            not src_perms
+            and src_role.is_system
+            and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS
+        ):
             src_perms = set(DEFAULT_BUILTIN_ROLE_PERMISSIONS[src_role.slug])
 
         # Rule 3 / Rule 1: Strip workspace:* permissions if caller is not SERVER_ADMIN
@@ -254,7 +273,7 @@ async def create_role_endpoint(
             src_perms = {p for p in src_perms if not p.startswith("workspace:")}
 
     now = datetime.now(UTC)
-    base_slug = body.slug or _slugify(body.name)
+    base_slug = normalized_slug
     role_id = uuid.uuid4()
 
     # Ensure unique slug within workspace
@@ -460,7 +479,7 @@ async def get_role_permissions_endpoint(
         RbacRolePermission.effect == "ALLOW",
     )
     perms = list((await session.execute(p_stmt)).scalars().all())
-    if not perms and role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+    if not perms and role.is_system and role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
         perms = sorted(DEFAULT_BUILTIN_ROLE_PERMISSIONS[role.slug])
 
     return {"role_id": str(role_id), "permissions": sorted(perms)}
