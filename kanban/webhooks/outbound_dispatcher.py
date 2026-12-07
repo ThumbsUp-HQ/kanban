@@ -322,29 +322,13 @@ class OutboundWebhookDispatcher:
                 payload_bytes,
             )
 
-    async def dispatch_envelope(self, envelope: OutboxEnvelope) -> list[WebhookDelivery]:
-        """Dispatch outbox envelope to matching subscriptions without holding DB locks over HTTP."""
-        session_factory = getattr(self, "_session_factory", None)
-        if session_factory is None:
-            session_factory = RLSSessionFactory(self._engine)
-            self._session_factory = session_factory
-
-        actor_ctx = RLSContext(
-            principal_id=uuid.UUID(int=0),
-            workspace_id=envelope.workspace_id,
-            token_scopes=("system", "webhook"),
-        )
-        async with session_factory.session(actor_ctx) as actor_session:
-            actors_res = await actor_session.execute(
-                text("SELECT list_webhook_dispatch_actors(:ws_id)"),
-                {"ws_id": envelope.workspace_id},
-            )
-            actors = [row[0] for row in actors_res.all() if row[0] is not None]
-
-        if not actors:
-            return []
-
-        # Phase 1: Query active subscriptions under actor RLS, create pending rows, and commit.
+    async def _create_pending_deliveries(
+        self,
+        session_factory: RLSSessionFactory,
+        envelope: OutboxEnvelope,
+        actors: list[uuid.UUID],
+    ) -> list[tuple[uuid.UUID, WebhookDelivery, WebhookSubscription]]:
+        """Query active subscriptions under actor RLS and insert pending delivery rows."""
         pending_entries: list[tuple[uuid.UUID, WebhookDelivery, WebhookSubscription]] = []
         seen_sub_ids: set[uuid.UUID] = set()
         for actor_id in actors:
@@ -359,10 +343,9 @@ class OutboundWebhookDispatcher:
                     WebhookSubscription.is_active.is_(True),
                 )
                 res = await session.execute(stmt)
-                subs = list(res.scalars().all())
                 matching_subs = [
                     s
-                    for s in subs
+                    for s in res.scalars().all()
                     if s.id not in seen_sub_ids
                     and (s.project_id is None or s.project_id == envelope.project_id)
                     and self._matches_topic(s.events, envelope.topic)
@@ -385,26 +368,86 @@ class OutboundWebhookDispatcher:
                 if matching_subs:
                     await session.flush()
                 await session.commit()
+        return pending_entries
 
-        if not pending_entries:
-            return []
-
-        # Query WorkspaceSettings.air_gap_mode under each subscription creator's active RLS context
-        # before starting any outbound HTTP I/O (workspace_settings requires active principal).
+    async def _resolve_creator_air_gap(
+        self,
+        session_factory: RLSSessionFactory,
+        workspace_id: uuid.UUID,
+        pending_entries: list[tuple[uuid.UUID, WebhookDelivery, WebhookSubscription]],
+    ) -> dict[uuid.UUID, bool]:
+        """Resolve WorkspaceSettings.air_gap_mode under each subscription creator's RLS."""
         creator_air_gap: dict[uuid.UUID, bool] = {}
         for _actor_id, _delivery, sub in pending_entries:
             if sub.created_by not in creator_air_gap:
                 sub_ctx = RLSContext(
                     principal_id=sub.created_by,
-                    workspace_id=envelope.workspace_id,
+                    workspace_id=workspace_id,
                     token_scopes=("system", "webhook"),
                 )
                 async with session_factory.session(sub_ctx) as ws_sess:
                     creator_air_gap[sub.created_by] = await _query_workspace_air_gap(
                         ws_sess,
-                        envelope.workspace_id,
+                        workspace_id,
                         fail_closed_on_missing=True,
                     )
+        return creator_air_gap
+
+    async def _persist_delivery_outcomes(
+        self,
+        session_factory: RLSSessionFactory,
+        workspace_id: uuid.UUID,
+        deliveries_by_actor: dict[uuid.UUID, list[WebhookDelivery]],
+    ) -> None:
+        """Persist HTTP delivery outcomes in short actor-scoped DB transactions."""
+        for actor_id, actor_deliveries in deliveries_by_actor.items():
+            ctx = RLSContext(
+                principal_id=actor_id,
+                workspace_id=workspace_id,
+                token_scopes=("system", "webhook"),
+            )
+            async with session_factory.session(ctx) as persist_session:
+                for delivery in actor_deliveries:
+                    row = await persist_session.get(WebhookDelivery, delivery.id)
+                    if row is not None:
+                        row.attempt_count = delivery.attempt_count
+                        row.status = delivery.status
+                        row.status_code = delivery.status_code
+                        row.delivered_at = delivery.delivered_at
+                        row.error_message = delivery.error_message
+                await persist_session.commit()
+
+    async def dispatch_envelope(self, envelope: OutboxEnvelope) -> list[WebhookDelivery]:
+        """Dispatch outbox envelope to matching subscriptions without holding DB locks over HTTP."""
+        session_factory = getattr(self, "_session_factory", None)
+        if session_factory is None:
+            session_factory = RLSSessionFactory(self._engine)
+            self._session_factory = session_factory
+
+        actor_ctx = RLSContext(
+            principal_id=uuid.UUID(int=0),
+            workspace_id=envelope.workspace_id,
+            token_scopes=("system", "webhook"),
+        )
+        async with session_factory.session(actor_ctx) as actor_session:
+            actors_res = await actor_session.execute(
+                text("SELECT list_webhook_dispatch_actors(:ws_id)"),
+                {"ws_id": envelope.workspace_id},
+            )
+            actors = [row[0] for row in actors_res.all() if row[0] is not None]
+
+        if not actors:
+            return []
+
+        pending_entries = await self._create_pending_deliveries(session_factory, envelope, actors)
+        if not pending_entries:
+            return []
+
+        creator_air_gap = await self._resolve_creator_air_gap(
+            session_factory,
+            envelope.workspace_id,
+            pending_entries,
+        )
 
         # Phase 2: Perform DNS resolution, secret unsealing, and pinned HTTP I/O outside any DB txn.
         deliveries: list[WebhookDelivery] = []
@@ -421,24 +464,11 @@ class OutboundWebhookDispatcher:
             deliveries.append(delivery)
             deliveries_by_actor.setdefault(actor_id, []).append(delivery)
 
-        # Phase 3: Persist delivery outcomes in short actor-scoped DB transactions.
-        for actor_id, actor_deliveries in deliveries_by_actor.items():
-            ctx = RLSContext(
-                principal_id=actor_id,
-                workspace_id=envelope.workspace_id,
-                token_scopes=("system", "webhook"),
-            )
-            async with session_factory.session(ctx) as persist_session:
-                for delivery in actor_deliveries:
-                    row = await persist_session.get(WebhookDelivery, delivery.id)
-                    if row is not None:
-                        row.attempt_count = delivery.attempt_count
-                        row.status = delivery.status
-                        row.status_code = delivery.status_code
-                        row.delivered_at = delivery.delivered_at
-                        row.error_message = delivery.error_message
-                await persist_session.commit()
-
+        await self._persist_delivery_outcomes(
+            session_factory,
+            envelope.workspace_id,
+            deliveries_by_actor,
+        )
         return deliveries
 
     async def execute_delivery(
