@@ -1,4 +1,4 @@
-.PHONY: check check-parallel fmt testdb-up testdb-down license image-slim image-standalone hadolint compose-check db-new-migration db-check-migrations install-hooks
+.PHONY: check check-parallel fmt testdb-up testdb-down license image-slim image-standalone image-check-no-secrets hadolint compose-check db-new-migration db-check-migrations install-hooks
 
 check:
 	uv run ruff check .
@@ -36,17 +36,29 @@ testdb-down:
 
 image-slim:
 	docker build --target runtime-slim -t kanban:runtime-slim .
+	$(MAKE) image-check-no-secrets IMAGE=kanban:runtime-slim
 
 image-standalone:
 	docker build -t kanban:latest .
+	$(MAKE) image-check-no-secrets IMAGE=kanban:latest
+
+image-check-no-secrets:
+	@test -n "$(IMAGE)" || { echo "IMAGE is required"; exit 2; }
+	docker run --rm --entrypoint /bin/sh "$(IMAGE)" -c 'test ! -e /opt/kanban/deploy/secrets && ! find /opt/kanban/deploy -name "*.txt" -print -quit | grep -q .'
 
 hadolint:
 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
 
 compose-check:
-	install -d -m 0700 deploy/secrets
-	test -f deploy/secrets/postgres_password.txt || echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt
-	test -f deploy/secrets/master_kek.txt || echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt
-	chmod 0600 deploy/secrets/*.txt
-	docker compose -f docker-compose.yml --profile sandbox config --quiet
+	@created_dir=0; created_pg=0; created_kek=0; \
+	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
+	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
+	cleanup() { \
+		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
+		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
+	}; \
+	trap cleanup EXIT; \
+	docker compose -f docker-compose.yml --profile sandbox config --quiet; \
 	uv run python -m scripts.check_compose_networks

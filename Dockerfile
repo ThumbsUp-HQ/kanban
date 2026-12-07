@@ -56,7 +56,9 @@ COPY --chown=0:0 database/ /opt/kanban/database/
 COPY --chown=0:0 kanban/ /opt/kanban/kanban/
 COPY --chown=0:0 mcp/ /opt/kanban/mcp/
 COPY --chown=0:0 agent/ /opt/kanban/agent/
-COPY --chown=0:0 deploy/ /opt/kanban/deploy/
+COPY --chown=0:0 deploy/__init__.py /opt/kanban/deploy/__init__.py
+COPY --chown=0:0 deploy/standalone/ /opt/kanban/deploy/standalone/
+COPY --chown=0:0 deploy/seccomp/ /opt/kanban/deploy/seccomp/
 COPY --chown=0:0 alembic.ini /opt/kanban/alembic.ini
 COPY --chown=0:0 LICENSE NOTICE license-allowlist.toml /opt/kanban/
 COPY --chown=0:0 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
