@@ -10,14 +10,16 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import JSONResponse
 
+from database.models.issues import Issue
 from database.models.spine import ObjectRecord
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.middleware.script_depth import require_zero_script_depth
-from kanban.api.problems import ProblemException
+from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.issues.lease_service import (
     DEFAULT_LEASE_TTL_SECONDS,
@@ -28,6 +30,7 @@ from kanban.issues.workflow_service import begin_work, complete_work, transition
 from kanban.security.permissions import Capability, require_capability
 from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
 from kanban.services import issues as svc
+from kanban.services.activity import ActivityEventType, record_activity
 from kanban.workflows.async_gate import wait_for_gate_execution
 
 if TYPE_CHECKING:
@@ -474,7 +477,7 @@ async def api_reset_rework_breaker(
     caller: Caller,
     session: Session,
 ) -> JSONResponse:
-    """Reset tripped rework breaker for an issue. Only human users may invoke this."""
+    """Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority."""
     async with timing_floor(floor_ms=25.0):
         if caller.is_agent_or_mcp_caller:
             raise ProblemException(
@@ -484,10 +487,59 @@ async def api_reset_rework_breaker(
                 detail="Only human users can reset the rework loop circuit breaker",
             )
         issue = await svc.get_issue_or_404(session, caller, issue_key)
-        await require_capability(session, caller, issue.id, Capability.EDIT | Capability.TRANSITION)
-        issue.rework_rejection_streak = 0
-        issue.rework_tripped_at = None
+        await require_capability(
+            session, caller, issue.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
+        )
+
+        locked_issue = (
+            await session.execute(select(Issue).where(Issue.id == issue.id).with_for_update())
+        ).scalar_one_or_none()
+        if locked_issue is None:  # pragma: no cover
+            not_found()
+
+        obj_rec = await session.get(ObjectRecord, locked_issue.id, populate_existing=True)
+        if obj_rec is not None and obj_rec.archived_at is not None:
+            raise ProblemException(
+                code="ISSUE_ARCHIVED",
+                status=409,
+                title="Issue Archived",
+                detail="Archived issues are read-only and cannot have the rework breaker reset",
+            )
+
+        if locked_issue.pending_transition_exec_id is not None:
+            raise ProblemException(
+                code="TRANSITION_HELD",
+                status=409,
+                title="Transition Held",
+                detail=(
+                    "Cannot reset rework circuit breaker while an asynchronous transition gate "
+                    "is pending"
+                ),
+            )
+
+        previous_streak = locked_issue.rework_rejection_streak
+        previous_tripped_at = (
+            locked_issue.rework_tripped_at.isoformat()
+            if locked_issue.rework_tripped_at is not None
+            else None
+        )
+        locked_issue.rework_rejection_streak = 0
+        locked_issue.rework_tripped_at = None
         await session.flush()
+
+        await record_activity(
+            session=session,
+            workspace_id=caller.workspace_id,
+            object_id=locked_issue.id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
+            payload={
+                "action": "rework_breaker_reset",
+                "issue_key": issue_key,
+                "previous_rework_rejection_streak": previous_streak,
+                "previous_rework_tripped_at": previous_tripped_at,
+            },
+        )
         await session.commit()
         return JSONResponse(
             status_code=status.HTTP_200_OK,

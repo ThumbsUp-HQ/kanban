@@ -94,9 +94,13 @@ async def test_rework_circuit_breaker_blocks_agent_transitions(
         assert exc_info.value.status == 409
         assert exc_info.value.code == "REWORK_LOOP_LIMIT_EXCEEDED"
 
-    # 4. Human user calls reset endpoint -> succeeds
+    # 4. Non-admin member cannot reset breaker (403); PROJECT_ADMIN reset succeeds
     client_dev = as_principal(dev)
-    reset_resp = await client_dev.post(f"/api/v1/issues/{issue_key}/reset-rework-breaker")
+    dev_reset_resp = await client_dev.post(f"/api/v1/issues/{issue_key}/reset-rework-breaker")
+    assert dev_reset_resp.status_code == 403, dev_reset_resp.text
+
+    client_admin = as_principal(admin)
+    reset_resp = await client_admin.post(f"/api/v1/issues/{issue_key}/reset-rework-breaker")
     assert reset_resp.status_code == 200, reset_resp.text
     reset_data = reset_resp.json()
     assert reset_data["status"] in ("reset", "ok")
