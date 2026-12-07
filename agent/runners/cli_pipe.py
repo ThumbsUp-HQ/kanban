@@ -11,6 +11,7 @@ import re
 import signal
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
@@ -20,7 +21,7 @@ import yaml
 from agent.context.verdict import VerdictParseError, parse_verdict_output
 from agent.providers.base import CLIRunRequest, CLIRunResult
 from agent.providers.errors import ProviderTimeout
-from agent.runners.repo_snapshot import RoRepoSnapshotManager
+from agent.runners.repo_snapshot import RoRepoSnapshotManager, validate_execution_id
 from kanban.agents.cli_policy import assert_runtime_argv
 from kanban.sandbox.probe import (
     SandboxUnavailableError,
@@ -658,7 +659,8 @@ class CliPipeHarness:
                 if isinstance(parsed_ctx, dict):
                     execution_id = parsed_ctx.get("execution_id")
         if not execution_id:
-            execution_id = "0196ed40-7b2a-7000-8000-112233445566"
+            execution_id = str(uuid.uuid4())
+        safe_execution_id = validate_execution_id(execution_id)
 
         # Step 3 - Stage repo snapshot if mode is ro_vfs_mount
         mount_spec: str | None = None
@@ -697,7 +699,7 @@ class CliPipeHarness:
             try:
                 if repo_access_mode == "ro_vfs_mount" and resolved_repo_ctx:
                     snapshot_mgr = self.snapshot_manager_factory(
-                        execution_id=str(execution_id),
+                        execution_id=safe_execution_id,
                         repo_context=resolved_repo_ctx,
                     )
                     async with snapshot_mgr:

@@ -21,6 +21,7 @@ from agent.context.transition_context import (
 from agent.harnesses.in_app_sdk import InAppSdkHarness
 from agent.remote_runner.config import RunnerConfig
 from agent.runners.cli_pipe import CliPipeHarness
+from agent.runners.repo_snapshot import RepoSnapshotError, validate_execution_id
 from kanban.agents.cli_policy import CliPolicyError, assert_runtime_argv
 from kanban.runners.hub import (
     JobDispatchFrame,
@@ -163,6 +164,8 @@ class RunnerJobExecutor:
                 ephemeral_bearer_env="KANBAN_EPHEMERAL_MCP_TOKEN",
             )
 
+            safe_exec_id = validate_execution_id(dispatch.execution_id)
+
             ctx = RenderedContext(
                 yaml_bytes=yaml_bytes,
                 sha256=hashlib.sha256(yaml_bytes).hexdigest(),
@@ -170,6 +173,7 @@ class RunnerJobExecutor:
                 verdict_nonce=verdict_nonce,
                 ephemeral_token=token_ba,
                 allowed_mutable_fields=frozenset(),
+                execution_id=safe_exec_id,
             )
             if repo_ctx_model is not None:
                 ctx.repo_context = repo_ctx_model
@@ -193,9 +197,10 @@ class RunnerJobExecutor:
                     if resolved_repo_path is not None
                     else None
                 )
+                agent_spec_with_exec = {**agent_spec, "execution_id": safe_exec_id}
                 raw_output = await cli_harness.run(
                     ctx,
-                    agent_spec,
+                    agent_spec_with_exec,
                     repo_context=repo_dict,
                 )
             else:
@@ -218,6 +223,12 @@ class RunnerJobExecutor:
                 job_id=dispatch.job_id,
                 status="ok",
                 stdout_b64=base64.b64encode(raw_output).decode("ascii"),
+            )
+        except RepoSnapshotError as exc:
+            return JobResultFrame(
+                job_id=dispatch.job_id,
+                status="error",
+                error_code=exc.code,
             )
         except Exception as exc:
             import logging
