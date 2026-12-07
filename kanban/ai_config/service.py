@@ -1268,10 +1268,19 @@ class AIProviderConfigService:
             if api_key is not None and api_key.strip():
                 key_material = bytearray(api_key.encode("utf-8"))
             elif config_id is not None:
-                try:
-                    key_material = await self.unwrap_api_key(config_id)
-                except AIConfigNotFoundError:
-                    key_material = None
+                cfg_meta_stmt = text(
+                    "SELECT settings_json, dek_kid FROM ai_provider_configs WHERE id = :cid"
+                )
+                cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
+                cfg_meta = cfg_meta_res.mappings().first()
+                if cfg_meta is not None:
+                    if settings_json is None and cfg_meta.get("settings_json"):
+                        settings_json = dict(cfg_meta["settings_json"])
+                    if cfg_meta.get("dek_kid") is not None:
+                        try:
+                            key_material = await self.unwrap_api_key(config_id)
+                        except AIConfigNotFoundError:
+                            key_material = None
 
             active_key = key_material.decode("utf-8") if key_material is not None else ""
 

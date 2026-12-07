@@ -17,7 +17,10 @@ import base64
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import httpx
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from starlette.requests import Request
 
 from database.tests.conftest import bootstrap_workspace_admin
@@ -165,3 +168,51 @@ def test_case_4_get_kek_provider_resolution_and_fail_closed() -> None:
         _get_kek_provider(req)
     assert exc_info.value.status == 500
     assert exc_info.value.code == "KEK_PROVIDER_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_case_5_probe_keyless_provider_under_kanban_app(
+    db_session: AsyncSession,
+) -> None:
+    """Case 5: Keyless provider probe skips ai_provider_secret; unwrap_api_key fails under kanban_app."""
+    ws_id, _ = await bootstrap_workspace_admin(db_session)
+    kek = StaticKekProvider(keys={"kek-v1": b"k" * 32}, current="kek-v1")
+    svc = AIProviderConfigService(db_session, kek_provider=kek)
+
+    cfg_ollama = await svc.create_config(
+        workspace_id=ws_id,
+        provider_kind="ollama",
+        display_name="Keyless Ollama",
+        model_allowlist=["llama3.2:3b"],
+        base_url="http://127.0.0.1:11434",
+        api_key=None,
+    )
+    cfg_openai = await svc.create_config(
+        workspace_id=ws_id,
+        provider_kind="openai",
+        display_name="Keyed OpenAI",
+        model_allowlist=["gpt-4o"],
+        api_key=bytearray(b"sk-test-secret-value-123"),
+    )
+
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+
+    mock_resp = mock.MagicMock(spec=httpx.Response)
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"models": [{"name": "llama3.2:3b"}]}
+    mock_client = mock.AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = False
+    mock_client.get.return_value = mock_resp
+    with (
+        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch("kanban.ai_config.service.httpx.AsyncClient", return_value=mock_client),
+    ):
+        probe_res = await svc.probe_provider("ollama", config_id=cfg_ollama.id)
+    assert probe_res["ok"] is True
+    assert probe_res["models"] == ["llama3.2:3b"]
+
+    with pytest.raises(DBAPIError) as exc_priv:
+        async with db_session.begin_nested():
+            await svc.unwrap_api_key(cfg_openai.id)
+    assert "permission denied" in str(exc_priv.value).lower()

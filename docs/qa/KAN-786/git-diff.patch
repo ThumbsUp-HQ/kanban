@@ -1,0 +1,876 @@
+diff --git a/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.down.sql b/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.down.sql
+new file mode 100644
+index 00000000..1a10e30e
+--- /dev/null
++++ b/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.down.sql
+@@ -0,0 +1,60 @@
++-- Revert p6_43_harden_ai_provider_secret_rls back to p5_05a state.
++-- Cluster-global role kanban_agent_runtime is left intact to avoid
++-- cross-database role drop or cross-grantor revoke failures in test harnesses.
++
++CREATE OR REPLACE FUNCTION public.ai_provider_secret(p_config_id UUID)
++RETURNS TABLE (
++    wrapped_api_key BYTEA,
++    api_key_nonce BYTEA,
++    wrapped_dek BYTEA,
++    dek_kid TEXT
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_ws UUID;
++BEGIN
++    v_caller_ws := NULLIF(current_setting('app.workspace_id', true), '')::UUID;
++    IF v_caller_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT c.wrapped_api_key, c.api_key_nonce, c.wrapped_dek, c.dek_kid
++    FROM ai_provider_configs c
++    WHERE c.id = p_config_id
++      AND c.workspace_id = v_caller_ws
++      AND c.is_enabled = TRUE
++      AND c.wrapped_api_key IS NOT NULL;
++END;
++$$;
++
++REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID) TO "agent-runtime";
++
++GRANT "agent-runtime" TO kanban_app;
++
++DO $$
++DECLARE
++    v_grantor text;
++BEGIN
++    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++        FOR v_grantor IN
++            SELECT g.rolname
++            FROM pg_auth_members am
++            JOIN pg_roles r ON r.oid = am.roleid
++            JOIN pg_roles m ON m.oid = am.member
++            JOIN pg_roles g ON g.oid = am.grantor
++            WHERE r.rolname = 'agent-runtime'
++              AND m.rolname = 'kanban_agent_runtime'
++              AND pg_has_role(CURRENT_USER, g.rolname, 'MEMBER')
++        LOOP
++            EXECUTE format(
++                'REVOKE "agent-runtime" FROM kanban_agent_runtime GRANTED BY %I',
++                v_grantor
++            );
++        END LOOP;
++    END IF;
++END $$;
+diff --git a/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.up.sql b/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.up.sql
+new file mode 100644
+index 00000000..87e14aa4
+--- /dev/null
++++ b/database/migrations/sql/p6_43_harden_ai_provider_secret_rls.up.sql
+@@ -0,0 +1,148 @@
++-- Revoke "agent-runtime" from kanban_app, provision dedicated non-inherited LOGIN role
++-- kanban_agent_runtime, and harden ai_provider_secret(UUID) to enforce app_current_workspace_id()
++-- plus authorized svc-agent-runtime principal / admin authorization (SEC-DBRLS-006, CWE-269, KAN-786).
++
++-- ---------------------------------------------------------------------------
++-- 1. Create dedicated non-inherited LOGIN role kanban_agent_runtime & revoke from kanban_app
++-- ---------------------------------------------------------------------------
++DO $$
++DECLARE
++    v_is_super boolean;
++    v_bypass_rls boolean;
++BEGIN
++    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++        CREATE ROLE kanban_agent_runtime
++            WITH LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
++    ELSE
++        SELECT rolsuper, rolbypassrls
++        INTO v_is_super, v_bypass_rls
++        FROM pg_roles
++        WHERE rolname = 'kanban_agent_runtime';
++        IF COALESCE(v_is_super, TRUE) OR COALESCE(v_bypass_rls, TRUE) THEN
++            RAISE EXCEPTION 'Existing role kanban_agent_runtime must be NOSUPERUSER NOBYPASSRLS';
++        END IF;
++    END IF;
++END $$;
++
++GRANT USAGE ON SCHEMA public TO "agent-runtime", kanban_agent_runtime;
++GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
++DO $$
++DECLARE
++    v_grantor text;
++BEGIN
++    FOR v_grantor IN
++        SELECT g.rolname
++        FROM pg_auth_members am
++        JOIN pg_roles r ON r.oid = am.roleid
++        JOIN pg_roles m ON m.oid = am.member
++        JOIN pg_roles g ON g.oid = am.grantor
++        WHERE r.rolname = 'agent-runtime'
++          AND m.rolname = 'kanban_app'
++    LOOP
++        EXECUTE format('REVOKE "agent-runtime" FROM kanban_app GRANTED BY %I', v_grantor);
++    END LOOP;
++END $$;
++
++-- ---------------------------------------------------------------------------
++-- 2. Harden public.ai_provider_secret(UUID) with app_current_workspace_id() + role authz
++-- ---------------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.ai_provider_secret(p_config_id UUID)
++RETURNS TABLE (
++    wrapped_api_key BYTEA,
++    api_key_nonce BYTEA,
++    wrapped_dek BYTEA,
++    dek_kid TEXT
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_ws UUID;
++    v_caller_pid UUID;
++    v_eph_proj TEXT;
++    v_cred_projs TEXT;
++    v_is_agent_runtime BOOLEAN := FALSE;
++BEGIN
++    IF p_config_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    -- Fail closed for ephemeral project tokens (public shares / scoped scripts)
++    v_eph_proj := NULLIF(current_setting('app.ephemeral_project_id', true), '');
++    IF v_eph_proj IS NOT NULL THEN
++        RETURN;
++    END IF;
++
++    -- Enforce credential_workspaces allowlist via app_current_workspace_id()
++    v_caller_ws := public.app_current_workspace_id();
++    IF v_caller_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    v_caller_pid := public.app_current_principal_id();
++    IF v_caller_pid IS NULL THEN
++        RETURN;
++    END IF;
++
++    -- Verify caller principal is an active svc-agent-runtime SERVICE_PRINCIPAL in v_caller_ws
++    SELECT EXISTS (
++        SELECT 1
++        FROM public.principals p
++        WHERE p.id = v_caller_pid
++          AND p.workspace_id = v_caller_ws
++          AND p.principal_type = 'SERVICE_PRINCIPAL'
++          AND p.display_name = 'svc-agent-runtime'
++          AND p.status = 'ACTIVE'
++    ) INTO v_is_agent_runtime;
++
++    v_cred_projs := NULLIF(current_setting('app.credential_projects', true), '');
++
++    RETURN QUERY
++    SELECT c.wrapped_api_key, c.api_key_nonce, c.wrapped_dek, c.dek_kid
++    FROM public.ai_provider_configs c
++    WHERE c.id = p_config_id
++      AND c.workspace_id = v_caller_ws
++      AND c.is_enabled = TRUE
++      AND c.wrapped_api_key IS NOT NULL
++      AND (
++          v_cred_projs IS NULL
++          OR (
++              c.project_id IS NOT NULL
++              AND c.project_id = ANY (string_to_array(v_cred_projs, ',')::uuid[])
++          )
++      )
++      AND (
++          (
++              v_is_agent_runtime
++              AND (
++                  NULLIF(current_setting('app.credential_capability_mask', true), '') IS NULL
++                  OR current_setting('app.credential_capability_mask', true)::integer > 0
++              )
++          )
++          OR (
++              c.project_id IS NULL
++              AND (
++                  public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++              )
++          )
++          OR (
++              c.project_id IS NOT NULL
++              AND (
++                  public.app_has_object_capability(c.project_id, 64)
++                  OR public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(
++                      c.project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++              )
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
++    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
++    TO "agent-runtime", kanban_migrator;
+diff --git a/database/migrations/versions/p6_43_harden_ai_provider_secret_rls.py b/database/migrations/versions/p6_43_harden_ai_provider_secret_rls.py
+new file mode 100644
+index 00000000..9e2ee506
+--- /dev/null
++++ b/database/migrations/versions/p6_43_harden_ai_provider_secret_rls.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
++
++Revision ID: p6_43_harden_ai_provider_secret_rls
++Revises: p6_42_harden_outbox_rls_and_replay
++Create Date: 2026-12-07 19:58:26.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_43_harden_ai_provider_secret_rls"
++down_revision: str | None = "p6_42_harden_outbox_rls_and_replay"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_43_harden_ai_provider_secret_rls migration."""
++    execute_sql_file("p6_43_harden_ai_provider_secret_rls.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_43_harden_ai_provider_secret_rls migration."""
++    execute_sql_file("p6_43_harden_ai_provider_secret_rls.down.sql")
+diff --git a/database/tests/migrations/test_p6_43_harden_ai_provider_secret_rls_migration.py b/database/tests/migrations/test_p6_43_harden_ai_provider_secret_rls_migration.py
+new file mode 100644
+index 00000000..a2933ee3
+--- /dev/null
++++ b/database/tests/migrations/test_p6_43_harden_ai_provider_secret_rls_migration.py
+@@ -0,0 +1,88 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_43_harden_ai_provider_secret_rls."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_43_harden_ai_provider_secret_rls_migration_lifecycle() -> None:
++    """Verify p6_43 upgrade, role isolation, downgrade, and re-upgrade parity."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_43_harden_ai_provider_secret_rls")
++        assert prev_rev == "p6_42_harden_outbox_rls_and_replay"
++
++        async def _assert_hardened_state() -> None:
++            role_row = (
++                await harness.fetch(
++                    "SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls "
++                    "FROM pg_roles WHERE rolname = 'kanban_agent_runtime'"
++                )
++            )[0]
++            assert role_row["rolcanlogin"] is True
++            assert role_row["rolinherit"] is False
++            assert role_row["rolsuper"] is False
++            assert role_row["rolbypassrls"] is False
++
++            sig = "public.ai_provider_secret(uuid)"
++            priv = (
++                await harness.fetch(
++                    "SELECT "
++                    "  pg_has_role('kanban_app', 'agent-runtime', 'MEMBER') AS app_member, "
++                    "  pg_has_role('kanban_agent_runtime', 'agent-runtime', 'MEMBER') "
++                    "    AS rt_member, "
++                    "  has_function_privilege('kanban_app', $1, 'EXECUTE') AS app_exec, "
++                    "  has_function_privilege('app_rls_reader', $1, 'EXECUTE') AS rls_exec, "
++                    "  has_function_privilege('kanban_relay', $1, 'EXECUTE') AS relay_exec, "
++                    "  has_function_privilege('agent-runtime', $1, 'EXECUTE') AS role_exec",
++                    sig,
++                )
++            )[0]
++            assert priv["app_member"] is False
++            assert priv["rt_member"] is True
++            assert priv["app_exec"] is False
++            assert priv["rls_exec"] is False
++            assert priv["relay_exec"] is False
++            assert priv["role_exec"] is True
++
++            fn_def = (
++                await harness.fetch(
++                    "SELECT pg_get_functiondef(p.oid) AS fn_def "
++                    "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
++                    "WHERE n.nspname = 'public' AND p.proname = 'ai_provider_secret'"
++                )
++            )[0]["fn_def"]
++            assert "app_current_workspace_id" in fn_def
++            assert "svc-agent-runtime" in fn_def
++
++        # 1. Upgrade to p6_43_harden_ai_provider_secret_rls
++        await harness.upgrade("p6_43_harden_ai_provider_secret_rls")
++        await _assert_hardened_state()
++
++        # 2. Downgrade to p6_42 and confirm prior grants/definition return
++        await harness.downgrade(prev_rev)
++        down_priv = (
++            await harness.fetch(
++                "SELECT "
++                "  pg_has_role('kanban_app', 'agent-runtime', 'MEMBER') AS app_member, "
++                "  has_function_privilege("
++                "    'kanban_app', 'public.ai_provider_secret(uuid)', 'EXECUTE'"
++                "  ) AS app_exec"
++            )
++        )[0]
++        assert down_priv["app_member"] is True
++        assert down_priv["app_exec"] is True
++        down_fn = (
++            await harness.fetch(
++                "SELECT pg_get_functiondef(p.oid) AS fn_def "
++                "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
++                "WHERE n.nspname = 'public' AND p.proname = 'ai_provider_secret'"
++            )
++        )[0]["fn_def"]
++        assert "app_current_workspace_id" not in down_fn
++
++        # 3. Re-upgrade to head and re-assert hardened state
++        await harness.upgrade("p6_43_harden_ai_provider_secret_rls")
++        await _assert_hardened_state()
+diff --git a/database/tests/test_sec_dbrls_006.py b/database/tests/test_sec_dbrls_006.py
+new file mode 100644
+index 00000000..0b4ebcb4
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_006.py
+@@ -0,0 +1,427 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-786 (SEC-DBRLS-006, CWE-269).
++
++Covers all 4 mandatory test categories:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit / Bypass Closure (SEC-DBRLS-006 Negative Security Invariant)
++3. Environment & Mode Compatibility Parity (CredentialBoundary GUCs, ACL isolation)
++4. Resource, Concurrency & Boundary Limits (NULL/disabled/keyless, SAVEPOINT)
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Literal
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
++
++from database.rls.context import RLSContext, bind_rls_context
++from database.tests.test_p1_14_rls_policies import (
++    _create_project,
++    _create_user,
++    _create_workspace,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++async def _bind_gucs(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    principal_id: uuid.UUID | None,
++    workspace_id: uuid.UUID | None,
++    aal_level: int = 1,
++    credential_workspaces: str = "",
++    credential_projects: str = "",
++    ephemeral_project_id: str = "",
++    credential_capability_mask: str = "",
++    agent_runtime_guc: str = "",
++) -> None:
++    """Bind transaction-local RLS GUCs on the active session."""
++    if principal_id is not None and workspace_id is not None:
++        aal_val: Literal[1, 2] = 2 if aal_level == 2 else 1
++        await bind_rls_context(
++            session,
++            RLSContext(
++                principal_id=principal_id,
++                workspace_id=workspace_id,
++                aal_level=aal_val,
++            ),
++        )
++    else:
++        await session.execute(
++            text(
++                "SELECT set_config('app.principal_id', :pid, true), "
++                "set_config('app.workspace_id', :ws, true), "
++                "set_config('app.aal_level', '1', true)"
++            ),
++            {
++                "pid": str(principal_id) if principal_id is not None else "",
++                "ws": str(workspace_id) if workspace_id is not None else "",
++            },
++        )
++
++    await session.execute(
++        text(
++            "SELECT set_config('app.credential_workspaces', :cw, true), "
++            "set_config('app.credential_projects', :cp, true), "
++            "set_config('app.ephemeral_project_id', :eph, true), "
++            "set_config('app.credential_capability_mask', :cmask, true), "
++            "set_config('app.agent_runtime_principal_id', :ag_rt, true)"
++        ),
++        {
++            "cw": credential_workspaces,
++            "cp": credential_projects,
++            "eph": ephemeral_project_id,
++            "cmask": credential_capability_mask,
++            "ag_rt": agent_runtime_guc,
++        },
++    )
++
++
++async def _seed_agent_runtime_principal(
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    *,
++    status: str = "ACTIVE",
++) -> uuid.UUID:
++    """Seed a svc-agent-runtime SERVICE_PRINCIPAL in ws_id."""
++    pid = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++            "VALUES (:id, :ws_id, 'SERVICE_PRINCIPAL', 'svc-agent-runtime', :status)"
++        ),
++        {"id": pid, "ws_id": ws_id, "status": status},
++    )
++    return pid
++
++
++async def _seed_provider_config(  # noqa: PLR0913
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    *,
++    project_id: uuid.UUID | None = None,
++    is_enabled: bool = True,
++    with_secret: bool = True,
++    provider_kind: str = "openai",
++    base_url: str | None = "https://api.openai.com/v1",
++) -> uuid.UUID:
++    """Insert an ai_provider_configs row as superuser."""
++    cfg_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO ai_provider_configs ("
++            "  id, workspace_id, project_id, provider_kind, display_name, base_url, "
++            "  model_allowlist, residency_tier, wrapped_api_key, api_key_nonce, "
++            "  wrapped_dek, dek_kid, is_enabled"
++            ") VALUES ("
++            "  :id, :ws_id, :proj_id, :kind, :disp, :url, "
++            "  ARRAY['gpt-4o'], 'default', :key, :nonce, :dek, :kid, :enabled"
++            ")"
++        ),
++        {
++            "id": cfg_id,
++            "ws_id": ws_id,
++            "proj_id": project_id,
++            "kind": provider_kind,
++            "disp": f"Provider-{cfg_id.hex[:6]}",
++            "url": base_url,
++            "key": b"\x01wrapped-key" if with_secret else None,
++            "nonce": b"123456789012" if with_secret else None,
++            "dek": b"\x01wrapped-dek" if with_secret else None,
++            "kid": "kek-v1" if with_secret else None,
++            "enabled": is_enabled,
++        },
++    )
++    return cfg_id
++
++
++async def _seed_role(
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    role: str,
++    *,
++    project_id: uuid.UUID | None = None,
++) -> None:
++    """Insert a role_binding as superuser."""
++    scope = "server" if role == "SERVER_ADMIN" else ("project" if project_id else "workspace")
++    await session.execute(
++        text(
++            "INSERT INTO role_bindings "
++            "(id, workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:id, :ws, :pid, :role, :scope, :proj)"
++        ),
++        {
++            "id": uuid.uuid4(),
++            "ws": ws_id,
++            "pid": principal_id,
++            "role": role,
++            "scope": scope,
++            "proj": project_id,
++        },
++    )
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_01_authorized_agent_runtime_and_admin_access(
++    db_session: AsyncSession,
++) -> None:
++    """kanban_agent_runtime + SET ROLE agent-runtime succeeds for svc-agent-runtime & admins."""
++    ws_id = await _create_workspace(db_session, slug=f"sec006-pos-{uuid.uuid4().hex[:6]}")
++    agent_rt_pid = await _seed_agent_runtime_principal(db_session, ws_id)
++    admin_uid, _ = await _create_user(db_session, ws_id, display_name="Admin")
++    await _seed_role(db_session, ws_id, admin_uid, "WORKSPACE_ADMIN")
++
++    cfg_openai = await _seed_provider_config(db_session, ws_id, with_secret=True)
++
++    # 1a. Dedicated LOGIN role kanban_agent_runtime assumes "agent-runtime" via SET LOCAL ROLE
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++    await _bind_gucs(db_session, principal_id=agent_rt_pid, workspace_id=ws_id)
++    row = (
++        await db_session.execute(
++            text(
++                "SELECT wrapped_api_key, api_key_nonce, wrapped_dek, dek_kid "
++                "FROM ai_provider_secret(:cid)"
++            ),
++            {"cid": cfg_openai},
++        )
++    ).one()
++    assert bytes(row.wrapped_api_key) == b"\x01wrapped-key"
++    assert row.dek_kid == "kek-v1"
++
++    # 1b. Admin principal under "agent-runtime" role also authorized
++    await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
++    admin_row = (
++        await db_session.execute(
++            text("SELECT dek_kid FROM ai_provider_secret(:cid)"),
++            {"cid": cfg_openai},
++        )
++    ).one()
++    assert admin_row.dek_kid == "kek-v1"
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-DBRLS-006 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
++    db_session: AsyncSession,
++) -> None:
++    """kanban_app has no agent-runtime membership and cannot call ai_provider_secret."""
++    ws_id = await _create_workspace(db_session, slug=f"sec006-app-{uuid.uuid4().hex[:6]}")
++    admin_uid, _ = await _create_user(db_session, ws_id, display_name="Admin")
++    await _seed_role(db_session, ws_id, admin_uid, "WORKSPACE_ADMIN")
++    cfg_id = await _seed_provider_config(db_session, ws_id, with_secret=True)
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
++
++    # 1. Direct call as kanban_app fails permission denied
++    with pytest.raises(DBAPIError) as exc_exec:
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT * FROM ai_provider_secret(:cid)"),
++                {"cid": cfg_id},
++            )
++    assert "permission denied" in str(exc_exec.value).lower()
++
++    # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied
++    with pytest.raises(DBAPIError) as exc_role:
++        async with db_session.begin_nested():
++            await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++    assert "permission denied" in str(exc_role.value).lower()
++
++
++@pytest.mark.asyncio
++async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers(
++    db_session: AsyncSession,
++) -> None:
++    """Even under agent-runtime role, unbound, credential_workspaces-excluded, and members fail."""
++    ws_victim = await _create_workspace(db_session, slug=f"sec006-vic-{uuid.uuid4().hex[:6]}")
++    ws_attacker = await _create_workspace(db_session, slug=f"sec006-att-{uuid.uuid4().hex[:6]}")
++    member_uid, _ = await _create_user(db_session, ws_victim, display_name="LowPriv Member")
++    await _seed_role(db_session, ws_victim, member_uid, "WORKSPACE_MEMBER")
++    disabled_rt = await _seed_agent_runtime_principal(db_session, ws_victim, status="DISABLED")
++    att_rt = await _seed_agent_runtime_principal(db_session, ws_attacker, status="ACTIVE")
++    cfg_victim = await _seed_provider_config(db_session, ws_victim, with_secret=True)
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++
++    async def _query_secret() -> list[object]:
++        res = await db_session.execute(
++            text("SELECT * FROM ai_provider_secret(:cid)"),
++            {"cid": cfg_victim},
++        )
++        return list(res.all())
++
++    # 1. Unbound workspace / principal -> 0 rows
++    await _bind_gucs(db_session, principal_id=None, workspace_id=None)
++    assert await _query_secret() == []
++
++    # 2. Spoofed app.agent_runtime_principal_id GUC with no matching active principal -> 0 rows
++    fake_rt = uuid.uuid4()
++    await _bind_gucs(
++        db_session,
++        principal_id=fake_rt,
++        workspace_id=ws_victim,
++        agent_runtime_guc=str(fake_rt),
++    )
++    assert await _query_secret() == []
++
++    # 3. Low-privilege WORKSPACE_MEMBER in ws_victim -> 0 rows
++    await _bind_gucs(db_session, principal_id=member_uid, workspace_id=ws_victim)
++    assert await _query_secret() == []
++
++    # 4. Cross-workspace svc-agent-runtime spoofing app.workspace_id=ws_victim -> 0 rows
++    await _bind_gucs(db_session, principal_id=att_rt, workspace_id=ws_victim)
++    assert await _query_secret() == []
++
++    # 5. Disabled svc-agent-runtime principal -> 0 rows
++    await _bind_gucs(db_session, principal_id=disabled_rt, workspace_id=ws_victim)
++    assert await _query_secret() == []
++
++    # 6. Valid svc-agent-runtime excluded by app.credential_workspaces -> 0 rows
++    active_rt = uuid.uuid4()
++    await db_session.execute(text("RESET ROLE"))
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    await db_session.execute(
++        text(
++            "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++            "VALUES (:id, :ws, 'SERVICE_PRINCIPAL', 'svc-agent-runtime', 'ACTIVE')"
++        ),
++        {"id": active_rt, "ws": ws_victim},
++    )
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++    await _bind_gucs(
++        db_session,
++        principal_id=active_rt,
++        workspace_id=ws_victim,
++        credential_workspaces=str(ws_attacker),
++    )
++    assert await _query_secret() == []
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity (CredentialBoundary, ACLs)
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_03_credential_boundary_and_role_acl_parity(
++    db_session: AsyncSession,
++) -> None:
++    """Ephemeral project, credential_projects, and capability_mask restrict ai_provider_secret."""
++    ws_id = await _create_workspace(db_session, slug=f"sec006-cb-{uuid.uuid4().hex[:6]}")
++    owner_uid, _ = await _create_user(db_session, ws_id, display_name="Proj Owner")
++    proj_a, _, _ = await _create_project(
++        db_session, ws_id, owner_uid, identifier="PROJA", name="Project A"
++    )
++    proj_b, _, _ = await _create_project(
++        db_session, ws_id, owner_uid, identifier="PROJB", name="Project B"
++    )
++    rt_pid = await _seed_agent_runtime_principal(db_session, ws_id)
++
++    cfg_ws = await _seed_provider_config(db_session, ws_id, project_id=None, with_secret=True)
++    cfg_proj_a = await _seed_provider_config(db_session, ws_id, project_id=proj_a, with_secret=True)
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++
++    # 3a. Ephemeral project context blocks all secret extraction
++    await _bind_gucs(
++        db_session,
++        principal_id=rt_pid,
++        workspace_id=ws_id,
++        ephemeral_project_id=str(proj_a),
++    )
++    assert (
++        await db_session.execute(text("SELECT * FROM ai_provider_secret(:c)"), {"c": cfg_proj_a})
++    ).all() == []
++
++    # 3b. credential_projects allows proj_a but blocks ws-level and proj_b configs
++    await _bind_gucs(
++        db_session,
++        principal_id=rt_pid,
++        workspace_id=ws_id,
++        credential_projects=str(proj_a),
++    )
++    proj_rows = (
++        await db_session.execute(
++            text("SELECT * FROM ai_provider_secret(:c)"),
++            {"c": cfg_proj_a},
++        )
++    ).all()
++    assert len(proj_rows) == 1
++    assert (
++        await db_session.execute(text("SELECT * FROM ai_provider_secret(:c)"), {"c": cfg_ws})
++    ).all() == []
++
++    await _bind_gucs(
++        db_session,
++        principal_id=rt_pid,
++        workspace_id=ws_id,
++        credential_projects=str(proj_b),
++    )
++    assert (
++        await db_session.execute(text("SELECT * FROM ai_provider_secret(:c)"), {"c": cfg_proj_a})
++    ).all() == []
++
++    # 3c. Zero capability mask blocks secret extraction
++    await _bind_gucs(
++        db_session,
++        principal_id=rt_pid,
++        workspace_id=ws_id,
++        credential_capability_mask="0",
++    )
++    assert (
++        await db_session.execute(text("SELECT * FROM ai_provider_secret(:c)"), {"c": cfg_ws})
++    ).all() == []
++
++    # 3d. ACL isolation parity across unprivileged DB roles
++    await db_session.execute(text("RESET ROLE"))
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    for role_name in ("kanban_app", "app_rls_reader", "kanban_relay"):
++        can_exec = await db_session.scalar(
++            text("SELECT has_function_privilege(:r, 'public.ai_provider_secret(uuid)', 'EXECUTE')"),
++            {"r": role_name},
++        )
++        assert can_exec is False
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++@pytest.mark.asyncio
++async def test_04_null_disabled_keyless_and_savepoint_boundaries(
++    db_session: AsyncSession,
++) -> None:
++    """NULL, missing, disabled, and keyless configs return 0 rows cleanly inside SAVEPOINT."""
++    ws_id = await _create_workspace(db_session, slug=f"sec006-bnd-{uuid.uuid4().hex[:6]}")
++    rt_pid = await _seed_agent_runtime_principal(db_session, ws_id)
++    cfg_disabled = await _seed_provider_config(
++        db_session, ws_id, is_enabled=False, with_secret=True
++    )
++    cfg_keyless = await _seed_provider_config(db_session, ws_id, is_enabled=True, with_secret=False)
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++    await _bind_gucs(db_session, principal_id=rt_pid, workspace_id=ws_id)
++
++    for target_id in (None, uuid.uuid4(), cfg_disabled, cfg_keyless):
++        rows = (
++            await db_session.execute(
++                text("SELECT * FROM ai_provider_secret(:cid)"),
++                {"cid": target_id},
++            )
++        ).all()
++        assert rows == []
+diff --git a/kanban/ai_config/service.py b/kanban/ai_config/service.py
+index 9951182a..d98336c2 100644
+--- a/kanban/ai_config/service.py
++++ b/kanban/ai_config/service.py
+@@ -1268,10 +1268,19 @@ class AIProviderConfigService:
+             if api_key is not None and api_key.strip():
+                 key_material = bytearray(api_key.encode("utf-8"))
+             elif config_id is not None:
+-                try:
+-                    key_material = await self.unwrap_api_key(config_id)
+-                except AIConfigNotFoundError:
+-                    key_material = None
++                cfg_meta_stmt = text(
++                    "SELECT settings_json, dek_kid FROM ai_provider_configs WHERE id = :cid"
++                )
++                cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
++                cfg_meta = cfg_meta_res.mappings().first()
++                if cfg_meta is not None:
++                    if settings_json is None and cfg_meta.get("settings_json"):
++                        settings_json = dict(cfg_meta["settings_json"])
++                    if cfg_meta.get("dek_kid") is not None:
++                        try:
++                            key_material = await self.unwrap_api_key(config_id)
++                        except AIConfigNotFoundError:
++                            key_material = None
+ 
+             active_key = key_material.decode("utf-8") if key_material is not None else ""
+ 
+diff --git a/kanban/tests/security/test_ai_provider_kek_enforcement.py b/kanban/tests/security/test_ai_provider_kek_enforcement.py
+index 0e5c879f..ebc43091 100644
+--- a/kanban/tests/security/test_ai_provider_kek_enforcement.py
++++ b/kanban/tests/security/test_ai_provider_kek_enforcement.py
+@@ -17,7 +17,10 @@ import base64
+ from typing import TYPE_CHECKING
+ from unittest import mock
+ 
++import httpx
+ import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
+ from starlette.requests import Request
+ 
+ from database.tests.conftest import bootstrap_workspace_admin
+@@ -165,3 +168,51 @@ def test_case_4_get_kek_provider_resolution_and_fail_closed() -> None:
+         _get_kek_provider(req)
+     assert exc_info.value.status == 500
+     assert exc_info.value.code == "KEK_PROVIDER_UNAVAILABLE"
++
++
++@pytest.mark.asyncio
++async def test_case_5_probe_keyless_provider_under_kanban_app(
++    db_session: AsyncSession,
++) -> None:
++    """Case 5: Keyless provider probe skips ai_provider_secret; unwrap_api_key fails under kanban_app."""
++    ws_id, _ = await bootstrap_workspace_admin(db_session)
++    kek = StaticKekProvider(keys={"kek-v1": b"k" * 32}, current="kek-v1")
++    svc = AIProviderConfigService(db_session, kek_provider=kek)
++
++    cfg_ollama = await svc.create_config(
++        workspace_id=ws_id,
++        provider_kind="ollama",
++        display_name="Keyless Ollama",
++        model_allowlist=["llama3.2:3b"],
++        base_url="http://127.0.0.1:11434",
++        api_key=None,
++    )
++    cfg_openai = await svc.create_config(
++        workspace_id=ws_id,
++        provider_kind="openai",
++        display_name="Keyed OpenAI",
++        model_allowlist=["gpt-4o"],
++        api_key=bytearray(b"sk-test-secret-value-123"),
++    )
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    mock_resp = mock.MagicMock(spec=httpx.Response)
++    mock_resp.status_code = 200
++    mock_resp.json.return_value = {"models": [{"name": "llama3.2:3b"}]}
++    mock_client = mock.AsyncMock()
++    mock_client.__aenter__.return_value = mock_client
++    mock_client.__aexit__.return_value = False
++    mock_client.get.return_value = mock_resp
++    with (
++        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
++        mock.patch("kanban.ai_config.service.httpx.AsyncClient", return_value=mock_client),
++    ):
++        probe_res = await svc.probe_provider("ollama", config_id=cfg_ollama.id)
++    assert probe_res["ok"] is True
++    assert probe_res["models"] == ["llama3.2:3b"]
++
++    with pytest.raises(DBAPIError) as exc_priv:
++        async with db_session.begin_nested():
++            await svc.unwrap_api_key(cfg_openai.id)
++    assert "permission denied" in str(exc_priv.value).lower()
