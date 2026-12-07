@@ -93,7 +93,8 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
     assert "core.fsmonitor=false" in clone_argv
     assert "submodule.recurse=false" in clone_argv
     assert "transfer.fsckObjects=true" in clone_argv
-    assert "http.curloptResolve=github.com:443:140.82.121.3" in clone_argv
+    assert not any(arg.startswith("http.curloptResolve=") for arg in clone_argv)
+    assert any(arg.startswith("http.proxy=http://127.0.0.1:") for arg in clone_argv)
     assert "clone" in clone_argv
     assert "--mirror" in clone_argv
     assert "--no-local" in clone_argv

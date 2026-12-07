@@ -311,10 +311,12 @@ async def test_mcp_bind_project_repo_dns_rebinding_pinned(
     res = bind_data["result"]
     assert not res.get("isError")
 
-    # Assert that fake_runner received http.curloptResolve pinning the initial validated IP
+    # Assert that fake_runner pinned egress via local HTTP CONNECT proxy (never http.curloptResolve)
     assert len(fake_runner.calls) == 2
+    assert call_count == 1
     clone_argv, _ = fake_runner.calls[0]
-    resolve_flag = next((a for a in clone_argv if "http.curloptResolve=" in a), None)
-    assert resolve_flag is not None
-    assert "github.com:443:140.82.121.3" in resolve_flag
-    assert "127.0.0.1" not in resolve_flag
+    assert not any("http.curloptResolve=" in a for a in clone_argv)
+    proxy_flag = next((a for a in clone_argv if a.startswith("http.proxy=")), None)
+    assert proxy_flag is not None
+    assert proxy_flag.startswith("http.proxy=http://127.0.0.1:")
+    assert "127.0.0.1" not in (next((a for a in clone_argv if "curlopt" in a), ""))

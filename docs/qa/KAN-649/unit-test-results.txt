@@ -1,0 +1,40 @@
+=== pytest (-W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 323 items
+
+kanban/tests/api/test_sec_cntweb_005.py ................................ [  9%]
+..                                                                       [ 10%]
+kanban/tests/repos/test_commit_signature_verifier.py ........            [ 13%]
+kanban/tests/repos/test_mirror.py .........                              [ 15%]
+kanban/tests/repos/test_mirror_manager.py ........                       [ 18%]
+kanban/tests/repos/test_mirror_ssh_known_hosts.py ..                     [ 18%]
+kanban/tests/repos/test_repo_bindings_api.py ............                [ 22%]
+kanban/tests/repos/test_url_policy.py .................................. [ 33%]
+...                                                                      [ 34%]
+kanban/tests/content/test_coverage_boost.py ..................           [ 39%]
+kanban/tests/content/test_hidden_dom_pruner.py .........                 [ 42%]
+kanban/tests/content/test_icon_validator.py ............................ [ 51%]
+........................................................................ [ 73%]
+................                                                         [ 78%]
+kanban/tests/content/test_normalize_markdown.py ..............           [ 82%]
+kanban/tests/content/test_svg_sanitizer.py .....................         [ 89%]
+kanban/tests/content/test_svg_use_dag.py ...................             [ 95%]
+kanban/tests/content/test_unicode_and_links.py .............             [ 99%]
+mcp/tests/admin/test_bind_project_repo.py ...                            [100%]
+
+============================= 323 passed in 33.13s =============================
+=== coverage report ===
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/repo_bindings.py              186      6     38      6    95%   155, 296, 361, 373, 429, 447
+kanban/repos/__init__.py                      4      0      0      0   100%
+kanban/repos/mirror.py                      407     19     98      4    95%   104, 162-165, 290-291, 294->exit, 316-320, 491-494, 706-708, 853->858, 855->858
+kanban/repos/url_policy.py                  185      5     66      5    96%   97->95, 208, 211-212, 316->297, 320, 372
+kanban/tests/api/test_sec_cntweb_005.py     301      3      6      2    98%   95->101, 104, 127, 429
+-------------------------------------------------------------------------------------
+TOTAL                                      1083     33    208     17    96%

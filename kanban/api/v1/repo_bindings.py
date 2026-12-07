@@ -28,7 +28,7 @@ from kanban.repos.mirror import (
     MirrorSizeLimitError,
     MirrorTimeoutError,
 )
-from kanban.repos.url_policy import validate_remote_url
+from kanban.repos.url_policy import async_validate_remote_url
 from kanban.security.envelope import KekProvider, StaticKekProvider, seal_bound
 from kanban.services.projects import get_project_or_404
 
@@ -255,7 +255,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
         dns_resolver = getattr(request.app.state, "git_dns_resolver", None)
 
         # Strict URL validation
-        validated = validate_remote_url(
+        validated = await async_validate_remote_url(
             body.remote_url,
             allowed_git_cidrs=allowed_cidrs,
             air_gap_mode=air_gap_mode,

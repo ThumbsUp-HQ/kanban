@@ -19,14 +19,18 @@ from kanban.repos.signature_verifier import (
     verify_tag_signature,
 )
 from kanban.repos.url_policy import (
+    DNS_RESOLVE_TIMEOUT_SECONDS,
     RepoUrlRejectedError,
     ValidatedRemoteUrl,
+    async_resolve_host_ips,
+    async_validate_remote_url,
     classify_ip_address,
     resolve_host_ips,
     validate_remote_url,
 )
 
 __all__ = [
+    "DNS_RESOLVE_TIMEOUT_SECONDS",
     "CommitSignatureVerifier",
     "ExecGitCommandRunner",
     "FakeGitCommandRunner",
@@ -39,6 +43,8 @@ __all__ = [
     "RepoUrlRejectedError",
     "SignatureVerificationResult",
     "ValidatedRemoteUrl",
+    "async_resolve_host_ips",
+    "async_validate_remote_url",
     "classify_ip_address",
     "resolve_host_ips",
     "validate_remote_url",
