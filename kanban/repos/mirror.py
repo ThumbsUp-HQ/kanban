@@ -6,18 +6,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import os
 import re
+import shlex
 import shutil
 import signal
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Final, NamedTuple, NoReturn, Protocol, Self
 
 from kanban.repos.url_policy import (
+    RepoUrlRejectedError,
     ValidatedRemoteUrl,
-    validate_remote_url,
+    _is_ip_in_cidrs,
+    async_validate_remote_url,
+    classify_ip_address,
 )
 from kanban.security.envelope import (
     EnvelopeDecryptError,
@@ -28,7 +33,7 @@ from kanban.security.envelope import (
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from database.models.repo_binding import ProjectRepoBinding
 
@@ -49,6 +54,14 @@ __all__ = [
 _MAX_MIRROR_SIZE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 _DEFAULT_TIMEOUT_SECONDS: Final[float] = 120.0
 _COMMIT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+_VIRTUAL_PROXY_PORT: Final[int] = 18080
+_VIRTUAL_SSH_PORT: Final[int] = 2222
+_PROXY_HEADER_MAX_BYTES: Final[int] = 8192
+_PROXY_HEADER_TIMEOUT_SECONDS: Final[float] = 5.0
+_UPSTREAM_CONNECT_TIMEOUT_SECONDS: Final[float] = 15.0
+_RELAY_CHUNK_SIZE: Final[int] = 65536
+_MAX_PORT: Final[int] = 65535
+_HTTP_REQUEST_LINE_PARTS: Final[int] = 3
 
 
 def is_dir_writable(path: Path) -> bool:
@@ -211,6 +224,348 @@ class GitExecutionError(RuntimeError):
     """Raised when git command exits with non-zero status."""
 
 
+def _reject_pinned_ip(reason: str, detail: str) -> NoReturn:
+    """Raise RepoUrlRejectedError with structured reason and detail."""
+    raise RepoUrlRejectedError(reason, detail)
+
+
+def _ensure_pinned_ip_allowed(
+    pinned_ip: str,
+    *,
+    allowed_git_cidrs: Sequence[str] | None,
+    air_gap_mode: bool,
+) -> str:
+    """Re-verify pinned IP against SSRF and air-gap rules immediately prior to dialing."""
+    try:
+        ip_obj = ipaddress.ip_address(pinned_ip)
+    except ValueError:
+        _reject_pinned_ip("INVALID_RESOLVED_IP", f"Invalid pinned IP address: {pinned_ip}")
+
+    cidrs = list(allowed_git_cidrs or [])
+    is_allowed = _is_ip_in_cidrs(ip_obj, cidrs)
+    if air_gap_mode and not is_allowed:
+        _reject_pinned_ip(
+            "AIR_GAP_HOST_NOT_ALLOWED",
+            f"Pinned IP ({pinned_ip}) is not in allowed_git_cidrs under air-gap mode",
+        )
+    if not is_allowed:
+        risk = classify_ip_address(ip_obj)
+        if risk:
+            _reject_pinned_ip(risk, f"Pinned IP {pinned_ip} is forbidden")
+    return str(ip_obj)
+
+
+def _parse_connect_authority(authority: str) -> tuple[str, int] | None:
+    """Parse HTTP CONNECT authority (host:port or [ipv6]:port)."""
+    if authority.startswith("["):
+        end_bracket = authority.find("]")
+        if end_bracket == -1 or len(authority) <= end_bracket + 2:
+            return None
+        if authority[end_bracket + 1] != ":":
+            return None
+        host = authority[1:end_bracket]
+        port_str = authority[end_bracket + 2 :]
+    else:
+        if ":" not in authority:
+            return None
+        host, port_str = authority.rsplit(":", 1)
+
+    if not host or not port_str.isdigit():
+        return None
+    port = int(port_str)
+    if port < 1 or port > _MAX_PORT:
+        return None
+    return host, port
+
+
+async def _pipe_stream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Copy bytes from reader to writer until EOF or disconnect."""
+    try:
+        while True:
+            chunk = await reader.read(_RELAY_CHUNK_SIZE)
+            if not chunk:
+                break
+            writer.write(chunk)
+            await writer.drain()
+    except (OSError, asyncio.CancelledError):
+        return
+    finally:
+        with contextlib.suppress(OSError):
+            if writer.can_write_eof():
+                writer.write_eof()
+
+
+async def _close_writer_quietly(writer: asyncio.StreamWriter) -> None:
+    """Close an asyncio StreamWriter and suppress teardown transport errors."""
+    with contextlib.suppress(OSError, Exception):
+        writer.close()
+        await writer.wait_closed()
+
+
+async def _relay_bidirectional(
+    client_reader: asyncio.StreamReader,
+    client_writer: asyncio.StreamWriter,
+    upstream_reader: asyncio.StreamReader,
+    upstream_writer: asyncio.StreamWriter,
+) -> None:
+    """Relay traffic bidirectionally until both streams reach EOF or disconnect."""
+    t_up = asyncio.create_task(_pipe_stream(client_reader, upstream_writer))
+    t_down = asyncio.create_task(_pipe_stream(upstream_reader, client_writer))
+    try:
+        await asyncio.gather(t_up, t_down, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in (t_up, t_down):
+            task.cancel()
+        await asyncio.gather(t_up, t_down, return_exceptions=True)
+        raise
+    finally:
+        await _close_writer_quietly(upstream_writer)
+        await _close_writer_quietly(client_writer)
+
+
+@dataclass(frozen=True, slots=True)
+class _PinnedTunnelTarget:
+    """Immutable pinned-IP destination and policy parameters for loopback relays."""
+
+    pinned_ip: str
+    target_port: int
+    allowed_git_cidrs: Sequence[str] | None
+    air_gap_mode: bool
+
+
+def _validate_connect_head(raw_head: bytes, expected_host: str, expected_port: int) -> str | None:
+    """Validate HTTP CONNECT request head; return HTTP error status line or None if valid."""
+    if len(raw_head) > _PROXY_HEADER_MAX_BYTES:
+        return "431 Request Header Fields Too Large"
+
+    first_line = raw_head.split(b"\r\n", 1)[0].decode("ascii", errors="replace").strip()
+    parts = first_line.split(" ")
+    if len(parts) != _HTTP_REQUEST_LINE_PARTS or not parts[2].upper().startswith("HTTP/1."):
+        return "400 Bad Request"
+
+    method, authority, _version = parts
+    if method.upper() != "CONNECT":
+        return "405 Method Not Allowed"
+
+    parsed_auth = _parse_connect_authority(authority)
+    if parsed_auth is None:
+        return "400 Bad Request"
+
+    req_host, req_port = parsed_auth
+    if req_host.rstrip(".").lower() != expected_host or req_port != expected_port:
+        return "403 Forbidden"
+
+    return None
+
+
+class _PinnedRelayBase:
+    """Loopback TCP relay base bound only on 127.0.0.1 and targeting a pinned IP."""
+
+    def __init__(
+        self,
+        target: _PinnedTunnelTarget,
+        *,
+        bind_socket: bool,
+        virtual_port: int,
+    ) -> None:
+        self.pinned_ip = target.pinned_ip
+        self.target_port = target.target_port
+        self.allowed_git_cidrs = target.allowed_git_cidrs
+        self.air_gap_mode = target.air_gap_mode
+        self.bind_socket = bind_socket
+        self.listen_port = virtual_port
+        self._server: asyncio.AbstractServer | None = None
+        self._active_tasks: set[asyncio.Task[None]] = set()
+
+    async def __aenter__(self) -> Self:
+        self.pinned_ip = _ensure_pinned_ip_allowed(
+            self.pinned_ip,
+            allowed_git_cidrs=self.allowed_git_cidrs,
+            air_gap_mode=self.air_gap_mode,
+        )
+        if self.bind_socket:
+            self._server = await asyncio.start_server(
+                self._accept_client,
+                host="127.0.0.1",
+                port=0,
+            )
+            sockets = self._server.sockets
+            if not sockets:  # pragma: no cover - defensive kernel invariant
+                msg = "Loopback relay server failed to bind an ephemeral port"
+                raise OSError(msg)
+            self.listen_port = int(sockets[0].getsockname()[1])
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        if self._server is not None:
+            self._server.close()
+            with contextlib.suppress(OSError, Exception):
+                await self._server.wait_closed()
+        for task in list(self._active_tasks):
+            task.cancel()
+        for task in list(self._active_tasks):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._active_tasks.clear()
+
+    def _accept_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        task = asyncio.create_task(self.handle_client(reader, writer))
+        self._active_tasks.add(task)
+        task.add_done_callback(self._active_tasks.discard)
+
+    async def handle_client(
+        self,
+        _reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:  # pragma: no cover - overridden by subclasses
+        await _close_writer_quietly(writer)
+
+
+class _PinnedHttpConnectProxy(_PinnedRelayBase):
+    """Local HTTP CONNECT proxy forcing git HTTPS egress to the validated pinned IP."""
+
+    def __init__(
+        self,
+        target: _PinnedTunnelTarget,
+        *,
+        expected_host: str,
+        bind_socket: bool,
+    ) -> None:
+        super().__init__(
+            target,
+            bind_socket=bind_socket,
+            virtual_port=_VIRTUAL_PROXY_PORT,
+        )
+        self.expected_host = expected_host.rstrip(".").lower()
+
+    async def _send_error(self, writer: asyncio.StreamWriter, status_line: str) -> None:
+        with contextlib.suppress(OSError):
+            writer.write(f"HTTP/1.1 {status_line}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            await writer.drain()
+        await _close_writer_quietly(writer)
+
+    async def handle_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Accept HTTP CONNECT for expected host:port and tunnel strictly to pinned_ip."""
+        try:
+            raw_head = await asyncio.wait_for(
+                reader.readuntil(b"\r\n\r\n"),
+                timeout=_PROXY_HEADER_TIMEOUT_SECONDS,
+            )
+        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+            await self._send_error(writer, "400 Bad Request")
+            return
+
+        err_status = _validate_connect_head(raw_head, self.expected_host, self.target_port)
+        if err_status is not None:
+            await self._send_error(writer, err_status)
+            return
+
+        try:
+            validated_ip = _ensure_pinned_ip_allowed(
+                self.pinned_ip,
+                allowed_git_cidrs=self.allowed_git_cidrs,
+                air_gap_mode=self.air_gap_mode,
+            )
+            upstream_reader, upstream_writer = await asyncio.wait_for(
+                asyncio.open_connection(host=validated_ip, port=self.target_port),
+                timeout=_UPSTREAM_CONNECT_TIMEOUT_SECONDS,
+            )
+        except RepoUrlRejectedError:
+            await self._send_error(writer, "403 Forbidden")
+            return
+        except (OSError, TimeoutError):
+            await self._send_error(writer, "502 Bad Gateway")
+            return
+
+        try:
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+        except OSError:
+            await _close_writer_quietly(upstream_writer)
+            await _close_writer_quietly(writer)
+            return
+
+        await _relay_bidirectional(reader, writer, upstream_reader, upstream_writer)
+
+
+class _PinnedTcpForwarder(_PinnedRelayBase):
+    """Local TCP forwarder forcing SSH egress strictly through the validated pinned IP."""
+
+    def __init__(
+        self,
+        target: _PinnedTunnelTarget,
+        *,
+        bind_socket: bool,
+    ) -> None:
+        super().__init__(
+            target,
+            bind_socket=bind_socket,
+            virtual_port=_VIRTUAL_SSH_PORT,
+        )
+
+    async def handle_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Forward accepted SSH client connection strictly to pinned_ip."""
+        try:
+            validated_ip = _ensure_pinned_ip_allowed(
+                self.pinned_ip,
+                allowed_git_cidrs=self.allowed_git_cidrs,
+                air_gap_mode=self.air_gap_mode,
+            )
+            upstream_reader, upstream_writer = await asyncio.wait_for(
+                asyncio.open_connection(host=validated_ip, port=self.target_port),
+                timeout=_UPSTREAM_CONNECT_TIMEOUT_SECONDS,
+            )
+        except (RepoUrlRejectedError, OSError, TimeoutError):
+            await _close_writer_quietly(writer)
+            return
+
+        await _relay_bidirectional(reader, writer, upstream_reader, upstream_writer)
+
+
+def _build_pinned_ssh_command(
+    *,
+    cred_file: Path | None,
+    known_hosts_file: Path,
+    local_port: int,
+    host_key_alias: str,
+) -> str:
+    """Build hardened SSH command pinned to local loopback forwarder (zero SSH DNS)."""
+    parts = ["ssh", "-F", "/dev/null"]
+    if cred_file is not None:
+        parts.extend(["-i", shlex.quote(str(cred_file))])
+    parts.extend(
+        [
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={shlex.quote(str(known_hosts_file))}",
+            "-o",
+            "HostName=127.0.0.1",
+            "-o",
+            f"Port={local_port}",
+            "-o",
+            f"HostKeyAlias={shlex.quote(host_key_alias)}",
+            "-o",
+            "ProxyCommand=none",
+        ]
+    )
+    return " ".join(parts)
+
+
 @dataclass
 class MirrorManager:
     """Manages hardened read-only bare Git mirrors for projects (KB-P5-19b, S14.3)."""
@@ -219,6 +574,7 @@ class MirrorManager:
     policy: MirrorPolicy | None = None
     runner: GitCommandRunner | None = None
     kek_provider: KekProvider | None = None
+    use_pinned_tunnel: bool | None = None
 
     def __post_init__(self) -> None:
         """Initialize default policy and command runner if unset."""
@@ -281,7 +637,7 @@ class MirrorManager:
         allowed_git_cidrs: Sequence[str] | None = None,
         air_gap_mode: bool = False,
         pinned_ip: str | None = None,
-        resolver: Callable[[str], list[str]] | None = None,
+        resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
     ) -> None:
         """Serialize clone/fetch per mirror via an asyncio.Lock, then run it."""
         key = (str(binding.workspace_id), str(binding.id))
@@ -302,14 +658,16 @@ class MirrorManager:
         allowed_git_cidrs: Sequence[str] | None = None,
         air_gap_mode: bool = False,
         pinned_ip: str | None = None,
-        resolver: Callable[[str], list[str]] | None = None,
+        resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
     ) -> None:
         """Clone bare mirror or fetch updates under strict sandbox isolation."""
         allow_file = self.policy.allow_file_protocol if self.policy else False
         validated: ValidatedRemoteUrl | None = None
-        dns_resolver = (lambda _h: [pinned_ip]) if pinned_ip else resolver
+        dns_resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = (
+            (lambda _h: [pinned_ip]) if pinned_ip else resolver
+        )
         if not (allow_file and binding.remote_url.startswith("file://")):
-            validated = validate_remote_url(
+            validated = await async_validate_remote_url(
                 binding.remote_url,
                 allowed_git_cidrs=allowed_git_cidrs,
                 air_gap_mode=air_gap_mode,
@@ -355,21 +713,52 @@ class MirrorManager:
             extra_c_flags: list[str] = []
 
             try:
+                runner = self.runner or ExecGitCommandRunner()
+                bind_tunnel = (
+                    self.use_pinned_tunnel
+                    if self.use_pinned_tunnel is not None
+                    else isinstance(runner, ExecGitCommandRunner)
+                )
                 effective_pinned_ip = pinned_ip or (validated.pinned_ip if validated else None)
-                if validated and validated.scheme == "https" and effective_pinned_ip:
-                    host = validated.host
-                    port = validated.port
-                    opt = f"http.curloptResolve={host}:{port}:{effective_pinned_ip}"
-                    extra_c_flags.extend(["-c", opt])
 
-                if decrypted_ba is not None:
+                async with contextlib.AsyncExitStack() as egress_stack:
+                    if validated and validated.scheme == "https" and effective_pinned_ip:
+                        tunnel_target = _PinnedTunnelTarget(
+                            pinned_ip=effective_pinned_ip,
+                            target_port=validated.port,
+                            allowed_git_cidrs=allowed_git_cidrs,
+                            air_gap_mode=air_gap_mode,
+                        )
+                        proxy = await egress_stack.enter_async_context(
+                            _PinnedHttpConnectProxy(
+                                tunnel_target,
+                                expected_host=validated.host,
+                                bind_socket=bind_tunnel,
+                            )
+                        )
+                        extra_c_flags.extend(
+                            ["-c", f"http.proxy=http://127.0.0.1:{proxy.listen_port}"]
+                        )
+
                     is_ssh = validated is not None and validated.scheme == "ssh"
-                    if is_ssh:
-                        cred_file = Path(tmp_dir) / "id_deploy"
-                        cred_file.touch(mode=0o600)
-                        cred_file.write_bytes(bytes(decrypted_ba))
-                        cred_file.chmod(0o600)
+                    if decrypted_ba is not None:
+                        if is_ssh:
+                            cred_file = Path(tmp_dir) / "id_deploy"
+                            cred_file.touch(mode=0o600)
+                            cred_file.write_bytes(bytes(decrypted_ba))
+                            cred_file.chmod(0o600)
+                        else:
+                            cred_file = Path(tmp_dir) / "git-cred.conf"
+                            cred_file.touch(mode=0o600)
+                            token_str = decrypted_ba.decode("utf-8", errors="replace").strip()
+                            cred_content = (
+                                f"[http]\n\textraHeader = Authorization: Bearer {token_str}\n"
+                            )
+                            cred_file.write_text(cred_content, encoding="utf-8")
+                            cred_file.chmod(0o600)
+                            extra_c_flags.extend(["-c", f"include.path={cred_file}"])
 
+                    if is_ssh and validated is not None and effective_pinned_ip:
                         known_hosts_file = Path(tmp_dir) / "known_hosts"
                         known_hosts_file.touch(mode=0o600)
                         admin_known_hosts = getattr(binding, "ssh_known_hosts", None)
@@ -380,59 +769,62 @@ class MirrorManager:
                             )
                         known_hosts_file.chmod(0o600)
 
-                        ssh_cmd = (
-                            f"ssh -i {cred_file} -o BatchMode=yes "
-                            f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={known_hosts_file}"
+                        ssh_target = _PinnedTunnelTarget(
+                            pinned_ip=effective_pinned_ip,
+                            target_port=validated.port,
+                            allowed_git_cidrs=allowed_git_cidrs,
+                            air_gap_mode=air_gap_mode,
+                        )
+                        forwarder = await egress_stack.enter_async_context(
+                            _PinnedTcpForwarder(
+                                ssh_target,
+                                bind_socket=bind_tunnel,
+                            )
+                        )
+                        ssh_cmd = _build_pinned_ssh_command(
+                            cred_file=cred_file,
+                            known_hosts_file=known_hosts_file,
+                            local_port=forwarder.listen_port,
+                            host_key_alias=validated.host,
                         )
                         extra_c_flags.extend(["-c", f"core.sshCommand={ssh_cmd}"])
+
+                    env = self._build_env(tmp_dir)
+                    is_existing_mirror = (target_path / "HEAD").exists()
+
+                    fetch_url = validated.normalized_url if validated else binding.remote_url
+                    if is_existing_mirror:
+                        argv = [
+                            *self._build_base_argv(),
+                            *extra_c_flags,
+                            f"--git-dir={target_path}",
+                            "fetch",
+                            "--prune",
+                            "--no-tags",
+                            "--",
+                            fetch_url,
+                            "+refs/*:refs/*",
+                        ]
                     else:
-                        cred_file = Path(tmp_dir) / "git-cred.conf"
-                        cred_file.touch(mode=0o600)
-                        token_str = decrypted_ba.decode("utf-8", errors="replace").strip()
-                        cred_content = (
-                            f"[http]\n\textraHeader = Authorization: Bearer {token_str}\n"
-                        )
-                        cred_file.write_text(cred_content, encoding="utf-8")
-                        cred_file.chmod(0o600)
-                        extra_c_flags.extend(["-c", f"include.path={cred_file}"])
+                        remote_url = validated.normalized_url if validated else binding.remote_url
+                        argv = [
+                            *self._build_base_argv(),
+                            *extra_c_flags,
+                            "clone",
+                            "--mirror",
+                            "--no-local",
+                            "--no-hardlinks",
+                            "--",
+                            remote_url,
+                            str(target_path),
+                        ]
 
-                env = self._build_env(tmp_dir)
-                is_existing_mirror = (target_path / "HEAD").exists()
-
-                fetch_url = validated.normalized_url if validated else binding.remote_url
-                if is_existing_mirror:
-                    argv = [
-                        *self._build_base_argv(),
-                        *extra_c_flags,
-                        f"--git-dir={target_path}",
-                        "fetch",
-                        "--prune",
-                        "--no-tags",
-                        "--",
-                        fetch_url,
-                        "+refs/*:refs/*",
-                    ]
-                else:
-                    remote_url = validated.normalized_url if validated else binding.remote_url
-                    argv = [
-                        *self._build_base_argv(),
-                        *extra_c_flags,
-                        "clone",
-                        "--mirror",
-                        "--no-local",
-                        "--no-hardlinks",
-                        "--",
-                        remote_url,
-                        str(target_path),
-                    ]
-
-                runner = self.runner or ExecGitCommandRunner()
-                try:
-                    res = await runner.run(argv, env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS)
-                except TimeoutError:
-                    binding.last_fetch_error = "MIRROR_TIMEOUT"
-                    msg_timeout = "Git operation timed out after 120s"
-                    raise MirrorTimeoutError(msg_timeout) from None
+                    try:
+                        res = await runner.run(argv, env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS)
+                    except TimeoutError:
+                        binding.last_fetch_error = "MIRROR_TIMEOUT"
+                        msg_timeout = "Git operation timed out after 120s"
+                        raise MirrorTimeoutError(msg_timeout) from None
 
                 if res.returncode != 0:
                     err_snip = res.stderr.strip()[:200]

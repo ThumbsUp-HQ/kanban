@@ -4,31 +4,47 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import inspect
 import ipaddress
 import re
 import socket
 import urllib.parse
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NoReturn
 
 from kanban.api.problems import ProblemException
+from kanban.security.ssrf import _NAT64_PREFIX, _unwrap_ip, is_public_global_ip
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
 __all__ = [
+    "DNS_RESOLVE_TIMEOUT_SECONDS",
     "RepoUrlRejectedError",
     "ValidatedRemoteUrl",
+    "async_resolve_host_ips",
+    "async_validate_remote_url",
     "classify_ip_address",
     "resolve_host_ips",
     "validate_remote_url",
 ]
+
+DNS_RESOLVE_TIMEOUT_SECONDS: Final[float] = 2.0
 
 _MAX_URL_LENGTH: Final[int] = 2048
 _IPV6_VERSION: Final[int] = 6
 _IPV4_VERSION: Final[int] = 4
 _ASCII_SPACE: Final[int] = 32
 _ASCII_DEL: Final[int] = 127
+_NAT64_LOCAL_PREFIX: Final[ipaddress.IPv6Network] = ipaddress.IPv6Network("64:ff9b:1::/48")
+_RFC1918_OR_ULA_NETWORKS: Final[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]] = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
 _DISALLOWED_SCHEME_PREFIXES: Final[tuple[str, ...]] = (
     "file://",
     "ext::",
@@ -73,8 +89,24 @@ class ValidatedRemoteUrl:
     path: str
 
 
-def resolve_host_ips(host: str) -> list[str]:
-    """Resolve DNS host to IPv4 and IPv6 addresses."""
+def _extract_unique_ips(addrinfo: Sequence[tuple[object, ...]]) -> list[str]:
+    """Extract unique IP address strings from socket.getaddrinfo tuples."""
+    ips: list[str] = []
+    for item in addrinfo:
+        sockaddr = item[4]
+        if isinstance(sockaddr, (tuple, list)) and sockaddr:
+            ip_str = str(sockaddr[0])
+            if ip_str not in ips:
+                ips.append(ip_str)
+    return ips
+
+
+def resolve_host_ips(
+    host: str,
+    *,
+    timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,
+) -> list[str]:
+    """Resolve DNS host to IPv4 and IPv6 addresses within a bounded timeout."""
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -82,39 +114,81 @@ def resolve_host_ips(host: str) -> list[str]:
     else:
         return [host]
 
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(
+        socket.getaddrinfo,
+        host,
+        None,
+        socket.AF_UNSPEC,
+        socket.SOCK_STREAM,
+    )
     try:
-        addrinfo = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        addrinfo = future.result(timeout=timeout)
+    except TimeoutError:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    except socket.gaierror:
+        executor.shutdown(wait=False)
+        return []
+    executor.shutdown(wait=False)
+    return _extract_unique_ips(addrinfo)
+
+
+async def async_resolve_host_ips(
+    host: str,
+    *,
+    timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,  # noqa: ASYNC109
+) -> list[str]:
+    """Resolve DNS host asynchronously with an enforced timeout."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return [host]
+
+    loop = asyncio.get_running_loop()
+    try:
+        addrinfo = await asyncio.wait_for(
+            loop.getaddrinfo(
+                host,
+                None,
+                family=socket.AF_UNSPEC,
+                type=socket.SOCK_STREAM,
+            ),
+            timeout=timeout,
+        )
     except socket.gaierror:
         return []
-    else:
-        ips: list[str] = []
-        for item in addrinfo:
-            sockaddr = item[4]
-            ip_str = str(sockaddr[0])
-            if ip_str not in ips:
-                ips.append(ip_str)
-        return ips
+    return _extract_unique_ips(addrinfo)
 
 
 def classify_ip_address(ip_addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
     """Classify IP address into SSRF risk categories, returning forbidden reason or None."""
-    target_addr: ipaddress.IPv4Address | ipaddress.IPv6Address = ip_addr
-    if isinstance(ip_addr, ipaddress.IPv6Address) and ip_addr.ipv4_mapped:
-        target_addr = ip_addr.ipv4_mapped
+    target_addr = _unwrap_ip(ip_addr)
+    reason: str | None = None
 
     if target_addr.is_loopback:
-        return "LOOPBACK_ADDRESS_FORBIDDEN"
+        reason = "LOOPBACK_ADDRESS_FORBIDDEN"
+    elif str(target_addr) in ("169.254.169.254", "fd00:ec2::254") or target_addr.is_link_local:
+        reason = "METADATA_OR_LINK_LOCAL_ADDRESS"
+    elif target_addr.is_multicast or target_addr.is_unspecified or target_addr.is_reserved:
+        reason = "DISALLOWED_IP_RANGE"
+    elif any(target_addr in net for net in _RFC1918_OR_ULA_NETWORKS):
+        reason = "RFC1918_ADDRESS_FORBIDDEN"
+    else:
+        is_nat64 = isinstance(ip_addr, ipaddress.IPv6Address) and (
+            ip_addr in _NAT64_PREFIX or ip_addr in _NAT64_LOCAL_PREFIX
+        )
+        if (
+            is_nat64
+            or target_addr.is_private
+            or not is_public_global_ip(ip_addr)
+            or not is_public_global_ip(target_addr)
+        ):
+            reason = "DISALLOWED_IP_RANGE"
 
-    if str(target_addr) in ("169.254.169.254", "fd00:ec2::254") or target_addr.is_link_local:
-        return "METADATA_OR_LINK_LOCAL_ADDRESS"
-
-    if target_addr.is_multicast or target_addr.is_unspecified or target_addr.is_reserved:
-        return "DISALLOWED_IP_RANGE"
-
-    if target_addr.is_private:
-        return "RFC1918_ADDRESS_FORBIDDEN"
-
-    return None
+    return reason
 
 
 def _is_ip_in_cidrs(
@@ -139,68 +213,51 @@ def _is_ip_in_cidrs(
     return False
 
 
-def validate_remote_url(  # noqa: C901, PLR0912, PLR0915
-    url: str,
-    *,
-    allowed_git_cidrs: Sequence[str] | None = None,
-    air_gap_mode: bool = False,
-    resolver: Callable[[str], list[str]] | None = None,
-) -> ValidatedRemoteUrl:
-    """Validate remote URL for strict scheme, bounds, and SSRF avoidance."""
+def _reject(reason: str, detail: str) -> NoReturn:
+    """Raise RepoUrlRejectedError with structured reason and detail."""
+    raise RepoUrlRejectedError(reason, detail)
+
+
+def _validate_url_prefix_and_chars(url: str) -> None:
+    """Validate non-empty URL, disallowed scheme prefixes, control chars, and length."""
     if not url or not url.strip():
-        reason_empty = "EMPTY_URL"
-        msg_empty = "Repository URL cannot be empty"
-        raise RepoUrlRejectedError(reason_empty, msg_empty)
+        _reject("EMPTY_URL", "Repository URL cannot be empty")
 
     if url.startswith("-"):
-        reason_opt = "OPTION_INJECTION"
-        msg_opt = "Leading option characters are rejected"
-        raise RepoUrlRejectedError(reason_opt, msg_opt)
+        _reject("OPTION_INJECTION", "Leading option characters are rejected")
 
-    # Explicit disallowed scheme checks
     lower_url = url.lower()
-    if lower_url.startswith("file://"):
-        reason_file = "SCHEME_FILE_DISALLOWED"
-        msg_file = "file:// scheme is forbidden"
-        raise RepoUrlRejectedError(reason_file, msg_file)
-    if lower_url.startswith("ext::"):
-        reason_ext = "SCHEME_EXT_DISALLOWED"
-        msg_ext = "ext:: remote helper is forbidden"
-        raise RepoUrlRejectedError(reason_ext, msg_ext)
-    if lower_url.startswith("fd::"):
-        reason_fd = "SCHEME_FD_DISALLOWED"
-        msg_fd = "fd:: remote helper is forbidden"
-        raise RepoUrlRejectedError(reason_fd, msg_fd)
-    if lower_url.startswith("git://"):
-        reason_git = "SCHEME_GIT_DISALLOWED"
-        msg_git = "git:// insecure protocol is forbidden"
-        raise RepoUrlRejectedError(reason_git, msg_git)
-    if lower_url.startswith("http://"):
-        reason_http = "INSECURE_HTTP_SCHEME"
-        msg_http = "http:// cleartext protocol is forbidden"
-        raise RepoUrlRejectedError(reason_http, msg_http)
+    explicit_rejections = (
+        ("file://", "SCHEME_FILE_DISALLOWED", "file:// scheme is forbidden"),
+        ("ext::", "SCHEME_EXT_DISALLOWED", "ext:: remote helper is forbidden"),
+        ("fd::", "SCHEME_FD_DISALLOWED", "fd:: remote helper is forbidden"),
+        ("git://", "SCHEME_GIT_DISALLOWED", "git:// insecure protocol is forbidden"),
+        ("http://", "INSECURE_HTTP_SCHEME", "http:// cleartext protocol is forbidden"),
+    )
+    for prefix, reason_code, detail in explicit_rejections:
+        if lower_url.startswith(prefix):
+            _reject(reason_code, detail)
 
     for disallowed in _DISALLOWED_SCHEME_PREFIXES:
         if lower_url.startswith(disallowed):
-            reason_disallowed = "DISALLOWED_SCHEME"
-            msg_disallowed = f"Protocol {disallowed} is not permitted"
-            raise RepoUrlRejectedError(reason_disallowed, msg_disallowed)
+            _reject("DISALLOWED_SCHEME", f"Protocol {disallowed} is not permitted")
 
     if any(c.isspace() or ord(c) < _ASCII_SPACE or ord(c) == _ASCII_DEL for c in url):
-        reason_char = "INVALID_CHARACTERS"
-        msg_char = "Whitespace or control characters are rejected"
-        raise RepoUrlRejectedError(reason_char, msg_char)
+        _reject("INVALID_CHARACTERS", "Whitespace or control characters are rejected")
 
     if len(url) > _MAX_URL_LENGTH:
-        reason_len = "URL_TOO_LONG"
-        msg_len = f"URL exceeds {_MAX_URL_LENGTH} characters"
-        raise RepoUrlRejectedError(reason_len, msg_len)
+        _reject("URL_TOO_LONG", f"URL exceeds {_MAX_URL_LENGTH} characters")
+
+
+def _parse_remote_url(url: str) -> tuple[str, str, str, int, str]:
+    """Validate URL syntax, scheme, length, and credentials; return normalized parts."""
+    _validate_url_prefix_and_chars(url)
 
     # Normalize scp-like ssh syntax: git@host:path -> ssh://git@host/path
     scp_match = _SCP_PATTERN.match(url)
     if scp_match:
-        user, host, path = scp_match.groups()
-        normalized_url = f"ssh://{user}@{host}/{path}"
+        user, scp_host, path = scp_match.groups()
+        normalized_url = f"ssh://{user}@{scp_host}/{path}"
     else:
         normalized_url = url
 
@@ -208,34 +265,31 @@ def validate_remote_url(  # noqa: C901, PLR0912, PLR0915
     scheme = parsed.scheme.lower()
 
     if scheme not in ("https", "ssh"):
-        reason_unsupported = "DISALLOWED_SCHEME"
-        msg_unsupported = f"Unsupported repository scheme '{scheme}'"
-        raise RepoUrlRejectedError(reason_unsupported, msg_unsupported)
+        _reject("DISALLOWED_SCHEME", f"Unsupported repository scheme '{scheme}'")
 
     if scheme == "https" and (parsed.username or parsed.password):
-        reason_creds = "EMBEDDED_CREDENTIALS"
-        msg_creds = "Embedded user credentials in HTTPS URLs are forbidden"
-        raise RepoUrlRejectedError(reason_creds, msg_creds)
+        _reject("EMBEDDED_CREDENTIALS", "Embedded user credentials in HTTPS URLs are forbidden")
     if scheme == "ssh" and parsed.password:
-        reason_creds_ssh = "EMBEDDED_CREDENTIALS"
-        msg_creds_ssh = "Embedded passwords in SSH URLs are forbidden"
-        raise RepoUrlRejectedError(reason_creds_ssh, msg_creds_ssh)
+        _reject("EMBEDDED_CREDENTIALS", "Embedded passwords in SSH URLs are forbidden")
 
     host = parsed.hostname
     if not host:
-        reason_no_host = "MISSING_HOST"
-        msg_no_host = "Missing host in repository URL"
-        raise RepoUrlRejectedError(reason_no_host, msg_no_host)
+        _reject("MISSING_HOST", "Missing host in repository URL")
 
     port = parsed.port or (443 if scheme == "https" else 22)
+    return normalized_url, scheme, host, port, parsed.path
 
-    # Resolve host
-    dns_resolver = resolver or resolve_host_ips
-    resolved_ips = dns_resolver(host)
+
+def _validate_resolved_ips(
+    host: str,
+    resolved_ips: Sequence[str],
+    *,
+    allowed_git_cidrs: Sequence[str] | None,
+    air_gap_mode: bool,
+) -> str:
+    """Validate all resolved IPs against SSRF/air-gap policy and return pinned IP."""
     if not resolved_ips:
-        reason_dns = "HOST_RESOLUTION_FAILED"
-        msg_dns = f"Could not resolve host '{host}'"
-        raise RepoUrlRejectedError(reason_dns, msg_dns)
+        _reject("HOST_RESOLUTION_FAILED", f"Could not resolve host '{host}'")
 
     allowed_cidrs = list(allowed_git_cidrs or [])
     pinned_ip: str | None = None
@@ -244,26 +298,53 @@ def validate_remote_url(  # noqa: C901, PLR0912, PLR0915
         try:
             ip_obj = ipaddress.ip_address(ip_str)
         except ValueError:
-            reason_bad_ip = "INVALID_RESOLVED_IP"
-            msg_bad_ip = f"Invalid IP returned by resolver: {ip_str}"
-            raise RepoUrlRejectedError(reason_bad_ip, msg_bad_ip) from None
+            _reject("INVALID_RESOLVED_IP", f"Invalid IP returned by resolver: {ip_str}")
 
         is_allowed_by_cidr = _is_ip_in_cidrs(ip_obj, allowed_cidrs)
 
         if air_gap_mode and not is_allowed_by_cidr:
-            reason_air = "AIR_GAP_HOST_NOT_ALLOWED"
-            msg_air = f"Host '{host}' ({ip_str}) is not in allowed_git_cidrs under air-gap mode"
-            raise RepoUrlRejectedError(reason_air, msg_air)
+            _reject(
+                "AIR_GAP_HOST_NOT_ALLOWED",
+                f"Host '{host}' ({ip_str}) is not in allowed_git_cidrs under air-gap mode",
+            )
 
         if not is_allowed_by_cidr:
             risk_category = classify_ip_address(ip_obj)
             if risk_category:
-                msg_risk = f"Host '{host}' resolves to forbidden IP {ip_str}"
-                raise RepoUrlRejectedError(risk_category, msg_risk)
+                _reject(risk_category, f"Host '{host}' resolves to forbidden IP {ip_str}")
 
         if pinned_ip is None:
             pinned_ip = ip_str
 
+    if pinned_ip is None:
+        _reject("HOST_RESOLUTION_FAILED", f"Could not resolve host '{host}'")
+    return pinned_ip
+
+
+def validate_remote_url(
+    url: str,
+    *,
+    allowed_git_cidrs: Sequence[str] | None = None,
+    air_gap_mode: bool = False,
+    resolver: Callable[[str], Sequence[str]] | None = None,
+    dns_timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,
+) -> ValidatedRemoteUrl:
+    """Validate remote URL for strict scheme, bounds, and SSRF avoidance."""
+    normalized_url, scheme, host, port, path = _parse_remote_url(url)
+
+    try:
+        resolved_ips = (
+            resolver(host) if resolver is not None else resolve_host_ips(host, timeout=dns_timeout)
+        )
+    except TimeoutError:
+        _reject("HOST_RESOLUTION_FAILED", f"DNS resolution timed out for host '{host}'")
+
+    pinned_ip = _validate_resolved_ips(
+        host,
+        list(resolved_ips),
+        allowed_git_cidrs=allowed_git_cidrs,
+        air_gap_mode=air_gap_mode,
+    )
     return ValidatedRemoteUrl(
         raw_url=url,
         normalized_url=normalized_url,
@@ -271,5 +352,45 @@ def validate_remote_url(  # noqa: C901, PLR0912, PLR0915
         host=host,
         port=port,
         pinned_ip=pinned_ip,
-        path=parsed.path,
+        path=path,
+    )
+
+
+async def async_validate_remote_url(
+    url: str,
+    *,
+    allowed_git_cidrs: Sequence[str] | None = None,
+    air_gap_mode: bool = False,
+    resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
+    dns_timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,
+) -> ValidatedRemoteUrl:
+    """Asynchronously validate remote URL with bounded DNS timeout and SSRF defense."""
+    normalized_url, scheme, host, port, path = _parse_remote_url(url)
+
+    try:
+        if resolver is None:
+            resolved_ips: Sequence[str] = await async_resolve_host_ips(host, timeout=dns_timeout)
+        else:
+            raw_res = resolver(host)
+            if inspect.isawaitable(raw_res):
+                resolved_ips = await asyncio.wait_for(raw_res, timeout=dns_timeout)
+            else:
+                resolved_ips = raw_res
+    except TimeoutError:
+        _reject("HOST_RESOLUTION_FAILED", f"DNS resolution timed out for host '{host}'")
+
+    pinned_ip = _validate_resolved_ips(
+        host,
+        list(resolved_ips),
+        allowed_git_cidrs=allowed_git_cidrs,
+        air_gap_mode=air_gap_mode,
+    )
+    return ValidatedRemoteUrl(
+        raw_url=url,
+        normalized_url=normalized_url,
+        scheme=scheme,
+        host=host,
+        port=port,
+        pinned_ip=pinned_ip,
+        path=path,
     )
