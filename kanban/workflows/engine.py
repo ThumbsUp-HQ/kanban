@@ -33,6 +33,7 @@ from kanban.security.granular_permissions import GranularPermission, require_per
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.issue_keys import resolve_issue_ref
+from kanban.settings import get_settings, resolve_air_gap_mode
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 from kanban.workflows.mutations import apply_field_updates, validate_field_updates
 
@@ -134,7 +135,7 @@ class TransitionEngine:
         *,
         wasm_runner: WasmRunnerProtocol | None = None,
         async_dispatcher: AsyncGateDispatcher | None = None,
-        air_gap_mode: bool = False,
+        air_gap_mode: bool | None = None,
     ) -> None:
         """Initialize TransitionEngine bound to session."""
         self.session = session
@@ -144,7 +145,7 @@ class TransitionEngine:
 
             async_dispatcher = AgentGateDispatcher()
         self.async_dispatcher: AsyncGateDispatcher = async_dispatcher
-        self.air_gap_mode = air_gap_mode
+        self.air_gap_mode = bool(air_gap_mode) or resolve_air_gap_mode(get_settings())
 
     @classmethod
     async def request_transition(  # noqa: PLR0913, PLR0917
@@ -161,7 +162,7 @@ class TransitionEngine:
         is_complete_work: bool = False,
         wasm_runner: WasmRunnerProtocol | None = None,
         async_dispatcher: AsyncGateDispatcher | None = None,
-        air_gap_mode: bool = False,
+        air_gap_mode: bool | None = None,
     ) -> TransitionOutcome:
         """Delegate to TransitionEngine instance."""
         engine = cls(
@@ -1015,7 +1016,7 @@ class TransitionEngine:
             },
         }
 
-    async def _evaluate_deterministic_gates(  # noqa: C901, PLR0915
+    async def _evaluate_deterministic_gates(  # noqa: C901, PLR0912, PLR0915
         self,
         session: AsyncSession,
         issue: Issue,
@@ -1296,6 +1297,8 @@ class TransitionEngine:
                 execution.verdict_json = cur_verdict
 
             elif hook.hook_kind == "ci_check_run":
+                from database.models.repo_binding import ProjectRepoBinding  # noqa: PLC0415
+                from database.models.workspace_settings import WorkspaceSettings  # noqa: PLC0415
                 from kanban.workflows.attestation_gate import (  # noqa: PLC0415
                     verify_live_ci_check_run,
                 )
@@ -1330,11 +1333,91 @@ class TransitionEngine:
                         extra={"gate": "ci_check_run"},
                     )
 
-                ci_res = await verify_live_ci_check_run(
-                    str(ci_run_url),
-                    str(head_sha),
-                    air_gap_mode=self.air_gap_mode,
+                repo_urls_stmt = select(ProjectRepoBinding.remote_url).where(
+                    ProjectRepoBinding.project_id == issue.project_id
                 )
+                allowed_repo_urls = [
+                    str(u) for u in (await session.execute(repo_urls_stmt)).scalars().all() if u
+                ]
+                if not allowed_repo_urls:
+                    dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
+                    await self._record_invocation(
+                        session=session,
+                        workspace_id=issue.workspace_id,
+                        execution_id=execution.id,
+                        hook=hook,
+                        status="rejected",
+                        error_code="PROVENANCE_ATTESTATION_FAILED",
+                        output_json={
+                            "decision": "reject",
+                            "error_code": "CI_REPO_BINDING_MISMATCH",
+                            "reason": "Missing ProjectRepoBinding for ci_check_run gate",
+                        },
+                        duration_us=dur_us,
+                    )
+                    execution.status = "rejected"
+                    execution.verdict_json = {
+                        "decision": "reject",
+                        "gate": "ci_check_run",
+                        "error_code": "CI_REPO_BINDING_MISMATCH",
+                        "reason": "Missing ProjectRepoBinding for ci_check_run gate",
+                    }
+                    execution.completed_at = dt.datetime.now(dt.UTC)
+                    await session.flush()
+                    raise ProblemException(
+                        code="PROVENANCE_ATTESTATION_FAILED",
+                        status=409,
+                        title="Provenance Attestation Failed",
+                        detail="Missing ProjectRepoBinding for ci_check_run gate",
+                        extra={"gate": "ci_check_run", "error_code": "CI_REPO_BINDING_MISMATCH"},
+                    )
+
+                ws_air_gap = bool(
+                    (
+                        await session.execute(
+                            select(WorkspaceSettings.air_gap_mode).where(
+                                WorkspaceSettings.workspace_id == issue.workspace_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                )
+                effective_air_gap = (
+                    self.air_gap_mode or resolve_air_gap_mode(get_settings()) or ws_air_gap
+                )
+
+                try:
+                    ci_res = await verify_live_ci_check_run(
+                        str(ci_run_url),
+                        str(head_sha),
+                        air_gap_mode=effective_air_gap,
+                        allowed_repo_urls=allowed_repo_urls,
+                    )
+                except ProblemException as exc:
+                    dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
+                    await self._record_invocation(
+                        session=session,
+                        workspace_id=issue.workspace_id,
+                        execution_id=execution.id,
+                        hook=hook,
+                        status="rejected",
+                        error_code=exc.code,
+                        output_json={
+                            "decision": "reject",
+                            "error_code": exc.code,
+                            "reason": exc.detail,
+                        },
+                        duration_us=dur_us,
+                    )
+                    execution.status = "rejected"
+                    execution.verdict_json = {
+                        "decision": "reject",
+                        "gate": "ci_check_run",
+                        "error_code": exc.code,
+                        "reason": exc.detail,
+                    }
+                    execution.completed_at = dt.datetime.now(dt.UTC)
+                    await session.flush()
+                    raise
                 dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
 
                 if not ci_res.verified:
