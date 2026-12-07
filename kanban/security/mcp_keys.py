@@ -908,15 +908,14 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
             if jti_uuid is None:
                 return McpIntrospectionResult(active=False)
 
-            stmt_jti = text("SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)")
-            jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
-            if jti_row is not None and bool(jti_row[0]):
+            policy_ok, policy_uuid = _parse_optional_uuid_claim(claims.get("policy_id"))
+            if not policy_ok:
                 return McpIntrospectionResult(active=False)
 
             sub_str = str(claims.get("sub") or "")
             if not sub_str:
                 return McpIntrospectionResult(active=False)
-            workload_pid: uuid.UUID | None = None
+            parsed_sub_uuid: uuid.UUID | None = None
             for cand in (
                 sub_str,
                 claims.get("principal_id"),
@@ -924,10 +923,13 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
             ):
                 if cand:
                     with contextlib.suppress(ValueError):
-                        workload_pid = uuid.UUID(str(cand))
+                        parsed_sub_uuid = uuid.UUID(str(cand))
                         break
-            if workload_pid is None:
-                workload_pid = uuid.uuid5(uuid.NAMESPACE_OID, f"workload:{sub_str}")
+            workload_pid = (
+                parsed_sub_uuid
+                if parsed_sub_uuid is not None
+                else uuid.uuid5(uuid.NAMESPACE_OID, f"workload:{sub_str}")
+            )
 
             ws_uuid: uuid.UUID | None = None
             ws_id_str = claims.get("ws")
@@ -935,6 +937,36 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 try:
                     ws_uuid = uuid.UUID(str(ws_id_str))
                 except ValueError:
+                    return McpIntrospectionResult(active=False)
+
+            stmt_jti = text("SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)")
+            jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
+            if jti_row is not None and bool(jti_row[0]):
+                return McpIntrospectionResult(active=False)
+
+            if policy_uuid is not None:
+                if ws_uuid is None or parsed_sub_uuid is None:
+                    return McpIntrospectionResult(active=False)
+                stmt_pol = text(
+                    "SELECT policy_enabled, principal_active "
+                    "FROM check_workload_policy_status(:ws_id, :pol_id, :p_id)"
+                )
+                pol_row = (
+                    await session.execute(
+                        stmt_pol,
+                        {"ws_id": ws_uuid, "pol_id": policy_uuid, "p_id": parsed_sub_uuid},
+                    )
+                ).first()
+                if pol_row is None or not bool(pol_row[0]) or not bool(pol_row[1]):
+                    return McpIntrospectionResult(active=False)
+            elif isinstance(session, AsyncSession):
+                if parsed_sub_uuid is None:
+                    return McpIntrospectionResult(active=False)
+                stmt_princ = text(
+                    "SELECT principal_active FROM check_oauth_token_status(NULL, NULL, :pid)"
+                )
+                princ_row = (await session.execute(stmt_princ, {"pid": parsed_sub_uuid})).first()
+                if princ_row is None or not bool(princ_row[0]):
                     return McpIntrospectionResult(active=False)
 
             allowed_projects_raw = claims.get("allowed_project_ids")

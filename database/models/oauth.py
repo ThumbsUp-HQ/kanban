@@ -367,10 +367,10 @@ class OAuthRevokedJti(Base):
         UUID(as_uuid=True),
         primary_key=True,
     )
-    grant_id: Mapped[uuid.UUID] = mapped_column(
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("oauth_grants.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     workspace_id: Mapped[uuid.UUID] = mapped_column(
