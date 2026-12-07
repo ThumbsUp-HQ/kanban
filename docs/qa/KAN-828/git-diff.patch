@@ -1,0 +1,794 @@
+diff --git a/kanban/api/v1/reports.py b/kanban/api/v1/reports.py
+index fcc63eab..d57c2a8a 100644
+--- a/kanban/api/v1/reports.py
++++ b/kanban/api/v1/reports.py
+@@ -41,6 +41,7 @@ from kanban.reports.sandbox import (
+     render_sandboxed_template_async,
+ )
+ from kanban.reports.zip_packaging import create_aes256_zip
++from kanban.security.scrubber import scrub_text
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.settings import get_settings
+ 
+@@ -341,8 +342,10 @@ async def _fetch_issue_rows(
+                 id=str(r.id),
+                 key=identifier,
+                 sequence_number=r.sequence_id,
+-                summary=r.summary,
+-                description_markdown=r.description_markdown or "",
++                summary=scrub_text(r.summary) if r.summary else r.summary,
++                description_markdown=(
++                    scrub_text(r.description_markdown) if r.description_markdown else ""
++                ),
+                 state=r.state_name or "Backlog",
+                 priority=r.priority_label or "Normal",
+                 assignees=(),
+diff --git a/kanban/api/v1/schemas/modules.py b/kanban/api/v1/schemas/modules.py
+index 3123330e..731bf81e 100644
+--- a/kanban/api/v1/schemas/modules.py
++++ b/kanban/api/v1/schemas/modules.py
+@@ -11,7 +11,7 @@ from typing import Final, Literal
+ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+ 
+ from kanban.api.problems import ProblemException
+-from kanban.content import normalize_to_markdown
++from kanban.content import ContentNormalizeError, normalize_to_markdown
+ 
+ MAX_MODULE_NAME_LENGTH: Final[int] = 120
+ MAX_DESCRIPTION_BYTES: Final[int] = 65536
+@@ -20,6 +20,33 @@ MAX_MODULES_PER_ISSUE: Final[int] = 10
+ MODULE_STATUSES = Literal["backlog", "planned", "in_progress", "paused", "completed", "cancelled"]
+ 
+ 
++def normalize_module_description(value: str) -> str:
++    """Validate byte size, reject invalid surrogates, and normalize module description."""
++    try:
++        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
++            raise ProblemException(
++                code="DESCRIPTION_TOO_LARGE",
++                status=422,
++                title="Description Too Large",
++                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
++            )
++        return normalize_to_markdown(value, max_input_bytes=MAX_DESCRIPTION_BYTES)
++    except (ContentNormalizeError, UnicodeEncodeError) as exc:
++        if isinstance(exc, ContentNormalizeError) and exc.code == "CONTENT_TOO_LARGE":
++            raise ProblemException(
++                code="DESCRIPTION_TOO_LARGE",
++                status=422,
++                title="Description Too Large",
++                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
++            ) from exc
++        raise ProblemException(
++            code="INVALID_CONTENT",
++            status=422,
++            title="Invalid Content",
++            detail="Module description contains invalid encoding or markup",
++        ) from exc
++
++
+ class ModuleLeadSummary(BaseModel):
+     """Lead principal summary for module representations."""
+ 
+@@ -59,14 +86,7 @@ class ModuleCreate(BaseModel):
+     @field_validator("description_markdown", mode="after")
+     @classmethod
+     def _validate_description(cls, value: str) -> str:
+-        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
+-            raise ProblemException(
+-                code="DESCRIPTION_TOO_LARGE",
+-                status=422,
+-                title="Description Too Large",
+-                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
+-            )
+-        return normalize_to_markdown(value)
++        return normalize_module_description(value)
+ 
+     @model_validator(mode="after")
+     def _validate_dates(self) -> ModuleCreate:
+@@ -112,14 +132,7 @@ class ModulePatch(BaseModel):
+     def _validate_description(cls, value: str | None) -> str | None:
+         if value is None:
+             return None
+-        if len(value.encode("utf-8")) > MAX_DESCRIPTION_BYTES:
+-            raise ProblemException(
+-                code="DESCRIPTION_TOO_LARGE",
+-                status=422,
+-                title="Description Too Large",
+-                detail=f"Module description exceeds {MAX_DESCRIPTION_BYTES} bytes",
+-            )
+-        return normalize_to_markdown(value)
++        return normalize_module_description(value)
+ 
+ 
+ class ModuleResponse(BaseModel):
+diff --git a/kanban/issues/tree_service.py b/kanban/issues/tree_service.py
+index 7e3b92ac..da489e2e 100644
+--- a/kanban/issues/tree_service.py
++++ b/kanban/issues/tree_service.py
+@@ -35,6 +35,7 @@ from kanban.content import (
+     normalize_plain_text,
+     normalize_to_markdown,
+ )
++from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.security.push_protection import enforce_secret_push_protection
+ from kanban.services.activity import ActivityEventType, record_activity
+@@ -291,6 +292,14 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
+     """Create an issue tree hierarchy atomically inside a single database transaction."""
+     project = await get_project_or_404(session, caller, project_ref)
+     await require_capability(session, caller, project.id, Capability.EDIT)
++    await require_permissions(
++        session,
++        caller,
++        project.workspace_id,
++        {GranularPermission.ISSUE_CREATE.value},
++        project_id=project.id,
++        object_readable=True,
++    )
+ 
+     total_nodes = count_nodes(tree)
+     if total_nodes > MAX_NODES_PER_CALL:
+diff --git a/kanban/services/issues.py b/kanban/services/issues.py
+index acfc031d..fc095971 100644
+--- a/kanban/services/issues.py
++++ b/kanban/services/issues.py
+@@ -1664,7 +1664,10 @@ async def serialize_issues_batch(
+             parent_summary = (
+                 RestrictedParentSummary()
+                 if p_row is None
+-                else NormalParentSummary(key=f"{p_row[2]}-{p_row[0]}", summary=p_row[1])
++                else NormalParentSummary(
++                    key=f"{p_row[2]}-{p_row[0]}",
++                    summary=scrub_text(p_row[1]) if p_row[1] else p_row[1],
++                )
+             )
+ 
+         if not project.modules_enabled:
+@@ -1715,7 +1718,7 @@ async def serialize_issues_batch(
+             id=issue.id,
+             object_id=issue.id,
+             key=f"{project.identifier}-{issue.sequence_id}",
+-            summary=issue.summary,
++            summary=scrub_text(issue.summary) if issue.summary else issue.summary,
+             description_markdown=desc_md,
+             description_sha256=sha256_hex,
+             state=StateSummary(
+@@ -1762,12 +1765,20 @@ async def serialize_issues_batch(
+     return results
+ 
+ 
+-async def create_issue(
++async def create_issue(  # noqa: PLR0915
+     session: AsyncSession, caller: PrincipalContext, project_ref: str, body: IssueCreate
+ ) -> tuple[IssueResponse, str]:
+     """Create an issue, allocate sequence_id, insert joins, emit activity, and return ETag."""
+     project = await get_project_or_404(session, caller, project_ref)
+     await require_capability(session, caller, project.id, Capability.EDIT)
++    await require_permissions(
++        session,
++        caller,
++        project.workspace_id,
++        {GranularPermission.ISSUE_CREATE.value},
++        project_id=project.id,
++        object_readable=True,
++    )
+ 
+     summary = _normalize_summary(body.summary)
+     summary = (
+diff --git a/kanban/services/modules.py b/kanban/services/modules.py
+index 3de9ba52..79323d86 100644
+--- a/kanban/services/modules.py
++++ b/kanban/services/modules.py
+@@ -20,9 +20,12 @@ from kanban.api.v1.schemas.modules import (
+     ModuleLeadSummary,
+     ModulePatch,
+     ModuleResponse,
++    normalize_module_description,
+ )
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, require_capability
++from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
++from kanban.security.scrubber import scrub_text
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.features import get_project_effective_features
+ from kanban.services.issue_keys import resolve_issue_ref
+@@ -36,6 +39,19 @@ if TYPE_CHECKING:
+ MODULES_DISABLED_CODE: Final[str] = "MODULES_DISABLED"
+ 
+ 
++def _protect_module_description(raw: str) -> str:
++    """Normalize Markdown and enforce secret push protection on module descriptions."""
++    normalized = normalize_module_description(raw)
++    return (
++        enforce_secret_push_protection(
++            normalized,
++            field="description_markdown",
++            mode=PushProtectionMode.REDACT_ON_WRITE,
++        )
++        or ""
++    )
++
++
+ async def _require_modules_enabled(session: AsyncSession, project: Project) -> None:
+     """Verify project has modules feature effectively enabled (override ?? workspace)."""
+     effective = await get_project_effective_features(session, project)
+@@ -168,7 +184,11 @@ async def _serialize_module(
+         name=module.name,
+         status=module.status,
+         lead=lead_summary,
+-        description_markdown=module.description_markdown,
++        description_markdown=(
++            scrub_text(module.description_markdown)
++            if module.description_markdown
++            else module.description_markdown
++        ),
+         start_date=module.start_date,
+         target_date=module.target_date,
+         issue_count=counts_row["total_count"],
+@@ -256,12 +276,14 @@ async def create_module(
+         },
+     )
+ 
++    clean_description = _protect_module_description(body.description_markdown)
++
+     new_mod = Module(
+         id=module_id,
+         workspace_id=caller.workspace_id,
+         project_id=project.id,
+         name=body.name,
+-        description_markdown=body.description_markdown,
++        description_markdown=clean_description,
+         lead_principal_id=body.lead_principal_id,
+         status=body.status,
+         start_date=body.start_date,
+@@ -365,16 +387,16 @@ async def patch_module(  # noqa: C901
+             {"ckey": new_ckey, "title": body.name, "id": mod.id},
+         )
+ 
+-    if (
+-        "description_markdown" in body.model_fields_set
+-        and body.description_markdown is not None
+-        and body.description_markdown != mod.description_markdown
+-    ):
+-        changes["description_markdown"] = {
+-            "old": mod.description_markdown,
+-            "new": body.description_markdown,
+-        }
+-        mod.description_markdown = body.description_markdown
++    if "description_markdown" in body.model_fields_set and body.description_markdown is not None:
++        clean_description = _protect_module_description(body.description_markdown)
++        if clean_description != mod.description_markdown:
++            changes["description_markdown"] = {
++                "old": scrub_text(mod.description_markdown)
++                if mod.description_markdown
++                else mod.description_markdown,
++                "new": clean_description,
++            }
++            mod.description_markdown = clean_description
+ 
+     if (
+         "lead_principal_id" in body.model_fields_set
+diff --git a/kanban/tests/api/test_sec_domain_009.py b/kanban/tests/api/test_sec_domain_009.py
+new file mode 100644
+index 00000000..084dcb3e
+--- /dev/null
++++ b/kanban/tests/api/test_sec_domain_009.py
+@@ -0,0 +1,517 @@
++"""Security tests for KAN-828 / SEC-DOMAIN-009: issue:create RBAC, scrub & modules."""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import text
++
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.modules import (
++    MAX_DESCRIPTION_BYTES,
++    IssueModulesUpdate,
++    ModuleCreate,
++    ModulePatch,
++    normalize_module_description,
++)
++from kanban.content import ContentNormalizeError
++from kanban.security.permissions import Capability
++from kanban.services.modules import create_module, patch_module
++from kanban.tests.security.helpers import add_acl_entry, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _build_token() -> str:
++    """Assemble synthetic token without keeping a contiguous literal in code."""
++    return "ghp_" + ("A1b2C3d4E" * 4)
++
++
++async def _seed_roles(api_env: ApiEnv) -> None:
++    """Ensure built-in RBAC roles exist for the test workspace."""
++    row = (
++        await api_env.seed.execute(
++            text("SELECT COUNT(*) FROM rbac_roles WHERE workspace_id = :ws"),
++            {"ws": api_env.workspace_id},
++        )
++    ).scalar_one()
++    if int(row) == 0:
++        await api_env.seed.execute(
++            text("SELECT seed_workspace_rbac_roles(:ws)"),
++            {"ws": api_env.workspace_id},
++        )
++        await api_env.seed.commit()
++
++
++async def test_sec_domain_009_case1_authorized_happy_path(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Authorized issue, tree, batch list, report, and module paths succeed."""
++    await _seed_roles(api_env)
++    admin = await make_user("dom9_c1_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("dom9_c1_member")
++    await make_project(
++        "DOM9A",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
++        modules_enabled=True,
++    )
++
++    client_member = as_principal(member)
++    c1 = await client_member.post(
++        "/api/v1/projects/DOM9A/issues",
++        json={"summary": "Authorized issue", "description_markdown": "Clean body"},
++    )
++    assert c1.status_code == 201, c1.text
++
++    tree_resp = await client_member.post(
++        "/api/v1/projects/DOM9A/issue-trees",
++        json={
++            "summary": "Authorized root",
++            "description_markdown": "Root body",
++            "children": [{"summary": "Authorized child", "description_markdown": "Child body"}],
++        },
++    )
++    assert tree_resp.status_code == 201, tree_resp.text
++    assert tree_resp.json()["created"] == 2
++
++    list_resp = await client_member.get("/api/v1/projects/DOM9A/issues")
++    assert list_resp.status_code == 200, list_resp.text
++    assert len(list_resp.json()["items"]) == 3
++
++    rep_resp = await client_member.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={
++            "template_markdown": (
++                "{% for i in issues %}{{ i.key }}: {{ i.summary }} | "
++                "{{ i.description_markdown }}\n{% endfor %}"
++            ),
++            "project_ref": "DOM9A",
++            "format": "MD",
++        },
++    )
++    assert rep_resp.status_code == 200, rep_resp.text
++    assert "Authorized issue" in rep_resp.json()["rendered_content"]
++
++    client_admin = as_principal(admin)
++    mod_c = await client_admin.post(
++        "/api/v1/projects/DOM9A/modules",
++        json={"name": "Auth Module", "description_markdown": "# Overview\n\nClean text."},
++    )
++    assert mod_c.status_code == 201, mod_c.text
++    mod_id = mod_c.json()["id"]
++
++    mod_u = await client_admin.patch(
++        f"/api/v1/modules/{mod_id}",
++        json={"description_markdown": "# Updated\n\nStill clean."},
++    )
++    assert mod_u.status_code == 200, mod_u.text
++    assert "Updated" in mod_u.json()["description_markdown"]
++
++
++async def _grant_custom_role(
++    api_env: ApiEnv,
++    admin: SeededUser,
++    target_user: SeededUser,
++    permissions: list[str],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Enroll admin TOTP, create a custom RBAC role, and attach it to target_user."""
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": admin.id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    totp_row = (
++        await api_env.seed.execute(
++            text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++            {"p_id": admin.id},
++        )
++    ).first()
++    if totp_row is not None:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:fid, 100)"),
++            {"fid": totp_row[0]},
++        )
++    await api_env.seed.commit()
++
++    client_aal2 = as_principal(admin, aal_level=2)
++    r_role = await client_aal2.post(
++        "/api/v1/admin/rbac/roles",
++        json={"name": f"Custom {uuid.uuid4().hex[:6]}", "slug": f"role-{uuid.uuid4().hex[:6]}"},
++    )
++    assert r_role.status_code == 201, r_role.text
++    role_id = r_role.json()["id"]
++    r_perm = await client_aal2.put(
++        f"/api/v1/admin/rbac/roles/{role_id}/permissions",
++        json={"permissions": permissions},
++    )
++    assert r_perm.status_code == 200, r_perm.text
++    r_lbl = await client_aal2.post(
++        f"/api/v1/admin/principals/{target_user.id}/role-labels",
++        json={"role_id": role_id},
++    )
++    assert r_lbl.status_code == 201, r_lbl.text
++
++
++async def _assert_rbac_issue_create_blocked(
++    api_env: ApiEnv,
++    admin: SeededUser,
++    bypass_user: SeededUser,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Grant VIEWER + custom role with EDIT ('field:modify_summary') but no issue:create -> 403."""
++    await _grant_custom_role(api_env, admin, bypass_user, ["field:modify_summary"], as_principal)
++
++    client_bypass = as_principal(bypass_user)
++    r_issue = await client_bypass.post(
++        "/api/v1/projects/DOM9B/issues",
++        json={"summary": "Bypass attempt", "description_markdown": "Should fail"},
++    )
++    assert r_issue.status_code == 403, r_issue.text
++    assert r_issue.json()["code"] == "INSUFFICIENT_PERMISSION"
++    assert "issue:create" in r_issue.json().get("missing_permissions", [])
++
++    r_tree = await client_bypass.post(
++        "/api/v1/projects/DOM9B/issue-trees",
++        json={"summary": "Bypass tree attempt", "description_markdown": "Should fail"},
++    )
++    assert r_tree.status_code == 403, r_tree.text
++    assert r_tree.json()["code"] == "INSUFFICIENT_PERMISSION"
++
++
++async def _assert_batch_and_report_scrub(
++    api_env: ApiEnv,
++    admin: SeededUser,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Plant raw secret directly in DB and verify batch list & report scrub it."""
++    secret = _build_token()
++    client_admin = as_principal(admin)
++    p_resp = await client_admin.post(
++        "/api/v1/projects/DOM9B/issues",
++        json={"summary": "Clean parent", "description_markdown": "Clean"},
++    )
++    assert p_resp.status_code == 201, p_resp.text
++    parent_key = p_resp.json()["key"]
++    parent_id = uuid.UUID(p_resp.json()["id"])
++
++    c_resp = await client_admin.post(
++        "/api/v1/projects/DOM9B/issues",
++        json={
++            "summary": "Clean child",
++            "description_markdown": "Clean",
++            "parent": parent_key,
++        },
++    )
++    assert c_resp.status_code == 201, c_resp.text
++    child_id = uuid.UUID(c_resp.json()["id"])
++
++    await api_env.seed.execute(
++        text("UPDATE issues SET summary = :s WHERE id = :id"),
++        {"s": f"Parent leak {secret}", "id": parent_id},
++    )
++    await api_env.seed.execute(
++        text("UPDATE issues SET summary = :s, description_markdown = :d WHERE id = :id"),
++        {"s": f"Child leak {secret}", "d": f"Desc leak {secret}", "id": child_id},
++    )
++    await api_env.seed.commit()
++
++    batch_std = await client_admin.get("/api/v1/projects/DOM9B/issues", params={"lod": "full"})
++    assert batch_std.status_code == 200, batch_std.text
++    assert secret not in batch_std.text
++    child_item = next(i for i in batch_std.json()["items"] if i["id"] == str(child_id))
++    assert child_item["parent"]["summary"] != f"Parent leak {secret}"
++
++    tpl_resp = await client_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "name": "Secret Scrub Audit",
++            "slug": f"scrub-audit-{uuid.uuid4().hex[:6]}",
++            "template_markdown": (
++                "{% for i in issues %}{{ i.key }}: {{ i.summary }} | "
++                "{{ i.description_markdown }}\n{% endfor %}"
++            ),
++            "allowed_formats": ["MD", "HTML"],
++        },
++    )
++    assert tpl_resp.status_code == 201, tpl_resp.text
++    tpl_id = tpl_resp.json()["id"]
++
++    rep = await client_admin.post(
++        "/api/v1/projects/DOM9B/reports/generate",
++        json={"template_ref": tpl_id, "format": "MD"},
++    )
++    assert rep.status_code == 200, rep.text
++    assert secret not in rep.text
++
++
++async def test_sec_domain_009_case2_bypass_and_secret_scrub_closure(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Close issue:create bypass, batch/report secret leaks & module sanitation."""
++    await _seed_roles(api_env)
++    admin = await make_user("dom9_c2_admin", workspace_role="WORKSPACE_ADMIN")
++    bypass_user = await make_user("dom9_c2_bypass")
++    await make_project(
++        "DOM9B",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", bypass_user: "VIEWER"},
++        modules_enabled=True,
++    )
++
++    await _assert_rbac_issue_create_blocked(api_env, admin, bypass_user, as_principal)
++    await _assert_batch_and_report_scrub(api_env, admin, as_principal)
++
++    secret = _build_token()
++    client_admin = as_principal(admin)
++
++    # Module HTML/script sanitization + push protection on create and patch
++    mod_resp = await client_admin.post(
++        "/api/v1/projects/DOM9B/modules",
++        json={
++            "name": "Hardened Mod",
++            "description_markdown": f"<script>alert(1)</script><p>Safe {secret}</p>",
++        },
++    )
++    assert mod_resp.status_code == 201, mod_resp.text
++    mod_data = mod_resp.json()
++    assert "<script" not in mod_data["description_markdown"].lower()
++    assert secret not in mod_data["description_markdown"]
++
++    patch_mod = await client_admin.patch(
++        f"/api/v1/modules/{mod_data['id']}",
++        json={"description_markdown": f"<img src=x onerror=alert(1)>Patched {secret}"},
++    )
++    assert patch_mod.status_code == 200, patch_mod.text
++    assert "onerror" not in patch_mod.json()["description_markdown"].lower()
++    assert secret not in patch_mod.json()["description_markdown"]
++
++    # Direct service-layer push protection bypass test using model_construct
++    raw_create = ModuleCreate.model_construct(
++        name="Direct Mod",
++        description_markdown=f"Direct secret {secret}",
++        lead_principal_id=None,
++        status="planned",
++        start_date=None,
++        target_date=None,
++    )
++    caller_admin = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++    created_direct = await create_module(api_env.seed, caller_admin, "DOM9B", raw_create)
++    assert secret not in created_direct.description_markdown
++
++    raw_patch = ModulePatch.model_construct(
++        name=None,
++        description_markdown=f"Direct patch secret {secret}",
++        lead_principal_id=None,
++        status=None,
++        start_date=None,
++        target_date=None,
++    )
++    patched_direct = await patch_module(api_env.seed, caller_admin, created_direct.id, raw_patch)
++    assert secret not in patched_direct.description_markdown
++    await api_env.seed.commit()
++
++
++async def test_sec_domain_009_case3_mode_and_report_preview_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3: Summary LOD parity, report filters/HTML export, and custom issue:create role."""
++    await _seed_roles(api_env)
++    admin = await make_user("dom9_c3_admin", workspace_role="WORKSPACE_ADMIN")
++    custom_user = await make_user("dom9_c3_custom")
++    proj_id = await make_project(
++        "DOM9C",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", custom_user: "VIEWER"},
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        custom_user.id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++        created_by_id=admin.id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # Grant custom role with field:modify_summary + issue:create so custom_user succeeds
++    await _grant_custom_role(
++        api_env, admin, custom_user, ["field:modify_summary", "issue:create"], as_principal
++    )
++
++    client_custom = as_principal(custom_user)
++    ok_issue = await client_custom.post(
++        "/api/v1/projects/DOM9C/issues",
++        json={"summary": "Custom role created", "description_markdown": "Valid"},
++    )
++    assert ok_issue.status_code == 201, ok_issue.text
++    issue_id = ok_issue.json()["id"]
++
++    # Plant secret and test lod="summary" batch + issue_ids filtered HTML report
++    secret = _build_token()
++    await api_env.seed.execute(
++        text("UPDATE issues SET summary = :s, description_markdown = :d WHERE id = :id"),
++        {"s": f"Summary {secret}", "d": f"Details {secret}", "id": uuid.UUID(issue_id)},
++    )
++    await api_env.seed.commit()
++
++    client_admin = as_principal(admin)
++    sum_list = await client_admin.get("/api/v1/projects/DOM9C/issues", params={"lod": "summary"})
++    assert sum_list.status_code == 200
++    assert secret not in sum_list.text
++
++    tpl_html = await client_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "name": "HTML Issue Export",
++            "slug": f"html-export-{uuid.uuid4().hex[:6]}",
++            "template_markdown": (
++                "{% for i in issues %}{{ i.key }}: {{ i.summary }} | "
++                "{{ i.description_markdown }}\n{% endfor %}"
++            ),
++            "allowed_formats": ["HTML"],
++        },
++    )
++    assert tpl_html.status_code == 201, tpl_html.text
++
++    html_rep = await client_admin.post(
++        "/api/v1/projects/DOM9C/reports/generate",
++        json={
++            "template_ref": tpl_html.json()["id"],
++            "format": "HTML",
++            "issue_ids": [issue_id],
++        },
++    )
++    assert html_rep.status_code == 200, html_rep.text
++    assert secret not in html_rep.text
++
++
++async def test_sec_domain_009_case4_bounds_surrogates_and_rls_isolation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: Lone surrogates, oversized descriptions, and outsider 404 fail-closed."""
++    await _seed_roles(api_env)
++    admin = await make_user("dom9_c4_admin", workspace_role="WORKSPACE_ADMIN")
++    outsider = await make_user("dom9_c4_outsider")
++    await make_project(
++        "DOM9D",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN"},
++        modules_enabled=True,
++    )
++
++    caller_admin = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++
++    # Lone UTF-16 surrogate rejected cleanly with 422 INVALID_CONTENT (no 500)
++    with pytest.raises(ProblemException) as exc_surr_c:
++        ModuleCreate(name="Bad Mod", description_markdown="Surrogate \ud800 here")
++    assert exc_surr_c.value.status == 422
++    assert exc_surr_c.value.code == "INVALID_CONTENT"
++
++    with pytest.raises(ProblemException) as exc_surr_p:
++        ModulePatch(description_markdown="Surrogate \udfff patch")
++    assert exc_surr_p.value.status == 422
++    assert exc_surr_p.value.code == "INVALID_CONTENT"
++
++    # Oversized description (>65536 bytes) rejected with 422 DESCRIPTION_TOO_LARGE
++    oversized = "x" * (MAX_DESCRIPTION_BYTES + 1)
++    with pytest.raises(ProblemException) as exc_big_c:
++        ModuleCreate(name="Big Mod", description_markdown=oversized)
++    assert exc_big_c.value.status == 422
++    assert exc_big_c.value.code == "DESCRIPTION_TOO_LARGE"
++
++    with pytest.raises(ProblemException) as exc_big_p:
++        ModulePatch(description_markdown=oversized)
++    assert exc_big_p.value.status == 422
++    assert exc_big_p.value.code == "DESCRIPTION_TOO_LARGE"
++
++    raw_bad: Any = ModuleCreate.model_construct(
++        name="Direct Bad",
++        description_markdown="Surrogate \ud800 raw",
++        lead_principal_id=None,
++        status="planned",
++        start_date=None,
++        target_date=None,
++    )
++
++    assert ModulePatch(name=None, description_markdown=None).name is None
++    with pytest.raises(ProblemException) as exc_empty_name:
++        ModulePatch(name="   ")
++    assert exc_empty_name.value.code == "INVALID_MODULE_NAME"
++    dup_uid = uuid.uuid4()
++    assert len(IssueModulesUpdate(module_ids=[dup_uid, dup_uid]).module_ids) == 1
++
++    # Cover ContentNormalizeError(CONTENT_TOO_LARGE) branch cleanly
++    with pytest.MonkeyPatch.context() as mp:
++
++        def _raise_too_large(*_a: object, **_kw: object) -> str:
++            code = "CONTENT_TOO_LARGE"
++            msg = "oversized"
++            raise ContentNormalizeError(code, msg)
++
++        mp.setattr("kanban.api.v1.schemas.modules.normalize_to_markdown", _raise_too_large)
++        with pytest.raises(ProblemException) as exc_too_big:
++            normalize_module_description("ok")
++        assert exc_too_big.value.code == "DESCRIPTION_TOO_LARGE"
++
++    # Also verify direct service create_module rejects raw invalid surrogate
++    with pytest.raises(ProblemException) as exc_svc:
++        await create_module(api_env.seed, caller_admin, "DOM9D", raw_bad)
++    assert exc_svc.value.status == 422
++
++    # Non-member outsider gets 404 across create endpoints (RLS + anti-enumeration)
++    client_out = as_principal(outsider)
++    assert (
++        await client_out.post(
++            "/api/v1/projects/DOM9D/issues",
++            json={"summary": "Outsider", "description_markdown": "Body"},
++        )
++    ).status_code == 404
++    assert (
++        await client_out.post(
++            "/api/v1/projects/DOM9D/issue-trees",
++            json={"summary": "Outsider tree", "description_markdown": "Body"},
++        )
++    ).status_code == 404
++    assert (
++        await client_out.post(
++            "/api/v1/projects/DOM9D/modules",
++            json={"name": "Outsider mod", "description_markdown": "Body"},
++        )
++    ).status_code == 404

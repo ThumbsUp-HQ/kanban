@@ -1664,7 +1664,10 @@ async def serialize_issues_batch(
             parent_summary = (
                 RestrictedParentSummary()
                 if p_row is None
-                else NormalParentSummary(key=f"{p_row[2]}-{p_row[0]}", summary=p_row[1])
+                else NormalParentSummary(
+                    key=f"{p_row[2]}-{p_row[0]}",
+                    summary=scrub_text(p_row[1]) if p_row[1] else p_row[1],
+                )
             )
 
         if not project.modules_enabled:
@@ -1715,7 +1718,7 @@ async def serialize_issues_batch(
             id=issue.id,
             object_id=issue.id,
             key=f"{project.identifier}-{issue.sequence_id}",
-            summary=issue.summary,
+            summary=scrub_text(issue.summary) if issue.summary else issue.summary,
             description_markdown=desc_md,
             description_sha256=sha256_hex,
             state=StateSummary(
@@ -1762,12 +1765,20 @@ async def serialize_issues_batch(
     return results
 
 
-async def create_issue(
+async def create_issue(  # noqa: PLR0915
     session: AsyncSession, caller: PrincipalContext, project_ref: str, body: IssueCreate
 ) -> tuple[IssueResponse, str]:
     """Create an issue, allocate sequence_id, insert joins, emit activity, and return ETag."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.EDIT)
+    await require_permissions(
+        session,
+        caller,
+        project.workspace_id,
+        {GranularPermission.ISSUE_CREATE.value},
+        project_id=project.id,
+        object_readable=True,
+    )
 
     summary = _normalize_summary(body.summary)
     summary = (
