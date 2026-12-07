@@ -103,7 +103,7 @@ def test_sec_infra_011_dash_upload_hides_token_from_argv_and_scrubs_secrets(
 
     spy_dir, argv_log = _install_curl_spy(tmp_path, "/usr/bin/curl")
     env = {
-        "PATH": f"{spy_dir}:/usr/bin:/bin",
+        "PATH": f"{spy_dir}:/usr/local/bin:/usr/bin:/bin",
         "DASH_TOKEN": "tok-secret-value-123",
         "MASTER_KEK": "super-secret-master-kek",
         "DASH_URL": url,
