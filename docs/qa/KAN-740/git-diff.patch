@@ -1,0 +1,914 @@
+diff --git a/kanban/api/v1/admin/principals.py b/kanban/api/v1/admin/principals.py
+index 6dbd9643..3d371b56 100644
+--- a/kanban/api/v1/admin/principals.py
++++ b/kanban/api/v1/admin/principals.py
+@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
+ from sqlalchemy import delete, select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from database.models import PrincipalRoleLabel, RbacRoleModel, RbacRolePermission
++from database.models import Principal, PrincipalRoleLabel, RbacRoleModel, RbacRolePermission
+ from kanban.admin import principal_service
+ from kanban.api.deps import PrincipalContext, get_rls_session
+ from kanban.api.problems import FieldError, ProblemException
+@@ -465,10 +465,24 @@ class BatchSetRoleLabelsRequest(BaseModel):
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+-    role_ids: list[uuid.UUID]
++    role_ids: list[uuid.UUID] = Field(max_length=100)
+     project_id: uuid.UUID | None = None
+ 
+ 
++async def _require_principal_in_workspace(
++    session: AsyncSession, workspace_id: uuid.UUID, principal_id: uuid.UUID
++) -> Principal:
++    principal = await session.get(Principal, principal_id)
++    if principal is None or principal.workspace_id != workspace_id:
++        raise ProblemException(
++            code="NOT_FOUND",
++            status=status.HTTP_404_NOT_FOUND,
++            title="Not Found",
++            detail="Principal not found.",
++        )
++    return principal
++
++
+ async def _is_server_admin_caller(session: AsyncSession, caller: PrincipalContext) -> bool:
+     if getattr(caller, "is_server_admin", False):
+         return True
+@@ -566,6 +580,7 @@ async def assign_principal_role_label_endpoint(
+     session: Session,
+ ) -> PrincipalRoleLabelItem:
+     """Attach a role label to a principal (Rule 1)."""
++    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
+     role = await session.get(RbacRoleModel, body.role_id)
+     if role is None or role.workspace_id != caller.workspace_id:
+         raise ProblemException(
+@@ -614,6 +629,25 @@ async def batch_set_principal_role_labels_endpoint(
+     session: Session,
+ ) -> list[PrincipalRoleLabelItem]:
+     """Batch replace all role labels on a principal (multi-role chip picker support)."""
++    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
++
++    new_role_ids = set(body.role_ids)
++    if new_role_ids:
++        target_roles_stmt = select(RbacRoleModel).where(
++            RbacRoleModel.id.in_(new_role_ids),
++            RbacRoleModel.workspace_id == caller.workspace_id,
++        )
++        resolved_target_ids = {
++            r.id for r in (await session.execute(target_roles_stmt)).scalars().all()
++        }
++        if len(resolved_target_ids) != len(new_role_ids):
++            raise ProblemException(
++                code="NOT_FOUND",
++                status=status.HTTP_404_NOT_FOUND,
++                title="Not Found",
++                detail="One or more RBAC roles were not found.",
++            )
++
+     # Fetch existing labels
+     cur_labels = (
+         (
+@@ -633,7 +667,6 @@ async def batch_set_principal_role_labels_endpoint(
+         .all()
+     )
+     cur_role_ids = {lbl.role_id for lbl in cur_labels}
+-    new_role_ids = set(body.role_ids)
+ 
+     # Check escalation on all changed roles
+     changed_ids = cur_role_ids ^ new_role_ids
+@@ -694,6 +727,7 @@ async def remove_principal_role_label_endpoint(
+     project_id: Annotated[uuid.UUID | None, Query()] = None,
+ ) -> dict[str, object]:
+     """Detach a role label from a principal (Rule 1)."""
++    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
+     role = await session.get(RbacRoleModel, role_id)
+     if role is not None and role.workspace_id == caller.workspace_id:
+         await _check_role_label_escalation(session, caller, role)
+diff --git a/kanban/api/v1/admin/rbac.py b/kanban/api/v1/admin/rbac.py
+index 536b92e8..174fac44 100644
+--- a/kanban/api/v1/admin/rbac.py
++++ b/kanban/api/v1/admin/rbac.py
+@@ -84,7 +84,9 @@ class SetRolePermissionsRequest(BaseModel):
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+-    permissions: list[str] = Field(description="Complete set of permissions to assign")
++    permissions: list[str] = Field(
++        max_length=200, description="Complete set of permissions to assign"
++    )
+ 
+ 
+ class BatchUpdatePermissionsRequest(BaseModel):
+@@ -92,7 +94,7 @@ class BatchUpdatePermissionsRequest(BaseModel):
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+-    role_ids: list[uuid.UUID] = Field(min_length=1, description="Roles to update")
++    role_ids: list[uuid.UUID] = Field(min_length=1, max_length=100, description="Roles to update")
+     permission_key: str = Field(description="Granular permission key")
+     granted: bool = Field(description="Whether permission should be enabled or disabled")
+ 
+@@ -141,6 +143,10 @@ async def _role_has_workspace_perms(session: AsyncSession, role_id: uuid.UUID) -
+     return (await session.execute(stmt)).first() is not None
+ 
+ 
++def _is_protected_system_role(role: RbacRoleModel) -> bool:
++    return bool(role.is_system or role.slug == "system-admin" or role.system_role == "SERVER_ADMIN")
++
++
+ @router.get(
+     "/roles",
+     response_model=list[RbacRoleResponse],
+@@ -163,13 +169,15 @@ async def list_roles_endpoint(
+ 
+     # Load permissions for each role
+     role_ids = [r.id for r in roles]
+-    p_stmt = select(RbacRolePermission).where(
+-        RbacRolePermission.role_id.in_(role_ids),
+-        RbacRolePermission.effect == "ALLOW",
+-    )
+     perms_by_role: dict[uuid.UUID, list[str]] = {r.id: [] for r in roles}
+-    for p in (await session.execute(p_stmt)).scalars().all():
+-        perms_by_role[p.role_id].append(p.permission_key)
++    if role_ids:
++        p_stmt = select(RbacRolePermission).where(
++            RbacRolePermission.role_id.in_(role_ids),
++            RbacRolePermission.workspace_id == caller.workspace_id,
++            RbacRolePermission.effect == "ALLOW",
++        )
++        for p in (await session.execute(p_stmt)).scalars().all():
++            perms_by_role[p.role_id].append(p.permission_key)
+ 
+     # For system roles, fall back to built-in defaults if permissions table is sparse
+     results: list[RbacRoleResponse] = []
+@@ -222,6 +230,29 @@ async def create_role_endpoint(
+         session, caller, caller.workspace_id, {GranularPermission.WORKSPACE_CREATE_ROLE.value}
+     )
+ 
++    src_perms: set[str] = set()
++    if body.clone_from_role_id is not None:
++        src_role = await session.get(RbacRoleModel, body.clone_from_role_id)
++        if src_role is None or src_role.workspace_id != caller.workspace_id:
++            raise ProblemException(
++                code="NOT_FOUND",
++                status=status.HTTP_404_NOT_FOUND,
++                title="Not Found",
++                detail="Source RBAC role not found.",
++            )
++        src_perms_stmt = select(RbacRolePermission.permission_key).where(
++            RbacRolePermission.role_id == body.clone_from_role_id,
++            RbacRolePermission.workspace_id == caller.workspace_id,
++            RbacRolePermission.effect == "ALLOW",
++        )
++        src_perms = set((await session.execute(src_perms_stmt)).scalars().all())
++        if not src_perms and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
++            src_perms = set(DEFAULT_BUILTIN_ROLE_PERMISSIONS[src_role.slug])
++
++        # Rule 3 / Rule 1: Strip workspace:* permissions if caller is not SERVER_ADMIN
++        if not await _is_server_admin_caller(session, caller):
++            src_perms = {p for p in src_perms if not p.startswith("workspace:")}
++
+     now = datetime.now(UTC)
+     base_slug = body.slug or _slugify(body.name)
+     role_id = uuid.uuid4()
+@@ -254,21 +285,7 @@ async def create_role_endpoint(
+     await session.flush()
+ 
+     assigned_perms: list[str] = []
+-    if body.clone_from_role_id is not None:
+-        src_perms_stmt = select(RbacRolePermission.permission_key).where(
+-            RbacRolePermission.role_id == body.clone_from_role_id,
+-            RbacRolePermission.effect == "ALLOW",
+-        )
+-        src_perms = set((await session.execute(src_perms_stmt)).scalars().all())
+-        if not src_perms:
+-            src_role = await session.get(RbacRoleModel, body.clone_from_role_id)
+-            if src_role and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+-                src_perms = set(DEFAULT_BUILTIN_ROLE_PERMISSIONS[src_role.slug])
+-
+-        # Rule 3 / Rule 1: Strip workspace:* permissions if caller is not SERVER_ADMIN
+-        if not await _is_server_admin_caller(session, caller):
+-            src_perms = {p for p in src_perms if not p.startswith("workspace:")}
+-
++    if src_perms:
+         for perm in src_perms:
+             session.add(
+                 RbacRolePermission(
+@@ -326,11 +343,9 @@ async def update_role_endpoint(
+             detail="RBAC role not found.",
+         )
+ 
+-    # Rule 1: WORKSPACE_ADMIN cannot modify role holding workspace:* permissions or system-admin
++    # Rule 1: WORKSPACE_ADMIN cannot modify system roles or roles holding workspace:* permissions
+     if (
+-        role.slug == "system-admin"
+-        or role.system_role == "SERVER_ADMIN"
+-        or await _role_has_workspace_perms(session, role_id)
++        _is_protected_system_role(role) or await _role_has_workspace_perms(session, role_id)
+     ) and not await _is_server_admin_caller(session, caller):
+         raise ProblemException(
+             code="WORKSPACE_PERMISSION_LOCKED",
+@@ -471,12 +486,21 @@ async def set_role_permissions_endpoint(
+             detail="RBAC role not found.",
+         )
+ 
++    is_server_admin = await _is_server_admin_caller(session, caller)
++    if _is_protected_system_role(role) and not is_server_admin:
++        raise ProblemException(
++            code="SYSTEM_ROLE_PROTECTED",
++            status=status.HTTP_403_FORBIDDEN,
++            title="System Role Protected",
++            detail="Only Server Admin can modify permissions on built-in system roles.",
++        )
++
+     # Validate permission keys
+     for p in body.permissions:
+         if p not in ALL_PERMISSIONS:
+             raise ProblemException(
+                 code="INVALID_PERMISSION_KEY",
+-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
++                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                 title="Invalid Permission Key",
+                 detail=f"Unknown permission key: {p}",
+             )
+@@ -487,6 +511,7 @@ async def set_role_permissions_endpoint(
+             await session.execute(
+                 select(RbacRolePermission.permission_key).where(
+                     RbacRolePermission.role_id == role_id,
++                    RbacRolePermission.workspace_id == caller.workspace_id,
+                     RbacRolePermission.effect == "ALLOW",
+                 )
+             )
+@@ -498,7 +523,7 @@ async def set_role_permissions_endpoint(
+ 
+     # Rule 1: WORKSPACE_ADMIN cannot toggle workspace:* permissions
+     mutated_workspace_perms = (cur_perms ^ new_perms) & WORKSPACE_PERMISSIONS
+-    if mutated_workspace_perms and not await _is_server_admin_caller(session, caller):
++    if mutated_workspace_perms and not is_server_admin:
+         raise ProblemException(
+             code="WORKSPACE_PERMISSION_LOCKED",
+             status=status.HTTP_403_FORBIDDEN,
+@@ -513,6 +538,7 @@ async def set_role_permissions_endpoint(
+         await session.execute(
+             delete(RbacRolePermission).where(
+                 RbacRolePermission.role_id == role_id,
++                RbacRolePermission.workspace_id == caller.workspace_id,
+                 RbacRolePermission.permission_key.in_(to_remove),
+             )
+         )
+@@ -555,15 +581,15 @@ async def batch_update_role_permissions_endpoint(
+     if body.permission_key not in ALL_PERMISSIONS:
+         raise ProblemException(
+             code="INVALID_PERMISSION_KEY",
+-            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
++            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+             title="Invalid Permission Key",
+             detail=f"Unknown permission key: {body.permission_key}",
+         )
+ 
++    is_server_admin = await _is_server_admin_caller(session, caller)
++
+     # Rule 1: WORKSPACE_ADMIN cannot modify workspace:* permissions
+-    if body.permission_key.startswith("workspace:") and not await _is_server_admin_caller(
+-        session, caller
+-    ):
++    if body.permission_key.startswith("workspace:") and not is_server_admin:
+         raise ProblemException(
+             code="WORKSPACE_PERMISSION_LOCKED",
+             status=status.HTTP_403_FORBIDDEN,
+@@ -571,12 +597,13 @@ async def batch_update_role_permissions_endpoint(
+             detail="Only Server Admin can modify workspace:* permissions.",
+         )
+ 
+-    # Validate roles belong to caller's workspace
++    # Validate every role belongs to caller's workspace and is mutable by caller
++    requested_role_ids = set(body.role_ids)
+     roles = (
+         (
+             await session.execute(
+                 select(RbacRoleModel).where(
+-                    RbacRoleModel.id.in_(body.role_ids),
++                    RbacRoleModel.id.in_(requested_role_ids),
+                     RbacRoleModel.workspace_id == caller.workspace_id,
+                 )
+             )
+@@ -584,6 +611,20 @@ async def batch_update_role_permissions_endpoint(
+         .scalars()
+         .all()
+     )
++    if len(roles) != len(requested_role_ids):
++        raise ProblemException(
++            code="NOT_FOUND",
++            status=status.HTTP_404_NOT_FOUND,
++            title="Not Found",
++            detail="One or more RBAC roles were not found.",
++        )
++    if not is_server_admin and any(_is_protected_system_role(r) for r in roles):
++        raise ProblemException(
++            code="SYSTEM_ROLE_PROTECTED",
++            status=status.HTTP_403_FORBIDDEN,
++            title="System Role Protected",
++            detail="Only Server Admin can modify permissions on built-in system roles.",
++        )
+     valid_role_ids = [r.id for r in roles]
+ 
+     now = datetime.now(UTC)
+@@ -593,6 +634,7 @@ async def batch_update_role_permissions_endpoint(
+             exists = await session.scalar(
+                 select(RbacRolePermission.id).where(
+                     RbacRolePermission.role_id == r_id,
++                    RbacRolePermission.workspace_id == caller.workspace_id,
+                     RbacRolePermission.permission_key == body.permission_key,
+                 )
+             )
+@@ -612,6 +654,7 @@ async def batch_update_role_permissions_endpoint(
+         await session.execute(
+             delete(RbacRolePermission).where(
+                 RbacRolePermission.role_id.in_(valid_role_ids),
++                RbacRolePermission.workspace_id == caller.workspace_id,
+                 RbacRolePermission.permission_key == body.permission_key,
+             )
+         )
+diff --git a/kanban/tests/api/test_sec_rbac_007.py b/kanban/tests/api/test_sec_rbac_007.py
+new file mode 100644
+index 00000000..442d07e2
+--- /dev/null
++++ b/kanban/tests/api/test_sec_rbac_007.py
+@@ -0,0 +1,574 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-RBAC-007 (KAN-740)."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models import PrincipalRoleLabel, RbacRoleModel, RbacRolePermission
++from kanban.api.deps import PrincipalContext
++from kanban.api.v1.admin.rbac import _is_server_admin_caller
++from kanban.tests.security.helpers import create_project, create_user, create_workspace
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _seed_ws_roles(seed: AsyncSession, ws_id: uuid.UUID) -> list[dict[str, str]]:
++    count = (
++        await seed.execute(
++            text("SELECT COUNT(*) FROM rbac_roles WHERE workspace_id = :ws"),
++            {"ws": ws_id},
++        )
++    ).scalar_one()
++    if count == 0:
++        await seed.execute(text("SELECT seed_workspace_rbac_roles(:ws)"), {"ws": ws_id})
++        await seed.commit()
++
++    rows = (
++        (await seed.execute(select(RbacRoleModel).where(RbacRoleModel.workspace_id == ws_id)))
++        .scalars()
++        .all()
++    )
++    return [{"id": str(r.id), "slug": r.slug} for r in rows]
++
++
++async def _enroll_totp(seed: AsyncSession, principal_id: uuid.UUID) -> None:
++    await seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {"p_id": principal_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++    )
++    row = (
++        (
++            await seed.execute(
++                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++                {"p_id": principal_id},
++            )
++        )
++        .mappings()
++        .first()
++    )
++    if row is not None:
++        await seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": row["id"]},
++        )
++    await seed.commit()
++
++
++async def _verify_role_crud_and_batch_happy_path(
++    client_ws: httpx.AsyncClient,
++) -> str:
++    res_create = await client_ws.post(
++        "/api/v1/admin/rbac/roles",
++        json={"name": "Custom Triage Role", "color_hex": "#10b981"},
++    )
++    assert res_create.status_code == 201
++    custom_id = str(res_create.json()["id"])
++    assert res_create.json()["slug"] == "custom-triage-role"
++
++    res_patch = await client_ws.patch(
++        f"/api/v1/admin/rbac/roles/{custom_id}",
++        json={
++            "name": "Custom Triage Updated",
++            "color_hex": "#ef4444",
++            "description": "Updated desc",
++        },
++    )
++    assert res_patch.status_code == 200
++    assert res_patch.json()["name"] == "Custom Triage Updated"
++
++    res_put_perms = await client_ws.put(
++        f"/api/v1/admin/rbac/roles/{custom_id}/permissions",
++        json={"permissions": ["issue:view", "field:modify_summary"]},
++    )
++    assert res_put_perms.status_code == 200
++    assert set(res_put_perms.json()["permissions"]) == {"issue:view", "field:modify_summary"}
++
++    res_get_perms = await client_ws.get(f"/api/v1/admin/rbac/roles/{custom_id}/permissions")
++    assert res_get_perms.status_code == 200
++    assert "field:modify_summary" in res_get_perms.json()["permissions"]
++
++    for granted in (True, True, False):
++        res_batch = await client_ws.put(
++            "/api/v1/admin/rbac/roles/permissions:batch",
++            json={
++                "role_ids": [custom_id],
++                "permission_key": "issue:comment",
++                "granted": granted,
++            },
++        )
++        assert res_batch.status_code == 200
++        assert custom_id in res_batch.json()["updated_role_ids"]
++    return custom_id
++
++
++async def test_case_1_authorized_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Authorized WORKSPACE_ADMIN and SERVER_ADMIN role CRUD, batch, clone, and label workflows."""
++    roles = await _seed_ws_roles(api_env.seed, api_env.workspace_id)
++    sys_admin = next(r for r in roles if r["slug"] == "system-admin")
++    viewer = next(r for r in roles if r["slug"] == "viewer")
++
++    ws_admin = await make_user("ws_admin_c1", workspace_role="WORKSPACE_ADMIN")
++    srv_admin = await make_user("srv_admin_c1", workspace_role="SERVER_ADMIN")
++    target = await make_user("target_c1", workspace_role="WORKSPACE_MEMBER")
++    await _enroll_totp(api_env.seed, ws_admin.id)
++    await _enroll_totp(api_env.seed, srv_admin.id)
++
++    proj_id = await create_project(
++        api_env.seed, api_env.workspace_id, identifier="SEC7A", created_by_id=ws_admin.id
++    )
++    await api_env.seed.commit()
++
++    client_ws = as_principal(ws_admin, aal_level=2)
++
++    custom_id = await _verify_role_crud_and_batch_happy_path(client_ws)
++
++    # Assign / batch-set / list (project-scoped) / remove role labels
++    res_assign = await client_ws.post(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_id": custom_id, "project_id": str(proj_id)},
++    )
++    assert res_assign.status_code == 201
++
++    res_batch_lbl = await client_ws.put(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_ids": [viewer["id"], custom_id], "project_id": str(proj_id)},
++    )
++    assert res_batch_lbl.status_code == 200
++    assert {item["role_id"] for item in res_batch_lbl.json()} == {viewer["id"], custom_id}
++
++    res_list_proj = await client_ws.get(
++        f"/api/v1/admin/principals/{target.id}/role-labels?project_id={proj_id}"
++    )
++    assert res_list_proj.status_code == 200
++    assert len(res_list_proj.json()) == 2
++
++    res_del_lbl = await client_ws.delete(
++        f"/api/v1/admin/principals/{target.id}/role-labels/{custom_id}?project_id={proj_id}"
++    )
++    assert res_del_lbl.status_code == 200
++
++    res_del_role = await client_ws.delete(f"/api/v1/admin/rbac/roles/{custom_id}")
++    assert res_del_role.status_code == 200
++    assert res_del_role.json()["status"] == "deleted"
++
++    # SERVER_ADMIN retains full authority over system-admin permissions & role labels
++    client_srv = as_principal(srv_admin, aal_level=2)
++    res_srv_perms = await client_srv.put(
++        f"/api/v1/admin/rbac/roles/{sys_admin['id']}/permissions",
++        json={"permissions": ["issue:view", "workspace:manage_members"]},
++    )
++    assert res_srv_perms.status_code == 200
++    assert "workspace:manage_members" in res_srv_perms.json()["permissions"]
++
++    res_srv_batch_sys = await client_srv.put(
++        "/api/v1/admin/rbac/roles/permissions:batch",
++        json={
++            "role_ids": [sys_admin["id"]],
++            "permission_key": "field:modify_summary",
++            "granted": True,
++        },
++    )
++    assert res_srv_batch_sys.status_code == 200
++
++    res_srv_lbl = await client_srv.put(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_ids": [sys_admin["id"]]},
++    )
++    assert res_srv_lbl.status_code == 200
++
++
++async def _seed_foreign_workspace(
++    seed: AsyncSession,
++) -> tuple[uuid.UUID, str, uuid.UUID, uuid.UUID]:
++    ws_b = await create_workspace(seed, name="Foreign Workspace B")
++    roles_b = await _seed_ws_roles(seed, ws_b)
++    foreign_sys_admin_b = next(r for r in roles_b if r["slug"] == "system-admin")
++    foreign_user_b = await create_user(
++        seed, ws_b, handle="@foreign-b", display_name="Foreign B User"
++    )
++    foreign_custom_b_id = uuid.uuid4()
++    now = datetime.now(UTC)
++    seed.add(
++        RbacRoleModel(
++            id=foreign_custom_b_id,
++            workspace_id=ws_b,
++            slug="foreign-secret-role",
++            name="Foreign Secret Role",
++            color_hex="#6366f1",
++            is_system=False,
++            scope_tier="workspace",
++            base_capability_mask=0,
++            created_at=now,
++            updated_at=now,
++        )
++    )
++    await seed.flush()
++    seed.add(
++        RbacRolePermission(
++            workspace_id=ws_b,
++            role_id=foreign_custom_b_id,
++            project_id=None,
++            permission_key="issue:delete",
++            effect="ALLOW",
++            updated_at=now,
++        )
++    )
++    await seed.commit()
++    return ws_b, foreign_sys_admin_b["id"], foreign_user_b, foreign_custom_b_id
++
++
++async def _assert_system_role_tampering_blocked(
++    client_ws: httpx.AsyncClient,
++    sys_admin_id: str,
++    viewer_id: str,
++    custom_id: str,
++) -> None:
++    res_tamper_sys = await client_ws.put(
++        f"/api/v1/admin/rbac/roles/{sys_admin_id}/permissions",
++        json={"permissions": ["issue:view", "field:modify_summary"]},
++    )
++    assert res_tamper_sys.status_code == 403
++    assert res_tamper_sys.json()["code"] == "SYSTEM_ROLE_PROTECTED"
++
++    res_tamper_viewer = await client_ws.put(
++        f"/api/v1/admin/rbac/roles/{viewer_id}/permissions",
++        json={"permissions": ["issue:delete"]},
++    )
++    assert res_tamper_viewer.status_code == 403
++    assert res_tamper_viewer.json()["code"] == "SYSTEM_ROLE_PROTECTED"
++
++    res_patch_viewer = await client_ws.patch(
++        f"/api/v1/admin/rbac/roles/{viewer_id}",
++        json={"description": "Tampered viewer"},
++    )
++    assert res_patch_viewer.status_code == 403
++    assert res_patch_viewer.json()["code"] == "WORKSPACE_PERMISSION_LOCKED"
++
++    res_batch_sys = await client_ws.put(
++        "/api/v1/admin/rbac/roles/permissions:batch",
++        json={
++            "role_ids": [custom_id, sys_admin_id],
++            "permission_key": "issue:delete",
++            "granted": True,
++        },
++    )
++    assert res_batch_sys.status_code == 403
++    assert res_batch_sys.json()["code"] == "SYSTEM_ROLE_PROTECTED"
++
++    res_custom_perms_after = await client_ws.get(
++        f"/api/v1/admin/rbac/roles/{custom_id}/permissions"
++    )
++    assert res_custom_perms_after.json()["permissions"] == []
++
++
++async def test_case_2_foreign_role_principal_clone_and_system_role_bypass_closed(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """SEC-RBAC-007: block foreign role/principal injection, foreign clone, and system tampering."""
++    roles_a = await _seed_ws_roles(api_env.seed, api_env.workspace_id)
++    sys_admin_a = next(r for r in roles_a if r["slug"] == "system-admin")
++    viewer_a = next(r for r in roles_a if r["slug"] == "viewer")
++
++    ws_admin = await make_user("ws_admin_c2", workspace_role="WORKSPACE_ADMIN")
++    srv_admin = await make_user("srv_admin_c2", workspace_role="SERVER_ADMIN")
++    in_ws_target = await make_user("in_ws_target_c2", workspace_role="WORKSPACE_MEMBER")
++    await _enroll_totp(api_env.seed, ws_admin.id)
++    await _enroll_totp(api_env.seed, srv_admin.id)
++
++    _, foreign_sys_admin_b_id, foreign_user_b, foreign_custom_b_id = await _seed_foreign_workspace(
++        api_env.seed
++    )
++
++    client_ws = as_principal(ws_admin, aal_level=2)
++
++    assert (
++        await client_ws.post(
++            f"/api/v1/admin/principals/{in_ws_target.id}/role-labels",
++            json={"role_id": viewer_a["id"]},
++        )
++    ).status_code == 201
++
++    res_custom = await client_ws.post(
++        "/api/v1/admin/rbac/roles",
++        json={"name": "Workspace A Custom", "slug": f"ws-a-custom-{uuid.uuid4().hex[:6]}"},
++    )
++    assert res_custom.status_code == 201
++    custom_a_id = res_custom.json()["id"]
++
++    # 1. Foreign role_id in batch_set_principal_role_labels -> 404 & atomic zero mutation
++    res_foreign_batch = await client_ws.put(
++        f"/api/v1/admin/principals/{in_ws_target.id}/role-labels",
++        json={"role_ids": [viewer_a["id"], foreign_sys_admin_b_id]},
++    )
++    assert res_foreign_batch.status_code == 404
++
++    foreign_rows = (
++        (
++            await api_env.seed.execute(
++                select(PrincipalRoleLabel).where(
++                    PrincipalRoleLabel.principal_id == in_ws_target.id,
++                    PrincipalRoleLabel.role_id == uuid.UUID(foreign_sys_admin_b_id),
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert foreign_rows == []
++
++    # 2. Cross-workspace principal_id on POST / PUT / DELETE role-labels -> 404
++    assert (
++        await client_ws.post(
++            f"/api/v1/admin/principals/{foreign_user_b}/role-labels",
++            json={"role_id": viewer_a["id"]},
++        )
++    ).status_code == 404
++    assert (
++        await client_ws.put(
++            f"/api/v1/admin/principals/{foreign_user_b}/role-labels",
++            json={"role_ids": [viewer_a["id"]]},
++        )
++    ).status_code == 404
++    assert (
++        await client_ws.delete(
++            f"/api/v1/admin/principals/{foreign_user_b}/role-labels/{viewer_a['id']}"
++        )
++    ).status_code == 404
++
++    # 3. Non-SERVER_ADMIN cannot mutate built-in system roles (system-admin or viewer)
++    await _assert_system_role_tampering_blocked(
++        client_ws, sys_admin_a["id"], viewer_a["id"], custom_a_id
++    )
++
++    # 4. Cross-workspace clone_from_role_id and batch foreign role_ids -> 404
++    assert (
++        await client_ws.post(
++            "/api/v1/admin/rbac/roles",
++            json={"name": "Cloned Foreign", "clone_from_role_id": str(foreign_custom_b_id)},
++        )
++    ).status_code == 404
++
++    cloned_rows = (
++        (
++            await api_env.seed.execute(
++                select(RbacRoleModel).where(
++                    RbacRoleModel.workspace_id == api_env.workspace_id,
++                    RbacRoleModel.slug == "cloned-foreign",
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert cloned_rows == []
++
++    assert (
++        await client_ws.put(
++            "/api/v1/admin/rbac/roles/permissions:batch",
++            json={
++                "role_ids": [custom_a_id, str(foreign_custom_b_id)],
++                "permission_key": "field:modify_summary",
++                "granted": True,
++            },
++        )
++    ).status_code == 404
++
++    # 5. Custom role granted workspace:* cannot be assigned/deleted by WORKSPACE_ADMIN
++    client_srv = as_principal(srv_admin, aal_level=2)
++    assert (
++        await client_srv.put(
++            f"/api/v1/admin/rbac/roles/{custom_a_id}/permissions",
++            json={"permissions": ["workspace:manage_members"]},
++        )
++    ).status_code == 200
++
++    client_ws = as_principal(ws_admin, aal_level=2)
++    res_assign_ws_role = await client_ws.post(
++        f"/api/v1/admin/principals/{in_ws_target.id}/role-labels",
++        json={"role_id": custom_a_id},
++    )
++    assert res_assign_ws_role.status_code == 403
++    assert res_assign_ws_role.json()["code"] == "ROLE_ESCALATION_DENIED"
++
++    res_del_ws_role = await client_ws.delete(f"/api/v1/admin/rbac/roles/{custom_a_id}")
++    assert res_del_ws_role.status_code == 403
++    assert res_del_ws_role.json()["code"] == "WORKSPACE_PERMISSION_LOCKED"
++
++
++async def test_case_3_edge_modes_fallbacks_and_error_branches(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Cover sparse built-in fallback, 404/422 branches, delegated guards, and helper fallbacks."""
++    roles = await _seed_ws_roles(api_env.seed, api_env.workspace_id)
++    viewer = next(r for r in roles if r["slug"] == "viewer")
++
++    ws_admin = await make_user("ws_admin_c3", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, ws_admin.id)
++
++    client_ws = as_principal(ws_admin, aal_level=2)
++
++    # Clear explicit viewer permissions to exercise DEFAULT_BUILTIN_ROLE_PERMISSIONS fallbacks
++    await api_env.seed.execute(
++        text("DELETE FROM rbac_role_permissions WHERE role_id = :rid"),
++        {"rid": uuid.UUID(viewer["id"])},
++    )
++    await api_env.seed.commit()
++
++    res_list = await client_ws.get("/api/v1/admin/rbac/roles")
++    assert res_list.status_code == 200
++    viewer_item = next(r for r in res_list.json() if r["id"] == viewer["id"])
++    assert len(viewer_item["permissions"]) > 0
++
++    res_get_viewer_perms = await client_ws.get(
++        f"/api/v1/admin/rbac/roles/{viewer['id']}/permissions"
++    )
++    assert res_get_viewer_perms.status_code == 200
++    assert len(res_get_viewer_perms.json()["permissions"]) > 0
++
++    res_clone_viewer = await client_ws.post(
++        "/api/v1/admin/rbac/roles",
++        json={"name": "Cloned Viewer", "clone_from_role_id": viewer["id"]},
++    )
++    assert res_clone_viewer.status_code == 201
++    assert len(res_clone_viewer.json()["permissions"]) > 0
++
++    # Missing role IDs across GET/PATCH/DELETE/PUT return 404; invalid permission returns 422
++    missing_role_id = uuid.uuid4()
++    assert (
++        await client_ws.patch(f"/api/v1/admin/rbac/roles/{missing_role_id}", json={"name": "X"})
++    ).status_code == 404
++    assert (
++        await client_ws.delete(f"/api/v1/admin/rbac/roles/{missing_role_id}")
++    ).status_code == 404
++    assert (
++        await client_ws.get(f"/api/v1/admin/rbac/roles/{missing_role_id}/permissions")
++    ).status_code == 404
++    assert (
++        await client_ws.put(
++            f"/api/v1/admin/rbac/roles/{missing_role_id}/permissions",
++            json={"permissions": ["issue:view"]},
++        )
++    ).status_code == 404
++
++    res_bad_perm = await client_ws.put(
++        f"/api/v1/admin/rbac/roles/{res_clone_viewer.json()['id']}/permissions",
++        json={"permissions": ["nonexistent:perm"]},
++    )
++    assert res_bad_perm.status_code == 422
++
++    res_bad_batch_perm = await client_ws.put(
++        "/api/v1/admin/rbac/roles/permissions:batch",
++        json={
++            "role_ids": [res_clone_viewer.json()["id"]],
++            "permission_key": "bad:perm",
++            "granted": True,
++        },
++    )
++    assert res_bad_batch_perm.status_code == 422
++
++    # Delegated agent trying to provision SERVER_ADMIN is blocked (principals.py guard)
++    res_delegated = await as_principal(ws_admin, aal_level=2, agent_principal_id=uuid.uuid4()).post(
++        "/api/v1/admin/principals",
++        json={
++            "type": "USER",
++            "handle": f"deleg-{uuid.uuid4().hex[:6]}",
++            "display_name": "Delegated",
++            "email": f"deleg-{uuid.uuid4().hex[:6]}@example.com",
++            "role": "SERVER_ADMIN",
++        },
++    )
++    assert res_delegated.status_code == 403
++
++    # _is_server_admin_caller direct fast-path and exception fallback
++    class _BrokenSession:
++        async def execute(self, _stmt: object) -> object:
++            raise RuntimeError
++
++    ctx_sa = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        is_server_admin=True,
++    )
++    ctx_non_sa = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        is_server_admin=False,
++    )
++    assert await _is_server_admin_caller(api_env.seed, ctx_sa) is True
++    assert await _is_server_admin_caller(_BrokenSession(), ctx_non_sa) is False  # type: ignore[arg-type]
++
++
++async def test_case_4_boundary_limits_and_rls_rollback_safety(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Enforce list bounds (<=100 role_ids, <=200 permissions) and empty clear atomicity."""
++    roles = await _seed_ws_roles(api_env.seed, api_env.workspace_id)
++    viewer = next(r for r in roles if r["slug"] == "viewer")
++
++    ws_admin = await make_user("ws_admin_c4", workspace_role="WORKSPACE_ADMIN")
++    target = await make_user("target_c4", workspace_role="WORKSPACE_MEMBER")
++    await _enroll_totp(api_env.seed, ws_admin.id)
++
++    client_ws = as_principal(ws_admin, aal_level=2)
++
++    # Oversized role_ids (>100) rejected fail-closed with 422
++    too_many_roles = [str(uuid.uuid4()) for _ in range(101)]
++    res_too_many_labels = await client_ws.put(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_ids": too_many_roles},
++    )
++    assert res_too_many_labels.status_code == 422
++
++    res_too_many_batch = await client_ws.put(
++        "/api/v1/admin/rbac/roles/permissions:batch",
++        json={"role_ids": too_many_roles, "permission_key": "issue:view", "granted": True},
++    )
++    assert res_too_many_batch.status_code == 422
++
++    # Empty role_ids in batch permission endpoint rejected with 422
++    res_empty_batch = await client_ws.put(
++        "/api/v1/admin/rbac/roles/permissions:batch",
++        json={"role_ids": [], "permission_key": "issue:view", "granted": True},
++    )
++    assert res_empty_batch.status_code == 422
++
++    # Assign then clear via empty role_ids=[] on PUT role-labels works cleanly
++    res_add = await client_ws.post(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_id": viewer["id"]},
++    )
++    assert res_add.status_code == 201
++
++    res_clear = await client_ws.put(
++        f"/api/v1/admin/principals/{target.id}/role-labels",
++        json={"role_ids": []},
++    )
++    assert res_clear.status_code == 200
++    assert res_clear.json() == []

@@ -84,7 +84,9 @@ class SetRolePermissionsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    permissions: list[str] = Field(description="Complete set of permissions to assign")
+    permissions: list[str] = Field(
+        max_length=200, description="Complete set of permissions to assign"
+    )
 
 
 class BatchUpdatePermissionsRequest(BaseModel):
@@ -92,7 +94,7 @@ class BatchUpdatePermissionsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role_ids: list[uuid.UUID] = Field(min_length=1, description="Roles to update")
+    role_ids: list[uuid.UUID] = Field(min_length=1, max_length=100, description="Roles to update")
     permission_key: str = Field(description="Granular permission key")
     granted: bool = Field(description="Whether permission should be enabled or disabled")
 
@@ -141,6 +143,10 @@ async def _role_has_workspace_perms(session: AsyncSession, role_id: uuid.UUID) -
     return (await session.execute(stmt)).first() is not None
 
 
+def _is_protected_system_role(role: RbacRoleModel) -> bool:
+    return bool(role.is_system or role.slug == "system-admin" or role.system_role == "SERVER_ADMIN")
+
+
 @router.get(
     "/roles",
     response_model=list[RbacRoleResponse],
@@ -163,13 +169,15 @@ async def list_roles_endpoint(
 
     # Load permissions for each role
     role_ids = [r.id for r in roles]
-    p_stmt = select(RbacRolePermission).where(
-        RbacRolePermission.role_id.in_(role_ids),
-        RbacRolePermission.effect == "ALLOW",
-    )
     perms_by_role: dict[uuid.UUID, list[str]] = {r.id: [] for r in roles}
-    for p in (await session.execute(p_stmt)).scalars().all():
-        perms_by_role[p.role_id].append(p.permission_key)
+    if role_ids:
+        p_stmt = select(RbacRolePermission).where(
+            RbacRolePermission.role_id.in_(role_ids),
+            RbacRolePermission.workspace_id == caller.workspace_id,
+            RbacRolePermission.effect == "ALLOW",
+        )
+        for p in (await session.execute(p_stmt)).scalars().all():
+            perms_by_role[p.role_id].append(p.permission_key)
 
     # For system roles, fall back to built-in defaults if permissions table is sparse
     results: list[RbacRoleResponse] = []
@@ -222,6 +230,29 @@ async def create_role_endpoint(
         session, caller, caller.workspace_id, {GranularPermission.WORKSPACE_CREATE_ROLE.value}
     )
 
+    src_perms: set[str] = set()
+    if body.clone_from_role_id is not None:
+        src_role = await session.get(RbacRoleModel, body.clone_from_role_id)
+        if src_role is None or src_role.workspace_id != caller.workspace_id:
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=status.HTTP_404_NOT_FOUND,
+                title="Not Found",
+                detail="Source RBAC role not found.",
+            )
+        src_perms_stmt = select(RbacRolePermission.permission_key).where(
+            RbacRolePermission.role_id == body.clone_from_role_id,
+            RbacRolePermission.workspace_id == caller.workspace_id,
+            RbacRolePermission.effect == "ALLOW",
+        )
+        src_perms = set((await session.execute(src_perms_stmt)).scalars().all())
+        if not src_perms and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
+            src_perms = set(DEFAULT_BUILTIN_ROLE_PERMISSIONS[src_role.slug])
+
+        # Rule 3 / Rule 1: Strip workspace:* permissions if caller is not SERVER_ADMIN
+        if not await _is_server_admin_caller(session, caller):
+            src_perms = {p for p in src_perms if not p.startswith("workspace:")}
+
     now = datetime.now(UTC)
     base_slug = body.slug or _slugify(body.name)
     role_id = uuid.uuid4()
@@ -254,21 +285,7 @@ async def create_role_endpoint(
     await session.flush()
 
     assigned_perms: list[str] = []
-    if body.clone_from_role_id is not None:
-        src_perms_stmt = select(RbacRolePermission.permission_key).where(
-            RbacRolePermission.role_id == body.clone_from_role_id,
-            RbacRolePermission.effect == "ALLOW",
-        )
-        src_perms = set((await session.execute(src_perms_stmt)).scalars().all())
-        if not src_perms:
-            src_role = await session.get(RbacRoleModel, body.clone_from_role_id)
-            if src_role and src_role.slug in DEFAULT_BUILTIN_ROLE_PERMISSIONS:
-                src_perms = set(DEFAULT_BUILTIN_ROLE_PERMISSIONS[src_role.slug])
-
-        # Rule 3 / Rule 1: Strip workspace:* permissions if caller is not SERVER_ADMIN
-        if not await _is_server_admin_caller(session, caller):
-            src_perms = {p for p in src_perms if not p.startswith("workspace:")}
-
+    if src_perms:
         for perm in src_perms:
             session.add(
                 RbacRolePermission(
@@ -326,11 +343,9 @@ async def update_role_endpoint(
             detail="RBAC role not found.",
         )
 
-    # Rule 1: WORKSPACE_ADMIN cannot modify role holding workspace:* permissions or system-admin
+    # Rule 1: WORKSPACE_ADMIN cannot modify system roles or roles holding workspace:* permissions
     if (
-        role.slug == "system-admin"
-        or role.system_role == "SERVER_ADMIN"
-        or await _role_has_workspace_perms(session, role_id)
+        _is_protected_system_role(role) or await _role_has_workspace_perms(session, role_id)
     ) and not await _is_server_admin_caller(session, caller):
         raise ProblemException(
             code="WORKSPACE_PERMISSION_LOCKED",
@@ -471,12 +486,21 @@ async def set_role_permissions_endpoint(
             detail="RBAC role not found.",
         )
 
+    is_server_admin = await _is_server_admin_caller(session, caller)
+    if _is_protected_system_role(role) and not is_server_admin:
+        raise ProblemException(
+            code="SYSTEM_ROLE_PROTECTED",
+            status=status.HTTP_403_FORBIDDEN,
+            title="System Role Protected",
+            detail="Only Server Admin can modify permissions on built-in system roles.",
+        )
+
     # Validate permission keys
     for p in body.permissions:
         if p not in ALL_PERMISSIONS:
             raise ProblemException(
                 code="INVALID_PERMISSION_KEY",
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 title="Invalid Permission Key",
                 detail=f"Unknown permission key: {p}",
             )
@@ -487,6 +511,7 @@ async def set_role_permissions_endpoint(
             await session.execute(
                 select(RbacRolePermission.permission_key).where(
                     RbacRolePermission.role_id == role_id,
+                    RbacRolePermission.workspace_id == caller.workspace_id,
                     RbacRolePermission.effect == "ALLOW",
                 )
             )
@@ -498,7 +523,7 @@ async def set_role_permissions_endpoint(
 
     # Rule 1: WORKSPACE_ADMIN cannot toggle workspace:* permissions
     mutated_workspace_perms = (cur_perms ^ new_perms) & WORKSPACE_PERMISSIONS
-    if mutated_workspace_perms and not await _is_server_admin_caller(session, caller):
+    if mutated_workspace_perms and not is_server_admin:
         raise ProblemException(
             code="WORKSPACE_PERMISSION_LOCKED",
             status=status.HTTP_403_FORBIDDEN,
@@ -513,6 +538,7 @@ async def set_role_permissions_endpoint(
         await session.execute(
             delete(RbacRolePermission).where(
                 RbacRolePermission.role_id == role_id,
+                RbacRolePermission.workspace_id == caller.workspace_id,
                 RbacRolePermission.permission_key.in_(to_remove),
             )
         )
@@ -555,15 +581,15 @@ async def batch_update_role_permissions_endpoint(
     if body.permission_key not in ALL_PERMISSIONS:
         raise ProblemException(
             code="INVALID_PERMISSION_KEY",
-            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             title="Invalid Permission Key",
             detail=f"Unknown permission key: {body.permission_key}",
         )
 
+    is_server_admin = await _is_server_admin_caller(session, caller)
+
     # Rule 1: WORKSPACE_ADMIN cannot modify workspace:* permissions
-    if body.permission_key.startswith("workspace:") and not await _is_server_admin_caller(
-        session, caller
-    ):
+    if body.permission_key.startswith("workspace:") and not is_server_admin:
         raise ProblemException(
             code="WORKSPACE_PERMISSION_LOCKED",
             status=status.HTTP_403_FORBIDDEN,
@@ -571,12 +597,13 @@ async def batch_update_role_permissions_endpoint(
             detail="Only Server Admin can modify workspace:* permissions.",
         )
 
-    # Validate roles belong to caller's workspace
+    # Validate every role belongs to caller's workspace and is mutable by caller
+    requested_role_ids = set(body.role_ids)
     roles = (
         (
             await session.execute(
                 select(RbacRoleModel).where(
-                    RbacRoleModel.id.in_(body.role_ids),
+                    RbacRoleModel.id.in_(requested_role_ids),
                     RbacRoleModel.workspace_id == caller.workspace_id,
                 )
             )
@@ -584,6 +611,20 @@ async def batch_update_role_permissions_endpoint(
         .scalars()
         .all()
     )
+    if len(roles) != len(requested_role_ids):
+        raise ProblemException(
+            code="NOT_FOUND",
+            status=status.HTTP_404_NOT_FOUND,
+            title="Not Found",
+            detail="One or more RBAC roles were not found.",
+        )
+    if not is_server_admin and any(_is_protected_system_role(r) for r in roles):
+        raise ProblemException(
+            code="SYSTEM_ROLE_PROTECTED",
+            status=status.HTTP_403_FORBIDDEN,
+            title="System Role Protected",
+            detail="Only Server Admin can modify permissions on built-in system roles.",
+        )
     valid_role_ids = [r.id for r in roles]
 
     now = datetime.now(UTC)
@@ -593,6 +634,7 @@ async def batch_update_role_permissions_endpoint(
             exists = await session.scalar(
                 select(RbacRolePermission.id).where(
                     RbacRolePermission.role_id == r_id,
+                    RbacRolePermission.workspace_id == caller.workspace_id,
                     RbacRolePermission.permission_key == body.permission_key,
                 )
             )
@@ -612,6 +654,7 @@ async def batch_update_role_permissions_endpoint(
         await session.execute(
             delete(RbacRolePermission).where(
                 RbacRolePermission.role_id.in_(valid_role_ids),
+                RbacRolePermission.workspace_id == caller.workspace_id,
                 RbacRolePermission.permission_key == body.permission_key,
             )
         )
