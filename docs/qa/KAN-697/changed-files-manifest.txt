@@ -1,0 +1,12 @@
+019ca391526d4a306265cde67a0a382c320090b344e55a6b8b6b56105772b161  docker-compose.yml
+0de866405e9c99864391f4fe61bf5989e0eda79c631fbb1384805eb4f4468fa3  deploy/compose/docker-compose.yml
+7843efc2d8923189c8c3609c76a5c226dc0192bf55090484b6c8d6e999967172  deploy/compose/init-db-roles.sh
+4d9f2dd892925425e8cfedb104cf825d64acfb19cb0b2b6e473deb067197f5b7  Makefile
+192a34d4f013a1cc43b4aa2ff54d8e73a5552f141d887f7f230d300329c77e0b  tests/deploy/test_sec_infra_008.py
+298b14932b5c33bf4bf1421c6ad0e230ad106bad60fef471e28f0016c2ba8efe  docs/qa/KAN-697/git-diff.patch
+c799472f43518d60ffb65e39213cfd8a7c6b79ee238327706e9d2c7526d29c18  docs/qa/KAN-697/unit-test-results.txt
+c218c5a22e1c9f0a0e5624caae4f8a73566b509e38e20e5fa25ef85eee373738  docs/qa/KAN-697/build-check.txt
+c218c5a22e1c9f0a0e5624caae4f8a73566b509e38e20e5fa25ef85eee373738  docs/qa/KAN-697/build-or-typecheck.txt
+389d81a81ed6eab285d007f66bf63b1f256440a35d3beb917facad26593eb7b8  docs/qa/KAN-697/ui-specialist-review.md
+9cd4b97cf66f0115630ba349d6e623485aaf66d214f54323812c7c5f66886520  docs/qa/KAN-697/api-specialist-review.md
+14f8df6f3c77d8df6da523aec8b6d64ff18b3667fcbbdd1e4ca20dc6ce7bbf43  docs/qa/KAN-697/message-to-reality-checker.md
