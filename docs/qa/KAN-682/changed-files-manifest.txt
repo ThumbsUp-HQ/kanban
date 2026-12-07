@@ -1,9 +1,9 @@
 8de3511520a59e4a64c324d549be0ff7d4b2e7d7f1d2f283837832efc4dae1b4  mcp/scoping.py
 5f14578b3a3edf78d98f60e5e8713e811c69b251e875664a8644a7d856c0a0cd  mcp/surfaces/agent/complete_work.py
 cee6ee08243390523e4c48577edb037e35943f003df7fa9d1c2657c7e5e68d97  mcp/tests/agent/test_sec_mcp_006.py
-342b5b744148169584321ff86e6757124519e5fd8e224d0d4cd3a9f97a636430  docs/qa/KAN-682/git-diff.patch
-e22c2210409d8cd223b04f88d3f3f22e230c541e56d0f79f87c4c9b903714fa1  docs/qa/KAN-682/unit-test-results.txt
-f30a17506aab79db651539d72a4cae1e1872bc8be6c334f837130f6900e458b9  docs/qa/KAN-682/build-or-typecheck.txt
 f30a17506aab79db651539d72a4cae1e1872bc8be6c334f837130f6900e458b9  docs/qa/KAN-682/build-check.txt
+f30a17506aab79db651539d72a4cae1e1872bc8be6c334f837130f6900e458b9  docs/qa/KAN-682/build-or-typecheck.txt
 9185e6112d83c76cee09b25d9edc2f3944c2e7220bae005f232e840d1b64be20  docs/qa/KAN-682/contract-sample.json
+7c963e2e0f4ce4e3553612cef67e53326c48bbf4c2df464fef6693dfa334ecb5  docs/qa/KAN-682/git-diff.patch
 473a39268b14a3853e29ef8782672326cfe9e53681707810c95dd257682757cb  docs/qa/KAN-682/message-to-reality-checker.md
+e22c2210409d8cd223b04f88d3f3f22e230c541e56d0f79f87c4c9b903714fa1  docs/qa/KAN-682/unit-test-results.txt
