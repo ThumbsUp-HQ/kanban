@@ -1,0 +1,84 @@
+{
+  "ticket": "KAN-756",
+  "finding_id": "SEC-SNDBX-005",
+  "title": "Cross-Project IDOR & Cache Poisoning Hardening in apply_field_updates and GateCoordinator._apply_links",
+  "authorized_samples": {
+    "owned_field_updates_and_editable_custom_field": {
+      "input": {
+        "labels": ["<owned_label_uuid>"],
+        "priority": "<owned_priority_uuid>",
+        "assignees": ["<workspace_active_user_uuid>"],
+        "cycle": "<owned_cycle_uuid>",
+        "start_date": "2026-12-01",
+        "due_date": "2026-12-10",
+        "custom_fields.qa-note": "Verified clean"
+      },
+      "result": "Persisted atomically in Issue, IssueLabel, IssueAssignee, IssueCustomFieldValue; zero rows in CustomFieldValue cache."
+    },
+    "same_project_authorized_link": {
+      "input": {
+        "link_type": "BLOCKS",
+        "target": "SB5P-2"
+      },
+      "result": "ObjectLink created between SB5P-1 and SB5P-2 when caller holds VIEW and EDIT capabilities."
+    }
+  },
+  "rejected_exploit_samples": {
+    "foreign_project_or_workspace_reference": {
+      "input": {
+        "priority": "<foreign_project_priority_uuid>"
+      },
+      "error": {
+        "code": "INVALID_REFERENCE",
+        "status": 422,
+        "title": "Invalid Priority Reference",
+        "detail": "Priority '<foreign_project_priority_uuid>' does not belong to this project",
+        "field": "priority"
+      }
+    },
+    "scripted_custom_field_cache_poisoning": {
+      "input": {
+        "custom_fields.computed-risk": "poisoned"
+      },
+      "error": {
+        "code": "CUSTOM_FIELD_NOT_EDITABLE",
+        "status": 422,
+        "title": "Custom Field Not Editable",
+        "detail": "Custom field 'computed-risk' is scripted or disabled and cannot be written by hooks",
+        "field": "custom_fields.computed-risk"
+      }
+    },
+    "secret_payload_in_editable_custom_field": {
+      "input": {
+        "custom_fields.sec-note": "<redacted_api_key_payload>"
+      },
+      "error": {
+        "code": "SECRET_DETECTED_IN_PAYLOAD",
+        "status": 422
+      }
+    },
+    "cross_project_or_denied_gate_link": {
+      "input": {
+        "add_links": [{"link_type": "BLOCKS", "target": "SB5X-1"}]
+      },
+      "error": {
+        "code": "HOOK_MUTATION_NOT_ALLOWED",
+        "status": 422,
+        "title": "Hook Link Not Allowed",
+        "detail": "Target issue link is not permitted outside project scope or without target capabilities."
+      },
+      "oracle_property": "Identical 422 response for existent SB5X-1 and nonexistent SB5X-999999 prior to querying issues table."
+    },
+    "disallowed_link_kind": {
+      "input": {
+        "add_links": [{"link_type": "PARENT_OF", "target": "SB5A-1"}]
+      },
+      "error": {
+        "code": "HOOK_MUTATION_NOT_ALLOWED",
+        "status": 422,
+        "title": "Hook Link Not Allowed",
+        "detail": "Link kind 'PARENT_OF' is not permitted for issue gate links"
+      }
+    }
+  }
+}

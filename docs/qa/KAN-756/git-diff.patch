@@ -1,0 +1,1615 @@
+diff --git a/kanban/tests/workflows/test_mutations.py b/kanban/tests/workflows/test_mutations.py
+index 5ec99d08..c099cd96 100644
+--- a/kanban/tests/workflows/test_mutations.py
++++ b/kanban/tests/workflows/test_mutations.py
+@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
+ import pytest
+ from sqlalchemy import select, text
+ 
+-from database.models.custom_field import CustomFieldDefinition, CustomFieldValue
++from database.models.custom_field import CustomFieldDefinition, IssueCustomFieldValue
+ from database.models.issues import Issue, IssueAssignee, IssueLabel
+ from database.models.projects import Cycle, ProjectLabel, ProjectPriority, WorkflowState
+ from kanban.api.deps import PrincipalContext
+@@ -134,7 +134,7 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
+     )
+     api_env.seed.add(cy)
+ 
+-    # Seed Custom Field Definition
++    # Seed Editable Custom Field Definition
+     cf_def_id = uuid.uuid4()
+     cf_def = CustomFieldDefinition(
+         id=cf_def_id,
+@@ -142,9 +142,10 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
+         project_id=proj_id,
+         slug="qa-signoff",
+         name="QA Signoff",
+-        tier="wasm",
++        field_kind="editable",
++        tier=None,
+         output_format="text",
+-        script_source="return 'ok';",
++        script_source=None,
+         manifest_sha256=b"\x00" * 32,
+         created_by_id=admin.id,
+     )
+@@ -257,12 +258,12 @@ async def test_apply_field_updates_all_fields(  # noqa: PLR0915
+     )
+     assert len(assignees_in_db) == 2
+ 
+-    # Verify custom field value in DB
++    # Verify editable custom field value in DB (persisted in IssueCustomFieldValue)
+     cfv_in_db = (
+         await api_env.seed.execute(
+-            select(CustomFieldValue).where(
+-                CustomFieldValue.issue_id == issue_id,
+-                CustomFieldValue.field_id == cf_def_id,
++            select(IssueCustomFieldValue).where(
++                IssueCustomFieldValue.issue_id == issue_id,
++                IssueCustomFieldValue.field_id == cf_def_id,
+             )
+         )
+     ).scalar_one()
+diff --git a/kanban/tests/workflows/test_sec_sndbx_005.py b/kanban/tests/workflows/test_sec_sndbx_005.py
+new file mode 100644
+index 00000000..fca3204f
+--- /dev/null
++++ b/kanban/tests/workflows/test_sec_sndbx_005.py
+@@ -0,0 +1,750 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, PLR0915
++"""Security regression and boundary tests for SEC-SNDBX-005 / KAN-756.
++
++Verifies closure of Cross-Project IDOR and Unvalidated Cache Poisoning in
++``apply_field_updates`` (`kanban/workflows/mutations.py`) and
++``GateCoordinator._apply_links`` (`kanban/workflows/async_gate.py`):
++  1. Authorized Happy-Path Non-Regression (Positive):
++     Project-owned labels, priority, cycle, workspace-active assignees, dates,
++     editable custom fields (via IssueCustomFieldValueService), and same-project
++     authorized ObjectLinks apply atomically.
++  2. Exploit / Bypass Closure (`SEC-SNDBX-005` / `CWE-639` Negative Invariant):
++     - Foreign-project label/priority/cycle UUIDs -> `422 INVALID_REFERENCE`.
++     - Foreign-workspace, inactive, or non-USER/AGENT assignee UUIDs -> `422 INVALID_REFERENCE`.
++     - Scripted/disabled `custom_fields.` cache poisoning -> `422 CUSTOM_FIELD_NOT_EDITABLE`
++       with zero rows written to `custom_field_values`.
++     - Secret-bearing & UTF-16 lone surrogate payloads -> fail-closed 422.
++     - Cross-project target links (existent or nonexistent, oracle-free),
++       capability-denied targets (`DENY VIEW` / `DENY EDIT`), and disallowed
++       link kinds (`PARENT_OF`, `VERIFIED_BY_DOC`, `BOGUS`) -> `422 HOOK_MUTATION_NOT_ALLOWED`.
++  3. Environment & Mode Compatibility Parity:
++     Hookless `begin_work` / `complete_work`, free-text assignees, `dt.datetime`
++     dates, nonexistent custom field ignore, and duplicate same-project link
++     idempotency retain full compatibility.
++  4. Resource, Concurrency & Boundary Limits:
++     PostgreSQL SAVEPOINT rollback atomicity prevents partial mutations across
++     both `apply_field_updates` and `GateCoordinator._apply_links` when any
++     later field or link fails validation.
++"""
++
++from __future__ import annotations
++
++import datetime as dt
++import uuid
++from typing import TYPE_CHECKING, Any, cast
++
++import pytest
++from sqlalchemy import func, select, text
++
++from database.models.custom_field import (
++    CustomFieldDefinition,
++    CustomFieldValue,
++    IssueCustomFieldValue,
++)
++from database.models.issues import Issue, IssueAssignee
++from database.models.projects import Cycle, ProjectLabel, ProjectPriority
++from database.models.spine import ObjectLink
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.tests.security.helpers import create_user, create_workspace
++from kanban.tests.workflows.test_async_gate import (
++    _get_states,
++    create_agent_definition,
++    create_agent_hook,
++)
++from kanban.workflows.async_gate import GateCoordinator
++from kanban.workflows.gate_types import GateDecision, LinkSpec
++from kanban.workflows.mutations import (
++    apply_field_updates,
++    is_in_mutable_universe,
++    validate_field_updates,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _create_cycle(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
++    creator_id: uuid.UUID,
++    name: str,
++) -> uuid.UUID:
++    """Register and persist a Cycle owned by project_id."""
++    cy_id = uuid.uuid4()
++    await session.execute(
++        text("SELECT register_object('cycle'::object_kind, :ws, :proj, :key, :name, :uid, :id)"),
++        {
++            "ws": workspace_id,
++            "proj": project_id,
++            "key": f"CY-{uuid.uuid4().hex[:6]}",
++            "name": name,
++            "uid": creator_id,
++            "id": cy_id,
++        },
++    )
++    session.add(
++        Cycle(
++            id=cy_id,
++            workspace_id=workspace_id,
++            project_id=project_id,
++            name=name,
++        )
++    )
++    await session.flush()
++    return cy_id
++
++
++async def _find_active_exec(session: AsyncSession, issue_id: uuid.UUID) -> uuid.UUID:
++    """Return active WorkflowTransitionExecution.id for issue_id."""
++    row = (
++        await session.execute(
++            text(
++                "SELECT id FROM workflow_transition_executions "
++                "WHERE issue_id = :iid ORDER BY created_at DESC LIMIT 1"
++            ),
++            {"iid": issue_id},
++        )
++    ).first()
++    assert row is not None
++    return uuid.UUID(str(row[0]))
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_1_positive_authorized_mutations_and_same_project_links(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Authorized project-owned field updates and same-project gate links apply cleanly."""
++    admin = await make_user("sb5_pos_admin", workspace_role="WORKSPACE_ADMIN")
++    dev = await make_user("sb5_pos_dev", workspace_role="WORKSPACE_MEMBER")
++    proj_id = await make_project(
++        "SB5P", created_by=admin, roles={admin: "PROJECT_ADMIN", dev: "MEMBER"}
++    )
++    c_admin = as_principal(admin)
++    states = await _get_states(api_env.seed, proj_id)
++
++    lbl_id = uuid.uuid4()
++    api_env.seed.add(
++        ProjectLabel(
++            id=lbl_id,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            name="sb5-owned",
++            color_hex="#0284c7",
++        )
++    )
++    prio_high = (
++        await api_env.seed.execute(
++            select(ProjectPriority).where(
++                ProjectPriority.project_id == proj_id,
++                ProjectPriority.slug == "high",
++            )
++        )
++    ).scalar_one()
++    cy_id = await _create_cycle(api_env.seed, api_env.workspace_id, proj_id, admin.id, "SB5 Sprint")
++
++    cf_edit_id = uuid.uuid4()
++    api_env.seed.add(
++        CustomFieldDefinition(
++            id=cf_edit_id,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            slug="qa-note",
++            name="QA Note",
++            field_kind="editable",
++            tier=None,
++            output_format="text",
++            script_source=None,
++            manifest_sha256=b"\x01" * 32,
++            created_by_id=admin.id,
++        )
++    )
++    await api_env.seed.commit()
++
++    r1 = await c_admin.post(
++        "/api/v1/projects/SB5P/issues",
++        json={"summary": "Positive target", "state_id": str(states["In Progress"])},
++    )
++    r2 = await c_admin.post(
++        "/api/v1/projects/SB5P/issues",
++        json={"summary": "Positive sibling", "state_id": str(states["In Progress"])},
++    )
++    assert r1.status_code == 201
++    assert r2.status_code == 201
++    iss1_id = uuid.UUID(r1.json()["id"])
++    iss1_key = r1.json()["key"]
++    iss2_id = uuid.UUID(r2.json()["id"])
++    iss2_key = r2.json()["key"]
++    await api_env.seed.rollback()
++
++    iss1 = await api_env.seed.get(Issue, iss1_id)
++    assert iss1 is not None
++    caller = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++
++    changes = await apply_field_updates(
++        api_env.seed,
++        iss1,
++        {
++            "labels": [lbl_id],
++            "priority": prio_high.id,
++            "assignees": [dev.id],
++            "cycle": cy_id,
++            "start_date": "2026-12-01",
++            "due_date": dt.date(2026, 12, 10),
++            "custom_fields.qa-note": "Verified clean",
++        },
++        caller,
++    )
++    await api_env.seed.commit()
++
++    assert changes["priority"][1] == str(prio_high.id)
++    assert changes["cycle"][1] == str(cy_id)
++    assert changes["custom_fields.qa-note"] == (None, "Verified clean")
++
++    icfv = (
++        await api_env.seed.execute(
++            select(IssueCustomFieldValue).where(
++                IssueCustomFieldValue.issue_id == iss1_id,
++                IssueCustomFieldValue.field_id == cf_edit_id,
++            )
++        )
++    ).scalar_one()
++    assert icfv.value_json == "Verified clean"
++
++    cache_count = (
++        await api_env.seed.execute(
++            select(func.count())
++            .select_from(CustomFieldValue)
++            .where(CustomFieldValue.issue_id == iss1_id)
++        )
++    ).scalar_one()
++    assert cache_count == 0
++
++    # Same-project gate approval creating BLOCKS link succeeds
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug="sb5-pos-bot"
++    )
++    hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        to_state_id=states["Done"],
++        name="sb5_pos_hook",
++    )
++    r_disp = await c_admin.post(
++        f"/api/v1/issues/{iss1_key}/transitions",
++        json={"to_state": "Done"},
++    )
++    assert r_disp.status_code == 202
++    await api_env.seed.rollback()
++    exec_id = await _find_active_exec(api_env.seed, iss1_id)
++
++    ex = await GateCoordinator.record_decision(
++        api_env.seed,
++        exec_id,
++        hook.id,
++        GateDecision(
++            decision="approve",
++            reason_markdown="Linked sibling cleanly",
++            add_links=(LinkSpec(link_type="BLOCKS", target=iss2_key),),
++            verdict_sha256=b"pos-link",
++            latency_ms=15,
++        ),
++    )
++    await api_env.seed.commit()
++    assert ex.status == "approved"
++
++    link_row = (
++        await api_env.seed.execute(
++            select(ObjectLink).where(
++                ObjectLink.source_id == iss1_id,
++                ObjectLink.target_id == iss2_id,
++                ObjectLink.link_type == "BLOCKS",
++            )
++        )
++    ).scalar_one_or_none()
++    assert link_row is not None
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (SEC-SNDBX-005 Negative Invariant)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_2_negative_sec_sndbx_005_exploit_vectors(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Cross-project IDOR, unvalidated CustomFieldValue poisoning, and unauthorized links fail closed."""
++    admin = await make_user("sb5_neg_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("sb5_neg_member", workspace_role="WORKSPACE_MEMBER")
++    proj_a = await make_project(
++        "SB5A", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_b = await make_project("SB5X", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    states_a = await _get_states(api_env.seed, proj_a)
++    states_b = await _get_states(api_env.seed, proj_b)
++
++    # Seed foreign workspace + foreign user, and foreign project resources
++    foreign_ws_id = await create_workspace(
++        api_env.seed, slug=f"sb5-frgn-{uuid.uuid4().hex[:6]}", name="Foreign WS"
++    )
++    foreign_user_id = await create_user(
++        api_env.seed, foreign_ws_id, handle="sb5_foreign_u", display_name="Foreign User"
++    )
++    disabled_uid = await create_user(
++        api_env.seed,
++        api_env.workspace_id,
++        handle="sb5_disabled",
++        display_name="Disabled",
++        status="DISABLED",
++    )
++
++    foreign_lbl_id = uuid.uuid4()
++    api_env.seed.add(
++        ProjectLabel(
++            id=foreign_lbl_id,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_b,
++            name="foreign-lbl",
++            color_hex="#ef4444",
++        )
++    )
++    foreign_prio = (
++        await api_env.seed.execute(
++            select(ProjectPriority).where(ProjectPriority.project_id == proj_b).limit(1)
++        )
++    ).scalar_one()
++    foreign_cy_id = await _create_cycle(
++        api_env.seed, api_env.workspace_id, proj_b, admin.id, "Foreign Cycle"
++    )
++
++    # Scripted field + disabled editable field + enabled editable field in proj_a
++    cf_scripted = CustomFieldDefinition(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_a,
++        slug="computed-risk",
++        name="Computed Risk",
++        field_kind="scripted",
++        tier="wasm",
++        output_format="text",
++        script_source="return 'low';",
++        manifest_sha256=b"\x02" * 32,
++        created_by_id=admin.id,
++    )
++    cf_disabled = CustomFieldDefinition(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_a,
++        slug="disabled-note",
++        name="Disabled Note",
++        field_kind="editable",
++        tier=None,
++        is_enabled=False,
++        output_format="text",
++        script_source=None,
++        manifest_sha256=b"\x03" * 32,
++        created_by_id=admin.id,
++    )
++    cf_editable = CustomFieldDefinition(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_a,
++        slug="sec-note",
++        name="Sec Note",
++        field_kind="editable",
++        tier=None,
++        output_format="text",
++        script_source=None,
++        manifest_sha256=b"\x04" * 32,
++        created_by_id=admin.id,
++    )
++    api_env.seed.add_all([cf_scripted, cf_disabled, cf_editable])
++    await api_env.seed.commit()
++
++    c_admin = as_principal(admin)
++    r_a1 = await c_admin.post(
++        "/api/v1/projects/SB5A/issues",
++        json={"summary": "Victim issue", "state_id": str(states_a["In Progress"])},
++    )
++    r_a_denied = await c_admin.post(
++        "/api/v1/projects/SB5A/issues",
++        json={"summary": "Restricted same-project issue", "state_id": str(states_a["In Progress"])},
++    )
++    r_b1 = await c_admin.post(
++        "/api/v1/projects/SB5X/issues",
++        json={
++            "summary": "Restricted foreign-project issue",
++            "state_id": str(states_b["In Progress"]),
++        },
++    )
++    assert r_a1.status_code == 201
++    assert r_a_denied.status_code == 201
++    assert r_b1.status_code == 201
++    iss_a1_id = uuid.UUID(r_a1.json()["id"])
++    iss_a1_key = r_a1.json()["key"]
++    iss_denied_id = uuid.UUID(r_a_denied.json()["id"])
++    iss_denied_key = r_a_denied.json()["key"]
++    iss_b1_key = r_b1.json()["key"]
++
++    # Explicitly DENY VIEW and EDIT for member on iss_denied_id
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO resource_acl_entries "
++            "(id, workspace_id, object_id, principal_id, effect, capability_mask) "
++            "VALUES (uuidv7(), :ws, :obj, :pid, 'DENY', 5)"
++        ),
++        {"ws": api_env.workspace_id, "obj": iss_denied_id, "pid": member.id},
++    )
++    await api_env.seed.commit()
++
++    iss_a1 = await api_env.seed.get(Issue, iss_a1_id)
++    assert iss_a1 is not None
++    orig_prio = iss_a1.priority_id
++    orig_cycle = iss_a1.cycle_id
++    caller = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++
++    # 2a. Cross-project label / priority / cycle UUIDs rejected with 422 INVALID_REFERENCE
++    for bad_updates in (
++        {"labels": [foreign_lbl_id]},
++        {"labels": [uuid.uuid4()]},
++        {"priority": foreign_prio.id},
++        {"assignees": [foreign_user_id]},
++        {"assignees": [disabled_uid]},
++        {"cycle": foreign_cy_id},
++    ):
++        with pytest.raises(ProblemException) as exc_ref:
++            await apply_field_updates(api_env.seed, iss_a1, bad_updates, caller)
++        assert exc_ref.value.status == 422
++        assert exc_ref.value.code == "INVALID_REFERENCE"
++
++    await api_env.seed.rollback()
++    iss_reloaded = await api_env.seed.get(Issue, iss_a1_id)
++    assert iss_reloaded is not None
++    assert iss_reloaded.priority_id == orig_prio
++    assert iss_reloaded.cycle_id == orig_cycle
++
++    # 2b. Scripted & disabled custom field cache poisoning blocked + zero rows in custom_field_values
++    for bad_cf in ("custom_fields.computed-risk", "custom_fields.disabled-note"):
++        with pytest.raises(ProblemException) as exc_cf:
++            await apply_field_updates(api_env.seed, iss_reloaded, {bad_cf: "poisoned"}, caller)
++        assert exc_cf.value.status == 422
++        assert exc_cf.value.code == "CUSTOM_FIELD_NOT_EDITABLE"
++
++    cf_cache_rows = (
++        await api_env.seed.execute(
++            select(func.count())
++            .select_from(CustomFieldValue)
++            .where(CustomFieldValue.issue_id == iss_a1_id)
++        )
++    ).scalar_one()
++    assert cf_cache_rows == 0
++
++    # 2c. Secret push protection & UTF-16 lone surrogate blocked on editable custom_fields & base fields
++    fake_secret = "API_KEY=" + "sk_test_0123456789ABCDEFGH" + "IJKLMNOPQR"
++    with pytest.raises(ProblemException) as exc_sec:
++        await apply_field_updates(
++            api_env.seed, iss_reloaded, {"custom_fields.sec-note": fake_secret}, caller
++        )
++    assert exc_sec.value.status == 422
++
++    for bad_surr in (
++        {"labels": ["bad\ud800label"]},
++        {"priority": "bad\ud800"},
++        {"custom_fields.sec-note": "bad\ud800val"},
++    ):
++        with pytest.raises(ProblemException) as exc_s:
++            await apply_field_updates(api_env.seed, iss_reloaded, bad_surr, caller)
++        assert exc_s.value.status == 422
++        assert exc_s.value.code == "INVALID_UTF8_SURROGATE"
++
++    # 2d. GateCoordinator._apply_links blocks cross-project (oracle-free), denied target, and bad link_type
++    # Cross-project existing vs nonexistent produce byte-for-byte identical 422 HOOK_MUTATION_NOT_ALLOWED
++    errors_cross: list[tuple[int, str, str]] = []
++    for cross_target in (iss_b1_key, "SB5X-999999"):
++        with pytest.raises(ProblemException) as exc_cl:
++            await GateCoordinator._apply_links(  # noqa: SLF001
++                api_env.seed,
++                iss_reloaded,
++                (LinkSpec(link_type="BLOCKS", target=cross_target),),
++                member.id,
++            )
++        errors_cross.append((exc_cl.value.status, exc_cl.value.code, exc_cl.value.detail or ""))
++    assert errors_cross[0] == errors_cross[1]
++    assert errors_cross[0][0] == 422
++    assert errors_cross[0][1] == "HOOK_MUTATION_NOT_ALLOWED"
++
++    # Restricted same-project target (member has DENY VIEW/EDIT) fails closed
++    with pytest.raises(ProblemException) as exc_deny:
++        await GateCoordinator._apply_links(  # noqa: SLF001
++            api_env.seed,
++            iss_reloaded,
++            (LinkSpec(link_type="RELATES_TO", target=iss_denied_key),),
++            member.id,
++        )
++    assert exc_deny.value.status == 422
++    assert exc_deny.value.code == "HOOK_MUTATION_NOT_ALLOWED"
++
++    # Invalid / disallowed link_types fail closed
++    for bad_kind in ("PARENT_OF", "VERIFIED_BY_DOC", "IN_CYCLE", "BOGUS"):
++        with pytest.raises(ProblemException) as exc_kind:
++            await GateCoordinator._apply_links(  # noqa: SLF001
++                api_env.seed,
++                iss_reloaded,
++                (LinkSpec(link_type=cast("Any", bad_kind), target=iss_a1_key),),
++                admin.id,
++            )
++        assert exc_kind.value.status == 422
++        assert exc_kind.value.code == "HOOK_MUTATION_NOT_ALLOWED"
++
++    # Full GateCoordinator.record_decision rolls back and refuses state transition on cross-project link
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_a, slug="sb5-neg-bot"
++    )
++    hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_a,
++        agent_def.id,
++        to_state_id=states_a["Done"],
++        name="sb5_neg_hook",
++    )
++    c_member = as_principal(member)
++    r_disp = await c_member.post(
++        f"/api/v1/issues/{iss_a1_key}/transitions", json={"to_state": "Done"}
++    )
++    assert r_disp.status_code == 202
++    await api_env.seed.rollback()
++    exec_id = await _find_active_exec(api_env.seed, iss_a1_id)
++
++    with pytest.raises(ProblemException) as exc_dec:
++        await GateCoordinator.record_decision(
++            api_env.seed,
++            exec_id,
++            hook.id,
++            GateDecision(
++                decision="approve",
++                reason_markdown="Attempt cross-project BLOCKS",
++                add_links=(LinkSpec(link_type="BLOCKS", target=iss_b1_key),),
++                verdict_sha256=b"neg-link",
++            ),
++        )
++    assert exc_dec.value.code == "HOOK_MUTATION_NOT_ALLOWED"
++    await api_env.seed.rollback()
++
++    iss_after = await api_env.seed.get(Issue, iss_a1_id)
++    assert iss_after is not None
++    assert iss_after.state_id == states_a["In Progress"]
++    links_count = (
++        await api_env.seed.execute(
++            select(func.count()).select_from(ObjectLink).where(ObjectLink.source_id == iss_a1_id)
++        )
++    ).scalar_one()
++    assert links_count == 0
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++async def test_case_3_mode_compatibility_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Hookless lifecycle, string lookups, datetime dates, and duplicate link idempotency preserve parity."""
++    owner = await make_user("sb5_mode_owner", workspace_role="WORKSPACE_ADMIN")
++    dev = await make_user("sb5_mode_dev", workspace_role="WORKSPACE_MEMBER")
++    proj_id = await make_project(
++        "SB5M", created_by=owner, roles={owner: "PROJECT_ADMIN", dev: "MEMBER"}
++    )
++    states = await _get_states(api_env.seed, proj_id)
++    c_dev = as_principal(dev)
++
++    # Hookless begin-work / complete-work workflow remains intact
++    r_iss = await c_dev.post(
++        "/api/v1/projects/SB5M/issues",
++        json={"summary": "Hookless parity issue", "state_id": str(states["Todo"])},
++    )
++    r_iss2 = await c_dev.post(
++        "/api/v1/projects/SB5M/issues",
++        json={"summary": "Parity sibling", "state_id": str(states["Todo"])},
++    )
++    assert r_iss.status_code == 201
++    assert r_iss2.status_code == 201
++    iss_key = r_iss.json()["key"]
++    iss2_id = uuid.UUID(r_iss2.json()["id"])
++
++    r_bw = await c_dev.post(f"/api/v1/issues/{iss_key}/begin-work", json={"plan_markdown": "plan"})
++    assert r_bw.status_code == 200
++    r_tr = await c_dev.post(f"/api/v1/issues/{iss_key}/transitions", json={"to_state": "Done"})
++    assert r_tr.status_code == 200
++    await api_env.seed.rollback()
++
++    # String lookups + datetime + empty custom field ignore + duplicate assignees/links deduplication
++    iss_obj = await api_env.seed.get(Issue, iss2_id)
++    assert iss_obj is not None
++    caller = PrincipalContext(
++        principal_id=owner.id, workspace_id=api_env.workspace_id, token_scopes=("session",)
++    )
++    ch = await apply_field_updates(
++        api_env.seed,
++        iss_obj,
++        {
++            "labels": ["new-mode-lbl", "new-mode-lbl"],
++            "priority": "no-such-priority",
++            "assignees": [dev.id, dev.id, "  ", "external-vendor@example.com"],
++            "start_date": dt.datetime(2026, 12, 2, 10, 30, tzinfo=dt.UTC),
++            "due_date": "   ",
++            "cycle": "Nonexistent Cycle",
++            "custom_fields.nonexistent-slug": "ignored",
++        },
++        caller,
++    )
++    await api_env.seed.commit()
++    assert ch["start_date"][1] == "2026-12-02"
++    assert ch["due_date"][1] is None
++    assert "priority" not in ch
++    assert "custom_fields.nonexistent-slug" not in ch
++
++    assignee_rows = (
++        (await api_env.seed.execute(select(IssueAssignee).where(IssueAssignee.issue_id == iss2_id)))
++        .scalars()
++        .all()
++    )
++    assert len(assignee_rows) == 2
++
++    # Idempotent same-project duplicate link (iss_obj SB5M-2 -> iss_key SB5M-1)
++    await GateCoordinator._apply_links(  # noqa: SLF001
++        api_env.seed,
++        iss_obj,
++        (
++            LinkSpec(link_type="RELATES_TO", target=iss_key),
++            LinkSpec(link_type="RELATES_TO", target=iss_key),
++        ),
++        owner.id,
++    )
++    await api_env.seed.commit()
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Boundary, Rollback & Edge Guards
++# ---------------------------------------------------------------------------
++
++
++async def test_case_4_boundary_rollback_and_edge_guards(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """SAVEPOINT rollback leaves zero partial label/link mutations on downstream errors."""
++    admin = await make_user("sb5_edge_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("SB5E", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_b = await make_project("SB5F", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    states = await _get_states(api_env.seed, proj_id)
++    states_b = await _get_states(api_env.seed, proj_b)
++    c_admin = as_principal(admin)
++
++    r1 = await c_admin.post(
++        "/api/v1/projects/SB5E/issues",
++        json={"summary": "Rollback target 1", "state_id": str(states["In Progress"])},
++    )
++    r2 = await c_admin.post(
++        "/api/v1/projects/SB5E/issues",
++        json={"summary": "Rollback target 2", "state_id": str(states["In Progress"])},
++    )
++    rb = await c_admin.post(
++        "/api/v1/projects/SB5F/issues",
++        json={"summary": "Foreign target", "state_id": str(states_b["In Progress"])},
++    )
++    assert r1.status_code == 201
++    assert r2.status_code == 201
++    assert rb.status_code == 201
++    iss1_id = uuid.UUID(r1.json()["id"])
++    iss2_key = r2.json()["key"]
++    iss_b_key = rb.json()["key"]
++    await api_env.seed.commit()
++
++    iss1 = await api_env.seed.get(Issue, iss1_id)
++    assert iss1 is not None
++    caller = PrincipalContext(
++        principal_id=admin.id, workspace_id=api_env.workspace_id, token_scopes=("session",)
++    )
++
++    # Empty dict / None return {}
++    assert await apply_field_updates(api_env.seed, iss1, {}, caller) == {}
++    assert is_in_mutable_universe("custom_fields.valid_slug-1") is True
++    validate_field_updates([], None)
++
++    # Atomic SAVEPOINT rollback: valid label creation rolled back if later field fails
++    for bad_payload in (
++        {"labels": ["should-rollback-lbl"], "start_date": "not-a-date"},
++        {"labels": ["should-rollback-lbl"], "due_date": 12345},
++        {"labels": ["   "]},
++    ):
++        with pytest.raises(ProblemException) as exc_p:
++            await apply_field_updates(api_env.seed, iss1, bad_payload, caller)
++        assert exc_p.value.status == 422
++        assert exc_p.value.code == "INVALID_VALUE"
++
++    rolled_back_lbl = (
++        await api_env.seed.execute(
++            select(ProjectLabel).where(
++                ProjectLabel.project_id == proj_id,
++                ProjectLabel.name == "should-rollback-lbl",
++            )
++        )
++    ).scalar_one_or_none()
++    assert rolled_back_lbl is None
++
++    # Atomic SAVEPOINT rollback in _apply_links: valid link #1 rolled back when link #2 fails
++    with pytest.raises(ProblemException) as exc_l:
++        await GateCoordinator._apply_links(  # noqa: SLF001
++            api_env.seed,
++            iss1,
++            (
++                LinkSpec(link_type="RELATES_TO", target=iss2_key),
++                LinkSpec(link_type="BLOCKS", target=iss_b_key),
++            ),
++            admin.id,
++        )
++    assert exc_l.value.code == "HOOK_MUTATION_NOT_ALLOWED"
++
++    partial_links = (
++        await api_env.seed.execute(
++            select(func.count()).select_from(ObjectLink).where(ObjectLink.source_id == iss1_id)
++        )
++    ).scalar_one()
++    assert partial_links == 0
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index 89d11f11..9e3a8e49 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -16,6 +16,7 @@ from sqlalchemy import or_, select, text
+ from sqlalchemy.exc import ProgrammingError
+ 
+ from database.models.agent_definition import AgentDefinition
++from database.models.base import LinkKind
+ from database.models.issues import Issue, IssueComment, IssueLabel
+ from database.models.principals import Principal
+ from database.models.projects import Project, ProjectLabel, WorkflowState
+@@ -655,6 +656,16 @@ class AgentGateDispatcher:
+         )
+ 
+ 
++_ALLOWED_ISSUE_LINK_KINDS: Final[frozenset[str]] = frozenset(
++    {
++        LinkKind.RELATES_TO.value,
++        LinkKind.BLOCKS.value,
++        LinkKind.BLOCKED_BY.value,
++        LinkKind.DUPLICATES.value,
++    }
++)
++
++
+ class GateCoordinator:
+     """Coordinates verdicts, timeouts, failures, and cancellations for async agent gates."""
+ 
+@@ -1690,57 +1701,94 @@ class GateCoordinator:
+         links: Sequence[LinkSpec],
+         creator_id: uuid.UUID,
+     ) -> None:
+-        """Apply object links proposed by gate decision."""
+-        for lspec in links:
+-            target_key = lspec.target.strip()
+-            if "-" not in target_key:
+-                continue
+-            parts = target_key.rsplit("-", 1)
+-            proj_ident = parts[0]
+-            try:
+-                seq_num = int(parts[1])
+-            except ValueError:
+-                continue
+-            target_issue_stmt = (
+-                select(Issue)
+-                .join(Project, Project.id == Issue.project_id)
+-                .where(
+-                    Project.workspace_id == issue.workspace_id,
+-                    Project.identifier == proj_ident,
++        """Apply object links proposed by gate decision within same-project & caller scope."""
++        from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++
++        source_proj = await session.get(Project, issue.project_id)
++        creator_ctx = PrincipalContext(
++            principal_id=creator_id,
++            workspace_id=issue.workspace_id,
++            token_scopes=("session",),
++        )
++
++        async with session.begin_nested():
++            for lspec in links:
++                link_kind = str(lspec.link_type).strip().upper()
++                if link_kind not in _ALLOWED_ISSUE_LINK_KINDS:
++                    raise ProblemException(
++                        code="HOOK_MUTATION_NOT_ALLOWED",
++                        status=422,
++                        title="Hook Link Not Allowed",
++                        detail=f"Link kind '{link_kind}' is not permitted for issue gate links",
++                    )
++
++                target_key = lspec.target.strip()
++                if "-" not in target_key:
++                    continue
++                parts = target_key.rsplit("-", 1)
++                proj_ident = parts[0]
++                try:
++                    seq_num = int(parts[1])
++                except ValueError:
++                    continue
++
++                if source_proj is None or proj_ident.upper() != source_proj.identifier.upper():
++                    raise ProblemException(
++                        code="HOOK_MUTATION_NOT_ALLOWED",
++                        status=422,
++                        title="Hook Link Not Allowed",
++                        detail=(
++                            "Target issue link is not permitted outside project scope "
++                            "or without target capabilities."
++                        ),
++                    )
++
++                target_issue_stmt = select(Issue).where(
++                    Issue.workspace_id == issue.workspace_id,
++                    Issue.project_id == issue.project_id,
+                     Issue.sequence_id == seq_num,
+                 )
+-            )
+-            target_issue = (await session.execute(target_issue_stmt)).scalar_one_or_none()
+-            if target_issue is None or target_issue.id == issue.id:
+-                continue
++                target_issue = (await session.execute(target_issue_stmt)).scalar_one_or_none()
++                if target_issue is None or target_issue.id == issue.id:
++                    continue
++
++                target_caps = await evaluate_capabilities(session, creator_ctx, target_issue.id)
++                if Capability.VIEW not in target_caps or Capability.EDIT not in target_caps:
++                    raise ProblemException(
++                        code="HOOK_MUTATION_NOT_ALLOWED",
++                        status=422,
++                        title="Hook Link Not Allowed",
++                        detail=(
++                            "Target issue link is not permitted outside project scope "
++                            "or without target capabilities."
++                        ),
++                    )
+ 
+-            link_kind = lspec.link_type.upper()
+-            # Check if active link already exists
+-            link_exists = (
+-                await session.execute(
+-                    select(ObjectLink).where(
+-                        ObjectLink.workspace_id == issue.workspace_id,
+-                        ObjectLink.source_id == issue.id,
+-                        ObjectLink.target_id == target_issue.id,
+-                        ObjectLink.link_type == link_kind,
+-                        ObjectLink.link_state == "ACTIVE",
++                link_exists = (
++                    await session.execute(
++                        select(ObjectLink).where(
++                            ObjectLink.workspace_id == issue.workspace_id,
++                            ObjectLink.source_id == issue.id,
++                            ObjectLink.target_id == target_issue.id,
++                            ObjectLink.link_type == link_kind,
++                            ObjectLink.link_state == "ACTIVE",
++                        )
+                     )
+-                )
+-            ).scalar_one_or_none()
++                ).scalar_one_or_none()
+ 
+-            if link_exists is None:
+-                new_link = ObjectLink(
+-                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+-                    workspace_id=issue.workspace_id,
+-                    source_id=issue.id,
+-                    source_type="issue",
+-                    target_id=target_issue.id,
+-                    target_type="issue",
+-                    link_type=link_kind,
+-                    link_state="ACTIVE",
+-                    created_by_id=creator_id,
+-                )
+-                session.add(new_link)
++                if link_exists is None:
++                    new_link = ObjectLink(
++                        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
++                        workspace_id=issue.workspace_id,
++                        source_id=issue.id,
++                        source_type="issue",
++                        target_id=target_issue.id,
++                        target_type="issue",
++                        link_type=link_kind,
++                        link_state="ACTIVE",
++                        created_by_id=creator_id,
++                    )
++                    session.add(new_link)
+ 
+ 
+ _FAIL_CLOSED_SECURITY_CODES: Final[frozenset[str]] = frozenset(
+diff --git a/kanban/workflows/mutations.py b/kanban/workflows/mutations.py
+index 9de282ca..3368f2ea 100644
+--- a/kanban/workflows/mutations.py
++++ b/kanban/workflows/mutations.py
+@@ -2,7 +2,7 @@
+ # Apache-2.0 License. See LICENSE for details.
+ """Allowed mutable field universe and field update application for workflow hooks.
+ 
+-KB-P5-17a, S14.1, S14.2.
++KB-P5-17a, S14.1, S14.2, SEC-SNDBX-005 (KAN-756).
+ """
+ 
+ from __future__ import annotations
+@@ -14,11 +14,14 @@ from typing import TYPE_CHECKING, Any, Final
+ 
+ from sqlalchemy import delete, select
+ 
+-from database.models.custom_field import CustomFieldDefinition, CustomFieldValue
++from database.models.custom_field import CustomFieldDefinition
+ from database.models.issues import Issue, IssueAssignee, IssueLabel
+ from database.models.principals import Principal, User
+ from database.models.projects import Cycle, ProjectLabel, ProjectPriority
+ from kanban.api.problems import ProblemException
++from kanban.content.unicode_guard import ContentNormalizeError
++from kanban.custom_fields.output_formats import check_no_surrogates
++from kanban.custom_fields.values_service import IssueCustomFieldValueService
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Collection, Mapping
+@@ -101,198 +104,428 @@ def validate_field_updates(
+             )
+ 
+ 
+-async def apply_field_updates(  # noqa: C901, PLR0912, PLR0915
++def _assert_clean_text(val: object, *, field: str) -> None:
++    """Reject UTF-16 lone surrogates in hook mutation payloads."""
++    try:
++        check_no_surrogates(val)
++    except ContentNormalizeError as exc:
++        raise ProblemException(
++            code="INVALID_UTF8_SURROGATE",
++            status=422,
++            title="Invalid UTF-8 Surrogate",
++            detail="UTF-16 lone surrogate characters are forbidden",
++            field=field,
++        ) from exc
++
++
++def _try_parse_uuid(raw: object) -> uuid.UUID | None:
++    """Return parsed UUID when raw is a UUID or valid UUID string, else None."""
++    if isinstance(raw, uuid.UUID):
++        return raw
++    if raw is None:
++        return None
++    try:
++        return uuid.UUID(str(raw).strip())
++    except ValueError:
++        return None
++
++
++def _parse_optional_date(val: object, *, field: str) -> dt.date | None:
++    """Parse optional date value without raising unhandled ValueError."""
++    if val is None:
++        return None
++    if isinstance(val, dt.datetime):
++        return val.date()
++    if isinstance(val, dt.date):
++        return val
++    _assert_clean_text(val, field=field)
++    if isinstance(val, str):
++        stripped = val.strip()
++        if not stripped:
++            return None
++        try:
++            return dt.date.fromisoformat(stripped)
++        except ValueError as exc:
++            raise ProblemException(
++                code="INVALID_VALUE",
++                status=422,
++                title="Invalid Date Value",
++                detail=f"Invalid ISO date format for '{field}'",
++                field=field,
++            ) from exc
++    raise ProblemException(
++        code="INVALID_VALUE",
++        status=422,
++        title="Invalid Date Value",
++        detail=f"Expected ISO date string or date object for '{field}'",
++        field=field,
++    )
++
++
++async def _apply_labels_update(
+     session: AsyncSession,
+     issue: Issue,
+-    field_updates: Mapping[str, Any] | None,
+-    _caller: PrincipalContext,
+-) -> dict[str, tuple[Any, Any]]:
+-    """Apply validated field_updates to issue within session, returning changes dict."""
+-    if not field_updates:
+-        return {}
++    val: object,
++) -> tuple[Any, Any]:
++    """Validate and apply project-scoped label updates to issue."""
++    _assert_clean_text(val, field="labels")
++    raw_labels: list[Any] = list(val) if isinstance(val, (list, tuple)) else [val]
++    label_ids: list[uuid.UUID] = []
++
++    for item in raw_labels:
++        parsed_u = _try_parse_uuid(item)
++        if parsed_u is not None:
++            owned_id = (
++                await session.execute(
++                    select(ProjectLabel.id).where(
++                        ProjectLabel.id == parsed_u,
++                        ProjectLabel.workspace_id == issue.workspace_id,
++                        ProjectLabel.project_id == issue.project_id,
++                    )
++                )
++            ).scalar_one_or_none()
++            if owned_id is None:
++                raise ProblemException(
++                    code="INVALID_REFERENCE",
++                    status=422,
++                    title="Invalid Label Reference",
++                    detail=f"Label '{parsed_u}' does not belong to this project",
++                    field="labels",
++                )
++            label_ids.append(owned_id)
++            continue
+ 
+-    changes: dict[str, tuple[Any, Any]] = {}
++        item_str = str(item).strip()
++        if not item_str:
++            raise ProblemException(
++                code="INVALID_VALUE",
++                status=422,
++                title="Invalid Label Name",
++                detail="Label name cannot be empty",
++                field="labels",
++            )
++        found_id = (
++            await session.execute(
++                select(ProjectLabel.id).where(
++                    ProjectLabel.workspace_id == issue.workspace_id,
++                    ProjectLabel.project_id == issue.project_id,
++                    ProjectLabel.name == item_str,
++                )
++            )
++        ).scalar_one_or_none()
++        if found_id is not None:
++            label_ids.append(found_id)
++        else:
++            new_pl_id = uuid.uuid4()
++            session.add(
++                ProjectLabel(
++                    id=new_pl_id,
++                    workspace_id=issue.workspace_id,
++                    project_id=issue.project_id,
++                    name=item_str,
++                    color_hex="#0284c7",
++                )
++            )
++            await session.flush()
++            label_ids.append(new_pl_id)
++
++    unique_label_ids = list(dict.fromkeys(label_ids))
++    await session.execute(delete(IssueLabel).where(IssueLabel.issue_id == issue.id))
++    for lid in unique_label_ids:
++        session.add(
++            IssueLabel(
++                issue_id=issue.id,
++                label_id=lid,
++                workspace_id=issue.workspace_id,
++            )
++        )
++    return (None, [str(x) for x in unique_label_ids])
+ 
+-    for key, val in field_updates.items():
+-        if key == "labels":
+-            # val can be list of label names or UUIDs
+-            raw_labels: list[Any] = list(val) if isinstance(val, (list, tuple)) else [val]
+-            label_ids: list[uuid.UUID] = []
+-            for item in raw_labels:
+-                if isinstance(item, uuid.UUID):
+-                    label_ids.append(item)
+-                else:
+-                    item_str = str(item).strip()
+-                    try:
+-                        parsed_u = uuid.UUID(item_str)
+-                        label_ids.append(parsed_u)
+-                    except ValueError:
+-                        # Find or create project label by name
+-                        pl_stmt = select(ProjectLabel.id).where(
+-                            ProjectLabel.project_id == issue.project_id,
+-                            ProjectLabel.name == item_str,
+-                        )
+-                        found_id = (await session.execute(pl_stmt)).scalar_one_or_none()
+-                        if found_id is not None:
+-                            label_ids.append(found_id)
+-                        else:
+-                            new_pl_id = uuid.uuid4()
+-                            session.add(
+-                                ProjectLabel(
+-                                    id=new_pl_id,
+-                                    workspace_id=issue.workspace_id,
+-                                    project_id=issue.project_id,
+-                                    name=item_str,
+-                                    color_hex="#0284c7",
+-                                )
+-                            )
+-                            await session.flush()
+-                            label_ids.append(new_pl_id)
+-
+-            unique_label_ids = list(dict.fromkeys(label_ids))
+-            await session.execute(delete(IssueLabel).where(IssueLabel.issue_id == issue.id))
+-            for lid in unique_label_ids:
+-                session.add(
+-                    IssueLabel(
+-                        issue_id=issue.id,
+-                        label_id=lid,
+-                        workspace_id=issue.workspace_id,
+-                    )
++
++async def _apply_priority_update(
++    session: AsyncSession,
++    issue: Issue,
++    val: object,
++) -> tuple[str, str] | None:
++    """Validate project-scoped priority UUID/name and update issue.priority_id."""
++    _assert_clean_text(val, field="priority")
++    prio_obj_id = _try_parse_uuid(val)
++    if prio_obj_id is not None:
++        owned_prio = (
++            await session.execute(
++                select(ProjectPriority.id).where(
++                    ProjectPriority.id == prio_obj_id,
++                    ProjectPriority.workspace_id == issue.workspace_id,
++                    ProjectPriority.project_id == issue.project_id,
+                 )
+-            changes["labels"] = (None, [str(x) for x in unique_label_ids])
+-
+-        elif key == "priority":
+-            prio_obj_id: uuid.UUID | None = None
+-            if isinstance(val, uuid.UUID):
+-                prio_obj_id = val
+-            elif val is not None:
+-                val_str = str(val).strip()
+-                try:
+-                    prio_obj_id = uuid.UUID(val_str)
+-                except ValueError:
+-                    p_stmt = select(ProjectPriority.id).where(
+-                        ProjectPriority.project_id == issue.project_id,
+-                        (ProjectPriority.slug == val_str.lower())
+-                        | (ProjectPriority.label.ilike(val_str)),
+-                    )
+-                    prio_obj_id = (await session.execute(p_stmt)).scalar_one_or_none()
+-
+-            if prio_obj_id is not None and prio_obj_id != issue.priority_id:
+-                old_prio = issue.priority_id
+-                issue.priority_id = prio_obj_id
+-                changes["priority"] = (str(old_prio), str(prio_obj_id))
+-
+-        elif key == "assignees":
+-            raw_assignees: list[Any] = list(val) if isinstance(val, (list, tuple)) else [val]
+-            await session.execute(delete(IssueAssignee).where(IssueAssignee.issue_id == issue.id))
+-            for a_item in raw_assignees:
+-                a_str = str(a_item).strip()
+-                target_p_id: uuid.UUID | None = None
+-                try:
+-                    target_p_id = uuid.UUID(a_str)
+-                except ValueError:
+-                    # Look up user by email or username
+-                    u_stmt = select(User.id).where(
+-                        User.workspace_id == issue.workspace_id,
+-                        User.email == a_str,
+-                    )
+-                    target_p_id = (await session.execute(u_stmt)).scalar_one_or_none()
+-                    if target_p_id is None:
+-                        # Check display_name in principals
+-                        pr_stmt = select(Principal.id).where(
+-                            Principal.workspace_id == issue.workspace_id,
+-                            Principal.display_name == a_str,
+-                        )
+-                        target_p_id = (await session.execute(pr_stmt)).scalar_one_or_none()
+-
+-                session.add(
+-                    IssueAssignee(
+-                        workspace_id=issue.workspace_id,
+-                        issue_id=issue.id,
+-                        principal_id=target_p_id,
+-                        free_text_assignee=a_str if target_p_id is None else None,
++            )
++        ).scalar_one_or_none()
++        if owned_prio is None:
++            raise ProblemException(
++                code="INVALID_REFERENCE",
++                status=422,
++                title="Invalid Priority Reference",
++                detail=f"Priority '{prio_obj_id}' does not belong to this project",
++                field="priority",
++            )
++        prio_obj_id = owned_prio
++    elif val is not None:
++        val_str = str(val).strip()
++        p_stmt = select(ProjectPriority.id).where(
++            ProjectPriority.workspace_id == issue.workspace_id,
++            ProjectPriority.project_id == issue.project_id,
++            (ProjectPriority.slug == val_str.lower()) | (ProjectPriority.label.ilike(val_str)),
++        )
++        prio_obj_id = (await session.execute(p_stmt)).scalar_one_or_none()
++
++    if prio_obj_id is not None and prio_obj_id != issue.priority_id:
++        old_prio = issue.priority_id
++        issue.priority_id = prio_obj_id
++        return (str(old_prio), str(prio_obj_id))
++    return None
++
++
++async def _apply_assignees_update(
++    session: AsyncSession,
++    issue: Issue,
++    val: object,
++) -> tuple[Any, list[Any]]:
++    """Validate workspace-scoped assignees and update IssueAssignee rows."""
++    _assert_clean_text(val, field="assignees")
++    raw_assignees: list[Any] = list(val) if isinstance(val, (list, tuple)) else [val]
++    resolved: list[tuple[uuid.UUID | None, str | None]] = []
++
++    for a_item in raw_assignees:
++        a_str = str(a_item).strip()
++        if not a_str:
++            continue
++        parsed_p = _try_parse_uuid(a_str)
++        if parsed_p is not None:
++            owned_p_id = (
++                await session.execute(
++                    select(Principal.id).where(
++                        Principal.id == parsed_p,
++                        Principal.workspace_id == issue.workspace_id,
++                        Principal.status == "ACTIVE",
++                        Principal.principal_type.in_(("USER", "AGENT")),
+                     )
+                 )
+-            changes["assignees"] = (None, raw_assignees)
+-
+-        elif key == "start_date":
+-            old_sd = issue.start_date
+-            new_sd: dt.date | None = None
+-            if isinstance(val, dt.date):
+-                new_sd = val
+-            elif isinstance(val, str) and val.strip():
+-                new_sd = dt.date.fromisoformat(val.strip())
+-            issue.start_date = new_sd
+-            changes["start_date"] = (
+-                old_sd.isoformat() if old_sd else None,
+-                new_sd.isoformat() if new_sd else None,
++            ).scalar_one_or_none()
++            if owned_p_id is None:
++                raise ProblemException(
++                    code="INVALID_REFERENCE",
++                    status=422,
++                    title="Invalid Assignee Reference",
++                    detail=(
++                        f"Assignee '{parsed_p}' does not belong to this workspace or is inactive"
++                    ),
++                    field="assignees",
++                )
++            resolved.append((owned_p_id, None))
++            continue
++
++        u_stmt = (
++            select(User.id)
++            .join(Principal, Principal.id == User.id)
++            .where(
++                User.workspace_id == issue.workspace_id,
++                User.email == a_str,
++                Principal.status == "ACTIVE",
++                Principal.principal_type.in_(("USER", "AGENT")),
+             )
+-
+-        elif key == "due_date":
+-            old_dd = issue.due_date
+-            new_dd: dt.date | None = None
+-            if isinstance(val, dt.date):
+-                new_dd = val
+-            elif isinstance(val, str) and val.strip():
+-                new_dd = dt.date.fromisoformat(val.strip())
+-            issue.due_date = new_dd
+-            changes["due_date"] = (
+-                old_dd.isoformat() if old_dd else None,
+-                new_dd.isoformat() if new_dd else None,
++        )
++        target_p_id = (await session.execute(u_stmt)).scalar_one_or_none()
++        if target_p_id is None:
++            pr_stmt = select(Principal.id).where(
++                Principal.workspace_id == issue.workspace_id,
++                Principal.display_name == a_str,
++                Principal.status == "ACTIVE",
++                Principal.principal_type.in_(("USER", "AGENT")),
++            )
++            target_p_id = (await session.execute(pr_stmt)).scalar_one_or_none()
++
++        resolved.append((target_p_id, a_str if target_p_id is None else None))
++
++    await session.execute(delete(IssueAssignee).where(IssueAssignee.issue_id == issue.id))
++    seen: set[tuple[uuid.UUID | None, str | None]] = set()
++    for target_pid, free_text in resolved:
++        dedupe_key = (target_pid, free_text)
++        if dedupe_key in seen:
++            continue
++        seen.add(dedupe_key)
++        session.add(
++            IssueAssignee(
++                workspace_id=issue.workspace_id,
++                issue_id=issue.id,
++                principal_id=target_pid,
++                free_text_assignee=free_text,
+             )
++        )
++    return (None, raw_assignees)
+ 
+-        elif key == "cycle":
+-            old_cy = issue.cycle_id
+-            new_cy_id: uuid.UUID | None = None
+-            if isinstance(val, uuid.UUID):
+-                new_cy_id = val
+-            elif val is not None:
+-                val_str = str(val).strip()
+-                try:
+-                    new_cy_id = uuid.UUID(val_str)
+-                except ValueError:
+-                    cy_stmt = select(Cycle.id).where(
+-                        Cycle.project_id == issue.project_id,
+-                        Cycle.name.ilike(val_str),
+-                    )
+-                    new_cy_id = (await session.execute(cy_stmt)).scalar_one_or_none()
+ 
+-            issue.cycle_id = new_cy_id
+-            changes["cycle"] = (
+-                str(old_cy) if old_cy else None,
+-                str(new_cy_id) if new_cy_id else None,
++async def _apply_cycle_update(
++    session: AsyncSession,
++    issue: Issue,
++    val: object,
++) -> tuple[str | None, str | None]:
++    """Validate project-scoped cycle UUID/name and update issue.cycle_id."""
++    _assert_clean_text(val, field="cycle")
++    old_cy = issue.cycle_id
++    new_cy_id = _try_parse_uuid(val)
++    if new_cy_id is not None:
++        owned_cy = (
++            await session.execute(
++                select(Cycle.id).where(
++                    Cycle.id == new_cy_id,
++                    Cycle.workspace_id == issue.workspace_id,
++                    Cycle.project_id == issue.project_id,
++                )
+             )
+-
+-        elif key.startswith("custom_fields."):
+-            slug = key[len("custom_fields.") :]
+-            cf_stmt = select(CustomFieldDefinition).where(
+-                CustomFieldDefinition.project_id == issue.project_id,
+-                CustomFieldDefinition.slug == slug,
++        ).scalar_one_or_none()
++        if owned_cy is None:
++            raise ProblemException(
++                code="INVALID_REFERENCE",
++                status=422,
++                title="Invalid Cycle Reference",
++                detail=f"Cycle '{new_cy_id}' does not belong to this project",
++                field="cycle",
+             )
+-            cf_def = (await session.execute(cf_stmt)).scalar_one_or_none()
+-            if cf_def is not None:
+-                cfv_stmt = select(CustomFieldValue).where(
+-                    CustomFieldValue.issue_id == issue.id,
+-                    CustomFieldValue.field_id == cf_def.id,
++        new_cy_id = owned_cy
++    elif val is not None:
++        val_str = str(val).strip()
++        cy_stmt = select(Cycle.id).where(
++            Cycle.workspace_id == issue.workspace_id,
++            Cycle.project_id == issue.project_id,
++            Cycle.name.ilike(val_str),
++        )
++        new_cy_id = (await session.execute(cy_stmt)).scalar_one_or_none()
++
++    issue.cycle_id = new_cy_id
++    return (
++        str(old_cy) if old_cy else None,
++        str(new_cy_id) if new_cy_id else None,
++    )
++
++
++async def _apply_custom_fields_updates(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    issue: Issue,
++    cf_updates: Mapping[str, object],
++) -> dict[str, tuple[Any, Any]]:
++    """Route editable custom_fields.<slug> updates via IssueCustomFieldValueService."""
++    slugs = list(cf_updates.keys())
++    defs_rows = (
++        (
++            await session.execute(
++                select(CustomFieldDefinition).where(
++                    CustomFieldDefinition.workspace_id == issue.workspace_id,
++                    CustomFieldDefinition.project_id == issue.project_id,
++                    CustomFieldDefinition.slug.in_(slugs),
+                 )
+-                cfv = (await session.execute(cfv_stmt)).scalar_one_or_none()
+-                if cfv is None:
+-                    now = dt.datetime.now(dt.UTC)
+-                    cfv = CustomFieldValue(
+-                        workspace_id=issue.workspace_id,
+-                        project_id=issue.project_id,
+-                        field_id=cf_def.id,
+-                        issue_id=issue.id,
+-                        script_version=cf_def.script_version,
+-                        user_access_hash=b"",
+-                        value_json=val,
+-                        last_latency_ms=0,
+-                        expires_at=now + dt.timedelta(days=1),
+-                    )
+-                    session.add(cfv)
+-                else:
+-                    cfv.value_json = val
+-                changes[key] = (None, val)
++            )
++        )
++        .scalars()
++        .all()
++    )
++    defs_by_slug = {d.slug: d for d in defs_rows}
++
++    editable_values: dict[str, object] = {}
++    for slug, val in cf_updates.items():
++        cf_def = defs_by_slug.get(slug)
++        if cf_def is None:
++            continue
++        if not cf_def.is_enabled or cf_def.field_kind != "editable":
++            raise ProblemException(
++                code="CUSTOM_FIELD_NOT_EDITABLE",
++                status=422,
++                title="Custom Field Not Editable",
++                detail=(
++                    f"Custom field '{slug}' is scripted or disabled and cannot be written by hooks"
++                ),
++                field=f"custom_fields.{slug}",
++            )
++        editable_values[slug] = val
++
++    if not editable_values:
++        return {}
++
++    applied = await IssueCustomFieldValueService.apply_to_issue_in_tx(
++        session,
++        caller=caller,
++        issue=issue,
++        values_map=editable_values,
++        is_create=False,
++    )
++    applied_map = {slug: new_val for slug, _old_val, new_val in applied}
++    changes: dict[str, tuple[Any, Any]] = {}
++    for slug, raw_val in editable_values.items():
++        changes[f"custom_fields.{slug}"] = (None, applied_map.get(slug, raw_val))
++    return changes
++
++
++def _apply_date_update(
++    issue: Issue,
++    key: str,
++    val: object,
++) -> tuple[str | None, str | None]:
++    """Parse and apply start_date or due_date on issue."""
++    old_val: dt.date | None = getattr(issue, key)
++    new_val = _parse_optional_date(val, field=key)
++    setattr(issue, key, new_val)
++    return (
++        old_val.isoformat() if old_val else None,
++        new_val.isoformat() if new_val else None,
++    )
++
++
++async def _apply_base_field_update(
++    session: AsyncSession,
++    issue: Issue,
++    key: str,
++    val: object,
++) -> tuple[str, tuple[Any, Any]] | None:
++    """Apply one built-in mutable field update and return (field_key, change_tuple)."""
++    if key == "labels":
++        return ("labels", await _apply_labels_update(session, issue, val))
++    if key == "priority":
++        prio_change = await _apply_priority_update(session, issue, val)
++        return ("priority", prio_change) if prio_change is not None else None
++    if key == "assignees":
++        return ("assignees", await _apply_assignees_update(session, issue, val))
++    if key in ("start_date", "due_date"):
++        return (key, _apply_date_update(issue, key, val))
++    if key == "cycle":
++        return ("cycle", await _apply_cycle_update(session, issue, val))
++    return None
++
++
++async def apply_field_updates(
++    session: AsyncSession,
++    issue: Issue,
++    field_updates: Mapping[str, Any] | None,
++    caller: PrincipalContext,
++) -> dict[str, tuple[Any, Any]]:
++    """Apply validated field_updates atomically within a SAVEPOINT, enforcing scope ownership."""
++    if not field_updates:
++        return {}
++
++    changes: dict[str, tuple[Any, Any]] = {}
++    cf_updates: dict[str, object] = {}
++
++    async with session.begin_nested():
++        for key, val in field_updates.items():
++            if key.startswith("custom_fields."):
++                cf_updates[key[len("custom_fields.") :]] = val
++            else:
++                res = await _apply_base_field_update(session, issue, key, val)
++                if res is not None:
++                    changes[res[0]] = res[1]
++
++        if cf_updates:
++            changes.update(await _apply_custom_fields_updates(session, caller, issue, cf_updates))
++
++        await session.flush()
+ 
+-    await session.flush()
+     return changes

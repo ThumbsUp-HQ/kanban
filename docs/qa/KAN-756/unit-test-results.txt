@@ -1,0 +1,15 @@
+=== pytest kanban/tests/workflows/test_sec_sndbx_005.py -W error -q ===
+....                                                                     [100%]
+4 passed in 3.96s
+EXIT_CODE=0
+
+=== pytest kanban/tests/workflows/test_sec_sndbx_005.py kanban/tests/sandbox/ -q ===
+........................................................................ [ 75%]
+........................                                                 [100%]
+96 passed in 8.89s
+EXIT_CODE=0
+
+=== pytest unfiltered workflow suites ===
+.....................................                                    [100%]
+37 passed in 31.15s
+EXIT_CODE=0
