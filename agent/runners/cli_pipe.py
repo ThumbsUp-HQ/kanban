@@ -204,6 +204,62 @@ def _validate_kafel_seccomp_policy(policy_path: Path | None) -> Path:
     return resolved
 
 
+_RE_PBTXT_QUOTED_ASSIGN: Final[re.Pattern[str]] = re.compile(
+    r"""^\s*(?:mount\s*\{\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:"[^"\\]*"|'[^'\\]*')\s*\}?\s*$"""
+)
+_RE_PBTXT_RW_TRUE: Final[re.Pattern[str]] = re.compile(r"\brw\s*:\s*true\b")
+_ASCII_SPACE: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+
+
+def _validate_nsjail_pbtxt_config(mount_spec: str) -> str:
+    """Validate nsjail pbtxt config against control-char, quote-breakout, and rw: true injection."""
+    if "\\" in mount_spec:
+        raise SandboxUnavailableError(
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            detail="Backslash escape rejected in nsjail pbtxt configuration",
+        )
+    for ch in mount_spec:
+        code_pt = ord(ch)
+        if (code_pt < _ASCII_SPACE and ch not in ("\n", "\t")) or code_pt == _ASCII_DEL:
+            raise SandboxUnavailableError(
+                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+                detail=f"Control character U+{code_pt:04X} rejected in nsjail pbtxt configuration",
+            )
+    for raw_line in mount_spec.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _RE_PBTXT_RW_TRUE.search(stripped):
+            raise SandboxUnavailableError(
+                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+                detail="Writable mount directive 'rw: true' rejected in nsjail pbtxt config",
+            )
+        if ('"' in stripped or "'" in stripped) and not _RE_PBTXT_QUOTED_ASSIGN.match(stripped):
+            raise SandboxUnavailableError(
+                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+                detail="Malformed or multi-line quoted string rejected in nsjail pbtxt config",
+            )
+    return mount_spec
+
+
+def _write_nsjail_config_file(mount_spec: object) -> Path | None:
+    """Validate and persist mount_spec to an owner-only 0600 temp pbtxt file."""
+    if not isinstance(mount_spec, str) or not mount_spec.strip():
+        return None
+    validated_mount_spec = _validate_nsjail_pbtxt_config(mount_spec)
+    fd, path_str = tempfile.mkstemp(prefix="nsjail-cfg-", suffix=".pbtxt")
+    os.close(fd)
+    config_file_path = Path(path_str)
+    try:
+        config_file_path.chmod(0o600)
+        config_file_path.write_text(validated_mount_spec, encoding="utf-8")
+    except Exception:
+        config_file_path.unlink(missing_ok=True)
+        raise
+    return config_file_path
+
+
 def _is_nsjail_seccomp_rejection(stderr: bytes) -> bool:
     """Return True if nsjail stderr indicates seccomp/Kafel policy rejection."""
     lowered = stderr.decode("utf-8", errors="replace").lower()
@@ -420,19 +476,12 @@ class NsjailCLISubprocessRunner:
             token_ba = bytearray(env["KANBAN_EPHEMERAL_MCP_TOKEN"].encode("utf-8"))
             clean_env["KANBAN_EPHEMERAL_MCP_TOKEN"] = bytes(token_ba).decode("utf-8")
 
-        # Write mount configuration to a secure 0600 temp file if provided
-        config_file_path: Path | None = None
-        if isinstance(mount_spec, str) and mount_spec.strip():
-            fd, path_str = tempfile.mkstemp(prefix="nsjail-cfg-", suffix=".pbtxt")
-            os.close(fd)
-            config_file_path = Path(path_str)
-            try:
-                config_file_path.chmod(0o600)
-                config_file_path.write_text(mount_spec, encoding="utf-8")
-            except Exception:
-                config_file_path.unlink(missing_ok=True)
-                zeroize_bytearray(token_ba)
-                raise
+        # Validate and write mount configuration to a secure 0600 temp file if provided
+        try:
+            config_file_path = _write_nsjail_config_file(mount_spec)
+        except Exception:
+            zeroize_bytearray(token_ba)
+            raise
 
         nsjail_argv: list[str] = [
             str(self.nsjail_bin),

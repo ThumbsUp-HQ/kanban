@@ -1,0 +1,854 @@
+diff --git a/agent/runners/cli_pipe.py b/agent/runners/cli_pipe.py
+index e36450b6..4c2d452b 100644
+--- a/agent/runners/cli_pipe.py
++++ b/agent/runners/cli_pipe.py
+@@ -204,6 +204,62 @@ def _validate_kafel_seccomp_policy(policy_path: Path | None) -> Path:
+     return resolved
+ 
+ 
++_RE_PBTXT_QUOTED_ASSIGN: Final[re.Pattern[str]] = re.compile(
++    r"""^\s*(?:mount\s*\{\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:"[^"\\]*"|'[^'\\]*')\s*\}?\s*$"""
++)
++_RE_PBTXT_RW_TRUE: Final[re.Pattern[str]] = re.compile(r"\brw\s*:\s*true\b")
++_ASCII_SPACE: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++
++
++def _validate_nsjail_pbtxt_config(mount_spec: str) -> str:
++    """Validate nsjail pbtxt config against control-char, quote-breakout, and rw: true injection."""
++    if "\\" in mount_spec:
++        raise SandboxUnavailableError(
++            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
++            detail="Backslash escape rejected in nsjail pbtxt configuration",
++        )
++    for ch in mount_spec:
++        code_pt = ord(ch)
++        if (code_pt < _ASCII_SPACE and ch not in ("\n", "\t")) or code_pt == _ASCII_DEL:
++            raise SandboxUnavailableError(
++                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
++                detail=f"Control character U+{code_pt:04X} rejected in nsjail pbtxt configuration",
++            )
++    for raw_line in mount_spec.splitlines():
++        stripped = raw_line.strip()
++        if not stripped or stripped.startswith("#"):
++            continue
++        if _RE_PBTXT_RW_TRUE.search(stripped):
++            raise SandboxUnavailableError(
++                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
++                detail="Writable mount directive 'rw: true' rejected in nsjail pbtxt config",
++            )
++        if ('"' in stripped or "'" in stripped) and not _RE_PBTXT_QUOTED_ASSIGN.match(stripped):
++            raise SandboxUnavailableError(
++                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
++                detail="Malformed or multi-line quoted string rejected in nsjail pbtxt config",
++            )
++    return mount_spec
++
++
++def _write_nsjail_config_file(mount_spec: object) -> Path | None:
++    """Validate and persist mount_spec to an owner-only 0600 temp pbtxt file."""
++    if not isinstance(mount_spec, str) or not mount_spec.strip():
++        return None
++    validated_mount_spec = _validate_nsjail_pbtxt_config(mount_spec)
++    fd, path_str = tempfile.mkstemp(prefix="nsjail-cfg-", suffix=".pbtxt")
++    os.close(fd)
++    config_file_path = Path(path_str)
++    try:
++        config_file_path.chmod(0o600)
++        config_file_path.write_text(validated_mount_spec, encoding="utf-8")
++    except Exception:
++        config_file_path.unlink(missing_ok=True)
++        raise
++    return config_file_path
++
++
+ def _is_nsjail_seccomp_rejection(stderr: bytes) -> bool:
+     """Return True if nsjail stderr indicates seccomp/Kafel policy rejection."""
+     lowered = stderr.decode("utf-8", errors="replace").lower()
+@@ -420,19 +476,12 @@ class NsjailCLISubprocessRunner:
+             token_ba = bytearray(env["KANBAN_EPHEMERAL_MCP_TOKEN"].encode("utf-8"))
+             clean_env["KANBAN_EPHEMERAL_MCP_TOKEN"] = bytes(token_ba).decode("utf-8")
+ 
+-        # Write mount configuration to a secure 0600 temp file if provided
+-        config_file_path: Path | None = None
+-        if isinstance(mount_spec, str) and mount_spec.strip():
+-            fd, path_str = tempfile.mkstemp(prefix="nsjail-cfg-", suffix=".pbtxt")
+-            os.close(fd)
+-            config_file_path = Path(path_str)
+-            try:
+-                config_file_path.chmod(0o600)
+-                config_file_path.write_text(mount_spec, encoding="utf-8")
+-            except Exception:
+-                config_file_path.unlink(missing_ok=True)
+-                zeroize_bytearray(token_ba)
+-                raise
++        # Validate and write mount configuration to a secure 0600 temp file if provided
++        try:
++            config_file_path = _write_nsjail_config_file(mount_spec)
++        except Exception:
++            zeroize_bytearray(token_ba)
++            raise
+ 
+         nsjail_argv: list[str] = [
+             str(self.nsjail_bin),
+diff --git a/agent/runners/repo_snapshot.py b/agent/runners/repo_snapshot.py
+index 202367a1..114b31f6 100644
+--- a/agent/runners/repo_snapshot.py
++++ b/agent/runners/repo_snapshot.py
+@@ -23,9 +23,122 @@ __all__ = [
+     "RepoWhiteoutLimitExceededError",
+     "RoRepoSnapshotManager",
+     "discover_whiteout_targets",
++    "validate_pbtxt_path",
+ ]
+ 
+ MAX_WHITEOUT_MOUNTS: Final[int] = 256
++_STATIC_GIT_WHITEOUTS: Final[frozenset[str]] = frozenset({".git/config", ".git/hooks"})
++_FORBIDDEN_PBTXT_CHARS: Final[frozenset[str]] = frozenset({'"', "'", "\\"})
++_ASCII_SPACE: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++
++
++def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
++    """Validate that a filesystem path is safe for unescaped nsjail pbtxt interpolation.
++
++    Rejects empty strings, control characters (including newlines, CR, tabs, NUL),
++    quotes, backslashes, and '..' traversal segments.
++    """
++    if not raw_path:
++        raise RepoSnapshotError(
++            code="INVALID_PBTXT_PATH",
++            detail=f"Empty {field_name} is not permitted in nsjail pbtxt configuration",
++        )
++    for ch in raw_path:
++        code_pt = ord(ch)
++        if code_pt < _ASCII_SPACE or code_pt == _ASCII_DEL or ch in _FORBIDDEN_PBTXT_CHARS:
++            raise RepoSnapshotError(
++                code="INVALID_PBTXT_PATH",
++                detail=(
++                    f"Unsafe character U+{code_pt:04X} in {field_name}; "
++                    "refusing pbtxt interpolation"
++                ),
++            )
++    normalized = raw_path.replace("\\", "/")
++    if ".." in normalized.split("/"):
++        raise RepoSnapshotError(
++            code="INVALID_PBTXT_PATH",
++            detail=f"Path traversal segment '..' rejected in {field_name}",
++        )
++    return raw_path
++
++
++def _validate_execution_id(execution_id: str) -> str:
++    """Validate execution_id contains no path separators, traversal, or pbtxt chars."""
++    if not execution_id or "/" in execution_id or "\\" in execution_id:
++        raise RepoSnapshotError(
++            code="INVALID_EXECUTION_ID",
++            detail="execution_id must be a non-empty single path segment",
++        )
++    return validate_pbtxt_path(execution_id, field_name="execution_id")
++
++
++def _purge_discovered_secret_files(
++    staging_dir: Path,
++    targets: Sequence[str],
++) -> tuple[list[str], list[str]]:
++    """Physically delete discovered .env*/*.pem/*.key secret targets from staging_dir.
++
++    Returns (purged_secret_targets, static_git_whiteout_targets).
++    """
++    staging_root = staging_dir.resolve()
++    purged: list[str] = []
++    static_whiteouts: list[str] = []
++
++    for rel in targets:
++        if rel in _STATIC_GIT_WHITEOUTS:
++            static_whiteouts.append(rel)
++            continue
++
++        rel_path = Path(rel)
++        if rel_path.is_absolute() or ".." in rel_path.parts:
++            raise RepoSnapshotError(
++                code="INVALID_SNAPSHOT_TARGET",
++                detail="Secret target path escapes snapshot staging directory",
++            )
++        candidate = staging_dir / rel_path
++        parent_resolved = candidate.parent.resolve()
++        if not parent_resolved.is_relative_to(staging_root):
++            raise RepoSnapshotError(
++                code="INVALID_SNAPSHOT_TARGET",
++                detail="Secret target parent resolves outside snapshot staging directory",
++            )
++
++        try:
++            if candidate.is_symlink() or candidate.is_file():
++                candidate.unlink(missing_ok=True)
++            elif candidate.is_dir():
++                shutil.rmtree(candidate)
++        except PermissionError:
++            candidate.parent.chmod(0o700)
++            if candidate.is_symlink() or candidate.is_file():
++                candidate.unlink(missing_ok=True)
++            elif candidate.is_dir():
++                shutil.rmtree(candidate)
++
++        purged.append(rel)
++
++    return purged, static_whiteouts
++
++
++def _prepare_staging_dir(base_dir: Path | None, execution_id: str) -> Path:
++    """Resolve and validate the per-execution staging directory path."""
++    safe_exec_id = _validate_execution_id(execution_id)
++    if base_dir is not None:
++        base_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
++        base_root = base_dir.resolve()
++        staging_dir = base_dir / safe_exec_id
++    else:
++        fallback_root = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
++        fallback_root.mkdir(parents=True, exist_ok=True, mode=0o700)
++        base_root = fallback_root.resolve()
++        staging_dir = fallback_root / safe_exec_id
++    if not staging_dir.resolve().is_relative_to(base_root):
++        raise RepoSnapshotError(
++            code="INVALID_EXECUTION_ID",
++            detail="Staging directory resolves outside snapshot base directory",
++        )
++    return staging_dir
+ 
+ 
+ class RepoSnapshotError(Exception):
+@@ -126,6 +239,7 @@ class RoRepoSnapshotManager:
+                 self.base_dir = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
+         self.staging_dir: Path | None = None
+         self.whiteout_targets: list[str] = []
++        self.purged_secret_targets: list[str] = []
+ 
+     async def materialize(self) -> Path | None:
+         """Extract a clean detached snapshot of repo_context.head_commit into host staging dir."""
+@@ -142,11 +256,7 @@ class RoRepoSnapshotManager:
+         if not mirror_path or not head_commit:
+             return None
+ 
+-        if self.base_dir is not None:
+-            self.base_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+-            staging_dir = self.base_dir / self.execution_id
+-        else:
+-            staging_dir = Path(f"/tmp/kanban/repo-snapshots/{self.execution_id}")  # noqa: S108
++        staging_dir = _prepare_staging_dir(self.base_dir, self.execution_id)
+         if staging_dir.exists():
+             self.staging_dir = staging_dir
+             self.cleanup()
+@@ -195,8 +305,11 @@ class RoRepoSnapshotManager:
+         (git_dir / "config").write_text("", encoding="utf-8")
+         (git_dir / "hooks").mkdir(parents=True, exist_ok=True, mode=0o755)
+ 
+-        # Discover whiteout targets
+-        self.whiteout_targets = discover_whiteout_targets(self.staging_dir)
++        # Discover and physically unlink secret targets (.env*, *.pem, *.key) before mount
++        discovered = discover_whiteout_targets(self.staging_dir)
++        purged, static_whiteouts = _purge_discovered_secret_files(self.staging_dir, discovered)
++        self.purged_secret_targets = purged
++        self.whiteout_targets = static_whiteouts
+ 
+         # Apply snapshot root 0555 read-only permissions
+         self.staging_dir.chmod(0o555)
+@@ -215,6 +328,10 @@ class RoRepoSnapshotManager:
+     ) -> str:
+         """Generate nsjail protobuf configuration with 4-layer :ro mounts and 0000 whiteouts."""
+         snapshot_path = staging_path or self.staging_dir or Path("/tmp/placeholder-repo")  # noqa: S108
++        safe_snapshot_path = validate_pbtxt_path(
++            snapshot_path.as_posix(),
++            field_name="snapshot_path",
++        )
+         targets = (
+             whiteout_targets
+             if whiteout_targets is not None
+@@ -229,7 +346,7 @@ class RoRepoSnapshotManager:
+             "",
+             "# Primary repository mount: MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV",
+             "mount {",
+-            f'    src: "{snapshot_path.as_posix()}"',
++            f'    src: "{safe_snapshot_path}"',
+             '    dst: "/workspace/repo"',
+             "    is_bind: true",
+             "    rw: false",
+@@ -244,7 +361,10 @@ class RoRepoSnapshotManager:
+         ]
+ 
+         for target in targets:
+-            clean_target = target.lstrip("/")
++            clean_target = validate_pbtxt_path(
++                target.lstrip("/"),
++                field_name="whiteout_target",
++            )
+             dst_path = f"/workspace/repo/{clean_target}"
+             lines.extend(
+                 [
+diff --git a/agent/tests/runners/test_repo_snapshot.py b/agent/tests/runners/test_repo_snapshot.py
+index 25ac553f..91d0c30e 100644
+--- a/agent/tests/runners/test_repo_snapshot.py
++++ b/agent/tests/runners/test_repo_snapshot.py
+@@ -48,12 +48,18 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
+         # Verify symlink was stripped/rejected by tarfile data filter
+         assert not (manager.staging_dir / "escape").exists()
+ 
+-        # Verify regular files extracted
++        # Verify regular files extracted and secret files physically unlinked (SEC-RUNNR-002)
+         assert (manager.staging_dir / "src" / "app.py").exists()
+-        assert (manager.staging_dir / ".env").exists()
+-        assert (manager.staging_dir / "config" / ".env.local").exists()
+-        assert (manager.staging_dir / "tls" / "private.key").exists()
+-        assert (manager.staging_dir / "certs" / "ca.pem").exists()
++        assert not (manager.staging_dir / ".env").exists()
++        assert not (manager.staging_dir / "config" / ".env.local").exists()
++        assert not (manager.staging_dir / "tls" / "private.key").exists()
++        assert not (manager.staging_dir / "certs" / "ca.pem").exists()
++        assert set(manager.purged_secret_targets) == {
++            ".env",
++            "config/.env.local",
++            "tls/private.key",
++            "certs/ca.pem",
++        }
+ 
+         # Verify stub .git metadata
+         git_dir = manager.staging_dir / ".git"
+@@ -62,18 +68,9 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
+         assert (git_dir / "config").exists()
+         assert (git_dir / "hooks").is_dir()
+ 
+-        # Verify whiteout targets
++        # Verify remaining static whiteout targets (.git/config and .git/hooks)
+         targets = manager.discover_whiteout_targets()
+-        expected = [
+-            ".env",
+-            ".git/config",
+-            ".git/hooks",
+-            "certs/ca.pem",
+-            "config/.env.local",
+-            "tls/private.key",
+-        ]
+-        for exp in expected:
+-            assert exp in targets
++        assert set(targets) == {".git/config", ".git/hooks"}
+ 
+         # Verify generated nsjail config
+         config_text = manager.generate_nsjail_config()
+@@ -83,13 +80,13 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
+         assert "MS_NOSUID" in config_text
+         assert "MS_NODEV" in config_text
+ 
+-        # Verify 0000 whiteout entries for discovered secrets
+-        assert 'dst: "/workspace/repo/.env"' in config_text
+-        assert 'dst: "/workspace/repo/config/.env.local"' in config_text
+-        assert 'dst: "/workspace/repo/tls/private.key"' in config_text
+-        assert 'dst: "/workspace/repo/certs/ca.pem"' in config_text
++        # Verify 0000 whiteout entries for static git targets and absence of deleted secrets
+         assert 'dst: "/workspace/repo/.git/config"' in config_text
+         assert 'dst: "/workspace/repo/.git/hooks"' in config_text
++        assert 'dst: "/workspace/repo/.env"' not in config_text
++        assert 'dst: "/workspace/repo/config/.env.local"' not in config_text
++        assert 'dst: "/workspace/repo/tls/private.key"' not in config_text
++        assert 'dst: "/workspace/repo/certs/ca.pem"' not in config_text
+         assert "mode=0000" in config_text
+ 
+     # After context exit, staging directory is deleted
+diff --git a/agent/tests/test_sec_runnr_002.py b/agent/tests/test_sec_runnr_002.py
+new file mode 100644
+index 00000000..98472237
+--- /dev/null
++++ b/agent/tests/test_sec_runnr_002.py
+@@ -0,0 +1,493 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security and regression tests for SEC-RUNNR-002 (KAN-667).
++
++Covers physical deletion of discovered secret files in RoRepoSnapshotManager,
++fail-closed pbtxt path validation, and defense-in-depth mount_spec verification
++in NsjailCLISubprocessRunner.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import subprocess
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from agent.context.transition_context import RenderedContext, RepoContext, build_transition_context
++from agent.providers.base import CLIRunRequest
++from agent.runners.cli_pipe import CliPipeHarness, NsjailCLISubprocessRunner
++from agent.runners.repo_snapshot import (
++    MAX_WHITEOUT_MOUNTS,
++    RepoSnapshotError,
++    RepoWhiteoutLimitExceededError,
++    RoRepoSnapshotManager,
++    _prepare_staging_dir,
++    _purge_discovered_secret_files,
++    discover_whiteout_targets,
++    validate_pbtxt_path,
++)
++from agent.testing.fixtures import FixtureCLIRunner
++from kanban.sandbox.probe import SandboxProbeResult, SandboxUnavailableError
++
++
++class _RecordingLauncher:
++    """Faked SubprocessLauncher capturing nsjail invocations."""
++
++    def __init__(self, exit_code: int = 0, stdout: bytes = b"", stderr: bytes = b"") -> None:
++        self.exit_code = exit_code
++        self.stdout = stdout
++        self.stderr = stderr
++        self.calls: list[dict[str, Any]] = []
++
++    def run_sync(
++        self,
++        argv: list[str],
++        *,
++        timeout_seconds: float = 1.0,
++    ) -> tuple[int, bytes, bytes]:
++        self.calls.append({"argv": list(argv), "timeout": timeout_seconds})
++        return 0, b"", b""
++
++    async def run_async(
++        self,
++        argv: list[str],
++        *,
++        stdin_bytes: bytes | None = None,
++        timeout_seconds: float = 3.0,
++        env: dict[str, str] | None = None,
++    ) -> tuple[int, bytes, bytes]:
++        self.calls.append(
++            {
++                "argv": list(argv),
++                "stdin_bytes": stdin_bytes,
++                "timeout": timeout_seconds,
++                "env": dict(env) if env else {},
++            }
++        )
++        return self.exit_code, self.stdout, self.stderr
++
++
++def _build_bare_repo_with_files(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
++    """Create a bare Git repository containing the specified relative file contents."""
++    workdir = tmp_path / "work"
++    workdir.mkdir()
++    subprocess.run(["git", "init", "-b", "main"], cwd=workdir, check=True, capture_output=True)
++    subprocess.run(["git", "config", "user.name", "Sec Test"], cwd=workdir, check=True)
++    subprocess.run(["git", "config", "user.email", "sec@kanban.local"], cwd=workdir, check=True)
++
++    for rel_path, content in files.items():
++        full_path = workdir / rel_path
++        full_path.parent.mkdir(parents=True, exist_ok=True)
++        full_path.write_text(content, encoding="utf-8")
++
++    subprocess.run(["git", "add", "-A"], cwd=workdir, check=True, capture_output=True)
++    subprocess.run(
++        ["git", "commit", "-m", "seed test repo"],
++        cwd=workdir,
++        check=True,
++        capture_output=True,
++    )
++    head_sha = subprocess.run(
++        ["git", "rev-parse", "HEAD"],
++        cwd=workdir,
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout.strip()
++
++    bare_dir = tmp_path / "mirror.git"
++    subprocess.run(
++        ["git", "clone", "--bare", str(workdir), str(bare_dir)],
++        check=True,
++        capture_output=True,
++    )
++    return bare_dir, head_sha
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
++    tmp_path: Path,
++) -> None:
++    """Materialized snapshot deletes secrets, keeps code, and executes ro_vfs_mount cleanly."""
++    mirror_path, head_commit = _build_bare_repo_with_files(
++        tmp_path,
++        {
++            "src/app.py": "print('hello world')\n",
++            ".env": "SECRET=master_key\n",
++            "config/.env.local": "LOCAL=test\n",
++            "tls/private.key": "-----BEGIN RSA PRIVATE KEY-----\n",
++            "certs/ca.pem": "-----BEGIN CERTIFICATE-----\n",
++        },
++    )
++    repo_dict = {"mirror_path": str(mirror_path), "head_commit": head_commit}
++
++    mgr = RoRepoSnapshotManager(
++        execution_id="exec-sec-runnr-002-ok",
++        repo_context=repo_dict,
++        base_dir=tmp_path / "staging",
++    )
++    async with mgr:
++        assert mgr.staging_dir is not None
++        assert (mgr.staging_dir / "src" / "app.py").is_file()
++        assert not (mgr.staging_dir / ".env").exists()
++        assert not (mgr.staging_dir / "config" / ".env.local").exists()
++        assert not (mgr.staging_dir / "tls" / "private.key").exists()
++        assert not (mgr.staging_dir / "certs" / "ca.pem").exists()
++        assert set(mgr.whiteout_targets) == {".git/config", ".git/hooks"}
++
++        cfg = mgr.generate_nsjail_config()
++        assert 'dst: "/workspace/repo"' in cfg
++        assert 'dst: "/workspace/repo/.git/config"' in cfg
++        assert 'dst: "/workspace/repo/.git/hooks"' in cfg
++        assert "rw: false" in cfg
++        assert "rw: true" not in cfg
++
++    # Full CliPipeHarness integration with FixtureCLIRunner
++    runner = FixtureCLIRunner(Path("tests/fixtures/ai/cli_agy_approve.yaml"))
++    harness = CliPipeHarness(runner=runner)
++    agent_def = {
++        "slug": "repo-inspect-agent",
++        "cli_binary_allowlist_id": "agy",
++        "cli_args_json": ["-p"],
++        "repo_access_mode": "ro_vfs_mount",
++        "repo_context": repo_dict,
++        "timeout_ms": 15_000,
++    }
++    ctx = build_transition_context(
++        execution={
++            "id": "0196ed40-7b2a-7000-8000-112233445566",
++            "project_key": "KAN",
++            "from_state": "In Review",
++            "to_state": "Done",
++            "actor": "@adam",
++        },
++        issue={"key": "KAN-667", "summary": "Test", "description_markdown": "Desc"},
++        agent_def=agent_def,
++        repo_context=RepoContext(
++            mount_path="/workspace/repo",
++            access="read-only",
++            head_commit=head_commit,
++        ),
++        mcp_urls={
++            "agent_url": "https://kanban.internal/mcp/agent",
++            "docs_url": "https://kanban.internal/mcp/docs",
++        },
++    )
++    try:
++        out = await harness.run(ctx, agent_def, repo_context=repo_dict)
++        assert b'"decision": "approve"' in out
++        assert runner.mount_spec is not None
++        assert ".env" not in str(runner.mount_spec)
++        assert harness.last_metadata is not None
++        assert harness.last_metadata.whiteout_count == 2
++    finally:
++        ctx.destroy()
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-RUNNR-002 Negative Security Invariants)
++# ---------------------------------------------------------------------------
++
++
++async def test_sec_runnr_002_hostile_secret_filenames_in_repo_purged_before_pbtxt(
++    tmp_path: Path,
++) -> None:
++    """Hostile .env*/.pem/.key filenames with quotes/newlines are purged and never enter pbtxt."""
++    evil_env_name = '.env"\nmount {\n  src: "/"\n  dst: "/host"\n  is_bind: true\n  rw: true\n}\n#'
++    evil_key_name = 'sub/evil"quote\n.key'
++    evil_dir_env_file = '.env.dir"breakout/nested.txt'
++    mirror_path, head_sha = _build_bare_repo_with_files(
++        tmp_path,
++        {
++            "src/legit.py": "print('safe')\n",
++            evil_env_name: "SECRET=pwn\n",
++            evil_key_name: "PRIVATE KEY\n",
++            evil_dir_env_file: "DIR_SECRET=pwn\n",
++        },
++    )
++
++    mgr = RoRepoSnapshotManager(
++        execution_id="exec-hostile-names",
++        repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
++        base_dir=tmp_path / "staging",
++    )
++    async with mgr:
++        assert mgr.staging_dir is not None
++        assert (mgr.staging_dir / "src" / "legit.py").is_file()
++        assert not (mgr.staging_dir / evil_env_name).exists()
++        assert not (mgr.staging_dir / evil_key_name).exists()
++        assert not (mgr.staging_dir / '.env.dir"breakout').exists()
++
++        cfg = mgr.generate_nsjail_config()
++        assert "rw: true" not in cfg
++        assert '"/host"' not in cfg
++        assert "evil" not in cfg
++        assert set(mgr.whiteout_targets) == {".git/config", ".git/hooks"}
++
++
++@pytest.mark.parametrize(
++    "bad_path",
++    [
++        "",
++        'evil"quote.env',
++        "evil'single.env",
++        "evil\\backslash.env",
++        "evil\nnewline.env",
++        "evil\rcarriage.env",
++        "evil\ttab.env",
++        "evil\x00nul.env",
++        "evil\x7fdel.env",
++        "../escape/.env",
++        "sub/../../escape.key",
++    ],
++)
++def test_sec_runnr_002_validate_pbtxt_path_rejects_injection_vectors(bad_path: str) -> None:
++    """Direct calls to generate_nsjail_config or validate_pbtxt_path fail closed on bad paths."""
++    with pytest.raises(RepoSnapshotError) as exc_info:
++        validate_pbtxt_path(bad_path, field_name="whiteout_target")
++    assert exc_info.value.code == "INVALID_PBTXT_PATH"
++
++    mgr = RoRepoSnapshotManager(execution_id="exec-direct-pbtxt")
++    with pytest.raises(RepoSnapshotError) as exc_target:
++        mgr.generate_nsjail_config(
++            staging_path=Path("/safe/repo"),
++            whiteout_targets=[bad_path],
++        )
++    assert exc_target.value.code == "INVALID_PBTXT_PATH"
++
++    if bad_path:
++        with pytest.raises(RepoSnapshotError) as exc_stage:
++            mgr.generate_nsjail_config(staging_path=Path(bad_path), whiteout_targets=[])
++        assert exc_stage.value.code == "INVALID_PBTXT_PATH"
++
++
++@pytest.mark.parametrize(
++    "bad_exec_id",
++    [
++        "",
++        "../escape",
++        "a/b",
++        "a\\b",
++        'exec"id',
++        "exec\nid",
++    ],
++)
++async def test_sec_runnr_002_invalid_execution_id_rejected(
++    tmp_path: Path,
++    bad_exec_id: str,
++) -> None:
++    """execution_id containing path traversal, separators, quotes, or controls fails closed."""
++    mgr = RoRepoSnapshotManager(
++        execution_id=bad_exec_id,
++        repo_context={"mirror_path": "/tmp/unused.git", "head_commit": "HEAD"},
++        base_dir=tmp_path,
++    )
++    with pytest.raises(RepoSnapshotError) as exc_info:
++        await mgr.materialize()
++    assert exc_info.value.code in {"INVALID_EXECUTION_ID", "INVALID_PBTXT_PATH"}
++
++
++@pytest.mark.parametrize(
++    "hostile_mount_spec",
++    [
++        'mount {\n  src: "/"\n  dst: "/host"\n  is_bind: true\n  rw: true\n}\n',
++        'mount {\n  dst: "/workspace/repo/a\\b"\n}\n',
++        'mount {\n  dst: "/workspace/repo/a\x00b"\n}\n',
++        'mount {\n  dst: "/workspace/repo/a\rb"\n}\n',
++        'mount {\n  dst: "/workspace/repo/a"\n}\nmount {\n  dst: "unclosed\n',
++        'mount {\n  dst: "/workspace/repo/a"extra"\n}\n',
++    ],
++)
++async def test_sec_runnr_002_runner_rejects_hostile_pbtxt_before_write(
++    monkeypatch: pytest.MonkeyPatch,
++    hostile_mount_spec: str,
++) -> None:
++    """NsjailCLISubprocessRunner fails closed on hostile mount_spec and zeroizes token."""
++    monkeypatch.setattr(
++        "agent.runners.cli_pipe.probe_nsjail_userns",
++        lambda *_a, **_kw: SandboxProbeResult(available=True),
++    )
++    launcher = _RecordingLauncher()
++    runner = NsjailCLISubprocessRunner(launcher=launcher)
++    req = CLIRunRequest(argv=("/usr/local/bin/agy", "-p"), stdin_bytes=b"", timeout_s=5.0)
++    with pytest.raises(SandboxUnavailableError) as exc_info:
++        await runner.run(
++            req,
++            mount_spec=hostile_mount_spec,
++            env={"KANBAN_EPHEMERAL_MCP_TOKEN": "kb_agt_eph_secret_12345"},
++        )
++    assert exc_info.value.code == "SANDBOX_UNAVAILABLE_IN_STANDALONE"
++    assert len(launcher.calls) == 0
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++async def test_sec_runnr_002_validation_probe_and_dummy_mount_spec_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Dummy single-quoted/bare mount specs and validation_probe mode remain compatible."""
++    monkeypatch.setattr(
++        "agent.runners.cli_pipe.probe_nsjail_userns",
++        lambda *_a, **_kw: SandboxProbeResult(available=True),
++    )
++    launcher = _RecordingLauncher(exit_code=0, stdout=b"ok")
++    runner = NsjailCLISubprocessRunner(launcher=launcher)
++    req = CLIRunRequest(argv=("/usr/local/bin/agy", "-p"), stdin_bytes=b"", timeout_s=5.0)
++
++    for benign_spec in ("name: 'test-spec'\n", "mount { dst: '/test' }", "dummy-mount-spec\n"):
++        res = await runner.run(req, mount_spec=benign_spec)
++        assert res.exit_code == 0
++
++    ctx = RenderedContext(
++        yaml_bytes=b"schema: kb-transition-context/v1\n",
++        sha256="0" * 64,
++        delimiter="<<<DELIM>>>",
++        verdict_nonce="0" * 32,
++        ephemeral_token=bytearray(),
++        allowed_mutable_fields=frozenset(),
++    )
++    harness = CliPipeHarness(runner=runner)
++    try:
++        out = await harness.run(
++            ctx,
++            {"cli_binary_allowlist_id": "agy", "cli_args_json": ["-p"], "repo_access_mode": "none"},
++            execution_mode="validation_probe",
++        )
++        assert out == b"ok"
++    finally:
++        ctx.destroy()
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_sec_runnr_002_purge_permission_fallback_traversal_and_whiteout_bounds(
++    tmp_path: Path,
++) -> None:
++    """Read-only subdir secret purge, escaping target rejection, and 256/257 bounds work."""
++    staging = tmp_path / "staging"
++    ro_sub = staging / "ro_sub"
++    ro_sub.mkdir(parents=True)
++    ro_secret = ro_sub / ".env.locked"
++    ro_secret.write_text("SECRET=1\n", encoding="utf-8")
++    ro_dir_secret = ro_sub / ".env.dir"
++    ro_dir_secret.mkdir()
++    (ro_dir_secret / "item").write_text("SECRET=2\n", encoding="utf-8")
++    ro_sub.chmod(0o555)
++    ro_sub_dir = staging / "ro_sub_dir"
++    ro_sub_dir.mkdir(parents=True)
++    ro_dir_only = ro_sub_dir / ".env.dir"
++    ro_dir_only.mkdir()
++    (ro_dir_only / "item").write_text("SECRET=3\n", encoding="utf-8")
++    ro_sub_dir.chmod(0o555)
++    try:
++        purged, static = _purge_discovered_secret_files(
++            staging,
++            [".git/config", "ro_sub/.env.locked", "ro_sub/.env.dir", "ro_sub_dir/.env.dir"],
++        )
++        assert static == [".git/config"]
++        assert set(purged) == {
++            "ro_sub/.env.locked",
++            "ro_sub/.env.dir",
++            "ro_sub_dir/.env.dir",
++        }
++        assert not ro_secret.exists()
++        assert not ro_dir_secret.exists()
++        assert not ro_dir_only.exists()
++    finally:
++        ro_sub.chmod(0o755)
++        ro_sub_dir.chmod(0o755)
++
++    # Escaping target path or parent outside staging fails closed
++    with pytest.raises(RepoSnapshotError) as exc_abs:
++        _purge_discovered_secret_files(staging, ["/etc/passwd"])
++    assert exc_abs.value.code == "INVALID_SNAPSHOT_TARGET"
++
++    with pytest.raises(RepoSnapshotError) as exc_trav:
++        _purge_discovered_secret_files(staging, ["../outside.env"])
++    assert exc_trav.value.code == "INVALID_SNAPSHOT_TARGET"
++
++    outside_dir = tmp_path / "outside_dir"
++    outside_dir.mkdir()
++    (staging / "link_dir").symlink_to(outside_dir)
++    with pytest.raises(RepoSnapshotError) as exc_sym:
++        _purge_discovered_secret_files(staging, ["link_dir/.env"])
++    assert exc_sym.value.code == "INVALID_SNAPSHOT_TARGET"
++
++
++def test_sec_runnr_002_staging_fallback_and_whiteout_bounds(
++    tmp_path: Path,
++) -> None:
++    """_prepare_staging_dir fallback/symlink escape, cached whiteouts, and 256/257 bounds."""
++    fallback_dir = _prepare_staging_dir(None, "exec-fallback-check")
++    assert fallback_dir.name == "exec-fallback-check"
++    escape_base = tmp_path / "escape_base"
++    escape_base.mkdir()
++    escape_outside = tmp_path / "escape_outside"
++    escape_outside.mkdir()
++    (escape_base / "sym_exec").symlink_to(escape_outside)
++    with pytest.raises(RepoSnapshotError) as exc_sym_exec:
++        _prepare_staging_dir(escape_base, "sym_exec")
++    assert exc_sym_exec.value.code == "INVALID_EXECUTION_ID"
++
++    # discover_whiteout_targets returns cached list when staging_dir is None
++    mgr_cached = RoRepoSnapshotManager(execution_id="cached-only", base_dir=tmp_path)
++    mgr_cached.whiteout_targets = [".git/config"]
++    assert mgr_cached.discover_whiteout_targets() == [".git/config"]
++
++    # Exact MAX_WHITEOUT_MOUNTS boundary (256 succeeds, 257 fails)
++    bound_repo = tmp_path / "bound_repo"
++    bound_repo.mkdir()
++    for idx in range(MAX_WHITEOUT_MOUNTS):
++        (bound_repo / f".env.{idx:03d}").write_text("x=1\n", encoding="utf-8")
++    assert len(discover_whiteout_targets(bound_repo)) == MAX_WHITEOUT_MOUNTS
++
++    (bound_repo / ".env.extra").write_text("x=2\n", encoding="utf-8")
++    with pytest.raises(RepoWhiteoutLimitExceededError):
++        discover_whiteout_targets(bound_repo)
++
++
++async def test_sec_runnr_002_concurrent_snapshot_materializations(tmp_path: Path) -> None:
++    """Concurrent RoRepoSnapshotManager instances purge secrets cleanly without conflicts."""
++    mirror_path, head_sha = _build_bare_repo_with_files(
++        tmp_path,
++        {
++            "src/app.py": "print('ok')\n",
++            ".env": "SECRET=concurrent\n",
++        },
++    )
++    mgr1 = RoRepoSnapshotManager(
++        execution_id="concurrent-1",
++        repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
++        base_dir=tmp_path / "stg",
++    )
++    mgr2 = RoRepoSnapshotManager(
++        execution_id="concurrent-2",
++        repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
++        base_dir=tmp_path / "stg",
++    )
++
++    async def _run_one(mgr: RoRepoSnapshotManager) -> str:
++        async with mgr:
++            assert mgr.staging_dir is not None
++            assert (mgr.staging_dir / "src" / "app.py").is_file()
++            assert not (mgr.staging_dir / ".env").exists()
++            return mgr.generate_nsjail_config()
++
++    cfg1, cfg2 = await asyncio.gather(_run_one(mgr1), _run_one(mgr2))
++    assert 'dst: "/workspace/repo"' in cfg1
++    assert 'dst: "/workspace/repo"' in cfg2
++    assert ".env" not in cfg1
++    assert ".env" not in cfg2
