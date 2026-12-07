@@ -537,6 +537,57 @@ def scrub_transcript_payload(
     return _scrub_recursive(payload, tuple(secrets_list))
 
 
+_IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
+    {"data_base64", "image_base64", "base64", "data_url"}
+)
+
+
+def _scrub_image_payload_dict(
+    value: dict[Any, Any],
+    b64_data: str,
+    raw_mime: str,
+    extra_secrets: tuple[str, ...],
+) -> dict[str, Any]:
+    """Scrub image payload keys, path, and mime metadata before replacing raw base64 pixels."""
+    mime = scrub_transcript_text(raw_mime, extra_secrets=extra_secrets)
+    raw_path_val = value.get("path")
+    if raw_path_val is None:
+        path: str | None = None
+    elif isinstance(raw_path_val, bytes):
+        path = scrub_transcript_text(
+            raw_path_val.decode("utf-8", errors="replace"),
+            extra_secrets=extra_secrets,
+        )
+    else:
+        path = scrub_transcript_text(str(raw_path_val), extra_secrets=extra_secrets)
+
+    raw_width = value.get("width")
+    raw_height = value.get("height")
+    width = raw_width if isinstance(raw_width, int) and not isinstance(raw_width, bool) else None
+    height = (
+        raw_height if isinstance(raw_height, int) and not isinstance(raw_height, bool) else None
+    )
+
+    meta = _image_metadata_from_base64(
+        b64_data,
+        mime_type=mime,
+        path=path,
+        width=width,
+        height=height,
+    )
+    cleaned_dict: dict[str, Any] = {
+        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
+        for k, v in value.items()
+        if k not in _IMAGE_BLOB_KEYS
+    }
+    if isinstance(raw_width, bool):
+        cleaned_dict.pop("width", None)
+    if isinstance(raw_height, bool):
+        cleaned_dict.pop("height", None)
+    cleaned_dict.update(meta)
+    return cleaned_dict
+
+
 def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -556,43 +607,17 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
             (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
             None,
         )
-        data_url = value.get("data_url")
         if b64_key is not None:
-            mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
-            path = str(value["path"]) if value.get("path") is not None else None
-            width = int(value["width"]) if isinstance(value.get("width"), int) else None
-            height = int(value["height"]) if isinstance(value.get("height"), int) else None
-            meta = _image_metadata_from_base64(
-                value[b64_key],
-                mime_type=mime,
-                path=path,
-                width=width,
-                height=height,
-            )
-            cleaned_dict = {
-                str(k): _scrub_recursive(v, extra_secrets)
-                for k, v in value.items()
-                if k not in ("data_base64", "image_base64", "base64", "data_url")
-            }
-            cleaned_dict.update(meta)
-            return cleaned_dict
+            raw_mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
+            return _scrub_image_payload_dict(value, value[b64_key], raw_mime, extra_secrets)
+
+        data_url = value.get("data_url")
         if isinstance(data_url, str) and data_url.startswith("data:image/"):
             match = _RE_DATA_IMAGE_BASE64.search(data_url)
             if match:
-                meta = _image_metadata_from_base64(
-                    match.group(2),
-                    mime_type=match.group(1),
-                    path=str(value["path"]) if value.get("path") is not None else None,
-                    width=int(value["width"]) if isinstance(value.get("width"), int) else None,
-                    height=int(value["height"]) if isinstance(value.get("height"), int) else None,
+                return _scrub_image_payload_dict(
+                    value, match.group(2), match.group(1), extra_secrets
                 )
-                cleaned_dict = {
-                    str(k): _scrub_recursive(v, extra_secrets)
-                    for k, v in value.items()
-                    if k != "data_url"
-                }
-                cleaned_dict.update(meta)
-                return cleaned_dict
 
         return {
             _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
