@@ -152,7 +152,7 @@ async def test_fetch_called_when_mirror_head_exists(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_credential_decryption_and_zeroization_https(tmp_path: Path) -> None:
-    """HTTPS bearer token is written to 0600 file and zeroized/unlinked in finally block."""
+    """HTTPS bearer token uses GIT_CONFIG_* env vars (no include.path INI file on disk)."""
     kek = _get_test_kek()
     fake_runner = FakeGitCommandRunner()
     manager = MirrorManager(
@@ -168,12 +168,16 @@ async def test_credential_decryption_and_zeroization_https(tmp_path: Path) -> No
     )
 
     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.5")
-    argv, _ = fake_runner.calls[0]
-    include_flag = next((arg for arg in argv if "include.path=" in arg), None)
-    assert include_flag is not None
-    conf_path = Path(include_flag.split("include.path=")[1])
-    # The temporary credential file must be deleted upon exit
-    assert not conf_path.exists()  # noqa: ASYNC240
+    argv, clone_env = fake_runner.calls[0]
+    assert not any("include.path=" in arg for arg in argv)
+    assert clone_env["GIT_CONFIG_COUNT"] == "1"
+    assert clone_env["GIT_CONFIG_KEY_0"] == "http.extraHeader"
+    assert clone_env["GIT_CONFIG_VALUE_0"] == "Authorization: Bearer ghp_secret_access_token_12345"
+    # rev-parse call must not receive the bearer token in env
+    _, rev_env = fake_runner.calls[1]
+    assert "GIT_CONFIG_VALUE_0" not in rev_env
+    # No credential INI file written to HOME
+    assert not (Path(clone_env["HOME"]) / "git-cred.conf").exists()
 
 
 @pytest.mark.asyncio

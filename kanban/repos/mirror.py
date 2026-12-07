@@ -23,6 +23,7 @@ from kanban.repos.url_policy import (
     _is_ip_in_cidrs,
     async_validate_remote_url,
     classify_ip_address,
+    validate_repo_credential,
 )
 from kanban.security.envelope import (
     EnvelopeDecryptError,
@@ -608,10 +609,15 @@ class MirrorManager:
             "transfer.fsckObjects=true",
         ]
 
-    def _build_env(self, tmp_dir: str) -> dict[str, str]:
+    def _build_env(
+        self,
+        tmp_dir: str,
+        *,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
         """Construct replaced (not inherited) environment dictionary."""
         allow_file = self.policy.allow_file_protocol if self.policy else False
-        return {
+        env = {
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_TERMINAL_PROMPT": "0",
@@ -619,6 +625,9 @@ class MirrorManager:
             "HOME": tmp_dir,
             "PATH": "/usr/bin:/bin",
         }
+        if extra_env:
+            env.update(extra_env)
+        return env
 
     def _calculate_dir_size(self, path: Path) -> int:
         """Compute recursive disk usage of directory in bytes."""
@@ -741,22 +750,28 @@ class MirrorManager:
                         )
 
                     is_ssh = validated is not None and validated.scheme == "ssh"
+                    https_cred_env: dict[str, str] = {}
                     if decrypted_ba is not None:
+                        try:
+                            raw_cred = decrypted_ba.decode("utf-8", errors="strict")
+                        except UnicodeDecodeError:
+                            detail = "Decrypted credential is not valid UTF-8"
+                            reason_bad_cred = "INVALID_CREDENTIAL"
+                            raise RepoUrlRejectedError(reason_bad_cred, detail) from None
+                        clean_cred = validate_repo_credential(raw_cred, is_ssh=is_ssh)
                         if is_ssh:
                             cred_file = Path(tmp_dir) / "id_deploy"
                             cred_file.touch(mode=0o600)
                             cred_file.write_bytes(bytes(decrypted_ba))
                             cred_file.chmod(0o600)
                         else:
-                            cred_file = Path(tmp_dir) / "git-cred.conf"
-                            cred_file.touch(mode=0o600)
-                            token_str = decrypted_ba.decode("utf-8", errors="replace").strip()
-                            cred_content = (
-                                f"[http]\n\textraHeader = Authorization: Bearer {token_str}\n"
-                            )
-                            cred_file.write_text(cred_content, encoding="utf-8")
-                            cred_file.chmod(0o600)
-                            extra_c_flags.extend(["-c", f"include.path={cred_file}"])
+                            # Pass Bearer token via GIT_CONFIG_* env vars instead of
+                            # interpolating into an INI include.path file (SEC-CNTWEB-006).
+                            https_cred_env = {
+                                "GIT_CONFIG_COUNT": "1",
+                                "GIT_CONFIG_KEY_0": "http.extraHeader",
+                                "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {clean_cred}",
+                            }
 
                     if is_ssh and validated is not None and effective_pinned_ip:
                         known_hosts_file = Path(tmp_dir) / "known_hosts"
@@ -789,7 +804,8 @@ class MirrorManager:
                         )
                         extra_c_flags.extend(["-c", f"core.sshCommand={ssh_cmd}"])
 
-                    env = self._build_env(tmp_dir)
+                    base_env = self._build_env(tmp_dir)
+                    clone_env = self._build_env(tmp_dir, extra_env=https_cred_env)
                     is_existing_mirror = (target_path / "HEAD").exists()
 
                     fetch_url = validated.normalized_url if validated else binding.remote_url
@@ -820,11 +836,16 @@ class MirrorManager:
                         ]
 
                     try:
-                        res = await runner.run(argv, env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS)
+                        res = await runner.run(
+                            argv, clone_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS
+                        )
                     except TimeoutError:
                         binding.last_fetch_error = "MIRROR_TIMEOUT"
                         msg_timeout = "Git operation timed out after 120s"
                         raise MirrorTimeoutError(msg_timeout) from None
+                    finally:
+                        https_cred_env.clear()
+                        clone_env.pop("GIT_CONFIG_VALUE_0", None)
 
                 if res.returncode != 0:
                     err_snip = res.stderr.strip()[:200]
@@ -849,7 +870,9 @@ class MirrorManager:
                     "--end-of-options",
                     f"{binding.default_ref}^{{commit}}",
                 ]
-                rev_res = await runner.run(rev_argv, env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS)
+                rev_res = await runner.run(
+                    rev_argv, base_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS
+                )
                 if rev_res.returncode == 0:
                     commit_hash = rev_res.stdout.strip()
                     if _COMMIT_RE.match(commit_hash):
