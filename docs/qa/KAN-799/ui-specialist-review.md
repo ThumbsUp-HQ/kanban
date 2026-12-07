@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (`kanban/runners/pki.py` cryptographic CA serial/cache/SPIFFE SAN hardening + internal `kanban/api/v1/remote_runners.py` grace-window wiring with zero UI components, REST DTO changes, or route additions).

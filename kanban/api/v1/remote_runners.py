@@ -22,7 +22,7 @@ from typing import Annotated, Any, Final
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,7 +48,7 @@ from kanban.runners.hub import (
 from kanban.runners.pki import (
     CertVerificationError,
     CsrValidationError,
-    derive_runner_ca,
+    derive_runner_ca_pems,
     validate_and_sign_csr,
     verify_runner_client_cert_chain,
 )
@@ -265,6 +265,21 @@ async def revoke_remote_runner(
 # --- Public / Runner Routes ---
 
 
+def _resolve_runner_ca_version(app: object) -> int:
+    """Resolve active workspace Runner CA derivation version (default 1, v>1 rotates CA)."""
+    raw_ver = getattr(getattr(app, "state", None), "runner_ca_version", None)
+    if raw_ver is None:
+        env_ver = os.environ.get("KANBAN_RUNNER_CA_VERSION", "1").strip()
+        try:
+            parsed = int(env_ver or "1")
+        except ValueError:
+            return 1
+        return max(parsed, 1)
+    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
+        return raw_ver
+    return 1
+
+
 @router.post(
     "/agent-runners/enroll",
     status_code=status.HTTP_201_CREATED,
@@ -319,6 +334,7 @@ async def enroll_remote_runner_endpoint(
                 pool_slug=pool_slug,
                 runner_id=runner_id,
                 key_material=key_material,
+                ca_version=_resolve_runner_ca_version(request.app),
             )
         except CsrValidationError as exc:
             title = "CSR Validation Failed"
@@ -611,15 +627,22 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
     key_material: KeyMaterial | None = getattr(websocket.app.state, "key_material", None)
     if key_material is None:
         key_material = load_key_material()
-    ca_cert, _ = derive_runner_ca(key_material, workspace_id)
-    active_ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    ca_version = _resolve_runner_ca_version(websocket.app)
+    active_ca_pem, derived_prev_pem = derive_runner_ca_pems(
+        key_material, workspace_id, ca_version=ca_version
+    )
+    explicit_prev = getattr(websocket.app.state, "previous_runner_ca_pem", None)
+    previous_ca_pem = explicit_prev if isinstance(explicit_prev, (str, bytes)) else derived_prev_pem
 
     try:
         leaf_cert = verify_runner_client_cert_chain(
             raw_cert,
             active_ca_cert_pem=active_ca_pem,
+            previous_ca_cert_pem=previous_ca_pem,
             expected_runner_id=runner_id,
             expected_fingerprint_sha256=cert_sha256,
+            expected_workspace_id=workspace_id,
+            expected_pool_slug=pool_slug,
         )
     except CertVerificationError as exc:
         await websocket.close(code=4401, reason=f"certificate verification failed: {exc.code}")

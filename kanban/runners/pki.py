@@ -5,7 +5,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import re
+import threading
 import uuid  # noqa: TC003
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
@@ -25,8 +29,10 @@ __all__ = [
     "CertVerificationError",
     "CsrValidationError",
     "IssuedCertificate",
+    "clear_runner_ca_cache",
     "compute_cert_fingerprint",
     "derive_runner_ca",
+    "derive_runner_ca_pems",
     "validate_and_sign_csr",
     "verify_runner_client_cert_chain",
 ]
@@ -36,6 +42,11 @@ _CERT_VALIDITY_DAYS: Final[int] = 30
 _CA_VALIDITY_DAYS: Final[int] = 3650
 _HEX_FINGERPRINT_LEN: Final[int] = 64
 _DIGEST_BYTES_LEN: Final[int] = 32
+_MAX_CA_CACHE_ENTRIES: Final[int] = 128
+_MAX_CA_VERSION: Final[int] = 999_999
+_SPIFFE_URI_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^spiffe://kanban\.internal/ws/([0-9a-fA-F-]+)/pool/([^/]+)/runner/([0-9a-fA-F-]+)$"
+)
 _SECP256R1_ORDER: Final[int] = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 _ALLOWED_EC_CURVES: Final[tuple[type[ec.EllipticCurve], ...]] = (
     ec.SECP256R1,
@@ -107,22 +118,64 @@ def compute_cert_fingerprint(cert_data: str | bytes) -> bytes:  # noqa: PLR0911
     return cert.fingerprint(hashes.SHA256())
 
 
-_CA_CACHE: dict[tuple[bytes, uuid.UUID], tuple[x509.Certificate, ec.EllipticCurvePrivateKey]] = {}
+# Bounded LRU CA cache keyed strictly by non-secret KEK identifier/digest + CA version + workspace.
+_CA_CACHE: OrderedDict[
+    tuple[str, str, int, uuid.UUID], tuple[x509.Certificate, ec.EllipticCurvePrivateKey]
+] = OrderedDict()
+_CA_CACHE_LOCK = threading.RLock()
+
+
+def clear_runner_ca_cache() -> None:
+    """Clear all entries from the bounded workspace Runner CA LRU cache."""
+    with _CA_CACHE_LOCK:
+        _CA_CACHE.clear()
+
+
+def _non_secret_kek_cache_id(key_material: KeyMaterial) -> tuple[str, str]:
+    """Return non-secret (master_kek_kid, domain-separated SHA-256 digest) cache key."""
+    digest = hashlib.sha256(b"kanban-runner-ca-cache-v1:" + key_material.master_kek).hexdigest()
+    return key_material.master_kek_kid, digest
 
 
 def derive_runner_ca(
-    key_material: KeyMaterial, workspace_id: uuid.UUID
+    key_material: KeyMaterial,
+    workspace_id: uuid.UUID,
+    *,
+    ca_version: int = 1,
 ) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
     """Derive deterministic workspace runner CA key and self-signed CA certificate."""
-    cache_key = (key_material.master_kek, workspace_id)
-    if cache_key in _CA_CACHE:
-        return _CA_CACHE[cache_key]
+    if ca_version < 1 or ca_version > _MAX_CA_VERSION:
+        msg = f"ca_version must be between 1 and {_MAX_CA_VERSION} (got {ca_version})"
+        raise ValueError(msg)
+
+    kek_kid, kek_digest = _non_secret_kek_cache_id(key_material)
+    cache_key = (kek_kid, kek_digest, ca_version, workspace_id)
+    with _CA_CACHE_LOCK:
+        cached = _CA_CACHE.get(cache_key)
+        if cached is not None:
+            _CA_CACHE.move_to_end(cache_key)
+            return cached
 
     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for workspace runner CA.
-    ca_seed = derive_subkey(key_material.master_kek, f"runner-ca/{workspace_id}")
+    purpose = (
+        f"runner-ca/{workspace_id}"
+        if ca_version == 1
+        else f"runner-ca/v{ca_version}/{workspace_id}"
+    )
+    ca_seed = derive_subkey(key_material.master_kek, purpose)
     curve = ec.SECP256R1()
     scalar = (int.from_bytes(ca_seed, "big") % (_SECP256R1_ORDER - 1)) + 1
     ca_private_key = ec.derive_private_key(scalar, curve)
+
+    # Derive X.509 serial strictly from public key DER bytes (never from secret ca_seed).
+    pub_der = ca_private_key.public_key().public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    serial_digest = hashlib.sha256(
+        b"kanban-runner-ca-serial-v1:" + str(workspace_id).encode("utf-8") + b":" + pub_der
+    ).digest()
+    fixed_serial = (int.from_bytes(serial_digest[:16], "big") & ((1 << 127) - 1)) or 1
 
     ca_name = x509.Name(
         [
@@ -131,7 +184,6 @@ def derive_runner_ca(
         ]
     )
     fixed_start = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-    fixed_serial = int.from_bytes(ca_seed[:16], "big")
     ca_cert = (
         x509.CertificateBuilder()
         .subject_name(ca_name)
@@ -164,16 +216,39 @@ def derive_runner_ca(
         )
         .sign(ca_private_key, hashes.SHA256())
     )
-    _CA_CACHE[cache_key] = (ca_cert, ca_private_key)
+    with _CA_CACHE_LOCK:
+        _CA_CACHE[cache_key] = (ca_cert, ca_private_key)
+        _CA_CACHE.move_to_end(cache_key)
+        while len(_CA_CACHE) > _MAX_CA_CACHE_ENTRIES:
+            _CA_CACHE.popitem(last=False)
     return ca_cert, ca_private_key
 
 
-def validate_and_sign_csr(
+def derive_runner_ca_pems(
+    key_material: KeyMaterial,
+    workspace_id: uuid.UUID,
+    *,
+    ca_version: int = 1,
+    include_previous: bool = True,
+) -> tuple[str, str | None]:
+    """Return active and optional previous-version CA PEM strings for rotation grace windows."""
+    active_ca, _ = derive_runner_ca(key_material, workspace_id, ca_version=ca_version)
+    active_pem = active_ca.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    if include_previous and ca_version > 1:
+        prev_ca, _ = derive_runner_ca(key_material, workspace_id, ca_version=ca_version - 1)
+        prev_pem = prev_ca.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        return active_pem, prev_pem
+    return active_pem, None
+
+
+def validate_and_sign_csr(  # noqa: PLR0913
     csr_pem: str | bytes,
     workspace_id: uuid.UUID,
     pool_slug: str,
     runner_id: uuid.UUID,
     key_material: KeyMaterial,
+    *,
+    ca_version: int = 1,
 ) -> IssuedCertificate:
     """Validate PKCS#10 CSR signature, key strength, and sign 30-day leaf certificate."""
     csr_bytes = csr_pem.strip().encode("utf-8") if isinstance(csr_pem, str) else csr_pem
@@ -215,7 +290,7 @@ def validate_and_sign_csr(
     except x509.ExtensionNotFound:
         pass
 
-    ca_cert, ca_private_key = derive_runner_ca(key_material, workspace_id)
+    ca_cert, ca_private_key = derive_runner_ca(key_material, workspace_id, ca_version=ca_version)
 
     now = datetime.now(UTC)
     not_before = now - timedelta(minutes=5)
@@ -322,6 +397,74 @@ def _load_x509_cert(cert_data: str | bytes) -> x509.Certificate:
         raise CertVerificationError(msg_0, msg) from exc
 
 
+def _extract_spiffe_uris(leaf_cert: x509.Certificate, *, require_san: bool) -> list[str] | None:
+    """Extract SAN UniformResourceIdentifier strings or fail closed if required."""
+    try:
+        san_ext = leaf_cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
+    except x509.ExtensionNotFound as exc:
+        if require_san:
+            code = "SAN_MISSING"
+            detail = "SubjectAlternativeName extension with SPIFFE URI is missing from certificate"
+            raise CertVerificationError(code, detail) from exc
+        return None
+
+    san_val = san_ext.value
+    if not isinstance(san_val, x509.SubjectAlternativeName):
+        if require_san:
+            code = "SAN_MISSING"
+            detail = "Leaf certificate SubjectAlternativeName extension is invalid"
+            raise CertVerificationError(code, detail)
+        return None
+
+    uris = [name.value for name in san_val if isinstance(name, x509.UniformResourceIdentifier)]
+    if not uris:
+        if require_san:
+            code = "SAN_MISSING"
+            detail = "Leaf certificate SubjectAlternativeName has no URI entries"
+            raise CertVerificationError(code, detail)
+        return None
+    return uris
+
+
+def _validate_spiffe_san(
+    leaf_cert: x509.Certificate,
+    *,
+    expected_runner_id: str,
+    expected_workspace_id: uuid.UUID | str | None,
+    expected_pool_slug: str | None,
+) -> None:
+    """Verify leaf SubjectAlternativeName URI matches expected SPIFFE runner identity."""
+    require_san = expected_workspace_id is not None or expected_pool_slug is not None
+    uris = _extract_spiffe_uris(leaf_cert, require_san=require_san)
+    if uris is None:
+        return
+
+    if len(uris) != 1:
+        code = "SAN_MISMATCH"
+        detail = f"Expected exactly 1 SPIFFE URI SAN, got {len(uris)}"
+        raise CertVerificationError(code, detail)
+
+    matched = _SPIFFE_URI_PATTERN.match(uris[0])
+    if not matched:
+        code = "SAN_MISMATCH"
+        detail = f"URI SAN '{uris[0]}' is not a valid kanban SPIFFE runner identity"
+        raise CertVerificationError(code, detail)
+
+    san_ws_id, san_pool, san_runner_id = matched.groups()
+    if san_runner_id != expected_runner_id:
+        code = "SAN_MISMATCH"
+        detail = f"SPIFFE URI runner ID '{san_runner_id}' != expected '{expected_runner_id}'"
+        raise CertVerificationError(code, detail)
+    if expected_workspace_id is not None and san_ws_id != str(expected_workspace_id):
+        code = "SAN_MISMATCH"
+        detail = f"SPIFFE URI workspace ID '{san_ws_id}' != expected '{expected_workspace_id}'"
+        raise CertVerificationError(code, detail)
+    if expected_pool_slug is not None and san_pool != expected_pool_slug:
+        code = "SAN_MISMATCH"
+        detail = f"SPIFFE URI pool slug '{san_pool}' != expected '{expected_pool_slug}'"
+        raise CertVerificationError(code, detail)
+
+
 def verify_runner_client_cert_chain(  # noqa: C901, PLR0912, PLR0913, PLR0915
     leaf_pem_or_der: str | bytes,
     *,
@@ -329,6 +472,8 @@ def verify_runner_client_cert_chain(  # noqa: C901, PLR0912, PLR0913, PLR0915
     previous_ca_cert_pem: str | bytes | None = None,
     expected_runner_id: uuid.UUID | str,
     expected_fingerprint_sha256: bytes | str,
+    expected_workspace_id: uuid.UUID | str | None = None,
+    expected_pool_slug: str | None = None,
     now: datetime | None = None,
 ) -> x509.Certificate:
     """Cryptographically verify leaf certificate against CA, constraints, CN, and fingerprint."""
@@ -362,6 +507,14 @@ def verify_runner_client_cert_chain(  # noqa: C901, PLR0912, PLR0913, PLR0915
         msg = f"Subject CN '{actual_cn}' does not match expected 'runner:{expected_id_str}'"
         msg_0 = "SUBJECT_MISMATCH"
         raise CertVerificationError(msg_0, msg)
+
+    # 2b. SPIFFE URI SubjectAlternativeName verification
+    _validate_spiffe_san(
+        leaf_cert,
+        expected_runner_id=expected_id_str,
+        expected_workspace_id=expected_workspace_id,
+        expected_pool_slug=expected_pool_slug,
+    )
 
     # 3. BasicConstraints(ca=False)
     try:
