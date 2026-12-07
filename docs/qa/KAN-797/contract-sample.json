@@ -1,0 +1,67 @@
+{
+  "ticket_id": "KAN-797",
+  "control": "SEC-RUNNR-009",
+  "cwe": "CWE-613",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "description": "Authorized admin revokes runner after DB commit and broadcasts PG NOTIFY; healthy reconnected runner WS2 remains active when stale WS1 disconnects late",
+    "admin_revoke_request": {
+      "method": "POST",
+      "path": "/api/v1/admin/agent-runners/01936c8a-0000-7000-8000-000000000001:revoke",
+      "headers": {
+        "Authorization": "<redacted>",
+        "X-CSRF-Token": "<redacted>"
+      }
+    },
+    "admin_revoke_response": {
+      "status_code": 200,
+      "body": {
+        "id": "01936c8a-0000-7000-8000-000000000001",
+        "status": "revoked",
+        "revoked_at": "2026-12-07T20:30:00+00:00"
+      },
+      "post_commit_side_effects": [
+        "SELECT pg_notify('runner_revocations', '01936c8a-0000-7000-8000-000000000001')",
+        "RunnerWssHub.revoke_runner closes local and peer-worker WebSockets with code 4003 ('runner revoked') and fails pending jobs with RemoteRunnerRevokedError"
+      ]
+    },
+    "ws_heartbeat_valid_frame": {
+      "type": "heartbeat",
+      "runner_id": "01936c8a-0000-7000-8000-000000000001",
+      "active_jobs": []
+    }
+  },
+  "rejected_hostile_vectors": {
+    "stale_socket_late_unregister": {
+      "scenario": "Stale WS1 evicted after DEAD_EVICTION_S (45s) actively closed with 4008 ('heartbeat timeout'); WS2 reconnects; late WS1 finally calls hub.unregister_runner(runner_id, websocket=ws1)",
+      "result": {
+        "ws1_close_frame": {
+          "type": "websocket.close",
+          "code": 4008,
+          "reason": "heartbeat timeout"
+        },
+        "unregister_return": false,
+        "ws2_status": "online",
+        "ws2_db_status": "online"
+      }
+    },
+    "mid_session_and_multi_worker_revocation": {
+      "scenario": "Runner revoked mid-session on Worker A or out-of-band in PostgreSQL while connected to Worker B",
+      "ws_close_frame": {
+        "type": "websocket.close",
+        "code": 4003,
+        "reason": "runner revoked"
+      },
+      "in_flight_job_error": "RemoteRunnerRevokedError('REMOTE_RUNNER_REVOKED', 'Runner revoked during execution')",
+      "final_db_status": "revoked"
+    },
+    "mid_session_certificate_expiration": {
+      "scenario": "Runner stays connected across cert_expires_at boundary (heartbeat or idle periodic re-check)",
+      "ws_close_frame": {
+        "type": "websocket.close",
+        "code": 4401,
+        "reason": "certificate expired"
+      }
+    }
+  }
+}
