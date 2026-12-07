@@ -1,0 +1,9 @@
+48a00816f70f86903e853b46f1ac12803900f47971214f983563603482452dc7  deploy/caddy/Caddyfile
+dfc5aa1c8cadacf20e80c4903dd3f53937fc7d97ad0f0c190f99a75f03dddfcf  tests/deploy/test_sec_infra_003.py
+979597785125f141e55fbe251ae0aa69275336e330722a65180d81e56c57cc6c  docs/qa/KAN-702/git-diff.patch
+aabde2b5d965efd19deaf32d1cb66e6ef9af80cc34a9eaa584fad22ed6c71ad9  docs/qa/KAN-702/unit-test-results.txt
+13eaab8d2557cf3a1f8cfe07fc362a9f0646dc2e78a2175d6ea0348853f6ab61  docs/qa/KAN-702/build-check.txt
+13eaab8d2557cf3a1f8cfe07fc362a9f0646dc2e78a2175d6ea0348853f6ab61  docs/qa/KAN-702/build-or-typecheck.txt
+5f4a9d4badb215b55a0393f37bb0f80648f40b7d36bf6489a38146608221b603  docs/qa/KAN-702/ui-specialist-review.md
+16fdcfcb99185dddff6dadbe892236f5b5dea6916754703d85677a1be77c9e23  docs/qa/KAN-702/api-specialist-review.md
+d72396d3673db416d93983e0c74552b5f104ffab777640b64050126709915e62  docs/qa/KAN-702/message-to-reality-checker.md
