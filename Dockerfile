@@ -51,16 +51,17 @@ RUN groupadd -r -g 65532 kanban && \
     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
     install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
     install -d -o 65532 -g 65532 -m 0755 /run/kanban
-COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
-COPY --chown=65532:65532 database/ /opt/kanban/database/
-COPY --chown=65532:65532 kanban/ /opt/kanban/kanban/
-COPY --chown=65532:65532 mcp/ /opt/kanban/mcp/
-COPY --chown=65532:65532 agent/ /opt/kanban/agent/
-COPY --chown=65532:65532 deploy/ /opt/kanban/deploy/
-COPY --chown=65532:65532 alembic.ini /opt/kanban/alembic.ini
-COPY --chown=65532:65532 LICENSE NOTICE license-allowlist.toml /opt/kanban/
-COPY --chown=65532:65532 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
-RUN printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m kanban.cli.ctl "$@"\n' > /usr/local/bin/kanban-ctl && \
+COPY --chown=0:0 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
+COPY --chown=0:0 database/ /opt/kanban/database/
+COPY --chown=0:0 kanban/ /opt/kanban/kanban/
+COPY --chown=0:0 mcp/ /opt/kanban/mcp/
+COPY --chown=0:0 agent/ /opt/kanban/agent/
+COPY --chown=0:0 deploy/ /opt/kanban/deploy/
+COPY --chown=0:0 alembic.ini /opt/kanban/alembic.ini
+COPY --chown=0:0 LICENSE NOTICE license-allowlist.toml /opt/kanban/
+COPY --chown=0:0 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
+RUN chmod -R u=rwX,go=rX /opt/kanban && \
+    printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m kanban.cli.ctl "$@"\n' > /usr/local/bin/kanban-ctl && \
     chmod 0755 /usr/local/bin/kanban-ctl && \
     printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.cli "$@"\n' > /usr/local/bin/kanban-agent && \
     chmod 0755 /usr/local/bin/kanban-agent && \

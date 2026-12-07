@@ -1,0 +1,9 @@
+082c5a8e1e79b1a1e1500168dec0cfefaedab2f91a0db3ca1809a6874d4a3403  Dockerfile
+458fb981283d9177847cfd5fe786d30bad6e7f6cdafb6582a0439fa106ca2192  tests/deploy/test_sec_infra_002.py
+c4d1f7009dba6d52bb920c5ff39de5808480e2457f76be7b340472ff68badd2e  docs/qa/KAN-701/git-diff.patch
+af603014634d68b5d91b31f149bc24a1d92444ff0c2c41375f1d057e18ee2224  docs/qa/KAN-701/unit-test-results.txt
+901e03d08364ec8c58dbcb6d790d5a7571d94b2f160a5e11cf386d1899494899  docs/qa/KAN-701/build-check.txt
+901e03d08364ec8c58dbcb6d790d5a7571d94b2f160a5e11cf386d1899494899  docs/qa/KAN-701/build-or-typecheck.txt
+aa5b7a5565917a3d221fafa5800a2b4be6c10646a9b974eb0c1243c0fe7e1821  docs/qa/KAN-701/ui-specialist-review.md
+c832196ce42e82b7ccf96296fc5b20952fab0116b8c2265bd757c8838c270c89  docs/qa/KAN-701/api-specialist-review.md
+cf7b26a541578bd3866ea78e4b774a0973d3f556f922fcede7a7b65198e60acc  docs/qa/KAN-701/message-to-reality-checker.md

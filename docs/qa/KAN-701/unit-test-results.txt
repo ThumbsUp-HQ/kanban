@@ -1,0 +1,19 @@
+=== Command 1: KAN-701 + Storage & URL Contracts (0 warnings) ===
+$ KB_TEST_DB_PREFIX=kb_infra_701 uv run pytest tests/deploy/test_sec_infra_002.py kanban/tests/contracts/test_storage_and_url_contracts.py -W error -q
+...............                                                          [100%]
+15 passed in 3.83s
+EXIT_CODE=0
+
+=== Command 2: Dockerfile & Deploy Suite + Coverage (0 warnings) ===
+$ KB_TEST_DB_PREFIX=kb_infra_701 uv run pytest tests/deploy/test_sec_infra_002.py tests/deploy/test_sec_infra_001.py tests/deploy/test_dockerfile.py tests/deploy/test_dockerfile_agent_runner.py kanban/tests/ops/test_dockerfile_stages.py tests/security/test_stride_standalone_misconfig.py --cov=tests.deploy.test_sec_infra_002 --cov-report=term-missing -W error -q
+..............................                                           [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+tests/deploy/test_sec_infra_002.py      87      0     12      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                   87      0     12      0   100%
+30 passed in 0.61s
+EXIT_CODE=0
