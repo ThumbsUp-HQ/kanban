@@ -32,8 +32,20 @@ class FakeValkey:
                 self._data.pop(key, None)
                 self._expires.pop(key, None)
 
-    def _handle_reset(self, prefix: str, script_args: list[object]) -> list[int]:
+    def _handle_reset(self, keys: list[str], script_args: list[object]) -> list[int]:
         """Emulate Lua reset script clearing sliding-window bucket keys."""
+        if len(keys) >= 3:
+            for explicit_key in keys[:3]:
+                self._data.pop(explicit_key, None)
+                self._expires.pop(explicit_key, None)
+            prefix = keys[0].rsplit(":", 1)[0]
+            for k in list(self._data.keys()):
+                if k.startswith(f"{prefix}:"):
+                    self._data.pop(k, None)
+                    self._expires.pop(k, None)
+            return [1, 0, 0]
+
+        prefix = keys[0] if keys else str(script_args[0])
         window_s = int(str(script_args[0])) if script_args else 60
         now_sec = self.get_time()
         if len(script_args) > 1 and script_args[1]:
@@ -51,7 +63,7 @@ class FakeValkey:
                 self._expires.pop(k, None)
         return [1, 0, 0]
 
-    def _handle_hit(self, prefix: str, script_args: list[object]) -> list[int]:
+    def _handle_hit(self, keys: list[str], script_args: list[object]) -> list[int]:
         """Emulate Lua sliding-window hit script incrementing bucket and testing threshold."""
         limit = int(str(script_args[0]))
         window_s = int(str(script_args[1]))
@@ -64,8 +76,13 @@ class FakeValkey:
         self._purge_expired(now_sec)
 
         window_idx = math.floor(now_sec / window_s)
-        curr_key = f"{prefix}:{window_idx}"
-        prev_key = f"{prefix}:{window_idx - 1}"
+        if len(keys) >= 2:
+            curr_key = keys[0]
+            prev_key = keys[1]
+        else:
+            prefix = keys[0] if keys else str(script_args[0])
+            curr_key = f"{prefix}:{window_idx}"
+            prev_key = f"{prefix}:{window_idx - 1}"
 
         curr_count = self._data.get(curr_key, 0) + 1
         self._data[curr_key] = curr_count
@@ -73,7 +90,7 @@ class FakeValkey:
             self._expires[curr_key] = now_sec + (window_s * 2)
 
         prev_count = self._data.get(prev_key, 0)
-        elapsed = now_sec - (window_idx * window_s)
+        elapsed = max(0.0, min(float(window_s), now_sec - (window_idx * window_s)))
         weight = max(0.0, min(1.0, (window_s - elapsed) / window_s))
         total = math.floor(prev_count * weight) + curr_count
 
@@ -88,9 +105,7 @@ class FakeValkey:
         keys: list[str] = [str(args[i]) for i in range(numkeys)]
         script_args: list[object] = list(args[numkeys:])
 
-        prefix = keys[0] if keys else str(script_args[0])
-
         if "DEL" in script and "INCR" not in script:
-            return self._handle_reset(prefix, script_args)
+            return self._handle_reset(keys, script_args)
 
-        return self._handle_hit(prefix, script_args)
+        return self._handle_hit(keys, script_args)

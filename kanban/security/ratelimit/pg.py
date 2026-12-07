@@ -35,6 +35,7 @@ class PgRateLimiter:
         """Initialize PostgreSQL rate limiter with engine, session, or connection string."""
         self._engine: AsyncEngine | AsyncConnection | None = None
         self._session: AsyncSession | None = None
+        self._owns_engine: bool = False
 
         if isinstance(engine_or_session, (AsyncEngine, AsyncConnection)):
             self._engine = engine_or_session
@@ -42,9 +43,11 @@ class PgRateLimiter:
             self._session = engine_or_session
         elif isinstance(engine_or_session, str):
             self._engine = create_async_engine(engine_or_session)
+            self._owns_engine = True
 
         if engine is not None:
             self._engine = engine
+            self._owns_engine = False
         if session is not None:
             self._session = session
 
@@ -53,18 +56,46 @@ class PgRateLimiter:
         if isinstance(self._engine, AsyncEngine):
             return self._engine
 
-        dsn = os.environ.get("KANBAN_DATABASE_URL") or os.environ.get("DATABASE_URL")
+        dsn = (
+            os.environ.get("KANBAN_DATABASE_URL")
+            or os.environ.get("KB_DATABASE_URL")
+            or os.environ.get("DATABASE_URL")
+        )
         if dsn:
             new_eng = create_async_engine(dsn)
             self._engine = new_eng
+            self._owns_engine = True
             return new_eng
 
-        socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")  # noqa: S108
-        user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
-        default_dsn = f"postgresql+asyncpg://{user}@/postgres?host={socket_dir}"
-        new_eng = create_async_engine(default_dsn)
-        self._engine = new_eng
-        return new_eng
+        raw_mode = (
+            os.environ.get("KANBAN_DEPLOYMENT_MODE")
+            or os.environ.get("KB_DEPLOYMENT_MODE")
+            or "production"
+        )
+        deployment_mode = raw_mode.strip().lower()
+        test_socket_dir = os.environ.get("KB_TEST_PGHOST", "").strip()
+        if deployment_mode != "production" and test_socket_dir:
+            user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
+            default_dsn = f"postgresql+asyncpg://{user}@/postgres?host={test_socket_dir}"
+            new_eng = create_async_engine(default_dsn)
+            self._engine = new_eng
+            self._owns_engine = True
+            return new_eng
+
+        msg = (
+            "PgRateLimiter requires a shared AsyncEngine, AsyncSession, or database URL "
+            "(KANBAN_DATABASE_URL, KB_DATABASE_URL, or DATABASE_URL); "
+            "implicit /tmp/kb-pgsock fallback is disabled"
+        )
+        raise RuntimeError(msg)
+
+    async def close(self) -> None:
+        """Dispose lazily created AsyncEngine if owned by this limiter."""
+        if getattr(self, "_owns_engine", False) and isinstance(self._engine, AsyncEngine):
+            engine = self._engine
+            self._engine = None
+            self._owns_engine = False
+            await engine.dispose()
 
     async def hit(
         self,

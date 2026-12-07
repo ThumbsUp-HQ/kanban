@@ -231,23 +231,37 @@ async def test_pg_constructor_and_engine_paths(db_session: AsyncSession) -> None
     dsn = f"postgresql+asyncpg://{user}@/{db_name}?host={socket_dir}"
     lim3 = PgRateLimiter(dsn)
     key3 = make_key(policy, "ctor_user_3", session_hmac_key=b"3" * 32)
-    dec3 = await lim3.hit(policy, key3)
-    assert dec3.allowed is True
-    await lim3.reset(policy, key3)
+    try:
+        dec3 = await lim3.hit(policy, key3)
+        assert dec3.allowed is True
+        await lim3.reset(policy, key3)
+    finally:
+        await lim3.close()
 
 
 def test_pg_rate_limiter_get_engine_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify _get_engine resolution with and without DATABASE_URL."""
+    """Verify _get_engine resolution for KANBAN_DATABASE_URL, KB_DATABASE_URL, and fail-closed."""
     # 1. With KANBAN_DATABASE_URL
     dsn = "postgresql+asyncpg://kanban_test@/postgres?host=/tmp"
     monkeypatch.setenv("KANBAN_DATABASE_URL", dsn)
+    monkeypatch.delenv("KB_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     lim1 = PgRateLimiter()
     eng1 = lim1._get_engine()  # noqa: SLF001
     assert eng1 is not None
 
-    # 2. Without env var (defaults to socket_dir)
+    # 2. With KB_DATABASE_URL only
     monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
+    monkeypatch.setenv("KB_DATABASE_URL", dsn)
+    lim_kb = PgRateLimiter()
+    eng_kb = lim_kb._get_engine()  # noqa: SLF001
+    assert eng_kb is not None
+
+    # 3. Without any database URL in production -> fail closed (no /tmp/kb-pgsock fallback)
+    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
+    monkeypatch.delenv("KB_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
     lim2 = PgRateLimiter()
-    eng2 = lim2._get_engine()  # noqa: SLF001
-    assert eng2 is not None
+    with pytest.raises(RuntimeError, match="implicit /tmp/kb-pgsock fallback is disabled"):
+        lim2._get_engine()  # noqa: SLF001
