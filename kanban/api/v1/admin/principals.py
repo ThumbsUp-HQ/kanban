@@ -64,7 +64,10 @@ class ProvisionPrincipalRequest(BaseModel):
     )
     role: str | None = Field(
         default=None,
-        description="Initial RBAC role (e.g. WORKSPACE_MEMBER, SERVER_ADMIN)",
+        description=(
+            "Initial RBAC role (WORKSPACE_MEMBER, WORKSPACE_GUEST, WORKSPACE_ADMIN;"
+            " SERVER_ADMIN requires SERVER_ADMIN caller)"
+        ),
     )
 
 
@@ -180,6 +183,23 @@ async def provision_principal_endpoint(
     session: Session,
 ) -> dict[str, object]:
     """Provision a new USER, GROUP, or AGENT principal within the current workspace."""
+    if body.role is not None:
+        if body.role.strip().upper() == "SERVER_ADMIN" and (
+            caller.agent_principal_id is not None
+            or caller.ephemeral_project_id is not None
+            or (
+                caller.credential_boundary is not None
+                and getattr(caller.credential_boundary, "scope_tier", None) == "project"
+            )
+        ):
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Insufficient Capability",
+                detail="Delegated or project-scoped callers cannot grant SERVER_ADMIN role.",
+            )
+        await principal_service.validate_provision_role(session, caller.principal_id, body.role)
+
     if body.type == "USER":
         if not body.handle:
             msg = "handle is required for USER provisioning"

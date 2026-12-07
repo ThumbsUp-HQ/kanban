@@ -1,0 +1,77 @@
+{
+  "ticket": "KAN-707",
+  "id": "SEC-RBAC-004",
+  "title": "WORKSPACE_ADMIN cannot escalate to SERVER_ADMIN via principal provisioning",
+  "before_vulnerability": {
+    "behavior": "POST /api/v1/admin/principals forwarded body.role directly to principal_service.provision_user, which inserted RoleBinding(role='SERVER_ADMIN', scope_type='server') and created local password credentials without workspace-tier allowlist validation or SERVER_ADMIN authorization."
+  },
+  "after_hardening": {
+    "authorized_happy_path": {
+      "actor_role": "WORKSPACE_ADMIN",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/principals",
+        "body": {
+          "type": "USER",
+          "handle": "member.default",
+          "display_name": "Default Member",
+          "email": "member.default@example.com",
+          "role": "WORKSPACE_MEMBER"
+        }
+      },
+      "response_status": 201,
+      "response_body": {
+        "type": "USER",
+        "handle": "@member.default",
+        "display_name": "Default Member",
+        "email": "member.default@example.com",
+        "status": "active",
+        "role": "WORKSPACE_MEMBER",
+        "provider": "LOCAL"
+      }
+    },
+    "rejected_server_admin_escalation": {
+      "actor_role": "WORKSPACE_ADMIN",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/principals",
+        "body": {
+          "type": "USER",
+          "handle": "rogue.sa",
+          "display_name": "Rogue SA",
+          "email": "rogue.sa@example.com",
+          "role": "SERVER_ADMIN"
+        }
+      },
+      "response_status": 403,
+      "response_body": {
+        "code": "INSUFFICIENT_CAPABILITY",
+        "status": 403,
+        "title": "Insufficient Capability",
+        "detail": "Only SERVER_ADMIN can grant SERVER_ADMIN role."
+      },
+      "partial_db_rows_created": 0
+    },
+    "rejected_out_of_tier_role": {
+      "actor_role": "WORKSPACE_ADMIN",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/principals",
+        "body": {
+          "type": "USER",
+          "handle": "bad.role.user",
+          "display_name": "Bad Role",
+          "email": "bad.role@example.com",
+          "role": "PROJECT_ADMIN"
+        }
+      },
+      "response_status": 422,
+      "response_body": {
+        "code": "VALIDATION_FAILED",
+        "status": 422,
+        "title": "Validation Failed"
+      },
+      "partial_db_rows_created": 0
+    }
+  }
+}
