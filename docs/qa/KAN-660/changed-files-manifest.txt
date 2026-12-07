@@ -17,3 +17,4 @@ af9fdd7d34bb1154948f9549e24ce541021829372df445765dc0fd8135d9df3e  docs/qa/KAN-66
 5c06ef7fad31f0fe9b1337d1babb15fd102fc38c9216aff46eaf827546776a4d  docs/qa/KAN-660/screenshots/02-login-logged-out-state-desktop.png
 7e8969c2bb59e0bd64299f54bfd9d599da600b8351d4dc2c636dc21f29803ef7  docs/qa/KAN-660/screenshots/02-login-logged-out-state-mobile.png
 cba1539050d17ac52b8ad4c1ddf0055b69a713ca9c0f2544313949120032f260  docs/qa/KAN-660/screenshots/02-login-logged-out-state-tablet.png
+f44a804af1d3b544fada95bd0454b45b14b68fbc9a10f32231ae3402d914f00b  docs/qa/KAN-660/ui-specialist-review.md
