@@ -1,0 +1,31 @@
+=== Command 1: KAN-702 + Storage & URL Contracts (0 warnings) ===
+$ KB_TEST_DB_PREFIX=kb_infra_702 uv run pytest tests/deploy/test_sec_infra_003.py kanban/tests/contracts/test_storage_and_url_contracts.py -W error -q
+.........................................................                [100%]
+57 passed in 3.82s
+EXIT_CODE=0
+
+=== Command 2: KAN-702 + Caddyfile Suite + Coverage (0 warnings) ===
+$ uv run pytest tests/deploy/test_sec_infra_003.py tests/deploy/test_caddyfile.py --cov=tests.deploy.test_sec_infra_003 --cov-report=term-missing -W error -q
+.....................................................                    [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+tests/deploy/test_sec_infra_003.py      56      0      4      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                   56      0      4      0   100%
+53 passed in 1.49s
+EXIT_CODE=0
+
+=== Command 3: Caddy 2.8 Validate ===
+$ docker run --rm -v /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro caddy:2.8-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+{"level":"info","ts":1796663677.5430233,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
+{"level":"info","ts":1796663677.5449836,"msg":"adapted config to JSON","adapter":"caddyfile"}
+{"level":"info","ts":1796663677.5453598,"logger":"http.auto_https","msg":"enabling automatic HTTP->HTTPS redirects","server_name":"srv0"}
+{"level":"info","ts":1796663677.5453706,"logger":"http.auto_https","msg":"enabling automatic HTTP->HTTPS redirects","server_name":"srv1"}
+{"level":"info","ts":1796663677.545441,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0xc000792700"}
+{"level":"warn","ts":1796663677.5478537,"logger":"http","msg":"enabling strict SNI-Host enforcement because TLS client auth is configured","server_id":"srv1"}
+{"level":"info","ts":1796663677.547941,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0xc000792700"}
+Valid configuration
+EXIT_CODE=0
