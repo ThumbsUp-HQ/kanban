@@ -1,0 +1,1679 @@
+diff --git a/kanban/web/e2e/qa/kan-633-mobile-project-reorder.spec.ts b/kanban/web/e2e/qa/kan-633-mobile-project-reorder.spec.ts
+new file mode 100644
+index 00000000..eb3a99ed
+--- /dev/null
++++ b/kanban/web/e2e/qa/kan-633-mobile-project-reorder.spec.ts
+@@ -0,0 +1,491 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from '../support/test';
++import { mockApi, loadFixture, type MockHandlers } from '../support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../../..');
++const SCREENSHOTS_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-633/screenshots');
++
++interface ProjectItem {
++  id: string;
++  identifier: string;
++  name: string;
++  description_markdown: string;
++  icon_type: 'letters' | 'emoji';
++  icon_emoji?: string;
++  modules_enabled: boolean;
++  is_project_admin: boolean;
++  capabilities: string[];
++}
++
++function createInitialProjects(): ProjectItem[] {
++  return [
++    {
++      id: '01a1e706-8153-72a8-a253-2f4444454601',
++      identifier: 'GATELAB',
++      name: 'Gate Lab',
++      description_markdown: 'Release verification gates, security policy probes, and telemetry.',
++      icon_type: 'letters',
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1e706-8153-72a8-a253-2f4444454602',
++      identifier: 'KAN',
++      name: 'Kanban Platform',
++      description_markdown: 'Core workspace boards, sprint cycles, and agent workflows.',
++      icon_type: 'emoji',
++      icon_emoji: '🧩',
++      modules_enabled: true,
++      is_project_admin: true,
++      capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++    },
++    {
++      id: '01a1e706-8153-72a8-a253-2f4444454603',
++      identifier: 'OPS',
++      name: 'Operations',
++      description_markdown: 'Infrastructure reliability, container health, and deployment audits.',
++      icon_type: 'letters',
++      modules_enabled: true,
++      is_project_admin: false,
++      capabilities: ['EDIT', 'VIEW'],
++    },
++  ];
++}
++
++function buildHandlers(state: { projects: ProjectItem[]; putHistory: string[][] }): MockHandlers {
++  const me = {
++    id: 'u-qa-mobile',
++    handle: 'qa-engineer',
++    display_name: 'QA Engineer',
++    role: 'WORKSPACE_ADMIN',
++    is_workspace_admin: true,
++    is_server_admin: false,
++  };
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: me },
++    'GET /api/v1/auth/me': { json: me },
++    'GET /api/v1/me': { json: me },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: me,
++        csrf_token: 'csrf-token-kan-633',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-general',
++          name: 'General',
++          slug: 'general',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++        },
++      ],
++    },
++    'GET /api/v1/projects': () => ({
++      json: { items: state.projects },
++    }),
++    'GET /api/v1/projects/autocomplete': () => ({
++      json: { items: state.projects, has_more: false, total_count: state.projects.length },
++    }),
++    'GET /api/v1/projects/:key': (req) => {
++      const key = req.params.key ?? 'KAN';
++      return {
++        json: {
++          ...projectKan,
++          key,
++          identifier: key,
++          name: 'Kanban Platform',
++          modules_enabled: true,
++        },
++      };
++    },
++    'GET /api/v1/projects/:key/issues': { json: { items: issuesKan, total: Array.isArray(issuesKan) ? issuesKan.length : 0 } },
++    'GET /api/v1/projects/:key/states': {
++      json: {
++        items: [
++          { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++          { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++          { id: 'state-done', name: 'Done', group: 'completed' },
++        ],
++      },
++    },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: { items: [] } },
++    'GET /api/v1/projects/:key/labels': { json: { items: [] } },
++    'GET /api/v1/projects/:key/members': { json: { items: [] } },
++    'GET /api/v1/projects/:key/views': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs': { json: { items: [] } },
++    'GET /api/v1/projects/:key/docs/tree': { json: [] },
++    'GET /api/v1/projects/:key/pages': { json: { items: [] } },
++    'GET /api/v1/projects/:key/custom-fields': { json: { items: [] } },
++    'GET /api/v1/projects/:key/workflows': { json: { items: [] } },
++    'GET /api/v1/projects/:key/public-shares': { json: { items: [] } },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/workspaces/:workspace/access-manifest': { json: { items: [] } },
++    'GET /api/v1/issues': { json: { items: issuesKan, total: Array.isArray(issuesKan) ? issuesKan.length : 0 } },
++    'PUT /api/v1/users/me/project-order': (req) => {
++      const body = req.body as { project_keys?: string[] } | undefined;
++      const keys = Array.isArray(body?.project_keys) ? body.project_keys : [];
++      state.putHistory.push(keys);
++      const byKey = new Map(state.projects.map((p) => [p.identifier, p]));
++      const next: ProjectItem[] = [];
++      for (const k of keys) {
++        const found = byKey.get(k);
++        if (found) {
++          next.push(found);
++          byKey.delete(k);
++        }
++      }
++      for (const rem of byKey.values()) {
++        next.push(rem);
++      }
++      state.projects = next;
++      return { json: { project_keys: keys } };
++    },
++  };
++}
++
++async function applyTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
++  await page.evaluate((t) => {
++    localStorage.setItem('kb.theme', t);
++    localStorage.setItem('kb:theme', t);
++    document.documentElement.dataset.theme = t;
++    document.documentElement.setAttribute('data-theme', t);
++  }, theme);
++  await page.waitForTimeout(100);
++}
++
++async function getCardOrder(page: Page): Promise<string[]> {
++  return page.evaluate(() =>
++    Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workspace-projects-grid"] article')).map(
++      (el) => el.getAttribute('data-project-key') ?? '',
++    ),
++  );
++}
++
++test.describe('KAN-633: Top-right reorder controls and mobile touch drag', () => {
++  test('desktop 1440x900 light and dark preserves left alignment and hides mobile arrows', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    const state = { projects: createInitialProjects(), putHistory: [] as string[][] };
++    await mockApi(page, buildHandlers(state));
++
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++
++    const desktopAudit = await page.evaluate(() => {
++      const card = document.querySelector<HTMLElement>('[data-testid="project-card-KAN"]');
++      const identity = card?.querySelector<HTMLElement>('.kb-project-card-identity');
++      const avatar = card?.querySelector<HTMLElement>('[data-testid="project-card-avatar-KAN"]');
++      const desc = card?.querySelector<HTMLElement>('.kb-project-card-desc');
++      const links = card?.querySelector<HTMLElement>('.kb-project-card-links');
++      const controls = card?.querySelector<HTMLElement>('.kb-project-card-reorder-controls');
++      const handle = card?.querySelector<HTMLElement>('[data-testid="project-card-drag-handle-KAN"]');
++      const upBtn = card?.querySelector<HTMLElement>('[data-testid="project-card-move-up-KAN"]');
++      const downBtn = card?.querySelector<HTMLElement>('[data-testid="project-card-move-down-KAN"]');
++      const inlineStyles = document.querySelectorAll(
++        '.kb-project-card[style], .kb-project-card-reorder-controls[style], .kb-project-card-drag-handle[style]',
++      ).length;
++
++      const cardRect = card?.getBoundingClientRect();
++      const avatarRect = avatar?.getBoundingClientRect();
++      const descRect = desc?.getBoundingClientRect();
++      const linksRect = links?.getBoundingClientRect();
++      const controlsRect = controls?.getBoundingClientRect();
++
++      return {
++        handleInsideIdentity: Boolean(identity?.querySelector('.kb-project-card-drag-handle')),
++        handleInsideControls: Boolean(controls?.querySelector('.kb-project-card-drag-handle')),
++        upHidden: upBtn ? window.getComputedStyle(upBtn).display === 'none' : false,
++        downHidden: downBtn ? window.getComputedStyle(downBtn).display === 'none' : false,
++        handleTouchAction: handle ? window.getComputedStyle(handle).touchAction : '',
++        leftAxisAligned:
++          avatarRect && descRect && linksRect
++            ? Math.abs(avatarRect.left - descRect.left) <= 1.5 &&
++              Math.abs(avatarRect.left - linksRect.left) <= 1.5
++            : false,
++        controlsTopRight:
++          cardRect && controlsRect
++            ? controlsRect.right >= cardRect.left + cardRect.width * 0.7 &&
++              controlsRect.top <= cardRect.top + 48
++            : false,
++        inlineStyles,
++        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
++      };
++    });
++
++    expect(desktopAudit).toEqual({
++      handleInsideIdentity: false,
++      handleInsideControls: true,
++      upHidden: true,
++      downHidden: true,
++      handleTouchAction: 'none',
++      leftAxisAligned: true,
++      controlsTopRight: true,
++      inlineStyles: 0,
++      horizontalOverflow: false,
++    });
++
++    await applyTheme(page, 'light');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-desktop-light-1440x900.png'),
++    });
++
++    await applyTheme(page, 'dark');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-desktop-dark-1440x900.png'),
++    });
++
++    // Clicking card description still navigates via stretched link (unlike clicking drag handle)
++    await page.locator('[data-testid="project-card-drag-handle-KAN"]').click();
++    await expect(page).toHaveURL(/\/$/);
++    const descBox = await page
++      .locator('[data-testid="project-card-KAN"] .kb-project-card-desc')
++      .boundingBox();
++    expect(descBox).not.toBeNull();
++    if (descBox) {
++      await page.mouse.click(descBox.x + descBox.width / 2, descBox.y + descBox.height / 2);
++    }
++    await expect(page).toHaveURL(/\/projects\/KAN\/(?:board|issues\?layout=board)/);
++  });
++
++  test('tablet 768x1024 renders 44px compact reorder controls cleanly', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'tablet-portrait') {
++      test.skip();
++    }
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    const state = { projects: createInitialProjects(), putHistory: [] as string[][] };
++    await mockApi(page, buildHandlers(state));
++
++    await page.setViewportSize({ width: 768, height: 1024 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++
++    const tabletMetrics = await page.evaluate(() => {
++      const upBtn = document.querySelector<HTMLElement>('[data-testid="project-card-move-up-KAN"]');
++      const downBtn = document.querySelector<HTMLElement>('[data-testid="project-card-move-down-KAN"]');
++      const handle = document.querySelector<HTMLElement>('[data-testid="project-card-drag-handle-KAN"]');
++      const upRect = upBtn?.getBoundingClientRect();
++      const downRect = downBtn?.getBoundingClientRect();
++      const handleRect = handle?.getBoundingClientRect();
++      return {
++        upVisible: upBtn ? window.getComputedStyle(upBtn).display !== 'none' : false,
++        upSizeOk: Boolean(upRect && upRect.width >= 43.9 && upRect.height >= 43.9),
++        downSizeOk: Boolean(downRect && downRect.width >= 43.9 && downRect.height >= 43.9),
++        handleSizeOk: Boolean(handleRect && handleRect.width >= 43.9 && handleRect.height >= 43.9),
++        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
++      };
++    });
++
++    expect(tabletMetrics).toEqual({
++      upVisible: true,
++      upSizeOk: true,
++      downSizeOk: true,
++      handleSizeOk: true,
++      horizontalOverflow: false,
++    });
++
++    await applyTheme(page, 'light');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-tablet-768x1024.png'),
++    });
++  });
++
++  test('mobile 390x844 hasTouch supports compact 44px controls, touch-drag reorder, reload persistence, and dark mode', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'mobile') {
++      test.skip();
++    }
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++    const state = { projects: createInitialProjects(), putHistory: [] as string[][] };
++    await mockApi(page, buildHandlers(state));
++
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.goto('/');
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++
++    expect(await getCardOrder(page)).toEqual(['GATELAB', 'KAN', 'OPS']);
++
++    // Validate 44px hit targets, touch-action isolation, left alignment, and no overflow
++    const mobileAudit = await page.evaluate(() => {
++      const card = document.querySelector<HTMLElement>('[data-testid="project-card-KAN"]');
++      const avatar = card?.querySelector<HTMLElement>('[data-testid="project-card-avatar-KAN"]');
++      const desc = card?.querySelector<HTMLElement>('.kb-project-card-desc');
++      const handle = card?.querySelector<HTMLElement>('[data-testid="project-card-drag-handle-KAN"]');
++      const upBtn = card?.querySelector<HTMLElement>('[data-testid="project-card-move-up-KAN"]');
++      const downBtn = card?.querySelector<HTMLElement>('[data-testid="project-card-move-down-KAN"]');
++      const upRect = upBtn?.getBoundingClientRect();
++      const downRect = downBtn?.getBoundingClientRect();
++      const handleRect = handle?.getBoundingClientRect();
++      const avatarRect = avatar?.getBoundingClientRect();
++      const descRect = desc?.getBoundingClientRect();
++
++      return {
++        upSizeOk: Boolean(upRect && upRect.width >= 43.9 && upRect.height >= 43.9),
++        downSizeOk: Boolean(downRect && downRect.width >= 43.9 && downRect.height >= 43.9),
++        handleSizeOk: Boolean(handleRect && handleRect.width >= 43.9 && handleRect.height >= 43.9),
++        handleTouchAction: handle ? window.getComputedStyle(handle).touchAction : '',
++        cardTouchActionNotNone: card ? window.getComputedStyle(card).touchAction !== 'none' : false,
++        leftAxisAligned:
++          avatarRect && descRect ? Math.abs(avatarRect.left - descRect.left) <= 1.5 : false,
++        gatelabUpDisabled:
++          document.querySelector<HTMLButtonElement>('[data-testid="project-card-move-up-GATELAB"]')
++            ?.disabled === true,
++        opsDownDisabled:
++          document.querySelector<HTMLButtonElement>('[data-testid="project-card-move-down-OPS"]')
++            ?.disabled === true,
++        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
++      };
++    });
++
++    expect(mobileAudit).toEqual({
++      upSizeOk: true,
++      downSizeOk: true,
++      handleSizeOk: true,
++      handleTouchAction: 'none',
++      cardTouchActionNotNone: true,
++      leftAxisAligned: true,
++      gatelabUpDisabled: true,
++      opsDownDisabled: true,
++      horizontalOverflow: false,
++    });
++
++    // Tapping disabled boundary button and pill padding never triggers stretched link navigation
++    const gatelabUpBox = await page
++      .locator('[data-testid="project-card-move-up-GATELAB"]')
++      .boundingBox();
++    expect(gatelabUpBox).not.toBeNull();
++    if (gatelabUpBox) {
++      await page.touchscreen.tap(
++        gatelabUpBox.x + gatelabUpBox.width / 2,
++        gatelabUpBox.y + gatelabUpBox.height / 2,
++      );
++    }
++    const controlsBox = await page
++      .locator('[data-testid="project-card-reorder-controls-KAN"]')
++      .boundingBox();
++    expect(controlsBox).not.toBeNull();
++    if (controlsBox) {
++      await page.touchscreen.tap(controlsBox.x + 2, controlsBox.y + controlsBox.height / 2);
++    }
++    await expect(page).toHaveURL(/\/$/);
++
++    await applyTheme(page, 'light');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-mobile-before-light-390x844.png'),
++    });
++
++    // Real trusted Chromium touch-drag via CDP Input.dispatchTouchEvent on KAN handle -> GATELAB upper half
++    const kanHandleBox = await page
++      .locator('[data-testid="project-card-drag-handle-KAN"]')
++      .boundingBox();
++    const gatelabCardBox = await page
++      .locator('[data-testid="project-card-GATELAB"]')
++      .boundingBox();
++    expect(kanHandleBox).not.toBeNull();
++    expect(gatelabCardBox).not.toBeNull();
++
++    if (kanHandleBox && gatelabCardBox) {
++      const startX = Math.round(kanHandleBox.x + kanHandleBox.width / 2);
++      const startY = Math.round(kanHandleBox.y + kanHandleBox.height / 2);
++      const targetX = Math.round(gatelabCardBox.x + gatelabCardBox.width / 2);
++      const targetY = Math.round(gatelabCardBox.y + gatelabCardBox.height * 0.25);
++
++      const cdp = await page.context().newCDPSession(page);
++      await cdp.send('Input.dispatchTouchEvent', {
++        type: 'touchStart',
++        touchPoints: [{ x: startX, y: startY, id: 1 }],
++      });
++      await cdp.send('Input.dispatchTouchEvent', {
++        type: 'touchMove',
++        touchPoints: [{ x: Math.round((startX + targetX) / 2), y: Math.round((startY + targetY) / 2), id: 1 }],
++      });
++      await cdp.send('Input.dispatchTouchEvent', {
++        type: 'touchMove',
++        touchPoints: [{ x: targetX, y: targetY, id: 1 }],
++      });
++
++      await expect(page.locator('[data-testid="project-card-KAN"]')).toHaveClass(
++        /kb-project-card--dragging/,
++      );
++      await expect(page.locator('[data-testid="project-card-GATELAB"]')).toHaveClass(
++        /kb-project-card--drop-before/,
++      );
++
++      await page.screenshot({
++        path: resolve(SCREENSHOTS_DIR, 'home-reorder-mobile-active-drag-390x844.png'),
++      });
++
++      await cdp.send('Input.dispatchTouchEvent', {
++        type: 'touchEnd',
++        touchPoints: [],
++      });
++    }
++
++    await expect
++      .poll(async () => getCardOrder(page))
++      .toEqual(['KAN', 'GATELAB', 'OPS']);
++    expect(state.putHistory).toEqual([['KAN', 'GATELAB', 'OPS']]);
++
++    // Reload page and confirm persisted order survives
++    await page.reload();
++    await expect(page.locator('[data-testid="project-card-KAN"]')).toBeVisible();
++    expect(await getCardOrder(page)).toEqual(['KAN', 'GATELAB', 'OPS']);
++    await applyTheme(page, 'light');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-mobile-after-reload-light-390x844.png'),
++    });
++
++    // Dark mode mobile check + compact Down button tap on KAN
++    await applyTheme(page, 'dark');
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'home-reorder-mobile-dark-390x844.png'),
++    });
++
++    const kanDownBox = await page
++      .locator('[data-testid="project-card-move-down-KAN"]')
++      .boundingBox();
++    expect(kanDownBox).not.toBeNull();
++    if (kanDownBox) {
++      await page.touchscreen.tap(
++        kanDownBox.x + kanDownBox.width / 2,
++        kanDownBox.y + kanDownBox.height / 2,
++      );
++    }
++    await expect
++      .poll(async () => getCardOrder(page))
++      .toEqual(['GATELAB', 'KAN', 'OPS']);
++
++    // Check narrow 360px viewport overflow
++    await page.setViewportSize({ width: 360, height: 800 });
++    const overflow360 = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(overflow360).toBe(false);
++  });
++});
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index a6316496..8f6b9f22 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -269,7 +269,7 @@
+ 
+ .kb-project-card-drag-handle {
+   position: relative;
+-  z-index: 2;
++  z-index: 3;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+@@ -277,11 +277,15 @@
+   height: 28px;
+   padding: 0;
+   border: 1px solid transparent;
+-  border-radius: var(--radius-sm);
++  border-radius: 9999px;
+   background: transparent;
+   color: var(--fg-muted);
+   cursor: grab;
+   flex-shrink: 0;
++  touch-action: none;
++  user-select: none;
++  -webkit-user-select: none;
++  -webkit-touch-callout: none;
+   transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+ }
+ 
+@@ -301,32 +305,49 @@
+   cursor: grabbing;
+ }
+ 
+-.kb-project-card-touch-reorder {
+-  display: none;
+-  flex-wrap: wrap;
+-  gap: 6px;
++.kb-project-card-header-actions {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  flex-shrink: 0;
++}
++
++.kb-project-card-reorder-controls {
+   position: relative;
+-  z-index: 2;
++  z-index: 3;
++  display: inline-flex;
++  align-items: center;
++  gap: 2px;
++  padding: 2px;
++  border-radius: 9999px;
++  background: var(--bg-surface-raised);
++  border: 1px solid var(--border-subtle);
++  flex-shrink: 0;
+ }
+ 
+ .kb-project-card-touch-btn {
+   position: relative;
+-  z-index: 2;
++  z-index: 3;
++  display: none;
++  align-items: center;
++  justify-content: center;
++  width: 44px;
++  height: 44px;
++  min-width: 44px;
+   min-height: 44px;
+-  padding: 6px 10px;
+-  border-radius: var(--radius-sm);
+-  border: 1px solid var(--border-subtle);
+-  background: var(--bg-surface-raised);
++  padding: 0;
++  border-radius: 9999px;
++  border: 1px solid transparent;
++  background: transparent;
+   color: var(--fg-primary);
+-  font-size: 12px;
+-  font-weight: 600;
+   cursor: pointer;
+-  transition: background-color 0.15s ease, border-color 0.15s ease;
++  flex-shrink: 0;
++  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+ }
+ 
+ .kb-project-card-touch-btn:hover:not(:disabled) {
+   background-color: var(--bg-hover);
+-  border-color: var(--border-strong);
++  border-color: var(--border-subtle);
+ }
+ 
+ .kb-project-card-touch-btn:focus-visible {
+@@ -335,7 +356,7 @@
+ }
+ 
+ .kb-project-card-touch-btn:disabled {
+-  opacity: 0.45;
++  opacity: 0.4;
+   cursor: not-allowed;
+ }
+ 
+@@ -351,7 +372,7 @@
+ 
+ .kb-project-card-header {
+   display: flex;
+-  align-items: center;
++  align-items: flex-start;
+   justify-content: space-between;
+   gap: 10px;
+   margin-bottom: 8px;
+@@ -362,6 +383,7 @@
+   align-items: center;
+   gap: 10px;
+   min-width: 0;
++  flex: 1 1 auto;
+ }
+ 
+ .kb-project-card-title {
+@@ -371,7 +393,7 @@
+   line-height: 1.3;
+   color: var(--fg-primary);
+   min-width: 0;
+-  overflow-wrap: anywhere;
++  overflow-wrap: break-word;
+ }
+ 
+ .kb-project-card-stretched-link {
+@@ -440,7 +462,7 @@
+   background-color: var(--bg-hover);
+ }
+ 
+-@media (max-width: 767px), (pointer: coarse) {
++@media (max-width: 1024px), (pointer: coarse), (any-pointer: coarse) {
+   .kb-project-card-primary-link,
+   .kb-project-card-secondary-link {
+     min-height: 44px;
+@@ -448,6 +470,12 @@
+     align-items: center;
+   }
+ 
++  .kb-project-card-header-actions {
++    flex-direction: column-reverse;
++    align-items: flex-end;
++    gap: 6px;
++  }
++
+   .kb-project-card-drag-handle {
+     min-width: 44px;
+     min-height: 44px;
+@@ -455,10 +483,12 @@
+     height: 44px;
+   }
+ 
+-  .kb-project-card-touch-reorder {
+-    display: flex;
++  .kb-project-card-touch-btn {
++    display: inline-flex;
+   }
++}
+ 
++@media (max-width: 767px) {
+   .kb-project-card--drop-before {
+     box-shadow: inset 0 3px 0 0 var(--accent-primary), 0 0 0 2px var(--border-accent-subtle);
+   }
+diff --git a/kanban/web/src/app/WorkspaceProjectCard.tsx b/kanban/web/src/app/WorkspaceProjectCard.tsx
+index 48b15b6c..6a835177 100644
+--- a/kanban/web/src/app/WorkspaceProjectCard.tsx
++++ b/kanban/web/src/app/WorkspaceProjectCard.tsx
+@@ -1,12 +1,13 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ /**
+- * Draggable, keyboard- and touch-reorderable Workspace Home Project Card (KAN-623).
+- * Uses @atlaskit/pragmatic-drag-and-drop/element/adapter with an isolated 6-dot grip handle
+- * that never triggers stretched-link navigation.
++ * Draggable, keyboard- and touch-reorderable Workspace Home Project Card (KAN-623, KAN-633).
++ * Uses @atlaskit/pragmatic-drag-and-drop/element/adapter for desktop pointer/mouse DnD
++ * plus native Pointer Events on the top-right 6-dot handle for mobile/pen touch-drag
++ * and compact 44px up/down reorder buttons that never trigger stretched-link navigation.
+  */
+ 
+-import React, { useEffect, useRef, type JSX } from 'react';
++import React, { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+ import { Link } from 'react-router';
+ import {
+   draggable,
+@@ -25,6 +26,78 @@ export type WorkspaceHomeProject = CreatedProject & {
+ 
+ export const WORKSPACE_PROJECT_CARD_DND_TYPE = 'workspace-project-card';
+ 
++const TOUCH_DRAG_THRESHOLD_PX = 6;
++const AUTO_SCROLL_EDGE_PX = 56;
++const AUTO_SCROLL_MAX_STEP_PX = 16;
++
++interface TouchDragSession {
++  pointerId: number;
++  startX: number;
++  startY: number;
++  activated: boolean;
++  activeTargetKey: string | null;
++  activeEdge: ProjectDropEdge | null;
++}
++
++function isTouchOrPenPointer(pointerType: string): boolean {
++  return pointerType === 'touch' || pointerType === 'pen';
++}
++
++function findDropTargetCard(
++  clientX: number,
++  clientY: number,
++  sourceKey: string,
++): { card: HTMLElement; targetKey: string } | null {
++  if (typeof document.elementFromPoint === 'function') {
++    const el = document.elementFromPoint(clientX, clientY);
++    const directCard = el?.closest('[data-project-key]') as HTMLElement | null;
++    const directKey = directCard?.getAttribute('data-project-key');
++    if (directCard && directKey && directKey !== sourceKey) {
++      return { card: directCard, targetKey: directKey };
++    }
++  }
++
++  const cards = document.querySelectorAll<HTMLElement>('[data-project-key]');
++  for (const card of cards) {
++    const key = card.getAttribute('data-project-key');
++    if (!key || key === sourceKey) {
++      continue;
++    }
++    const rect = card.getBoundingClientRect();
++    if (
++      rect.width > 0 &&
++      rect.height > 0 &&
++      clientX >= rect.left &&
++      clientX <= rect.right &&
++      clientY >= rect.top &&
++      clientY <= rect.bottom
++    ) {
++      return { card, targetKey: key };
++    }
++  }
++
++  return null;
++}
++
++function autoScrollCanvasNearEdges(cardEl: HTMLElement | null, clientY: number): void {
++  const scrollEl = cardEl?.closest('.kb-main-canvas') as HTMLElement | null;
++  if (!scrollEl) {
++    return;
++  }
++  const rect = scrollEl.getBoundingClientRect();
++  if (rect.height <= 0) {
++    return;
++  }
++  if (clientY < rect.top + AUTO_SCROLL_EDGE_PX) {
++    const ratio = Math.min(1, Math.max(0.15, (rect.top + AUTO_SCROLL_EDGE_PX - clientY) / AUTO_SCROLL_EDGE_PX));
++    scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop - Math.ceil(ratio * AUTO_SCROLL_MAX_STEP_PX));
++  } else if (clientY > rect.bottom - AUTO_SCROLL_EDGE_PX) {
++    const ratio = Math.min(1, Math.max(0.15, (clientY - (rect.bottom - AUTO_SCROLL_EDGE_PX)) / AUTO_SCROLL_EDGE_PX));
++    const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
++    scrollEl.scrollTop = Math.min(maxScroll, scrollEl.scrollTop + Math.ceil(ratio * AUTO_SCROLL_MAX_STEP_PX));
++  }
++}
++
+ export interface WorkspaceProjectCardProps {
+   proj: WorkspaceHomeProject;
+   index: number;
+@@ -36,6 +109,8 @@ export interface WorkspaceProjectCardProps {
+   dropEdge: ProjectDropEdge | null;
+   onDropEdgeChange: (projectKey: string, edge: ProjectDropEdge | null) => void;
+   onMoveAction: (projectKey: string, action: ProjectMoveAction) => void;
++  onDragStateChange?: ((projectKey: string, dragging: boolean) => void) | undefined;
++  onReorderDrop?: ((sourceKey: string, targetKey: string, edge: ProjectDropEdge) => void) | undefined;
+   registerHandleRef: (projectKey: string, el: HTMLButtonElement | null) => void;
+   draggableFactory?: typeof draggable | undefined;
+   dropTargetFactory?: typeof dropTargetForElements | undefined;
+@@ -72,12 +147,16 @@ export function WorkspaceProjectCard({
+   dropEdge,
+   onDropEdgeChange,
+   onMoveAction,
++  onDragStateChange,
++  onReorderDrop,
+   registerHandleRef,
+   draggableFactory = draggable,
+   dropTargetFactory = dropTargetForElements,
+ }: WorkspaceProjectCardProps): JSX.Element {
+   const cardRef = useRef<HTMLElement | null>(null);
+   const handleRef = useRef<HTMLButtonElement | null>(null);
++  const touchDragRef = useRef<TouchDragSession | null>(null);
++  const [localTouchDragging, setLocalTouchDragging] = useState(false);
+ 
+   useEffect(() => {
+     const cardEl = cardRef.current;
+@@ -128,11 +207,129 @@ export function WorkspaceProjectCard({
+       cleanupDraggable();
+       cleanupDropTarget();
+     };
+-  }, [proj.identifier, index, onDropEdgeChange, draggableFactory, dropTargetFactory]);
++  }, [proj.identifier, index, total, onDropEdgeChange, draggableFactory, dropTargetFactory]);
++
++  useEffect(() => {
++    return () => {
++      const session = touchDragRef.current;
++      if (session?.activeTargetKey) {
++        onDropEdgeChange(session.activeTargetKey, null);
++      }
++      if (session?.activated) {
++        onDragStateChange?.(proj.identifier, false);
++      }
++      touchDragRef.current = null;
++    };
++  }, [proj.identifier, onDropEdgeChange, onDragStateChange]);
++
++  const finishTouchDrag = useCallback(
++    (e: React.PointerEvent<HTMLButtonElement>, commit: boolean): void => {
++      const session = touchDragRef.current;
++      if (session?.pointerId !== e.pointerId) {
++        return;
++      }
++      touchDragRef.current = null;
++
++      try {
++        if (
++          typeof e.currentTarget.hasPointerCapture === 'function' &&
++          e.currentTarget.hasPointerCapture(e.pointerId)
++        ) {
++          e.currentTarget.releasePointerCapture(e.pointerId);
++        }
++      } catch {
++        // Ignore release errors when pointer capture was already cleared
++      }
++
++      if (session.activeTargetKey) {
++        onDropEdgeChange(session.activeTargetKey, null);
++      }
++
++      if (session.activated) {
++        e.preventDefault();
++        e.stopPropagation();
++        setLocalTouchDragging(false);
++        onDragStateChange?.(proj.identifier, false);
++        if (commit && session.activeTargetKey && session.activeEdge) {
++          onReorderDrop?.(proj.identifier, session.activeTargetKey, session.activeEdge);
++        }
++      }
++    },
++    [proj.identifier, onDropEdgeChange, onDragStateChange, onReorderDrop],
++  );
++
++  const handlePointerDown = useCallback(
++    (e: React.PointerEvent<HTMLButtonElement>): void => {
++      e.stopPropagation();
++      if (!isTouchOrPenPointer(e.pointerType) || total <= 1 || !e.isPrimary) {
++        return;
++      }
++      try {
++        if (typeof e.currentTarget.setPointerCapture === 'function') {
++          e.currentTarget.setPointerCapture(e.pointerId);
++        }
++      } catch {
++        // Ignore capture errors in headless or synthetic test environments
++      }
++      touchDragRef.current = {
++        pointerId: e.pointerId,
++        startX: e.clientX,
++        startY: e.clientY,
++        activated: false,
++        activeTargetKey: null,
++        activeEdge: null,
++      };
++    },
++    [total],
++  );
++
++  const handlePointerMove = useCallback(
++    (e: React.PointerEvent<HTMLButtonElement>): void => {
++      const session = touchDragRef.current;
++      if (session?.pointerId !== e.pointerId) {
++        return;
++      }
++
++      if (!session.activated) {
++        const dist = Math.hypot(e.clientX - session.startX, e.clientY - session.startY);
++        if (dist < TOUCH_DRAG_THRESHOLD_PX) {
++          return;
++        }
++        session.activated = true;
++        setLocalTouchDragging(true);
++        onDragStateChange?.(proj.identifier, true);
++      }
++
++      e.preventDefault();
++      e.stopPropagation();
++      autoScrollCanvasNearEdges(cardRef.current, e.clientY);
++
++      const hit = findDropTargetCard(e.clientX, e.clientY, proj.identifier);
++      if (!hit) {
++        if (session.activeTargetKey !== null) {
++          onDropEdgeChange(session.activeTargetKey, null);
++          session.activeTargetKey = null;
++          session.activeEdge = null;
++        }
++        return;
++      }
++
++      const edge = computeProjectCardDropEdge(hit.card, e.clientX, e.clientY);
++      if (session.activeTargetKey && session.activeTargetKey !== hit.targetKey) {
++        onDropEdgeChange(session.activeTargetKey, null);
++      }
++      if (session.activeTargetKey !== hit.targetKey || session.activeEdge !== edge) {
++        session.activeTargetKey = hit.targetKey;
++        session.activeEdge = edge;
++        onDropEdgeChange(hit.targetKey, edge);
++      }
++    },
++    [proj.identifier, onDragStateChange, onDropEdgeChange],
++  );
+ 
+   const cardClasses = [
+     'kb-project-card',
+-    isDragging ? 'kb-project-card--dragging' : '',
++    isDragging || localTouchDragging ? 'kb-project-card--dragging' : '',
+     dropEdge === 'before' ? 'kb-project-card--drop-before' : '',
+     dropEdge === 'after' ? 'kb-project-card--drop-after' : '',
+   ]
+@@ -149,61 +346,6 @@ export function WorkspaceProjectCard({
+       <div>
+         <div className="kb-project-card-header">
+           <div className="kb-project-card-identity">
+-            <button
+-              ref={(el) => {
+-                handleRef.current = el;
+-                registerHandleRef(proj.identifier, el);
+-              }}
+-              type="button"
+-              className="kb-project-card-drag-handle"
+-              data-testid={`project-card-drag-handle-${proj.identifier}`}
+-              aria-label={`Reorder ${proj.name}, position ${String(index + 1)} of ${String(total)}. Use Arrow keys or Home to move.`}
+-              title="Drag to reorder or use Arrow keys / Home"
+-              onClick={(e) => {
+-                e.preventDefault();
+-                e.stopPropagation();
+-              }}
+-              onMouseDown={(e) => {
+-                e.stopPropagation();
+-              }}
+-              onPointerDown={(e) => {
+-                e.stopPropagation();
+-              }}
+-              onKeyDown={(e) => {
+-                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+-                  e.preventDefault();
+-                  e.stopPropagation();
+-                  onMoveAction(proj.identifier, 'earlier');
+-                } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+-                  e.preventDefault();
+-                  e.stopPropagation();
+-                  onMoveAction(proj.identifier, 'later');
+-                } else if (e.key === 'Home') {
+-                  e.preventDefault();
+-                  e.stopPropagation();
+-                  onMoveAction(proj.identifier, 'top');
+-                } else if (e.key === 'End') {
+-                  e.preventDefault();
+-                  e.stopPropagation();
+-                  onMoveAction(proj.identifier, 'bottom');
+-                }
+-              }}
+-            >
+-              <svg
+-                aria-hidden="true"
+-                width="14"
+-                height="14"
+-                viewBox="0 0 14 14"
+-                fill="currentColor"
+-              >
+-                <circle cx="4.5" cy="3" r="1.25" />
+-                <circle cx="9.5" cy="3" r="1.25" />
+-                <circle cx="4.5" cy="7" r="1.25" />
+-                <circle cx="9.5" cy="7" r="1.25" />
+-                <circle cx="4.5" cy="11" r="1.25" />
+-                <circle cx="9.5" cy="11" r="1.25" />
+-              </svg>
+-            </button>
+             <EntityAvatar
+               name={proj.name}
+               identifier={proj.identifier}
+@@ -222,9 +364,139 @@ export function WorkspaceProjectCard({
+               </Link>
+             </h2>
+           </div>
+-          <span className="kb-project-card-key">
+-            {proj.identifier}
+-          </span>
++          <div className="kb-project-card-header-actions">
++            <span className="kb-project-card-key">
++              {proj.identifier}
++            </span>
++            {total > 1 && (
++              <div
++                className="kb-project-card-reorder-controls"
++                role="group"
++                aria-label={`Reorder ${proj.name}`}
++                data-testid={`project-card-reorder-controls-${proj.identifier}`}
++                onClick={(e) => {
++                  e.preventDefault();
++                  e.stopPropagation();
++                }}
++                onPointerDown={(e) => {
++                  e.stopPropagation();
++                }}
++              >
++                <button
++                  type="button"
++                  className="kb-project-card-touch-btn"
++                  data-testid={`project-card-move-up-${proj.identifier}`}
++                  aria-label={`Move ${proj.name} up`}
++                  disabled={index === 0}
++                  onClick={(e) => {
++                    e.preventDefault();
++                    e.stopPropagation();
++                    onMoveAction(proj.identifier, 'earlier');
++                  }}
++                >
++                  <svg
++                    aria-hidden="true"
++                    width="16"
++                    height="16"
++                    viewBox="0 0 16 16"
++                    fill="none"
++                    stroke="currentColor"
++                    strokeWidth="1.75"
++                    strokeLinecap="round"
++                    strokeLinejoin="round"
++                  >
++                    <path d="M4 10l4-4 4 4" />
++                  </svg>
++                </button>
++                <button
++                  type="button"
++                  className="kb-project-card-touch-btn"
++                  data-testid={`project-card-move-down-${proj.identifier}`}
++                  aria-label={`Move ${proj.name} down`}
++                  disabled={index === total - 1}
++                  onClick={(e) => {
++                    e.preventDefault();
++                    e.stopPropagation();
++                    onMoveAction(proj.identifier, 'later');
++                  }}
++                >
++                  <svg
++                    aria-hidden="true"
++                    width="16"
++                    height="16"
++                    viewBox="0 0 16 16"
++                    fill="none"
++                    stroke="currentColor"
++                    strokeWidth="1.75"
++                    strokeLinecap="round"
++                    strokeLinejoin="round"
++                  >
++                    <path d="M4 6l4 4 4-4" />
++                  </svg>
++                </button>
++                <button
++                  ref={(el) => {
++                    handleRef.current = el;
++                    registerHandleRef(proj.identifier, el);
++                  }}
++                  type="button"
++                  className="kb-project-card-drag-handle"
++                  data-testid={`project-card-drag-handle-${proj.identifier}`}
++                  aria-label={`Reorder ${proj.name}, position ${String(index + 1)} of ${String(total)}. Use Arrow keys or Home to move.`}
++                  title="Drag to reorder or use Arrow keys / Home"
++                  onClick={(e) => {
++                    e.preventDefault();
++                    e.stopPropagation();
++                  }}
++                  onMouseDown={(e) => {
++                    e.stopPropagation();
++                  }}
++                  onPointerDown={handlePointerDown}
++                  onPointerMove={handlePointerMove}
++                  onPointerUp={(e) => {
++                    finishTouchDrag(e, true);
++                  }}
++                  onPointerCancel={(e) => {
++                    finishTouchDrag(e, false);
++                  }}
++                  onKeyDown={(e) => {
++                    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
++                      e.preventDefault();
++                      e.stopPropagation();
++                      onMoveAction(proj.identifier, 'earlier');
++                    } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
++                      e.preventDefault();
++                      e.stopPropagation();
++                      onMoveAction(proj.identifier, 'later');
++                    } else if (e.key === 'Home') {
++                      e.preventDefault();
++                      e.stopPropagation();
++                      onMoveAction(proj.identifier, 'top');
++                    } else if (e.key === 'End') {
++                      e.preventDefault();
++                      e.stopPropagation();
++                      onMoveAction(proj.identifier, 'bottom');
++                    }
++                  }}
++                >
++                  <svg
++                    aria-hidden="true"
++                    width="14"
++                    height="14"
++                    viewBox="0 0 14 14"
++                    fill="currentColor"
++                  >
++                    <circle cx="4.5" cy="3" r="1.25" />
++                    <circle cx="9.5" cy="3" r="1.25" />
++                    <circle cx="4.5" cy="7" r="1.25" />
++                    <circle cx="9.5" cy="7" r="1.25" />
++                    <circle cx="4.5" cy="11" r="1.25" />
++                    <circle cx="9.5" cy="11" r="1.25" />
++                  </svg>
++                </button>
++              </div>
++            )}
++          </div>
+         </div>
+         <p className="kb-project-card-desc">
+           {proj.description_markdown && proj.description_markdown.length > 0
+@@ -233,55 +505,6 @@ export function WorkspaceProjectCard({
+         </p>
+       </div>
+ 
+-      {total > 1 && (
+-        <div
+-          className="kb-project-card-touch-reorder"
+-          role="group"
+-          aria-label={`Reorder ${proj.name}`}
+-          data-testid={`project-card-touch-reorder-${proj.identifier}`}
+-        >
+-          <button
+-            type="button"
+-            className="kb-project-card-touch-btn"
+-            data-testid={`project-card-move-top-${proj.identifier}`}
+-            disabled={index === 0}
+-            onClick={(e) => {
+-              e.preventDefault();
+-              e.stopPropagation();
+-              onMoveAction(proj.identifier, 'top');
+-            }}
+-          >
+-            Move to top
+-          </button>
+-          <button
+-            type="button"
+-            className="kb-project-card-touch-btn"
+-            data-testid={`project-card-move-earlier-${proj.identifier}`}
+-            disabled={index === 0}
+-            onClick={(e) => {
+-              e.preventDefault();
+-              e.stopPropagation();
+-              onMoveAction(proj.identifier, 'earlier');
+-            }}
+-          >
+-            Move earlier
+-          </button>
+-          <button
+-            type="button"
+-            className="kb-project-card-touch-btn"
+-            data-testid={`project-card-move-later-${proj.identifier}`}
+-            disabled={index === total - 1}
+-            onClick={(e) => {
+-              e.preventDefault();
+-              e.stopPropagation();
+-              onMoveAction(proj.identifier, 'later');
+-            }}
+-          >
+-            Move later
+-          </button>
+-        </div>
+-      )}
+-
+       <div className="kb-project-card-links">
+         <Link
+           to={`/projects/${proj.identifier}/issues`}
+diff --git a/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+index d728ff9b..677c3190 100644
+--- a/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
++++ b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+@@ -268,6 +268,12 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
+     expect(screen.queryByText('Custom Fields')).toBeNull();
+     expect(screen.getByText('Settings')).toBeDefined();
+ 
++    // Top-right layout: drag handle lives in .kb-project-card-reorder-controls, NOT inside .kb-project-card-identity
++    const identity = card.querySelector('.kb-project-card-identity');
++    const controls = screen.getByTestId('project-card-reorder-controls-KAN');
++    expect(identity?.querySelector('[data-testid="project-card-drag-handle-KAN"]')).toBeNull();
++    expect(controls.querySelector('[data-testid="project-card-drag-handle-KAN"]')).not.toBeNull();
++
+     // Drag handle click/mousedown/pointerdown must NOT navigate
+     const handle = screen.getByTestId('project-card-drag-handle-KAN');
+     fireEvent.pointerDown(handle);
+@@ -289,13 +295,16 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
+     expect(onMoveAction).toHaveBeenNthCalledWith(5, 'KAN', 'top');
+     expect(onMoveAction).toHaveBeenNthCalledWith(6, 'KAN', 'bottom');
+ 
+-    // 1-tap touch reorder buttons must NOT navigate
+-    fireEvent.click(screen.getByTestId('project-card-move-top-KAN'));
+-    fireEvent.click(screen.getByTestId('project-card-move-earlier-KAN'));
+-    fireEvent.click(screen.getByTestId('project-card-move-later-KAN'));
+-    expect(onMoveAction).toHaveBeenNthCalledWith(7, 'KAN', 'top');
+-    expect(onMoveAction).toHaveBeenNthCalledWith(8, 'KAN', 'earlier');
+-    expect(onMoveAction).toHaveBeenNthCalledWith(9, 'KAN', 'later');
++    // Compact up/down reorder buttons must use aria-labels and NOT navigate
++    const upBtn = screen.getByLabelText('Move Kanban Platform up');
++    const downBtn = screen.getByLabelText('Move Kanban Platform down');
++    fireEvent.click(upBtn);
++    fireEvent.click(downBtn);
++    expect(onMoveAction).toHaveBeenNthCalledWith(7, 'KAN', 'earlier');
++    expect(onMoveAction).toHaveBeenNthCalledWith(8, 'KAN', 'later');
++    // Tapping pill wrapper padding never bubbles/navigates
++    fireEvent.pointerDown(controls);
++    fireEvent.click(controls);
+     expect(screen.getByTestId('location-probe').textContent).toBe('/');
+ 
+     // Exercise pragmatic DnD callbacks
+@@ -359,7 +368,7 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
+     );
+     const card = screen.getByTestId('project-card-GATELAB');
+     expect(card.className).toContain('kb-project-card--drop-after');
+-    expect(screen.queryByTestId('project-card-touch-reorder-GATELAB')).toBeNull();
++    expect(screen.queryByTestId('project-card-reorder-controls-GATELAB')).toBeNull();
+     expect(screen.queryByText('Settings')).toBeNull();
+   });
+ });
+@@ -532,7 +541,7 @@ describe('WorkspaceHomeView + Sidebar live reorder sync & rollback (KAN-623)', (
+       expect(screen.getByTestId('project-card-KAN')).toBeDefined();
+     });
+ 
+-    fireEvent.click(screen.getByTestId('project-card-move-top-KAN'));
++    fireEvent.click(screen.getByTestId('project-card-move-up-KAN'));
+ 
+     // Error alert appears and order rolls back to GATELAB, KAN, OPS
+     await waitFor(() => {
+@@ -552,3 +561,372 @@ describe('WorkspaceHomeView + Sidebar live reorder sync & rollback (KAN-623)', (
+     expect(sidebarProjectNames).toEqual(['Gate Lab', 'Kanban Platform', 'Operations']);
+   });
+ });
++
++describe('Mobile top-right reorder controls and pointer touch-drag (KAN-633)', () => {
++  beforeEach(() => {
++    setCsrfToken('csrf-token-kan633');
++  });
++
++  afterEach(() => {
++    cleanup();
++    vi.restoreAllMocks();
++    setCsrfToken(null);
++  });
++
++  it('enforces boundary disabled states and prevents padding taps from navigating', () => {
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <WorkspaceProjectCard
++          proj={PROJECT_GATELAB}
++          index={0}
++          total={3}
++          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++          defaultRoute="/projects/GATELAB/board"
++          canSeeSettings={false}
++          isDragging={false}
++          dropEdge={null}
++          onDropEdgeChange={vi.fn()}
++          onMoveAction={vi.fn()}
++          registerHandleRef={vi.fn()}
++          draggableFactory={vi.fn(() => vi.fn()) as never}
++          dropTargetFactory={vi.fn(() => vi.fn()) as never}
++        />
++        <WorkspaceProjectCard
++          proj={PROJECT_OPS}
++          index={2}
++          total={3}
++          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++          defaultRoute="/projects/OPS/board"
++          canSeeSettings={false}
++          isDragging={false}
++          dropEdge={null}
++          onDropEdgeChange={vi.fn()}
++          onMoveAction={vi.fn()}
++          registerHandleRef={vi.fn()}
++          draggableFactory={vi.fn(() => vi.fn()) as never}
++          dropTargetFactory={vi.fn(() => vi.fn()) as never}
++        />
++        <LocationProbe />
++      </MemoryRouter>,
++    );
++
++    const gatelabUp = screen.getByLabelText<HTMLButtonElement>('Move Gate Lab up');
++    const gatelabDown = screen.getByLabelText<HTMLButtonElement>('Move Gate Lab down');
++    expect(gatelabUp.disabled).toBe(true);
++    expect(gatelabDown.disabled).toBe(false);
++
++    const opsUp = screen.getByLabelText<HTMLButtonElement>('Move Operations up');
++    const opsDown = screen.getByLabelText<HTMLButtonElement>('Move Operations down');
++    expect(opsUp.disabled).toBe(false);
++    expect(opsDown.disabled).toBe(true);
++
++    // Tapping disabled button or pill padding stops propagation and never navigates
++    fireEvent.pointerDown(screen.getByTestId('project-card-reorder-controls-GATELAB'));
++    fireEvent.click(screen.getByTestId('project-card-reorder-controls-GATELAB'));
++    fireEvent.click(gatelabUp);
++    expect(screen.getByTestId('location-probe').textContent).toBe('/');
++  });
++
++  it('supports touch/pen pointer drag threshold, drop targets, auto-scroll, and cancellation', () => {
++    const onDropEdgeChange = vi.fn();
++    const onDragStateChange = vi.fn();
++    const onReorderDrop = vi.fn();
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <div className="kb-main-canvas" data-testid="test-main-canvas">
++          <WorkspaceProjectCard
++            proj={PROJECT_GATELAB}
++            index={0}
++            total={3}
++            projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++            defaultRoute="/projects/GATELAB/board"
++            canSeeSettings={false}
++            isDragging={false}
++            dropEdge={null}
++            onDropEdgeChange={onDropEdgeChange}
++            onMoveAction={vi.fn()}
++            onDragStateChange={onDragStateChange}
++            onReorderDrop={onReorderDrop}
++            registerHandleRef={vi.fn()}
++            draggableFactory={vi.fn(() => vi.fn()) as never}
++            dropTargetFactory={vi.fn(() => vi.fn()) as never}
++          />
++          <WorkspaceProjectCard
++            proj={PROJECT_KAN}
++            index={1}
++            total={3}
++            projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++            defaultRoute="/projects/KAN/board"
++            canSeeSettings={false}
++            isDragging={false}
++            dropEdge={null}
++            onDropEdgeChange={onDropEdgeChange}
++            onMoveAction={vi.fn()}
++            onDragStateChange={onDragStateChange}
++            onReorderDrop={onReorderDrop}
++            registerHandleRef={vi.fn()}
++            draggableFactory={vi.fn(() => vi.fn()) as never}
++            dropTargetFactory={vi.fn(() => vi.fn()) as never}
++          />
++          <WorkspaceProjectCard
++            proj={PROJECT_OPS}
++            index={2}
++            total={3}
++            projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++            defaultRoute="/projects/OPS/board"
++            canSeeSettings={false}
++            isDragging={false}
++            dropEdge={null}
++            onDropEdgeChange={onDropEdgeChange}
++            onMoveAction={vi.fn()}
++            onDragStateChange={onDragStateChange}
++            onReorderDrop={onReorderDrop}
++            registerHandleRef={vi.fn()}
++            draggableFactory={vi.fn(() => vi.fn()) as never}
++            dropTargetFactory={vi.fn(() => vi.fn()) as never}
++          />
++        </div>
++      </MemoryRouter>,
++    );
++
++    const canvas = screen.getByTestId('test-main-canvas');
++    Object.defineProperty(canvas, 'scrollHeight', { value: 1200, configurable: true });
++    Object.defineProperty(canvas, 'clientHeight', { value: 500, configurable: true });
++    canvas.scrollTop = 100;
++    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
++      left: 0,
++      right: 390,
++      top: 50,
++      bottom: 550,
++      width: 390,
++      height: 500,
++      x: 0,
++      y: 50,
++      toJSON: () => ({}),
++    });
++
++    const gateCard = screen.getByTestId('project-card-GATELAB');
++    const kanCard = screen.getByTestId('project-card-KAN');
++    const opsCard = screen.getByTestId('project-card-OPS');
++    vi.spyOn(gateCard, 'getBoundingClientRect').mockReturnValue({
++      left: 12,
++      right: 378,
++      top: 60,
++      bottom: 200,
++      width: 366,
++      height: 140,
++      x: 12,
++      y: 60,
++      toJSON: () => ({}),
++    });
++    vi.spyOn(kanCard, 'getBoundingClientRect').mockReturnValue({
++      left: 12,
++      right: 378,
++      top: 220,
++      bottom: 360,
++      width: 366,
++      height: 140,
++      x: 12,
++      y: 220,
++      toJSON: () => ({}),
++    });
++    vi.spyOn(opsCard, 'getBoundingClientRect').mockReturnValue({
++      left: 12,
++      right: 378,
++      top: 380,
++      bottom: 520,
++      width: 366,
++      height: 140,
++      x: 12,
++      y: 380,
++      toJSON: () => ({}),
++    });
++
++    // Narrow single-column viewport so computeProjectCardDropEdge uses Y axis
++    const origWidth = window.innerWidth;
++    Object.defineProperty(window, 'innerWidth', { value: 390, writable: true, configurable: true });
++
++    const origElementFromPointDesc = Object.getOwnPropertyDescriptor(
++      document,
++      'elementFromPoint',
++    );
++    document.elementFromPoint = vi.fn(() => null);
++
++    try {
++      const gateHandle = screen.getByTestId('project-card-drag-handle-GATELAB');
++      const setPointerCapture = vi.fn();
++      const hasPointerCapture = vi.fn(() => true);
++      const releasePointerCapture = vi.fn();
++      gateHandle.setPointerCapture = setPointerCapture;
++      gateHandle.hasPointerCapture = hasPointerCapture;
++      gateHandle.releasePointerCapture = releasePointerCapture;
++
++      // Mouse pointerDown does not start a touch session
++      fireEvent.pointerDown(gateHandle, { pointerType: 'mouse', pointerId: 1, clientX: 330, clientY: 90, isPrimary: true });
++      fireEvent.pointerMove(gateHandle, { pointerType: 'mouse', pointerId: 1, clientX: 330, clientY: 300, isPrimary: true });
++      expect(onDragStateChange).not.toHaveBeenCalled();
++
++      // Below threshold (< 6px) touch movement does not activate drag or commit reorder
++      fireEvent.pointerDown(gateHandle, { pointerType: 'touch', pointerId: 2, clientX: 330, clientY: 90, isPrimary: true });
++      expect(setPointerCapture).toHaveBeenCalledWith(2);
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 2, clientX: 332, clientY: 93, isPrimary: true });
++      expect(onDragStateChange).not.toHaveBeenCalled();
++      fireEvent.pointerUp(gateHandle, { pointerType: 'touch', pointerId: 2, clientX: 332, clientY: 93, isPrimary: true });
++      expect(onReorderDrop).not.toHaveBeenCalled();
++
++      // Full touch drag past threshold across KAN -> OPS -> empty gap -> OPS (after), plus auto-scroll near bottom/top edges
++      document.elementFromPoint = vi.fn((_x: number, y: number) => (y >= 220 && y <= 360 ? kanCard : null));
++      fireEvent.pointerDown(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 330, clientY: 90, isPrimary: true });
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 250, isPrimary: true });
++      expect(onDragStateChange).toHaveBeenCalledWith('GATELAB', true);
++      expect(gateCard.className).toContain('kb-project-card--dragging');
++      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'before');
++
++      // Move out to grid gap (clears active target)
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 210, isPrimary: true });
++      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
++
++      // Move near bottom edge over OPS (bounding-box fallback + auto-scroll down)
++      const prevScroll = canvas.scrollTop;
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 515, isPrimary: true });
++      expect(canvas.scrollTop).toBeGreaterThan(prevScroll);
++      expect(onDropEdgeChange).toHaveBeenCalledWith('OPS', 'after');
++
++      // Move near top edge triggers scroll up
++      canvas.scrollTop = 100;
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 60, isPrimary: true });
++      expect(canvas.scrollTop).toBeLessThan(100);
++
++      // Re-enter OPS after-half and release
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 510, isPrimary: true });
++      fireEvent.pointerUp(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 510, isPrimary: true });
++
++      expect(releasePointerCapture).toHaveBeenCalledWith(3);
++      expect(onDropEdgeChange).toHaveBeenLastCalledWith('OPS', null);
++      expect(onDragStateChange).toHaveBeenLastCalledWith('GATELAB', false);
++      expect(onReorderDrop).toHaveBeenCalledWith('GATELAB', 'OPS', 'after');
++
++      // Pen drag cancelled via pointercancel resets cleanly without committing reorder
++      onReorderDrop.mockClear();
++      fireEvent.pointerDown(gateHandle, { pointerType: 'pen', pointerId: 4, clientX: 330, clientY: 90, isPrimary: true });
++      fireEvent.pointerMove(gateHandle, { pointerType: 'pen', pointerId: 4, clientX: 200, clientY: 250, isPrimary: true });
++      fireEvent.pointerCancel(gateHandle, { pointerType: 'pen', pointerId: 4, clientX: 200, clientY: 250, isPrimary: true });
++      expect(onDragStateChange).toHaveBeenLastCalledWith('GATELAB', false);
++      expect(onReorderDrop).not.toHaveBeenCalled();
++
++      // Active touch drag cleared on unmount (resets target drop edge and drag state)
++      fireEvent.pointerDown(gateHandle, { pointerType: 'touch', pointerId: 5, clientX: 330, clientY: 90, isPrimary: true });
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 5, clientX: 200, clientY: 250, isPrimary: true });
++      cleanup();
++      expect(onDropEdgeChange).toHaveBeenLastCalledWith('KAN', null);
++      expect(onDragStateChange).toHaveBeenLastCalledWith('GATELAB', false);
++    } finally {
++      if (origElementFromPointDesc) {
++        Object.defineProperty(document, 'elementFromPoint', origElementFromPointDesc);
++      } else {
++        Reflect.deleteProperty(document, 'elementFromPoint');
++      }
++      Object.defineProperty(window, 'innerWidth', { value: origWidth, writable: true, configurable: true });
++    }
++  });
++
++  it('commits touch pointer-drag reorder through WorkspaceHomeView and persists PUT /api/v1/users/me/project-order', async () => {
++    const putCalls: string[][] = [];
++    vi.spyOn(window, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/auth/me')) {
++        return Promise.resolve(jsonResponse({ id: 'u-1', workspace_role: 'WORKSPACE_MEMBER' }));
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(jsonResponse({ authenticated: true, csrf_token: 'csrf-token-kan633' }));
++      }
++      if (url.includes('/api/v1/users/me/project-order') && init?.method === 'PUT') {
++        const rawBody = typeof init.body === 'string' ? init.body : '{}';
++        const body = JSON.parse(rawBody) as { project_keys: string[] };
++        putCalls.push(body.project_keys);
++        return Promise.resolve(jsonResponse({ project_keys: body.project_keys }));
++      }
++      if (url.includes('/api/v1/projects/autocomplete')) {
++        return Promise.resolve(
++          jsonResponse({ items: SAMPLE_PROJECTS, has_more: false, total_count: 3 }),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(jsonResponse({ items: SAMPLE_PROJECTS }));
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(jsonResponse([{ id: 'ws-1', name: 'General', slug: 'default', is_current: true }]));
++      }
++      return Promise.resolve(jsonResponse({}));
++    });
++
++    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter initialEntries={['/']}>
++          <RealtimeStatus state="open" />
++          <Sidebar activePath="/" />
++          <WorkspaceHomeView />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('project-card-KAN')).toBeDefined();
++    });
++
++    const origWidth = window.innerWidth;
++    Object.defineProperty(window, 'innerWidth', { value: 390, writable: true, configurable: true });
++    const origElementFromPointDesc = Object.getOwnPropertyDescriptor(
++      document,
++      'elementFromPoint',
++    );
++
++    try {
++      const gateCard = screen.getByTestId('project-card-GATELAB');
++      const kanHandle = screen.getByTestId('project-card-drag-handle-KAN');
++      vi.spyOn(gateCard, 'getBoundingClientRect').mockReturnValue({
++        left: 12,
++        right: 378,
++        top: 60,
++        bottom: 200,
++        width: 366,
++        height: 140,
++        x: 12,
++        y: 60,
++        toJSON: () => ({}),
++      });
++      document.elementFromPoint = vi.fn(() => gateCard);
++
++      fireEvent.pointerDown(kanHandle, { pointerType: 'touch', pointerId: 9, clientX: 330, clientY: 250, isPrimary: true });
++      fireEvent.pointerMove(kanHandle, { pointerType: 'touch', pointerId: 9, clientX: 200, clientY: 90, isPrimary: true });
++
++      await waitFor(() => {
++        expect(gateCard.className).toContain('kb-project-card--drop-before');
++      });
++
++      fireEvent.pointerUp(kanHandle, { pointerType: 'touch', pointerId: 9, clientX: 200, clientY: 90, isPrimary: true });
++
++      await waitFor(() => {
++        const grid = screen.getByTestId('workspace-projects-grid');
++        const updatedCards = Array.from(grid.querySelectorAll('article')).map((el) =>
++          el.getAttribute('data-project-key'),
++        );
++        expect(updatedCards).toEqual(['KAN', 'GATELAB', 'OPS']);
++      });
++
++      await waitFor(() => {
++        expect(putCalls).toEqual([['KAN', 'GATELAB', 'OPS']]);
++      });
++    } finally {
++      if (origElementFromPointDesc) {
++        Object.defineProperty(document, 'elementFromPoint', origElementFromPointDesc);
++      } else {
++        Reflect.deleteProperty(document, 'elementFromPoint');
++      }
++      Object.defineProperty(window, 'innerWidth', { value: origWidth, writable: true, configurable: true });
++    }
++  });
++});
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index a99592d2..28d1544f 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -494,6 +494,35 @@ function WorkspaceHomeInner({
+     [commitReorder],
+   );
+ 
++  const handleDragStateChange = useCallback(
++    (projectKey: string, dragging: boolean): void => {
++      setDraggingKey((prev) => {
++        if (dragging) {
++          return projectKey;
++        }
++        return prev === projectKey ? null : prev;
++      });
++      if (!dragging) {
++        setDropTarget(null);
++      }
++    },
++    [],
++  );
++
++  const handleReorderDrop = useCallback(
++    (sourceKey: string, targetKey: string, edge: ProjectDropEdge): void => {
++      setDraggingKey(null);
++      setDropTarget(null);
++      if (!sourceKey || !targetKey || sourceKey === targetKey) {
++        return;
++      }
++      const currentKeys = projectsRef.current.map((p) => p.identifier);
++      const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
++      commitReorder(nextKeys, sourceKey, false);
++    },
++    [commitReorder],
++  );
++
+   useEffect(() => {
+     return monitorFactory({
+       canMonitor: ({ source }) => source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE,
+@@ -516,12 +545,10 @@ function WorkspaceHomeInner({
+           return;
+         }
+         const edge: ProjectDropEdge = target.data.edge === 'after' ? 'after' : 'before';
+-        const currentKeys = projectsRef.current.map((p) => p.identifier);
+-        const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
+-        commitReorder(nextKeys, sourceKey, false);
++        handleReorderDrop(sourceKey, targetKey, edge);
+       },
+     });
+-  }, [monitorFactory, commitReorder]);
++  }, [monitorFactory, handleReorderDrop]);
+ 
+   useEffect(() => {
+     let active = true;
+@@ -678,6 +705,8 @@ function WorkspaceHomeInner({
+                 dropEdge={dropTarget?.projectKey === proj.identifier ? dropTarget.edge : null}
+                 onDropEdgeChange={handleDropEdgeChange}
+                 onMoveAction={handleMoveAction}
++                onDragStateChange={handleDragStateChange}
++                onReorderDrop={handleReorderDrop}
+                 registerHandleRef={registerHandleRef}
+               />
+             );

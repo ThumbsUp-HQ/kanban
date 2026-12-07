@@ -494,6 +494,35 @@ function WorkspaceHomeInner({
     [commitReorder],
   );
 
+  const handleDragStateChange = useCallback(
+    (projectKey: string, dragging: boolean): void => {
+      setDraggingKey((prev) => {
+        if (dragging) {
+          return projectKey;
+        }
+        return prev === projectKey ? null : prev;
+      });
+      if (!dragging) {
+        setDropTarget(null);
+      }
+    },
+    [],
+  );
+
+  const handleReorderDrop = useCallback(
+    (sourceKey: string, targetKey: string, edge: ProjectDropEdge): void => {
+      setDraggingKey(null);
+      setDropTarget(null);
+      if (!sourceKey || !targetKey || sourceKey === targetKey) {
+        return;
+      }
+      const currentKeys = projectsRef.current.map((p) => p.identifier);
+      const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
+      commitReorder(nextKeys, sourceKey, false);
+    },
+    [commitReorder],
+  );
+
   useEffect(() => {
     return monitorFactory({
       canMonitor: ({ source }) => source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE,
@@ -516,12 +545,10 @@ function WorkspaceHomeInner({
           return;
         }
         const edge: ProjectDropEdge = target.data.edge === 'after' ? 'after' : 'before';
-        const currentKeys = projectsRef.current.map((p) => p.identifier);
-        const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
-        commitReorder(nextKeys, sourceKey, false);
+        handleReorderDrop(sourceKey, targetKey, edge);
       },
     });
-  }, [monitorFactory, commitReorder]);
+  }, [monitorFactory, handleReorderDrop]);
 
   useEffect(() => {
     let active = true;
@@ -678,6 +705,8 @@ function WorkspaceHomeInner({
                 dropEdge={dropTarget?.projectKey === proj.identifier ? dropTarget.edge : null}
                 onDropEdgeChange={handleDropEdgeChange}
                 onMoveAction={handleMoveAction}
+                onDragStateChange={handleDragStateChange}
+                onReorderDrop={handleReorderDrop}
                 registerHandleRef={registerHandleRef}
               />
             );
