@@ -29,7 +29,6 @@ from cryptography.x509.oid import NameOID
 from agent.remote_runner.config import (
     KeyPermissionsError,
     RunnerConfig,
-    has_control_chars,
     load_runner_config,
     validate_key_permissions,
 )
@@ -82,22 +81,14 @@ def _toml_str(value: str) -> str:
 
 
 def _resolve_absolute_wss_url(server_url: str, raw_wss_url: str) -> str:
-    """Validate and resolve a runner WebSocket URL to an absolute ws:// or wss:// URI."""
-    candidate = raw_wss_url.strip()
-    if not candidate:
+    """Validate and resolve a runner WebSocket URL strictly to an absolute wss:// URI."""
+    candidate = RunnerConfig.validate_wss_url(raw_wss_url)
+    if candidate is None or not candidate:
         msg = "Enrollment response missing valid wss_url"
-        raise ValueError(msg)
-    if has_control_chars(candidate):
-        msg = "Invalid control character in enrollment wss_url"
         raise ValueError(msg)
     if candidate.startswith("/"):
         base = RunnerConfig._derive_ws_base(server_url)  # noqa: SLF001
         return f"{base}{candidate}"
-    if candidate.startswith(("http://", "https://")):
-        return RunnerConfig._derive_ws_base(candidate)  # noqa: SLF001
-    if not candidate.startswith(("ws://", "wss://")):
-        msg = f"Invalid wss_url scheme in enrollment response: {candidate!r}"
-        raise ValueError(msg)
     return candidate
 
 
@@ -202,6 +193,71 @@ def default_runner_config_path() -> Path:
     return state_dir / "runner.toml"
 
 
+def _build_and_write_configs(
+    state_dir: Path,
+    enrollment_meta: dict[str, str],
+    server_ca_src: Path | None,
+) -> Path:
+    """Validate and atomically write runner.toml and config.yaml with separated server CA."""
+    cert_path = state_dir / "client.crt"
+    key_path = state_dir / "client.key"
+    ca_pem_path = state_dir / "ca.pem"
+    runner_id = enrollment_meta["runner_id"]
+    server_url = enrollment_meta["server_url"]
+    wss_url = enrollment_meta["wss_url"]
+    pool_slug = enrollment_meta["pool_slug"]
+
+    if server_ca_src is not None:
+        explicit_ca_path = state_dir / "server-ca.pem"
+        _write_secure_file(explicit_ca_path, server_ca_src.read_bytes(), mode=0o600)
+        server_ca_path: Path | None = explicit_ca_path
+        tls_use_system_ca = False
+    else:
+        server_ca_path = None
+        tls_use_system_ca = True
+
+    toml_lines = [
+        f"runner_id = {_toml_str(runner_id)}",
+        f"server_url = {_toml_str(server_url)}",
+        f"wss_url = {_toml_str(wss_url)}",
+        f"cert_path = {_toml_str(str(cert_path))}",
+        f"key_path = {_toml_str(str(key_path))}",
+        f"ca_cert_path = {_toml_str(str(ca_pem_path))}",
+        *(
+            [f"tls_ca_cert_path = {_toml_str(str(server_ca_path))}"]
+            if server_ca_path is not None
+            else []
+        ),
+        f"tls_use_system_ca = {'true' if tls_use_system_ca else 'false'}",
+        "allowed_repos = []",
+        f"pool_slug = {_toml_str(pool_slug)}",
+    ]
+    toml_content = "\n".join(toml_lines) + "\n"
+    RunnerConfig.model_validate(tomllib.loads(toml_content))
+
+    runner_toml_path = state_dir / "runner.toml"
+    _write_secure_file(runner_toml_path, toml_content, mode=0o600)
+
+    config_dict: dict[str, Any] = {
+        "runner_id": runner_id,
+        "server_url": server_url,
+        "pool_slug": pool_slug,
+        "client_cert_path": str(cert_path),
+        "client_key_path": str(key_path),
+        "ca_cert_path": str(ca_pem_path),
+        "tls_use_system_ca": tls_use_system_ca,
+        "wss_url": wss_url,
+        "state_dir": str(state_dir),
+        "max_concurrency": 1,
+        "capabilities": {},
+        "repo_mounts": {},
+    }
+    if server_ca_path is not None:
+        config_dict["tls_ca_cert_path"] = str(server_ca_path)
+    _write_secure_file(state_dir / "config.yaml", yaml.safe_dump(config_dict), mode=0o600)
+    return runner_toml_path
+
+
 def enroll_runner(  # noqa: PLR0913
     server_url: str,
     enrollment_token: str,
@@ -217,18 +273,24 @@ def enroll_runner(  # noqa: PLR0913
         msg = "Enrollment token is empty"
         raise ValueError(msg)
     RunnerConfig.validate_pool_slug(pool_slug)
-    if has_control_chars(server_url):
-        msg = "Invalid control character in server_url"
-        raise ValueError(msg)
+    validated_server_url = RunnerConfig.validate_server_url(server_url)
     if state_dir.is_symlink():
         msg = f"Runner state directory must not be a symlink: {state_dir}"
         raise KeyPermissionsError(msg)
+
+    if ca_cert_path is not None:
+        if not ca_cert_path.is_file():
+            msg = f"Explicit CA certificate file not found: {ca_cert_path}"
+            raise FileNotFoundError(msg)
+        verify: Any = str(ca_cert_path)
+    else:
+        verify = True
 
     host = hostname or socket.gethostname()
     key_pem, csr_pem = _generate_ecdsa_key_and_csr(host)
 
     # Submit CSR to enrollment endpoint
-    base_url = server_url.rstrip("/")
+    base_url = validated_server_url.rstrip("/")
     enroll_url = f"{base_url}/api/v1/agent-runners/enroll"
     payload = {
         "enrollment_token": token,
@@ -237,7 +299,6 @@ def enroll_runner(  # noqa: PLR0913
         "capabilities": {"os": sys.platform, "python": sys.version.split()[0]},
     }
 
-    verify: Any = str(ca_cert_path) if ca_cert_path and ca_cert_path.exists() else True
     if client is not None:
         resp = client.post(enroll_url, json=payload)
     else:
@@ -249,7 +310,7 @@ def enroll_runner(  # noqa: PLR0913
         raise RuntimeError(msg)
 
     runner_id, client_cert_pem, ca_cert_pem, wss_url = _parse_enrollment_response(
-        resp.json(), server_url
+        resp.json(), validated_server_url
     )
 
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -259,44 +320,21 @@ def enroll_runner(  # noqa: PLR0913
     ca_pem_path = state_dir / "ca.pem"
     ca_crt_path = state_dir / "ca.crt"
 
-    # Validate generated runner.toml before persisting any key/cert/config files.
-    toml_lines = [
-        f"runner_id = {_toml_str(runner_id)}",
-        f"server_url = {_toml_str(server_url)}",
-        f"wss_url = {_toml_str(wss_url)}",
-        f"cert_path = {_toml_str(str(cert_path))}",
-        f"key_path = {_toml_str(str(key_path))}",
-        f"ca_cert_path = {_toml_str(str(ca_pem_path))}",
-        "allowed_repos = []",
-        f"pool_slug = {_toml_str(pool_slug)}",
-    ]
-    toml_content = "\n".join(toml_lines) + "\n"
-    RunnerConfig.model_validate(tomllib.loads(toml_content))
-
     _write_secure_file(key_path, key_pem, mode=0o600)
     _write_secure_file(cert_path, client_cert_pem, mode=0o644)
     _write_secure_file(ca_pem_path, ca_cert_pem, mode=0o600)
     _write_secure_file(ca_crt_path, ca_cert_pem, mode=0o644)
 
-    runner_toml_path = state_dir / "runner.toml"
-    _write_secure_file(runner_toml_path, toml_content, mode=0o600)
-
-    # Also generate config.yaml for backwards compatibility with runner_id & absolute wss_url
-    config_dict = {
-        "runner_id": runner_id,
-        "server_url": server_url,
-        "pool_slug": pool_slug,
-        "client_cert_path": str(cert_path),
-        "client_key_path": str(key_path),
-        "ca_cert_path": str(ca_pem_path),
-        "wss_url": wss_url,
-        "state_dir": str(state_dir),
-        "max_concurrency": 1,
-        "capabilities": {},
-        "repo_mounts": {},
-    }
-    _write_secure_file(state_dir / "config.yaml", yaml.safe_dump(config_dict), mode=0o600)
-    return runner_toml_path
+    return _build_and_write_configs(
+        state_dir,
+        {
+            "runner_id": runner_id,
+            "server_url": validated_server_url,
+            "wss_url": wss_url,
+            "pool_slug": pool_slug,
+        },
+        ca_cert_path,
+    )
 
 
 def run_daemon(config_path: Path) -> int:

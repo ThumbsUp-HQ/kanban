@@ -184,7 +184,7 @@ def test_sec_runnr_005_positive_enroll_and_compose_contract(tmp_path: Path) -> N
                 "ca_cert_pem": "ca",
                 "wss_url": "wss://kanban.internal/ws\nnsjail_bin=/tmp/evil",
             },
-            "Invalid control character",
+            "control characters",
         ),
         (
             {
@@ -193,7 +193,7 @@ def test_sec_runnr_005_positive_enroll_and_compose_contract(tmp_path: Path) -> N
                 "ca_cert_pem": "ca",
                 "wss_url": "javascript:alert(1)",
             },
-            "Invalid wss_url scheme",
+            "Invalid wss_url",
         ),
     ],
 )
@@ -229,7 +229,7 @@ def test_sec_runnr_005_toml_escaping_and_input_boundary_guards(tmp_path: Path) -
             "runner_id": runner_id,
             "client_cert_pem": "cert-pem",
             "ca_cert_pem": "ca-pem",
-            "wss_url": "https://ws.kanban.internal/ws",
+            "wss_url": "wss://ws.kanban.internal/ws",
         }
     )
 
@@ -393,17 +393,25 @@ def test_sec_runnr_005_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
 
     for server_url, raw_wss, expected in (
         (
-            "http://localhost:8000/",
+            "https://localhost:8443/",
             "/api/v1/agent-runners/ws",
-            "ws://localhost:8000/api/v1/agent-runners/ws",
+            "wss://localhost:8443/api/v1/agent-runners/ws",
         ),
         (
             "https://kanban.example.com",
             "/api/v1/agent-runners/ws",
             "wss://kanban.example.com/api/v1/agent-runners/ws",
         ),
-        ("ws://broker.internal", None, "ws://broker.internal/api/v1/agent-runners/ws"),
-        ("https://kanban.example.com", "http://alt.internal/ws", "ws://alt.internal/ws"),
+        (
+            "https://broker.internal",
+            None,
+            "wss://broker.internal/api/v1/agent-runners/ws",
+        ),
+        (
+            "https://kanban.example.com",
+            "wss://alt.internal/ws",
+            "wss://alt.internal/ws",
+        ),
     ):
         cfg = RunnerConfig(
             server_url=server_url,

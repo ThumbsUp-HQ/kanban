@@ -45,9 +45,10 @@ def test_runner_config_defaults_and_validation(tmp_path: Path) -> None:
     assert cfg.heartbeat_interval_s == 15.0
     assert cfg.resolve_wss_url() == "wss://kanban.example.com/api/v1/agent-runners/ws"
 
-    # URL resolution variations
+    # Cleartext http:// URL rejected (SEC-RUNNR-006)
     cfg_http = cfg.model_copy(update={"server_url": "http://localhost:8000"})
-    assert cfg_http.resolve_wss_url() == "ws://localhost:8000/api/v1/agent-runners/ws"
+    with pytest.raises(ValueError, match="https://"):
+        cfg_http.resolve_wss_url()
 
     cfg_wss = cfg.model_copy(update={"wss_url": "wss://custom.internal/ws"})
     assert cfg_wss.resolve_wss_url() == "wss://custom.internal/ws"
@@ -289,19 +290,19 @@ def test_cli_subcommands_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_runner_config_url_without_scheme(tmp_path: Path) -> None:
-    """Test URL resolution when server_url lacks http/https prefix."""
+    """Test URL without https:// scheme is rejected fail-closed (SEC-RUNNR-006)."""
     key_file = tmp_path / "client.key"
     key_file.write_text("key")
     key_file.chmod(0o600)
 
-    cfg = RunnerConfig(
-        server_url="kanban.internal",
-        pool_slug="test-pool",
-        client_cert_path=tmp_path / "client.crt",
-        client_key_path=key_file,
-        ca_cert_path=tmp_path / "ca.crt",
-    )
-    assert cfg.resolve_wss_url() == "wss://kanban.internal/api/v1/agent-runners/ws"
+    with pytest.raises(ValueError, match="https://"):
+        RunnerConfig(
+            server_url="kanban.internal",
+            pool_slug="test-pool",
+            client_cert_path=tmp_path / "client.crt",
+            client_key_path=key_file,
+            ca_cert_path=tmp_path / "ca.crt",
+        )
 
     with pytest.raises(FileNotFoundError):
         load_runner_config(tmp_path / "missing.yaml")

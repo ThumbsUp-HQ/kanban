@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 import tomllib
+import urllib.parse
 import uuid  # noqa: TC003
 from pathlib import Path
 from typing import Any, Final
@@ -129,6 +130,8 @@ class RunnerConfig(BaseModel):
 
     runner_id: uuid.UUID | None = None
     wss_url: str | None = None
+    tls_ca_cert_path: Path | None = None
+    tls_use_system_ca: bool = False
     state_dir: Path | None = None
     max_concurrency: int = Field(default=1, ge=1, le=8)
     capabilities: dict[str, Any] = Field(default_factory=dict)
@@ -149,11 +152,12 @@ class RunnerConfig(BaseModel):
         elif self.key_path is None and self.client_key_path is not None:
             self.key_path = self.client_key_path
 
-        if (
-            self.client_cert_path is None
-            or self.client_key_path is None
-            or self.ca_cert_path is None
-        ):
+        has_trust_source = (
+            self.ca_cert_path is not None
+            or self.tls_ca_cert_path is not None
+            or self.tls_use_system_ca
+        )
+        if self.client_cert_path is None or self.client_key_path is None or not has_trust_source:
             msg = "Missing required certificate or key paths"
             raise ValueError(msg)
         return self
@@ -167,38 +171,59 @@ class RunnerConfig(BaseModel):
             raise ValueError(msg)
         return v
 
-    @field_validator("server_url", "wss_url")
+    @field_validator("server_url")
     @classmethod
-    def validate_no_control_chars(cls, v: str | None) -> str | None:
-        """Reject ASCII control characters in runner endpoint URLs."""
+    def validate_server_url(cls, v: str) -> str:
+        """Enforce https:// scheme (reject cleartext http://, ws://, or bare hosts)."""
+        if has_control_chars(v):
+            msg = "Runner server_url must not contain control characters"
+            raise ValueError(msg)
+        cleaned = v.strip()
+        parsed = urllib.parse.urlsplit(cleaned)
+        if parsed.scheme.lower() != "https" or not parsed.netloc:
+            msg = (
+                f"Invalid server_url {v!r}: strict TLS requires an absolute https:// URL "
+                "(cleartext http:// is forbidden)"
+            )
+            raise ValueError(msg)
+        return cleaned
+
+    @field_validator("wss_url")
+    @classmethod
+    def validate_wss_url(cls, v: str | None) -> str | None:
+        """Enforce wss:// scheme or relative path (reject cleartext ws:// or http://)."""
         if v is None:
             return None
         if has_control_chars(v):
-            msg = "Runner URL must not contain control characters"
+            msg = "Runner wss_url must not contain control characters"
             raise ValueError(msg)
-        return v
+        cleaned = v.strip()
+        if cleaned.startswith("/") and not cleaned.startswith("//"):
+            return cleaned
+        parsed = urllib.parse.urlsplit(cleaned)
+        if parsed.scheme.lower() != "wss" or not parsed.netloc:
+            msg = (
+                f"Invalid wss_url {v!r}: strict TLS requires an absolute wss:// URL "
+                "or root-relative path (cleartext ws:// and http:// are forbidden)"
+            )
+            raise ValueError(msg)
+        return cleaned
 
     @staticmethod
     def _derive_ws_base(server_url: str) -> str:
-        base = server_url.strip().rstrip("/")
-        if base.startswith("http://"):
-            return "ws://" + base[len("http://") :]
-        if base.startswith("https://"):
-            return "wss://" + base[len("https://") :]
-        if base.startswith(("ws://", "wss://")):
-            return base
-        return "wss://" + base
+        validated = RunnerConfig.validate_server_url(server_url).rstrip("/")
+        return "wss://" + validated[len("https://") :]
 
     def resolve_wss_url(self) -> str:
-        """Resolve full outbound WebSocket URL from server_url or explicit wss_url."""
+        """Resolve full outbound wss:// WebSocket URL (rejecting cleartext downgrades)."""
+        ws_base = self._derive_ws_base(self.server_url)
         if self.wss_url:
-            candidate = self.wss_url.strip()
-            if candidate.startswith("/"):
-                return f"{self._derive_ws_base(self.server_url)}{candidate}"
-            if candidate.startswith(("http://", "https://")):
-                return self._derive_ws_base(candidate)
-            return candidate
-        return f"{self._derive_ws_base(self.server_url)}/api/v1/agent-runners/ws"
+            candidate = self.validate_wss_url(self.wss_url)
+            if candidate is not None:
+                if candidate.startswith("/"):
+                    return f"{ws_base}{candidate}"
+                return candidate
+        return f"{ws_base}/api/v1/agent-runners/ws"
 
 
 def validate_runner_config(config: RunnerConfig) -> None:
