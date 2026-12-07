@@ -1,0 +1,2072 @@
+diff --git a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+index c0b50001..8a5b75c6 100644
+--- a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
++++ b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
+ 
+ import httpx
+ import pytest
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric import ed25519
+ from sqlalchemy import select
+ 
+ from database.models.projects import WorkflowState
+@@ -25,6 +27,7 @@ from database.models.workflow import (
+ from kanban.api.problems import ProblemException
+ from kanban.issues.proof import validate_ci_run_url_live
+ from kanban.workflows.attestation_gate import (
++    _pre_authentication_encoding,
+     verify_live_ci_check_run,
+     verify_slsa_provenance,
+ )
+@@ -40,9 +43,45 @@ if TYPE_CHECKING:
+ 
+ pytestmark = pytest.mark.committed_db
+ 
++_SLSA_TEST_PRIV_KEY = ed25519.Ed25519PrivateKey.generate()
++_SLSA_TEST_PUB_PEM = (
++    _SLSA_TEST_PRIV_KEY.public_key()
++    .public_bytes(
++        encoding=serialization.Encoding.PEM,
++        format=serialization.PublicFormat.SubjectPublicKeyInfo,
++    )
++    .decode("ascii")
++)
++
+ 
+-def make_slsa_v1_envelope(head_sha: str) -> dict[str, Any]:
+-    """Generate a DSSE envelope with in-toto SLSA v1.0 predicate matching head_sha."""
++def _sign_dsse_statement(
++    statement: dict[str, Any],
++    *,
++    private_key: ed25519.Ed25519PrivateKey = _SLSA_TEST_PRIV_KEY,
++    payload_type: str = "application/vnd.in-toto+json",
++) -> dict[str, Any]:
++    """Wrap an in-toto statement dict in a cryptographically signed DSSE envelope."""
++    raw_bytes = json.dumps(statement).encode("utf-8")
++    pae = _pre_authentication_encoding(payload_type, raw_bytes)
++    sig_bytes = private_key.sign(pae)
++    return {
++        "payloadType": payload_type,
++        "payload": base64.b64encode(raw_bytes).decode("ascii"),
++        "signatures": [
++            {
++                "keyid": "test-key-id",
++                "sig": base64.b64encode(sig_bytes).decode("ascii"),
++            }
++        ],
++    }
++
++
++def make_slsa_v1_envelope(
++    head_sha: str,
++    *,
++    ssh_private_key_path: Path | None = None,
++) -> dict[str, Any]:
++    """Generate a signed DSSE envelope with in-toto SLSA v1.0 predicate matching head_sha."""
+     clean_sha = head_sha.strip().lower()
+     statement = {
+         "_type": "https://in-toto.io/Statement/v1",
+@@ -68,17 +107,14 @@ def make_slsa_v1_envelope(head_sha: str) -> dict[str, Any]:
+             },
+         },
+     }
+-    raw_bytes = json.dumps(statement).encode("utf-8")
+-    return {
+-        "payloadType": "application/vnd.in-toto+json",
+-        "payload": base64.b64encode(raw_bytes).decode("ascii"),
+-        "signatures": [
+-            {
+-                "keyid": "test-key-id",
+-                "sig": base64.b64encode(b"dummy_sigstore_bytes").decode("ascii"),
+-            }
+-        ],
+-    }
++    priv_key = _SLSA_TEST_PRIV_KEY
++    if ssh_private_key_path is not None:
++        loaded = serialization.load_ssh_private_key(
++            ssh_private_key_path.read_bytes(), password=None
++        )
++        assert isinstance(loaded, ed25519.Ed25519PrivateKey)
++        priv_key = loaded
++    return _sign_dsse_statement(statement, private_key=priv_key)
+ 
+ 
+ def create_git_repo_with_ssh_commit(
+@@ -345,7 +381,7 @@ async def test_case_1_positive_signed_commit_passing_ci_valid_slsa(
+     monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+ 
+     # 6. Execute Transition with complete verification_proof packet
+-    slsa_bundle = make_slsa_v1_envelope(signed_sha)
++    slsa_bundle = make_slsa_v1_envelope(signed_sha, ssh_private_key_path=tmp_path / "id_ed25519")
+     verification_proof = {
+         "head_sha": signed_sha,
+         "ci_run_url": ci_url,
+@@ -598,7 +634,10 @@ async def test_case_2_negative_security_failures(
+         hook_kind="slsa_provenance",
+     )
+ 
+-    tampered_slsa = make_slsa_v1_envelope("1111222233334444555566667777888899990000")
++    tampered_slsa = make_slsa_v1_envelope(
++        "1111222233334444555566667777888899990000",
++        ssh_private_key_path=tmp_path / "id_ed25519",
++    )
+ 
+     resp_d = await client.post(
+         "/api/v1/projects/NEGP/issues",
+@@ -655,7 +694,7 @@ async def test_case_3_boundary_air_gap_mode_and_offline_verification(
+     # 3. Local SLSA provenance verifies completely offline without network sockets
+     valid_sha = "e" * 40
+     bundle = make_slsa_v1_envelope(valid_sha)
+-    res_slsa = verify_slsa_provenance(bundle, valid_sha)
++    res_slsa = verify_slsa_provenance(bundle, valid_sha, trusted_keys=[_SLSA_TEST_PUB_PEM])
+     assert res_slsa.verified is True
+     assert res_slsa.matched_digest == valid_sha
+     assert res_slsa.build_type == "https://actions.github.com/buildtypes/runner/v1"
+@@ -920,33 +959,39 @@ def test_slsa_provenance_schema_boundary_cases() -> None:
+     res_b64 = verify_slsa_provenance(corrupted_b64, "a" * 40)
+     assert res_b64.verified is False
+ 
+-    # 5. Wrong _type
+-    wrong_type = {
+-        "_type": "https://example.com/invalid",
+-        "predicateType": "https://slsa.dev/provenance/v1",
+-        "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
+-    }
+-    res_type = verify_slsa_provenance(wrong_type, "a" * 40)
++    # 5. Wrong _type (signed DSSE)
++    wrong_type = _sign_dsse_statement(
++        {
++            "_type": "https://example.com/invalid",
++            "predicateType": "https://slsa.dev/provenance/v1",
++            "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
++        }
++    )
++    res_type = verify_slsa_provenance(wrong_type, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
+     assert res_type.verified is False
+     assert "Statement _type must be" in str(res_type.error_detail)
+ 
+-    # 6. Unsupported predicateType
+-    wrong_pred = {
+-        "_type": "https://in-toto.io/Statement/v1",
+-        "predicateType": "https://custom.dev/unknown",
+-        "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
+-    }
+-    res_pred = verify_slsa_provenance(wrong_pred, "a" * 40)
++    # 6. Unsupported predicateType (signed DSSE)
++    wrong_pred = _sign_dsse_statement(
++        {
++            "_type": "https://in-toto.io/Statement/v1",
++            "predicateType": "https://custom.dev/unknown",
++            "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
++        }
++    )
++    res_pred = verify_slsa_provenance(wrong_pred, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
+     assert res_pred.verified is False
+     assert "Unsupported predicateType" in str(res_pred.error_detail)
+ 
+-    # 7. Empty subject
+-    empty_subj = {
+-        "_type": "https://in-toto.io/Statement/v1",
+-        "predicateType": "https://slsa.dev/provenance/v1",
+-        "subject": [],
+-    }
+-    res_subj = verify_slsa_provenance(empty_subj, "a" * 40)
++    # 7. Empty subject (signed DSSE)
++    empty_subj = _sign_dsse_statement(
++        {
++            "_type": "https://in-toto.io/Statement/v1",
++            "predicateType": "https://slsa.dev/provenance/v1",
++            "subject": [],
++        }
++    )
++    res_subj = verify_slsa_provenance(empty_subj, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
+     assert res_subj.verified is False
+     assert "subject array is missing or empty" in str(res_subj.error_detail)
+ 
+@@ -959,7 +1004,7 @@ def test_slsa_provenance_schema_boundary_cases() -> None:
+     valid_sha = "d" * 40
+     valid_env = make_slsa_v1_envelope(valid_sha)
+     env_bytes = json.dumps(valid_env).encode("utf-8")
+-    res_bytes_ok = verify_slsa_provenance(env_bytes, valid_sha)
++    res_bytes_ok = verify_slsa_provenance(env_bytes, valid_sha, trusted_keys=[_SLSA_TEST_PUB_PEM])
+     assert res_bytes_ok.verified is True
+     assert res_bytes_ok.matched_digest == valid_sha
+ 
+diff --git a/kanban/tests/workflows/test_sec_sndbx_002.py b/kanban/tests/workflows/test_sec_sndbx_002.py
+index b4baf64b..db3d2307 100644
+--- a/kanban/tests/workflows/test_sec_sndbx_002.py
++++ b/kanban/tests/workflows/test_sec_sndbx_002.py
+@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
+ 
+ import httpx
+ import pytest
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric import ed25519
+ from sqlalchemy import select
+ 
+ from database.models.issues import Issue
+@@ -34,7 +36,10 @@ from database.models.workflow import (
+ )
+ from database.models.workspace_settings import WorkspaceSettings
+ from kanban.security.ssrf import SSRFBlockedError
+-from kanban.workflows.attestation_gate import verify_live_ci_check_run
++from kanban.workflows.attestation_gate import (
++    _pre_authentication_encoding,
++    verify_live_ci_check_run,
++)
+ from kanban.workflows.engine import TransitionEngine
+ from kanban.workflows.manifest import compute_hook_manifest_sha256
+ 
+@@ -94,6 +99,17 @@ async def _add_ci_check_hook(
+     return hook
+ 
+ 
++_SLSA_PARITY_PRIV = ed25519.Ed25519PrivateKey.generate()
++_SLSA_PARITY_PUB_PEM = (
++    _SLSA_PARITY_PRIV.public_key()
++    .public_bytes(
++        encoding=serialization.Encoding.PEM,
++        format=serialization.PublicFormat.SubjectPublicKeyInfo,
++    )
++    .decode("ascii")
++)
++
++
+ def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
+     stmt = {
+         "_type": "https://in-toto.io/Statement/v1",
+@@ -104,10 +120,13 @@ def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
+             "runDetails": {"builder": {"id": "https://kanban.local/offline"}},
+         },
+     }
++    raw_bytes = json.dumps(stmt).encode("utf-8")
++    pae = _pre_authentication_encoding("application/vnd.in-toto+json", raw_bytes)
++    sig = _SLSA_PARITY_PRIV.sign(pae)
+     return {
+         "payloadType": "application/vnd.in-toto+json",
+-        "payload": base64.b64encode(json.dumps(stmt).encode("utf-8")).decode("ascii"),
+-        "signatures": [{"keyid": "k1", "sig": base64.b64encode(b"sig").decode("ascii")}],
++        "payload": base64.b64encode(raw_bytes).decode("ascii"),
++        "signatures": [{"keyid": "k1", "sig": base64.b64encode(sig).decode("ascii")}],
+     }
+ 
+ 
+@@ -669,6 +688,19 @@ async def test_case_3_mode_compatibility_parity(
+         ),
+     )
+     api_env.seed.add(slsa_hook)
++    api_env.seed.add(
++        ProjectRepoBinding(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            project_id=slsa_proj,
++            slug="slsa-parity-repo",
++            remote_url="https://github.com/example/kanban.git",
++            default_ref="main",
++            access_mode="bare_git_tools",
++            sigstore_trusted_identities_json=[{"public_key_pem": _SLSA_PARITY_PUB_PEM}],
++            created_by=admin.id,
++        )
++    )
+     await api_env.seed.commit()
+ 
+     r_s = await client.post(
+diff --git a/kanban/tests/workflows/test_sec_sndbx_003.py b/kanban/tests/workflows/test_sec_sndbx_003.py
+new file mode 100644
+index 00000000..bc7aa364
+--- /dev/null
++++ b/kanban/tests/workflows/test_sec_sndbx_003.py
+@@ -0,0 +1,1029 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, PLR0913, PLR0915, ARG001, ANN401
++"""Security regression and boundary tests for SEC-SNDBX-003 / KAN-773.
++
++Verifies closure of:
++1. Unverified DSSE signatures in verify_slsa_provenance (must verify PAE via
++   _pre_authentication_encoding against ProjectRepoBinding/trusted public keys
++   or Fulcio X.509 root certificates + OIDC identities).
++2. Raw unsigned JSON statement bypass (must require a signed DSSE envelope).
++3. TransitionEngine._evaluate_deterministic_gates wiring trust material exclusively
++   from DB ProjectRepoBinding (never trusting caller-supplied keys or unauthenticated claims).
++4. Fail-closed boundary handling across Ed25519, ECDSA, RSA, OpenSSH, and Sigstore bundles.
++"""
++
++from __future__ import annotations
++
++import base64
++import datetime as dt
++import json
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, padding, rsa
++from cryptography.x509.oid import NameOID
++from sqlalchemy import select
++
++from database.models.issues import Issue
++from database.models.projects import WorkflowState
++from database.models.repo_binding import ProjectRepoBinding
++from database.models.workflow import (
++    WorkflowHookInvocation,
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from kanban.workflows.attestation_gate import (
++    _pre_authentication_encoding,
++    verify_slsa_provenance,
++)
++from kanban.workflows.manifest import compute_hook_manifest_sha256
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++_OID_FULCIO_V1 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
++_OID_FULCIO_V2 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
++
++
++async def _get_states(session: AsyncSession, project_id: uuid.UUID) -> dict[str, uuid.UUID]:
++    await session.rollback()
++    stmt = select(WorkflowState.name, WorkflowState.id).where(
++        WorkflowState.project_id == project_id
++    )
++    rows = (await session.execute(stmt)).all()
++    return {str(r[0]): r[1] for r in rows}
++
++
++async def _add_slsa_hook(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
++    to_state_id: uuid.UUID,
++    name: str = "slsa-provenance-gate",
++) -> WorkflowTransitionHook:
++    manifest_sha = compute_hook_manifest_sha256(
++        hook_kind="slsa_provenance",
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        from_state_id=None,
++        to_state_id=to_state_id,
++    )
++    hook = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=workspace_id,
++        project_id=project_id,
++        from_state_id=None,
++        to_state_id=to_state_id,
++        sort_rank="10",
++        name=name,
++        hook_kind="slsa_provenance",
++        is_enabled=True,
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=manifest_sha,
++    )
++    session.add(hook)
++    await session.commit()
++    return hook
++
++
++def _make_statement(head_sha: str, *, v02: bool = False) -> dict[str, Any]:
++    if v02:
++        return {
++            "_type": "https://in-toto.io/Statement/v1",
++            "predicateType": "https://slsa.dev/provenance/v0.2",
++            "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
++            "predicate": {
++                "builder": {"id": "https://github.com/slsa-framework/slsa-github-generator"},
++                "buildType": "https://slsa.dev/provenance/v0.2",
++            },
++        }
++    return {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [
++            {"name": "git+https://github.com/example/kanban", "digest": {"sha1": head_sha}}
++        ],
++        "predicate": {
++            "buildDefinition": {"buildType": "https://actions.github.com/buildtypes/runner/v1"},
++            "runDetails": {"builder": {"id": "https://github.com/actions/runner"}},
++        },
++    }
++
++
++def _sign_dsse(
++    statement: dict[str, Any],
++    signer: Any,
++    *,
++    urlsafe_b64: bool = False,
++) -> dict[str, Any]:
++    payload_type = "application/vnd.in-toto+json"
++    payload_bytes = json.dumps(statement).encode("utf-8")
++    pae = _pre_authentication_encoding(payload_type, payload_bytes)
++    if isinstance(signer, ed25519.Ed25519PrivateKey):
++        sig = signer.sign(pae)
++    elif isinstance(signer, ec.EllipticCurvePrivateKey):
++        bits = signer.curve.key_size
++        hash_alg: hashes.HashAlgorithm = (
++            hashes.SHA512()
++            if bits >= 500
++            else (hashes.SHA384() if bits >= 384 else hashes.SHA256())
++        )
++        sig = signer.sign(pae, ec.ECDSA(hash_alg))
++    elif isinstance(signer, rsa.RSAPrivateKey):
++        sig = signer.sign(
++            pae,
++            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
++            hashes.SHA256(),
++        )
++    else:
++        msg = f"Unsupported signer type: {type(signer).__name__}"
++        raise TypeError(msg)
++
++    enc_fn = base64.urlsafe_b64encode if urlsafe_b64 else base64.b64encode
++    payload_str = enc_fn(payload_bytes).decode("ascii")
++    sig_str = enc_fn(sig).decode("ascii")
++    if urlsafe_b64:
++        payload_str = payload_str.rstrip("=")
++        sig_str = sig_str.rstrip("=")
++    return {
++        "payloadType": payload_type,
++        "payload": payload_str,
++        "signatures": [{"keyid": "trusted-1", "sig": sig_str}],
++    }
++
++
++def _raw_len_bytes(length: int) -> bytes:
++    """Encode integer length into minimal big-endian bytes."""
++    return length.to_bytes((length.bit_length() + 7) // 8, "big")
++
++
++def _der_utf8_string(text: str) -> bytes:
++    raw = text.encode("utf-8")
++    if len(raw) < 0x80:
++        return bytes([0x0C, len(raw)]) + raw
++    len_bytes = _raw_len_bytes(len(raw))
++    return bytes([0x0C, 0x80 | len(len_bytes)]) + len_bytes + raw
++
++
++def _build_fulcio_pki(
++    *,
++    issuer_url: str = "https://token.actions.githubusercontent.com",
++    subject_uri: str = "https://github.com/example/kanban/.github/workflows/ci.yml@refs/heads/main",
++    use_v1_oid: bool = False,
++    leaf_not_before: dt.datetime | None = None,
++    leaf_not_after: dt.datetime | None = None,
++    leaf_is_ca: bool = False,
++) -> tuple[x509.Certificate, x509.Certificate, x509.Certificate, ec.EllipticCurvePrivateKey]:
++    """Generate Root CA -> Intermediate CA -> Fulcio OIDC Leaf Cert + Leaf Private Key."""
++    now = dt.datetime.now(dt.UTC)
++    nb = leaf_not_before or (now - dt.timedelta(minutes=5))
++    na = leaf_not_after or (now + dt.timedelta(minutes=5))
++
++    root_key = ec.generate_private_key(ec.SECP256R1())
++    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Fulcio Test Root")])
++    root_cert = (
++        x509.CertificateBuilder()
++        .subject_name(root_name)
++        .issuer_name(root_name)
++        .public_key(root_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(days=1))
++        .not_valid_after(now + dt.timedelta(days=30))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
++        .sign(root_key, hashes.SHA256())
++    )
++
++    inter_key = ec.generate_private_key(ec.SECP256R1())
++    inter_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Fulcio Test Intermediate")])
++    inter_cert = (
++        x509.CertificateBuilder()
++        .subject_name(inter_name)
++        .issuer_name(root_name)
++        .public_key(inter_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(days=1))
++        .not_valid_after(now + dt.timedelta(days=15))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
++        .sign(root_key, hashes.SHA256())
++    )
++
++    leaf_key = ec.generate_private_key(ec.SECP256R1())
++    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Sigstore Ephemeral")])
++    oid = _OID_FULCIO_V1 if use_v1_oid else _OID_FULCIO_V2
++    ext_val = issuer_url.encode("utf-8") if use_v1_oid else _der_utf8_string(issuer_url)
++    leaf_cert = (
++        x509.CertificateBuilder()
++        .subject_name(leaf_name)
++        .issuer_name(inter_name)
++        .public_key(leaf_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(nb)
++        .not_valid_after(na)
++        .add_extension(x509.BasicConstraints(ca=leaf_is_ca, path_length=None), critical=True)
++        .add_extension(
++            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(subject_uri)]),
++            critical=False,
++        )
++        .add_extension(x509.UnrecognizedExtension(oid, ext_val), critical=False)
++        .sign(inter_key, hashes.SHA256())
++    )
++    return root_cert, inter_cert, leaf_cert, leaf_key
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_1_positive_signed_dsse_and_sigstore_fulcio(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Authorized signed DSSE envelopes (SSH/Ed25519, PEM, and Fulcio Sigstore chains) succeed."""
++    admin = await make_user("sec3_pos_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_ssh = await make_project("SEC3P", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_fulcio = await make_project("SEC3F", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    states_ssh = await _get_states(api_env.seed, proj_ssh)
++    states_ful = await _get_states(api_env.seed, proj_fulcio)
++    await _add_slsa_hook(api_env.seed, api_env.workspace_id, proj_ssh, states_ssh["Done"])
++    await _add_slsa_hook(api_env.seed, api_env.workspace_id, proj_fulcio, states_ful["Done"])
++
++    # 1a. OpenSSH Ed25519 key in ProjectRepoBinding.ssh_allowed_signers -> full API transition
++    ssh_priv = ed25519.Ed25519PrivateKey.generate()
++    ssh_pub_line = "ci@example.com " + ssh_priv.public_key().public_bytes(
++        encoding=serialization.Encoding.OpenSSH,
++        format=serialization.PublicFormat.OpenSSH,
++    ).decode("ascii")
++    api_env.seed.add(
++        ProjectRepoBinding(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            project_id=proj_ssh,
++            slug="ssh-slsa-repo",
++            remote_url="https://github.com/example/kanban.git",
++            default_ref="main",
++            access_mode="bare_git_tools",
++            ssh_allowed_signers=f"# comment line\n{ssh_pub_line}\n",
++            created_by=admin.id,
++        )
++    )
++
++    # 1b. Fulcio Root CA + OIDC Identity in ProjectRepoBinding.sigstore_trusted_identities_json
++    issuer_url = "https://token.actions.githubusercontent.com"
++    subject_uri = "https://github.com/example/kanban/.github/workflows/ci.yml@refs/heads/main"
++    root_cert, inter_cert, leaf_cert, leaf_key = _build_fulcio_pki(
++        issuer_url=issuer_url,
++        subject_uri=subject_uri,
++    )
++    root_pem = root_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    api_env.seed.add(
++        ProjectRepoBinding(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            project_id=proj_fulcio,
++            slug="fulcio-slsa-repo",
++            remote_url="https://github.com/example/kanban.git",
++            default_ref="main",
++            access_mode="bare_git_tools",
++            sigstore_trusted_identities_json=[
++                {
++                    "issuer": issuer_url,
++                    "subject": subject_uri,
++                    "root_cert_pem": root_pem,
++                }
++            ],
++            created_by=admin.id,
++        )
++    )
++    await api_env.seed.commit()
++
++    sha = "1" * 40
++    r_ssh = await client.post(
++        "/api/v1/projects/SEC3P/issues",
++        json={"summary": "SSH Signed SLSA", "description_markdown": "Ok"},
++    )
++    key_ssh = r_ssh.json()["key"]
++    t_ssh = await client.post(
++        f"/api/v1/issues/{key_ssh}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "slsa_provenance": _sign_dsse(_make_statement(sha), ssh_priv),
++            },
++        },
++    )
++    assert t_ssh.status_code == 200, t_ssh.text
++    assert t_ssh.json()["state"] == "Done"
++
++    # Fulcio Sigstore Bundle end-to-end
++    dsse_fulcio = _sign_dsse(_make_statement(sha), leaf_key)
++    sigstore_bundle = {
++        "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.2",
++        "dsseEnvelope": dsse_fulcio,
++        "verificationMaterial": {
++            "x509CertificateChain": {
++                "certificates": [
++                    {
++                        "rawBytes": base64.b64encode(
++                            leaf_cert.public_bytes(serialization.Encoding.DER)
++                        ).decode("ascii")
++                    },
++                    {
++                        "rawBytes": base64.b64encode(
++                            inter_cert.public_bytes(serialization.Encoding.DER)
++                        ).decode("ascii")
++                    },
++                ]
++            },
++            "tlogEntries": [{"integratedTime": str(int(dt.datetime.now(dt.UTC).timestamp()))}],
++        },
++    }
++    r_ful = await client.post(
++        "/api/v1/projects/SEC3F/issues",
++        json={"summary": "Fulcio Signed SLSA", "description_markdown": "Ok"},
++    )
++    key_ful = r_ful.json()["key"]
++    t_ful = await client.post(
++        f"/api/v1/issues/{key_ful}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {
++                "head_sha": sha,
++                "slsa_provenance": sigstore_bundle,
++            },
++        },
++    )
++    assert t_ful.status_code == 200, t_ful.text
++    assert t_ful.json()["state"] == "Done"
++
++    # 1c. Direct multi-algorithm tests: ECDSA P-384, ECDSA P-521, RSA-PSS, non-CA leaf cert PEM, V1 Fulcio OID + single cert
++    for signer_key in (
++        ec.generate_private_key(ec.SECP384R1()),
++        ec.generate_private_key(ec.SECP521R1()),
++        rsa.generate_private_key(public_exponent=65537, key_size=2048),
++    ):
++        pub_pem = (
++            signer_key.public_key()
++            .public_bytes(
++                encoding=serialization.Encoding.PEM,
++                format=serialization.PublicFormat.SubjectPublicKeyInfo,
++            )
++            .decode("ascii")
++        )
++        res_alg = verify_slsa_provenance(
++            _sign_dsse(_make_statement(sha), signer_key, urlsafe_b64=True),
++            sha,
++            trusted_keys=[pub_pem],
++        )
++        assert res_alg.verified is True
++
++    # Non-CA leaf certificate PEM passed directly in trusted_keys
++    leaf_pem = leaf_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    res_leaf_pem = verify_slsa_provenance(dsse_fulcio, sha, trusted_keys=[leaf_pem])
++    assert res_leaf_pem.verified is True
++
++    # V1 Fulcio OID (with long >128 byte issuer URL) + single verificationMaterial.certificate + RSA PKCS1v15 fallback
++    root_v1, inter_v1, leaf_v1, key_v1 = _build_fulcio_pki(
++        issuer_url="https://oidc.example.com/" + ("a" * 120),
++        subject_uri=subject_uri,
++        use_v1_oid=True,
++    )
++    bundle_v1 = {
++        "dsseEnvelope": _sign_dsse(_make_statement(sha), key_v1),
++        "verificationMaterial": {
++            "x509CertificateChain": {
++                "certificates": [
++                    {
++                        "rawBytes": base64.b64encode(
++                            leaf_v1.public_bytes(serialization.Encoding.DER)
++                        ).decode("ascii")
++                    },
++                    {
++                        "rawBytes": base64.b64encode(
++                            inter_v1.public_bytes(serialization.Encoding.DER)
++                        ).decode("ascii")
++                    },
++                ]
++            }
++        },
++    }
++    res_v1 = verify_slsa_provenance(
++        bundle_v1,
++        sha,
++        trusted_keys=[root_v1.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++        trusted_identities=[
++            {"issuer": "https://oidc.example.com/" + ("a" * 120), "subject": subject_uri}
++        ],
++    )
++    assert res_v1.verified is True
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (Negative Security Invariants)
++# ---------------------------------------------------------------------------
++
++
++async def test_case_2_negative_sec_sndbx_003_exploit_vectors(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Unsigned JSON, dummy DSSE sigs, tampered payloads, untrusted keys, and bad Fulcio certs fail closed."""
++    admin = await make_user("sec3_neg_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_bound = await make_project("SEC3B", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_unbound = await make_project("SEC3U", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    states_b = await _get_states(api_env.seed, proj_bound)
++    states_u = await _get_states(api_env.seed, proj_unbound)
++    await _add_slsa_hook(api_env.seed, api_env.workspace_id, proj_bound, states_b["Done"])
++    await _add_slsa_hook(api_env.seed, api_env.workspace_id, proj_unbound, states_u["Done"])
++
++    trusted_priv = ed25519.Ed25519PrivateKey.generate()
++    rogue_priv = ed25519.Ed25519PrivateKey.generate()
++    trusted_ssh = "release@example.com " + trusted_priv.public_key().public_bytes(
++        encoding=serialization.Encoding.OpenSSH,
++        format=serialization.PublicFormat.OpenSSH,
++    ).decode("ascii")
++    trusted_pem = (
++        trusted_priv.public_key()
++        .public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        )
++        .decode("ascii")
++    )
++
++    api_env.seed.add(
++        ProjectRepoBinding(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            project_id=proj_bound,
++            slug="trusted-slsa",
++            remote_url="https://github.com/example/kanban.git",
++            default_ref="main",
++            access_mode="bare_git_tools",
++            ssh_allowed_signers=trusted_ssh,
++            created_by=admin.id,
++        )
++    )
++    await api_env.seed.commit()
++
++    r_b = await client.post(
++        "/api/v1/projects/SEC3B/issues",
++        json={"summary": "SLSA Attack Target", "description_markdown": "Test"},
++    )
++    key_b = r_b.json()["key"]
++    issue_id_b = uuid.UUID(r_b.json()["id"])
++
++    sha = "a" * 40
++
++    # 2a. Raw unsigned in-toto JSON statement -> MUST be rejected (409 SLSA_SIGNATURE_INVALID)
++    raw_unsigned = _make_statement(sha)
++    t_unsigned = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": raw_unsigned},
++        },
++    )
++    assert t_unsigned.status_code == 409, t_unsigned.text
++    assert t_unsigned.json()["code"] == "PROVENANCE_ATTESTATION_FAILED"
++    assert t_unsigned.json()["error_code"] == "SLSA_SIGNATURE_INVALID"
++
++    # 2b. DSSE envelope with dummy non-cryptographic signature -> MUST be rejected
++    dummy_dsse = {
++        "payloadType": "application/vnd.in-toto+json",
++        "payload": base64.b64encode(json.dumps(raw_unsigned).encode("utf-8")).decode("ascii"),
++        "signatures": [
++            {"keyid": "forged", "sig": base64.b64encode(b"dummy_sigstore_bytes").decode("ascii")}
++        ],
++    }
++    t_dummy = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": dummy_dsse},
++        },
++    )
++    assert t_dummy.status_code == 409
++    assert t_dummy.json()["error_code"] == "SLSA_SIGNATURE_INVALID"
++
++    # 2c. DSSE envelope signed by untrusted rogue key -> MUST be rejected
++    rogue_dsse = _sign_dsse(_make_statement(sha), rogue_priv)
++    t_rogue = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": rogue_dsse},
++        },
++    )
++    assert t_rogue.status_code == 409
++    assert t_rogue.json()["error_code"] == "SLSA_SIGNATURE_INVALID"
++
++    # 2d. Tampered DSSE payload swapping head_sha after signing with trusted key -> MUST fail PAE verification
++    valid_dsse = _sign_dsse(_make_statement("b" * 40), trusted_priv)
++    tampered_payload = base64.b64encode(json.dumps(_make_statement(sha)).encode("utf-8")).decode(
++        "ascii"
++    )
++    tampered_dsse = {**valid_dsse, "payload": tampered_payload}
++    t_tampered = await client.post(
++        f"/api/v1/issues/{key_b}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": tampered_dsse},
++        },
++    )
++    assert t_tampered.status_code == 409
++    assert t_tampered.json()["error_code"] == "SLSA_SIGNATURE_INVALID"
++
++    # 2e. Empty signatures array -> rejected
++    no_sigs = {**valid_dsse, "signatures": []}
++    res_no_sigs = verify_slsa_provenance(no_sigs, sha, trusted_keys=[trusted_pem])
++    assert res_no_sigs.verified is False
++    assert res_no_sigs.error_code == "SLSA_SIGNATURE_INVALID"
++
++    # 2f. Unbound project with zero ProjectRepoBinding rows -> fails closed with SLSA_UNTRUSTED_KEY
++    r_u = await client.post(
++        "/api/v1/projects/SEC3U/issues",
++        json={"summary": "No truststore", "description_markdown": "Test"},
++    )
++    key_u = r_u.json()["key"]
++    t_unbound = await client.post(
++        f"/api/v1/issues/{key_u}/transitions",
++        json={
++            "to_state": "Done",
++            "verification_proof": {"head_sha": sha, "slsa_provenance": rogue_dsse},
++        },
++    )
++    assert t_unbound.status_code == 409
++    assert t_unbound.json()["error_code"] == "SLSA_UNTRUSTED_KEY"
++
++    # 2g. Sigstore Fulcio attack vectors (wrong OIDC identity, expired leaf cert, untrusted CA, ca=True leaf)
++    now = dt.datetime.now(dt.UTC)
++    root_cert, inter_cert, leaf_cert, leaf_key = _build_fulcio_pki(
++        issuer_url="https://token.actions.githubusercontent.com",
++        subject_uri="https://github.com/evil/fork/.github/workflows/ci.yml@refs/heads/main",
++    )
++    root_pem = root_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    dsse_evil = _sign_dsse(_make_statement(sha), leaf_key)
++    evil_bundle = {
++        "dsseEnvelope": dsse_evil,
++        "verificationMaterial": {
++            "certificate": {
++                "rawBytes": base64.b64encode(
++                    leaf_cert.public_bytes(serialization.Encoding.DER)
++                ).decode("ascii")
++            }
++        },
++    }
++    res_evil_oidc = verify_slsa_provenance(
++        {
++            "dsseEnvelope": dsse_evil,
++            "verificationMaterial": {
++                "x509CertificateChain": {
++                    "certificates": [
++                        {
++                            "rawBytes": base64.b64encode(
++                                leaf_cert.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                        {
++                            "rawBytes": base64.b64encode(
++                                inter_cert.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                    ]
++                }
++            },
++        },
++        sha,
++        trusted_keys=[root_pem],
++        trusted_identities=[
++            {
++                "issuer": "https://token.actions.githubusercontent.com",
++                "subject": "https://github.com/example/kanban/.github/workflows/ci.yml@refs/heads/main",
++            }
++        ],
++    )
++    assert res_evil_oidc.verified is False
++    assert res_evil_oidc.error_code == "SLSA_SIGNATURE_INVALID"
++
++    # Missing intermediate breaks chain to root -> rejected
++    res_broken_chain = verify_slsa_provenance(evil_bundle, sha, trusted_keys=[root_pem])
++    assert res_broken_chain.verified is False
++
++    # Expired leaf cert -> rejected
++    exp_root, exp_inter, exp_leaf, exp_key = _build_fulcio_pki(
++        leaf_not_before=now - dt.timedelta(days=10),
++        leaf_not_after=now - dt.timedelta(days=5),
++    )
++    res_expired = verify_slsa_provenance(
++        {
++            "dsseEnvelope": _sign_dsse(_make_statement(sha), exp_key),
++            "verificationMaterial": {
++                "x509CertificateChain": {
++                    "certificates": [
++                        {
++                            "rawBytes": base64.b64encode(
++                                exp_leaf.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                        {
++                            "rawBytes": base64.b64encode(
++                                exp_inter.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                    ]
++                }
++            },
++        },
++        sha,
++        trusted_keys=[exp_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++    )
++    assert res_expired.verified is False
++
++    # Leaf with BasicConstraints ca=True -> rejected
++    ca_root, ca_inter, ca_leaf, ca_key = _build_fulcio_pki(leaf_is_ca=True)
++    res_ca_leaf = verify_slsa_provenance(
++        {
++            "dsseEnvelope": _sign_dsse(_make_statement(sha), ca_key),
++            "verificationMaterial": {
++                "x509CertificateChain": {
++                    "certificates": [
++                        {
++                            "rawBytes": base64.b64encode(
++                                ca_leaf.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                        {
++                            "rawBytes": base64.b64encode(
++                                ca_inter.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                    ]
++                }
++            },
++        },
++        sha,
++        trusted_keys=[ca_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++    )
++    assert res_ca_leaf.verified is False
++
++    # DB integrity check: target issue stayed in Backlog & rejection logged
++    await api_env.seed.rollback()
++    issue_row = (
++        await api_env.seed.execute(select(Issue).where(Issue.id == issue_id_b))
++    ).scalar_one()
++    assert issue_row.state_id == states_b["Backlog"]
++    latest_exec = (
++        (
++            await api_env.seed.execute(
++                select(WorkflowTransitionExecution)
++                .where(WorkflowTransitionExecution.issue_id == issue_id_b)
++                .order_by(WorkflowTransitionExecution.created_at.desc())
++            )
++        )
++        .scalars()
++        .first()
++    )
++    assert latest_exec is not None
++    assert latest_exec.status == "rejected"
++    assert (latest_exec.verdict_json or {}).get("error_code") == "SLSA_SIGNATURE_INVALID"
++    inv_row = (
++        (
++            await api_env.seed.execute(
++                select(WorkflowHookInvocation).where(
++                    WorkflowHookInvocation.execution_id == latest_exec.id
++                )
++            )
++        )
++        .scalars()
++        .first()
++    )
++    assert inv_row is not None
++    assert inv_row.status == "rejected"
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++async def test_case_3_mode_compatibility_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Hookless workflows, air-gap offline SLSA v0.2 verification, and RSA PKCS1v15 parity."""
++    admin = await make_user("sec3_mode_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("SEC3H", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    monkeypatch.setenv("KB_AIR_GAP_MODE", "true")
++
++    # 3a. Hookless project still transitions cleanly without SLSA hooks
++    r_h = await client.post(
++        "/api/v1/projects/SEC3H/issues",
++        json={"summary": "Hookless under SLSA fix", "description_markdown": "Ok"},
++    )
++    key_h = r_h.json()["key"]
++    t_h = await client.post(
++        f"/api/v1/issues/{key_h}/transitions",
++        json={"to_state": "In Progress"},
++    )
++    assert t_h.status_code == 200
++    assert t_h.json()["state"] == "In Progress"
++
++    # 3b. Offline SLSA v0.2 provenance with RSA PKCS#1 v1.5 works completely offline under air-gap mode
++    rsa_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
++    rsa_pub_pem = (
++        rsa_priv.public_key()
++        .public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        )
++        .decode("ascii")
++    )
++    sha = "e" * 40
++    stmt_v02 = _make_statement(sha, v02=True)
++    raw_bytes = json.dumps(stmt_v02).encode("utf-8")
++    pae = _pre_authentication_encoding("application/vnd.in-toto+json", raw_bytes)
++    sig_pkcs1 = rsa_priv.sign(pae, padding.PKCS1v15(), hashes.SHA256())
++    dsse_v02 = {
++        "payloadType": "application/vnd.in-toto+json",
++        "payload": base64.b64encode(raw_bytes).decode("ascii"),
++        "signatures": [{"keyid": "rsa-v02", "sig": base64.b64encode(sig_pkcs1).decode("ascii")}],
++    }
++    res_v02 = verify_slsa_provenance(dsse_v02, sha, trusted_keys=[rsa_pub_pem])
++    assert res_v02.verified is True
++    assert res_v02.build_type == "https://slsa.dev/provenance/v0.2"
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Boundary & Malformed Input Resilience
++# ---------------------------------------------------------------------------
++
++
++def test_case_4_boundary_malformed_inputs() -> None:
++    """Malformed inputs, invalid keys, empty SHAs, and invalid DSSE JSON fail closed cleanly."""
++    priv = ed25519.Ed25519PrivateKey.generate()
++    pub_pem = (
++        priv.public_key()
++        .public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        )
++        .decode("ascii")
++    )
++    sha = "f" * 40
++
++    # 4a. Empty head_sha & non-dict JSON input
++    assert verify_slsa_provenance({}, "").error_code == "SLSA_STATEMENT_INVALID"
++    assert verify_slsa_provenance("[1, 2, 3]", sha).error_code == "SLSA_STATEMENT_INVALID"
++
++    # 4b. Malformed trusted keys & identities ignored safely -> fails closed with SLSA_UNTRUSTED_KEY
++    valid_dsse = _sign_dsse(_make_statement(sha), priv)
++    res_bad_keys = verify_slsa_provenance(
++        valid_dsse,
++        sha,
++        trusted_keys=[
++            "",
++            "-----BEGIN CERTIFICATE-----\nINVALID\n-----END CERTIFICATE-----",
++            "-----BEGIN PUBLIC KEY-----\nINVALID\n-----END PUBLIC KEY-----",
++            "user@example.com ssh-ed25519 NOT_VALID_BASE64",
++            "malformed_no_ssh_prefix",
++        ],
++    )
++    assert res_bad_keys.verified is False
++    assert res_bad_keys.error_code == "SLSA_UNTRUSTED_KEY"
++
++    # 4c. Signed DSSE whose payload is valid base64 of non-JSON / non-dict JSON
++    for bad_payload_bytes in (b"not-json-at-all", b"\xff\xfe", b"[1, 2, 3]"):
++        pae = _pre_authentication_encoding("application/vnd.in-toto+json", bad_payload_bytes)
++        bad_dsse = {
++            "payloadType": "application/vnd.in-toto+json",
++            "payload": base64.b64encode(bad_payload_bytes).decode("ascii"),
++            "signatures": [{"sig": base64.b64encode(priv.sign(pae)).decode("ascii")}],
++        }
++        res_bad = verify_slsa_provenance(bad_dsse, sha, trusted_keys=[pub_pem])
++        assert res_bad.verified is False
++        assert res_bad.error_code == "SLSA_STATEMENT_INVALID"
++
++    # 4d. Malformed signature entries alongside empty sig string
++    bad_sig_entries = {
++        **valid_dsse,
++        "signatures": ["not-a-dict", {"keyid": "x", "sig": ""}, {"sig": "!!!"}],
++    }
++    res_bad_sigs = verify_slsa_provenance(bad_sig_entries, sha, trusted_keys=[pub_pem])
++    assert res_bad_sigs.verified is False
++    assert res_bad_sigs.error_code == "SLSA_SIGNATURE_INVALID"
++
++    # 4e. sig_entry["cert"] PEM fallback + expired/long-form DER OID branch + invalid cert bytes
++    root_v2_long, inter_v2_long, leaf_v2_long, key_v2_long = _build_fulcio_pki(
++        issuer_url="https://token.actions.githubusercontent.com/" + ("x" * 130),
++        subject_uri="https://github.com/example/kanban/.github/workflows/ci.yml@refs/heads/main",
++    )
++    dsse_sig_cert = _sign_dsse(_make_statement(sha), key_v2_long)
++    dsse_sig_cert["signatures"][0]["cert"] = leaf_v2_long.public_bytes(
++        serialization.Encoding.PEM
++    ).decode("ascii")
++    res_cert_long = verify_slsa_provenance(
++        {
++            "dsseEnvelope": dsse_sig_cert,
++            "verificationMaterial": {
++                "x509CertificateChain": {
++                    "certificates": [
++                        {
++                            "rawBytes": base64.b64encode(
++                                leaf_v2_long.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                        {
++                            "rawBytes": base64.b64encode(
++                                inter_v2_long.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                    ]
++                }
++            },
++        },
++        sha,
++        trusted_keys=[root_v2_long.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++        trusted_identities=[
++            {
++                "issuer": "https://token.actions.githubusercontent.com/" + ("x" * 130),
++                "subject": "https://github.com/example/kanban/.github/workflows/ci.yml@refs/heads/main",
++            }
++        ],
++    )
++    assert res_cert_long.verified is True
++
++    # 4f. sig_entry["cert"] PEM (without verificationMaterial) + root direct leaf + empty oidc_rules
++    now = dt.datetime.now(dt.UTC)
++    direct_root_key = ec.generate_private_key(ec.SECP256R1())
++    direct_root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Direct Root")])
++    direct_root = (
++        x509.CertificateBuilder()
++        .subject_name(direct_root_name)
++        .issuer_name(direct_root_name)
++        .public_key(direct_root_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(days=1))
++        .not_valid_after(now + dt.timedelta(days=1))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
++        .sign(direct_root_key, hashes.SHA256())
++    )
++    direct_leaf_key = ec.generate_private_key(ec.SECP256R1())
++    direct_leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Direct Leaf")])
++    direct_leaf = (
++        x509.CertificateBuilder()
++        .subject_name(direct_leaf_name)
++        .issuer_name(direct_root_name)
++        .public_key(direct_leaf_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(minutes=5))
++        .not_valid_after(now + dt.timedelta(minutes=5))
++        .sign(direct_root_key, hashes.SHA256())
++    )
++    dsse_direct = _sign_dsse(_make_statement(sha), direct_leaf_key)
++    dsse_direct["signatures"][0]["cert"] = direct_leaf.public_bytes(
++        serialization.Encoding.PEM
++    ).decode("ascii")
++    res_direct = verify_slsa_provenance(
++        dsse_direct,
++        sha,
++        trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++    )
++    assert res_direct.verified is True
++
++    # Leaf without Fulcio/SAN extensions fails when trusted_identities requires OIDC match
++    res_missing_ext = verify_slsa_provenance(
++        dsse_direct,
++        sha,
++        trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++        trusted_identities=[{"issuer": "https://expected.issuer", "subject": "https://sub"}],
++    )
++    assert res_missing_ext.verified is False
++
++    # 4g. Invalid/malformed cert values in verificationMaterial + cycle CA chain + subject edge items
++    dsse_no_cert = {
++        **dsse_direct,
++        "signatures": [{"sig": dsse_direct["signatures"][0]["sig"]}],
++    }
++    for bad_raw in ("", "not-valid-b64!!!", base64.b64encode(b"not-a-der-cert").decode("ascii")):
++        res_bad_cert = verify_slsa_provenance(
++            {
++                "dsseEnvelope": dsse_no_cert,
++                "verificationMaterial": {"certificate": {"rawBytes": bad_raw}},
++            },
++            sha,
++            trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++        )
++        assert res_bad_cert.verified is False
++
++    # Self-looping intermediate CA not in root_certs
++    loop_key = ec.generate_private_key(ec.SECP256R1())
++    loop_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Loop CA")])
++    loop_ca = (
++        x509.CertificateBuilder()
++        .subject_name(loop_name)
++        .issuer_name(loop_name)
++        .public_key(loop_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(days=1))
++        .not_valid_after(now + dt.timedelta(days=1))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
++        .sign(loop_key, hashes.SHA256())
++    )
++    loop_leaf = (
++        x509.CertificateBuilder()
++        .subject_name(direct_leaf_name)
++        .issuer_name(loop_name)
++        .public_key(direct_leaf_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(minutes=5))
++        .not_valid_after(now + dt.timedelta(minutes=5))
++        .sign(loop_key, hashes.SHA256())
++    )
++    res_loop = verify_slsa_provenance(
++        {
++            "dsseEnvelope": _sign_dsse(_make_statement(sha), direct_leaf_key),
++            "verificationMaterial": {
++                "x509CertificateChain": {
++                    "certificates": [
++                        {
++                            "rawBytes": base64.b64encode(
++                                loop_leaf.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                        {
++                            "rawBytes": base64.b64encode(
++                                loop_ca.public_bytes(serialization.Encoding.DER)
++                            ).decode("ascii")
++                        },
++                    ]
++                }
++            },
++        },
++        sha,
++        trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++    )
++    assert res_loop.verified is False
++
++    # 4h. DSA unsupported key ignored cleanly + subject array with non-dict/bad-digest entries + bad JSON str
++    dsa_key = dsa.generate_private_key(key_size=2048)
++    dsa_pub_pem = (
++        dsa_key.public_key()
++        .public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        )
++        .decode("ascii")
++    )
++    assert (
++        verify_slsa_provenance(valid_dsse, sha, trusted_keys=[dsa_pub_pem]).error_code
++        == "SLSA_UNTRUSTED_KEY"
++    )
++    assert verify_slsa_provenance("{bad json", sha).error_code == "SLSA_STATEMENT_INVALID"
++
++    mixed_subj_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [
++            "not-a-dict",
++            {"name": "bad", "digest": "not-a-dict"},
++            {"name": "ok", "digest": {"sha1": sha}},
++        ],
++        "predicate": {"buildDefinition": {"buildType": "https://slsa.dev/offline/v1"}},
++    }
++    res_mixed_subj = verify_slsa_provenance(
++        _sign_dsse(mixed_subj_stmt, priv),
++        sha,
++        trusted_keys=[pub_pem],
++    )
++    assert res_mixed_subj.verified is True
+diff --git a/kanban/workflows/attestation_gate.py b/kanban/workflows/attestation_gate.py
+index 53ad1e57..85875449 100644
+--- a/kanban/workflows/attestation_gate.py
++++ b/kanban/workflows/attestation_gate.py
+@@ -13,6 +13,7 @@ Implements:
+ from __future__ import annotations
+ 
+ import base64
++import datetime as dt
+ import ipaddress
+ import json
+ import logging
+@@ -25,6 +26,11 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+ import httpx
++from cryptography import x509
++from cryptography.exceptions import InvalidSignature
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
++from cryptography.x509.oid import ExtensionOID
+ 
+ from kanban.api.problems import ProblemException
+ from kanban.issues.proof import validate_ci_run_url
+@@ -65,6 +71,16 @@ _RE_SCP_REMOTE: Final[re.Pattern[str]] = re.compile(
+ )
+ _RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
+ _RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,64}$")
++_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
++_SSH_KEY_PREFIXES: Final[tuple[str, ...]] = ("ssh-", "ecdsa-sha2-", "sk-")
++_ECDSA_P384_BITS: Final[int] = 384
++_ECDSA_P521_BITS: Final[int] = 500
++_DER_UTF8_TAG: Final[int] = 0x0C
++_DER_HEADER_MIN_BYTES: Final[int] = 2
++_DER_LONG_FORM_FLAG: Final[int] = 0x80
++_FULCIO_ISSUER_OID_V1: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
++_FULCIO_ISSUER_OID_V2: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
++type _TrustedPubKey = ed25519.Ed25519PublicKey | ec.EllipticCurvePublicKey | rsa.RSAPublicKey
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -689,22 +705,424 @@ async def verify_live_ci_check_run(  # noqa: PLR0913
+     return _evaluate_forgejo_response(data, clean_sha, target.run_id)
+ 
+ 
+-def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+-    statement_or_envelope: bytes | str | dict[str, Any],
+-    head_sha: str,
+-    *,
+-    trusted_keys: list[str] | None = None,
+-) -> SlsaProvenanceResult:
+-    """Verify offline DSSE in-toto SLSA v1.0 statement digest and signature against head_sha."""
+-    del trusted_keys
+-    clean_sha = head_sha.strip().lower()
++def _decode_base64_strict(value: object) -> bytes | None:
++    """Strictly decode standard or URL-safe base64 strings, rejecting invalid characters."""
++    if not isinstance(value, str) or not value.strip():
++        return None
++    raw = "".join(value.split())
++    try:
++        return base64.b64decode(raw, validate=True)
++    except ValueError:
++        if _RE_B64_URLSAFE.fullmatch(raw):
++            padded = raw + "=" * ((4 - len(raw) % 4) % 4)
++            try:
++                return base64.urlsafe_b64decode(padded)
++            except ValueError:
++                return None
++        return None
++
++
++def _is_ca_cert(cert: x509.Certificate) -> bool:
++    """Return True if X.509 certificate asserts BasicConstraints ca=True."""
++    try:
++        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints)
++    except x509.ExtensionNotFound:
++        return False
++    return bool(bc.value.ca)
++
++
++def _ingest_ssh_lines(spec: str, pubkeys: list[_TrustedPubKey]) -> None:
++    """Parse one or more OpenSSH or allowed_signers public key lines."""
++    for line in spec.splitlines():
++        clean_line = line.strip()
++        if not clean_line or clean_line.startswith("#"):
++            continue
++        tokens = clean_line.split()
++        ssh_idx = next(
++            (i for i, tok in enumerate(tokens) if tok.startswith(_SSH_KEY_PREFIXES)),
++            None,
++        )
++        if ssh_idx is None or ssh_idx + 1 >= len(tokens):
++            continue
++        ssh_blob = f"{tokens[ssh_idx]} {tokens[ssh_idx + 1]}".encode()
++        try:
++            loaded_ssh = serialization.load_ssh_public_key(ssh_blob)
++        except ValueError:
++            continue
++        if isinstance(
++            loaded_ssh,
++            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
++        ):
++            pubkeys.append(loaded_ssh)
++
++
++def _ingest_pem_or_ssh_spec(
++    raw_spec: str,
++    pubkeys: list[_TrustedPubKey],
++    root_certs: list[x509.Certificate],
++) -> None:
++    """Parse PEM public key, X.509 certificate, or OpenSSH/allowed_signers lines."""
++    spec = raw_spec.strip()
++    if not spec:
++        return
++
++    if "-----BEGIN CERTIFICATE-----" in spec:
++        try:
++            cert = x509.load_pem_x509_certificate(spec.encode())
++        except ValueError:
++            return
++        if _is_ca_cert(cert):
++            root_certs.append(cert)
++        elif isinstance(
++            cert.public_key(),
++            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
++        ):
++            pubkeys.append(cert.public_key())  # type: ignore[arg-type]
++        return
++
++    if "-----BEGIN " in spec:
++        try:
++            loaded = serialization.load_pem_public_key(spec.encode())
++        except ValueError:
++            return
++        if isinstance(
++            loaded,
++            (ed25519.Ed25519PublicKey, ec.EllipticCurvePublicKey, rsa.RSAPublicKey),
++        ):
++            pubkeys.append(loaded)
++        return
++
++    _ingest_ssh_lines(spec, pubkeys)
++
++
++def _parse_trust_material(
++    trusted_keys: Sequence[str] | None,
++    trusted_identities: Sequence[dict[str, Any]] | None,
++) -> tuple[list[_TrustedPubKey], list[x509.Certificate], list[dict[str, str]]]:
++    """Load public keys, X.509 CA root certs, and OIDC identity matchers from trust config."""
++    pubkeys: list[_TrustedPubKey] = []
++    root_certs: list[x509.Certificate] = []
++    oidc_rules: list[dict[str, str]] = []
++
++    for spec in trusted_keys or ():
++        if isinstance(spec, str):
++            _ingest_pem_or_ssh_spec(spec, pubkeys, root_certs)
++
++    for ident in trusted_identities or ():
++        for key_field in (
++            "public_key",
++            "public_key_pem",
++            "root_cert_pem",
++            "certificate_pem",
++            "fulcio_root_pem",
++        ):
++            val = ident.get(key_field)
++            if isinstance(val, str):
++                _ingest_pem_or_ssh_spec(val, pubkeys, root_certs)
++        issuer = str(ident.get("issuer") or "").strip()
++        subject = str(ident.get("subject") or "").strip()
++        if issuer or subject:
++            oidc_rules.append({"issuer": issuer, "subject": subject})
++
++    return pubkeys, root_certs, oidc_rules
++
++
++def _select_ecdsa_hash(pubkey: ec.EllipticCurvePublicKey) -> hashes.HashAlgorithm:
++    """Pick default SHA-2 digest algorithm matching ECDSA curve bit strength."""
++    bits = pubkey.curve.key_size
++    if bits >= _ECDSA_P521_BITS:
++        return hashes.SHA512()
++    if bits >= _ECDSA_P384_BITS:
++        return hashes.SHA384()
++    return hashes.SHA256()
++
++
++def _verify_rsa_signature(
++    pubkey: rsa.RSAPublicKey,
++    signature: bytes,
++    message: bytes,
++    hash_alg: hashes.HashAlgorithm | None,
++) -> bool:
++    """Verify RSA signature under PSS or PKCS#1 v1.5 padding."""
++    chosen_hash = hash_alg or hashes.SHA256()
++    for rsa_pad in (
++        padding.PSS(mgf=padding.MGF1(chosen_hash), salt_length=padding.PSS.MAX_LENGTH),
++        padding.PKCS1v15(),
++    ):
++        try:
++            pubkey.verify(signature, message, rsa_pad, chosen_hash)
++        except (InvalidSignature, ValueError):
++            continue
++        return True
++    return False
++
++
++def _verify_signature_with_pubkey(
++    pubkey: object,
++    signature: bytes,
++    message: bytes,
++    hash_alg: hashes.HashAlgorithm | None = None,
++) -> bool:
++    """Verify cryptographic signature over message using Ed25519, ECDSA, or RSA public key."""
++    if isinstance(pubkey, ed25519.Ed25519PublicKey):
++        try:
++            pubkey.verify(signature, message)
++        except InvalidSignature:
++            return False
++        return True
++
++    if isinstance(pubkey, ec.EllipticCurvePublicKey):
++        chosen_ec_hash = hash_alg or _select_ecdsa_hash(pubkey)
++        try:
++            pubkey.verify(signature, message, ec.ECDSA(chosen_ec_hash))
++        except InvalidSignature:
++            return False
++        return True
++
++    if isinstance(pubkey, rsa.RSAPublicKey):
++        return _verify_rsa_signature(pubkey, signature, message, hash_alg)
++
++    return False
++
++
++def _load_cert_value(raw_val: object) -> x509.Certificate | None:
++    """Load an X.509 certificate from PEM text or base64-encoded DER bytes."""
++    if not isinstance(raw_val, str) or not raw_val.strip():
++        return None
++    if "-----BEGIN CERTIFICATE-----" in raw_val:
++        try:
++            return x509.load_pem_x509_certificate(raw_val.encode("utf-8"))
++        except ValueError:
++            return None
++    der_bytes = _decode_base64_strict(raw_val)
++    if der_bytes is None:
++        return None
++    try:
++        return x509.load_der_x509_certificate(der_bytes)
++    except ValueError:
++        return None
++
+ 
+-    # 1. Parse input payload into JSON
++def _extract_bundle_cert_chain(
++    sig_entry: dict[str, Any],
++    verification_material: dict[str, Any] | None,
++) -> list[x509.Certificate]:
++    """Extract ordered cert chain [leaf, ...] from Sigstore verificationMaterial or signature."""
++    certs: list[x509.Certificate] = []
++    if verification_material:
++        chain_obj = verification_material.get("x509CertificateChain")
++        if isinstance(chain_obj, dict) and isinstance(chain_obj.get("certificates"), list):
++            for entry in chain_obj["certificates"]:
++                if isinstance(entry, dict):
++                    loaded = _load_cert_value(entry.get("rawBytes"))
++                    if loaded is not None:
++                        certs.append(loaded)
++        single_cert = verification_material.get("certificate")
++        if not certs and isinstance(single_cert, dict):
++            loaded_single = _load_cert_value(single_cert.get("rawBytes"))
++            if loaded_single is not None:
++                certs.append(loaded_single)
++
++    if not certs and "cert" in sig_entry:
++        loaded_sig_cert = _load_cert_value(sig_entry.get("cert"))
++        if loaded_sig_cert is not None:
++            certs.append(loaded_sig_cert)
++    return certs
++
++
++def _extract_fulcio_issuer(cert: x509.Certificate) -> str:
++    """Extract Fulcio OIDC issuer string (V2 or V1 OID) from X.509 certificate extensions."""
++    for oid in (_FULCIO_ISSUER_OID_V2, _FULCIO_ISSUER_OID_V1):
++        try:
++            ext = cert.extensions.get_extension_for_oid(oid)
++        except x509.ExtensionNotFound:
++            continue
++        raw = getattr(ext.value, "value", b"")
++        if not isinstance(raw, (bytes, bytearray)) or not raw:
++            continue
++        if (
++            oid == _FULCIO_ISSUER_OID_V2
++            and raw[0] == _DER_UTF8_TAG
++            and len(raw) >= _DER_HEADER_MIN_BYTES
++        ):
++            length_byte = raw[1]
++            if length_byte < _DER_LONG_FORM_FLAG:
++                payload = raw[2 : 2 + length_byte]
++            else:
++                num_len_bytes = length_byte & 0x7F
++                payload_len = int.from_bytes(raw[2 : 2 + num_len_bytes], "big")
++                payload = raw[2 + num_len_bytes : 2 + num_len_bytes + payload_len]
++            return payload.decode("utf-8", errors="ignore").strip()
++        return bytes(raw).decode("utf-8", errors="ignore").strip()
++    return ""
++
++
++def _extract_cert_san_subjects(cert: x509.Certificate) -> list[str]:
++    """Extract SAN URIs and RFC822 emails from X.509 certificate."""
++    try:
++        san = cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
++    except x509.ExtensionNotFound:
++        return []
++    if not isinstance(san, x509.SubjectAlternativeName):
++        return []
++    uris = san.get_values_for_type(x509.UniformResourceIdentifier)
++    emails = san.get_values_for_type(x509.RFC822Name)
++    return [*uris, *emails]
++
++
++def _resolve_bundle_check_time(verification_material: dict[str, Any] | None) -> dt.datetime:
++    """Resolve integrated timestamp from Rekor tlogEntries if valid, else current UTC time."""
++    if verification_material:
++        entries = verification_material.get("tlogEntries")
++        if isinstance(entries, list) and entries and isinstance(entries[0], dict):
++            raw_ts = entries[0].get("integratedTime")
++            if isinstance(raw_ts, (int, str)) and str(raw_ts).isdigit():
++                return dt.datetime.fromtimestamp(int(raw_ts), tz=dt.UTC)
++    return dt.datetime.now(dt.UTC)
++
++
++def _matches_oidc_identities(
++    leaf: x509.Certificate,
++    oidc_rules: list[dict[str, str]],
++) -> bool:
++    """Return True if leaf cert matches at least one configured OIDC issuer/subject rule."""
++    if not oidc_rules:
++        return True
++    cert_issuer = _extract_fulcio_issuer(leaf)
++    cert_subjects = _extract_cert_san_subjects(leaf)
++    for rule in oidc_rules:
++        exp_issuer = rule.get("issuer", "")
++        exp_subject = rule.get("subject", "")
++        issuer_ok = not exp_issuer or cert_issuer == exp_issuer
++        subject_ok = not exp_subject or exp_subject in cert_subjects
++        if issuer_ok and subject_ok:
++            return True
++    return False
++
++
++def _verify_cert_chain_to_root(
++    leaf: x509.Certificate,
++    pool: list[x509.Certificate],
++    root_certs: list[x509.Certificate],
++    check_time: dt.datetime,
++) -> bool:
++    """Verify cryptographic signature chain and validity from leaf to a trusted root CA."""
++    current = leaf
++    visited: set[bytes] = set()
++    root_fps = {c.tbs_certificate_bytes for c in root_certs}
++
++    while True:
++        if not (current.not_valid_before_utc <= check_time <= current.not_valid_after_utc):
++            return False
++        if current.tbs_certificate_bytes in root_fps:
++            return True
++        if current.tbs_certificate_bytes in visited:
++            return False
++        visited.add(current.tbs_certificate_bytes)
++
++        next_issuer = next(
++            (
++                candidate
++                for candidate in pool
++                if candidate.subject == current.issuer
++                and _is_ca_cert(candidate)
++                and _verify_signature_with_pubkey(
++                    candidate.public_key(),
++                    current.signature,
++                    current.tbs_certificate_bytes,
++                    current.signature_hash_algorithm,
++                )
++            ),
++            None,
++        )
++        if next_issuer is None:
++            return False
++        current = next_issuer
++
++
++def _verify_fulcio_chain_and_identity(
++    cert_chain: list[x509.Certificate],
++    root_certs: list[x509.Certificate],
++    oidc_rules: list[dict[str, str]],
++    check_time: dt.datetime,
++) -> bool:
++    """Verify leaf X.509 certificate chain against trusted CA roots and OIDC identity rules."""
++    if not cert_chain or not root_certs:
++        return False
++    leaf = cert_chain[0]
++    if _is_ca_cert(leaf):
++        return False
++    pool = [*cert_chain[1:], *root_certs]
++    if not _verify_cert_chain_to_root(leaf, pool, root_certs, check_time):
++        return False
++    return _matches_oidc_identities(leaf, oidc_rules)
++
++
++def _verify_dsse_envelope_signatures(
++    envelope: dict[str, Any],
++    verification_material: dict[str, Any] | None,
++    pae: bytes,
++    trusted_keys: Sequence[str] | None,
++    trusted_identities: Sequence[dict[str, Any]] | None,
++) -> SlsaProvenanceResult | None:
++    """Cryptographically verify at least one DSSE signature over PAE against trusted material."""
++    signatures = envelope.get("signatures")
++    if not isinstance(signatures, list) or not signatures:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_SIGNATURE_INVALID",
++            error_detail="DSSE envelope missing non-empty signatures array",
++        )
++
++    pubkeys, root_certs, oidc_rules = _parse_trust_material(trusted_keys, trusted_identities)
++    if not pubkeys and not root_certs:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_UNTRUSTED_KEY",
++            error_detail=(
++                "No trusted public keys or Fulcio root certificates configured "
++                "for SLSA DSSE verification"
++            ),
++        )
++
++    check_time = _resolve_bundle_check_time(verification_material)
++    for sig_entry in signatures:
++        if not isinstance(sig_entry, dict):
++            continue
++        sig_bytes = _decode_base64_strict(sig_entry.get("sig"))
++        if not sig_bytes:
++            continue
++
++        if any(_verify_signature_with_pubkey(pk, sig_bytes, pae) for pk in pubkeys):
++            return None
++
++        if root_certs:
++            cert_chain = _extract_bundle_cert_chain(sig_entry, verification_material)
++            if (
++                cert_chain
++                and _verify_fulcio_chain_and_identity(
++                    cert_chain, root_certs, oidc_rules, check_time
++                )
++                and _verify_signature_with_pubkey(cert_chain[0].public_key(), sig_bytes, pae)
++            ):
++                return None
++
++    return SlsaProvenanceResult(
++        verified=False,
++        error_code="SLSA_SIGNATURE_INVALID",
++        error_detail="DSSE signature verification failed against configured trusted keys",
++    )
++
++
++def _parse_json_envelope(
++    statement_or_envelope: bytes | str | dict[str, Any],
++) -> dict[str, Any] | SlsaProvenanceResult:
++    """Parse bytes, JSON string, or dict into a top-level JSON object."""
+     if isinstance(statement_or_envelope, (bytes, bytearray)):
+-        raw_text = statement_or_envelope.decode("utf-8", errors="replace")
+         try:
+-            parsed_json = json.loads(raw_text)
+-        except json.JSONDecodeError as exc:
++            raw_text = bytes(statement_or_envelope).decode("utf-8")
++            parsed = json.loads(raw_text)
++        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+             return SlsaProvenanceResult(
+                 verified=False,
+                 error_code="SLSA_STATEMENT_INVALID",
+@@ -712,7 +1130,7 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+             )
+     elif isinstance(statement_or_envelope, str):
+         try:
+-            parsed_json = json.loads(statement_or_envelope)
++            parsed = json.loads(statement_or_envelope)
+         except json.JSONDecodeError as exc:
+             return SlsaProvenanceResult(
+                 verified=False,
+@@ -720,33 +1138,42 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+                 error_detail=f"Malformed JSON payload: {exc}",
+             )
+     else:
+-        parsed_json = statement_or_envelope
++        parsed = statement_or_envelope
++
++    if not isinstance(parsed, dict):
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail="SLSA provenance payload must be a JSON object",
++        )
++    return parsed
+ 
+-    # 2. Check if wrapped in DSSE envelope
+-    if "payloadType" in parsed_json and "payload" in parsed_json:
+-        payload_type = str(parsed_json.get("payloadType", ""))
+-        if payload_type != "application/vnd.in-toto+json":
+-            return SlsaProvenanceResult(
+-                verified=False,
+-                error_code="SLSA_STATEMENT_INVALID",
+-                error_detail=(
+-                    f"Unsupported DSSE payloadType '{payload_type}' "
+-                    "(expected 'application/vnd.in-toto+json')"
+-                ),
+-            )
+-        try:
+-            payload_bytes = base64.b64decode(parsed_json["payload"])
+-            statement = json.loads(payload_bytes.decode("utf-8"))
+-        except Exception as exc:  # noqa: BLE001
+-            return SlsaProvenanceResult(
+-                verified=False,
+-                error_code="SLSA_STATEMENT_INVALID",
+-                error_detail=f"Failed to decode base64 DSSE payload: {exc}",
+-            )
+-    else:
+-        statement = parsed_json
+ 
+-    # 3. Validate in-toto statement schema types
++def _find_matching_subject(
++    subjects: list[Any],
++    clean_sha: str,
++) -> tuple[dict[str, Any] | None, list[str]]:
++    """Return matching in-toto subject dict for clean_sha alongside formatted digest list."""
++    all_digests: list[str] = []
++    for s in subjects:
++        if not isinstance(s, dict):
++            continue
++        digests = s.get("digest", {})
++        if not isinstance(digests, dict):
++            continue
++        for algo, val in digests.items():
++            clean_val = str(val).strip().lower()
++            all_digests.append(f"{algo}:{clean_val}")
++            if clean_val and clean_val == clean_sha:
++                return s, all_digests
++    return None, all_digests
++
++
++def _validate_in_toto_statement(
++    statement: dict[str, Any],
++    clean_sha: str,
++) -> SlsaProvenanceResult:
++    """Validate in-toto v1 SLSA provenance fields and subject digest match against clean_sha."""
+     stmt_type = statement.get("_type")
+     if stmt_type != "https://in-toto.io/Statement/v1":
+         return SlsaProvenanceResult(
+@@ -768,7 +1195,6 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+             error_detail=f"Unsupported predicateType '{pred_type}'",
+         )
+ 
+-    # 4. Inspect subjects for matching head_sha
+     subjects = statement.get("subject", [])
+     if not isinstance(subjects, list) or not subjects:
+         return SlsaProvenanceResult(
+@@ -777,24 +1203,7 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+             error_detail="Statement subject array is missing or empty",
+         )
+ 
+-    matched_subject: dict[str, Any] | None = None
+-    all_digests: list[str] = []
+-
+-    for s in subjects:
+-        if not isinstance(s, dict):
+-            continue
+-        digests = s.get("digest", {})
+-        if not isinstance(digests, dict):
+-            continue
+-        for algo, val in digests.items():
+-            clean_val = str(val).strip().lower()
+-            all_digests.append(f"{algo}:{clean_val}")
+-            if clean_val == clean_sha:
+-                matched_subject = s
+-                break
+-        if matched_subject is not None:
+-            break
+-
++    matched_subject, all_digests = _find_matching_subject(subjects, clean_sha)
+     if matched_subject is None:
+         return SlsaProvenanceResult(
+             verified=False,
+@@ -807,17 +1216,18 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+         )
+ 
+     pred = statement.get("predicate", {})
+-    run_details = pred.get("runDetails", {})
++    run_details = pred.get("runDetails", {}) if isinstance(pred, dict) else {}
+     builder = (
+         run_details.get("builder", {}).get("id")
+-        if isinstance(run_details, dict)
+-        else pred.get("builder", {}).get("id") or ""
++        if isinstance(run_details, dict) and isinstance(run_details.get("builder"), dict)
++        else (pred.get("builder", {}).get("id") if isinstance(pred, dict) else "") or ""
+     )
+-    build_def = pred.get("buildDefinition", {})
++    build_def = pred.get("buildDefinition", {}) if isinstance(pred, dict) else {}
+     build_type = (
+         build_def.get("buildType")
+-        if isinstance(build_def, dict)
+-        else pred.get("buildType") or "https://slsa.dev/provenance/v1"
++        if isinstance(build_def, dict) and build_def.get("buildType")
++        else (pred.get("buildType") if isinstance(pred, dict) else None)
++        or "https://slsa.dev/provenance/v1"
+     )
+     subj_name = str(matched_subject.get("name", ""))
+ 
+@@ -829,3 +1239,109 @@ def verify_slsa_provenance(  # noqa: C901, PLR0911, PLR0912
+         matched_digest=clean_sha,
+         details=statement,
+     )
++
++
++def _decode_dsse_payload_json(payload_bytes: bytes) -> dict[str, Any] | SlsaProvenanceResult:
++    """Decode UTF-8 DSSE payload bytes into a JSON object statement."""
++    try:
++        statement = json.loads(payload_bytes.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail=f"Failed to decode DSSE payload JSON: {exc}",
++        )
++    if not isinstance(statement, dict):
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail="DSSE payload JSON must be an object",
++        )
++    return statement
++
++
++def _decode_signed_dsse_statement(
++    parsed_json: dict[str, Any],
++    trusted_keys: Sequence[str] | None,
++    trusted_identities: Sequence[dict[str, Any]] | None,
++) -> dict[str, Any] | SlsaProvenanceResult:
++    """Validate DSSE envelope wrapper, compute PAE, verify signatures, and decode payload."""
++    if isinstance(parsed_json.get("dsseEnvelope"), dict):
++        envelope = parsed_json["dsseEnvelope"]
++        raw_vm = parsed_json.get("verificationMaterial")
++        verification_material = raw_vm if isinstance(raw_vm, dict) else None
++    else:
++        envelope = parsed_json
++        verification_material = None
++
++    if "payloadType" not in envelope or "payload" not in envelope:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_SIGNATURE_INVALID",
++            error_detail=(
++                "Unsigned raw JSON statements are rejected; a signed DSSE envelope is required"
++            ),
++        )
++
++    payload_type = str(envelope.get("payloadType", ""))
++    if payload_type != "application/vnd.in-toto+json":
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail=(
++                f"Unsupported DSSE payloadType '{payload_type}' "
++                "(expected 'application/vnd.in-toto+json')"
++            ),
++        )
++
++    payload_bytes = _decode_base64_strict(envelope.get("payload"))
++    if payload_bytes is None:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail="Failed to decode base64 DSSE payload",
++        )
++
++    pae = _pre_authentication_encoding(payload_type, payload_bytes)
++    sig_err = _verify_dsse_envelope_signatures(
++        envelope,
++        verification_material,
++        pae,
++        trusted_keys,
++        trusted_identities,
++    )
++    if sig_err is not None:
++        return sig_err
++
++    return _decode_dsse_payload_json(payload_bytes)
++
++
++def verify_slsa_provenance(
++    statement_or_envelope: bytes | str | dict[str, Any],
++    head_sha: str,
++    *,
++    trusted_keys: Sequence[str] | None = None,
++    trusted_identities: Sequence[dict[str, Any]] | None = None,
++) -> SlsaProvenanceResult:
++    """Verify signed DSSE / Sigstore in-toto SLSA v1.0 provenance and digest against head_sha."""
++    clean_sha = head_sha.strip().lower()
++    if not clean_sha:
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail="head_sha must be non-empty",
++        )
++
++    parsed_or_err = _parse_json_envelope(statement_or_envelope)
++    if isinstance(parsed_or_err, SlsaProvenanceResult):
++        return parsed_or_err
++
++    statement_or_err = _decode_signed_dsse_statement(
++        parsed_or_err,
++        trusted_keys,
++        trusted_identities,
++    )
++    if isinstance(statement_or_err, SlsaProvenanceResult):
++        return statement_or_err
++
++    return _validate_in_toto_statement(statement_or_err, clean_sha)
+diff --git a/kanban/workflows/engine.py b/kanban/workflows/engine.py
+index a1c6aba4..499b2f36 100644
+--- a/kanban/workflows/engine.py
++++ b/kanban/workflows/engine.py
+@@ -1198,6 +1198,7 @@ class TransitionEngine:
+                 execution.verdict_json = cur_verdict
+ 
+             elif hook.hook_kind == "slsa_provenance":
++                from database.models.repo_binding import ProjectRepoBinding  # noqa: PLC0415
+                 from kanban.workflows.attestation_gate import (  # noqa: PLC0415
+                     verify_slsa_provenance,
+                 )
+@@ -1238,7 +1239,24 @@ class TransitionEngine:
+                         extra={"gate": "slsa_provenance"},
+                     )
+ 
+-                slsa_res = verify_slsa_provenance(slsa_bundle, str(head_sha))
++                slsa_bindings_stmt = select(ProjectRepoBinding).where(
++                    ProjectRepoBinding.project_id == issue.project_id
++                )
++                slsa_bindings = (await session.execute(slsa_bindings_stmt)).scalars().all()
++                trusted_keys: list[str] = []
++                trusted_identities: list[dict[str, Any]] = []
++                for rb in slsa_bindings:
++                    if rb.ssh_allowed_signers:
++                        trusted_keys.append(rb.ssh_allowed_signers)
++                    if rb.sigstore_trusted_identities_json:
++                        trusted_identities.extend(rb.sigstore_trusted_identities_json)
++
++                slsa_res = verify_slsa_provenance(
++                    slsa_bundle,
++                    str(head_sha),
++                    trusted_keys=trusted_keys,
++                    trusted_identities=trusted_identities,
++                )
+                 dur_us = max(1, int((time.perf_counter() - t0) * 1_000_000))
+ 
+                 if not slsa_res.verified:

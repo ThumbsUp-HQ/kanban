@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from sqlalchemy import select
 
 from database.models.issues import Issue
@@ -34,7 +36,10 @@ from database.models.workflow import (
 )
 from database.models.workspace_settings import WorkspaceSettings
 from kanban.security.ssrf import SSRFBlockedError
-from kanban.workflows.attestation_gate import verify_live_ci_check_run
+from kanban.workflows.attestation_gate import (
+    _pre_authentication_encoding,
+    verify_live_ci_check_run,
+)
 from kanban.workflows.engine import TransitionEngine
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 
@@ -94,6 +99,17 @@ async def _add_ci_check_hook(
     return hook
 
 
+_SLSA_PARITY_PRIV = ed25519.Ed25519PrivateKey.generate()
+_SLSA_PARITY_PUB_PEM = (
+    _SLSA_PARITY_PRIV.public_key()
+    .public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    .decode("ascii")
+)
+
+
 def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
     stmt = {
         "_type": "https://in-toto.io/Statement/v1",
@@ -104,10 +120,13 @@ def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
             "runDetails": {"builder": {"id": "https://kanban.local/offline"}},
         },
     }
+    raw_bytes = json.dumps(stmt).encode("utf-8")
+    pae = _pre_authentication_encoding("application/vnd.in-toto+json", raw_bytes)
+    sig = _SLSA_PARITY_PRIV.sign(pae)
     return {
         "payloadType": "application/vnd.in-toto+json",
-        "payload": base64.b64encode(json.dumps(stmt).encode("utf-8")).decode("ascii"),
-        "signatures": [{"keyid": "k1", "sig": base64.b64encode(b"sig").decode("ascii")}],
+        "payload": base64.b64encode(raw_bytes).decode("ascii"),
+        "signatures": [{"keyid": "k1", "sig": base64.b64encode(sig).decode("ascii")}],
     }
 
 
@@ -669,6 +688,19 @@ async def test_case_3_mode_compatibility_parity(
         ),
     )
     api_env.seed.add(slsa_hook)
+    api_env.seed.add(
+        ProjectRepoBinding(
+            id=uuid.uuid4(),
+            workspace_id=api_env.workspace_id,
+            project_id=slsa_proj,
+            slug="slsa-parity-repo",
+            remote_url="https://github.com/example/kanban.git",
+            default_ref="main",
+            access_mode="bare_git_tools",
+            sigstore_trusted_identities_json=[{"public_key_pem": _SLSA_PARITY_PUB_PEM}],
+            created_by=admin.id,
+        )
+    )
     await api_env.seed.commit()
 
     r_s = await client.post(

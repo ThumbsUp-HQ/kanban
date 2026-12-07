@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from sqlalchemy import select
 
 from database.models.projects import WorkflowState
@@ -25,6 +27,7 @@ from database.models.workflow import (
 from kanban.api.problems import ProblemException
 from kanban.issues.proof import validate_ci_run_url_live
 from kanban.workflows.attestation_gate import (
+    _pre_authentication_encoding,
     verify_live_ci_check_run,
     verify_slsa_provenance,
 )
@@ -40,9 +43,45 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.committed_db
 
+_SLSA_TEST_PRIV_KEY = ed25519.Ed25519PrivateKey.generate()
+_SLSA_TEST_PUB_PEM = (
+    _SLSA_TEST_PRIV_KEY.public_key()
+    .public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    .decode("ascii")
+)
 
-def make_slsa_v1_envelope(head_sha: str) -> dict[str, Any]:
-    """Generate a DSSE envelope with in-toto SLSA v1.0 predicate matching head_sha."""
+
+def _sign_dsse_statement(
+    statement: dict[str, Any],
+    *,
+    private_key: ed25519.Ed25519PrivateKey = _SLSA_TEST_PRIV_KEY,
+    payload_type: str = "application/vnd.in-toto+json",
+) -> dict[str, Any]:
+    """Wrap an in-toto statement dict in a cryptographically signed DSSE envelope."""
+    raw_bytes = json.dumps(statement).encode("utf-8")
+    pae = _pre_authentication_encoding(payload_type, raw_bytes)
+    sig_bytes = private_key.sign(pae)
+    return {
+        "payloadType": payload_type,
+        "payload": base64.b64encode(raw_bytes).decode("ascii"),
+        "signatures": [
+            {
+                "keyid": "test-key-id",
+                "sig": base64.b64encode(sig_bytes).decode("ascii"),
+            }
+        ],
+    }
+
+
+def make_slsa_v1_envelope(
+    head_sha: str,
+    *,
+    ssh_private_key_path: Path | None = None,
+) -> dict[str, Any]:
+    """Generate a signed DSSE envelope with in-toto SLSA v1.0 predicate matching head_sha."""
     clean_sha = head_sha.strip().lower()
     statement = {
         "_type": "https://in-toto.io/Statement/v1",
@@ -68,17 +107,14 @@ def make_slsa_v1_envelope(head_sha: str) -> dict[str, Any]:
             },
         },
     }
-    raw_bytes = json.dumps(statement).encode("utf-8")
-    return {
-        "payloadType": "application/vnd.in-toto+json",
-        "payload": base64.b64encode(raw_bytes).decode("ascii"),
-        "signatures": [
-            {
-                "keyid": "test-key-id",
-                "sig": base64.b64encode(b"dummy_sigstore_bytes").decode("ascii"),
-            }
-        ],
-    }
+    priv_key = _SLSA_TEST_PRIV_KEY
+    if ssh_private_key_path is not None:
+        loaded = serialization.load_ssh_private_key(
+            ssh_private_key_path.read_bytes(), password=None
+        )
+        assert isinstance(loaded, ed25519.Ed25519PrivateKey)
+        priv_key = loaded
+    return _sign_dsse_statement(statement, private_key=priv_key)
 
 
 def create_git_repo_with_ssh_commit(
@@ -345,7 +381,7 @@ async def test_case_1_positive_signed_commit_passing_ci_valid_slsa(
     monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
 
     # 6. Execute Transition with complete verification_proof packet
-    slsa_bundle = make_slsa_v1_envelope(signed_sha)
+    slsa_bundle = make_slsa_v1_envelope(signed_sha, ssh_private_key_path=tmp_path / "id_ed25519")
     verification_proof = {
         "head_sha": signed_sha,
         "ci_run_url": ci_url,
@@ -598,7 +634,10 @@ async def test_case_2_negative_security_failures(
         hook_kind="slsa_provenance",
     )
 
-    tampered_slsa = make_slsa_v1_envelope("1111222233334444555566667777888899990000")
+    tampered_slsa = make_slsa_v1_envelope(
+        "1111222233334444555566667777888899990000",
+        ssh_private_key_path=tmp_path / "id_ed25519",
+    )
 
     resp_d = await client.post(
         "/api/v1/projects/NEGP/issues",
@@ -655,7 +694,7 @@ async def test_case_3_boundary_air_gap_mode_and_offline_verification(
     # 3. Local SLSA provenance verifies completely offline without network sockets
     valid_sha = "e" * 40
     bundle = make_slsa_v1_envelope(valid_sha)
-    res_slsa = verify_slsa_provenance(bundle, valid_sha)
+    res_slsa = verify_slsa_provenance(bundle, valid_sha, trusted_keys=[_SLSA_TEST_PUB_PEM])
     assert res_slsa.verified is True
     assert res_slsa.matched_digest == valid_sha
     assert res_slsa.build_type == "https://actions.github.com/buildtypes/runner/v1"
@@ -920,33 +959,39 @@ def test_slsa_provenance_schema_boundary_cases() -> None:
     res_b64 = verify_slsa_provenance(corrupted_b64, "a" * 40)
     assert res_b64.verified is False
 
-    # 5. Wrong _type
-    wrong_type = {
-        "_type": "https://example.com/invalid",
-        "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
-    }
-    res_type = verify_slsa_provenance(wrong_type, "a" * 40)
+    # 5. Wrong _type (signed DSSE)
+    wrong_type = _sign_dsse_statement(
+        {
+            "_type": "https://example.com/invalid",
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
+        }
+    )
+    res_type = verify_slsa_provenance(wrong_type, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
     assert res_type.verified is False
     assert "Statement _type must be" in str(res_type.error_detail)
 
-    # 6. Unsupported predicateType
-    wrong_pred = {
-        "_type": "https://in-toto.io/Statement/v1",
-        "predicateType": "https://custom.dev/unknown",
-        "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
-    }
-    res_pred = verify_slsa_provenance(wrong_pred, "a" * 40)
+    # 6. Unsupported predicateType (signed DSSE)
+    wrong_pred = _sign_dsse_statement(
+        {
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://custom.dev/unknown",
+            "subject": [{"name": "pkg", "digest": {"sha1": "a" * 40}}],
+        }
+    )
+    res_pred = verify_slsa_provenance(wrong_pred, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
     assert res_pred.verified is False
     assert "Unsupported predicateType" in str(res_pred.error_detail)
 
-    # 7. Empty subject
-    empty_subj = {
-        "_type": "https://in-toto.io/Statement/v1",
-        "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": [],
-    }
-    res_subj = verify_slsa_provenance(empty_subj, "a" * 40)
+    # 7. Empty subject (signed DSSE)
+    empty_subj = _sign_dsse_statement(
+        {
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [],
+        }
+    )
+    res_subj = verify_slsa_provenance(empty_subj, "a" * 40, trusted_keys=[_SLSA_TEST_PUB_PEM])
     assert res_subj.verified is False
     assert "subject array is missing or empty" in str(res_subj.error_detail)
 
@@ -959,7 +1004,7 @@ def test_slsa_provenance_schema_boundary_cases() -> None:
     valid_sha = "d" * 40
     valid_env = make_slsa_v1_envelope(valid_sha)
     env_bytes = json.dumps(valid_env).encode("utf-8")
-    res_bytes_ok = verify_slsa_provenance(env_bytes, valid_sha)
+    res_bytes_ok = verify_slsa_provenance(env_bytes, valid_sha, trusted_keys=[_SLSA_TEST_PUB_PEM])
     assert res_bytes_ok.verified is True
     assert res_bytes_ok.matched_digest == valid_sha
 
