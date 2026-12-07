@@ -579,8 +579,66 @@ class PublicShareStickyListResponse(BaseModel):
     items: list[PublicShareSticky]
 
 
+PublicShareStateGroup = Literal["backlog", "unstarted", "started", "completed", "cancelled"]
+PublicShareSavedViewColumn = Literal[
+    "key",
+    "summary",
+    "state",
+    "priority",
+    "labels",
+    "start_date",
+    "due_date",
+    "created_at",
+    "updated_at",
+    "cycle",
+    "modules",
+    "assignees",
+]
+
+
+class PublicShareSavedViewFilters(BaseModel):
+    """Strict positive-allowlist saved-view filters (zero principal UUIDs)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    state_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    state_groups: list[PublicShareStateGroup] = Field(default_factory=list, max_length=50)
+    priority_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    label_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    label_match: Literal["any", "all"] | None = None
+    cycle_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    module_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    start_date: str | None = Field(default=None, max_length=64)
+    due_date: str | None = Field(default=None, max_length=64)
+    start_date_from: str | None = Field(default=None, max_length=64)
+    start_date_to: str | None = Field(default=None, max_length=64)
+    due_date_from: str | None = Field(default=None, max_length=64)
+    due_date_to: str | None = Field(default=None, max_length=64)
+    overdue_only: bool | None = None
+    blocked: bool | None = None
+    search_query: str | None = Field(default=None, max_length=200)
+
+
+class PublicShareSavedViewDisplayProps(BaseModel):
+    """Strict positive-allowlist saved-view UI display properties."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    show_empty_groups: bool | None = None
+    compact_mode: bool | None = None
+    show_labels: bool | None = None
+    show_priority: bool | None = None
+    show_due_date: bool | None = None
+    show_start_date: bool | None = None
+    show_cycle: bool | None = None
+    show_module: bool | None = None
+    show_assignees: bool | None = None
+    show_sub_issues: bool | None = None
+    visible_columns: list[PublicShareSavedViewColumn] | None = Field(default=None, max_length=32)
+
+
 class PublicShareSavedView(BaseModel):
-    """Allowlisted non-private saved view definition."""
+    """Allowlisted project-scoped saved view definition."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -590,8 +648,10 @@ class PublicShareSavedView(BaseModel):
     layout: str
     group_by: str | None = None
     sub_group_by: str | None = None
-    filters: dict[str, Any] = Field(default_factory=dict)
-    display_props: dict[str, Any] = Field(default_factory=dict)
+    filters: PublicShareSavedViewFilters = Field(default_factory=PublicShareSavedViewFilters)
+    display_props: PublicShareSavedViewDisplayProps = Field(
+        default_factory=PublicShareSavedViewDisplayProps
+    )
     sort_rank: str
 
 

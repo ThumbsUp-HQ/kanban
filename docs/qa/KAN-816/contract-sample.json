@@ -1,0 +1,85 @@
+{
+  "ticket": "KAN-816",
+  "finding": "SEC-PUBSHR-003",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "happy_path": {
+    "request": "GET /api/v1/public/shares/<redacted_token>/views",
+    "status": 200,
+    "saved_view": {
+      "name": "Public Roadmap",
+      "layout": "board",
+      "group_by": "cycle",
+      "sub_group_by": "assignee",
+      "filters": {
+        "state_ids": [
+          "<state_uuid>"
+        ],
+        "state_groups": [
+          "started",
+          "completed"
+        ],
+        "priority_ids": [
+          "<priority_uuid>"
+        ],
+        "label_ids": [
+          "<label_uuid>"
+        ],
+        "cycle_ids": [
+          "<cycle_uuid>"
+        ],
+        "module_ids": [
+          "<module_uuid>"
+        ],
+        "due_date_from": "2026-01-01",
+        "search_query": "release-v1"
+      },
+      "display_props": {
+        "show_empty_groups": false,
+        "compact_mode": true,
+        "show_cycle": true,
+        "show_module": true,
+        "show_assignees": true,
+        "visible_columns": [
+          "key",
+          "summary",
+          "cycle",
+          "modules",
+          "assignees"
+        ]
+      }
+    }
+  },
+  "rejected_and_scrubbed_hostile_inputs": {
+    "principal_uuid_and_internal_keys_scrubbed": {
+      "input_filters_and_display_props": [
+        "filters_json.assignee_ids",
+        "filters_json.gate_status",
+        "display_props_json.full_filters.assignee_ids",
+        "display_props_json.full_filters.created_by_ids",
+        "display_props_json.full_filters.include_archived",
+        "display_props_json.internal_admin_note"
+      ],
+      "output_behavior": "All stripped unconditionally; zero principal UUIDs emitted even when show_assignees=true"
+    },
+    "disabled_views_scrubbed": {
+      "condition": "cycles=false, modules=false, show_assignees=false",
+      "output_behavior": "cycle_ids=[], module_ids=[], show_cycle=null, show_module=null, show_assignees=null, group_by=null, sub_group_by=null, visible_columns=['key', 'summary']"
+    },
+    "non_project_visibility_excluded": {
+      "input_visibilities": [
+        "private",
+        "workspace"
+      ],
+      "output_behavior": "Excluded by positive allowlist View.visibility.in_(('project',))"
+    },
+    "schema_extra_forbid_validation": {
+      "model": "PublicShareSavedViewFilters / PublicShareSavedViewDisplayProps",
+      "hostile_input": {
+        "assignee_ids": [
+          "<uuid>"
+        ]
+      },
+      "result": "ValidationError: Extra inputs are not permitted"
+    }
+  }
+}

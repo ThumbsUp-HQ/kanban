@@ -1,0 +1,33 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+3799 files already formatted
+=== mypy ===
+kanban/services/public_share_service.py:2126: error: Redundant cast to "Literal['backlog', 'unstarted', 'started', 'completed', 'cancelled']"  [redundant-cast]
+kanban/services/public_share_service.py:2193: error: Redundant cast to "Literal['key', 'summary', 'state', 'priority', 'labels', 'start_date', 'due_date', 'created_at', 'updated_at', 'cycle', 'modules', 'assignees']"  [redundant-cast]
+Found 2 errors in 1 file (checked 1589 source files)
+=== lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1400 files, 5690 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (73 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+=== check_no_dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

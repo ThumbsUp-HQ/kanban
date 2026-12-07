@@ -27,7 +27,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -97,7 +97,11 @@ from kanban.api.v1.schemas.public_share import (
     PublicShareReactionCount,
     PublicShareRevokeAllResponse,
     PublicShareSavedView,
+    PublicShareSavedViewColumn,
+    PublicShareSavedViewDisplayProps,
+    PublicShareSavedViewFilters,
     PublicShareSavedViewListResponse,
+    PublicShareStateGroup,
     PublicShareSticky,
     PublicShareStickyListResponse,
     PublicShareUpdateRequest,
@@ -2041,13 +2045,178 @@ async def list_public_stickies(
     )
 
 
+_ALLOWED_PUBLIC_VIEW_VISIBILITIES: Final[tuple[str, ...]] = ("project",)
+_ALLOWED_PUBLIC_STATE_GROUPS: Final[frozenset[PublicShareStateGroup]] = frozenset(
+    {"backlog", "unstarted", "started", "completed", "cancelled"}
+)
+_BASE_PUBLIC_GROUP_AXES: Final[frozenset[str]] = frozenset(
+    {"none", "state", "priority", "label", "project"}
+)
+_BASE_PUBLIC_DISPLAY_COLUMNS: Final[frozenset[PublicShareSavedViewColumn]] = frozenset(
+    {
+        "key",
+        "summary",
+        "state",
+        "priority",
+        "labels",
+        "start_date",
+        "due_date",
+        "created_at",
+        "updated_at",
+    }
+)
+
+
+def _coerce_uuid_list(raw: object, *, max_items: int = 50) -> list[uuid.UUID]:
+    """Safely extract valid UUID values from untrusted filter array payloads."""
+    if not isinstance(raw, list):
+        return []
+    out: list[uuid.UUID] = []
+    for item in raw[:max_items]:
+        try:
+            out.append(uuid.UUID(str(item)))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _coerce_str_bound(raw: object, *, max_len: int) -> str | None:
+    """Safely extract a bounded string value or return None."""
+    if not isinstance(raw, str):
+        return None
+    stripped = raw[:max_len]
+    return stripped or None
+
+
+def _sanitize_public_group_axis(
+    axis: str | None,
+    *,
+    policy: PublicShareMetadataPolicy,
+    effective_views: tuple[PublicShareViewKey, ...],
+) -> str | None:
+    """Allowlist grouping axes according to share metadata policy and enabled views."""
+    if not isinstance(axis, str):
+        return None
+    allowed = set(_BASE_PUBLIC_GROUP_AXES)
+    if policy.show_assignees:
+        allowed.add("assignee")
+    if "cycles" in effective_views:
+        allowed.add("cycle")
+    if "modules" in effective_views:
+        allowed.add("module")
+    return axis if axis in allowed else None
+
+
+def _sanitize_public_view_filters(
+    raw_filters: object,
+    raw_display: object,
+    *,
+    effective_views: tuple[PublicShareViewKey, ...],
+) -> PublicShareSavedViewFilters:
+    """Scrub saved-view filters against strict positive allowlist (zero principal UUIDs)."""
+    merged: dict[str, Any] = {}
+    if isinstance(raw_display, dict) and isinstance(raw_display.get("full_filters"), dict):
+        merged.update(raw_display["full_filters"])
+    if isinstance(raw_filters, dict):
+        merged.update(raw_filters)
+
+    raw_groups = merged.get("state_groups")
+    state_groups: list[PublicShareStateGroup] = (
+        [
+            cast("PublicShareStateGroup", g)
+            for g in raw_groups[:50]
+            if isinstance(g, str) and g in _ALLOWED_PUBLIC_STATE_GROUPS
+        ]
+        if isinstance(raw_groups, list)
+        else []
+    )
+
+    raw_label_match = merged.get("label_match")
+    label_match: Literal["any", "all"] | None = (
+        cast("Literal['any', 'all']", raw_label_match)
+        if raw_label_match in ("any", "all")
+        else None
+    )
+    overdue_val = merged.get("overdue_only")
+    blocked_val = merged.get("blocked")
+
+    return PublicShareSavedViewFilters(
+        state_ids=_coerce_uuid_list(merged.get("state_ids")),
+        state_groups=state_groups,
+        priority_ids=_coerce_uuid_list(merged.get("priority_ids")),
+        label_ids=_coerce_uuid_list(merged.get("label_ids")),
+        label_match=label_match,
+        cycle_ids=(
+            _coerce_uuid_list(merged.get("cycle_ids")) if "cycles" in effective_views else []
+        ),
+        module_ids=(
+            _coerce_uuid_list(merged.get("module_ids")) if "modules" in effective_views else []
+        ),
+        start_date=_coerce_str_bound(merged.get("start_date"), max_len=64),
+        due_date=_coerce_str_bound(merged.get("due_date"), max_len=64),
+        start_date_from=_coerce_str_bound(merged.get("start_date_from"), max_len=64),
+        start_date_to=_coerce_str_bound(merged.get("start_date_to"), max_len=64),
+        due_date_from=_coerce_str_bound(merged.get("due_date_from"), max_len=64),
+        due_date_to=_coerce_str_bound(merged.get("due_date_to"), max_len=64),
+        overdue_only=overdue_val if isinstance(overdue_val, bool) else None,
+        blocked=blocked_val if isinstance(blocked_val, bool) else None,
+        search_query=_coerce_str_bound(merged.get("search_query"), max_len=200),
+    )
+
+
+def _sanitize_public_view_display_props(
+    raw_display: object,
+    *,
+    policy: PublicShareMetadataPolicy,
+    effective_views: tuple[PublicShareViewKey, ...],
+) -> PublicShareSavedViewDisplayProps:
+    """Scrub saved-view display properties against strict positive UI allowlist."""
+    if not isinstance(raw_display, dict):
+        return PublicShareSavedViewDisplayProps()
+
+    def _opt_bool(key: str) -> bool | None:
+        val = raw_display.get(key)
+        return val if isinstance(val, bool) else None
+
+    allowed_cols: set[PublicShareSavedViewColumn] = set(_BASE_PUBLIC_DISPLAY_COLUMNS)
+    if "cycles" in effective_views:
+        allowed_cols.add("cycle")
+    if "modules" in effective_views:
+        allowed_cols.add("modules")
+    if policy.show_assignees:
+        allowed_cols.add("assignees")
+
+    visible_cols: list[PublicShareSavedViewColumn] | None = None
+    raw_cols = raw_display.get("visible_columns")
+    if isinstance(raw_cols, list):
+        visible_cols = [
+            cast("PublicShareSavedViewColumn", col)
+            for col in raw_cols[:32]
+            if isinstance(col, str) and col in allowed_cols
+        ]
+
+    return PublicShareSavedViewDisplayProps(
+        show_empty_groups=_opt_bool("show_empty_groups"),
+        compact_mode=_opt_bool("compact_mode"),
+        show_labels=_opt_bool("show_labels"),
+        show_priority=_opt_bool("show_priority"),
+        show_due_date=_opt_bool("show_due_date"),
+        show_start_date=_opt_bool("show_start_date"),
+        show_cycle=_opt_bool("show_cycle") if "cycles" in effective_views else None,
+        show_module=_opt_bool("show_module") if "modules" in effective_views else None,
+        show_assignees=_opt_bool("show_assignees") if policy.show_assignees else None,
+        show_sub_issues=_opt_bool("show_sub_issues"),
+        visible_columns=visible_cols,
+    )
+
+
 async def list_public_views(
     bundle: PublicShareSessionBundle,
     *,
     limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
     offset: int = 0,
 ) -> PublicShareSavedViewListResponse:
-    """List RLS-visible, non-deleted, non-private project saved views."""
+    """List RLS-visible, non-deleted, non-archived project-scoped saved views."""
     _require_view_enabled(bundle, "saved_views")
     limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
@@ -2059,7 +2228,7 @@ async def list_public_views(
                 .join(ObjectRecord, ObjectRecord.id == View.id)
                 .where(
                     View.project_id == bundle.project.id,
-                    View.visibility != "private",
+                    View.visibility.in_(_ALLOWED_PUBLIC_VIEW_VISIBILITIES),
                     ObjectRecord.deleted_at.is_(None),
                     ObjectRecord.archived_at.is_(None),
                 )
@@ -2074,9 +2243,6 @@ async def list_public_views(
 
     items: list[PublicShareSavedView] = []
     for vw in view_rows:
-        filters = dict(vw.filters_json) if vw.filters_json else {}
-        if not policy.show_assignees:
-            filters.pop("assignee_ids", None)
         summary_md: str | None = None
         if policy.show_descriptions and vw.summary_markdown:
             summary_md = _format_public_markdown(vw.summary_markdown, policy)
@@ -2086,10 +2252,22 @@ async def list_public_views(
                 name=vw.name,
                 summary_markdown=summary_md,
                 layout=str(vw.layout.value if hasattr(vw.layout, "value") else vw.layout),
-                group_by=vw.group_by,
-                sub_group_by=vw.sub_group_by,
-                filters=filters,
-                display_props=(dict(vw.display_props_json) if vw.display_props_json else {}),
+                group_by=_sanitize_public_group_axis(
+                    vw.group_by, policy=policy, effective_views=bundle.effective_views
+                ),
+                sub_group_by=_sanitize_public_group_axis(
+                    vw.sub_group_by, policy=policy, effective_views=bundle.effective_views
+                ),
+                filters=_sanitize_public_view_filters(
+                    vw.filters_json,
+                    vw.display_props_json,
+                    effective_views=bundle.effective_views,
+                ),
+                display_props=_sanitize_public_view_display_props(
+                    vw.display_props_json,
+                    policy=policy,
+                    effective_views=bundle.effective_views,
+                ),
                 sort_rank=vw.sort_rank,
             )
         )
