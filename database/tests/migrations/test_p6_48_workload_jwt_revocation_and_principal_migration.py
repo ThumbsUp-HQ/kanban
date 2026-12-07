@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Migration lifecycle test for p6_47_workload_jwt_revocation_and_principal."""
+"""Migration lifecycle test for p6_48_workload_jwt_revocation_and_principal."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from database.tests.migration_harness import MigrationHarness
 
 
 @pytest.mark.migration
-async def test_p6_47_workload_jwt_revocation_and_principal_migration_lifecycle() -> None:
-    """Verify p6_47 upgrade creates workload revocation/principal helpers and reverts cleanly."""
+async def test_p6_48_workload_jwt_revocation_and_principal_migration_lifecycle() -> None:
+    """Verify p6_48 upgrade creates workload revocation/principal helpers and reverts cleanly."""
     async with MigrationHarness() as harness:
-        prev_rev = harness.previous_of("p6_47_workload_jwt_revocation_and_principal")
-        assert prev_rev == "p6_46_harden_tenant_rls_membership"
+        prev_rev = harness.previous_of("p6_48_workload_jwt_revocation_and_principal")
+        assert prev_rev == "p6_47_harden_rbac_triggers_and_era"
 
         async def _assert_upgraded() -> None:
             is_nullable = await harness.fetchval(
@@ -41,8 +41,8 @@ async def test_p6_47_workload_jwt_revocation_and_principal_migration_lifecycle()
             )
             assert fn_cnt == 3
 
-        # 1. Upgrade to p6_47_workload_jwt_revocation_and_principal
-        await harness.upgrade("p6_47_workload_jwt_revocation_and_principal")
+        # 1. Upgrade to p6_48_workload_jwt_revocation_and_principal
+        await harness.upgrade("p6_48_workload_jwt_revocation_and_principal")
         await _assert_upgraded()
 
         # 2. Downgrade to previous revision
@@ -64,5 +64,5 @@ async def test_p6_47_workload_jwt_revocation_and_principal_migration_lifecycle()
         assert fn_cnt_down == 0
 
         # 3. Upgrade back to head
-        await harness.upgrade("p6_47_workload_jwt_revocation_and_principal")
+        await harness.upgrade("p6_48_workload_jwt_revocation_and_principal")
         await _assert_upgraded()
