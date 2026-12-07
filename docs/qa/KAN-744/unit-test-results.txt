@@ -1,0 +1,51 @@
+=== 1. Targeted KAN-744 + Storage Contract Suite (-W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 15 items
+
+tests/deploy/test_sec_infra_005.py::test_sec_infra_005_authorized_ops_token_and_stdin_handoff PASSED [  6%]
+tests/deploy/test_sec_infra_005.py::test_sec_infra_005_rejects_unauth_peer_uid_paths_and_0666_fallback PASSED [ 13%]
+tests/deploy/test_sec_infra_005.py::test_sec_infra_005_run_as_postgres_stdin_and_canonical_server_resolution PASSED [ 20%]
+tests/deploy/test_sec_infra_005.py::test_sec_infra_005_timeout_bounded_pool_and_payload_limits PASSED [ 26%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 33%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 40%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 46%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 53%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 60%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 73%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 86%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 93%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+============================== 15 passed in 4.11s ==============================
+
+=== 2. Standalone Deploy Regression Suite (with coverage collection) ===
+.........................................                                [100%]
+=============================== warnings summary ===============================
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+41 passed, 1 warning in 2.12s
+
+=== 3. Kanban Standalone, System Status, Export, Ops & Contract Regression Suite (with coverage collection) ===
+........................................................................ [ 88%]
+.........                                                                [100%]
+81 passed in 48.54s
+
+=== 4. Combined Coverage Report (All Touched Python Files >= 95%) ===
+Combined 2 files
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+deploy/standalone/entrypoint.py         610     16    168     14    96%   347, 457-459, 510, 638->640, 654->657, 662->exit, 666->exit, 668, 671-672, 675-677, 680-683, 687, 739->741, 1085->1119, 1100->1110, 1110->1113, 1209->1214
+kanban/api/v1/system_status.py          406      8    112     14    96%   175->177, 208->217, 233->235, 494, 608->611, 661->666, 728->731, 733, 735->737, 738->753, 808->813, 848, 893-894, 895->898, 907->937, 916-922
+kanban/standalone/export_service.py     209      3     66     12    95%   99->120, 128->130, 130->132, 185->196, 298, 305-306, 307->310, 331->333, 333->335, 335->337, 337->339, 339->344, 355->358
+tests/deploy/test_sec_infra_005.py      169      1      6      1    99%   65
+---------------------------------------------------------------------------------
+TOTAL                                  1394     28    352     41    96%

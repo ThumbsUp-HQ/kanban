@@ -10,16 +10,21 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import hmac
 import io
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
+import stat
+import struct
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -81,6 +86,7 @@ def run_as_postgres(
     timeout: float = 30.0,
     check: bool = True,
     env: dict[str, str] | None = None,
+    input_data: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Execute a command as OS user 'postgres' via setpriv."""
     full_cmd = [
@@ -95,6 +101,7 @@ def run_as_postgres(
     ]
     return subprocess.run(  # noqa: S603
         full_cmd,
+        input=input_data,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -396,6 +403,12 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
 
 
 MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
+OPS_SOCKET_TIMEOUT_SEC: float = 30.0
+OPS_MAX_WORKERS: int = 4
+OPS_SOCKET_MODE: int = 0o660
+_UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
+    {"backup_dir", "keyring_path", "attachments_dir"}
+)
 
 
 def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
@@ -404,7 +417,11 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
         resolve_keyring_path,
     )
 
-    archive_path = Path(req["archive_path"]).resolve()
+    raw_archive = Path(req["archive_path"])
+    if raw_archive.is_symlink():
+        msg = f"Archive path must not be a symlink: {raw_archive}"
+        raise ValueError(msg)
+    archive_path = raw_archive.resolve()
     allowed = ("/var/lib/kanban/", "/tmp/")  # noqa: S108
     if not any(str(archive_path).startswith(p) for p in allowed):
         msg = f"Restricted archive path: {archive_path}"
@@ -413,8 +430,9 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
         msg = f"Archive not found: {archive_path}"
         raise FileNotFoundError(msg)
 
-    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
-    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
+    # CASCADING CONTRACT [STOR-02, STOR-06]: Always resolve paths server-side.
+    keyring_path = resolve_keyring_path()
+    attachments_dir = resolve_attachments_dir()
     passphrase = req.get("passphrase")
     raw_key_b64 = req.get("raw_key_b64")
     key_source: KeySource
@@ -462,10 +480,11 @@ def _op_scheduled_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
         resolve_keyring_path,
     )
 
-    backup_dir = Path(req.get("backup_dir") or str(resolve_backups_dir()))
+    # CASCADING CONTRACT [STOR-02, STOR-04, STOR-06]: Always resolve paths server-side.
+    backup_dir = resolve_backups_dir()
     backup_dir.mkdir(parents=True, exist_ok=True)
-    keyring_path = Path(req.get("keyring_path") or str(resolve_keyring_path()))
-    attachments_dir = Path(req.get("attachments_dir") or str(resolve_attachments_dir()))
+    keyring_path = resolve_keyring_path()
+    attachments_dir = resolve_attachments_dir()
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     dest = backup_dir / f"kanban-backup-{ts}.kbbak"
     raw_key_b64 = req.get("raw_key_b64")
@@ -506,15 +525,20 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
         cmd = [
             dump_bin,
             "-U",
-            "postgres",
+            "kanban_app",
             "-d",
             "kanban",
             "-h",
             run_dir,
+            "--no-password",
             "--format=custom",
             "--enable-row-security",
         ]
-        proc = subprocess.run(cmd, capture_output=True, check=True, timeout=120.0)  # noqa: S603
+        dump_env = dict(os.environ)
+        db_password = req.get("db_password")
+        if isinstance(db_password, str) and db_password:
+            dump_env["PGPASSWORD"] = db_password
+        proc = subprocess.run(cmd, capture_output=True, check=True, timeout=120.0, env=dump_env)  # noqa: S603
         return {
             "status": "ok",
             "data_b64": base64.b64encode(proc.stdout).decode("ascii"),
@@ -531,10 +555,24 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(msg)
 
 
-def execute_privileged_op(req_json_str: str) -> int:
+def _parse_ops_payload(raw_payload: str) -> dict[str, Any]:
+    if len(raw_payload) > MAX_OPS_PAYLOAD_SIZE:
+        msg = f"Ops payload exceeds maximum size of {MAX_OPS_PAYLOAD_SIZE} bytes"
+        raise ValueError(msg)
+    req = json.loads(raw_payload)
+    if not isinstance(req, dict):
+        msg = "Ops payload must be a JSON object"
+        raise TypeError(msg)
+    return req
+
+
+def execute_privileged_op(req_json_str: str | None = None) -> int:
     """Execute a privileged database operation under OS user 'postgres'."""
     try:
-        req = json.loads(req_json_str)
+        raw_payload = (
+            sys.stdin.read(MAX_OPS_PAYLOAD_SIZE + 1) if req_json_str is None else req_json_str
+        )
+        req = _parse_ops_payload(raw_payload)
         out = _execute_op_inner(req)
         sys.stdout.write(json.dumps(out) + "\n")
     except Exception as exc:  # noqa: BLE001
@@ -556,43 +594,73 @@ class OpsSocketServer:
         self,
         run_dir: str = DEFAULT_RUN_DIR,
         keyring: Keyring | None = None,
+        *,
+        auth_token: str | None = None,
+        max_workers: int = OPS_MAX_WORKERS,
     ) -> None:
         """Initialize socket server for privileged operations."""
         self.run_dir = run_dir
         self.keyring = keyring
+        self.auth_token: str = auth_token if auth_token is not None else secrets.token_urlsafe(32)
+        self._max_workers = max(1, max_workers)
         self.sock_path = Path(run_dir) / ".kb_ops.sock"
         self._server_sock: socket.socket | None = None
         self._running = False
         self._thread: threading.Thread | None = None
+        self._executor: ThreadPoolExecutor | None = None
+
+    def _bind_and_secure_socket(self, sock: socket.socket) -> None:
+        sock.bind(str(self.sock_path))
+        sock.listen(10)
+        os.chmod(self.sock_path, OPS_SOCKET_MODE)  # noqa: PTH101
+        if os.geteuid() == 0:
+            os.chown(self.sock_path, 0, 65532)
+        mode = stat.S_IMODE(self.sock_path.lstat().st_mode)
+        if mode != OPS_SOCKET_MODE:
+            msg = f"Ops socket permissions must be 0660, got {oct(mode)}"
+            raise OSError(msg)
 
     def start(self) -> None:
-        """Start listening on the Unix domain socket in a daemon thread."""
+        """Start listening on the Unix domain socket with strict 0660 ownership."""
         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.sock_path.is_symlink():
+            msg = f"Ops socket path must not be a symlink: {self.sock_path}"
+            raise OSError(msg)
         if self.sock_path.exists():
             self.sock_path.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.bind(str(self.sock_path))
-        sock.listen(10)
         try:
-            self.sock_path.chmod(0o660)
-            os.chown(self.sock_path, 0, 65532)
-        except (PermissionError, OSError):
+            self._bind_and_secure_socket(sock)
+        except Exception:
+            with contextlib.suppress(Exception):
+                sock.close()
             with contextlib.suppress(OSError):
-                self.sock_path.chmod(0o666)
+                if not self.sock_path.is_symlink():
+                    self.sock_path.unlink(missing_ok=True)
+            raise
         self._server_sock = sock
+        self._executor = ThreadPoolExecutor(
+            max_workers=self._max_workers,
+            thread_name_prefix="kb-ops-worker",
+        )
         self._running = True
         self._thread = threading.Thread(target=self._serve, daemon=True, name="kb-ops-rpc")
         self._thread.start()
         log_phase("ops_rpc", f"Ops RPC server listening on {self.sock_path}")
 
     def stop(self) -> None:
-        """Stop the socket listener."""
+        """Stop the socket listener and bounded worker pool."""
         self._running = False
         if self._server_sock:
             with contextlib.suppress(Exception):
                 self._server_sock.close()
+        if self._executor is not None:
+            with contextlib.suppress(Exception):
+                self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None
         with contextlib.suppress(OSError):
-            self.sock_path.unlink(missing_ok=True)
+            if not self.sock_path.is_symlink():
+                self.sock_path.unlink(missing_ok=True)
 
     def _serve(self) -> None:
         while self._running:
@@ -602,83 +670,134 @@ class OpsSocketServer:
                 conn, _ = self._server_sock.accept()
             except OSError:
                 break
-            client_thread = threading.Thread(
-                target=self._handle_client,
-                args=(conn,),
-                daemon=True,
+            executor = self._executor
+            if executor is None or not self._running:
+                with contextlib.suppress(Exception):
+                    conn.close()
+                break
+            try:
+                executor.submit(self._handle_client, conn)
+            except RuntimeError:
+                with contextlib.suppress(Exception):
+                    conn.close()
+                break
+
+    def _verify_peer_credentials(self, conn: socket.socket) -> None:
+        if not hasattr(socket, "SO_PEERCRED"):
+            return
+        cred = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        _pid, peer_uid, _peer_gid = struct.unpack("3i", cred)
+        expected_uid = 65532 if os.geteuid() == 0 else os.geteuid()
+        if peer_uid != expected_uid:
+            msg = f"Unauthorized ops socket peer UID {peer_uid} (expected {expected_uid})"
+            raise PermissionError(msg)
+
+    def _read_bounded_request(self, conn: socket.socket) -> dict[str, Any] | None:
+        data = b""
+        while not data.endswith(b"\n"):
+            if len(data) >= MAX_OPS_PAYLOAD_SIZE:
+                msg = f"Ops RPC request exceeds maximum size of {MAX_OPS_PAYLOAD_SIZE} bytes"
+                raise ValueError(msg)
+            chunk = conn.recv(min(4096, MAX_OPS_PAYLOAD_SIZE - len(data)))
+            if not chunk:
+                break
+            data += chunk
+        if not data:
+            return None
+        req = json.loads(data.decode("utf-8"))
+        if not isinstance(req, dict):
+            msg = "Ops RPC request must be a JSON object"
+            raise TypeError(msg)
+        return req
+
+    def _send_error(self, conn: socket.socket, exc: Exception) -> None:
+        err_resp = json.dumps(
+            {
+                "status": "error",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }
+        )
+        with contextlib.suppress(Exception):
+            conn.sendall(err_resp.encode("utf-8") + b"\n")
+
+    def _validate_and_prepare_request(self, req: dict[str, Any]) -> str:
+        provided_token = req.pop("auth_token", None)
+        if not isinstance(provided_token, str) or not hmac.compare_digest(
+            provided_token, self.auth_token
+        ):
+            msg = "Invalid or missing ops socket authentication token"
+            raise PermissionError(msg)
+
+        for bad_key in _UNTRUSTED_RPC_PATH_KEYS:
+            if bad_key in req:
+                msg = f"Untrusted path parameter not permitted on ops socket: {bad_key}"
+                raise ValueError(msg)
+
+        req["run_dir"] = self.run_dir
+        if self.keyring:
+            if "raw_key_b64" not in req and not req.get("passphrase"):
+                req["raw_key_b64"] = base64.b64encode(self.keyring.master_kek).decode("ascii")
+            if req.get("op") == "pg_dump_raw":
+                req["db_password"] = self.keyring.kanban_app_password_str
+        return json.dumps(req)
+
+    def _dispatch_privileged_op(self, req_json_str: str) -> str:
+        if os.geteuid() == 0:
+            python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
+            cmd = [
+                python_bin,
+                "-c",
+                (
+                    "import sys; "
+                    "from deploy.standalone.entrypoint import execute_privileged_op; "
+                    "sys.exit(execute_privileged_op())"
+                ),
+            ]
+            proc = run_as_postgres(
+                cmd,
+                timeout=300.0,
+                check=False,
+                input_data=req_json_str,
             )
-            client_thread.start()
+            raw_stdout: str | bytes = proc.stdout or ""
+            out_text = (
+                raw_stdout.decode("utf-8", errors="replace").strip()
+                if isinstance(raw_stdout, bytes)
+                else raw_stdout.strip()
+            )
+            if not out_text:
+                raw_stderr: str | bytes = proc.stderr or ""
+                err_msg = (
+                    raw_stderr.decode("utf-8", errors="replace").strip()
+                    if isinstance(raw_stderr, bytes)
+                    else str(raw_stderr).strip()
+                ) or "Empty response from privileged op"
+                return json.dumps({"status": "error", "message": err_msg})
+            return out_text
+
+        old_stdout = sys.stdout
+        try:
+            buf = io.StringIO()
+            sys.stdout = buf
+            execute_privileged_op(req_json_str)
+            return buf.getvalue().strip()
+        finally:
+            sys.stdout = old_stdout
 
     def _handle_client(self, conn: socket.socket) -> None:
         with conn:
             try:
-                data = b""
-                while not data.endswith(b"\n") and len(data) < MAX_OPS_PAYLOAD_SIZE:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    data += chunk
-                if not data:
+                conn.settimeout(OPS_SOCKET_TIMEOUT_SEC)
+                self._verify_peer_credentials(conn)
+                req = self._read_bounded_request(conn)
+                if req is None:
                     return
-                req = json.loads(data.decode("utf-8"))
-                req["run_dir"] = self.run_dir
-                if self.keyring and "raw_key_b64" not in req and not req.get("passphrase"):
-                    req["raw_key_b64"] = base64.b64encode(self.keyring.master_kek).decode("ascii")
-                req_json_str = json.dumps(req)
-
-                if os.geteuid() == 0:
-                    python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
-                    cmd = [
-                        python_bin,
-                        "-c",
-                        (
-                            "import sys; "
-                            "from deploy.standalone.entrypoint import execute_privileged_op; "
-                            "sys.exit(execute_privileged_op(sys.argv[1]))"
-                        ),
-                        req_json_str,
-                    ]
-                    proc = run_as_postgres(cmd, timeout=300.0, check=False)
-                    raw_stdout: str | bytes = proc.stdout or ""
-                    if isinstance(raw_stdout, bytes):
-                        out_text = raw_stdout.decode("utf-8", errors="replace").strip()
-                    else:
-                        out_text = raw_stdout.strip()
-
-                    if not out_text:
-                        raw_stderr: str | bytes = proc.stderr or ""
-                        err_msg = (
-                            raw_stderr.decode("utf-8", errors="replace").strip()
-                            if isinstance(raw_stderr, bytes)
-                            else str(raw_stderr).strip()
-                        ) or "Empty response from privileged op"
-                        out_text = json.dumps(
-                            {
-                                "status": "error",
-                                "message": err_msg,
-                            }
-                        )
-                else:
-                    old_stdout = sys.stdout
-                    try:
-                        buf = io.StringIO()
-                        sys.stdout = buf
-                        execute_privileged_op(req_json_str)
-                        out_text = buf.getvalue().strip()
-                    finally:
-                        sys.stdout = old_stdout
-
+                req_json_str = self._validate_and_prepare_request(req)
+                out_text = self._dispatch_privileged_op(req_json_str)
                 conn.sendall(out_text.encode("utf-8") + b"\n")
             except Exception as exc:  # noqa: BLE001
-                err_resp = json.dumps(
-                    {
-                        "status": "error",
-                        "error_type": type(exc).__name__,
-                        "message": str(exc),
-                    }
-                )
-                with contextlib.suppress(Exception):
-                    conn.sendall(err_resp.encode("utf-8") + b"\n")
+                self._send_error(conn, exc)
 
 
 def build_uvicorn_command() -> list[str]:
@@ -776,6 +895,8 @@ def build_child_env(
     keyring: Keyring | None = None,
     db_url: str | None = None,
     run_dir: str = DEFAULT_RUN_DIR,
+    *,
+    ops_token: str | None = None,
 ) -> dict[str, str]:
     """Build the explicit allowlist child environment for Uvicorn."""
     from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
@@ -810,6 +931,8 @@ def build_child_env(
         env["KB_SESSION_HMAC_KEY_B64"] = keyring.session_hmac_key_b64
 
     env["KB_OPS_SOCK"] = str(Path(run_dir) / ".kb_ops.sock")
+    if ops_token:
+        env["KB_OPS_TOKEN"] = ops_token
 
     return env
 
@@ -1014,6 +1137,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         mig_digest_file.is_file() and (not current_digest or stored_digest == current_digest)
     )
     is_warm = (pgdata / "PG_VERSION").is_file() and migrations_current and keyring_path.is_file()
+    ops_token = secrets.token_urlsafe(32)
 
     if is_warm:
         # Storage probe & status write before spawning Uvicorn to avoid race condition
@@ -1037,7 +1161,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         # Spawn Uvicorn concurrently as early as possible
         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532 concurrently")
         uvicorn_cmd = build_uvicorn_command()
-        child_env = build_child_env(keyring=keyring, run_dir=run_dir)
+        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
         uvicorn_proc = subprocess.Popen(  # noqa: S603
             uvicorn_cmd,
             env=child_env,
@@ -1050,7 +1174,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
             configure_postgres(pgdata, run_dir=run_dir)
         start_postgres(pgdata, run_dir=run_dir)
         ensure_backup_grants(run_dir=run_dir)
-        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring)
+        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
         ops_server.start()
     else:
         # Storage probe & ephemeral warning
@@ -1080,7 +1204,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         bootstrap_database(run_dir=run_dir, keyring=keyring)
         run_migrations(pgdata, alembic_ini, run_dir=run_dir)
         ensure_backup_grants(run_dir=run_dir)
-        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring)
+        ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
         ops_server.start()
         if current_digest:
             mig_digest_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1089,7 +1213,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
         # Spawn Uvicorn as UID 65532
         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
         uvicorn_cmd = build_uvicorn_command()
-        child_env = build_child_env(keyring=keyring, run_dir=run_dir)
+        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
         uvicorn_proc = subprocess.Popen(  # noqa: S603
             uvicorn_cmd,
             env=child_env,
