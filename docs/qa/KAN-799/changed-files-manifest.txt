@@ -1,9 +1,9 @@
 117deb8a05cb8ed9417af4ea3594c333ded146bd9dbaf09049b989298395f9d8  kanban/runners/pki.py
 6e3bb9ebf6a25ecce590450a2fdf59c88109cf2d4bb7735c94f4425a570d29d9  kanban/api/v1/remote_runners.py
 08e5341262ddf4a26fa21fc8d7e34cbf4d2e5c20f7dc1502283ccf36f6366abe  kanban/tests/api/test_sec_runnr_011.py
-412c7a379c44a3f0fa758a8d5b3d6f20fa9c85c541ed7ca1cfd04aff67748d01  docs/qa/KAN-799/api-specialist-review.md
+87b2a85608bcaa64c291c7c80a7e5388595b3bdfef99ed83de296c66d5791f1d  docs/qa/KAN-799/api-specialist-review.md
 74c33dd08ae08bb71cd7c4769ec8b89770fbf083769d7b716a27149df1c9d7e5  docs/qa/KAN-799/build-check.txt
 85c5cdd69b70e4403d755cb77a9f14001789d47e301700482a1afbd1ab7412cc  docs/qa/KAN-799/git-diff.patch
 91dfff5e398c971c8bce852b5f13b0faf54ad2edbd3c337f5c12732a085dc7ca  docs/qa/KAN-799/message-to-reality-checker.md
-fa3382e63a0541b51b516b040c3fa8935b29a25e4fcce23a6bbba86fd74391fa  docs/qa/KAN-799/ui-specialist-review.md
+2ca6a73cadaffd73c1bb86f01b3fc387bf2f6da06f651e5b1edfb6098403dd5e  docs/qa/KAN-799/ui-specialist-review.md
 6caf12b527df8ce573f9496a000b1a8ab365a39c8a173aa862f9753bd1ef555a  docs/qa/KAN-799/unit-test-results.txt
