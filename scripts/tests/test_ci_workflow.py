@@ -208,11 +208,16 @@ def assert_all_tests_mapped(
 def test_forgejo_jobs_t0_fanout_and_unique_job_names(
     forgejo_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Positive: 11 t=0 jobs start with needs: [], unique valid CI_JOB_NAME, on inferrence1."""
+    """Positive: 11 t=0 jobs start with needs: [], unique valid CI_JOB_NAME, isolated PR runner."""
     assert list(forgejo_jobs) == FORGEJO_JOB_IDS
     seen_names: set[str] = set()
     for name, job in forgejo_jobs.items():
-        assert job["runs-on"] == ["inferrence1"], name
+        if name in {"coverage-gate", "docker-push"}:
+            assert job["runs-on"] == ["inferrence1"], name
+        else:
+            runs_on = str(job["runs-on"])
+            assert "ephemeral-pr-sandbox" in runs_on, name
+            assert "inferrence1" in runs_on, name
         ci_job_name = job.get("env", {}).get("CI_JOB_NAME")
         assert ci_job_name == name, name
         assert JOB_NAME_PATTERN.fullmatch(ci_job_name), ci_job_name
@@ -223,12 +228,12 @@ def test_forgejo_jobs_t0_fanout_and_unique_job_names(
         assert forgejo_jobs[job_id].get("needs", []) == [], f"{job_id} must start at t=0"
 
 
-def test_forgejo_omits_unsupported_permissions_field(
+def test_forgejo_enforces_minimal_read_permissions(
     forgejo_workflow: dict[str, Any],
     forgejo_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Forgejo Actions does not support `permissions:` and warns on every job when set."""
-    assert "permissions" not in forgejo_workflow
+    """Security: top-level workflow declares minimal permissions: {contents: read}."""
+    assert forgejo_workflow.get("permissions") == {"contents": "read"}
     for name, job in forgejo_jobs.items():
         assert "permissions" not in job, name
 
