@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import inspect
 import json
 import logging
 import time
@@ -14,6 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+import asyncpg  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.api.problems import ProblemException
@@ -27,8 +29,11 @@ if TYPE_CHECKING:
     from starlette.websockets import WebSocket
 
 __all__ = [
+    "EVICTION_CLOSE_CODE",
     "MAX_FRAME_BYTES",
     "MAX_JOB_TOOL_EVENTS",
+    "REVOKED_CLOSE_CODE",
+    "RUNNER_REVOCATION_CHANNEL",
     "ChallengeHelloFrame",
     "ChallengeResponseFrame",
     "ConnectedRunner",
@@ -46,7 +51,9 @@ __all__ = [
     "RemoteRunnerRevokedError",
     "RemoteRunnerUnavailableError",
     "RunnerAlreadyConnectedError",
+    "RunnerRevocationListener",
     "RunnerWssHub",
+    "extract_pg_dsn_from_session_factory",
     "get_global_hub",
 ]
 
@@ -54,6 +61,9 @@ MAX_FRAME_BYTES: Final[int] = 1_310_720
 MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
 HEARTBEAT_INTERVAL_S: Final[int] = 15
 DEAD_EVICTION_S: Final[float] = 45.0
+EVICTION_CLOSE_CODE: Final[int] = 4008
+REVOKED_CLOSE_CODE: Final[int] = 4003
+RUNNER_REVOCATION_CHANNEL: Final[str] = "runner_revocations"
 
 
 # --- Exceptions ---
@@ -245,6 +255,112 @@ class ConnectedRunner:
     active_jobs: set[str] = field(default_factory=set)
     last_heartbeat_at: float = field(default_factory=time.monotonic)
     status: str = "online"
+    closed_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+async def _close_websocket_safely(ws: WebSocket, *, code: int, reason: str) -> None:
+    """Best-effort close of a runner WebSocket, suppressing already-closed errors."""
+    with contextlib.suppress(Exception):
+        res = ws.close(code=code, reason=reason)
+        if inspect.isawaitable(res):
+            await res
+
+
+def extract_pg_dsn_from_session_factory(session_factory: Any) -> str | None:  # noqa: ANN401
+    """Extract an asyncpg-compatible PostgreSQL DSN from an RLSSessionFactory, if present."""
+    engine = getattr(session_factory, "_engine", None) or getattr(session_factory, "engine", None)
+    url = getattr(engine, "url", None) if engine is not None else None
+    if url is None or not hasattr(url, "render_as_string"):
+        return None
+    raw_dsn = str(url.render_as_string(hide_password=False))
+    if not raw_dsn.startswith("postgresql"):
+        return None
+    return raw_dsn.replace("postgresql+asyncpg://", "postgresql://")
+
+
+class RunnerRevocationListener:
+    """Background PostgreSQL LISTEN subscriber propagating runner revocations to a hub."""
+
+    def __init__(
+        self,
+        pg_dsn: str,
+        hub: RunnerWssHub,
+        channel: str = RUNNER_REVOCATION_CHANNEL,
+    ) -> None:
+        """Initialize listener targeting ``channel`` on PostgreSQL ``pg_dsn``."""
+        self._dsn = pg_dsn.replace("postgresql+asyncpg://", "postgresql://")
+        self._hub = hub
+        self._channel = channel
+        self._conn: asyncpg.Connection | None = None
+        self._lock = asyncio.Lock()
+        self._revoke_tasks: set[asyncio.Task[None]] = set()
+        self._stopped = False
+
+    @property
+    def is_listening(self) -> bool:
+        """Return True when the underlying asyncpg connection is open and listening."""
+        return self._conn is not None and not self._conn.is_closed()
+
+    async def start(self) -> None:
+        """Connect to PostgreSQL and register LISTEN handler on the revocation channel."""
+        async with self._lock:
+            self._stopped = False
+            if self._conn is not None and not self._conn.is_closed():
+                return
+            conn = await asyncpg.connect(self._dsn)
+            try:
+                await conn.add_listener(self._channel, self._on_notification)
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await conn.close()
+                raise
+            self._conn = conn
+
+    def _on_notification(
+        self,
+        _connection: Any,  # noqa: ANN401
+        _pid: int,
+        _channel: str,
+        payload: str,
+    ) -> None:
+        """Handle incoming NOTIFY payload by closing any matching local runner socket."""
+        if self._stopped:
+            return
+        try:
+            runner_id = uuid.UUID(payload.strip())
+        except (AttributeError, ValueError):
+            logger.warning("Ignoring malformed runner revocation notification payload")
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._hub.revoke_runner(runner_id))
+        self._revoke_tasks.add(task)
+        task.add_done_callback(self._revoke_tasks.discard)
+
+    async def drain(self) -> None:
+        """Await any in-flight revocation tasks triggered by notifications."""
+        if self._revoke_tasks:
+            await asyncio.gather(*list(self._revoke_tasks), return_exceptions=True)
+
+    async def stop(self) -> None:
+        """Unsubscribe listener, drain pending revocations, and close connection."""
+        async with self._lock:
+            self._stopped = True
+            tasks = list(self._revoke_tasks)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            self._revoke_tasks.clear()
+            if self._conn is not None:
+                with contextlib.suppress(Exception):
+                    if not self._conn.is_closed():
+                        await self._conn.remove_listener(self._channel, self._on_notification)
+                        await self._conn.close()
+                self._conn = None
 
 
 class RunnerWssHub:
@@ -259,6 +375,10 @@ class RunnerWssHub:
             time_func if time_func is not None else time.monotonic
         )
         self._job_tool_events: dict[str, list[dict[str, Any]]] = {}
+        self._close_tasks: set[asyncio.Task[None]] = set()
+        self._revocation_listener: RunnerRevocationListener | None = None
+        self._listener_refs: int = 0
+        self._listener_lock: asyncio.Lock | None = None
 
     def set_time_func(self, time_func: Callable[[], float]) -> None:
         """Override clock source for deterministic timeout testing."""
@@ -303,40 +423,132 @@ class RunnerWssHub:
 
     register = register_runner
 
-    def unregister_runner(self, runner_id: uuid.UUID, reason: str = "disconnected") -> None:
-        """Unregister runner socket and fail any in-flight jobs."""
+    def unregister_runner(
+        self,
+        runner_id: uuid.UUID,
+        reason: str = "disconnected",
+        *,
+        websocket: WebSocket | None = None,
+    ) -> bool:
+        """Unregister runner socket and fail any in-flight jobs.
+
+        When ``websocket`` is provided, only unregisters if the currently registered
+        runner still owns that exact socket (``runner.websocket is websocket``),
+        preventing a late cleanup of an evicted socket from destroying a healthy
+        reconnected session.
+        """
+        existing = self._runners.get(runner_id)
+        if existing is None:
+            return False
+        if websocket is not None and existing.websocket is not websocket:
+            return False
         runner = self._runners.pop(runner_id, None)
         if runner is None:
-            return
+            return False
         runner.status = "offline"
+        runner.closed_event.set()
         exc_cls = RemoteRunnerRevokedError if reason == "revoked" else RemoteRunnerDisconnectedError
         fail_code = "REMOTE_RUNNER_REVOKED" if reason == "revoked" else "REMOTE_RUNNER_DISCONNECTED"
-        for job_id in list(runner.active_jobs):
+        owned_jobs = set(runner.active_jobs) | {
+            jid for jid, owner_id in self._job_to_runner.items() if owner_id == runner_id
+        }
+        for job_id in owned_jobs:
             fut = self._pending_jobs.pop(job_id, None)
             self._job_to_runner.pop(job_id, None)
             self._job_tool_events.pop(job_id, None)
             if fut and not fut.done():
                 fut.set_exception(exc_cls(fail_code, f"Runner {reason} during execution"))
         runner.active_jobs.clear()
+        return True
+
+    def has_active_runner(self, runner_id: uuid.UUID) -> bool:
+        """Return True if runner_id currently holds an active online connection."""
+        runner = self._runners.get(runner_id)
+        return runner is not None and runner.status == "online"
+
+    def _schedule_close_stale_socket(self, ws: WebSocket) -> None:
+        """Actively close an evicted stale socket without blocking synchronous callers."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            with contextlib.suppress(Exception):
+                asyncio.run(
+                    _close_websocket_safely(
+                        ws,
+                        code=EVICTION_CLOSE_CODE,
+                        reason="heartbeat timeout",
+                    )
+                )
+        else:
+            task = loop.create_task(
+                _close_websocket_safely(
+                    ws,
+                    code=EVICTION_CLOSE_CODE,
+                    reason="heartbeat timeout",
+                )
+            )
+            self._close_tasks.add(task)
+            task.add_done_callback(self._close_tasks.discard)
+
+    async def drain_close_tasks(self) -> None:
+        """Await any pending background stale-socket close tasks."""
+        if self._close_tasks:
+            await asyncio.gather(*list(self._close_tasks), return_exceptions=True)
+
+    async def acquire_revocation_listener(self, pg_dsn: str) -> RunnerRevocationListener | None:
+        """Reference-counted acquisition of the PostgreSQL LISTEN revocation subscriber."""
+        if self._listener_lock is None:
+            self._listener_lock = asyncio.Lock()
+        async with self._listener_lock:
+            if self._revocation_listener is not None and self._revocation_listener.is_listening:
+                self._listener_refs += 1
+                return self._revocation_listener
+            listener = RunnerRevocationListener(pg_dsn, self)
+            try:
+                await listener.start()
+            except Exception:
+                logger.warning(
+                    "Unable to start PostgreSQL runner revocation listener",
+                    exc_info=True,
+                )
+                return None
+            self._revocation_listener = listener
+            self._listener_refs += 1
+            return listener
+
+    async def release_revocation_listener(self) -> None:
+        """Release a revocation listener reference and stop listening when count hits zero."""
+        if self._listener_lock is None:
+            return
+        async with self._listener_lock:
+            self._listener_refs = max(0, self._listener_refs - 1)
+            if self._listener_refs == 0 and self._revocation_listener is not None:
+                listener = self._revocation_listener
+                self._revocation_listener = None
+                await listener.stop()
 
     async def revoke_runner(self, runner_id: uuid.UUID) -> None:
         """Immediately close active runner socket with 4003 and cancel in-flight jobs."""
         runner = self._runners.get(runner_id)
         if runner is not None:
             ws = runner.websocket
-            self.unregister_runner(runner_id, reason="revoked")
-            with contextlib.suppress(Exception):
-                await ws.close(code=4003, reason="runner revoked")
+            self.unregister_runner(runner_id, reason="revoked", websocket=ws)
+            await _close_websocket_safely(ws, code=4003, reason="runner revoked")
 
     def evict_stale_runners(self, now: float | None = None) -> list[uuid.UUID]:
-        """Evict runners whose heartbeat has exceeded DEAD_EVICTION_S (45s)."""
+        """Evict runners whose heartbeat has exceeded DEAD_EVICTION_S (45s) and close sockets."""
         current_time = now if now is not None else self._time_func()
         evicted: list[uuid.UUID] = []
+        stale_sockets: list[WebSocket] = []
         for runner_id, runner in list(self._runners.items()):
             elapsed = current_time - runner.last_heartbeat_at
             if runner.status == "online" and (elapsed > DEAD_EVICTION_S):
-                evicted.append(runner_id)
-                self.unregister_runner(runner_id, reason="heartbeat_timeout")
+                ws = runner.websocket
+                if self.unregister_runner(runner_id, reason="heartbeat_timeout", websocket=ws):
+                    evicted.append(runner_id)
+                    stale_sockets.append(ws)
+        for ws in stale_sockets:
+            self._schedule_close_stale_socket(ws)
         return evicted
 
     def get_pool_runners(self, workspace_id: uuid.UUID, pool_slug: str) -> list[ConnectedRunner]:
@@ -476,6 +688,7 @@ class RunnerWssHub:
     ) -> bytes:
         """Dispatch job to least-loaded online runner in pool and await result bytes."""
         self.evict_stale_runners()
+        await self.drain_close_tasks()
 
         eligible = [
             r

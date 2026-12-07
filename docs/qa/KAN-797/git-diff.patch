@@ -1,0 +1,1462 @@
+diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
+index 537669f4..6442d1ee 100644
+--- a/kanban/api/v1/remote_runners.py
++++ b/kanban/api/v1/remote_runners.py
+@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
+ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+-from starlette.websockets import WebSocket, WebSocketDisconnect
++from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
+ 
+ from database.models.remote_runner import RemoteRunner, RemoteRunnerEnrollmentToken
+ from database.session import RLSContext, RLSSessionFactory
+@@ -37,12 +37,16 @@ from kanban.api.problems import ProblemException, not_found
+ from kanban.auth.mfa.policy import require_admin_aal2
+ from kanban.runners.hub import (
+     MAX_FRAME_BYTES,
++    REVOKED_CLOSE_CODE,
++    RUNNER_REVOCATION_CHANNEL,
+     ChallengeHelloFrame,
+     ChallengeResponseFrame,
+     CrossRunnerJobForgeryError,
+     HelloAckFrame,
+     HelloFrame,
+     RunnerAlreadyConnectedError,
++    RunnerWssHub,
++    extract_pg_dsn_from_session_factory,
+     get_global_hub,
+ )
+ from kanban.runners.pki import (
+@@ -63,6 +67,7 @@ _DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
+ _ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
+     {"x-client-cert-der-b64", "x-client-cert-pem"}
+ )
++_WS_RECHECK_INTERVAL_S: Final[float] = 30.0
+ 
+ router = APIRouter(tags=["remote-runners"])
+ admin_router = APIRouter(
+@@ -227,6 +232,123 @@ async def list_remote_runners(
+     ]
+ 
+ 
++async def publish_runner_revocation(
++    session: AsyncSession,
++    runner_id: uuid.UUID,
++) -> None:
++    """Broadcast committed runner revocation across workers via PostgreSQL NOTIFY."""
++    try:
++        await session.execute(
++            text("SELECT pg_notify(:channel, :payload)"),
++            {"channel": RUNNER_REVOCATION_CHANNEL, "payload": str(runner_id)},
++        )
++        await session.commit()
++    except Exception:
++        logger.warning(
++            "Failed to broadcast runner revocation notification for %s",
++            runner_id,
++            exc_info=True,
++        )
++
++
++async def _check_runner_session_validity(
++    session_factory: RLSSessionFactory,
++    anon_ctx: RLSContext,
++    *,
++    runner_id: uuid.UUID,
++    cert_sha256: bytes,
++    update_heartbeat: bool = False,
++) -> tuple[tuple[int, str] | None, datetime | None]:
++    """Re-verify runner status and certificate expiration against PostgreSQL."""
++    try:
++        async with session_factory.session(anon_ctx) as session:
++            lookup_stmt = text(
++                "SELECT runner_id, status, cert_expires_at "
++                "FROM get_runner_by_cert_sha256(:cert_sha256)"
++            )
++            res = await session.execute(lookup_stmt, {"cert_sha256": cert_sha256})
++            row = res.first()
++            if row is None:
++                return (4401, "unregistered certificate"), None
++            db_status = row[1]
++            db_expires_at: datetime = row[2]
++            if db_status == "revoked":
++                return (4003, "runner revoked"), db_expires_at
++            if db_expires_at <= datetime.now(UTC):
++                return (4401, "certificate expired"), db_expires_at
++            if update_heartbeat:
++                await session.execute(
++                    text("SELECT touch_runner_heartbeat(:runner_id)"),
++                    {"runner_id": runner_id},
++                )
++            return None, db_expires_at
++    except Exception:
++        logger.warning(
++            "Failed to re-verify active runner session %s; closing fail-closed",
++            runner_id,
++            exc_info=True,
++        )
++        return (1011, "internal server error"), None
++
++
++async def _close_invalid_session(
++    hub: RunnerWssHub,
++    websocket: WebSocket,
++    runner_id: uuid.UUID,
++    close_info: tuple[int, str],
++) -> None:
++    """Close an invalidated runner session via hub revocation or direct WebSocket close."""
++    close_code, close_reason = close_info
++    if close_code == REVOKED_CLOSE_CODE:
++        await hub.revoke_runner(runner_id)
++    elif websocket.application_state != WebSocketState.DISCONNECTED:
++        await websocket.close(code=close_code, reason=close_reason)
++
++
++async def _verify_active_runner_or_close(  # noqa: PLR0913
++    hub: RunnerWssHub,
++    websocket: WebSocket,
++    session_factory: RLSSessionFactory,
++    anon_ctx: RLSContext,
++    *,
++    runner_id: uuid.UUID,
++    cert_sha256: bytes,
++    cert_expires_at: datetime,
++    update_heartbeat: bool = False,
++) -> tuple[bool, datetime]:
++    """Re-verify runner DB state and close socket if revoked, expired, or removed."""
++    close_info, refreshed_expiry = await _check_runner_session_validity(
++        session_factory,
++        anon_ctx,
++        runner_id=runner_id,
++        cert_sha256=cert_sha256,
++        update_heartbeat=update_heartbeat,
++    )
++    if close_info is not None:
++        await _close_invalid_session(hub, websocket, runner_id, close_info)
++        return False, cert_expires_at
++    next_expiry = refreshed_expiry if refreshed_expiry is not None else cert_expires_at
++    if next_expiry <= datetime.now(UTC):
++        await _close_invalid_session(hub, websocket, runner_id, (4401, "certificate expired"))
++        return False, next_expiry
++    return True, next_expiry
++
++
++def _resolve_runner_pg_dsn(
++    websocket: WebSocket,
++    session_factory: RLSSessionFactory,
++) -> str | None:
++    """Resolve asyncpg-compatible PostgreSQL DSN from session_factory or app settings."""
++    pg_dsn = extract_pg_dsn_from_session_factory(session_factory)
++    if pg_dsn is not None:
++        return pg_dsn
++    app_settings = getattr(websocket.app.state, "settings", None)
++    raw_db_url = getattr(app_settings, "database_url", None) if app_settings else None
++    if isinstance(raw_db_url, str) and raw_db_url.startswith("postgresql"):
++        return raw_db_url.replace("postgresql+asyncpg://", "postgresql://")
++    return None
++
++
+ @admin_router.post(
+     "/{runner_id}:revoke",
+     response_model=dict[str, Any],
+@@ -250,15 +372,19 @@ async def revoke_remote_runner(
+     runner.status = "revoked"
+     runner.revoked_at = now
+     runner.revoked_by_id = caller.principal_id
+-    await session.flush()
++    runner_id_str = str(runner.id)
++    revoked_at_iso = now.isoformat()
++    await session.commit()
++
++    await publish_runner_revocation(session, runner_id)
+ 
+     hub = get_global_hub()
+     await hub.revoke_runner(runner_id)
+ 
+     return {
+-        "id": str(runner.id),
++        "id": runner_id_str,
+         "status": "revoked",
+-        "revoked_at": runner.revoked_at.isoformat(),
++        "revoked_at": revoked_at_iso,
+     }
+ 
+ 
+@@ -671,7 +797,7 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+ 
+     hub = get_global_hub()
+     try:
+-        hub.register_runner(
++        registered_runner = hub.register_runner(
+             runner_id=runner_id,
+             workspace_id=workspace_id,
+             pool_slug=pool_slug,
+@@ -684,19 +810,90 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+         await websocket.close(code=4409, reason="ALREADY_CONNECTED")
+         return
+ 
+-    ack = HelloAckFrame()
+-    await websocket.send_text(ack.model_dump_json())
++    listener_acquired = False
++    try:
++        pg_dsn = _resolve_runner_pg_dsn(websocket, session_factory)
++        if pg_dsn is not None:
++            listener = await hub.acquire_revocation_listener(pg_dsn)
++            listener_acquired = listener is not None
++
++        # Re-check DB state right after subscribing to LISTEN to close any commit-window race.
++        still_valid, cert_expires_at = await _verify_active_runner_or_close(
++            hub,
++            websocket,
++            session_factory,
++            anon_ctx,
++            runner_id=runner_id,
++            cert_sha256=cert_sha256,
++            cert_expires_at=cert_expires_at,
++            update_heartbeat=False,
++        )
++        if not still_valid:
++            return
+ 
+-    with contextlib.suppress(Exception):
+-        async with session_factory.session(anon_ctx) as session:
+-            await session.execute(
+-                text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
+-                {"runner_id": runner_id},
+-            )
++        with contextlib.suppress(Exception):
++            async with session_factory.session(anon_ctx) as session:
++                await session.execute(
++                    text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
++                    {"runner_id": runner_id},
++                )
+ 
+-    try:
++        ack = HelloAckFrame()
++        await websocket.send_text(ack.model_dump_json())
++
++        closed_event = registered_runner.closed_event
+         while True:
+-            raw_msg = await websocket.receive_text()
++            if websocket.application_state == WebSocketState.DISCONNECTED or closed_event.is_set():
++                break
++
++            remaining_cert_s = (cert_expires_at - datetime.now(UTC)).total_seconds()
++            if remaining_cert_s <= 0:
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=False,
++                )
++                if not still_valid:
++                    break
++                continue
++
++            wait_timeout_s = min(_WS_RECHECK_INTERVAL_S, max(0.05, remaining_cert_s))
++            recv_task = asyncio.create_task(websocket.receive_text())
++            closed_wait_task = asyncio.create_task(closed_event.wait())
++            done, pending = await asyncio.wait(
++                {recv_task, closed_wait_task},
++                timeout=wait_timeout_s,
++                return_when=asyncio.FIRST_COMPLETED,
++            )
++            for pending_task in pending:
++                pending_task.cancel()
++                with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect, Exception):
++                    await pending_task
++
++            if closed_wait_task in done or closed_event.is_set():
++                break
++
++            if recv_task not in done:
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=False,
++                )
++                if not still_valid:
++                    break
++                continue
++
++            raw_msg = recv_task.result()
+             if len(raw_msg.encode("utf-8")) > MAX_FRAME_BYTES:
+                 await websocket.close(code=1009, reason="frame too large")
+                 break
+@@ -718,22 +915,34 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+                 break
+ 
+             if frame_data.get("type") == "heartbeat":
+-                with contextlib.suppress(Exception):
+-                    async with session_factory.session(anon_ctx) as session:
+-                        await session.execute(
+-                            text("SELECT touch_runner_heartbeat(:runner_id)"),
+-                            {"runner_id": runner_id},
+-                        )
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=True,
++                )
++                if not still_valid:
++                    break
+     except WebSocketDisconnect:
+         pass
+     finally:
+-        hub.unregister_runner(runner_id)
+-        with contextlib.suppress(Exception):
+-            async with session_factory.session(anon_ctx) as session:
+-                await session.execute(
+-                    text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
+-                    {"runner_id": runner_id},
+-                )
++        hub.unregister_runner(runner_id, websocket=websocket)
++        if not hub.has_active_runner(runner_id):
++            with contextlib.suppress(Exception):
++                async with session_factory.session(anon_ctx) as session:
++                    await session.execute(
++                        text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
++                        {"runner_id": runner_id},
++                    )
++                    if hub.has_active_runner(runner_id):
++                        await session.rollback()
++        if listener_acquired:
++            with contextlib.suppress(Exception):
++                await hub.release_revocation_listener()
+ 
+ 
+ router.include_router(admin_router)
+diff --git a/kanban/runners/hub.py b/kanban/runners/hub.py
+index 47680682..224e36d2 100644
+--- a/kanban/runners/hub.py
++++ b/kanban/runners/hub.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import asyncio
+ import base64
+ import contextlib
++import inspect
+ import json
+ import logging
+ import time
+@@ -14,6 +15,7 @@ import uuid
+ from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Any, Final, Literal
+ 
++import asyncpg  # type: ignore[import-untyped]
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from kanban.api.problems import ProblemException
+@@ -27,8 +29,11 @@ if TYPE_CHECKING:
+     from starlette.websockets import WebSocket
+ 
+ __all__ = [
++    "EVICTION_CLOSE_CODE",
+     "MAX_FRAME_BYTES",
+     "MAX_JOB_TOOL_EVENTS",
++    "REVOKED_CLOSE_CODE",
++    "RUNNER_REVOCATION_CHANNEL",
+     "ChallengeHelloFrame",
+     "ChallengeResponseFrame",
+     "ConnectedRunner",
+@@ -46,7 +51,9 @@ __all__ = [
+     "RemoteRunnerRevokedError",
+     "RemoteRunnerUnavailableError",
+     "RunnerAlreadyConnectedError",
++    "RunnerRevocationListener",
+     "RunnerWssHub",
++    "extract_pg_dsn_from_session_factory",
+     "get_global_hub",
+ ]
+ 
+@@ -54,6 +61,9 @@ MAX_FRAME_BYTES: Final[int] = 1_310_720
+ MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
+ HEARTBEAT_INTERVAL_S: Final[int] = 15
+ DEAD_EVICTION_S: Final[float] = 45.0
++EVICTION_CLOSE_CODE: Final[int] = 4008
++REVOKED_CLOSE_CODE: Final[int] = 4003
++RUNNER_REVOCATION_CHANNEL: Final[str] = "runner_revocations"
+ 
+ 
+ # --- Exceptions ---
+@@ -245,6 +255,112 @@ class ConnectedRunner:
+     active_jobs: set[str] = field(default_factory=set)
+     last_heartbeat_at: float = field(default_factory=time.monotonic)
+     status: str = "online"
++    closed_event: asyncio.Event = field(default_factory=asyncio.Event)
++
++
++async def _close_websocket_safely(ws: WebSocket, *, code: int, reason: str) -> None:
++    """Best-effort close of a runner WebSocket, suppressing already-closed errors."""
++    with contextlib.suppress(Exception):
++        res = ws.close(code=code, reason=reason)
++        if inspect.isawaitable(res):
++            await res
++
++
++def extract_pg_dsn_from_session_factory(session_factory: Any) -> str | None:  # noqa: ANN401
++    """Extract an asyncpg-compatible PostgreSQL DSN from an RLSSessionFactory, if present."""
++    engine = getattr(session_factory, "_engine", None) or getattr(session_factory, "engine", None)
++    url = getattr(engine, "url", None) if engine is not None else None
++    if url is None or not hasattr(url, "render_as_string"):
++        return None
++    raw_dsn = str(url.render_as_string(hide_password=False))
++    if not raw_dsn.startswith("postgresql"):
++        return None
++    return raw_dsn.replace("postgresql+asyncpg://", "postgresql://")
++
++
++class RunnerRevocationListener:
++    """Background PostgreSQL LISTEN subscriber propagating runner revocations to a hub."""
++
++    def __init__(
++        self,
++        pg_dsn: str,
++        hub: RunnerWssHub,
++        channel: str = RUNNER_REVOCATION_CHANNEL,
++    ) -> None:
++        """Initialize listener targeting ``channel`` on PostgreSQL ``pg_dsn``."""
++        self._dsn = pg_dsn.replace("postgresql+asyncpg://", "postgresql://")
++        self._hub = hub
++        self._channel = channel
++        self._conn: asyncpg.Connection | None = None
++        self._lock = asyncio.Lock()
++        self._revoke_tasks: set[asyncio.Task[None]] = set()
++        self._stopped = False
++
++    @property
++    def is_listening(self) -> bool:
++        """Return True when the underlying asyncpg connection is open and listening."""
++        return self._conn is not None and not self._conn.is_closed()
++
++    async def start(self) -> None:
++        """Connect to PostgreSQL and register LISTEN handler on the revocation channel."""
++        async with self._lock:
++            self._stopped = False
++            if self._conn is not None and not self._conn.is_closed():
++                return
++            conn = await asyncpg.connect(self._dsn)
++            try:
++                await conn.add_listener(self._channel, self._on_notification)
++            except BaseException:
++                with contextlib.suppress(Exception):
++                    await conn.close()
++                raise
++            self._conn = conn
++
++    def _on_notification(
++        self,
++        _connection: Any,  # noqa: ANN401
++        _pid: int,
++        _channel: str,
++        payload: str,
++    ) -> None:
++        """Handle incoming NOTIFY payload by closing any matching local runner socket."""
++        if self._stopped:
++            return
++        try:
++            runner_id = uuid.UUID(payload.strip())
++        except (AttributeError, ValueError):
++            logger.warning("Ignoring malformed runner revocation notification payload")
++            return
++        try:
++            loop = asyncio.get_running_loop()
++        except RuntimeError:
++            return
++        task = loop.create_task(self._hub.revoke_runner(runner_id))
++        self._revoke_tasks.add(task)
++        task.add_done_callback(self._revoke_tasks.discard)
++
++    async def drain(self) -> None:
++        """Await any in-flight revocation tasks triggered by notifications."""
++        if self._revoke_tasks:
++            await asyncio.gather(*list(self._revoke_tasks), return_exceptions=True)
++
++    async def stop(self) -> None:
++        """Unsubscribe listener, drain pending revocations, and close connection."""
++        async with self._lock:
++            self._stopped = True
++            tasks = list(self._revoke_tasks)
++            for task in tasks:
++                if not task.done():
++                    task.cancel()
++            if tasks:
++                await asyncio.gather(*tasks, return_exceptions=True)
++            self._revoke_tasks.clear()
++            if self._conn is not None:
++                with contextlib.suppress(Exception):
++                    if not self._conn.is_closed():
++                        await self._conn.remove_listener(self._channel, self._on_notification)
++                        await self._conn.close()
++                self._conn = None
+ 
+ 
+ class RunnerWssHub:
+@@ -259,6 +375,10 @@ class RunnerWssHub:
+             time_func if time_func is not None else time.monotonic
+         )
+         self._job_tool_events: dict[str, list[dict[str, Any]]] = {}
++        self._close_tasks: set[asyncio.Task[None]] = set()
++        self._revocation_listener: RunnerRevocationListener | None = None
++        self._listener_refs: int = 0
++        self._listener_lock: asyncio.Lock | None = None
+ 
+     def set_time_func(self, time_func: Callable[[], float]) -> None:
+         """Override clock source for deterministic timeout testing."""
+@@ -303,40 +423,132 @@ class RunnerWssHub:
+ 
+     register = register_runner
+ 
+-    def unregister_runner(self, runner_id: uuid.UUID, reason: str = "disconnected") -> None:
+-        """Unregister runner socket and fail any in-flight jobs."""
++    def unregister_runner(
++        self,
++        runner_id: uuid.UUID,
++        reason: str = "disconnected",
++        *,
++        websocket: WebSocket | None = None,
++    ) -> bool:
++        """Unregister runner socket and fail any in-flight jobs.
++
++        When ``websocket`` is provided, only unregisters if the currently registered
++        runner still owns that exact socket (``runner.websocket is websocket``),
++        preventing a late cleanup of an evicted socket from destroying a healthy
++        reconnected session.
++        """
++        existing = self._runners.get(runner_id)
++        if existing is None:
++            return False
++        if websocket is not None and existing.websocket is not websocket:
++            return False
+         runner = self._runners.pop(runner_id, None)
+         if runner is None:
+-            return
++            return False
+         runner.status = "offline"
++        runner.closed_event.set()
+         exc_cls = RemoteRunnerRevokedError if reason == "revoked" else RemoteRunnerDisconnectedError
+         fail_code = "REMOTE_RUNNER_REVOKED" if reason == "revoked" else "REMOTE_RUNNER_DISCONNECTED"
+-        for job_id in list(runner.active_jobs):
++        owned_jobs = set(runner.active_jobs) | {
++            jid for jid, owner_id in self._job_to_runner.items() if owner_id == runner_id
++        }
++        for job_id in owned_jobs:
+             fut = self._pending_jobs.pop(job_id, None)
+             self._job_to_runner.pop(job_id, None)
+             self._job_tool_events.pop(job_id, None)
+             if fut and not fut.done():
+                 fut.set_exception(exc_cls(fail_code, f"Runner {reason} during execution"))
+         runner.active_jobs.clear()
++        return True
++
++    def has_active_runner(self, runner_id: uuid.UUID) -> bool:
++        """Return True if runner_id currently holds an active online connection."""
++        runner = self._runners.get(runner_id)
++        return runner is not None and runner.status == "online"
++
++    def _schedule_close_stale_socket(self, ws: WebSocket) -> None:
++        """Actively close an evicted stale socket without blocking synchronous callers."""
++        try:
++            loop = asyncio.get_running_loop()
++        except RuntimeError:
++            with contextlib.suppress(Exception):
++                asyncio.run(
++                    _close_websocket_safely(
++                        ws,
++                        code=EVICTION_CLOSE_CODE,
++                        reason="heartbeat timeout",
++                    )
++                )
++        else:
++            task = loop.create_task(
++                _close_websocket_safely(
++                    ws,
++                    code=EVICTION_CLOSE_CODE,
++                    reason="heartbeat timeout",
++                )
++            )
++            self._close_tasks.add(task)
++            task.add_done_callback(self._close_tasks.discard)
++
++    async def drain_close_tasks(self) -> None:
++        """Await any pending background stale-socket close tasks."""
++        if self._close_tasks:
++            await asyncio.gather(*list(self._close_tasks), return_exceptions=True)
++
++    async def acquire_revocation_listener(self, pg_dsn: str) -> RunnerRevocationListener | None:
++        """Reference-counted acquisition of the PostgreSQL LISTEN revocation subscriber."""
++        if self._listener_lock is None:
++            self._listener_lock = asyncio.Lock()
++        async with self._listener_lock:
++            if self._revocation_listener is not None and self._revocation_listener.is_listening:
++                self._listener_refs += 1
++                return self._revocation_listener
++            listener = RunnerRevocationListener(pg_dsn, self)
++            try:
++                await listener.start()
++            except Exception:
++                logger.warning(
++                    "Unable to start PostgreSQL runner revocation listener",
++                    exc_info=True,
++                )
++                return None
++            self._revocation_listener = listener
++            self._listener_refs += 1
++            return listener
++
++    async def release_revocation_listener(self) -> None:
++        """Release a revocation listener reference and stop listening when count hits zero."""
++        if self._listener_lock is None:
++            return
++        async with self._listener_lock:
++            self._listener_refs = max(0, self._listener_refs - 1)
++            if self._listener_refs == 0 and self._revocation_listener is not None:
++                listener = self._revocation_listener
++                self._revocation_listener = None
++                await listener.stop()
+ 
+     async def revoke_runner(self, runner_id: uuid.UUID) -> None:
+         """Immediately close active runner socket with 4003 and cancel in-flight jobs."""
+         runner = self._runners.get(runner_id)
+         if runner is not None:
+             ws = runner.websocket
+-            self.unregister_runner(runner_id, reason="revoked")
+-            with contextlib.suppress(Exception):
+-                await ws.close(code=4003, reason="runner revoked")
++            self.unregister_runner(runner_id, reason="revoked", websocket=ws)
++            await _close_websocket_safely(ws, code=4003, reason="runner revoked")
+ 
+     def evict_stale_runners(self, now: float | None = None) -> list[uuid.UUID]:
+-        """Evict runners whose heartbeat has exceeded DEAD_EVICTION_S (45s)."""
++        """Evict runners whose heartbeat has exceeded DEAD_EVICTION_S (45s) and close sockets."""
+         current_time = now if now is not None else self._time_func()
+         evicted: list[uuid.UUID] = []
++        stale_sockets: list[WebSocket] = []
+         for runner_id, runner in list(self._runners.items()):
+             elapsed = current_time - runner.last_heartbeat_at
+             if runner.status == "online" and (elapsed > DEAD_EVICTION_S):
+-                evicted.append(runner_id)
+-                self.unregister_runner(runner_id, reason="heartbeat_timeout")
++                ws = runner.websocket
++                if self.unregister_runner(runner_id, reason="heartbeat_timeout", websocket=ws):
++                    evicted.append(runner_id)
++                    stale_sockets.append(ws)
++        for ws in stale_sockets:
++            self._schedule_close_stale_socket(ws)
+         return evicted
+ 
+     def get_pool_runners(self, workspace_id: uuid.UUID, pool_slug: str) -> list[ConnectedRunner]:
+@@ -476,6 +688,7 @@ class RunnerWssHub:
+     ) -> bytes:
+         """Dispatch job to least-loaded online runner in pool and await result bytes."""
+         self.evict_stale_runners()
++        await self.drain_close_tasks()
+ 
+         eligible = [
+             r
+diff --git a/kanban/tests/api/test_sec_runnr_009.py b/kanban/tests/api/test_sec_runnr_009.py
+new file mode 100644
+index 00000000..8bb0bddd
+--- /dev/null
++++ b/kanban/tests/api/test_sec_runnr_009.py
+@@ -0,0 +1,786 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security & regression tests for SEC-RUNNR-009 (KAN-797).
++
++Covers:
++1. Socket identity check in RunnerWssHub.unregister_runner(..., websocket=ws) and active
++   closing of evicted stale sockets so reconnected WS2 is never disrupted by stale WS1.
++2. Mid-session revocation (4003) and certificate expiration (4401) enforcement on every
++   heartbeat cycle and periodic/expiry timeout, preserving 'revoked' DB status.
++3. Multi-worker revocation propagation via PostgreSQL LISTEN/NOTIFY strictly after DB commit.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import uuid
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any, cast
++from unittest.mock import AsyncMock, patch
++
++import pytest
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec
++from cryptography.x509.oid import NameOID
++from sqlalchemy import select, text, update
++from starlette.websockets import WebSocket
++
++from database.models.remote_runner import RemoteRunner
++from database.session import RLSContext
++from kanban.api.v1 import remote_runners as remote_runners_mod
++from kanban.api.v1.remote_runners import (
++    _check_runner_session_validity,
++    _resolve_runner_pg_dsn,
++    publish_runner_revocation,
++    remote_runner_websocket_endpoint,
++)
++from kanban.runners.hub import (
++    DEAD_EVICTION_S,
++    EVICTION_CLOSE_CODE,
++    ChallengeResponseFrame,
++    RemoteRunnerRevokedError,
++    RunnerRevocationListener,
++    RunnerWssHub,
++    extract_pg_dsn_from_session_factory,
++    get_global_hub,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _b64(raw: bytes) -> str:
++    return base64.b64encode(raw).decode("ascii")
++
++
++@pytest.fixture(autouse=True)
++def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Ensure deterministic test key material per test."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-sec-009")
++
++
++class _WsHarness:
++    """In-memory ASGI WebSocket simulator with scope['client_cert']."""
++
++    def __init__(self, app: Any, *, client_cert: str | bytes) -> None:  # noqa: ANN401
++        self.scope: dict[str, Any] = {
++            "type": "websocket",
++            "asgi": {"version": "3.0"},
++            "http_version": "1.1",
++            "server": ("127.0.0.1", 8000),
++            "client": ("127.0.0.1", 54321),
++            "scheme": "wss",
++            "path": "/api/v1/agent-runners/ws",
++            "raw_path": b"/api/v1/agent-runners/ws",
++            "query_string": b"",
++            "headers": [],
++            "app": app,
++            "client_cert": client_cert,
++        }
++        self.inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++        self.inbound.put_nowait({"type": "websocket.connect"})
++        self.outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++        self.ws = WebSocket(
++            self.scope,
++            receive=self.inbound.get,
++            send=self.outbound.put,  # type: ignore[arg-type]
++        )
++
++    async def send_text(self, text_msg: str) -> None:
++        await self.inbound.put({"type": "websocket.receive", "text": text_msg})
++
++    async def receive_msg(self, timeout_s: float = 3.0) -> dict[str, Any]:
++        return await asyncio.wait_for(self.outbound.get(), timeout=timeout_s)
++
++    async def disconnect(self, code: int = 1000) -> None:
++        await self.inbound.put({"type": "websocket.disconnect", "code": code})
++
++
++class _HubMockWs:
++    """Minimal mock WebSocket recording sent frames and close invocations."""
++
++    def __init__(self) -> None:
++        self.sent: list[str] = []
++        self.closed: list[tuple[int, str]] = []
++
++    async def send_text(self, payload: str) -> None:
++        self.sent.append(payload)
++
++    async def close(self, code: int = 1000, reason: str = "") -> None:
++        self.closed.append((code, reason))
++
++
++async def _enroll_totp(session: AsyncSession, p_id: uuid.UUID) -> None:
++    await session.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": p_id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await session.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": p_id},
++    )
++    row = res.mappings().first()
++    if row is not None:
++        await session.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": row["id"]},
++        )
++    await session.commit()
++
++
++async def _enroll_test_runner(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    *,
++    handle_suffix: str,
++) -> tuple[uuid.UUID, str, str, ec.EllipticCurvePrivateKey, Any, httpx.AsyncClient]:
++    admin = await make_user(f"runner-adm-{handle_suffix}", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, admin.id)
++    admin_client = as_principal(admin, aal_level=2)
++
++    mint_resp = await admin_client.post(
++        "/api/v1/admin/agent-runners/enrollment-tokens",
++        json={"pool_slug": "sec-009-pool", "ttl_seconds": 300},
++    )
++    assert mint_resp.status_code == 201
++
++    runner_key = ec.generate_private_key(ec.SECP256R1())
++    csr = (
++        x509.CertificateSigningRequestBuilder()
++        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sec-009-node")]))
++        .sign(runner_key, hashes.SHA256())
++    )
++    csr_pem = csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
++
++    api_env.resolver.principal = None
++    enroll_resp = await api_env.client.post(
++        "/api/v1/agent-runners/enroll",
++        json={
++            "enrollment_token": mint_resp.json()["enrollment_token"],
++            "csr_pem": csr_pem,
++            "hostname": "sec-009-node",
++        },
++    )
++    assert enroll_resp.status_code == 201
++    data = enroll_resp.json()
++    runner_uuid = uuid.UUID(data["runner_id"])
++    leaf_pem = data["client_cert_pem"]
++    leaf_cert = x509.load_pem_x509_certificate(leaf_pem.encode("ascii"))
++    fp_hex = leaf_cert.fingerprint(hashes.SHA256()).hex()
++    transport = cast("Any", api_env.client._transport)  # noqa: SLF001
++    admin_client = as_principal(admin, aal_level=2)
++    return runner_uuid, leaf_pem, fp_hex, runner_key, transport.app, admin_client
++
++
++async def _connect_and_handshake(
++    app: Any,  # noqa: ANN401
++    runner_uuid: uuid.UUID,
++    fp_hex: str,
++    leaf_pem: str,
++    runner_key: ec.EllipticCurvePrivateKey,
++) -> tuple[_WsHarness, asyncio.Task[None]]:
++    session = _WsHarness(app, client_cert=leaf_pem)
++    task = asyncio.create_task(remote_runner_websocket_endpoint(session.ws))
++    acc = await session.receive_msg()
++    assert acc["type"] == "websocket.accept"
++    ch = await session.receive_msg()
++    ch_data = json.loads(ch["text"])
++    pop_payload = f"kb-runner-pop-v1:{runner_uuid}:{ch_data['nonce']}:{fp_hex}".encode()
++    sig = runner_key.sign(pop_payload, ec.ECDSA(hashes.SHA256()))
++    await session.send_text(
++        ChallengeResponseFrame(
++            signature_b64=base64.b64encode(sig).decode("ascii")
++        ).model_dump_json()
++    )
++    await session.send_text(
++        json.dumps(
++            {
++                "type": "hello",
++                "schema": "kb-runner-ws/v1",
++                "runner_id": str(runner_uuid),
++                "max_concurrency": 2,
++                "capabilities": {"os": "linux"},
++            }
++        )
++    )
++    ack = await session.receive_msg()
++    assert json.loads(ack["text"])["type"] == "hello_ack"
++    return session, task
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_authorized_lifecycle_and_clean_unregister(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Authorized connect, heartbeat, clean disconnect, and admin revoke work end-to-end."""
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, admin_client = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="pos-009"
++    )
++    hub = get_global_hub()
++
++    ws_sess, ws_task = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++    assert hub.has_active_runner(runner_uuid) is True
++
++    await ws_sess.send_text(
++        json.dumps({"type": "heartbeat", "runner_id": str(runner_uuid), "active_jobs": []})
++    )
++    await asyncio.sleep(0.05)
++
++    db_status = (
++        await api_env.seed.execute(
++            select(RemoteRunner.status).where(RemoteRunner.id == runner_uuid)
++        )
++    ).scalar_one()
++    assert db_status == "online"
++
++    await ws_sess.disconnect()
++    await asyncio.wait_for(ws_task, timeout=3.0)
++    assert hub.has_active_runner(runner_uuid) is False
++
++    db_status_after = (
++        await api_env.seed.execute(
++            select(RemoteRunner.status).where(RemoteRunner.id == runner_uuid)
++        )
++    ).scalar_one()
++    assert db_status_after == "offline"
++
++    rev_resp = await admin_client.post(f"/api/v1/admin/agent-runners/{runner_uuid}:revoke")
++    assert rev_resp.status_code == 200
++    assert rev_resp.json()["status"] == "revoked"
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-RUNNR-009 Negative Security Invariants)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_stale_eviction_closes_ws1_and_protects_ws2_unit_and_db(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Evicting WS1 actively closes WS1 and late WS1 unregister cannot touch healthy WS2."""
++    # Unit-level verification on RunnerWssHub
++    clock = 100.0
++    unit_hub = RunnerWssHub(time_func=lambda: clock)
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    ws1_mock = _HubMockWs()
++    ws2_mock = _HubMockWs()
++
++    unit_hub.register_runner(runner_id, ws_id, "pool-1", "host-1", cast("Any", ws1_mock))
++    clock += DEAD_EVICTION_S + 1.0
++    evicted = unit_hub.evict_stale_runners()
++    await unit_hub.drain_close_tasks()
++    assert evicted == [runner_id]
++    assert ws1_mock.closed == [(EVICTION_CLOSE_CODE, "heartbeat timeout")]
++
++    # Reconnect healthy WS2 and dispatch a job
++    unit_hub.register_runner(runner_id, ws_id, "pool-1", "host-1", cast("Any", ws2_mock))
++    job_task = asyncio.create_task(
++        unit_hub.dispatch_job(ws_id, "pool-1", {"job_id": "job-ws2-1", "execution_id": "e1"})
++    )
++    await asyncio.sleep(0.02)
++
++    # Late cleanup from stale WS1 MUST be ignored completely
++    assert unit_hub.unregister_runner(runner_id, websocket=cast("Any", ws1_mock)) is False
++    assert unit_hub.has_active_runner(runner_id) is True
++    assert not job_task.done()
++
++    # Complete job on WS2 cleanly
++    unit_hub.handle_frame(
++        runner_id,
++        {
++            "type": "job.result",
++            "job_id": "job-ws2-1",
++            "status": "ok",
++            "exit_code": 0,
++            "stdout_b64": _b64(b"healthy"),
++        },
++    )
++    assert await job_task == b"healthy"
++    assert unit_hub.unregister_runner(runner_id, websocket=cast("Any", ws2_mock)) is True
++
++    # End-to-end WebSocket endpoint + PostgreSQL state verification
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, _admin_client = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="evict-e2e"
++    )
++    hub = get_global_hub()
++    ws1, t1 = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++
++    # Force WS1 stale and evict
++    hub._runners[runner_uuid].last_heartbeat_at -= DEAD_EVICTION_S + 5.0  # noqa: SLF001
++    evicted_e2e = hub.evict_stale_runners()
++    await hub.drain_close_tasks()
++    assert evicted_e2e == [runner_uuid]
++
++    close_msg_1 = await ws1.receive_msg()
++    assert close_msg_1["type"] == "websocket.close"
++    assert close_msg_1["code"] == EVICTION_CLOSE_CODE
++
++    # Reconnect WS2 immediately before WS1 finishes cleanup
++    ws2, t2 = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++    try:
++        await asyncio.wait_for(t1, timeout=3.0)
++
++        # WS2 must remain active in hub and DB status must stay 'online'
++        assert hub.has_active_runner(runner_uuid) is True
++        assert hub._runners[runner_uuid].websocket is ws2.ws  # noqa: SLF001
++        api_env.seed.expire_all()
++        db_status = (
++            await api_env.seed.execute(
++                select(RemoteRunner.status).where(RemoteRunner.id == runner_uuid)
++            )
++        ).scalar_one()
++        assert db_status == "online"
++    finally:
++        await ws2.disconnect()
++        await asyncio.wait_for(t2, timeout=3.0)
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_mid_session_revocation_on_heartbeat_preserves_revoked_status(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Mid-session DB revocation closes active WS with 4003 on heartbeat & cancels jobs."""
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, _admin_client = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="hb-rev"
++    )
++    hub = get_global_hub()
++    ws_sess, ws_task = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++
++    job_task = asyncio.create_task(
++        hub.dispatch_job(
++            api_env.workspace_id,
++            "sec-009-pool",
++            {"job_id": "job-hb-rev", "execution_id": "e-rev"},
++        )
++    )
++    dispatch_msg = await ws_sess.receive_msg()
++    assert dispatch_msg["type"] == "websocket.send"
++    assert json.loads(dispatch_msg["text"])["type"] == "job.dispatch"
++
++    # Simulate another worker committing revocation without NOTIFY delivery
++    await api_env.seed.execute(
++        update(RemoteRunner)
++        .where(RemoteRunner.id == runner_uuid)
++        .values(status="revoked", revoked_at=datetime.now(UTC))
++    )
++    await api_env.seed.commit()
++
++    await ws_sess.send_text(
++        json.dumps({"type": "heartbeat", "runner_id": str(runner_uuid), "active_jobs": []})
++    )
++    close_msg = await ws_sess.receive_msg()
++    assert close_msg["type"] == "websocket.close"
++    assert close_msg["code"] == 4003
++    assert close_msg["reason"] == "runner revoked"
++    await asyncio.wait_for(ws_task, timeout=3.0)
++
++    with pytest.raises(RemoteRunnerRevokedError):
++        await job_task
++
++    # Disconnect cleanup marking runner offline must never overwrite 'revoked' in PostgreSQL.
++    api_env.seed.expire_all()
++    final_status = (
++        await api_env.seed.execute(
++            select(RemoteRunner.status).where(RemoteRunner.id == runner_uuid)
++        )
++    ).scalar_one()
++    assert final_status == "revoked"
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_mid_session_cert_expiry_on_heartbeat_and_idle_timeout(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Certificate expiry mid-session closes with 4401 on heartbeat and on idle timeout."""
++    # Case 1: Expiry detected on heartbeat
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, _admin_client = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="exp-hb"
++    )
++    ws1, t1 = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++    await api_env.seed.execute(
++        update(RemoteRunner)
++        .where(RemoteRunner.id == runner_uuid)
++        .values(cert_expires_at=datetime.now(UTC) - timedelta(seconds=2))
++    )
++    await api_env.seed.commit()
++
++    await ws1.send_text(
++        json.dumps({"type": "heartbeat", "runner_id": str(runner_uuid), "active_jobs": []})
++    )
++    close_hb = await ws1.receive_msg()
++    assert close_hb["type"] == "websocket.close"
++    assert close_hb["code"] == 4401
++    assert close_hb["reason"] == "certificate expired"
++    await asyncio.wait_for(t1, timeout=3.0)
++
++    # Case 2: Expiry enforced automatically while connection sits idle (no frames sent)
++    runner_2, leaf_2, fp_2, key_2, app_2, _ = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="exp-idle"
++    )
++    monkeypatch.setattr(remote_runners_mod, "_WS_RECHECK_INTERVAL_S", 0.08)
++    await api_env.seed.execute(
++        update(RemoteRunner)
++        .where(RemoteRunner.id == runner_2)
++        .values(cert_expires_at=datetime.now(UTC) + timedelta(milliseconds=40))
++    )
++    await api_env.seed.commit()
++
++    ws2, t2 = await _connect_and_handshake(app_2, runner_2, fp_2, leaf_2, key_2)
++    close_idle = await ws2.receive_msg(timeout_s=3.0)
++    assert close_idle["type"] == "websocket.close"
++    assert close_idle["code"] == 4401
++    assert close_idle["reason"] == "certificate expired"
++    await asyncio.wait_for(t2, timeout=3.0)
++
++    # Case 3: Missing runner row mid-session fails closed with 4401
++    runner_3, leaf_3, fp_3, key_3, app_3, _ = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="row-gone"
++    )
++    ws3, t3 = await _connect_and_handshake(app_3, runner_3, fp_3, leaf_3, key_3)
++    await api_env.seed.execute(
++        text("DELETE FROM remote_runners WHERE id = :rid"), {"rid": runner_3}
++    )
++    await api_env.seed.commit()
++    await ws3.send_text(
++        json.dumps({"type": "heartbeat", "runner_id": str(runner_3), "active_jobs": []})
++    )
++    close_missing = await ws3.receive_msg(timeout_s=3.0)
++    assert close_missing["type"] == "websocket.close"
++    assert close_missing["code"] == 4401
++    assert close_missing["reason"] == "unregistered certificate"
++    await asyncio.wait_for(t3, timeout=3.0)
++
++    # Case 4: Pre-receive remaining_cert_s <= 0 check triggers on loop re-entry after frame
++    runner_4, leaf_4, fp_4, key_4, app_4, _ = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="exp-reenter"
++    )
++    await api_env.seed.execute(
++        update(RemoteRunner)
++        .where(RemoteRunner.id == runner_4)
++        .values(cert_expires_at=datetime.now(UTC) + timedelta(milliseconds=150))
++    )
++    await api_env.seed.commit()
++    ws4, t4 = await _connect_and_handshake(app_4, runner_4, fp_4, leaf_4, key_4)
++    await ws4.send_text("non-json-tick")
++    close_reenter = await ws4.receive_msg(timeout_s=3.0)
++    assert close_reenter["type"] == "websocket.close"
++    assert close_reenter["code"] == 4401
++    assert close_reenter["reason"] == "certificate expired"
++    await asyncio.wait_for(t4, timeout=3.0)
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_multi_worker_pg_notify_revocation_after_commit(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Revoke on Worker A propagates via committed PG NOTIFY to Worker B hub and closes 4003."""
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, admin_client = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="multi-worker"
++    )
++    worker_a_hub = RunnerWssHub()
++    worker_b_hub = RunnerWssHub()
++
++    # Worker B owns the live runner WebSocket and listens via PostgreSQL LISTEN/NOTIFY
++    monkeypatch.setattr(remote_runners_mod, "get_global_hub", lambda: worker_b_hub)
++    ws_b, task_b = await _connect_and_handshake(app, runner_uuid, fp_hex, leaf_pem, runner_key)
++    job_task_b = asyncio.create_task(
++        worker_b_hub.dispatch_job(
++            api_env.workspace_id,
++            "sec-009-pool",
++            {"job_id": "job-worker-b", "execution_id": "e-multi"},
++        )
++    )
++    dispatch_b = await ws_b.receive_msg()
++    assert dispatch_b["type"] == "websocket.send"
++    assert json.loads(dispatch_b["text"])["type"] == "job.dispatch"
++
++    # Worker A handles HTTP :revoke on a completely separate empty RunnerWssHub
++    monkeypatch.setattr(remote_runners_mod, "get_global_hub", lambda: worker_a_hub)
++    events: list[str] = []
++    orig_publish = remote_runners_mod.publish_runner_revocation
++
++    async def _recording_publish(session: AsyncSession, r_id: uuid.UUID) -> None:
++        # Confirm DB commit has already persisted status='revoked' before NOTIFY fires
++        committed_status = (
++            await api_env.seed.execute(select(RemoteRunner.status).where(RemoteRunner.id == r_id))
++        ).scalar_one()
++        assert committed_status == "revoked"
++        events.append("after_commit_notify")
++        await orig_publish(session, r_id)
++
++    monkeypatch.setattr(remote_runners_mod, "publish_runner_revocation", _recording_publish)
++    resp = await admin_client.post(f"/api/v1/admin/agent-runners/{runner_uuid}:revoke")
++    assert resp.status_code == 200
++    assert events == ["after_commit_notify"]
++
++    # Worker B must receive 4003 close promptly via Postgres LISTEN/NOTIFY
++    close_b = await ws_b.receive_msg(timeout_s=3.0)
++    assert close_b["type"] == "websocket.close"
++    assert close_b["code"] == 4003
++    assert close_b["reason"] == "runner revoked"
++    await asyncio.wait_for(task_b, timeout=3.0)
++
++    with pytest.raises(RemoteRunnerRevokedError):
++        await job_task_b
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_dsn_extraction_and_listener_fallback_modes(
++    api_env: ApiEnv,
++) -> None:
++    """Verify DSN parsing, non-PG fallback, listener error resilience, and payload safety."""
++
++    class _FakeUrl:
++        def __init__(self, raw: str) -> None:
++            self._raw = raw
++
++        def render_as_string(self, *, hide_password: bool = False) -> str:
++            _ = hide_password
++            return self._raw
++
++    class _FakeEngine:
++        def __init__(self, raw: str) -> None:
++            self.url = _FakeUrl(raw)
++
++    class _FakeFactory:
++        def __init__(self, raw: str) -> None:
++            self._engine = _FakeEngine(raw)
++
++    assert extract_pg_dsn_from_session_factory(None) is None
++    assert extract_pg_dsn_from_session_factory(_FakeFactory("sqlite+aiosqlite:///tmp/x.db")) is None
++    assert (
++        extract_pg_dsn_from_session_factory(
++            _FakeFactory("postgresql+asyncpg://kanban_app@/db?host=/tmp/sock")
++        )
++        == "postgresql://kanban_app@/db?host=/tmp/sock"
++    )
++
++    hub = RunnerWssHub()
++    with patch("kanban.runners.hub.asyncpg.connect", side_effect=OSError("unreachable")):
++        assert await hub.acquire_revocation_listener("postgresql://invalid/db") is None
++    await hub.release_revocation_listener()
++
++    listener = RunnerRevocationListener("postgresql://unused/db", hub)
++    # Malformed UUID payload is ignored cleanly
++    listener._on_notification(None, 1, "runner_revocations", "not-a-uuid")  # noqa: SLF001
++    # Valid UUID notification schedules revoke_runner task and drain() awaits it
++    listener._on_notification(None, 1, "runner_revocations", str(uuid.uuid4()))  # noqa: SLF001
++    await listener.drain()
++    # Stopped listener ignores notifications
++    listener._stopped = True  # noqa: SLF001
++    listener._on_notification(None, 1, "runner_revocations", str(uuid.uuid4()))  # noqa: SLF001
++
++    # Listener start idempotency and add_listener failure cleanup
++    fake_conn = AsyncMock()
++    fake_conn.is_closed = lambda: False
++    fake_conn.add_listener = AsyncMock()
++    fake_conn.remove_listener = AsyncMock()
++    fake_conn.close = AsyncMock()
++    with patch("kanban.runners.hub.asyncpg.connect", return_value=fake_conn):
++        await listener.start()
++        await listener.start()  # Idempotent when already listening
++        listener._on_notification(None, 1, "runner_revocations", str(uuid.uuid4()))  # noqa: SLF001
++        await listener.stop()
++    with patch("kanban.runners.hub.asyncio.get_running_loop", side_effect=RuntimeError("no loop")):
++        listener._stopped = False  # noqa: SLF001
++        listener._on_notification(None, 1, "runner_revocations", str(uuid.uuid4()))  # noqa: SLF001
++
++    # Pending slow task cancelled cleanly during stop()
++    async def _slow_revoke(_rid: uuid.UUID) -> None:
++        await asyncio.sleep(5.0)
++
++    with (
++        patch("kanban.runners.hub.asyncpg.connect", return_value=fake_conn),
++        patch.object(hub, "revoke_runner", side_effect=_slow_revoke),
++    ):
++        await listener.start()
++        listener._on_notification(None, 1, "runner_revocations", str(uuid.uuid4()))  # noqa: SLF001
++        await listener.stop()
++    fake_conn_err = AsyncMock()
++    fake_conn_err.add_listener = AsyncMock(side_effect=RuntimeError("listen denied"))
++    fake_conn_err.close = AsyncMock()
++    with (
++        patch("kanban.runners.hub.asyncpg.connect", return_value=fake_conn_err),
++        pytest.raises(RuntimeError, match="listen denied"),
++    ):
++        await listener.start()
++    fake_conn_err.close.assert_awaited_once()
++
++    # publish_runner_revocation handles DB execution errors gracefully
++    bad_session = AsyncMock()
++    bad_session.execute = AsyncMock(side_effect=RuntimeError("notify fail"))
++    await publish_runner_revocation(bad_session, uuid.uuid4())
++    assert api_env.workspace_id is not None
++
++    fake_ws_pg = SimpleNamespace(
++        app=SimpleNamespace(
++            state=SimpleNamespace(
++                settings=SimpleNamespace(database_url="postgresql+asyncpg://u@h/d")
++            )
++        )
++    )
++    fake_ws_none = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=None)))
++    assert (
++        _resolve_runner_pg_dsn(
++            cast("Any", fake_ws_pg),
++            cast("Any", _FakeFactory("sqlite+aiosqlite:///tmp/x.db")),
++        )
++        == "postgresql://u@h/d"
++    )
++    assert (
++        _resolve_runner_pg_dsn(
++            cast("Any", fake_ws_none),
++            cast("Any", _FakeFactory("sqlite+aiosqlite:///tmp/x.db")),
++        )
++        is None
++    )
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_009_listener_refcount_unregister_bounds_and_fail_closed_db(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify refcounted listener shutdown, pre-ack race closure, and fail-closed DB errors."""
++    transport = cast("Any", api_env.client._transport)  # noqa: SLF001
++    pg_dsn = extract_pg_dsn_from_session_factory(transport.app.state.session_factory)
++    assert pg_dsn is not None
++
++    hub = RunnerWssHub()
++    # Unknown runner unregister -> False; synchronous no-loop eviction closes mock WS safely
++    assert hub.unregister_runner(uuid.uuid4()) is False
++    assert hub.has_active_runner(uuid.uuid4()) is False
++
++    l1 = await hub.acquire_revocation_listener(pg_dsn)
++    l2 = await hub.acquire_revocation_listener(pg_dsn)
++    assert l1 is not None
++    assert l1 is l2
++    assert bool(l1.is_listening) is True
++
++    await hub.release_revocation_listener()
++    assert bool(l1.is_listening) is True  # Still held by second reference
++    await hub.release_revocation_listener()
++    assert bool(l1.is_listening) is False  # Stopped when refcount reached 0
++
++    # Fail-closed session check on DB unavailability
++    anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
++    broken_factory = AsyncMock()
++    broken_factory.session = MagicAsyncCtxFail()
++    close_info, exp = await _check_runner_session_validity(
++        broken_factory,
++        anon_ctx,
++        runner_id=uuid.uuid4(),
++        cert_sha256=b"\x00" * 32,
++        update_heartbeat=False,
++    )
++    assert close_info == (1011, "internal server error")
++    assert exp is None
++
++    # Pre-ack race closure: DB flips to revoked right after handshake before hello_ack
++    runner_uuid, leaf_pem, fp_hex, runner_key, app, _ = await _enroll_test_runner(
++        api_env, make_user, as_principal, handle_suffix="pre-ack"
++    )
++    orig_check = remote_runners_mod._check_runner_session_validity  # noqa: SLF001
++
++    async def _revoke_before_ack(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
++        await api_env.seed.execute(
++            update(RemoteRunner).where(RemoteRunner.id == runner_uuid).values(status="revoked")
++        )
++        await api_env.seed.commit()
++        return await orig_check(*args, **kwargs)
++
++    monkeypatch.setattr(remote_runners_mod, "_check_runner_session_validity", _revoke_before_ack)
++    ws_race = _WsHarness(app, client_cert=leaf_pem)
++    t_race = asyncio.create_task(remote_runner_websocket_endpoint(ws_race.ws))
++    assert (await ws_race.receive_msg())["type"] == "websocket.accept"
++    ch = await ws_race.receive_msg()
++    ch_data = json.loads(ch["text"])
++    pop_payload = f"kb-runner-pop-v1:{runner_uuid}:{ch_data['nonce']}:{fp_hex}".encode()
++    sig = runner_key.sign(pop_payload, ec.ECDSA(hashes.SHA256()))
++    await ws_race.send_text(
++        ChallengeResponseFrame(
++            signature_b64=base64.b64encode(sig).decode("ascii")
++        ).model_dump_json()
++    )
++    await ws_race.send_text(
++        json.dumps(
++            {
++                "type": "hello",
++                "schema": "kb-runner-ws/v1",
++                "runner_id": str(runner_uuid),
++                "max_concurrency": 1,
++            }
++        )
++    )
++    race_close = await ws_race.receive_msg()
++    assert race_close["type"] == "websocket.close"
++    assert race_close["code"] == 4003
++    await asyncio.wait_for(t_race, timeout=3.0)
++
++
++class MagicAsyncCtxFail:
++    """Helper async context manager raising RuntimeError on __aenter__."""
++
++    def __call__(self, *_args: object, **_kwargs: object) -> MagicAsyncCtxFail:
++        """Return self as an async context manager instance."""
++        return self
++
++    async def __aenter__(self) -> AsyncSession:
++        """Raise RuntimeError immediately to simulate database outage."""
++        msg = "db unavailable"
++        raise RuntimeError(msg)
++
++    async def __aexit__(self, *_args: object) -> None:
++        """Exit async context manager without suppressing exceptions."""
++        return

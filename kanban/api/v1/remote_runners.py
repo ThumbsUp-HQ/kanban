@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.websockets import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
 from database.models.remote_runner import RemoteRunner, RemoteRunnerEnrollmentToken
 from database.session import RLSContext, RLSSessionFactory
@@ -37,12 +37,16 @@ from kanban.api.problems import ProblemException, not_found
 from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.runners.hub import (
     MAX_FRAME_BYTES,
+    REVOKED_CLOSE_CODE,
+    RUNNER_REVOCATION_CHANNEL,
     ChallengeHelloFrame,
     ChallengeResponseFrame,
     CrossRunnerJobForgeryError,
     HelloAckFrame,
     HelloFrame,
     RunnerAlreadyConnectedError,
+    RunnerWssHub,
+    extract_pg_dsn_from_session_factory,
     get_global_hub,
 )
 from kanban.runners.pki import (
@@ -66,6 +70,7 @@ _DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
 _ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
     {"x-client-cert-der-b64", "x-client-cert-pem"}
 )
+_WS_RECHECK_INTERVAL_S: Final[float] = 30.0
 
 router = APIRouter(tags=["remote-runners"])
 admin_router = APIRouter(
@@ -243,6 +248,123 @@ async def list_remote_runners(
     ]
 
 
+async def publish_runner_revocation(
+    session: AsyncSession,
+    runner_id: uuid.UUID,
+) -> None:
+    """Broadcast committed runner revocation across workers via PostgreSQL NOTIFY."""
+    try:
+        await session.execute(
+            text("SELECT pg_notify(:channel, :payload)"),
+            {"channel": RUNNER_REVOCATION_CHANNEL, "payload": str(runner_id)},
+        )
+        await session.commit()
+    except Exception:
+        logger.warning(
+            "Failed to broadcast runner revocation notification for %s",
+            runner_id,
+            exc_info=True,
+        )
+
+
+async def _check_runner_session_validity(
+    session_factory: RLSSessionFactory,
+    anon_ctx: RLSContext,
+    *,
+    runner_id: uuid.UUID,
+    cert_sha256: bytes,
+    update_heartbeat: bool = False,
+) -> tuple[tuple[int, str] | None, datetime | None]:
+    """Re-verify runner status and certificate expiration against PostgreSQL."""
+    try:
+        async with session_factory.session(anon_ctx) as session:
+            lookup_stmt = text(
+                "SELECT runner_id, status, cert_expires_at "
+                "FROM get_runner_by_cert_sha256(:cert_sha256)"
+            )
+            res = await session.execute(lookup_stmt, {"cert_sha256": cert_sha256})
+            row = res.first()
+            if row is None:
+                return (4401, "unregistered certificate"), None
+            db_status = row[1]
+            db_expires_at: datetime = row[2]
+            if db_status == "revoked":
+                return (4003, "runner revoked"), db_expires_at
+            if db_expires_at <= datetime.now(UTC):
+                return (4401, "certificate expired"), db_expires_at
+            if update_heartbeat:
+                await session.execute(
+                    text("SELECT touch_runner_heartbeat(:runner_id)"),
+                    {"runner_id": runner_id},
+                )
+            return None, db_expires_at
+    except Exception:
+        logger.warning(
+            "Failed to re-verify active runner session %s; closing fail-closed",
+            runner_id,
+            exc_info=True,
+        )
+        return (1011, "internal server error"), None
+
+
+async def _close_invalid_session(
+    hub: RunnerWssHub,
+    websocket: WebSocket,
+    runner_id: uuid.UUID,
+    close_info: tuple[int, str],
+) -> None:
+    """Close an invalidated runner session via hub revocation or direct WebSocket close."""
+    close_code, close_reason = close_info
+    if close_code == REVOKED_CLOSE_CODE:
+        await hub.revoke_runner(runner_id)
+    elif websocket.application_state != WebSocketState.DISCONNECTED:
+        await websocket.close(code=close_code, reason=close_reason)
+
+
+async def _verify_active_runner_or_close(  # noqa: PLR0913
+    hub: RunnerWssHub,
+    websocket: WebSocket,
+    session_factory: RLSSessionFactory,
+    anon_ctx: RLSContext,
+    *,
+    runner_id: uuid.UUID,
+    cert_sha256: bytes,
+    cert_expires_at: datetime,
+    update_heartbeat: bool = False,
+) -> tuple[bool, datetime]:
+    """Re-verify runner DB state and close socket if revoked, expired, or removed."""
+    close_info, refreshed_expiry = await _check_runner_session_validity(
+        session_factory,
+        anon_ctx,
+        runner_id=runner_id,
+        cert_sha256=cert_sha256,
+        update_heartbeat=update_heartbeat,
+    )
+    if close_info is not None:
+        await _close_invalid_session(hub, websocket, runner_id, close_info)
+        return False, cert_expires_at
+    next_expiry = refreshed_expiry if refreshed_expiry is not None else cert_expires_at
+    if next_expiry <= datetime.now(UTC):
+        await _close_invalid_session(hub, websocket, runner_id, (4401, "certificate expired"))
+        return False, next_expiry
+    return True, next_expiry
+
+
+def _resolve_runner_pg_dsn(
+    websocket: WebSocket,
+    session_factory: RLSSessionFactory,
+) -> str | None:
+    """Resolve asyncpg-compatible PostgreSQL DSN from session_factory or app settings."""
+    pg_dsn = extract_pg_dsn_from_session_factory(session_factory)
+    if pg_dsn is not None:
+        return pg_dsn
+    app_settings = getattr(websocket.app.state, "settings", None)
+    raw_db_url = getattr(app_settings, "database_url", None) if app_settings else None
+    if isinstance(raw_db_url, str) and raw_db_url.startswith("postgresql"):
+        return raw_db_url.replace("postgresql+asyncpg://", "postgresql://")
+    return None
+
+
 @admin_router.post(
     "/{runner_id}:revoke",
     response_model=dict[str, Any],
@@ -266,15 +388,19 @@ async def revoke_remote_runner(
     runner.status = "revoked"
     runner.revoked_at = now
     runner.revoked_by_id = caller.principal_id
-    await session.flush()
+    runner_id_str = str(runner.id)
+    revoked_at_iso = now.isoformat()
+    await session.commit()
+
+    await publish_runner_revocation(session, runner_id)
 
     hub = get_global_hub()
     await hub.revoke_runner(runner_id)
 
     return {
-        "id": str(runner.id),
+        "id": runner_id_str,
         "status": "revoked",
-        "revoked_at": runner.revoked_at.isoformat(),
+        "revoked_at": revoked_at_iso,
     }
 
 
@@ -732,7 +858,7 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
 
     hub = get_global_hub()
     try:
-        hub.register_runner(
+        registered_runner = hub.register_runner(
             runner_id=runner_id,
             workspace_id=workspace_id,
             pool_slug=pool_slug,
@@ -745,19 +871,90 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
         await websocket.close(code=4409, reason="ALREADY_CONNECTED")
         return
 
-    ack = HelloAckFrame()
-    await websocket.send_text(ack.model_dump_json())
-
-    with contextlib.suppress(Exception):
-        async with session_factory.session(anon_ctx) as session:
-            await session.execute(
-                text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
-                {"runner_id": runner_id},
-            )
-
+    listener_acquired = False
     try:
+        pg_dsn = _resolve_runner_pg_dsn(websocket, session_factory)
+        if pg_dsn is not None:
+            listener = await hub.acquire_revocation_listener(pg_dsn)
+            listener_acquired = listener is not None
+
+        # Re-check DB state right after subscribing to LISTEN to close any commit-window race.
+        still_valid, cert_expires_at = await _verify_active_runner_or_close(
+            hub,
+            websocket,
+            session_factory,
+            anon_ctx,
+            runner_id=runner_id,
+            cert_sha256=cert_sha256,
+            cert_expires_at=cert_expires_at,
+            update_heartbeat=False,
+        )
+        if not still_valid:
+            return
+
+        with contextlib.suppress(Exception):
+            async with session_factory.session(anon_ctx) as session:
+                await session.execute(
+                    text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
+                    {"runner_id": runner_id},
+                )
+
+        ack = HelloAckFrame()
+        await websocket.send_text(ack.model_dump_json())
+
+        closed_event = registered_runner.closed_event
         while True:
-            raw_msg = await websocket.receive_text()
+            if websocket.application_state == WebSocketState.DISCONNECTED or closed_event.is_set():
+                break
+
+            remaining_cert_s = (cert_expires_at - datetime.now(UTC)).total_seconds()
+            if remaining_cert_s <= 0:
+                still_valid, cert_expires_at = await _verify_active_runner_or_close(
+                    hub,
+                    websocket,
+                    session_factory,
+                    anon_ctx,
+                    runner_id=runner_id,
+                    cert_sha256=cert_sha256,
+                    cert_expires_at=cert_expires_at,
+                    update_heartbeat=False,
+                )
+                if not still_valid:
+                    break
+                continue
+
+            wait_timeout_s = min(_WS_RECHECK_INTERVAL_S, max(0.05, remaining_cert_s))
+            recv_task = asyncio.create_task(websocket.receive_text())
+            closed_wait_task = asyncio.create_task(closed_event.wait())
+            done, pending = await asyncio.wait(
+                {recv_task, closed_wait_task},
+                timeout=wait_timeout_s,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for pending_task in pending:
+                pending_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect, Exception):
+                    await pending_task
+
+            if closed_wait_task in done or closed_event.is_set():
+                break
+
+            if recv_task not in done:
+                still_valid, cert_expires_at = await _verify_active_runner_or_close(
+                    hub,
+                    websocket,
+                    session_factory,
+                    anon_ctx,
+                    runner_id=runner_id,
+                    cert_sha256=cert_sha256,
+                    cert_expires_at=cert_expires_at,
+                    update_heartbeat=False,
+                )
+                if not still_valid:
+                    break
+                continue
+
+            raw_msg = recv_task.result()
             if len(raw_msg.encode("utf-8")) > MAX_FRAME_BYTES:
                 await websocket.close(code=1009, reason="frame too large")
                 break
@@ -779,22 +976,34 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
                 break
 
             if frame_data.get("type") == "heartbeat":
-                with contextlib.suppress(Exception):
-                    async with session_factory.session(anon_ctx) as session:
-                        await session.execute(
-                            text("SELECT touch_runner_heartbeat(:runner_id)"),
-                            {"runner_id": runner_id},
-                        )
+                still_valid, cert_expires_at = await _verify_active_runner_or_close(
+                    hub,
+                    websocket,
+                    session_factory,
+                    anon_ctx,
+                    runner_id=runner_id,
+                    cert_sha256=cert_sha256,
+                    cert_expires_at=cert_expires_at,
+                    update_heartbeat=True,
+                )
+                if not still_valid:
+                    break
     except WebSocketDisconnect:
         pass
     finally:
-        hub.unregister_runner(runner_id)
-        with contextlib.suppress(Exception):
-            async with session_factory.session(anon_ctx) as session:
-                await session.execute(
-                    text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
-                    {"runner_id": runner_id},
-                )
+        hub.unregister_runner(runner_id, websocket=websocket)
+        if not hub.has_active_runner(runner_id):
+            with contextlib.suppress(Exception):
+                async with session_factory.session(anon_ctx) as session:
+                    await session.execute(
+                        text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
+                        {"runner_id": runner_id},
+                    )
+                    if hub.has_active_runner(runner_id):
+                        await session.rollback()
+        if listener_acquired:
+            with contextlib.suppress(Exception):
+                await hub.release_revocation_listener()
 
 
 router.include_router(admin_router)
