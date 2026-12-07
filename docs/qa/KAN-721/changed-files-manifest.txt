@@ -1,0 +1,8 @@
+aa578487b750ff9f013228bdd1fd5869efebb2ba17d6554ca1cb0ec23d31283d  agent/tools/repo_tools.py
+34edcf1fdb7d22c53244e6fd233700b50d3881aba3961aeae663cbd74c6b0dd4  agent/tests/test_sec_agent_007.py
+c0dba44d73b4e2d8529ff6bd4b7b1f2cc1d5800f8399f4753a2d2e0c6ca53109  docs/qa/KAN-721/unit-test-results.txt
+fc524d7d7e78b00e42e3a81f910a7114289c026bcede150bfbee2c14960821d7  docs/qa/KAN-721/build-check.txt
+c5a1c9260fdd9f071206027f761c7327f239f4e645fff227b39c1781298e1350  docs/qa/KAN-721/git-diff.patch
+f0002e5d26fa7da6234403a526951a23a1490bce1350b6ae48208efd34168b13  docs/qa/KAN-721/ui-specialist-review.md
+0b5f959dd901f58b0ab6ebdcf5e6371ea46d63fcaea40d6408f3bc0e8369854a  docs/qa/KAN-721/api-specialist-review.md
+e179c43a24afe8adff75f00fcdef5ad3e7878e4ebc3fefbbf1c5c0d6e79afbaa  docs/qa/KAN-721/message-to-reality-checker.md
