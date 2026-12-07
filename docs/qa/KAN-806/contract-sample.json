@@ -1,0 +1,64 @@
+{
+  "ticket": "KAN-806",
+  "finding_id": "SEC-RLTIME-001",
+  "cwe": "CWE-400",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "description": "Legitimate WebSocket subscriber receives live OutboxEnvelope fan-out and heartbeat ping without stalling on slow peers.",
+    "subscribe_request": {
+      "op": "subscribe",
+      "req_id": "sub-1",
+      "channels": ["workspace:01a1dd7a-02ba-7682-b151-001ab2abeb6c"]
+    },
+    "subscribe_ack": {
+      "type": "subscribe_ack",
+      "req_id": "sub-1",
+      "channels": ["workspace:01a1dd7a-02ba-7682-b151-001ab2abeb6c"]
+    },
+    "delivered_event_frame": {
+      "channel": "workspace:01a1dd7a-02ba-7682-b151-001ab2abeb6c",
+      "created_at": "2026-12-07T17:30:00+00:00",
+      "event_id": "101",
+      "object_id": null,
+      "payload": {"name": "Board Updated"},
+      "project_id": null,
+      "topic": "workspace.updated",
+      "type": "event",
+      "workspace_id": "01a1dd7a-02ba-7682-b151-001ab2abeb6c"
+    },
+    "heartbeat_ping": {
+      "type": "ping"
+    },
+    "client_pong": {
+      "op": "pong"
+    }
+  },
+  "slow_consumer_and_revocation_enforcement": {
+    "write_timeout_eviction": {
+      "trigger": "Per-connection _writer_loop exceeds send_timeout_s (default 2.0s) waiting on websocket.send_text()",
+      "close_code": 4408,
+      "close_reason": "WRITE_TIMEOUT",
+      "hub_state": "Connection unregistered and closed; _broker_listener_loop and healthy peers remain unblocked"
+    },
+    "queue_overflow_eviction": {
+      "trigger": "Outbound bounded send_queue (default maxsize=1024) raises asyncio.QueueFull on put_nowait()",
+      "close_code": 4408,
+      "close_reason": "SEND_QUEUE_FULL",
+      "hub_state": "Connection marked closed, queue cleared, eviction scheduled asynchronously"
+    },
+    "pong_timeout_eviction": {
+      "trigger": "(now - conn.last_pong_at).total_seconds() > pong_timeout_s (default 75.0s)",
+      "close_code": 4408,
+      "close_reason": "PONG_TIMEOUT",
+      "hub_state": "Stale connection unregistered and closed concurrently without stalling heartbeat loop"
+    },
+    "security_revocation_sla": {
+      "topic": "security.session_revoked",
+      "payload": {"session_id": "01a1e9fc-2154-747b-aca6-37c63590d6dc"},
+      "close_code": 4401,
+      "close_reason": "SESSION_REVOKED",
+      "sla_ms": 250,
+      "isolated_from_slow_peers": true
+    }
+  }
+}
