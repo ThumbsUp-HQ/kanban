@@ -122,3 +122,48 @@ class Attachment(Base):
         nullable=False,
         server_default=text("clock_timestamp()"),
     )
+
+
+class AttachmentReference(Base):
+    """Indexed reference tracking table linking attachments to markdown surfaces."""
+
+    __tablename__ = "attachment_references"
+    __table_args__ = (
+        CheckConstraint(
+            "source_type IN ('issue', 'issue_comment', 'doc', 'page', 'sticky')",
+            name="attachment_references_source_type_check",
+        ),
+        Index(
+            "attachment_references_project_att_idx",
+            "project_id",
+            "attachment_id",
+            "source_type",
+            postgresql_where=text("project_id IS NOT NULL"),
+        ),
+        Index("attachment_references_source_idx", "source_type", "source_id"),
+        Index("attachment_references_workspace_idx", "workspace_id"),
+    )
+
+    attachment_id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+    )
+    source_type: Mapped[str] = mapped_column(
+        String,
+        primary_key=True,
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("clock_timestamp()"),
+    )

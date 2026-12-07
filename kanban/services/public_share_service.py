@@ -21,7 +21,9 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+import time
 import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from database.models import (
     ActivityRecord,
     Attachment,
+    AttachmentReference,
     CommentReaction,
     CustomFieldDefinition,
     Cycle,
@@ -130,6 +133,25 @@ PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
     "X-Robots-Tag": "noindex, nofollow, noarchive",
 }
 
+# Bounded pagination, analytics, and short-lived server cache limits (SEC-PUBSHR-001)
+PUBLIC_SHARE_LIST_DEFAULT_LIMIT: Final[int] = 200
+PUBLIC_SHARE_LIST_MAX_LIMIT: Final[int] = 500
+PUBLIC_SHARE_DOCS_DEFAULT_LIMIT: Final[int] = 50
+PUBLIC_SHARE_DOCS_MAX_LIMIT: Final[int] = 100
+PUBLIC_SHARE_DOC_PAGES_MAX_PER_REQUEST: Final[int] = 500
+PUBLIC_SHARE_LIST_MAX_OFFSET: Final[int] = 50_000
+
+PUBLIC_SHARE_ANALYTICS_MIN_TRIALS: Final[int] = 10
+PUBLIC_SHARE_ANALYTICS_MAX_TRIALS: Final[int] = 5000
+PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS: Final[int] = 2000
+PUBLIC_SHARE_ANALYTICS_CACHE_TTL_SECONDS: Final[float] = 30.0
+PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES: Final[int] = 256
+
+_PUBLIC_ANALYTICS_CACHE: OrderedDict[
+    tuple[Any, ...],
+    tuple[float, PublicShareAnalyticsResponse],
+] = OrderedDict()
+
 # Positive event-type allowlist for public issue history
 _BASE_PUBLIC_HISTORY_EVENTS: Final[frozenset[str]] = frozenset(
     {
@@ -179,6 +201,47 @@ def public_not_found() -> NoReturn:
         detail=None,
         headers=dict(PUBLIC_SHARE_HEADERS),
     )
+
+
+def clear_public_analytics_cache() -> None:
+    """Clear the short-lived server-side public analytics response cache."""
+    _PUBLIC_ANALYTICS_CACHE.clear()
+
+
+def _validate_list_pagination(
+    limit: int,
+    offset: int,
+    *,
+    max_limit: int = PUBLIC_SHARE_LIST_MAX_LIMIT,
+) -> tuple[int, int]:
+    """Validate bounded list pagination arguments fail-closed (SEC-PUBSHR-001)."""
+    limit_obj: object = limit
+    if (
+        isinstance(limit_obj, bool)
+        or not isinstance(limit_obj, int)
+        or not (1 <= limit_obj <= max_limit)
+    ):
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"limit must be between 1 and {max_limit}",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+    offset_obj: object = offset
+    if (
+        isinstance(offset_obj, bool)
+        or not isinstance(offset_obj, int)
+        or not (0 <= offset_obj <= PUBLIC_SHARE_LIST_MAX_OFFSET)
+    ):
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"offset must be between 0 and {PUBLIC_SHARE_LIST_MAX_OFFSET}",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+    return limit_obj, offset_obj
 
 
 def build_public_share_aad(
@@ -1301,16 +1364,18 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
     return items
 
 
-async def list_public_issues(
+async def list_public_issues(  # noqa: PLR0913
     bundle: PublicShareSessionBundle,
     *,
     state_id: uuid.UUID | None = None,
     cycle_id: uuid.UUID | None = None,
     module_id: uuid.UUID | None = None,
-    limit: int = 200,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
 ) -> PublicShareIssueListResponse:
     """List RLS-visible, non-deleted issues for a public share."""
     _require_issues_access(bundle)
+    limit, offset = _validate_list_pagination(limit, offset)
 
     stmt = (
         select(Issue, ObjectRecord)
@@ -1334,7 +1399,9 @@ async def list_public_issues(
             IssueModule.module_id == module_id
         )
 
-    stmt = stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit)
+    stmt = (
+        stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit).offset(offset)
+    )
     rows = [(r[0], r[1]) for r in (await bundle.session.execute(stmt)).all()]
     items = await _hydrate_public_issues(bundle, rows)
     return PublicShareIssueListResponse(items=items, total=len(items))
@@ -1381,9 +1448,13 @@ async def get_public_issue(
 async def list_public_issue_comments(
     bundle: PublicShareSessionBundle,
     issue_key: str,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
 ) -> PublicShareCommentListResponse:
     """List allowlisted comments for a public issue (404 when show_comments=False)."""
     _require_issues_access(bundle)
+    limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
     if not policy.show_comments:
         public_not_found()
@@ -1399,6 +1470,8 @@ async def list_public_issue_comments(
                 IssueComment.deleted_at.is_(None),
             )
             .order_by(IssueComment.created_at.asc(), IssueComment.id.asc())
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
 
@@ -1559,12 +1632,71 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
     return None
 
 
-async def list_public_issue_history(  # noqa: C901
+async def _load_history_cycle_names(
+    bundle: PublicShareSessionBundle,
+    act_rows: list[ActivityRecord],
+) -> dict[str, str]:
+    """Resolve non-deleted cycle names referenced by issue history rows."""
+    needed_cids: set[uuid.UUID] = set()
+    for rec in act_rows:
+        if rec.event_type != "ISSUE_CYCLE_CHANGED" or not rec.payload:
+            continue
+        for key in ("from_cycle_id", "to_cycle_id", "old", "new"):
+            raw_cid = rec.payload.get(key)
+            if not raw_cid:
+                continue
+            try:
+                needed_cids.add(uuid.UUID(str(raw_cid)))
+            except ValueError:
+                continue
+    if not needed_cids:
+        return {}
+    c_rows = (
+        await bundle.session.execute(
+            select(Cycle.id, Cycle.name)
+            .join(ObjectRecord, ObjectRecord.id == Cycle.id)
+            .where(
+                Cycle.project_id == bundle.project.id,
+                Cycle.id.in_(needed_cids),
+                ObjectRecord.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    return {str(cid): str(cname) for cid, cname in c_rows}
+
+
+async def _load_history_principal_names(
+    bundle: PublicShareSessionBundle,
+    act_rows: list[ActivityRecord],
+) -> dict[str, str]:
+    """Resolve display names for principals referenced in public issue history."""
+    needed_pids: set[uuid.UUID] = {r.actor_id for r in act_rows if r.actor_id is not None}
+    for rec in act_rows:
+        if rec.payload and rec.payload.get("principal_id"):
+            try:
+                needed_pids.add(uuid.UUID(str(rec.payload["principal_id"])))
+            except ValueError:
+                continue
+    if not needed_pids:
+        return {}
+    p_rows = (
+        await bundle.session.execute(
+            select(Principal.id, Principal.display_name).where(Principal.id.in_(needed_pids))
+        )
+    ).all()
+    return {str(pid): str(dname) for pid, dname in p_rows}
+
+
+async def list_public_issue_history(
     bundle: PublicShareSessionBundle,
     issue_key: str,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
 ) -> PublicShareHistoryListResponse:
     """List allowlisted scrubbed history events for a public issue (404 if show_history=False)."""
     _require_issues_access(bundle)
+    limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
     if not policy.show_history:
         public_not_found()
@@ -1584,6 +1716,8 @@ async def list_public_issue_history(  # noqa: C901
                     ActivityRecord.encryption_ver == 0,
                 )
                 .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
+                .limit(limit)
+                .offset(offset)
             )
         )
         .scalars()
@@ -1598,35 +1732,15 @@ async def list_public_issue_history(  # noqa: C901
     label_names = {str(lbl.id): lbl.name for lbl in label_dtos}
 
     cycles_enabled = "cycles" in bundle.effective_views
-    cycle_names: dict[str, str] = {}
-    if cycles_enabled:
-        c_rows = (
-            await bundle.session.execute(
-                select(Cycle.id, Cycle.name)
-                .join(ObjectRecord, ObjectRecord.id == Cycle.id)
-                .where(Cycle.project_id == bundle.project.id, ObjectRecord.deleted_at.is_(None))
-            )
-        ).all()
-        cycle_names = {str(cid): str(cname) for cid, cname in c_rows}
+    cycle_names = (
+        await _load_history_cycle_names(bundle, act_rows) if cycles_enabled and act_rows else {}
+    )
 
-    principal_names: dict[str, str] = {}
-    if policy.show_assignees and act_rows:
-        needed_pids: set[uuid.UUID] = {r.actor_id for r in act_rows if r.actor_id is not None}
-        for r in act_rows:
-            if r.payload and r.payload.get("principal_id"):
-                try:
-                    needed_pids.add(uuid.UUID(str(r.payload["principal_id"])))
-                except ValueError:
-                    continue
-        if needed_pids:
-            p_rows = (
-                await bundle.session.execute(
-                    select(Principal.id, Principal.display_name).where(
-                        Principal.id.in_(needed_pids)
-                    )
-                )
-            ).all()
-            principal_names = {str(pid): str(dname) for pid, dname in p_rows}
+    principal_names = (
+        await _load_history_principal_names(bundle, act_rows)
+        if policy.show_assignees and act_rows
+        else {}
+    )
 
     items: list[PublicShareHistoryItem] = []
     for rec in act_rows:
@@ -1661,9 +1775,15 @@ async def list_public_issue_history(  # noqa: C901
     return PublicShareHistoryListResponse(items=items)
 
 
-async def list_public_cycles(bundle: PublicShareSessionBundle) -> PublicShareCycleListResponse:
+async def list_public_cycles(
+    bundle: PublicShareSessionBundle,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> PublicShareCycleListResponse:
     """List RLS-visible, non-deleted project cycles when cycles view is enabled."""
     _require_view_enabled(bundle, "cycles")
+    limit, offset = _validate_list_pagination(limit, offset)
 
     cycles = list(
         (
@@ -1674,7 +1794,9 @@ async def list_public_cycles(bundle: PublicShareSessionBundle) -> PublicShareCyc
                     Cycle.project_id == bundle.project.id,
                     ObjectRecord.deleted_at.is_(None),
                 )
-                .order_by(Cycle.start_date.asc().nulls_last(), Cycle.name.asc())
+                .order_by(Cycle.start_date.asc().nulls_last(), Cycle.name.asc(), Cycle.id.asc())
+                .limit(limit)
+                .offset(offset)
             )
         )
         .scalars()
@@ -1684,26 +1806,27 @@ async def list_public_cycles(bundle: PublicShareSessionBundle) -> PublicShareCyc
     counts: dict[uuid.UUID, tuple[int, int]] = {}
     if cycles:
         cycle_ids = [c.id for c in cycles]
-        issue_rows = (
+        count_rows = (
             await bundle.session.execute(
-                select(Issue.cycle_id, WorkflowState.state_group)
+                select(
+                    Issue.cycle_id,
+                    func.count(Issue.id),
+                    func.count(Issue.id).filter(WorkflowState.state_group == "completed"),
+                )
                 .join(ObjectRecord, ObjectRecord.id == Issue.id)
                 .join(WorkflowState, WorkflowState.id == Issue.state_id)
                 .where(
                     Issue.cycle_id.in_(cycle_ids),
                     ObjectRecord.deleted_at.is_(None),
                 )
+                .group_by(Issue.cycle_id)
             )
         ).all()
-        totals: dict[uuid.UUID, int] = {}
-        done: dict[uuid.UUID, int] = {}
-        for cid, sgroup in issue_rows:
-            if cid is None:
-                continue
-            totals[cid] = totals.get(cid, 0) + 1
-            if sgroup == "completed":
-                done[cid] = done.get(cid, 0) + 1
-        counts = {cid: (totals.get(cid, 0), done.get(cid, 0)) for cid in cycle_ids}
+        counts = {
+            cid: (int(total_cnt), int(done_cnt))
+            for cid, total_cnt, done_cnt in count_rows
+            if cid is not None
+        }
 
     return PublicShareCycleListResponse(
         items=[
@@ -1721,9 +1844,15 @@ async def list_public_cycles(bundle: PublicShareSessionBundle) -> PublicShareCyc
     )
 
 
-async def list_public_modules(bundle: PublicShareSessionBundle) -> PublicShareModuleListResponse:
+async def list_public_modules(
+    bundle: PublicShareSessionBundle,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> PublicShareModuleListResponse:
     """List RLS-visible, non-deleted project modules when modules view is enabled."""
     _require_view_enabled(bundle, "modules")
+    limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
 
     mod_rows = (
@@ -1735,16 +1864,24 @@ async def list_public_modules(bundle: PublicShareSessionBundle) -> PublicShareMo
                 Module.project_id == bundle.project.id,
                 ObjectRecord.deleted_at.is_(None),
             )
-            .order_by(Module.name.asc())
+            .order_by(Module.name.asc(), Module.id.asc())
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
 
     counts: dict[uuid.UUID, tuple[int, int]] = {}
     if mod_rows:
         mod_ids = [r[0].id for r in mod_rows]
-        im_rows = (
+        count_rows = (
             await bundle.session.execute(
-                select(IssueModule.module_id, WorkflowState.state_group)
+                select(
+                    IssueModule.module_id,
+                    func.count(IssueModule.issue_id),
+                    func.count(IssueModule.issue_id).filter(
+                        WorkflowState.state_group == "completed"
+                    ),
+                )
                 .join(Issue, Issue.id == IssueModule.issue_id)
                 .join(ObjectRecord, ObjectRecord.id == Issue.id)
                 .join(WorkflowState, WorkflowState.id == Issue.state_id)
@@ -1752,15 +1889,10 @@ async def list_public_modules(bundle: PublicShareSessionBundle) -> PublicShareMo
                     IssueModule.module_id.in_(mod_ids),
                     ObjectRecord.deleted_at.is_(None),
                 )
+                .group_by(IssueModule.module_id)
             )
         ).all()
-        totals: dict[uuid.UUID, int] = {}
-        done: dict[uuid.UUID, int] = {}
-        for mid, sgroup in im_rows:
-            totals[mid] = totals.get(mid, 0) + 1
-            if sgroup == "completed":
-                done[mid] = done.get(mid, 0) + 1
-        counts = {mid: (totals.get(mid, 0), done.get(mid, 0)) for mid in mod_ids}
+        counts = {mid: (int(total_cnt), int(done_cnt)) for mid, total_cnt, done_cnt in count_rows}
 
     items: list[PublicShareModule] = []
     for mod, lead_disp in mod_rows:
@@ -1789,9 +1921,15 @@ async def list_public_modules(bundle: PublicShareSessionBundle) -> PublicShareMo
     return PublicShareModuleListResponse(items=items)
 
 
-async def list_public_docs(bundle: PublicShareSessionBundle) -> PublicShareDocListResponse:
+async def list_public_docs(
+    bundle: PublicShareSessionBundle,
+    *,
+    limit: int = PUBLIC_SHARE_DOCS_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> PublicShareDocListResponse:
     """List RLS-visible, non-deleted project docs and their pages when project_docs is enabled."""
     _require_view_enabled(bundle, "project_docs")
+    limit, offset = _validate_list_pagination(limit, offset, max_limit=PUBLIC_SHARE_DOCS_MAX_LIMIT)
     policy = bundle.share.metadata_policy
 
     doc_rows = (
@@ -1803,6 +1941,8 @@ async def list_public_docs(bundle: PublicShareSessionBundle) -> PublicShareDocLi
                 ObjectRecord.deleted_at.is_(None),
             )
             .order_by(Doc.title.asc(), Doc.id.asc())
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
 
@@ -1817,7 +1957,8 @@ async def list_public_docs(bundle: PublicShareSessionBundle) -> PublicShareDocLi
                     Page.doc_id.in_(doc_ids),
                     ObjectRecord.deleted_at.is_(None),
                 )
-                .order_by(Page.sort_rank.asc(), Page.title.asc())
+                .order_by(Page.sort_rank.asc(), Page.title.asc(), Page.id.asc())
+                .limit(PUBLIC_SHARE_DOC_PAGES_MAX_PER_REQUEST)
             )
         ).all()
         for pg, pg_updated in page_rows:
@@ -1846,9 +1987,15 @@ async def list_public_docs(bundle: PublicShareSessionBundle) -> PublicShareDocLi
     )
 
 
-async def list_public_stickies(bundle: PublicShareSessionBundle) -> PublicShareStickyListResponse:
+async def list_public_stickies(
+    bundle: PublicShareSessionBundle,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> PublicShareStickyListResponse:
     """List RLS-visible, non-deleted project stickies when project_stickies is enabled."""
     _require_view_enabled(bundle, "project_stickies")
+    limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
 
     sticky_rows = (
@@ -1859,7 +2006,9 @@ async def list_public_stickies(bundle: PublicShareSessionBundle) -> PublicShareS
                 Sticky.project_id == bundle.project.id,
                 ObjectRecord.deleted_at.is_(None),
             )
-            .order_by(Sticky.sort_rank.asc(), ObjectRecord.created_at.asc())
+            .order_by(Sticky.sort_rank.asc(), ObjectRecord.created_at.asc(), Sticky.id.asc())
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
 
@@ -1878,9 +2027,15 @@ async def list_public_stickies(bundle: PublicShareSessionBundle) -> PublicShareS
     )
 
 
-async def list_public_views(bundle: PublicShareSessionBundle) -> PublicShareSavedViewListResponse:
+async def list_public_views(
+    bundle: PublicShareSessionBundle,
+    *,
+    limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> PublicShareSavedViewListResponse:
     """List RLS-visible, non-deleted, non-private project saved views."""
     _require_view_enabled(bundle, "saved_views")
+    limit, offset = _validate_list_pagination(limit, offset)
     policy = bundle.share.metadata_policy
 
     view_rows = list(
@@ -1893,7 +2048,9 @@ async def list_public_views(bundle: PublicShareSessionBundle) -> PublicShareSave
                     View.visibility != "private",
                     ObjectRecord.deleted_at.is_(None),
                 )
-                .order_by(View.sort_rank.asc(), View.name.asc())
+                .order_by(View.sort_rank.asc(), View.name.asc(), View.id.asc())
+                .limit(limit)
+                .offset(offset)
             )
         )
         .scalars()
@@ -1925,17 +2082,80 @@ async def list_public_views(bundle: PublicShareSessionBundle) -> PublicShareSave
     return PublicShareSavedViewListResponse(items=items)
 
 
+def _validate_public_analytics_params(
+    *,
+    window_days: int,
+    horizon_days: int,
+    target_items: int,
+    trials: int,
+) -> None:
+    """Validate public analytics simulation parameters fail-closed (SEC-PUBSHR-001)."""
+    checks = (
+        ("window_days", window_days, 1, 366),
+        ("horizon_days", horizon_days, 1, 366),
+        ("target_items", target_items, 1, 10_000),
+        (
+            "trials",
+            trials,
+            PUBLIC_SHARE_ANALYTICS_MIN_TRIALS,
+            PUBLIC_SHARE_ANALYTICS_MAX_TRIALS,
+        ),
+    )
+    for name, val, lo, hi in checks:
+        val_obj: object = val
+        if isinstance(val_obj, bool) or not isinstance(val_obj, int) or not (lo <= val_obj <= hi):
+            raise ProblemException(
+                code="INVALID_PARAMETER",
+                status=422,
+                title="Invalid Parameter",
+                detail=f"{name} must be between {lo} and {hi}",
+                headers=dict(PUBLIC_SHARE_HEADERS),
+            )
+
+
+def _prune_public_analytics_cache(now_mono: float) -> None:
+    """Evict expired entries from the bounded public analytics cache."""
+    expired_keys = [
+        k for k, (expires_at, _payload) in _PUBLIC_ANALYTICS_CACHE.items() if expires_at <= now_mono
+    ]
+    for k in expired_keys:
+        _PUBLIC_ANALYTICS_CACHE.pop(k, None)
+
+
 async def get_public_analytics(  # noqa: PLR0913
     bundle: PublicShareSessionBundle,
     *,
     window_days: int = 90,
     horizon_days: int = 14,
     target_items: int = 20,
-    trials: int = 10000,
+    trials: int = PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS,
     seed: int | None = None,
 ) -> PublicShareAnalyticsResponse:
     """Compute allowlisted flow telemetry metrics when analytics view is enabled."""
     _require_view_enabled(bundle, "analytics")
+    _validate_public_analytics_params(
+        window_days=window_days,
+        horizon_days=horizon_days,
+        target_items=target_items,
+        trials=trials,
+    )
+
+    now_mono = time.monotonic()
+    _prune_public_analytics_cache(now_mono)
+    cache_key = (
+        bundle.share.workspace_id,
+        bundle.project.id,
+        bundle.share.id,
+        window_days,
+        horizon_days,
+        target_items,
+        trials,
+        seed,
+    )
+    cached = _PUBLIC_ANALYTICS_CACHE.get(cache_key)
+    if cached is not None and cached[0] > now_mono:
+        _PUBLIC_ANALYTICS_CACHE.move_to_end(cache_key)
+        return cached[1].model_copy(deep=True)
 
     metrics = await compute_project_flow_metrics(
         session=bundle.session,
@@ -1947,19 +2167,25 @@ async def get_public_analytics(  # noqa: PLR0913
         trials=trials,
     )
 
-    active_keys = {
-        str(k)
-        for (k,) in (
-            await bundle.session.execute(
-                select(ObjectRecord.canonical_key)
-                .join(Issue, Issue.id == ObjectRecord.id)
-                .where(
-                    Issue.project_id == bundle.project.id,
-                    ObjectRecord.deleted_at.is_(None),
-                )
-            )
-        ).all()
+    candidate_keys = {pt.issue_key for pt in metrics.cycle_lead_time.points} | {
+        ai.issue_key for ai in metrics.aging_wip.active_issues
     }
+    active_keys: set[str] = set()
+    if candidate_keys:
+        active_keys = {
+            str(k)
+            for (k,) in (
+                await bundle.session.execute(
+                    select(ObjectRecord.canonical_key)
+                    .join(Issue, Issue.id == ObjectRecord.id)
+                    .where(
+                        Issue.project_id == bundle.project.id,
+                        ObjectRecord.deleted_at.is_(None),
+                        ObjectRecord.canonical_key.in_(candidate_keys),
+                    )
+                )
+            ).all()
+        }
 
     safe_points = [
         PublicShareCycleLeadPoint(
@@ -1987,7 +2213,7 @@ async def get_public_analytics(  # noqa: PLR0913
         if item.issue_key in active_keys
     ]
 
-    return PublicShareAnalyticsResponse(
+    result = PublicShareAnalyticsResponse(
         project_key=metrics.project_key,
         window_days=metrics.window_days,
         cfd=metrics.cfd,
@@ -2004,9 +2230,88 @@ async def get_public_analytics(  # noqa: PLR0913
         ),
         monte_carlo=metrics.monte_carlo,
     )
+    if len(_PUBLIC_ANALYTICS_CACHE) >= PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES:
+        _PUBLIC_ANALYTICS_CACHE.popitem(last=False)
+    _PUBLIC_ANALYTICS_CACHE[cache_key] = (
+        time.monotonic() + PUBLIC_SHARE_ANALYTICS_CACHE_TTL_SECONDS,
+        result.model_copy(deep=True),
+    )
+    return result
 
 
-async def _is_attachment_actively_referenced(  # noqa: C901, PLR0911
+async def _has_live_attachment_source(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    refs_by_type: Mapping[str, list[uuid.UUID]],
+) -> bool:
+    """Confirm at least one referenced entity ID in refs_by_type is live and non-deleted."""
+    surface_queries: dict[str, Any] = {}
+    if "issue" in refs_by_type:
+        surface_queries["issue"] = (
+            select(Issue.id)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.id.in_(refs_by_type["issue"]),
+                Issue.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+    if "issue_comment" in refs_by_type:
+        surface_queries["issue_comment"] = (
+            select(IssueComment.id)
+            .join(Issue, Issue.id == IssueComment.issue_id)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                IssueComment.id.in_(refs_by_type["issue_comment"]),
+                Issue.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                IssueComment.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+    if "doc" in refs_by_type:
+        surface_queries["doc"] = (
+            select(Doc.id)
+            .join(ObjectRecord, ObjectRecord.id == Doc.id)
+            .where(
+                Doc.id.in_(refs_by_type["doc"]),
+                Doc.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+    if "page" in refs_by_type:
+        surface_queries["page"] = (
+            select(Page.id)
+            .join(Doc, Doc.id == Page.doc_id)
+            .join(ObjectRecord, ObjectRecord.id == Page.id)
+            .where(
+                Page.id.in_(refs_by_type["page"]),
+                Doc.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+    if "sticky" in refs_by_type:
+        surface_queries["sticky"] = (
+            select(Sticky.id)
+            .join(ObjectRecord, ObjectRecord.id == Sticky.id)
+            .where(
+                Sticky.id.in_(refs_by_type["sticky"]),
+                Sticky.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+
+    for stmt in surface_queries.values():
+        if (await session.execute(stmt)).scalar_one_or_none() is not None:
+            return True
+    return False
+
+
+async def _is_attachment_actively_referenced(
     bundle: PublicShareSessionBundle,
     attachment: Attachment,
 ) -> bool:
@@ -2032,91 +2337,38 @@ async def _is_attachment_actively_referenced(  # noqa: C901, PLR0911
         ).scalar_one_or_none()
         return visible_issue is not None
 
-    # Unattached (project-scoped) attachment must be actively referenced in an enabled surface
-    needle = f"%{attachment.id}%"
+    # Unattached (project-scoped) attachment must be actively referenced via indexed tracking
+    allowed_sources: list[str] = []
     if issues_enabled and policy.show_descriptions:
-        found_issue = (
-            await session.execute(
-                select(Issue.id)
-                .join(ObjectRecord, ObjectRecord.id == Issue.id)
-                .where(
-                    Issue.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    Issue.description_markdown.ilike(needle),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found_issue is not None:
-            return True
-
+        allowed_sources.append("issue")
     if issues_enabled and policy.show_comments:
-        found_comment = (
-            await session.execute(
-                select(IssueComment.id)
-                .join(Issue, Issue.id == IssueComment.issue_id)
-                .join(ObjectRecord, ObjectRecord.id == Issue.id)
-                .where(
-                    Issue.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    IssueComment.deleted_at.is_(None),
-                    IssueComment.body_markdown.ilike(needle),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found_comment is not None:
-            return True
-
+        allowed_sources.append("issue_comment")
     if "project_docs" in bundle.effective_views:
-        found_doc = (
-            await session.execute(
-                select(Doc.id)
-                .join(ObjectRecord, ObjectRecord.id == Doc.id)
-                .where(
-                    Doc.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    Doc.body_markdown.ilike(needle),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found_doc is not None:
-            return True
-
-        found_page = (
-            await session.execute(
-                select(Page.id)
-                .join(Doc, Doc.id == Page.doc_id)
-                .join(ObjectRecord, ObjectRecord.id == Page.id)
-                .where(
-                    Doc.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    Page.body_markdown.ilike(needle),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found_page is not None:
-            return True
-
+        allowed_sources.extend(("doc", "page"))
     if "project_stickies" in bundle.effective_views:
-        found_sticky = (
-            await session.execute(
-                select(Sticky.id)
-                .join(ObjectRecord, ObjectRecord.id == Sticky.id)
-                .where(
-                    Sticky.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    Sticky.body_markdown.ilike(needle),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found_sticky is not None:
-            return True
+        allowed_sources.append("sticky")
+    if not allowed_sources:
+        return False
 
-    return False
+    ref_rows = (
+        await session.execute(
+            select(AttachmentReference.source_type, AttachmentReference.source_id)
+            .where(
+                AttachmentReference.project_id == project_id,
+                AttachmentReference.attachment_id == attachment.id,
+                AttachmentReference.source_type.in_(allowed_sources),
+            )
+            .limit(500)
+        )
+    ).all()
+    if not ref_rows:
+        return False
+
+    refs_by_type: dict[str, list[uuid.UUID]] = {}
+    for stype, sid in ref_rows:
+        refs_by_type.setdefault(str(stype), []).append(sid)
+
+    return await _has_live_attachment_source(session, project_id, refs_by_type)
 
 
 async def get_public_attachment_or_404(

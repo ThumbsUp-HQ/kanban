@@ -29,6 +29,7 @@ Mounts:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
 import uuid  # noqa: TC003  # Runtime FastAPI path/query parameter resolution
@@ -65,13 +66,17 @@ from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.oauth.server import resolve_public_base_url
 from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import KekProvider, StaticKekProvider
-from kanban.security.ratelimit import PUBLIC_SHARE_READ_IP, RateLimitDecision
+from kanban.security.ratelimit import (
+    PUBLIC_SHARE_READ_IP,
+    RateLimitDecision,
+    RateLimitPolicy,
+)
 from kanban.security.ratelimit.decorator import rate_limited
 from kanban.services import public_share_service as svc
 from kanban.services.entity_icons import get_blob_store
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import Awaitable, Callable, Coroutine
     from typing import Any
 
     from database.session import RLSSessionFactory
@@ -129,22 +134,88 @@ def _apply_public_share_headers(headers: dict[str, str] | Any) -> None:  # noqa:
         headers[key] = val
 
 
-_base_public_rate_limiter = rate_limited(
-    PUBLIC_SHARE_READ_IP,
-    key_func=lambda req: [resolve_client_ip(req.scope)],
+PUBLIC_SHARE_READ_TOKEN = RateLimitPolicy(
+    name="public_share_read_token",
+    limit=300,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+PUBLIC_SHARE_ANALYTICS_IP = RateLimitPolicy(
+    name="public_share_analytics_ip",
+    limit=15,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+PUBLIC_SHARE_ANALYTICS_TOKEN = RateLimitPolicy(
+    name="public_share_analytics_token",
+    limit=30,
+    window_seconds=60,
+    fail_mode="closed",
 )
 
 
-async def _public_share_rate_limit(request: Request) -> RateLimitDecision:
-    """Apply IP-keyed sliding-window rate limiting and preserve public share headers on 429."""
+def _token_rl_parts(req: Request) -> list[str]:
+    """Extract normalized SHA-256 token digest for per-token rate-limit bucketing."""
+    raw = str(req.path_params.get("token", "")).strip()
+    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()
+    return [digest]
+
+
+_base_public_ip_limiter = rate_limited(
+    PUBLIC_SHARE_READ_IP,
+    key_func=lambda req: [resolve_client_ip(req.scope)],
+)
+_base_public_token_limiter = rate_limited(
+    PUBLIC_SHARE_READ_TOKEN,
+    key_func=_token_rl_parts,
+)
+_analytics_ip_limiter = rate_limited(
+    PUBLIC_SHARE_ANALYTICS_IP,
+    key_func=lambda req: [resolve_client_ip(req.scope)],
+)
+_analytics_token_limiter = rate_limited(
+    PUBLIC_SHARE_ANALYTICS_TOKEN,
+    key_func=_token_rl_parts,
+)
+
+
+async def _run_rate_limiters(
+    request: Request,
+    limiters: tuple[Callable[[Request], Awaitable[RateLimitDecision]], ...],
+) -> RateLimitDecision:
+    """Execute one or more rate limiters and preserve mandatory public share headers on 429/503."""
+    last_decision: RateLimitDecision | None = None
     try:
-        return await _base_public_rate_limiter(request)
+        for limiter in limiters:
+            last_decision = await limiter(request)
     except ProblemException as exc:
         merged = dict(svc.PUBLIC_SHARE_HEADERS)
         if exc.headers:
             merged.update(exc.headers)
         exc.headers = merged
         raise
+    if last_decision is None:
+        msg = "At least one rate limiter is required"
+        raise RuntimeError(msg)
+    return last_decision
+
+
+async def _public_share_rate_limit(request: Request) -> RateLimitDecision:
+    """Apply IP and token sliding-window rate limits preserving public share headers on 429."""
+    return await _run_rate_limiters(
+        request,
+        (_base_public_ip_limiter, _base_public_token_limiter),
+    )
+
+
+async def _public_share_analytics_rate_limit(request: Request) -> RateLimitDecision:
+    """Apply stricter per-IP and per-token rate limits for heavy analytics requests."""
+    return await _run_rate_limiters(
+        request,
+        (_analytics_ip_limiter, _analytics_token_limiter),
+    )
 
 
 class PublicShareRoute(APIRoute):
@@ -400,7 +471,10 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
     state_id: Annotated[uuid.UUID | None, Query()] = None,
     cycle_id: Annotated[uuid.UUID | None, Query()] = None,
     module_id: Annotated[uuid.UUID | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareIssueListResponse:
     """List allowlisted active issues under FORCE RLS containment."""
     async with (
@@ -413,6 +487,7 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
             cycle_id=cycle_id,
             module_id=module_id,
             limit=limit,
+            offset=offset,
         )
 
 
@@ -443,13 +518,22 @@ async def list_public_share_issue_comments(
     token: str,
     issue_key: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareCommentListResponse:
     """List allowlisted comments (returns 404 if show_comments=False)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_issue_comments(bundle, issue_key)
+        return await svc.list_public_issue_comments(
+            bundle,
+            issue_key,
+            limit=limit,
+            offset=offset,
+        )
 
 
 @public_router.get(
@@ -461,13 +545,22 @@ async def list_public_share_issue_history(
     token: str,
     issue_key: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareHistoryListResponse:
     """List positive-allowlisted scrubbed issue history (returns 404 if show_history=False)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_issue_history(bundle, issue_key)
+        return await svc.list_public_issue_history(
+            bundle,
+            issue_key,
+            limit=limit,
+            offset=offset,
+        )
 
 
 @public_router.get(
@@ -478,13 +571,17 @@ async def list_public_share_issue_history(
 async def list_public_share_cycles(
     token: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareCycleListResponse:
     """List allowlisted project cycles (returns 404 if cycles view is disabled)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_cycles(bundle)
+        return await svc.list_public_cycles(bundle, limit=limit, offset=offset)
 
 
 @public_router.get(
@@ -495,13 +592,17 @@ async def list_public_share_cycles(
 async def list_public_share_modules(
     token: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareModuleListResponse:
     """List allowlisted project modules (returns 404 if modules view is disabled)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_modules(bundle)
+        return await svc.list_public_modules(bundle, limit=limit, offset=offset)
 
 
 @public_router.get(
@@ -512,13 +613,17 @@ async def list_public_share_modules(
 async def list_public_share_docs(
     token: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_DOCS_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_DOCS_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareDocListResponse:
     """List allowlisted project docs (returns 404 if project_docs view is disabled)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_docs(bundle)
+        return await svc.list_public_docs(bundle, limit=limit, offset=offset)
 
 
 @public_router.get(
@@ -529,19 +634,24 @@ async def list_public_share_docs(
 async def list_public_share_stickies(
     token: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareStickyListResponse:
     """List allowlisted project stickies (returns 404 if project_stickies view is disabled)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_stickies(bundle)
+        return await svc.list_public_stickies(bundle, limit=limit, offset=offset)
 
 
 @public_router.get(
     "/analytics",
     response_model=PublicShareAnalyticsResponse,
     summary="Compute flow analytics on a public shared project",
+    dependencies=[Depends(_public_share_analytics_rate_limit)],
 )
 async def get_public_share_analytics(  # noqa: PLR0913, PLR0917
     token: str,
@@ -549,7 +659,13 @@ async def get_public_share_analytics(  # noqa: PLR0913, PLR0917
     window_days: Annotated[int, Query(ge=1, le=366)] = 90,
     horizon_days: Annotated[int, Query(ge=1, le=366)] = 14,
     target_items: Annotated[int, Query(ge=1, le=10000)] = 20,
-    trials: Annotated[int, Query(ge=10, le=50000)] = 10000,
+    trials: Annotated[
+        int,
+        Query(
+            ge=svc.PUBLIC_SHARE_ANALYTICS_MIN_TRIALS,
+            le=svc.PUBLIC_SHARE_ANALYTICS_MAX_TRIALS,
+        ),
+    ] = svc.PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS,
     seed: Annotated[int | None, Query()] = None,
 ) -> PublicShareAnalyticsResponse:
     """Compute allowlisted flow telemetry (returns 404 if analytics view is disabled)."""
@@ -575,13 +691,17 @@ async def get_public_share_analytics(  # noqa: PLR0913, PLR0917
 async def list_public_share_views(
     token: str,
     request: Request,
+    limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+        svc.PUBLIC_SHARE_LIST_DEFAULT_LIMIT
+    ),
+    offset: Annotated[int, Query(ge=0, le=svc.PUBLIC_SHARE_LIST_MAX_OFFSET)] = 0,
 ) -> PublicShareSavedViewListResponse:
     """List allowlisted non-private saved views (returns 404 if saved_views is disabled)."""
     async with (
         timing_floor(floor_ms=25.0),
         svc.open_public_share_session(_get_session_factory(request), token) as bundle,
     ):
-        return await svc.list_public_views(bundle)
+        return await svc.list_public_views(bundle, limit=limit, offset=offset)
 
 
 @public_router.get(
