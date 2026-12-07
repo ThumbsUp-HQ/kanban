@@ -15,6 +15,14 @@ export interface PdfAttachmentCardProps {
   readonly testId?: string | undefined;
 }
 
+export function isSafePdfDownloadUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('\\');
+}
+
 export function formatByteSize(bytes: number | undefined): string {
   if (bytes === undefined || bytes <= 0) {
     return '';
@@ -44,14 +52,22 @@ export function PdfAttachmentCard({
 }: PdfAttachmentCardProps): JSX.Element {
   const [fetchedMeta, setFetchedMeta] = useState<AttachmentMetaFetched | null>(null);
 
+  const safeDownloadUrl = isSafePdfDownloadUrl(downloadUrl) ? downloadUrl.trim() : null;
+
   useEffect(() => {
-    if (initialByteSize !== undefined && initialPageCount !== undefined && initialSha256 !== undefined) {
+    if (
+      !safeDownloadUrl ||
+      !safeDownloadUrl.startsWith('/api/v1/attachments/') ||
+      (initialByteSize !== undefined &&
+        initialPageCount !== undefined &&
+        initialSha256 !== undefined)
+    ) {
       return;
     }
 
     const match =
-      /\/attachments\/([0-9a-fA-F-]+)/i.exec(downloadUrl) ??
-      /att_([0-9a-fA-F-]+)/i.exec(downloadUrl);
+      /\/attachments\/([0-9a-fA-F-]+)/i.exec(safeDownloadUrl) ??
+      /att_([0-9a-fA-F-]+)/i.exec(safeDownloadUrl);
     const attId = match?.[1];
     if (!attId) {
       return;
@@ -73,7 +89,7 @@ export function PdfAttachmentCard({
     return () => {
       active = false;
     };
-  }, [downloadUrl, initialByteSize, initialPageCount, initialSha256]);
+  }, [safeDownloadUrl, initialByteSize, initialPageCount, initialSha256]);
 
   const effectiveByteSize = initialByteSize ?? fetchedMeta?.byte_size;
   const effectivePageCount = initialPageCount ?? fetchedMeta?.page_count;
@@ -85,11 +101,13 @@ export function PdfAttachmentCard({
     : null;
 
   // Append ?download=1 (or &download=1 if URL already contains query parameters)
-  const hrefWithDownload = downloadUrl.includes('download=1')
-    ? downloadUrl
-    : downloadUrl.includes('?')
-      ? `${downloadUrl}&download=1`
-      : `${downloadUrl}?download=1`;
+  const hrefWithDownload = safeDownloadUrl
+    ? safeDownloadUrl.includes('download=1')
+      ? safeDownloadUrl
+      : safeDownloadUrl.includes('?')
+        ? `${safeDownloadUrl}&download=1`
+        : `${safeDownloadUrl}?download=1`
+    : null;
 
   return (
     <span
@@ -125,17 +143,27 @@ export function PdfAttachmentCard({
         </span>
       </span>
       <span className="kb-pdf-card__actions">
-        <a
-          href={hrefWithDownload}
-          download={filename}
-          className="kb-pdf-card__download"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Download ${filename}`}
-          data-testid={`${testId}-download`}
-        >
-          ⬇ Download
-        </a>
+        {hrefWithDownload ? (
+          <a
+            href={hrefWithDownload}
+            download={filename}
+            className="kb-pdf-card__download"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Download ${filename}`}
+            data-testid={`${testId}-download`}
+          >
+            ⬇ Download
+          </a>
+        ) : (
+          <span
+            className="kb-pdf-card__download"
+            aria-disabled="true"
+            data-testid={`${testId}-blocked`}
+          >
+            Blocked URL
+          </span>
+        )}
       </span>
     </span>
   );

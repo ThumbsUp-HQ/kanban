@@ -15,6 +15,7 @@ import { resolveMediaUrl } from '../../editor/media/mediaUrlResolver';
 import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCard';
 import { Callout } from '../../components/ui/Callout';
 import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
+import { useCachedAirGapMode } from '../../app/useSystemStatus';
 
 export type CommentBodyRenderer = (markdown: string) => ReactNode;
 
@@ -33,6 +34,7 @@ interface SafeMarkdownPreviewProps {
   readonly className?: string;
   readonly disableMedia?: boolean;
   readonly suppressRawHtml?: boolean;
+  readonly airGapMode?: boolean | undefined;
   readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
@@ -105,6 +107,7 @@ export interface RenderContext {
   svgIdx: number;
   disableMedia: boolean;
   suppressRawHtml: boolean;
+  airGapMode?: boolean | undefined;
   resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
@@ -112,6 +115,7 @@ interface InlineOptions {
   readonly pdfCounterRef?: { count: number };
   readonly disableMedia?: boolean;
   readonly suppressRawHtml?: boolean;
+  readonly airGapMode?: boolean;
   readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
@@ -124,11 +128,13 @@ export function renderInlineNodes(
   const pdfRef = options?.pdfCounterRef ?? { count: 0 };
   const disableMedia = Boolean(options?.disableMedia);
   const suppressRawHtml = Boolean(options?.suppressRawHtml);
+  const airGapMode = Boolean(options?.airGapMode);
   const resolveAttachmentUrl = options?.resolveAttachmentUrl;
   const nextOpts: InlineOptions = {
     pdfCounterRef: pdfRef,
     disableMedia,
     suppressRawHtml,
+    airGapMode,
     resolveAttachmentUrl,
   };
   const out: ReactNode[] = [];
@@ -194,6 +200,7 @@ export function renderInlineNodes(
               key={key}
               src={imgUrl}
               alt={imgAlt}
+              airGapMode={airGapMode}
               resolveAttachmentUrl={resolveAttachmentUrl}
               testId={`${keyPrefix}-media-${String(idx)}`}
             />,
@@ -211,36 +218,55 @@ export function renderInlineNodes(
         if (linkUrl && isSafeUrl(linkUrl)) {
           const lowerUrl = linkUrl.toLowerCase();
           const lowerText = linkLabel.toLowerCase();
+          const isAttachmentProto = lowerUrl.startsWith('attachment://');
+          const isRelativeAttachmentPath =
+            lowerUrl.startsWith('/api/v1/attachments/') &&
+            !lowerUrl.startsWith('//') &&
+            !lowerUrl.includes('\\');
           const isPdfAttachment =
             !disableMedia &&
-            (lowerUrl.startsWith('attachment://') || lowerUrl.includes('/attachments/')) &&
+            (isAttachmentProto || isRelativeAttachmentPath) &&
             (lowerText.endsWith('.pdf') || lowerUrl.endsWith('.pdf'));
 
           if (isPdfAttachment) {
-            const pdfIdx = pdfRef.count++;
-            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
-            out.push(
-              <PdfAttachmentCard
-                key={key}
-                filename={linkLabel || 'attachment.pdf'}
-                downloadUrl={resolved.url}
-                testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
-              />,
-            );
-          } else if (lowerUrl.startsWith('attachment://') && resolveAttachmentUrl) {
-            const resolved = resolveMediaUrl(linkUrl, { resolveAttachmentUrl });
-            out.push(
-              <a
-                key={key}
-                href={resolved.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="safe-md__link"
-                title={node.title ?? undefined}
-              >
-                {linkChildren}
-              </a>,
-            );
+            const resolved = resolveMediaUrl(linkUrl, {
+              resolveAttachmentUrl,
+              airGapMode,
+            });
+            if (resolved.url && (resolved.kind === 'attachment' || resolved.kind === 'relative')) {
+              const pdfIdx = pdfRef.count++;
+              out.push(
+                <PdfAttachmentCard
+                  key={key}
+                  filename={linkLabel || 'attachment.pdf'}
+                  downloadUrl={resolved.url}
+                  testId={`${keyPrefix}-pdf-${String(pdfIdx)}`}
+                />,
+              );
+            } else {
+              out.push(linkLabel || 'attachment.pdf');
+            }
+          } else if (isAttachmentProto && resolveAttachmentUrl) {
+            const resolved = resolveMediaUrl(linkUrl, {
+              resolveAttachmentUrl,
+              airGapMode,
+            });
+            if (resolved.url && resolved.kind === 'attachment') {
+              out.push(
+                <a
+                  key={key}
+                  href={resolved.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="safe-md__link"
+                  title={node.title ?? undefined}
+                >
+                  {linkChildren}
+                </a>,
+              );
+            } else {
+              out.push(linkChildren);
+            }
           } else if (isGateTranscriptUrl(linkUrl)) {
             out.push(
               <a
@@ -377,6 +403,7 @@ function inlineOptsFromCtx(ctx: RenderContext): InlineOptions {
   return {
     disableMedia: ctx.disableMedia,
     suppressRawHtml: ctx.suppressRawHtml,
+    airGapMode: Boolean(ctx.airGapMode),
     resolveAttachmentUrl: ctx.resolveAttachmentUrl,
   };
 }
@@ -782,8 +809,12 @@ export function SafeMarkdownPreview({
   className = 'safe-md-preview',
   disableMedia = false,
   suppressRawHtml = false,
+  airGapMode: airGapModeProp,
   resolveAttachmentUrl,
 }: SafeMarkdownPreviewProps): JSX.Element {
+  const cachedAirGapMode = useCachedAirGapMode();
+  const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
+
   if (customRenderer) {
     const customResult = customRenderer(markdown);
     if (customResult !== null && customResult !== undefined) {
@@ -798,6 +829,7 @@ export function SafeMarkdownPreview({
     svgIdx: 0,
     disableMedia,
     suppressRawHtml,
+    airGapMode: effectiveAirGapMode,
     resolveAttachmentUrl,
   };
   const blocks = renderBlockNodes(tree.children ?? [], ctx);

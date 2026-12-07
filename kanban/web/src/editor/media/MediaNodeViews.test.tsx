@@ -34,8 +34,9 @@ describe('MediaNodeViews and NodeView Extensions', () => {
     const viewMock = {} as unknown as EditorView;
 
     // Test standard image
+    const sampleUuid = '0196ed42-1111-7000-8000-000000009988';
     const imgNode = editorSchema.nodes.image.create({
-      src: 'attachment://att-9988',
+      src: `attachment://att_${sampleUuid}`,
       alt: 'Architecture Diagram',
     });
 
@@ -55,7 +56,7 @@ describe('MediaNodeViews and NodeView Extensions', () => {
 
     try {
       await waitFor(() => {
-        expect(resolveAttachmentSpy).toHaveBeenCalledWith('att-9988');
+        expect(resolveAttachmentSpy).toHaveBeenCalledWith(sampleUuid);
       });
 
       // Test update

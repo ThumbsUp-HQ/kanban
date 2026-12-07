@@ -26,11 +26,11 @@ describe('mediaUrlResolver', () => {
     expect(result.isExternalProxied).toBe(true);
     expect(result.url).toBe(preProxied);
 
-    const fullPreProxied = 'https://kanban.hackedyour.info/api/v1/media-proxy?u=abc';
-    const resultFull = resolveMediaUrl(fullPreProxied);
+    const fullExternal = 'https://kanban.hackedyour.info/api/v1/media-proxy?u=abc';
+    const resultFull = resolveMediaUrl(fullExternal);
     expect(resultFull.kind).toBe('proxied-external');
     expect(resultFull.isExternalProxied).toBe(true);
-    expect(resultFull.url).toBe(fullPreProxied);
+    expect(resultFull.url).toBe(`/api/v1/media-proxy?u=${encodeURIComponent(fullExternal)}`);
   });
 
   it('blocks external images with zero network calls in air_gap_mode', () => {
@@ -45,16 +45,17 @@ describe('mediaUrlResolver', () => {
   });
 
   it('resolves attachment:// URLs with and without attachment map', () => {
-    const raw = 'attachment://att-9988-uuid';
+    const uuid = '0196ed42-1111-7000-8000-000000009988';
+    const raw = `attachment://att_${uuid}`;
     const withoutMap = resolveMediaUrl(raw);
     expect(withoutMap.kind).toBe('attachment');
-    expect(withoutMap.url).toBe('/api/v1/attachments/att-9988-uuid');
+    expect(withoutMap.url).toBe(`/api/v1/attachments/${uuid}`);
     expect(withoutMap.isExternalProxied).toBe(false);
     expect(withoutMap.isAirGapBlocked).toBe(false);
 
     const withMap = resolveMediaUrl(raw, {
       attachmentMap: {
-        'att-9988-uuid': '/custom/signed/download/url',
+        [uuid]: '/custom/signed/download/url',
       },
     });
     expect(withMap.kind).toBe('attachment');

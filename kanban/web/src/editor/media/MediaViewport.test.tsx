@@ -527,7 +527,7 @@ describe('MediaViewport & Lightbox Components', () => {
   it('renders fallback card with ?download=1 link when image fails to load', () => {
     render(
       <MediaViewport
-        src="attachment://att_broken_svg"
+        src="attachment://att_0196ed42-1111-7000-8000-000000000530"
         alt="Broken diagram"
         safeFilename="diagram.svg"
         testId="test-err"
@@ -541,7 +541,9 @@ describe('MediaViewport & Lightbox Components', () => {
     expect(fallback.textContent).toContain('Unable to render media preview');
     expect(screen.queryByTestId('test-err-controls')).toBeNull();
     const dlLink = screen.getByTestId('test-err-error-download');
-    expect(dlLink.getAttribute('href')).toBe('/api/v1/attachments/broken_svg?download=1');
+    expect(dlLink.getAttribute('href')).toBe(
+      '/api/v1/attachments/0196ed42-1111-7000-8000-000000000530?download=1',
+    );
     expect(dlLink.getAttribute('download')).toBe('diagram.svg');
   });
 
@@ -654,13 +656,13 @@ describe('MediaViewport & Lightbox Components', () => {
 
     rerender(
       <MediaViewport
-        src="attachment://att_q"
+        src="attachment://att_0196ed42-1111-7000-8000-000000000657"
         resolveAttachmentUrl={(id) => `/api/v1/attachments/${id}?sig=1`}
         testId="test-kan583"
       />,
     );
     expect(screen.getByTestId('test-kan583-download').getAttribute('href')).toBe(
-      '/api/v1/attachments/q?sig=1&download=1',
+      '/api/v1/attachments/0196ed42-1111-7000-8000-000000000657?sig=1&download=1',
     );
 
     rerender(<MediaViewport src="http://internal.lan/chart.png" testId="test-kan583" />);
