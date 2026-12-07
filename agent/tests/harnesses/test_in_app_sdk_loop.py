@@ -237,6 +237,8 @@ async def test_preloop_forged_artifacts_fail_fast_without_tool_turns(tmp_path: P
     issue = {"key": "KAN-593", "summary": "Forged artifacts check", "description_markdown": "Test"}
     agent_def = {
         "slug": "reality-checker",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
         "repo_access_mode": "read-only",
         "timeout_ms": 600_000,
         "verification_proof": proof,

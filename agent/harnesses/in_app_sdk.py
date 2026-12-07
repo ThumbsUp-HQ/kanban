@@ -2205,9 +2205,22 @@ class InAppSdkHarness:
                 or agent_dict.get("provider_config_id")
                 or getattr(ctx, "provider_config_id", None)
             )
-            ws_id = UUID(str(raw_ws)) if raw_ws else UUID("00000000-0000-0000-0000-000000000001")
-            proj_id = UUID(str(raw_proj)) if raw_proj else None
-            cfg_id = UUID(str(raw_cfg)) if raw_cfg else UUID("00000000-0000-0000-0000-000000000002")
+            if not raw_ws or not raw_cfg:
+                msg = (
+                    "workspace_id and provider_config_id are required when "
+                    "budget_enforcer is configured"
+                )
+                raise ProviderPolicyError(msg, code="BUDGET_CONTEXT_MISSING")
+            try:
+                ws_id = UUID(str(raw_ws))
+                proj_id = UUID(str(raw_proj)) if raw_proj is not None else None
+                cfg_id = UUID(str(raw_cfg))
+            except (TypeError, ValueError) as uuid_err:
+                msg = (
+                    "Invalid UUID in workspace_id, project_id, or provider_config_id "
+                    "for budget enforcement"
+                )
+                raise ProviderPolicyError(msg, code="BUDGET_CONTEXT_INVALID") from uuid_err
 
             reservation = await budget_enforcer.reserve(
                 ws_id,

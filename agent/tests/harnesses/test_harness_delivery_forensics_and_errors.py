@@ -646,7 +646,15 @@ async def test_compression_events_and_cancelled_run_telemetry(tmp_path: Path) ->
             InAppSdkHarness(
                 provider=_SlowProvider(),
                 budget_enforcer=_CancelBudget(),  # type: ignore[arg-type]
-            ).run(ctx2, {"slug": "rc", "repo_access_mode": "none"}),
+            ).run(
+                ctx2,
+                {
+                    "slug": "rc",
+                    "workspace_id": str(uuid.uuid4()),
+                    "provider_config_id": str(uuid.uuid4()),
+                    "repo_access_mode": "none",
+                },
+            ),
             timeout=0.05,
         )
     assert len(released) == 1

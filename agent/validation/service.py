@@ -683,17 +683,20 @@ class AgentValidationService:
         probe_error: Exception | None = None
         t0 = time.perf_counter()
 
+        elapsed_ms = 0.0
         try:
             outcome = await self._phase2_execute_probe(prepared)
         except Exception as exc:  # noqa: BLE001
             probe_error = exc
-
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        await self._phase3_settle_budget(
-            prepared,
-            outcome=outcome,
-            session_opener=session_opener,
-        )
+        finally:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            await asyncio.shield(
+                self._phase3_settle_budget(
+                    prepared,
+                    outcome=outcome,
+                    session_opener=session_opener,
+                )
+            )
 
         if probe_error is not None:
             return self._outcome_from_exception(

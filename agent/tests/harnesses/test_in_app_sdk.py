@@ -155,6 +155,8 @@ async def test_in_app_sdk_positive_replay_veto(bare_repo: tuple[Path, str]) -> N
     }
     agent_def = {
         "slug": "forensic-code-check",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
         "repo_access_mode": "read-only",
         "mcp_allowed_tools": ["search_tickets", "read_ticket", "search_knowledge", "read_doc"],
     }
@@ -323,7 +325,11 @@ async def test_in_app_sdk_boundary_tool_loop_exceeded(bare_repo: tuple[Path, str
     )
     execution = {"id": "exec-1", "project_key": "KAN"}
     issue = {"key": "KAN-142", "summary": "tool_loop_exceeded"}
-    agent_def = {"slug": "forensic-code-check"}
+    agent_def = {
+        "slug": "forensic-code-check",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
+    }
 
     ctx = build_transition_context(execution, issue, agent_def, repo_ctx)
 

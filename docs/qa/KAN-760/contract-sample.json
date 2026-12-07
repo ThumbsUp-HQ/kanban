@@ -1,0 +1,77 @@
+{
+  "ticket": "KAN-760",
+  "requirement": "SEC-AGENT-011",
+  "non_ui_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "samples": [
+    {
+      "scenario": "authorized_sticky_promote_preview_settled",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/stickies/{sticky_id}/promote-preview",
+        "caller": "WORKSPACE_MEMBER with EDIT ACL on sticky",
+        "budget_state": {
+          "workspace_daily_cap": 5000,
+          "project_daily_cap": 3000
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "proposal": {
+            "schema": "kb-sticky-doc-proposal/v1",
+            "proposed_title": "Authentication Architecture and Multi-Card Flow"
+          },
+          "warnings": [],
+          "acl_preview": {
+            "will_copy_verbatim": true
+          }
+        },
+        "ledger_postcondition": {
+          "workspace_tokens_reserved": 0,
+          "project_tokens_reserved": 0,
+          "settled_against_both_scopes": true
+        }
+      }
+    },
+    {
+      "scenario": "exhausted_budget_low_privilege_sticky_promote_preview_rejected",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/stickies/{sticky_id}/promote-preview",
+        "caller": "WORKSPACE_MEMBER with EDIT ACL on sticky",
+        "budget_state": {
+          "project_daily_cap": 100,
+          "project_daily_used": 80,
+          "estimated_reserve": 500
+        }
+      },
+      "response": {
+        "status_code": 429,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "AI_BUDGET_EXCEEDED",
+          "status": 429,
+          "title": "AI Token Budget Exceeded"
+        },
+        "llm_invocations": 0
+      }
+    },
+    {
+      "scenario": "in_app_sdk_missing_budget_identifiers_rejected",
+      "request": {
+        "harness": "InAppSdkHarness.run",
+        "budget_enforcer": "configured",
+        "agent_def": {
+          "slug": "missing-cfg",
+          "workspace_id": "01a2525b-0000-7000-8000-000000000001",
+          "provider_config_id": null
+        }
+      },
+      "response": {
+        "exception": "ProviderPolicyError",
+        "code": "BUDGET_CONTEXT_MISSING",
+        "dummy_uuid_substitution": false
+      }
+    }
+  ]
+}
