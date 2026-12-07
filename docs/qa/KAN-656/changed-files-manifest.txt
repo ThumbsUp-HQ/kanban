@@ -1,10 +1,10 @@
 f9947d14c1de72b53252d8ca29f8326e44cfee113da5de67050ced7994701c30  kanban/api/v1/mcp_keys.py
-51b4b63419d128bb0c3ff8e42c20bbd2ad3554129ef0db8e2ee354196ddd3afb  kanban/security/mcp_keys.py
+86b4bda58f9cd6de0b991f10bcb99e3ef629c445c724d7fa83bd999bd2e75e7d  kanban/security/mcp_keys.py
 af80b44e37c106d65c6f3a3e318320543de4e1e3542dbc8adca0da74ba184957  kanban/tests/api/test_unified_mcp_keys_api.py
 b988612cb59a7c378bc5c427e41721d080dc2c04856e97f0016dcfab4dd36e88  kanban/tests/api/test_sec_auth_002.py
-63660d6d4625eb1e0d8eb2cea10da95f60bbf55398c9c5a54968c684d2a1ab5c  docs/qa/KAN-656/git-diff.patch
-fcd0e9429a091b3245d354c4419fe13ee6cbc88bc974317acf5615da392e4831  docs/qa/KAN-656/unit-test-results.txt
-b976d6d69a17d5650a2893b102fb4856cbfa5e5227d674c9ac208c500aae6740  docs/qa/KAN-656/build-or-typecheck.txt
 b976d6d69a17d5650a2893b102fb4856cbfa5e5227d674c9ac208c500aae6740  docs/qa/KAN-656/build-check.txt
+b976d6d69a17d5650a2893b102fb4856cbfa5e5227d674c9ac208c500aae6740  docs/qa/KAN-656/build-or-typecheck.txt
 89f69f935b00e0e834c9a6e572f1231ca2c4eacc637470dbf1af5d5163366434  docs/qa/KAN-656/contract-sample.json
+63660d6d4625eb1e0d8eb2cea10da95f60bbf55398c9c5a54968c684d2a1ab5c  docs/qa/KAN-656/git-diff.patch
 7b81610ff9c75e3455d115eb94a25a6711770e804b731fe483f2f94d4b795007  docs/qa/KAN-656/message-to-reality-checker.md
+fcd0e9429a091b3245d354c4419fe13ee6cbc88bc974317acf5615da392e4831  docs/qa/KAN-656/unit-test-results.txt
