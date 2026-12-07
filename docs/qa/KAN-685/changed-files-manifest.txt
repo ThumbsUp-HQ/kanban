@@ -1,0 +1,8 @@
+b35713c7925ca7014592b13e428e43d90d6680b5f036f820c8da65bf57173dbf  kanban/content/html_to_gfm.py
+11264b268fe66180470f9a8f30eb0b6244d56254d2d7589c9947722645728a48  kanban/tests/content/test_sec_cntweb_011.py
+0e8661f3fc05bb1e751028536191dddb236cb51138a8835a400a21b81b230e4d  docs/qa/KAN-685/git-diff.patch
+1176321688c41e74cfb48c543c5c53670d55c906a72563223cf8375169738be0  docs/qa/KAN-685/unit-test-results.txt
+4a42f3254743bdadca9639699995b10e7aad5dff578b67dc795421cb6d504e51  docs/qa/KAN-685/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-685/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-685/api-specialist-review.md
+0eac075e68a5101c898ea74692d55efe23a61c8b0dbe5d30a9e99807afaa48bd  docs/qa/KAN-685/message-to-reality-checker.md
