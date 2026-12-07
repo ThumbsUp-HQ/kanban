@@ -25,7 +25,7 @@ from kanban.realtime.rls_filter import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from fastapi import WebSocket
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,10 +40,15 @@ MAX_CONNECTIONS_PER_PRINCIPAL: Final[int] = 16
 MAX_CHANNELS_PER_CONNECTION: Final[int] = 64
 MAX_INBOUND_FRAME_BYTES: Final[int] = 4096
 DEFAULT_PING_INTERVAL_S: Final[float] = 25.0
+DEFAULT_PONG_TIMEOUT_S: Final[float] = 75.0
 DEFAULT_SESSION_CHECK_INTERVAL_S: Final[float] = 60.0
+DEFAULT_WS_SEND_QUEUE_MAXSIZE: Final[int] = 1024
+DEFAULT_WS_SEND_TIMEOUT_S: Final[float] = 2.0
+DEFAULT_WS_CLOSE_TIMEOUT_S: Final[float] = 0.25
 
 WS_CLOSE_UNAUTHENTICATED: Final[int] = 4401
 WS_CLOSE_ORIGIN_MISMATCH: Final[int] = 4403
+WS_CLOSE_SLOW_CONSUMER: Final[int] = 4408
 WS_CLOSE_FRAME_TOO_LARGE: Final[int] = 4413
 WS_CLOSE_CONNECTION_LIMIT: Final[int] = 4429
 WS_CLOSE_DRAINING: Final[int] = 1001
@@ -51,6 +56,31 @@ WS_CLOSE_DRAINING: Final[int] = 1001
 _CHANNEL_REGEX = re.compile(
     r"^(?:(?P<kind>workspace|project|issue|doc|user):(?P<id>[0-9a-fA-F-]{36}|[0-9a-fA-F]{32})|notifications:self)$"
 )
+
+
+def _build_event_payload(envelope: OutboxEnvelope, channel: str) -> dict[str, Any]:
+    """Build canonical wire dictionary for an OutboxEnvelope on a channel."""
+    return {
+        "channel": channel,
+        "created_at": envelope.created_at.isoformat(),
+        "event_id": str(envelope.seq),
+        "object_id": str(envelope.object_id) if envelope.object_id is not None else None,
+        "payload": envelope.payload,
+        "project_id": str(envelope.project_id) if envelope.project_id is not None else None,
+        "topic": envelope.topic,
+        "type": "event",
+        "workspace_id": str(envelope.workspace_id),
+    }
+
+
+def _parse_optional_uuid(raw_value: object) -> uuid.UUID | None:
+    """Parse optional UUID value safely, returning None if absent or malformed."""
+    if not raw_value:
+        return None
+    try:
+        return uuid.UUID(str(raw_value))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 @runtime_checkable
@@ -80,7 +110,7 @@ class RealtimeConnection(Protocol):
 
 @dataclass(slots=True)
 class WebSocketConnection:
-    """Manages an active WebSocket client session."""
+    """Manages an active WebSocket client session with bounded outbound queue."""
 
     id: uuid.UUID
     websocket: WebSocket
@@ -92,31 +122,159 @@ class WebSocketConnection:
     subscribed_channels: set[str] = field(default_factory=set)
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_pong_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    send_queue_maxsize: int = DEFAULT_WS_SEND_QUEUE_MAXSIZE
+    send_timeout_s: float = DEFAULT_WS_SEND_TIMEOUT_S
+    close_timeout_s: float = DEFAULT_WS_CLOSE_TIMEOUT_S
+    send_queue: asyncio.Queue[str] = field(init=False, repr=False)
+    _writer_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
+    _evict_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
+    _on_evict: Callable[[uuid.UUID], Awaitable[None]] | None = field(
+        default=None, init=False, repr=False
+    )
+    _closed: bool = field(default=False, init=False, repr=False)
+    _ws_closed: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Validate bounds and initialize bounded outbound send queue."""
+        if self.send_queue_maxsize < 1:
+            msg = "send_queue_maxsize must be >= 1"
+            raise ValueError(msg)
+        if self.send_timeout_s <= 0:
+            msg = "send_timeout_s must be > 0"
+            raise ValueError(msg)
+        if self.close_timeout_s <= 0:
+            msg = "close_timeout_s must be > 0"
+            raise ValueError(msg)
+        self.send_queue = asyncio.Queue(maxsize=self.send_queue_maxsize)
+
+    def _clear_send_queue(self) -> None:
+        """Discard any pending outbound frames from the queue."""
+        while not self.send_queue.empty():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self.send_queue.get_nowait()
+                self.send_queue.task_done()
+
+    def _ensure_writer_running(self) -> None:
+        """Start the dedicated per-connection writer task when idle."""
+        if self._closed:
+            return
+        if self._writer_task is None or self._writer_task.done():
+            self._writer_task = asyncio.create_task(
+                self._writer_loop(),
+                name=f"ws-writer-{self.id}",
+            )
+
+    def _schedule_eviction(self, code: int, reason: str) -> None:
+        """Schedule asynchronous slow-consumer eviction and socket closure."""
+        if self._evict_task is None or self._evict_task.done():
+            self._evict_task = asyncio.create_task(
+                self._evict_and_close(code, reason),
+                name=f"ws-evict-{self.id}",
+            )
+
+    async def _evict_and_close(self, code: int, reason: str) -> None:
+        """Unregister connection from hub and close WebSocket."""
+        on_evict = self._on_evict
+        self._on_evict = None
+        if on_evict is not None:
+            with contextlib.suppress(Exception):
+                await on_evict(self.id)
+        await self.close(code=code, reason=reason)
+
+    async def _writer_loop(self) -> None:
+        """Drain outbound frames sequentially with bounded per-frame write timeout."""
+        try:
+            while not self._closed:
+                try:
+                    raw = self.send_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+                try:
+                    async with asyncio.timeout(self.send_timeout_s):
+                        await self.websocket.send_text(raw)
+                except TimeoutError:
+                    logger.warning(
+                        "WebSocket write timed out after %.2fs for conn=%s; evicting slow consumer",
+                        self.send_timeout_s,
+                        self.id,
+                    )
+                    self._closed = True
+                    self._clear_send_queue()
+                    await self._evict_and_close(WS_CLOSE_SLOW_CONSUMER, "WRITE_TIMEOUT")
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug(
+                        "WebSocket send failed for conn=%s (%s); closing connection",
+                        self.id,
+                        type(exc).__name__,
+                    )
+                    self._closed = True
+                    self._clear_send_queue()
+                    await self._evict_and_close(WS_CLOSE_SLOW_CONSUMER, "SEND_FAILED")
+                    break
+                finally:
+                    self.send_queue.task_done()
+        finally:
+            if self._writer_task is asyncio.current_task():
+                self._writer_task = None
+
+    def enqueue_raw(self, raw: str) -> bool:
+        """Enqueue serialized frame without blocking; evict fail-closed on overflow."""
+        if self._closed:
+            return False
+        try:
+            self.send_queue.put_nowait(raw)
+        except asyncio.QueueFull:
+            logger.warning(
+                "WebSocket send queue full (maxsize=%d) for conn=%s; evicting slow consumer",
+                self.send_queue.maxsize,
+                self.id,
+            )
+            self._closed = True
+            self._clear_send_queue()
+            self._schedule_eviction(WS_CLOSE_SLOW_CONSUMER, "SEND_QUEUE_FULL")
+            return False
+        self._ensure_writer_running()
+        return True
+
+    def enqueue_json(self, data: dict[str, Any]) -> bool:
+        """Serialize JSON payload and enqueue onto bounded outbound queue."""
+        raw = json.dumps(data, separators=(",", ":"), sort_keys=True)
+        return self.enqueue_raw(raw)
+
+    def enqueue_event(self, envelope: OutboxEnvelope, channel: str) -> bool:
+        """Format and enqueue domain event frame onto bounded outbound queue."""
+        return self.enqueue_json(_build_event_payload(envelope, channel))
 
     async def send_json(self, data: dict[str, Any]) -> None:
-        """Send serialized JSON message frame over WebSocket."""
-        raw = json.dumps(data, separators=(",", ":"), sort_keys=True)
-        await self.websocket.send_text(raw)
+        """Enqueue serialized JSON message frame over WebSocket."""
+        self.enqueue_json(data)
+        await asyncio.sleep(0)
 
     async def send_event(self, envelope: OutboxEnvelope, channel: str) -> None:
-        """Format and send domain event frame."""
-        frame = {
-            "channel": channel,
-            "created_at": envelope.created_at.isoformat(),
-            "event_id": str(envelope.seq),
-            "object_id": str(envelope.object_id) if envelope.object_id is not None else None,
-            "payload": envelope.payload,
-            "project_id": str(envelope.project_id) if envelope.project_id is not None else None,
-            "topic": envelope.topic,
-            "type": "event",
-            "workspace_id": str(envelope.workspace_id),
-        }
-        await self.send_json(frame)
+        """Format and enqueue domain event frame."""
+        self.enqueue_event(envelope, channel)
+        await asyncio.sleep(0)
 
     async def close(self, code: int, reason: str = "") -> None:
-        """Close underlying WebSocket."""
-        with contextlib.suppress(Exception):
-            await self.websocket.close(code=code, reason=reason)
+        """Cancel writer task and close underlying WebSocket with bounded timeout."""
+        self._closed = True
+        self._clear_send_queue()
+        writer_task = self._writer_task
+        self._writer_task = None
+        current = asyncio.current_task()
+        if writer_task is not None and not writer_task.done() and writer_task is not current:
+            writer_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError, Exception):
+                async with asyncio.timeout(self.close_timeout_s):
+                    await writer_task
+
+        if not self._ws_closed:
+            self._ws_closed = True
+            with contextlib.suppress(TimeoutError, Exception):
+                async with asyncio.timeout(self.close_timeout_s):
+                    await self.websocket.close(code=code, reason=reason)
 
 
 @dataclass(slots=True)
@@ -143,17 +301,7 @@ class SSEConnection:
 
     async def send_event(self, envelope: OutboxEnvelope, channel: str) -> None:
         """Format OutboxEnvelope as canonical SSE message frame."""
-        body = {
-            "channel": channel,
-            "created_at": envelope.created_at.isoformat(),
-            "event_id": str(envelope.seq),
-            "object_id": str(envelope.object_id) if envelope.object_id is not None else None,
-            "payload": envelope.payload,
-            "project_id": str(envelope.project_id) if envelope.project_id is not None else None,
-            "topic": envelope.topic,
-            "type": "event",
-            "workspace_id": str(envelope.workspace_id),
-        }
+        body = _build_event_payload(envelope, channel)
         raw = json.dumps(body, separators=(",", ":"), sort_keys=True)
         frame = f"id: {envelope.seq}\nevent: {envelope.topic}\ndata: {raw}\n\n"
         with contextlib.suppress(asyncio.QueueFull):
@@ -174,20 +322,32 @@ class SSEConnection:
 class RealtimeHub:
     """Subscription manager and fanout hub coordinating WebSocket and SSE connections."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         broker: RealtimeBroker | None = None,
         session_factory: RLSSessionFactory | None = None,
         session_service: SessionService | None = None,
         *,
         ping_interval_s: float = DEFAULT_PING_INTERVAL_S,
+        pong_timeout_s: float = DEFAULT_PONG_TIMEOUT_S,
         session_check_interval_s: float = DEFAULT_SESSION_CHECK_INTERVAL_S,
     ) -> None:
         """Initialize realtime hub with broker, session dependencies, and interval timers."""
+        if ping_interval_s <= 0:
+            msg = "ping_interval_s must be > 0"
+            raise ValueError(msg)
+        if pong_timeout_s <= 0:
+            msg = "pong_timeout_s must be > 0"
+            raise ValueError(msg)
+        if session_check_interval_s <= 0:
+            msg = "session_check_interval_s must be > 0"
+            raise ValueError(msg)
+
         self._broker = broker
         self._session_factory = session_factory
         self._session_service = session_service
         self._ping_interval_s = ping_interval_s
+        self._pong_timeout_s = pong_timeout_s
         self._session_check_interval_s = session_check_interval_s
 
         self._connections: dict[uuid.UUID, RealtimeConnection] = {}
@@ -201,6 +361,8 @@ class RealtimeHub:
 
         self._running = False
         self._draining = False
+        self._slow_consumer_evictions = 0
+        self._pong_timeout_evictions = 0
 
     @property
     def replayer(self) -> OutboxReplayer:
@@ -242,7 +404,10 @@ class RealtimeHub:
             "sse_connections": sse_count,
             "workspace_connections": dict(ws_by_workspace),
             "heartbeat_interval_s": self._ping_interval_s,
+            "pong_timeout_s": self._pong_timeout_s,
             "session_recheck_interval_s": self._session_check_interval_s,
+            "slow_consumer_evictions": self._slow_consumer_evictions,
+            "pong_timeout_evictions": self._pong_timeout_evictions,
             "replay_retention_minutes": 60,
             "background_tasks": {
                 "listener_alive": (
@@ -294,10 +459,30 @@ class RealtimeHub:
             active_conns = list(self._connections.values())
 
         draining_payload = {"type": "server.draining", "retry_ms": 1000}
+        writer_tasks: list[asyncio.Task[None]] = []
         for conn in active_conns:
             with contextlib.suppress(Exception):
-                await conn.send_json(draining_payload)
-                await conn.close(code=WS_CLOSE_DRAINING, reason="server.draining")
+                if isinstance(conn, WebSocketConnection):
+                    conn.enqueue_json(draining_payload)
+                    if conn._writer_task is not None and not conn._writer_task.done():  # noqa: SLF001
+                        writer_tasks.append(conn._writer_task)  # noqa: SLF001
+                else:
+                    await conn.send_json(draining_payload)
+
+        if writer_tasks:
+            with contextlib.suppress(Exception):
+                await asyncio.wait(writer_tasks, timeout=min(0.05, timeout_seconds / 4))
+
+        if active_conns:
+            with contextlib.suppress(TimeoutError, Exception):
+                async with asyncio.timeout(timeout_seconds):
+                    await asyncio.gather(
+                        *(
+                            conn.close(code=WS_CLOSE_DRAINING, reason="server.draining")
+                            for conn in active_conns
+                        ),
+                        return_exceptions=True,
+                    )
 
         try:
             async with asyncio.timeout(timeout_seconds):
@@ -322,9 +507,22 @@ class RealtimeHub:
             if len(current_user_conns) >= MAX_CONNECTIONS_PER_PRINCIPAL:
                 return False
 
+            if isinstance(conn, WebSocketConnection):
+                conn._on_evict = self._evict_slow_connection  # noqa: SLF001
             self._connections[conn.id] = conn
             current_user_conns.add(conn.id)
             return True
+
+    async def _evict_slow_connection(self, conn_id: uuid.UUID) -> None:
+        """Record slow-consumer eviction and unregister the connection."""
+        self._slow_consumer_evictions += 1
+        await self.unregister_connection(conn_id)
+
+    async def _evict_stale_pong_connection(self, conn: WebSocketConnection) -> None:
+        """Unregister and close a WebSocket connection whose pong timed out."""
+        self._pong_timeout_evictions += 1
+        await self.unregister_connection(conn.id)
+        await conn.close(code=WS_CLOSE_SLOW_CONSUMER, reason="PONG_TIMEOUT")
 
     async def unregister_connection(self, conn_id: uuid.UUID) -> None:
         """Remove connection and release capacity slot."""
@@ -335,6 +533,17 @@ class RealtimeHub:
                 self._user_connections[key].discard(conn_id)
                 if not self._user_connections[key]:
                     self._user_connections.pop(key, None)
+        if isinstance(conn, WebSocketConnection):
+            conn._closed = True  # noqa: SLF001
+            conn._on_evict = None  # noqa: SLF001
+            conn._clear_send_queue()  # noqa: SLF001
+            writer_task = conn._writer_task  # noqa: SLF001
+            if (
+                writer_task is not None
+                and not writer_task.done()
+                and writer_task is not asyncio.current_task()
+            ):
+                writer_task.cancel()
 
     def get_connection(self, conn_id: uuid.UUID) -> RealtimeConnection | None:
         """Lookup active connection by ID."""
@@ -663,13 +872,9 @@ class RealtimeHub:
 
     async def handle_security_event(self, envelope: OutboxEnvelope) -> None:
         """Close matching connections within <= 250ms on security revocation events."""
-        target_session_id_raw = envelope.payload.get("session_id")
-        target_principal_id_raw = envelope.payload.get("principal_id")
-
-        target_session_id = uuid.UUID(str(target_session_id_raw)) if target_session_id_raw else None
-        target_principal_id = (
-            uuid.UUID(str(target_principal_id_raw)) if target_principal_id_raw else None
-        )
+        raw_payload = envelope.payload or {}
+        target_session_id = _parse_optional_uuid(raw_payload.get("session_id"))
+        target_principal_id = _parse_optional_uuid(raw_payload.get("principal_id"))
 
         async with self._lock:
             matched_conns: list[RealtimeConnection] = [
@@ -679,9 +884,20 @@ class RealtimeHub:
                 or (target_principal_id is not None and conn.principal_id == target_principal_id)
             ]
 
-        for conn in matched_conns:
-            await conn.close(code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_REVOKED")
-            await self.unregister_connection(conn.id)
+        if not matched_conns:
+            return
+
+        await asyncio.gather(
+            *(self.unregister_connection(conn.id) for conn in matched_conns),
+            return_exceptions=True,
+        )
+        await asyncio.gather(
+            *(
+                conn.close(code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_REVOKED")
+                for conn in matched_conns
+            ),
+            return_exceptions=True,
+        )
 
     @staticmethod
     def _match_channel(
@@ -769,23 +985,85 @@ class RealtimeHub:
         return candidates
 
     @staticmethod
+    async def _send_json_nonblocking(conn: RealtimeConnection, data: dict[str, Any]) -> bool:
+        """Enqueue JSON frame for WebSocket connections without awaiting socket writes."""
+        if isinstance(conn, WebSocketConnection):
+            return conn.enqueue_json(data)
+        await conn.send_json(data)
+        return False
+
+    @staticmethod
+    async def _send_event_nonblocking(
+        conn: RealtimeConnection, envelope: OutboxEnvelope, channel: str
+    ) -> bool:
+        """Enqueue event frame for WebSocket connections without awaiting socket writes."""
+        if isinstance(conn, WebSocketConnection):
+            return conn.enqueue_event(envelope, channel)
+        await conn.send_event(envelope, channel)
+        return False
+
+    @classmethod
     async def _dispatch_notification_candidates(
+        cls,
         envelope: OutboxEnvelope,
         candidates: list[tuple[RealtimeConnection, str]],
         authorized_principals: set[uuid.UUID],
     ) -> None:
-        recipient_raw = (envelope.payload or {}).get("recipient_principal_id")
-        try:
-            recipient_uuid = uuid.UUID(str(recipient_raw))
-        except (ValueError, TypeError, AttributeError):
+        raw_payload = envelope.payload or {}
+        recipient_uuid = _parse_optional_uuid(raw_payload.get("recipient_principal_id"))
+        if recipient_uuid is None:
             return
+        had_ws_enqueue = False
         for conn, matching_chan in candidates:
             if (
                 conn.principal_id == recipient_uuid
                 and conn.workspace_id == envelope.workspace_id
                 and conn.principal_id in authorized_principals
             ):
-                await conn.send_event(envelope, matching_chan)
+                try:
+                    if await cls._send_event_nonblocking(conn, envelope, matching_chan):
+                        had_ws_enqueue = True
+                except Exception:
+                    logger.exception(
+                        "Failed dispatching notification seq=%s to conn=%s; isolating failure",
+                        envelope.seq,
+                        conn.id,
+                    )
+        if had_ws_enqueue:
+            await asyncio.sleep(0)
+
+    @classmethod
+    async def _dispatch_single_candidate(
+        cls,
+        conn: RealtimeConnection,
+        matching_chan: str,
+        envelope: OutboxEnvelope,
+        authorized_principals: set[uuid.UUID],
+        revoked_candidates: tuple[str | None, str | None],
+    ) -> bool:
+        """Deliver event or mid-session channel revocation to one candidate connection."""
+        issue_chan, doc_chan = revoked_candidates
+        try:
+            if conn.principal_id in authorized_principals:
+                return await cls._send_event_nonblocking(conn, envelope, matching_chan)
+
+            revoked_chan: str | None = None
+            if issue_chan and issue_chan in conn.subscribed_channels:
+                revoked_chan = issue_chan
+            elif doc_chan and doc_chan in conn.subscribed_channels:
+                revoked_chan = doc_chan
+
+            if revoked_chan is not None:
+                conn.subscribed_channels.remove(revoked_chan)
+                revoked_frame = {"type": "channel.revoked", "channel": revoked_chan}
+                return await cls._send_json_nonblocking(conn, revoked_frame)
+        except Exception:
+            logger.exception(
+                "Failed dispatching realtime envelope seq=%s to conn=%s; isolating failure",
+                envelope.seq,
+                conn.id,
+            )
+        return False
 
     async def dispatch_envelope(self, session: AsyncSession, envelope: OutboxEnvelope) -> None:
         """Route outbox envelope through delivery-time RLS filter to subscribed connections."""
@@ -808,22 +1086,24 @@ class RealtimeHub:
             )
             return
 
-        issue_chan = f"issue:{envelope.object_id}" if envelope.object_id is not None else None
-        doc_chan = f"doc:{envelope.object_id}" if envelope.object_id is not None else None
+        revoked_candidates = (
+            f"issue:{envelope.object_id}" if envelope.object_id is not None else None,
+            f"doc:{envelope.object_id}" if envelope.object_id is not None else None,
+        )
 
+        had_ws_enqueue = False
         for conn, matching_chan in candidates:
-            if conn.principal_id in authorized_principals:
-                # Recipient holds active VIEW permission on target object
-                await conn.send_event(envelope, matching_chan)
-            # Recipient lost VIEW permission (mid-session revocation)
-            # If subscribed directly to object, revoke subscription and notify with zero payload
-            elif issue_chan and issue_chan in conn.subscribed_channels:
-                conn.subscribed_channels.remove(issue_chan)
-                await conn.send_json({"type": "channel.revoked", "channel": issue_chan})
-            elif doc_chan and doc_chan in conn.subscribed_channels:
-                conn.subscribed_channels.remove(doc_chan)
-                await conn.send_json({"type": "channel.revoked", "channel": doc_chan})
-                # If subscribed to project channel, silently omit delivery (do not drop project)
+            if await self._dispatch_single_candidate(
+                conn,
+                matching_chan,
+                envelope,
+                authorized_principals,
+                revoked_candidates,
+            ):
+                had_ws_enqueue = True
+
+        if had_ws_enqueue:
+            await asyncio.sleep(0)
 
     async def _broker_listener_loop(self) -> None:
         """Background loop reading from RealtimeBroker and dispatching envelopes."""
@@ -833,36 +1113,72 @@ class RealtimeHub:
         while self._running and not self._draining:
             try:
                 async for envelope in self._broker.subscribe("*"):
-                    if self._session_factory is not None:
-                        ctx = RLSContext(
-                            principal_id=uuid.UUID(int=0),
-                            workspace_id=envelope.workspace_id,
-                            token_scopes=("realtime",),
-                            aal_level=1,
+                    try:
+                        if envelope.topic in (
+                            "security.session_revoked",
+                            "security.principal_deactivated",
+                        ):
+                            await self.handle_security_event(envelope)
+                        elif self._session_factory is not None:
+                            ctx = RLSContext(
+                                principal_id=uuid.UUID(int=0),
+                                workspace_id=envelope.workspace_id,
+                                token_scopes=("realtime",),
+                                aal_level=1,
+                            )
+                            async with self._session_factory.session(ctx) as session:
+                                await self.dispatch_envelope(session, envelope)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logger.exception(
+                            "Failed processing realtime envelope seq=%s; isolating failure",
+                            getattr(envelope, "seq", "unknown"),
                         )
-                        async with self._session_factory.session(ctx) as session:
-                            await self.dispatch_envelope(session, envelope)
             except asyncio.CancelledError:
                 break
             except Exception:
                 logger.exception("Error in realtime broker listener loop; reconnecting...")
                 await asyncio.sleep(0.5)
 
+    async def _run_heartbeat_tick(self) -> None:
+        """Send non-blocking heartbeats and evict WebSocket connections exceeding pong timeout."""
+        async with self._lock:
+            active_conns = list(self._connections.values())
+
+        now = datetime.now(UTC)
+        stale_conns: list[WebSocketConnection] = []
+        had_ws_ping = False
+
+        for conn in active_conns:
+            if isinstance(conn, WebSocketConnection):
+                if (now - conn.last_pong_at).total_seconds() > self._pong_timeout_s:
+                    stale_conns.append(conn)
+                    continue
+                try:
+                    if conn.enqueue_json({"type": "ping"}):
+                        had_ws_ping = True
+                except Exception:
+                    logger.exception("Failed enqueueing heartbeat ping for conn=%s", conn.id)
+            elif isinstance(conn, SSEConnection):
+                with contextlib.suppress(Exception):
+                    await conn.send_heartbeat()
+
+        if had_ws_ping:
+            await asyncio.sleep(0)
+
+        if stale_conns:
+            await asyncio.gather(
+                *(self._evict_stale_pong_connection(conn) for conn in stale_conns),
+                return_exceptions=True,
+            )
+
     async def _heartbeat_loop(self) -> None:
-        """Periodic server heartbeat ping (25s)."""
+        """Periodic server heartbeat ping (25s) and stale pong eviction."""
         while self._running and not self._draining:
             try:
                 await asyncio.sleep(self._ping_interval_s)
-                async with self._lock:
-                    active_conns = list(self._connections.values())
-
-                for conn in active_conns:
-                    if isinstance(conn, WebSocketConnection):
-                        with contextlib.suppress(Exception):
-                            await conn.send_json({"type": "ping"})
-                    elif isinstance(conn, SSEConnection):
-                        with contextlib.suppress(Exception):
-                            await conn.send_heartbeat()
+                await self._run_heartbeat_tick()
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -883,21 +1199,27 @@ class RealtimeHub:
                 for conn in active_conns:
                     if conn.token_sha256 is None:
                         continue
-
-                    ctx = RLSContext(
-                        principal_id=conn.principal_id,
-                        workspace_id=conn.workspace_id,
-                        token_scopes=("session",),
-                        aal_level=1,
-                    )
-                    async with self._session_factory.session(ctx) as session:
-                        user_session = await self._session_service.resolve_session(
-                            session, conn.token_sha256
+                    try:
+                        ctx = RLSContext(
+                            principal_id=conn.principal_id,
+                            workspace_id=conn.workspace_id,
+                            token_scopes=("session",),
+                            aal_level=1,
                         )
+                        async with self._session_factory.session(ctx) as session:
+                            user_session = await self._session_service.resolve_session(
+                                session, conn.token_sha256
+                            )
 
-                    if user_session is None or user_session.mfa_pending:
-                        await conn.close(code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED")
-                        await self.unregister_connection(conn.id)
+                        if user_session is None or user_session.mfa_pending:
+                            await conn.close(
+                                code=WS_CLOSE_UNAUTHENTICATED, reason="SESSION_EXPIRED"
+                            )
+                            await self.unregister_connection(conn.id)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logger.exception("Failed rechecking session for conn=%s", conn.id)
             except asyncio.CancelledError:
                 break
             except Exception:
