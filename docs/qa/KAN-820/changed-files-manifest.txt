@@ -7,3 +7,5 @@
 1e2085a449bbcfb4c5e09c66c142a5f573244d6d37d7139933e9600f80fb4677  docs/qa/KAN-820/contract-sample.json
 dcfdae30ca914e96bfb8edb23f404a5b824bd9101b9b3656f17677632ef9e90c  docs/qa/KAN-820/message-to-reality-checker.md
 ad4f8d50e4b95571b2f1f1c836ce8ee18528697a62a8066dd604d15e539c2836  docs/qa/KAN-820/git-diff.patch
+fd4e3ce2eaf89356b7354c54d8cf875c20d608d6352d443c65a9220e46a2d1a1  docs/qa/KAN-820/api-specialist-review.md
+6ba77bca1da9e539cd04c64852c1a6dc63758120b0b39397ac01714b8150f61b  docs/qa/KAN-820/ui-specialist-review.md

@@ -6,3 +6,5 @@ cee6747b6e4c8d18fc6eb7b2f344352dcbb3731c6e2f29ea66e344a247b32eb6  kanban/web_sta
 5f3ee9d1d3c8df49d3f818bc03a7b496beb614a8db3caf26054065b84ac3e378  docs/qa/KAN-727/build-or-typecheck.txt
 ba599c1e744e7b90958cd5f256002af2cb6349ec59ae4d48a3ddbc0c957489bc  docs/qa/KAN-727/contract-sample.json
 04c4bb77191899ddb597a62d339098a16cfb4e25e142333595dbff28faabcf2d  docs/qa/KAN-727/message-to-reality-checker.md
+bc5c5a656418f9dd2b6d83cb4204789fef2ee3305f5119c4c913be3918d95431  docs/qa/KAN-727/api-specialist-review.md
+f7dab5311db9b347cb52d25f8c92320eab8140b380d52e0d2a74a3c17db5b4a1  docs/qa/KAN-727/ui-specialist-review.md

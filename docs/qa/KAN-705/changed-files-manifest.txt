@@ -1,4 +1,4 @@
-b94cdb1b824c6ed1a02db98d0b7269fe9bb1796905093ea843963b082c4d904a  kanban/api/v1/oauth.py
+b76fbf2ddf586772615f197caae323654034e51d85b90b0413f2c18ad33781da  kanban/api/v1/oauth.py
 6ca84a26ec2a7b4dba5804f848312ece55e7ccbb528148fe5d0d2c888e5caffb  kanban/security/mcp_keys.py
 e0699deb8a84b6681b6465274c864aaf14a1247d0e8a2c7176bb5b3b071be4ce  kanban/tests/api/test_sec_auth_012.py
 f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-705/build-check.txt
@@ -7,3 +7,5 @@ f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-70
 dd420650c9cd5e366fe0bb508f04aa411303edd2de04648bcb43b72ce449eaae  docs/qa/KAN-705/git-diff.patch
 435c76b29658b6223c73abd46540d371e552a53cbf19addfcc0417807889803b  docs/qa/KAN-705/message-to-reality-checker.md
 38754a46a9c9360f6e040f56a959b6d30218f0833b0d0355b11e649a980f1db4  docs/qa/KAN-705/unit-test-results.txt
+b3cd33809615c049a9b95dd59fa5d5125849502b11ede11b3d91cca80a40c667  docs/qa/KAN-705/api-specialist-review.md
+567363d4400d1f8b01faa4a48846e941c32147ab2ce43c719ed5c0708150d14c  docs/qa/KAN-705/ui-specialist-review.md

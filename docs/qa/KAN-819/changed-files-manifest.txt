@@ -6,3 +6,5 @@ cdb0680d1e355738a5b781319436c39c8268c4615860f1eb159a6af3f1271f0e  kanban/tests/a
 8405dca25043b4d8a89fe9568695944a0d07b99f1a9706fa4e185de20d70e807  docs/qa/KAN-819/contract-sample.json
 d86720af845f28ddcbfe3e1694ee103a3f61b939b8cde5403dddace455251a89  docs/qa/KAN-819/message-to-reality-checker.md
 9e2b2964391873a46dea918a13a15dc9806afe8300de44fa0dcc0a7a44327ce6  docs/qa/KAN-819/git-diff.patch
+226f1a0e98e27d4ec2dbb54614e0e1fc73cc1640d7b0f94ede0dfe460c4a45be  docs/qa/KAN-819/api-specialist-review.md
+3c6e22776b4bcd5eeb2205e862370fc8cd0aee8695d9b61971a75239de7210ae  docs/qa/KAN-819/ui-specialist-review.md
