@@ -1708,7 +1708,7 @@ index 00000000..e7b35172
 +"""Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
 +
 +Revision ID: p6_40_harden_security_definer_rpcs
-+Revises: p6_39_mcp_api_keys_personal_rls
++Revises: p6_38_shred_confirmation_tokens
 +Create Date: 2026-12-07 17:25:23.000000
 +"""
 +
@@ -1718,7 +1718,7 @@ index 00000000..e7b35172
 +
 +# revision identifiers, used by Alembic.
 +revision: str = "p6_40_harden_security_definer_rpcs"
-+down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
++down_revision: str | None = "p6_38_shred_confirmation_tokens"
 +branch_labels: str | Sequence[str] | None = None
 +depends_on: str | Sequence[str] | None = None
 +
@@ -1764,7 +1764,7 @@ index 00000000..562ad810
 +    """Verify p6_40 upgrade, downgrade, and re-upgrade enforce ACLs and helpers cleanly."""
 +    async with MigrationHarness() as harness:
 +        prev_rev = harness.previous_of("p6_40_harden_security_definer_rpcs")
-+        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
++        assert prev_rev == "p6_38_shred_confirmation_tokens"
 +
 +        # 1. Upgrade to p6_40_harden_security_definer_rpcs
 +        await harness.upgrade("p6_40_harden_security_definer_rpcs")

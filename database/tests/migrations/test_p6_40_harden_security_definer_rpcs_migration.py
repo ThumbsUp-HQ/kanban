@@ -12,7 +12,7 @@ async def test_p6_40_harden_security_definer_rpcs_migration_lifecycle() -> None:
     """Verify p6_40 upgrade, downgrade, and re-upgrade enforce ACLs and helpers cleanly."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_40_harden_security_definer_rpcs")
-        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
+        assert prev_rev == "p6_38_shred_confirmation_tokens"
 
         # 1. Upgrade to p6_40_harden_security_definer_rpcs
         await harness.upgrade("p6_40_harden_security_definer_rpcs")
