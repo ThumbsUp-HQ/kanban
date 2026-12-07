@@ -1,0 +1,56 @@
+{
+  "authorized_happy_path": {
+    "endpoint": "POST /api/v1/agent-runners/enroll",
+    "request": {
+      "enrollment_token": "kb_rnr_enroll_redacted",
+      "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\n<valid 3072..4096-bit RSA or EC/Ed25519 CSR <= 16384 chars>\n-----END CERTIFICATE REQUEST-----",
+      "hostname": "rsa-4096-node",
+      "capabilities": {
+        "os": "linux",
+        "arch": "x86_64",
+        "slots": 4
+      }
+    },
+    "response_status": 201,
+    "response": {
+      "runner_id": "0194f000-0000-7000-8000-000000000001",
+      "client_cert_pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+      "ca_cert_pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+      "wss_url": "/api/v1/agent-runners/ws"
+    }
+  },
+  "rejected_hostile_inputs": [
+    {
+      "scenario": "Non-ASCII or blank enrollment_token (previously HTTP 500 UnicodeEncodeError)",
+      "request": {
+        "enrollment_token": "kb_rnr_enroll_\\u2603",
+        "csr_pem": "<valid CSR>",
+        "hostname": "node-a"
+      },
+      "response_status": 401,
+      "response": {
+        "code": "ENROLLMENT_TOKEN_INVALID",
+        "title": "Enrollment Token Invalid",
+        "detail": "Enrollment token contains invalid non-ASCII characters."
+      }
+    },
+    {
+      "scenario": "Oversized RSA key (>4096 bits) rejected before token consumption",
+      "request": {
+        "enrollment_token": "<valid token>",
+        "csr_pem": "<4608-bit RSA CSR>",
+        "hostname": "rsa-4608-node"
+      },
+      "response_status": 422,
+      "response": {
+        "code": "CSR_INVALID",
+        "title": "CSR Validation Failed",
+        "detail": "RSA key length 4608 is outside permitted 3072-4096-bit range"
+      }
+    },
+    {
+      "scenario": "Oversized capabilities JSON (>16384 bytes) or oversized token/CSR rejected by schema",
+      "response_status": 422
+    }
+  ]
+}

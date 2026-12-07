@@ -25,7 +25,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -59,6 +59,9 @@ logger = logging.getLogger(__name__)
 
 _POOL_SLUG_REGEX: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _ENROLL_TOKEN_PREFIX: Final[str] = "kb_rnr_enroll_"  # noqa: S105
+_MAX_ENROLL_TOKEN_CHARS: Final[int] = 128
+_MAX_CSR_PEM_CHARS: Final[int] = 16_384
+_MAX_CAPABILITIES_BYTES: Final[int] = 16_384
 _DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
 _ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
     {"x-client-cert-der-b64", "x-client-cert-pem"}
@@ -118,10 +121,23 @@ class EnrollRunnerRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enrollment_token: str
-    csr_pem: str
+    enrollment_token: str = Field(min_length=1, max_length=_MAX_ENROLL_TOKEN_CHARS)
+    csr_pem: str = Field(min_length=1, max_length=_MAX_CSR_PEM_CHARS)
     hostname: str = Field(min_length=1, max_length=253)
     capabilities: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("capabilities")
+    @classmethod
+    def _validate_capabilities_bounds(cls, value: dict[str, Any]) -> dict[str, Any]:
+        try:
+            serialized = json.dumps(value, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            msg = f"capabilities must be valid JSON without NaN/Infinity: {exc}"
+            raise ValueError(msg) from exc
+        if len(serialized.encode("utf-8")) > _MAX_CAPABILITIES_BYTES:
+            msg = f"capabilities serialized JSON exceeds {_MAX_CAPABILITIES_BYTES} bytes"
+            raise ValueError(msg)
+        return value
 
 
 class EnrollRunnerResponse(BaseModel):
@@ -292,7 +308,29 @@ async def enroll_remote_runner_endpoint(
 ) -> EnrollRunnerResponse:
     """Consume single-use token, validate CSR, sign leaf cert, and register runner."""
     raw_token = body.enrollment_token.strip()
-    token_sha256 = hashlib.sha256(raw_token.encode("ascii")).digest()
+    if not raw_token:
+        code = "ENROLLMENT_TOKEN_INVALID"
+        title = "Enrollment Token Invalid"
+        detail = "Enrollment token is expired, already consumed, or invalid."
+        raise ProblemException(
+            status=status.HTTP_401_UNAUTHORIZED,
+            code=code,
+            title=title,
+            detail=detail,
+        )
+    try:
+        token_bytes = raw_token.encode("ascii")
+    except UnicodeEncodeError as exc:
+        code = "ENROLLMENT_TOKEN_INVALID"
+        title = "Enrollment Token Invalid"
+        detail = "Enrollment token contains invalid non-ASCII characters."
+        raise ProblemException(
+            status=status.HTTP_401_UNAUTHORIZED,
+            code=code,
+            title=title,
+            detail=detail,
+        ) from exc
+    token_sha256 = hashlib.sha256(token_bytes).digest()
 
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:

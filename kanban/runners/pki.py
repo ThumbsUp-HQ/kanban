@@ -38,6 +38,8 @@ __all__ = [
 ]
 
 _MIN_RSA_KEY_SIZE: Final[int] = 3072
+_MAX_RSA_KEY_SIZE: Final[int] = 4096
+_MAX_CSR_PEM_BYTES: Final[int] = 16_384
 _CERT_VALIDITY_DAYS: Final[int] = 30
 _CA_VALIDITY_DAYS: Final[int] = 3650
 _HEX_FINGERPRINT_LEN: Final[int] = 64
@@ -241,17 +243,44 @@ def derive_runner_ca_pems(
     return active_pem, None
 
 
-def validate_and_sign_csr(  # noqa: PLR0913
-    csr_pem: str | bytes,
-    workspace_id: uuid.UUID,
-    pool_slug: str,
-    runner_id: uuid.UUID,
-    key_material: KeyMaterial,
-    *,
-    ca_version: int = 1,
-) -> IssuedCertificate:
-    """Validate PKCS#10 CSR signature, key strength, and sign 30-day leaf certificate."""
-    csr_bytes = csr_pem.strip().encode("utf-8") if isinstance(csr_pem, str) else csr_pem
+def _validate_csr_public_key(pubkey: object) -> None:
+    """Enforce allowed asymmetric key algorithm and key-size bounds for runner CSRs."""
+    if isinstance(pubkey, ec.EllipticCurvePublicKey):
+        if not isinstance(pubkey.curve, _ALLOWED_EC_CURVES):
+            msg = (
+                f"Curve {pubkey.curve.name} is not permitted. "
+                "Only NIST P-256, P-384, or P-521 are allowed."
+            )
+            raise _csr_err(msg)
+        return
+    if isinstance(pubkey, ed25519.Ed25519PublicKey):
+        return
+    if isinstance(pubkey, rsa.RSAPublicKey):
+        if pubkey.key_size < _MIN_RSA_KEY_SIZE:
+            msg = f"RSA key length {pubkey.key_size} is below mandatory 3072-bit minimum"
+            raise _csr_err(msg)
+        if pubkey.key_size > _MAX_RSA_KEY_SIZE:
+            msg = f"RSA key length {pubkey.key_size} exceeds maximum 4096-bit limit"
+            raise _csr_err(msg)
+        return
+    msg = f"Unsupported asymmetric key algorithm {type(pubkey).__name__}"
+    raise _csr_err(msg)
+
+
+def _parse_and_validate_csr(csr_pem: str | bytes) -> x509.CertificateSigningRequest:
+    """Decode, bound-check, and cryptographically verify an untrusted PKCS#10 CSR."""
+    try:
+        csr_bytes = csr_pem.strip().encode("utf-8") if isinstance(csr_pem, str) else csr_pem
+    except UnicodeEncodeError as exc:
+        msg = f"CSR PEM contains invalid UTF-8 characters: {exc}"
+        raise _csr_err(msg) from exc
+
+    if not csr_bytes or len(csr_bytes) > _MAX_CSR_PEM_BYTES:
+        msg = (
+            f"CSR PEM size ({len(csr_bytes)} bytes) exceeds allowed bounds "
+            f"(1..{_MAX_CSR_PEM_BYTES})"
+        )
+        raise _csr_err(msg)
 
     try:
         csr = x509.load_pem_x509_csr(csr_bytes)
@@ -263,23 +292,7 @@ def validate_and_sign_csr(  # noqa: PLR0913
         msg = "CSR cryptographic signature verification failed"
         raise _csr_err(msg)
 
-    pubkey = csr.public_key()
-    if isinstance(pubkey, ec.EllipticCurvePublicKey):
-        if not isinstance(pubkey.curve, _ALLOWED_EC_CURVES):
-            msg = (
-                f"Curve {pubkey.curve.name} is not permitted. "
-                "Only NIST P-256, P-384, or P-521 are allowed."
-            )
-            raise _csr_err(msg)
-    elif isinstance(pubkey, ed25519.Ed25519PublicKey):
-        pass
-    elif isinstance(pubkey, rsa.RSAPublicKey):
-        if pubkey.key_size < _MIN_RSA_KEY_SIZE:
-            msg = f"RSA key length {pubkey.key_size} is below mandatory 3072-bit minimum"
-            raise _csr_err(msg)
-    else:
-        msg = f"Unsupported asymmetric key algorithm {type(pubkey).__name__}"
-        raise _csr_err(msg)
+    _validate_csr_public_key(csr.public_key())
 
     try:
         bc_ext = csr.extensions.get_extension_for_oid(ExtensionOID.BASIC_CONSTRAINTS)
@@ -289,6 +302,22 @@ def validate_and_sign_csr(  # noqa: PLR0913
             raise _csr_err(msg)
     except x509.ExtensionNotFound:
         pass
+
+    return csr
+
+
+def validate_and_sign_csr(  # noqa: PLR0913
+    csr_pem: str | bytes,
+    workspace_id: uuid.UUID,
+    pool_slug: str,
+    runner_id: uuid.UUID,
+    key_material: KeyMaterial,
+    *,
+    ca_version: int = 1,
+) -> IssuedCertificate:
+    """Validate PKCS#10 CSR signature, key strength, and sign 30-day leaf certificate."""
+    csr = _parse_and_validate_csr(csr_pem)
+    pubkey = csr.public_key()
 
     ca_cert, ca_private_key = derive_runner_ca(key_material, workspace_id, ca_version=ca_version)
 
