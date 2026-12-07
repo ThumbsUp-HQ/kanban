@@ -3,9 +3,11 @@
 import asyncio
 import os
 import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Any, Final, Self, cast
 
 import asyncpg  # type: ignore[import-untyped]  # asyncpg does not distribute PEP 561 py.typed marker
 from alembic import command
@@ -14,6 +16,8 @@ from alembic.script import ScriptDirectory
 
 from database.bootstrap import bootstrap_cluster
 from database.testing.pg_harness import build_dsn
+
+_MIGRATION_HARNESS_LOCK_KEY: Final[str] = "kanban_migration_harness"
 
 
 class MigrationHarness:
@@ -29,6 +33,23 @@ class MigrationHarness:
         self.alembic_cfg: Config = Config(str(self.ini_path))
         self.script_dir: ScriptDirectory = ScriptDirectory.from_config(self.alembic_cfg)
 
+    @asynccontextmanager
+    async def _cluster_ddl_lock(self) -> AsyncIterator[None]:
+        """Serialize cluster-global role DDL across concurrent xdist migration workers."""
+        lock_conn = await asyncpg.connect(user=self.user, database="postgres", host=self.socket_dir)
+        try:
+            await lock_conn.execute(
+                "SELECT pg_advisory_lock(hashtext($1))", _MIGRATION_HARNESS_LOCK_KEY
+            )
+            yield
+        finally:
+            try:
+                await lock_conn.execute(
+                    "SELECT pg_advisory_unlock(hashtext($1))", _MIGRATION_HARNESS_LOCK_KEY
+                )
+            finally:
+                await lock_conn.close()
+
     async def __aenter__(self) -> Self:
         """Create fresh database cloned from template0 and apply bootstrap."""
         conn = await asyncpg.connect(user=self.user, database="postgres", host=self.socket_dir)
@@ -38,7 +59,8 @@ class MigrationHarness:
         finally:
             await conn.close()
 
-        await bootstrap_cluster(self.dsn)
+        async with self._cluster_ddl_lock():
+            await bootstrap_cluster(self.dsn)
         return self
 
     async def __aexit__(
@@ -54,8 +76,8 @@ class MigrationHarness:
         finally:
             await conn.close()
 
-    async def upgrade(self, revision: str = "head") -> None:
-        """Upgrade database to specified revision under kanban_migrator role."""
+    async def _run_alembic(self, op: Callable[[Config, str], None], revision: str) -> None:
+        """Run an Alembic command under kanban_migrator serialized across xdist workers."""
 
         def _run() -> None:
             old_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
@@ -63,7 +85,7 @@ class MigrationHarness:
             os.environ["KANBAN_MIGRATOR_DATABASE_URL"] = self.dsn
             os.environ["KANBAN_MIGRATOR_SET_ROLE"] = "kanban_migrator"
             try:
-                command.upgrade(self.alembic_cfg, revision)
+                op(self.alembic_cfg, revision)
             finally:
                 if old_url is not None:
                     os.environ["KANBAN_MIGRATOR_DATABASE_URL"] = old_url
@@ -74,29 +96,16 @@ class MigrationHarness:
                 else:
                     os.environ.pop("KANBAN_MIGRATOR_SET_ROLE", None)
 
-        await asyncio.to_thread(_run)
+        async with self._cluster_ddl_lock():
+            await asyncio.to_thread(_run)
+
+    async def upgrade(self, revision: str = "head") -> None:
+        """Upgrade database to specified revision under kanban_migrator role."""
+        await self._run_alembic(command.upgrade, revision)
 
     async def downgrade(self, revision: str = "base") -> None:
         """Downgrade database to specified revision under kanban_migrator role."""
-
-        def _run() -> None:
-            old_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
-            old_role = os.environ.get("KANBAN_MIGRATOR_SET_ROLE")
-            os.environ["KANBAN_MIGRATOR_DATABASE_URL"] = self.dsn
-            os.environ["KANBAN_MIGRATOR_SET_ROLE"] = "kanban_migrator"
-            try:
-                command.downgrade(self.alembic_cfg, revision)
-            finally:
-                if old_url is not None:
-                    os.environ["KANBAN_MIGRATOR_DATABASE_URL"] = old_url
-                else:
-                    os.environ.pop("KANBAN_MIGRATOR_DATABASE_URL", None)
-                if old_role is not None:
-                    os.environ["KANBAN_MIGRATOR_SET_ROLE"] = old_role
-                else:
-                    os.environ.pop("KANBAN_MIGRATOR_SET_ROLE", None)
-
-        await asyncio.to_thread(_run)
+        await self._run_alembic(command.downgrade, revision)
 
     def previous_of(self, revision: str) -> str:
         """Resolve previous revision identifier in the migration graph."""
