@@ -1,0 +1,55 @@
+{
+  "ticket": "KAN-780",
+  "finding_id": "SEC-RBAC-012",
+  "cwe": "CWE-367",
+  "owasp": "A01:2021",
+  "modules": [
+    "kanban/services/destructive_lifecycle.py",
+    "kanban/api/v1/admin/destructive.py"
+  ],
+  "authorized_happy_path": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/admin/destructive:execute",
+      "principal_context": {
+        "role": "PROJECT_ADMIN",
+        "token_scopes": ["session"],
+        "aal_level": 2
+      },
+      "body": {
+        "target_kind": "project",
+        "target": "R12C1",
+        "mode": "trash",
+        "reason": "Cascade soft-trash all descendants"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "status": "executed",
+        "target": "R12C1",
+        "target_kind": "project",
+        "mode": "trash"
+      },
+      "side_effect": "Project and all descendant objects in live_blast.descendant_ids (issues, docs, pages, stickies, cycles, modules, views) are soft-deleted."
+    }
+  },
+  "rejected_exploits": [
+    {
+      "scenario": "Stage-2 Capability.DELETE revocation TOCTOU (mode='trash')",
+      "response": {
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY"
+      },
+      "post_condition": "Target deleted_at remains NULL, confirmation_token stays burned (409 on replay), and kanban.allow_project_delete stays unset."
+    },
+    {
+      "scenario": "Bounded or read-only SERVER_ADMIN attempting permanent_purge",
+      "response": {
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY"
+      },
+      "post_condition": "Permanent purge rejected in both request_delete and execute_delete when token_scopes, CredentialBoundary, or explicit ResourceAclEntry DENY lack Capability.DELETE."
+    }
+  ]
+}

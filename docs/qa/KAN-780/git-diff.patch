@@ -1,0 +1,1050 @@
+diff --git a/kanban/api/v1/admin/destructive.py b/kanban/api/v1/admin/destructive.py
+index d03ccc7e..deee39e1 100644
+--- a/kanban/api/v1/admin/destructive.py
++++ b/kanban/api/v1/admin/destructive.py
+@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
++from database.models import PrincipalGroupClosure, RoleBinding
+ from database.models.base import ObjectKind
+ from database.models.spine import ObjectRecord, Workspace
+ from kanban.api.deps import PrincipalContext, get_rls_session
+@@ -270,16 +271,23 @@ async def api_admin_list_trash(  # noqa: C901, PLR0912, PLR0913, PLR0917
+ 
+     admin_project_ids: set[uuid.UUID] = set()
+     if not is_server_admin and not is_workspace_admin:
+-        # Caller is a PROJECT_ADMIN only
++        # Caller is a PROJECT_ADMIN only (direct or group-inherited via PrincipalGroupClosure)
++        ancestor_subq = select(PrincipalGroupClosure.ancestor_group_id).where(
++            PrincipalGroupClosure.member_id == caller.principal_id
++        )
+         proj_res = await session.execute(
+-            text(
+-                "SELECT project_id FROM role_bindings "
+-                "WHERE principal_id = :p_id AND role = 'PROJECT_ADMIN' AND scope_type = 'project' "
+-                "  AND workspace_id = :ws_id AND project_id IS NOT NULL"
+-            ),
+-            {"p_id": caller.principal_id, "ws_id": caller.workspace_id},
++            select(RoleBinding.project_id)
++            .where(
++                RoleBinding.workspace_id == caller.workspace_id,
++                RoleBinding.role == "PROJECT_ADMIN",
++                RoleBinding.scope_type == "project",
++                RoleBinding.project_id.is_not(None),
++                (RoleBinding.principal_id == caller.principal_id)
++                | RoleBinding.principal_id.in_(ancestor_subq),
++            )
++            .distinct()
+         )
+-        admin_project_ids = set(proj_res.scalars().all())
++        admin_project_ids = {pid for pid in proj_res.scalars().all() if pid is not None}
+         if not admin_project_ids:
+             return TrashedObjectList(items=[], retention_days=30, total=0)
+ 
+diff --git a/kanban/services/destructive_lifecycle.py b/kanban/services/destructive_lifecycle.py
+index 998a73bb..30d0df97 100644
+--- a/kanban/services/destructive_lifecycle.py
++++ b/kanban/services/destructive_lifecycle.py
+@@ -315,14 +315,25 @@ async def _resolve_target_entity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         canonical_key = entity.name
+ 
+     elif target_kind == "module":
++        # Resolve via objects spine first; allow_project_delete is set only after DELETE auth
++        mod_obj_stmt = select(ObjectRecord).where(
++            ObjectRecord.object_type == "module",
++            ObjectRecord.workspace_id == caller.workspace_id,
++        )
+         if parsed_uuid is not None:
+-            stmt_mod = select(Module).where(
+-                Module.id == parsed_uuid, Module.workspace_id == caller.workspace_id
+-            )
++            mod_obj_stmt = mod_obj_stmt.where(ObjectRecord.id == parsed_uuid)
+         else:
+-            stmt_mod = select(Module).where(
+-                Module.name == ref, Module.workspace_id == caller.workspace_id
++            mod_obj_stmt = mod_obj_stmt.where(
++                (ObjectRecord.display_title == ref) | (ObjectRecord.canonical_key == ref)
+             )
++        mod_obj = (await session.execute(mod_obj_stmt)).scalar_one_or_none()
++        if mod_obj is None:
++            not_found()
++        await require_capability(session, caller, mod_obj.id, Capability.DELETE)
++        await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
++        stmt_mod = select(Module).where(
++            Module.id == mod_obj.id, Module.workspace_id == caller.workspace_id
++        )
+         if for_update:
+             stmt_mod = stmt_mod.with_for_update()
+         entity = (await session.execute(stmt_mod)).scalar_one_or_none()
+@@ -365,6 +376,48 @@ async def _resolve_target_entity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     return entity, obj, canonical_key
+ 
+ 
++async def _collect_project_descendant_ids(
++    session: AsyncSession,
++    project_id: uuid.UUID,
++) -> tuple[
++    list[uuid.UUID],
++    list[uuid.UUID],
++    list[uuid.UUID],
++    list[uuid.UUID],
++    list[uuid.UUID],
++    list[uuid.UUID],
++    list[uuid.UUID],
++]:
++    """Collect all descendant object IDs belonging to a project by child type."""
++    issues_res = await session.execute(select(Issue.id).where(Issue.project_id == project_id))
++    project_issue_ids = list(issues_res.scalars().all())
++    docs_res = await session.execute(select(Doc.id).where(Doc.project_id == project_id))
++    project_doc_ids = list(docs_res.scalars().all())
++    pages_res = await session.execute(
++        select(Page.id).where(Page.doc_id.in_(project_doc_ids))
++        if project_doc_ids
++        else select(Page.id).where(text("false"))
++    )
++    project_page_ids = list(pages_res.scalars().all())
++    stickies_res = await session.execute(select(Sticky.id).where(Sticky.project_id == project_id))
++    project_sticky_ids = list(stickies_res.scalars().all())
++    cycles_res = await session.execute(select(Cycle.id).where(Cycle.project_id == project_id))
++    project_cycle_ids = list(cycles_res.scalars().all())
++    modules_res = await session.execute(select(Module.id).where(Module.project_id == project_id))
++    project_module_ids = list(modules_res.scalars().all())
++    views_res = await session.execute(select(View.id).where(View.project_id == project_id))
++    project_view_ids = list(views_res.scalars().all())
++    return (
++        project_issue_ids,
++        project_doc_ids,
++        project_page_ids,
++        project_sticky_ids,
++        project_cycle_ids,
++        project_module_ids,
++        project_view_ids,
++    )
++
++
+ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
+     session: AsyncSession,
+     caller: PrincipalContext,
+@@ -397,7 +450,6 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
+             detail=f"target_kind '{target_kind}' must be one of {sorted(ALLOWED_TARGET_KINDS)}",
+         )
+ 
+-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+     include_deleted = mode in ("permanent_purge", "restore")
+     entity, obj, canonical_key = await _resolve_target_entity(
+         session,
+@@ -407,6 +459,8 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
+         for_update=for_update,
+         include_deleted=include_deleted,
+     )
++    await require_capability(session, caller, obj.id, Capability.DELETE)
++    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+ 
+     # Inbound and outbound links
+     inbound_res = await session.execute(
+@@ -469,24 +523,15 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
+         )
+ 
+     elif target_kind == "project":
+-        issues_res = await session.execute(select(Issue.id).where(Issue.project_id == obj.id))
+-        project_issue_ids = list(issues_res.scalars().all())
+-        docs_res = await session.execute(select(Doc.id).where(Doc.project_id == obj.id))
+-        project_doc_ids = list(docs_res.scalars().all())
+-        pages_res = await session.execute(
+-            select(Page.id).where(Page.doc_id.in_(project_doc_ids))
+-            if project_doc_ids
+-            else select(Page.id).where(text("false"))
+-        )
+-        project_page_ids = list(pages_res.scalars().all())
+-        stickies_res = await session.execute(select(Sticky.id).where(Sticky.project_id == obj.id))
+-        project_sticky_ids = list(stickies_res.scalars().all())
+-        cycles_res = await session.execute(select(Cycle.id).where(Cycle.project_id == obj.id))
+-        project_cycle_ids = list(cycles_res.scalars().all())
+-        modules_res = await session.execute(select(Module.id).where(Module.project_id == obj.id))
+-        project_module_ids = list(modules_res.scalars().all())
+-        views_res = await session.execute(select(View.id).where(View.project_id == obj.id))
+-        project_view_ids = list(views_res.scalars().all())
++        (
++            project_issue_ids,
++            project_doc_ids,
++            project_page_ids,
++            project_sticky_ids,
++            project_cycle_ids,
++            project_module_ids,
++            project_view_ids,
++        ) = await _collect_project_descendant_ids(session, obj.id)
+ 
+         descendant_ids = (
+             project_issue_ids
+@@ -655,26 +700,26 @@ async def request_delete(
+             detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
+         )
+ 
+-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+     include_deleted = mode == "permanent_purge"
+     _entity, obj, _ = await _resolve_target_entity(
+         session, caller, target_kind, target_ref, include_deleted=include_deleted
+     )
+ 
+-    if mode == "permanent_purge":
+-        if target_kind in ("issue", "project", "doc", "page", "sticky") and obj.deleted_at is None:
+-            raise ProblemException(
+-                code="SOFT_TRASH_REQUIRED_FIRST",
+-                status=409,
+-                title="Soft Trash Required First",
+-                detail=(
+-                    f"Target {target_kind} must be moved to soft-trash before permanent purge."
+-                ),
+-            )
+-    else:
+-        # In soft-trash mode
+-        await require_capability(session, caller, obj.id, Capability.DELETE)
++    await require_capability(session, caller, obj.id, Capability.DELETE)
++
++    if (
++        mode == "permanent_purge"
++        and target_kind in ("issue", "project", "doc", "page", "sticky")
++        and obj.deleted_at is None
++    ):
++        raise ProblemException(
++            code="SOFT_TRASH_REQUIRED_FIRST",
++            status=409,
++            title="Soft Trash Required First",
++            detail=f"Target {target_kind} must be moved to soft-trash before permanent purge.",
++        )
+ 
++    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+     blast = await compute_object_blast_radius(session, caller, target_kind, target_ref, mode=mode)
+ 
+     raw_token = f"kb_del_{secrets.token_urlsafe(32)}"
+@@ -771,7 +816,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             detail="Confirmation token was issued to a different principal",
+         )
+ 
+-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+     include_deleted = mode == "permanent_purge"
+     try:
+         _, target_obj, _ = await _resolve_target_entity(
+@@ -803,6 +847,23 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             detail=f"Required confirm phrase: '{claimed_row['confirm_phrase']}'",
+         )
+ 
++    # Re-verify live authorization (TOCTOU protection across 300s token window)
++    if mode == "permanent_purge" and not await _is_server_admin(session):
++        await session.commit()
++        raise ProblemException(
++            code="SERVER_ADMIN_REQUIRED",
++            status=403,
++            title="Server Admin Required",
++            detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
++        )
++    try:
++        await require_capability(session, caller, target_obj.id, Capability.DELETE)
++    except Exception:
++        await session.commit()
++        raise
++
++    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
++
+     # Step 3: Target lock and live blast radius verification
+     live_blast = await compute_object_blast_radius(
+         session, caller, target_kind, target_ref, mode=mode, for_update=True
+@@ -861,15 +922,14 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+                     ),
+                     {"now": now_ts, "page_ids": list(live_blast.descendant_ids)},
+                 )
+-        elif target_kind == "project":
+-            # Soft-delete all project items
++        elif target_kind == "project" and live_blast.descendant_ids:
++            # Soft-delete all project descendant objects in live_blast
+             await session.execute(
+                 text(
+                     "UPDATE objects SET deleted_at = :now "
+-                    "WHERE id IN (SELECT id FROM issues WHERE project_id = :proj_id) "
+-                    "  AND deleted_at IS NULL"
++                    "WHERE id = ANY(:descendant_ids) AND deleted_at IS NULL"
+                 ),
+-                {"now": now_ts, "proj_id": target_obj.id},
++                {"now": now_ts, "descendant_ids": list(live_blast.descendant_ids)},
+             )
+ 
+         await record_activity(
+@@ -888,15 +948,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+         )
+ 
+     else:
+-        # In permanent_purge mode
+-        if not await _is_server_admin(session):
+-            raise ProblemException(
+-                code="SERVER_ADMIN_REQUIRED",
+-                status=403,
+-                title="Server Admin Required",
+-                detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
+-            )
+-
++        # In permanent_purge mode (authorization already verified above)
+         # 4a: Run link auditor and link purger for zero silent cascade drops (S12.3)
+         all_target_ids = [target_obj.id, *live_blast.descendant_ids]
+         links_res = await session.execute(
+@@ -1253,14 +1305,17 @@ async def restore_object(
+                 {"ids": desc_ids, "del_ts": deleted_timestamp},
+             )
+     elif target_kind == "project":
+-        await session.execute(
+-            text(
+-                "UPDATE objects SET deleted_at = NULL "
+-                "WHERE id IN (SELECT id FROM issues WHERE project_id = :proj_id) "
+-                "  AND deleted_at = :del_ts"
+-            ),
+-            {"proj_id": obj.id, "del_ts": deleted_timestamp},
+-        )
++        await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
++        p_desc = await _collect_project_descendant_ids(session, obj.id)
++        all_descendants = [uid for group in p_desc for uid in group]
++        if all_descendants:
++            await session.execute(
++                text(
++                    "UPDATE objects SET deleted_at = NULL "
++                    "WHERE id = ANY(:descendant_ids) AND deleted_at = :del_ts"
++                ),
++                {"descendant_ids": all_descendants, "del_ts": deleted_timestamp},
++            )
+ 
+     await record_activity(
+         session=session,
+diff --git a/kanban/tests/api/test_sec_rbac_012.py b/kanban/tests/api/test_sec_rbac_012.py
+new file mode 100644
+index 00000000..df5374b4
+--- /dev/null
++++ b/kanban/tests/api/test_sec_rbac_012.py
+@@ -0,0 +1,729 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression tests for SEC-RBAC-012 (KAN-780).
++
++Covers:
++1. Stage-2 Capability.DELETE re-verification in execute_delete for trash and permanent_purge.
++2. Enforcing token_scopes, CredentialBoundary, and explicit DENY in permanent_purge.
++3. Setting kanban.allow_project_delete='on' strictly after authorization.
++4. Cascading project soft-trash (and symmetric restore) across all descendant objects.
++5. Group-inherited PROJECT_ADMIN visibility via PrincipalGroupClosure in /admin/trash.
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++from database.models import ObjectRecord
++from database.models.knowledge import Doc, Page, Sticky
++from database.models.projects import Cycle, Module, View
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.admin.destructive import api_admin_list_trash
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.permissions import Capability
++from kanban.services.destructive_lifecycle import (
++    compute_object_blast_radius,
++    execute_delete,
++    request_delete,
++)
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_group_member,
++    add_role_binding,
++    create_group,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++
++async def _enroll_totp(session: AsyncSession, p_id: uuid.UUID) -> None:
++    """Enroll and confirm an active TOTP factor to satisfy require_admin_aal2."""
++    await session.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": p_id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await session.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": p_id},
++    )
++    p_row = res.mappings().first()
++    if p_row:
++        await session.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": p_row["id"]},
++        )
++    await session.commit()
++
++
++async def _bind_rls_context(
++    session: AsyncSession,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    *,
++    as_kanban_app: bool = False,
++) -> None:
++    """Bind PostgreSQL RLS context GUCs for direct service invocations."""
++    if as_kanban_app:
++        await session.execute(text("SET LOCAL ROLE kanban_app"))
++    await session.execute(
++        text(
++            "SELECT "
++            "set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"p_id": str(principal_id), "w_id": str(workspace_id)},
++    )
++
++
++async def _seed_non_issue_descendants(
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    proj_id: uuid.UUID,
++    creator_id: uuid.UUID,
++    identifier: str,
++) -> list[uuid.UUID]:
++    """Attach doc, page, sticky, cycle, module, and view descendants to a project."""
++    doc_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="doc",
++        key=f"{identifier}Doc",
++        title=f"{identifier}Doc",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(Doc(id=doc_id, workspace_id=ws_id, project_id=proj_id, title=f"{identifier}Doc"))
++    await session.flush()
++
++    page_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="page",
++        key=f"{identifier}Page",
++        title=f"{identifier}Page",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(
++        Page(
++            id=page_id,
++            workspace_id=ws_id,
++            doc_id=doc_id,
++            title=f"{identifier}Page",
++            body_markdown="page",
++            hierarchy_path=page_id.hex,
++        )
++    )
++    sticky_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="sticky",
++        key=f"{identifier}Sticky",
++        title=f"{identifier}Sticky",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(
++        Sticky(
++            id=sticky_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            body_markdown="sticky",
++        )
++    )
++    cycle_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="cycle",
++        key=f"{identifier}Cycle",
++        title=f"{identifier}Cycle",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(
++        Cycle(id=cycle_id, workspace_id=ws_id, project_id=proj_id, name=f"{identifier}Cycle")
++    )
++    module_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="module",
++        key=f"{identifier}Module",
++        title=f"{identifier}Module",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(
++        Module(id=module_id, workspace_id=ws_id, project_id=proj_id, name=f"{identifier}Module")
++    )
++    view_id = await create_registered_object(
++        session,
++        ws_id,
++        kind="view",
++        key=f"{identifier}View",
++        title=f"{identifier}View",
++        project_id=proj_id,
++        created_by_id=creator_id,
++    )
++    session.add(
++        View(
++            id=view_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            owner_principal_id=creator_id,
++            name=f"{identifier}View",
++            layout="list",
++        )
++    )
++    return [doc_id, page_id, sticky_id, cycle_id, module_id, view_id]
++
++
++async def _http_two_stage_delete(
++    client: httpx.AsyncClient,
++    target_kind: str,
++    target: str,
++    mode: str,
++    reason: str,
++) -> None:
++    """Execute Stage-1 request and Stage-2 execute cleanly via HTTP."""
++    req = await client.post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": target_kind, "target": target, "mode": mode},
++    )
++    assert req.status_code == 200
++    ex = await client.post(
++        "/api/v1/admin/destructive:execute",
++        json={
++            "target_kind": target_kind,
++            "target": target,
++            "mode": mode,
++            "confirmation_token": req.json()["confirmation_token"],
++            "confirm_phrase": req.json()["confirm_phrase"],
++            "reason": reason,
++        },
++    )
++    assert ex.status_code == 200
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_case_1_authorized_cascade_trash_restore_purge_and_group_list(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Authorized cascade project trash/restore, purge, and group trash listing."""
++    s_admin = await make_user("rbac12_sa", workspace_role="WORKSPACE_ADMIN")
++    pa_member = await make_user("rbac12_pa_grp")
++    await _enroll_totp(api_env.seed, s_admin.id)
++    await _enroll_totp(api_env.seed, pa_member.id)
++    await add_role_binding(
++        api_env.seed, api_env.workspace_id, s_admin.id, role="SERVER_ADMIN", scope_type="server"
++    )
++
++    proj_id = await make_project("R12C1", created_by=s_admin, roles={s_admin: "PROJECT_ADMIN"})
++    other_proj = await make_project("R12OT", created_by=s_admin, roles={pa_member: "PROJECT_ADMIN"})
++
++    sa_client = as_principal(s_admin, scopes=("session",), aal_level=2)
++    iss_resp = await sa_client.post(
++        "/api/v1/projects/R12C1/issues", json={"summary": "Cascade Child Issue"}
++    )
++    assert iss_resp.status_code == 201
++    issue_id = uuid.UUID(iss_resp.json()["id"])
++
++    other_desc = await _seed_non_issue_descendants(
++        api_env.seed, api_env.workspace_id, proj_id, s_admin.id, "R12C1"
++    )
++    desc_ids = [issue_id, *other_desc]
++
++    # Grant pa_member PROJECT_ADMIN on proj_id ONLY via group membership (PrincipalGroupClosure)
++    grp_id = await create_group(api_env.seed, api_env.workspace_id, name="R12PATeam")
++    await add_group_member(api_env.seed, api_env.workspace_id, grp_id, pa_member.id)
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        grp_id,
++        role="PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # 1. Trash entire project via HTTP and verify ALL 7 descendant types are soft-deleted
++    await _http_two_stage_delete(
++        sa_client, "project", "R12C1", "trash", "Cascade soft-trash all descendants"
++    )
++
++    api_env.seed.expire_all()
++    for uid in [proj_id, *desc_ids]:
++        rec = await api_env.seed.get(ObjectRecord, uid)
++        assert rec is not None
++        assert rec.deleted_at is not None
++
++    # 2. Group-inherited PROJECT_ADMIN lists trashed items via PrincipalGroupClosure in /admin/trash
++    pa_client = as_principal(pa_member, scopes=("session",), aal_level=2)
++    trash_list = await pa_client.get("/api/v1/admin/trash", params={"project_id": str(proj_id)})
++    assert trash_list.status_code == 200
++    returned_ids = {item["id"] for item in trash_list.json()["items"]}
++    assert str(proj_id) in returned_ids
++    assert str(issue_id) in returned_ids
++    assert other_proj != proj_id
++
++    # 3. Restore project and verify ALL descendants restore cleanly
++    res_restore = await sa_client.post(
++        f"/api/v1/admin/trash/{proj_id}:restore",
++        params={"reason": "Restore complete project tree"},
++    )
++    assert res_restore.status_code == 200
++    api_env.seed.expire_all()
++    for uid in [proj_id, *desc_ids]:
++        rec = await api_env.seed.get(ObjectRecord, uid)
++        assert rec is not None
++        assert rec.deleted_at is None
++
++    # 4. SERVER_ADMIN with admin:destructive scope permanently purges trashed issue
++    dest_sa_client = as_principal(s_admin, scopes=("admin:destructive",), aal_level=2)
++    await _http_two_stage_delete(
++        dest_sa_client, "issue", str(issue_id), "trash", "Trash issue before purge test"
++    )
++    await _http_two_stage_delete(
++        dest_sa_client,
++        "issue",
++        str(issue_id),
++        "permanent_purge",
++        "Authorized permanent purge check",
++    )
++    api_env.seed.expire_all()
++    assert await api_env.seed.get(ObjectRecord, issue_id) is None
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_case_2a_stage2_trash_toctou_and_burned_token(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2a: Stage-2 TOCTOU fails closed after DELETE revocation and burns token."""
++    s_admin = await make_user("rbac12_c2a_sa", workspace_role="WORKSPACE_ADMIN")
++    pa_user = await make_user("rbac12_c2a_pa")
++    await _enroll_totp(api_env.seed, s_admin.id)
++    await _enroll_totp(api_env.seed, pa_user.id)
++    await make_project("R12C2A", created_by=s_admin, roles={pa_user: "PROJECT_ADMIN"})
++
++    sa_client = as_principal(s_admin, scopes=("session",), aal_level=2)
++    iss_resp = await sa_client.post(
++        "/api/v1/projects/R12C2A/issues", json={"summary": "TOCTOU Target"}
++    )
++    assert iss_resp.status_code == 201
++    issue_key = iss_resp.json()["key"]
++    issue_1 = uuid.UUID(iss_resp.json()["id"])
++
++    # Stage-1 -> Stage-2 TOCTOU in mode='trash' after Capability.DELETE revoked via ACL DENY
++    pa_client = as_principal(pa_user, scopes=("session",), aal_level=2)
++    req_1 = await pa_client.post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "trash"},
++    )
++    assert req_1.status_code == 200
++    tok_1 = req_1.json()["confirmation_token"]
++    phrase_1 = req_1.json()["confirm_phrase"]
++
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_1,
++        pa_user.id,
++        effect="DENY",
++        capability_mask=int(Capability.DELETE),
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    exec_revoked = await pa_client.post(
++        "/api/v1/admin/destructive:execute",
++        json={
++            "target_kind": "issue",
++            "target": issue_key,
++            "mode": "trash",
++            "confirmation_token": tok_1,
++            "confirm_phrase": phrase_1,
++            "reason": "TOCTOU exploit after delete revoke",
++        },
++    )
++    assert exec_revoked.status_code == 403
++    assert exec_revoked.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    api_env.seed.expire_all()
++    rec_1 = await api_env.seed.get(ObjectRecord, issue_1)
++    assert rec_1 is not None
++    assert rec_1.deleted_at is None
++
++    # Token MUST stay burned even if DENY entry is removed afterwards (no replay)
++    await api_env.seed.execute(
++        text("DELETE FROM resource_acl_entries WHERE object_id = :oid AND principal_id = :pid"),
++        {"oid": issue_1, "pid": pa_user.id},
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++    replay_resp = await pa_client.post(
++        "/api/v1/admin/destructive:execute",
++        json={
++            "target_kind": "issue",
++            "target": issue_key,
++            "mode": "trash",
++            "confirmation_token": tok_1,
++            "confirm_phrase": phrase_1,
++            "reason": "Replay burned token attempt",
++        },
++    )
++    assert replay_resp.status_code == 409
++    assert replay_resp.json()["code"] == "CONFIRMATION_TOKEN_INVALID_OR_EXPIRED"
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_case_2b_permanent_purge_scope_boundary_and_acl_deny(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2b: permanent_purge rejects bounded/read SERVER_ADMIN tokens and ACL DENY."""
++    s_admin = await make_user("rbac12_c2b_sa", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, s_admin.id)
++    await add_role_binding(
++        api_env.seed, api_env.workspace_id, s_admin.id, role="SERVER_ADMIN", scope_type="server"
++    )
++    await make_project("R12C2B", created_by=s_admin, roles={s_admin: "PROJECT_ADMIN"})
++
++    sa_full = as_principal(s_admin, scopes=("session",), aal_level=2)
++    iss_resp = await sa_full.post(
++        "/api/v1/projects/R12C2B/issues", json={"summary": "Purge Guard Target"}
++    )
++    assert iss_resp.status_code == 201
++    issue_key = iss_resp.json()["key"]
++    issue_2 = uuid.UUID(iss_resp.json()["id"])
++
++    # Soft-trash issue_2 first
++    req_t2 = await sa_full.post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "trash"},
++    )
++    assert req_t2.status_code == 200
++    assert (
++        await sa_full.post(
++            "/api/v1/admin/destructive:execute",
++            json={
++                "target_kind": "issue",
++                "target": issue_key,
++                "mode": "trash",
++                "confirmation_token": req_t2.json()["confirmation_token"],
++                "confirm_phrase": req_t2.json()["confirm_phrase"],
++                "reason": "Trash issue 2 prior to purge tests",
++            },
++        )
++    ).status_code == 200
++
++    # Stage 1 permanent_purge blocked for read / admin:write / boundary-limited SERVER_ADMIN
++    for bad_scopes in (("read",), ("admin:write",)):
++        api_env.resolver.principal = PrincipalContext(
++            principal_id=s_admin.id,
++            workspace_id=api_env.workspace_id,
++            token_scopes=bad_scopes,
++            aal_level=2,
++            is_server_admin=True,
++        )
++        bad_req = await api_env.client.post(
++            "/api/v1/admin/destructive:request",
++            json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
++        )
++        assert bad_req.status_code == 403
++        assert bad_req.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    no_proj_boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="admin",
++        workspace_allowlist=frozenset({api_env.workspace_id}),
++        project_allowlist=frozenset(),
++        capability_mask=Capability.ALL,
++        has_aal2_provenance=True,
++    )
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=s_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        is_server_admin=True,
++        credential_boundary=no_proj_boundary,
++    )
++    bnd_req = await api_env.client.post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
++    )
++    assert bnd_req.status_code == 403
++    assert bnd_req.json()["code"] == "SERVER_ADMIN_REQUIRED"
++
++    view_only_boundary = CredentialBoundary(
++        scope_tier="global",
++        surface="admin",
++        workspace_allowlist=frozenset({api_env.workspace_id}),
++        capability_mask=Capability.VIEW,
++        has_aal2_provenance=True,
++    )
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=s_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        is_server_admin=True,
++        credential_boundary=view_only_boundary,
++    )
++    mask_req = await api_env.client.post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
++    )
++    assert mask_req.status_code == 403
++    assert mask_req.json()["code"] == "SERVER_ADMIN_REQUIRED"
++
++    # Mint Stage 1 permanent_purge with full session, then downgrade Stage 2 to read scope
++    req_p2 = await as_principal(s_admin, scopes=("session",), aal_level=2).post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
++    )
++    assert req_p2.status_code == 200
++    tok_p2 = req_p2.json()["confirmation_token"]
++    phrase_p2 = req_p2.json()["confirm_phrase"]
++
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=s_admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("read",),
++        aal_level=2,
++        is_server_admin=True,
++    )
++    exec_read_purge = await api_env.client.post(
++        "/api/v1/admin/destructive:execute",
++        json={
++            "target_kind": "issue",
++            "target": issue_key,
++            "mode": "permanent_purge",
++            "confirmation_token": tok_p2,
++            "confirm_phrase": phrase_p2,
++            "reason": "Read-scoped Stage 2 purge bypass",
++        },
++    )
++    assert exec_read_purge.status_code == 403
++    assert exec_read_purge.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Explicit ACL DENY DELETE blocks SERVER_ADMIN from Stage-2 permanent_purge too
++    req_p3 = await as_principal(s_admin, scopes=("session",), aal_level=2).post(
++        "/api/v1/admin/destructive:request",
++        json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
++    )
++    assert req_p3.status_code == 200
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_2,
++        s_admin.id,
++        effect="DENY",
++        capability_mask=int(Capability.DELETE),
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    exec_acl_deny = await as_principal(s_admin, scopes=("session",), aal_level=2).post(
++        "/api/v1/admin/destructive:execute",
++        json={
++            "target_kind": "issue",
++            "target": issue_key,
++            "mode": "permanent_purge",
++            "confirmation_token": req_p3.json()["confirmation_token"],
++            "confirm_phrase": req_p3.json()["confirm_phrase"],
++            "reason": "Purge despite explicit ACL DENY",
++        },
++    )
++    assert exec_acl_deny.status_code == 403
++    assert exec_acl_deny.json()["code"] == "INSUFFICIENT_CAPABILITY"
++    api_env.seed.expire_all()
++    assert await api_env.seed.get(ObjectRecord, issue_2) is not None
++
++
++@pytest.mark.asyncio
++async def test_case_3_direct_service_allow_project_delete_and_trash_parity(
++    db_session: AsyncSession,
++) -> None:
++    """Case 3: Direct services never flip allow_project_delete early; group trash parity."""
++    ws_id = await create_workspace(db_session, name="RBAC12-Case3")
++    sa_id = await create_user(db_session, ws_id, handle="@sa12c3", display_name="SA 12 C3")
++    pa_id = await create_user(db_session, ws_id, handle="@pa12c3", display_name="PA 12 C3")
++    guest_id = await create_user(db_session, ws_id, handle="@g12c3", display_name="Guest 12 C3")
++    await add_role_binding(db_session, ws_id, sa_id, role="SERVER_ADMIN", scope_type="server")
++
++    proj_a = await create_project(db_session, ws_id, identifier="C3A", created_by_id=sa_id)
++    grp_id = await create_group(db_session, ws_id, name="C3PAGroup")
++    await add_group_member(db_session, ws_id, grp_id, pa_id)
++    await add_role_binding(
++        db_session, ws_id, grp_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_a
++    )
++    mod_id = await create_registered_object(
++        db_session,
++        ws_id,
++        kind="module",
++        key="C3Mod",
++        title="C3Mod",
++        project_id=proj_a,
++        created_by_id=sa_id,
++    )
++    db_session.add(Module(id=mod_id, workspace_id=ws_id, project_id=proj_a, name="C3Mod"))
++    await rebuild_era(db_session, ws_id)
++
++    # Bind SA RLS context; read-scoped SERVER_ADMIN fails and never sets allow_project_delete
++    await _bind_rls_context(db_session, sa_id, ws_id)
++    read_sa_ctx = PrincipalContext(
++        principal_id=sa_id,
++        workspace_id=ws_id,
++        token_scopes=("read",),
++        aal_level=2,
++        is_server_admin=True,
++    )
++    with pytest.raises(ProblemException) as exc_req:
++        await request_delete(db_session, read_sa_ctx, "module", "C3Mod", mode="permanent_purge")
++    assert exc_req.value.status == 403
++
++    guc_val = (
++        await db_session.execute(
++            text("SELECT current_setting('kanban.allow_project_delete', true)")
++        )
++    ).scalar_one_or_none()
++    assert guc_val in (None, "")
++
++    # Guest caller cannot compute_object_blast_radius and never sets allow_project_delete
++    await _bind_rls_context(db_session, guest_id, ws_id)
++    guest_ctx = PrincipalContext(
++        principal_id=guest_id,
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    with pytest.raises(ProblemException) as exc_blast:
++        await compute_object_blast_radius(db_session, guest_ctx, "project", "C3A", mode="trash")
++    assert exc_blast.value.status == 404
++
++    guc_after_blast = (
++        await db_session.execute(
++            text("SELECT current_setting('kanban.allow_project_delete', true)")
++        )
++    ).scalar_one_or_none()
++    assert guc_after_blast in (None, "")
++
++    # Direct group-only PROJECT_ADMIN (zero direct role_bindings) sees trashed items via closure
++    await _bind_rls_context(db_session, pa_id, ws_id)
++    trashed_doc = await create_registered_object(
++        db_session,
++        ws_id,
++        kind="doc",
++        key="C3Doc",
++        title="C3Doc",
++        project_id=proj_a,
++        created_by_id=sa_id,
++    )
++    await db_session.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :id"),
++        {"id": trashed_doc},
++    )
++    await rebuild_era(db_session, ws_id)
++    pa_ctx = PrincipalContext(
++        principal_id=pa_id,
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    listed = await api_admin_list_trash(caller=pa_ctx, session=db_session)
++    assert any(item.id == trashed_doc for item in listed.items)
++
++    # Authorized SERVER_ADMIN succeeds for module blast + request_delete
++    await _bind_rls_context(db_session, sa_id, ws_id)
++    full_sa_ctx = PrincipalContext(
++        principal_id=sa_id,
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=2,
++        is_server_admin=True,
++    )
++    req_mod = await request_delete(
++        db_session, full_sa_ctx, "module", "C3Mod", mode="permanent_purge"
++    )
++    assert req_mod.target_kind == "module"
++    assert req_mod.target == "C3Mod"
++
++
++@pytest.mark.asyncio
++async def test_case_4_rls_kanban_app_tenant_isolation_and_reason_bounds(
++    db_session: AsyncSession,
++) -> None:
++    """Case 4: Runs under kanban_app FORCE RLS with cross-tenant isolation and reason bounds."""
++    ws_a = await create_workspace(db_session, name="RBAC12-TenantA")
++    ws_b = await create_workspace(db_session, name="RBAC12-TenantB")
++    sa_a = await create_user(db_session, ws_a, handle="@sa_a12", display_name="SA A12")
++    proj_b = await create_project(db_session, ws_b, identifier="T12B", created_by_id=sa_a)
++    issue_b = await create_registered_object(
++        db_session, ws_b, kind="issue", key="T12B-1", project_id=proj_b, created_by_id=sa_a
++    )
++    await add_role_binding(db_session, ws_a, sa_a, role="SERVER_ADMIN", scope_type="server")
++    await rebuild_era(db_session, ws_a)
++
++    # Drop to kanban_app with FORCE ROW LEVEL SECURITY active
++    await _bind_rls_context(db_session, sa_a, ws_a, as_kanban_app=True)
++    assert (await db_session.execute(text("SELECT current_user"))).scalar_one() == "kanban_app"
++
++    ctx_a = PrincipalContext(
++        principal_id=sa_a,
++        workspace_id=ws_a,
++        token_scopes=("session",),
++        aal_level=2,
++        is_server_admin=True,
++    )
++    # Cross-tenant target hidden by FORCE RLS -> 404 NOT_FOUND
++    with pytest.raises(ProblemException) as exc_cross:
++        await request_delete(db_session, ctx_a, "issue", str(issue_b), mode="trash")
++    assert exc_cross.value.status == 404
++
++    # Exact reason boundary check (9 chars fails 422)
++    with pytest.raises(ProblemException) as exc_reason:
++        await execute_delete(
++            db_session,
++            ctx_a,
++            "issue",
++            str(issue_b),
++            "trash",
++            "kb_del_unused",
++            "TRASH ISSUE T12B-1",
++            reason="123456789",
++        )
++    assert exc_reason.value.status == 422

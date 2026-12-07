@@ -1,0 +1,8 @@
+edbbcafdc24443cb6f499454e55310346c545d868a03a4ffad0e90dd2eccdc3e  kanban/services/destructive_lifecycle.py
+2876ed431622dd595f4193d3a7094577796e82a16c8d4c4b3c72fa53809507e1  kanban/api/v1/admin/destructive.py
+6c373e5eee0299c95660e07dd54a775cc3039e20454a97792382ff6f6676e880  kanban/tests/api/test_sec_rbac_012.py
+ff515ae92c6ec8c6af55cac9c316cd624b376371d2d01e4a97c068baf3b94205  docs/qa/KAN-780/build-check.txt
+f14f633a555d7b40e92b1e03e88cb30d91e8561a26b8667a8854196113e9e227  docs/qa/KAN-780/contract-sample.json
+a2112fc67e78e6462c39d8b9970d82f91c65508542c215935d4fb7a20e63ad6b  docs/qa/KAN-780/git-diff.patch
+45e722cb123de65c4394645ef6c075a4d2cd7f6d1edbd4f55c048665dabd7313  docs/qa/KAN-780/message-to-reality-checker.md
+6bfab9b3e6f181e747c4f469b348cbdb2afc07f48ba27b620ad0bb743d9742ae  docs/qa/KAN-780/unit-test-results.txt

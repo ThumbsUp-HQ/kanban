@@ -1,0 +1,16 @@
+=== Standalone SEC-RBAC-012 Gate (-q -W error) ===
+.....                                                                    [100%]
+5 passed in 2.73s
+
+=== Combined Destructive Lifecycle, Admin Trash, and Security Regression + Branch Coverage (-q -W error) ===
+...........................................                              [100%]
+43 passed in 41.37s
+
+=== Coverage Report (Branch + Statement) ===
+Name                                       Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------
+kanban/api/v1/admin/destructive.py           135      4     26      4    95%   292, 338, 341, 343
+kanban/services/destructive_lifecycle.py     501     14    196     22    95%   341, 371, 621->626, 669, 677, 770, 852-853, 1024-1025, 1031->1038, 1060->1175, 1066->1088, 1097-1101, 1104->1109, 1113->1120, 1124->1131, 1135->1148, 1152->1159, 1175->1198, 1236, 1244, 1299->1320, 1311->1320
+kanban/tests/api/test_sec_rbac_012.py        232      0     10      1    99%   70->75
+--------------------------------------------------------------------------------------
+TOTAL                                        868     18    232     27    96%
