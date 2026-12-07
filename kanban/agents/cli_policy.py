@@ -17,8 +17,20 @@ BANNED_FLAGS: Final[frozenset[str]] = frozenset(
         "--yolo",
         "--dangerously-bypass-approvals-and-sandbox",
         "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
         "--full-auto",
         "--allow-all-tools",
+        "--approval-mode",
+        "--permission-mode",
+        "--mcp-config",
+        "--add-dir",
+        "--ask-for-approval",
+        "--bypass-sandbox",
+        "--no-sandbox",
+        "--auto-approve",
+        "--accept-edits",
+        "-y",
+        "--yes",
     }
 )
 
@@ -31,7 +43,50 @@ BINARY_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+ALLOWED_FLAGS_BY_BINARY: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "agy": frozenset(
+            {"-p", "--prompt", "--model", "-m", "--verbose", "--output-format", "--json"}
+        ),
+        "codex": frozenset(
+            {"--model", "-m", "--output-schema", "--json", "--color", "--skip-git-repo-check"}
+        ),
+        "gemini-cli": frozenset(
+            {"-p", "--prompt", "-m", "--model", "-o", "--output-format", "-d", "--debug"}
+        ),
+        "claude-code": frozenset(
+            {
+                "-p",
+                "--print",
+                "--model",
+                "--output-format",
+                "--verbose",
+                "--max-turns",
+                "--json-schema",
+            }
+        ),
+    }
+)
+
+_VALUE_FLAGS: Final[frozenset[str]] = frozenset(
+    {
+        "--prompt",
+        "--model",
+        "-m",
+        "--output-format",
+        "-o",
+        "--output-schema",
+        "--color",
+        "--max-turns",
+        "--json-schema",
+    }
+)
+
 CODEX_PINNED_PREFIX: Final[tuple[str, ...]] = ("exec", "-s", "read-only", "-")
+_CODEX_OVERRIDE_PREFIXES: Final[tuple[str, ...]] = ("-s", "-c", "-p", "-a")
+_CODEX_OVERRIDE_FLAGS: Final[frozenset[str]] = frozenset(
+    {"--sandbox", "--config", "--profile", "--ask-for-approval", "--add-dir", "--cd"}
+)
 
 _MAX_CLI_ARGS: Final[int] = 32
 _MIN_ARG_BYTES: Final[int] = 1
@@ -63,8 +118,8 @@ class AgentRecordProtocol(Protocol):
     cli_args_json: object
 
 
-def _validate_single_arg(index: int, arg: object) -> str:
-    """Validate a single CLI argument element."""
+def _validate_single_arg(index: int, arg: object, *, binary_id: str | None = None) -> str:
+    """Validate a single CLI argument element and enforce per-binary flag allowlists."""
     if not isinstance(arg, str):
         msg = f"Argument at index {index} must be a string (got {type(arg).__name__})"
         raise CliPolicyError(code="CLI_ARGS_INVALID", detail=msg)
@@ -90,7 +145,30 @@ def _validate_single_arg(index: int, arg: object) -> str:
         msg = f"Argument at index {index} ({arg!r}) violates banned CLI flag policy"
         raise CliPolicyError(code="BANNED_CLI_FLAG", detail=msg)
 
+    if (
+        binary_id is not None
+        and folded.startswith("-")
+        and not (binary_id == "codex" and index < len(CODEX_PINNED_PREFIX))
+    ):
+        allowed = ALLOWED_FLAGS_BY_BINARY.get(binary_id, frozenset())
+        if "=" in folded:
+            flag_name, _ = folded.split("=", 1)
+            is_allowed = flag_name in allowed and flag_name in _VALUE_FLAGS
+        else:
+            is_allowed = folded in allowed
+        if not is_allowed and not (binary_id == "codex" and _is_codex_sandbox_override(folded)):
+            msg = f"Flag {arg!r} at index {index} is not allowlisted for binary {binary_id!r}"
+            raise CliPolicyError(code="BANNED_CLI_FLAG", detail=msg)
+
     return arg
+
+
+def _is_codex_sandbox_override(folded_arg: str) -> bool:
+    if not folded_arg.startswith("-"):
+        return False
+    if folded_arg.startswith(_CODEX_OVERRIDE_PREFIXES):
+        return True
+    return folded_arg.split("=", 1)[0] in _CODEX_OVERRIDE_FLAGS
 
 
 def _validate_codex_sandbox(args: list[str]) -> None:
@@ -102,14 +180,7 @@ def _validate_codex_sandbox(args: list[str]) -> None:
 
     for sub_index, sub_arg in enumerate(args[pinned_len:], start=pinned_len):
         sub_folded = sub_arg.casefold()
-        if sub_folded in (
-            "-s",
-            "--sandbox",
-            "-c",
-            "--config",
-            "-p",
-            "--profile",
-        ) or sub_folded.startswith(("--sandbox=", "--config=", "--profile=")):
+        if _is_codex_sandbox_override(sub_folded):
             msg = (
                 f"codex argument at index {sub_index} ({sub_arg!r}) attempts "
                 "to override sandbox mode or profile"
@@ -123,9 +194,10 @@ def validate_cli_args(binary_id: str, args: Sequence[str]) -> ValidatedArgv:
     Enforces:
     - Binary allowlist membership (CLI_BINARY_NOT_ALLOWLISTED).
     - Max 32 arguments, each 1..256 UTF-8 bytes, no NUL/CR/LF (CLI_ARGS_INVALID).
-    - Casefolded banned flag matching, <banned>=, and --dangerously (BANNED_CLI_FLAG).
-    - Pinned ('exec', '-s', 'read-only', '-') prefix for codex, with no subsequent -s,
-      --sandbox, -c, --config, -p, or --profile overrides (CODEX_SANDBOX_OVERRIDE).
+    - Casefolded banned flag matching, <banned>=, --dangerously, and per-binary flag
+      allowlists blocking attached short flags and approval bypasses (BANNED_CLI_FLAG).
+    - Pinned ('exec', '-s', 'read-only', '-') prefix for codex, with no subsequent -s*,
+      --sandbox*, -c*, --config*, -p*, --profile*, -a*, --add-dir* overrides.
 
     Returns ValidatedArgv containing an immutable tuple: (binary_path, *args).
     """
@@ -137,7 +209,9 @@ def validate_cli_args(binary_id: str, args: Sequence[str]) -> ValidatedArgv:
         msg = f"Argument count {len(args)} exceeds maximum limit of {_MAX_CLI_ARGS}"
         raise CliPolicyError(code="CLI_ARGS_INVALID", detail=msg)
 
-    validated_args = [_validate_single_arg(i, arg) for i, arg in enumerate(args)]
+    validated_args = [
+        _validate_single_arg(i, arg, binary_id=binary_id) for i, arg in enumerate(args)
+    ]
 
     if binary_id == "codex":
         _validate_codex_sandbox(validated_args)

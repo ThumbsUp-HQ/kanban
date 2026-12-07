@@ -74,8 +74,8 @@ def _serialize(agent: AgentDefinition) -> AgentDefinitionResponse:
 
 
 def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) -> None:
-    """Validate CLI arguments when modifying cli_pipe agent."""
-    if agent.harness_kind != "cli_pipe":
+    """Validate CLI arguments when modifying cli_pipe or remote_runner agent."""
+    if agent.harness_kind not in ("cli_pipe", "remote_runner"):
         return
     target_bin = (
         patch.cli_binary_allowlist_id
@@ -83,9 +83,9 @@ def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) -> 
         else agent.cli_binary_allowlist_id
     )
     target_args = patch.cli_args if patch.cli_args is not None else agent.cli_args_json
-    if target_bin:
+    if agent.harness_kind == "cli_pipe" or target_bin is not None or bool(target_args):
         try:
-            validate_cli_args(target_bin, target_args)
+            validate_cli_args(target_bin or "", target_args or [])
         except CliPolicyError as exc:
             raise ProblemException(
                 code=exc.code,
@@ -93,6 +93,13 @@ def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) -> 
                 title="CLI Policy Violation",
                 detail=exc.detail,
             ) from exc
+
+
+def _resolved_audit_argv(agent: AgentDefinition) -> list[str]:
+    """Return validated argv vector for activity ledger audit entries."""
+    if agent.harness_kind in ("cli_pipe", "remote_runner") and agent.cli_binary_allowlist_id:
+        return list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
+    return []
 
 
 def _apply_patch_fields(agent: AgentDefinition, patch: AgentDefinitionPatch) -> None:
@@ -218,9 +225,7 @@ class AgentDefinitionService:
             raise
 
         # Activity audit record
-        argv: list[str] = []
-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
+        argv = _resolved_audit_argv(agent)
 
         audit_payload = {
             "agent_definition_id": str(agent.id),
@@ -302,9 +307,7 @@ class AgentDefinitionService:
         _apply_patch_fields(agent, patch)
         await session.flush()
 
-        argv: list[str] = []
-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
+        argv = _resolved_audit_argv(agent)
 
         audit_payload = {
             "agent_definition_id": str(agent.id),
@@ -334,9 +337,7 @@ class AgentDefinitionService:
         agent = await cls.get_by_ref(session, caller, agent_ref)
         await cls.require_admin_role(session, agent.project_id)
 
-        argv: list[str] = []
-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
+        argv = _resolved_audit_argv(agent)
 
         audit_payload = {
             "agent_definition_id": str(agent.id),
