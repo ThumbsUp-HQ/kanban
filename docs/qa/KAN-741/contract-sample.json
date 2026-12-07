@@ -1,0 +1,60 @@
+{
+  "ticket": "KAN-741",
+  "finding_id": "SEC-RBAC-008",
+  "cwe": "CWE-269",
+  "authorized_happy_path_samples": {
+    "create_custom_non_reserved_role": {
+      "endpoint": "POST /api/v1/admin/rbac/roles",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "name": "Triage Lead",
+        "slug": "triage-lead-123456"
+      },
+      "status_code": 201,
+      "response_excerpt": {
+        "slug": "triage-lead-123456",
+        "is_system": false
+      }
+    },
+    "assign_builtin_viewer_role_label": {
+      "endpoint": "POST /api/v1/admin/principals/{principal_id}/role-labels",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "role_id": "<builtin-viewer-role-id>"
+      },
+      "status_code": 201
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "create_reserved_server_admin_slug": {
+      "endpoint": "POST /api/v1/admin/rbac/roles",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "name": "Fake SA",
+        "slug": "SERVER_ADMIN"
+      },
+      "status_code": 422,
+      "body": {
+        "code": "RESERVED_ROLE_SLUG",
+        "status": 422,
+        "title": "Reserved Role Slug",
+        "detail": "Built-in system role slugs are reserved and cannot be used for custom roles."
+      }
+    },
+    "assign_spoofed_or_builtin_workspace_admin_role_label": {
+      "endpoint": "POST /api/v1/admin/principals/{principal_id}/role-labels",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "role_id": "<legacy-SERVER_ADMIN-or-builtin-workspace-admin-role-id>"
+      },
+      "status_code": 403,
+      "body": {
+        "code": "ROLE_ESCALATION_DENIED",
+        "status": 403,
+        "title": "Role Escalation Denied",
+        "detail": "Binding or unbinding a role with workspace permissions requires SERVER_ADMIN."
+      }
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
