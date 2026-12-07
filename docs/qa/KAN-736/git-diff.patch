@@ -1,0 +1,487 @@
+diff --git a/scripts/license_gate.py b/scripts/license_gate.py
+index 7262f727..a216da35 100644
+--- a/scripts/license_gate.py
++++ b/scripts/license_gate.py
+@@ -81,6 +81,30 @@ ALLOW_SET: frozenset[str] = frozenset(
+     }
+ )
+ 
++# Approved permissive SPDX exceptions allowed with a permissive base license
++ALLOWED_WITH_EXCEPTIONS: frozenset[str] = frozenset(
++    {
++        "llvm-exception",
++        "u-boot-exception-2.0",
++        "bison-exception-2.2",
++        "mif-exception",
++    }
++)
++
++# Exact repository workspace package names (no prefix wildcard bypasses)
++WORKSPACE_PACKAGES: frozenset[str] = frozenset(
++    {
++        "kanban",
++        "kanban-platform",
++        "kanban-monorepo",
++        "kanban-database",
++        "kanban-core",
++        "kanban-mcp",
++        "kanban-agent",
++        "@kanban/web",
++    }
++)
++
+ # Denylist prefixes representing copyleft or non-permissive terms
+ DENY_PREFIXES: tuple[str, ...] = (
+     "GPL",
+@@ -148,13 +172,21 @@ PARENTHESIZED_PHRASES: dict[str, str] = {
+ }
+ 
+ 
+-def is_non_waivable(license_str: str) -> bool:
+-    """Check if a license string is a strictly non-waivable copyleft license.
++def _extract_atoms(license_expr: str) -> list[str]:
++    if not license_expr or not license_expr.strip():
++        return []
++    return [tok for tok in tokenize_expression(license_expr) if tok not in {"(", ")", "AND", "OR"}]
+ 
+-    GPL, AGPL, and SSPL licenses can never be waived by allowlist entries.
+-    LGPL is excluded here as it can be waived under dynamic linkage.
+-    """
+-    cleaned = license_str.strip("() \t\n\r").upper()
++
++def _atom_is_lgpl(atom: str) -> bool:
++    base = re.split(r"\s+with\s+", atom.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
++    cleaned = " ".join(base.strip("() \t\n\r").upper().split())
++    return cleaned.startswith(("LGPL", "GNU LESSER"))
++
++
++def _atom_is_non_waivable(atom: str) -> bool:
++    base = re.split(r"\s+with\s+", atom.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
++    cleaned = " ".join(base.strip("() \t\n\r").upper().split())
+     if cleaned.startswith(("LGPL", "GNU LESSER")):
+         return False
+     return cleaned.startswith(
+@@ -169,6 +201,38 @@ def is_non_waivable(license_str: str) -> bool:
+     )
+ 
+ 
++def _normalize_license_for_match(license_expr: str) -> str:
++    tokens = tokenize_expression(license_expr)
++    norm_parts: list[str] = []
++    for tok in tokens:
++        if tok in {"(", ")", "AND", "OR"}:
++            norm_parts.append(tok)
++        else:
++            collapsed = " ".join(tok.strip().split())
++            mapped = NORMALIZATION_MAP.get(collapsed.lower(), collapsed)
++            norm_parts.append(mapped.lower())
++    return " ".join(norm_parts)
++
++
++def is_non_waivable(license_str: str) -> bool:
++    """Check if a license expression contains a non-waivable copyleft license atom.
++
++    GPL, AGPL, and SSPL licenses can never be waived by allowlist entries.
++    LGPL is excluded here as it can be waived under dynamic linkage.
++    """
++    return any(_atom_is_non_waivable(atom) for atom in _extract_atoms(license_str))
++
++
++def _evaluate_with_clause(base_part: str, exc_part: str) -> Verdict:
++    base_verdict = evaluate_atom(base_part)
++    exc_norm = " ".join(exc_part.strip().split()).lower()
++    if base_verdict == Verdict.DENY or "commons" in exc_norm:
++        return Verdict.DENY
++    if base_verdict == Verdict.ALLOW and exc_norm in ALLOWED_WITH_EXCEPTIONS:
++        return Verdict.ALLOW
++    return Verdict.UNKNOWN
++
++
+ def evaluate_atom(atom: str) -> Verdict:
+     """Evaluate a single atomic license identifier."""
+     cleaned = " ".join(atom.strip().split())
+@@ -180,10 +244,8 @@ def evaluate_atom(atom: str) -> Verdict:
+         cleaned = NORMALIZATION_MAP[lowered]
+ 
+     if " with " in cleaned.lower():
+-        parts = re.split(r"\s+with\s+", cleaned, maxsplit=1, flags=re.IGNORECASE)
+-        base_verdict = evaluate_atom(parts[0])
+-        if base_verdict == Verdict.ALLOW:
+-            return Verdict.ALLOW
++        base_part, exc_part = re.split(r"\s+with\s+", cleaned, maxsplit=1, flags=re.IGNORECASE)
++        return _evaluate_with_clause(base_part, exc_part)
+ 
+     upper_cleaned = cleaned.upper()
+     for prefix in DENY_PREFIXES:
+@@ -204,7 +266,7 @@ def tokenize_expression(expr: str) -> list[str]:
+         processed = re.sub(re.escape(phrase), replacement, processed, flags=re.IGNORECASE)
+ 
+     processed = re.sub(r"\s+/\s+", " OR ", processed)
+-    processed = re.sub(r"\s*;\s*", " OR ", processed)
++    processed = re.sub(r"\s*;\s*", " AND ", processed)
+     spaced = processed.replace("(", " ( ").replace(")", " ) ")
+     raw_tokens = spaced.split()
+ 
+@@ -249,7 +311,10 @@ class _Parser:
+     def parse(self) -> Verdict:
+         if not self.tokens:
+             return Verdict.UNKNOWN
+-        return self.parse_or()
++        verdict = self.parse_or()
++        if self.pos != len(self.tokens):
++            return Verdict.UNKNOWN
++        return verdict
+ 
+     def parse_or(self) -> Verdict:
+         left = self.parse_and()
+@@ -282,8 +347,9 @@ class _Parser:
+         if tok == "(":
+             self.consume("(")
+             res = self.parse_or()
+-            if self.current == ")":
+-                self.consume(")")
++            if self.current != ")":
++                return Verdict.UNKNOWN
++            self.consume(")")
+             return res
+         if tok is None or tok == ")":
+             return Verdict.UNKNOWN
+@@ -357,8 +423,7 @@ def validate_allowlist_entry(item: object, idx: int) -> AllowlistEntry:
+         raise AllowlistError(msg)
+ 
+     linkage: str | None = None
+-    upper_lic = license_str.upper()
+-    if upper_lic.startswith(("LGPL", "GNU LESSER")):
++    if any(_atom_is_lgpl(atom) for atom in _extract_atoms(license_str)):
+         if "linkage" not in item:
+             msg = f"Entry #{idx} for '{package}': 'linkage' field is required for LGPL licenses"
+             raise AllowlistError(msg)
+@@ -469,8 +534,8 @@ def collect_node_packages(json_path: Path | None) -> dict[str, Any]:
+             raise CollectorError(msg) from exc
+     else:
+         if not shutil.which("pnpm"):
+-            sys.stderr.write("WARNING: pnpm not found in PATH; skipping Node license checks\n")
+-            return {}
++            msg = "pnpm not found in PATH; cannot verify Node dependency licenses"
++            raise CollectorError(msg)
+         cmd = ["pnpm", "exec", "license-checker", "--json", "--start", "."]
+         try:
+             proc = subprocess.run(  # noqa: S603
+@@ -502,11 +567,8 @@ def collect_node_packages(json_path: Path | None) -> dict[str, Any]:
+ 
+ 
+ def is_workspace_package(name: str) -> bool:
+-    """Return True if package is a workspace member or the root project."""
+-    lowered = name.lower()
+-    return lowered in {"kanban", "kanban-platform", "kanban-monorepo"} or lowered.startswith(
+-        ("kanban-", "@kanban/")
+-    )
++    """Return True if package is an exact repository workspace package."""
++    return name.strip().lower() in WORKSPACE_PACKAGES
+ 
+ 
+ def find_matching_entry(
+@@ -514,15 +576,23 @@ def find_matching_entry(
+     ecosystem: str,
+     package: str,
+     version: str,
++    observed_license: str | None = None,
+ ) -> AllowlistEntry | None:
+     """Find a matching exception entry in the allowlist."""
+     pkg_lowered = package.lower()
++    norm_observed = (
++        _normalize_license_for_match(observed_license) if observed_license is not None else None
++    )
+     for entry in entries:
+         if (
+             entry.ecosystem.lower() == ecosystem.lower()
+             and entry.package.lower() == pkg_lowered
+             and entry.version == version
+         ):
++            if norm_observed is not None and (
++                _normalize_license_for_match(entry.license) != norm_observed
++            ):
++                continue
+             return entry
+     return None
+ 
+@@ -548,7 +618,7 @@ def evaluate_python_dependencies(
+         if verdict == Verdict.ALLOW:
+             continue
+ 
+-        match = find_matching_entry(entries, "python", name, version)
++        match = find_matching_entry(entries, "python", name, version, lic)
+         if match is not None:
+             if match.is_non_waivable or is_non_waivable(lic):
+                 sys.stderr.write(
+@@ -585,7 +655,7 @@ def evaluate_node_dependencies(
+         count += 1
+         raw_licenses = info.get("licenses")
+         if isinstance(raw_licenses, list):
+-            lic = " OR ".join(f"({str(x).strip()})" for x in raw_licenses if str(x).strip())
++            lic = " AND ".join(f"({str(x).strip()})" for x in raw_licenses if str(x).strip())
+         elif raw_licenses is not None:
+             lic = str(raw_licenses).strip()
+         else:
+@@ -595,7 +665,7 @@ def evaluate_node_dependencies(
+         if verdict == Verdict.ALLOW:
+             continue
+ 
+-        match = find_matching_entry(entries, "node", pkg_name, version)
++        match = find_matching_entry(entries, "node", pkg_name, version, lic)
+         if match is not None:
+             if match.is_non_waivable or is_non_waivable(lic):
+                 sys.stderr.write(
+diff --git a/scripts/tests/test_license_gate.py b/scripts/tests/test_license_gate.py
+index 125a899e..e01d248e 100644
+--- a/scripts/tests/test_license_gate.py
++++ b/scripts/tests/test_license_gate.py
+@@ -708,7 +708,7 @@ def test_python_packages_skips_empty_name(
+         json.dumps(
+             [
+                 {"Name": "", "Version": "1.0.0", "License": "MIT"},
+-                {"Name": "kanban-test", "Version": "1.0.0", "License": "MIT"},
++                {"Name": "kanban-core", "Version": "1.0.0", "License": "MIT"},
+             ]
+         ),
+         encoding="utf-8",
+diff --git a/tests/deploy/test_sec_infra_012.py b/tests/deploy/test_sec_infra_012.py
+new file mode 100644
+index 00000000..99614d98
+--- /dev/null
++++ b/tests/deploy/test_sec_infra_012.py
+@@ -0,0 +1,234 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-736 (SEC-INFRA-012).
++
++Covers CWE-697 closure for all 7 license gate copyleft enforcement bypasses:
++1. Trailing unconsumed tokens / unbalanced parentheses in _Parser.parse() -> UNKNOWN.
++2. Compound non-waivable copyleft expressions in is_non_waivable() (MIT AND GPL-3.0).
++3. Strict allowlist of SPDX WITH exceptions (blocks Commons-Clause / unknown).
++4. Semicolon lists and Node license arrays joined with AND (never OR).
++5. find_matching_entry() requires normalized license parity with observed license.
++6. Exact workspace package set (blocks kanban-* and @kanban/* third-party bypass).
++7. Missing pnpm in PATH raises CollectorError (fail-closed exit 3).
++"""
++
++from __future__ import annotations
++
++import json
++import shutil
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++import pytest
++
++from scripts.license_gate import (
++    AllowlistError,
++    CollectorError,
++    Verdict,
++    _extract_atoms,
++    classify,
++    collect_node_packages,
++    evaluate_atom,
++    find_matching_entry,
++    is_non_waivable,
++    is_workspace_package,
++    load_allowlist,
++    main,
++    run_license_gate,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++FIXTURES_DIR = REPO_ROOT / "scripts" / "tests" / "fixtures" / "licenses"
++
++
++def _write_json(path: Path, obj: object) -> Path:
++    path.write_text(json.dumps(obj), encoding="utf-8")
++    return path
++
++
++def _write_allowlist(path: Path, body: str) -> Path:
++    path.write_text(body, encoding="utf-8")
++    return path
++
++
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++def test_sec_infra_012_permissive_expressions_and_workspace_allowlist_pass(tmp_path: Path) -> None:
++    """Approved SPDX WITH, ANDed semicolons/arrays, exact workspace names, and allowlists pass."""
++    assert classify("Apache-2.0 WITH LLVM-exception") == Verdict.ALLOW
++    assert classify("Apache Software License; MIT License") == Verdict.ALLOW
++    assert is_workspace_package("kanban-core")
++    assert is_workspace_package("@kanban/web")
++
++    py_json = _write_json(
++        tmp_path / "py.json",
++        [
++            {"Name": "kanban-core", "Version": "0.1.0", "License": "Apache-2.0"},
++            {"Name": "wasmtime", "Version": "50.0.1", "License": "Apache-2.0 WITH LLVM-exception"},
++            {"Name": "pillow", "Version": "13.0.0", "License": "MIT-CMU"},
++        ],
++    )
++    node_json = _write_json(
++        tmp_path / "node.json",
++        {
++            "@kanban/web@0.1.0": {"licenses": "Apache-2.0"},
++            "permissive-multi@1.0.0": {"licenses": ["MIT", "Apache-2.0"]},
++            "elkjs@0.11.1": {"licenses": "EPL-2.0"},
++        },
++    )
++    assert (
++        run_license_gate(
++            python_json=py_json,
++            node_json=node_json,
++            allowlist_path=REPO_ROOT / "license-allowlist.toml",
++            repo_root=REPO_ROOT,
++        )
++        == 0
++    )
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-012 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_012_closes_all_seven_copyleft_bypasses(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """All 7 parser, compound waiver, WITH, array, allowlist, prefix, and pnpm bypasses fail."""
++    # 1. Trailing unconsumed tokens / unbalanced parentheses
++    for malformed in ("MIT ) GPL-3.0", "(MIT", "MIT (", "MIT GPL-3.0", "(MIT AND Apache-2.0"):
++        assert classify(malformed) == Verdict.UNKNOWN, malformed
++
++    # 2. Compound non-waivable copyleft expressions
++    assert is_non_waivable("MIT AND GPL-3.0")
++    assert is_non_waivable("(Apache-2.0 AND AGPL-3.0)")
++    assert is_non_waivable("GPL-3.0 OR LGPL-3.0")
++
++    # 3. Disallowed SPDX WITH exceptions
++    assert evaluate_atom("Apache-2.0 WITH Commons-Clause") == Verdict.DENY
++    assert evaluate_atom("MIT WITH Proprietary-Restriction") == Verdict.UNKNOWN
++    assert classify("Apache-2.0 WITH Commons-Clause") == Verdict.DENY
++
++    # 4. ';' lists and Node arrays joined with AND (never OR)
++    assert classify("MIT; GPL-3.0") == Verdict.DENY
++    node_array_fail = _write_json(
++        tmp_path / "node_arr.json",
++        {"dual-bad@1.0.0": {"licenses": ["MIT", "GPL-3.0"]}},
++    )
++    py_empty = _write_json(tmp_path / "py_empty.json", [])
++    assert main(["--python-json", str(py_empty), "--node-json", str(node_array_fail)]) == 1
++
++    # 5. Allowlist license mismatch cannot waive unapproved GPL/Proprietary license
++    allow_mismatch = _write_allowlist(
++        tmp_path / "allow_mismatch.toml",
++        """
++[[exception]]
++ecosystem = "python"
++package = "sneaky-pkg"
++version = "1.0.0"
++license = "LGPL-3.0"
++linkage = "dynamic"
++justification = "Dynamic LGPL waiver that must not authorize silent license swap."
++""",
++    )
++    py_swap = _write_json(
++        tmp_path / "py_swap.json",
++        [{"Name": "sneaky-pkg", "Version": "1.0.0", "License": "Proprietary-EULA"}],
++    )
++    node_empty = _write_json(tmp_path / "node_empty.json", {})
++    assert (
++        main(
++            [
++                "--python-json",
++                str(py_swap),
++                "--node-json",
++                str(node_empty),
++                "--allowlist",
++                str(allow_mismatch),
++            ]
++        )
++        == 1
++    )
++
++    # 6. Prefix-based fake workspace names are rejected
++    assert not is_workspace_package("kanban-evil-gpl")
++    assert not is_workspace_package("@kanban/evil-agpl")
++    py_prefix = _write_json(
++        tmp_path / "py_prefix.json",
++        [{"Name": "kanban-evil-gpl", "Version": "1.0.0", "License": "GPL-3.0"}],
++    )
++    node_prefix = _write_json(
++        tmp_path / "node_prefix.json",
++        {"@kanban/evil-agpl@1.0.0": {"licenses": "AGPL-3.0"}},
++    )
++    assert main(["--python-json", str(py_prefix), "--node-json", str(node_prefix)]) == 1
++
++    # 7. Missing pnpm fails closed (CollectorError -> exit 3)
++    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
++    with pytest.raises(CollectorError, match="pnpm not found in PATH"):
++        collect_node_packages(None)
++    assert main(["--python-json", str(py_empty)]) == 3
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_012_live_python_venv_dependencies_and_compound_lgpl(tmp_path: Path) -> None:
++    """Live .venv Python packages pass against repo allowlist; compound LGPL requires linkage."""
++    node_clean = FIXTURES_DIR / "node_clean.json"
++    assert (
++        run_license_gate(
++            python_json=None,
++            node_json=node_clean,
++            allowlist_path=REPO_ROOT / "license-allowlist.toml",
++            repo_root=REPO_ROOT,
++        )
++        == 0
++    )
++
++    compound_lgpl_bad = _write_allowlist(
++        tmp_path / "compound_lgpl.toml",
++        """
++[[exception]]
++ecosystem = "python"
++package = "combo-lgpl"
++version = "1.0.0"
++license = "MIT AND LGPL-3.0"
++justification = "Attempting compound LGPL waiver without specifying linkage."
++""",
++    )
++    with pytest.raises(AllowlistError, match="linkage"):
++        load_allowlist(compound_lgpl_bad)
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Boundary Thresholds & Helper Edge Cases
++# -----------------------------------------------------------------------------
++def test_sec_infra_012_boundary_normalization_and_atom_extraction(tmp_path: Path) -> None:
++    """Normalized allowlist matching and empty expression extraction enforce exact boundaries."""
++    assert _extract_atoms("") == []
++    assert _extract_atoms("  ") == []
++
++    allow_ok = _write_allowlist(
++        tmp_path / "allow_norm.toml",
++        """
++[[exception]]
++ecosystem = "python"
++package = "helper-lib"
++version = "2.1.0"
++license = "Apache Software License; MIT License"
++justification = "Permissive multi-license library verified for normalization parity."
++""",
++    )
++    entries, _ = load_allowlist(allow_ok)
++    matched: Sequence[object] = [
++        e
++        for obs in ("Apache-2.0 AND MIT",)
++        if (e := find_matching_entry(entries, "python", "helper-lib", "2.1.0", obs)) is not None
++    ]
++    assert len(matched) == 1
++    assert find_matching_entry(entries, "python", "helper-lib", "2.1.0", "GPL-3.0") is None
