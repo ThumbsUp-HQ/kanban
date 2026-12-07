@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import text
 
@@ -16,6 +16,7 @@ from kanban.realtime.rls_filter import (
     OutboxEventLike,
     authorize_principal_objects,
 )
+from kanban.security.scrubber import contains_lone_surrogates
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = [
+    "MAX_PG_BIGINT",
     "OutboxReplayer",
     "ReplayResult",
     "ReplayedEvent",
@@ -33,6 +35,7 @@ __all__ = [
 
 DEFAULT_MAX_REPLAY_EVENTS = 500
 DEFAULT_RETENTION_MINUTES = 15
+MAX_PG_BIGINT: Final[int] = (1 << 63) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +263,24 @@ class OutboxReplayer:
             if target_id is None or target_id in authorized_targets
         ]
 
+    @staticmethod
+    def _parse_cursor(last_event_id: str | int) -> int | None:
+        """Parse non-negative 64-bit integer replay cursor, or return None if invalid."""
+        if isinstance(last_event_id, bool):
+            return None
+        raw_cursor = str(last_event_id).strip()
+        if (
+            not raw_cursor
+            or contains_lone_surrogates(raw_cursor)
+            or not raw_cursor.isascii()
+            or not raw_cursor.isdigit()
+        ):
+            return None
+        last_seq = int(raw_cursor)
+        if last_seq < 0 or last_seq > MAX_PG_BIGINT:
+            return None
+        return last_seq
+
     async def replay_events(
         self,
         session: AsyncSession,
@@ -270,12 +291,8 @@ class OutboxReplayer:
         last_event_id: str | int,
     ) -> ReplayResult:
         """Replay missed events for channels, filtering each event through current RLS."""
-        try:
-            last_seq = int(str(last_event_id).strip())
-        except (ValueError, TypeError):
-            return ReplayResult(resync_required=True, latest_event_id="0", events=[])
-
-        if last_seq < 0:
+        last_seq = self._parse_cursor(last_event_id)
+        if last_seq is None:
             return ReplayResult(resync_required=True, latest_event_id="0", events=[])
 
         channel_set = set(channels)

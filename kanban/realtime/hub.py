@@ -24,6 +24,7 @@ from kanban.realtime.rls_filter import (
     authorize_event_recipients,
     authorize_principal_objects,
 )
+from kanban.security.scrubber import contains_lone_surrogates
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -46,6 +47,7 @@ DEFAULT_SESSION_CHECK_INTERVAL_S: Final[float] = 60.0
 DEFAULT_WS_SEND_QUEUE_MAXSIZE: Final[int] = 1024
 DEFAULT_WS_SEND_TIMEOUT_S: Final[float] = 2.0
 DEFAULT_WS_CLOSE_TIMEOUT_S: Final[float] = 0.25
+MAX_PG_INT32: Final[int] = (1 << 31) - 1
 
 WS_CLOSE_UNAUTHENTICATED: Final[int] = 4401
 WS_CLOSE_ORIGIN_MISMATCH: Final[int] = 4403
@@ -641,7 +643,8 @@ class RealtimeHub:
         except ValueError:
             if "-" in raw_id:
                 ident, seq_str = raw_id.rsplit("-", 1)
-                if seq_str.isdigit():
+                seq_id = self._parse_issue_sequence_id(seq_str)
+                if seq_id is not None:
                     stmt = text(
                         "SELECT i.id FROM issues i "
                         "JOIN projects p ON p.id = i.project_id "
@@ -655,7 +658,7 @@ class RealtimeHub:
                             {
                                 "ws_id": workspace_id,
                                 "ident": ident.upper(),
-                                "seq_id": int(seq_str),
+                                "seq_id": seq_id,
                             },
                         )
                     ).first()
@@ -738,13 +741,10 @@ class RealtimeHub:
 
         Returns None if channel format is invalid, target does not exist, or principal lacks VIEW.
         """
-        if ":" not in channel:
+        parsed = self._parse_channel_request(channel)
+        if parsed is None:
             return None
-
-        kind, raw_id = channel.split(":", 1)
-        raw_id = raw_id.strip()
-        if not raw_id:
-            return None
+        kind, raw_id = parsed
 
         result: tuple[str, uuid.UUID, str] | None = None
         if kind == "workspace":
@@ -775,13 +775,23 @@ class RealtimeHub:
     @staticmethod
     def _parse_channel_request(channel: str) -> tuple[str, str] | None:
         """Split raw channel string into (kind, stripped_raw_id) or None if malformed."""
-        if ":" not in channel:
+        if ":" not in channel or contains_lone_surrogates(channel):
             return None
         kind, raw_id = channel.split(":", 1)
         raw_id = raw_id.strip()
         if not raw_id:
             return None
         return (kind, raw_id)
+
+    @staticmethod
+    def _parse_issue_sequence_id(seq_str: str) -> int | None:
+        """Parse ASCII positive 32-bit integer issue sequence ID, returning None if invalid."""
+        if not seq_str or not seq_str.isascii() or not seq_str.isdigit():
+            return None
+        seq_id = int(seq_str)
+        if seq_id < 1 or seq_id > MAX_PG_INT32:
+            return None
+        return seq_id
 
     @staticmethod
     def _try_parse_uuid(raw_id: str) -> uuid.UUID | None:
@@ -934,9 +944,12 @@ class RealtimeHub:
 
         if (issue_uuid := cls._try_parse_uuid(raw_id)) is not None:
             buckets["pending_auth"][ch] = ("issue", issue_uuid)
-        elif "-" in raw_id and raw_id.rsplit("-", 1)[1].isdigit():
-            ident, seq_str = raw_id.rsplit("-", 1)
-            buckets["issue_seq_keys"][ch] = (ident.upper(), int(seq_str), raw_id)
+        elif (
+            "-" in raw_id
+            and (seq_id := cls._parse_issue_sequence_id(raw_id.rsplit("-", 1)[1])) is not None
+        ):
+            ident = raw_id.rsplit("-", 1)[0]
+            buckets["issue_seq_keys"][ch] = (ident.upper(), seq_id, raw_id)
         else:
             buckets["issue_fallback_keys"][ch] = raw_id
 

@@ -1,0 +1,71 @@
+{
+  "ticket": "KAN-644",
+  "finding_id": "SEC-RLTIME-006",
+  "cwe": "CWE-20",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "ws_subscribe_with_unicode_and_valid_cursor": {
+      "request": {
+        "op": "subscribe",
+        "req_id": "ok-👍",
+        "channels": ["issue:KAN-1"],
+        "last_event_id": "100"
+      },
+      "response": {
+        "type": "subscribe_ack",
+        "req_id": "ok-👍",
+        "channels": ["issue:KAN-1"]
+      }
+    }
+  },
+  "hostile_input_rejections": {
+    "ws_json_escaped_lone_surrogate": {
+      "raw_frame": "{\"op\":\"subscribe\",\"req_id\":\"surr-1\",\"channels\":[\"issue:\\uD800\"]}",
+      "response": {
+        "type": "error",
+        "code": "INVALID_UTF8_SURROGATE",
+        "message": "JSON payload contains forbidden UTF-16 lone surrogate",
+        "req_id": "surr-1"
+      }
+    },
+    "ws_unicode_superscript_and_bigint_overflow_issue_channels": {
+      "request": {
+        "op": "subscribe",
+        "req_id": "bad-seq",
+        "channels": ["issue:KAN-²", "issue:KAN-99999999999999999999999"],
+        "last_event_id": "99999999999999999999999"
+      },
+      "channel_errors": [
+        {
+          "type": "subscribe_error",
+          "code": "NOT_FOUND",
+          "channel": "issue:KAN-²",
+          "req_id": "bad-seq"
+        },
+        {
+          "type": "subscribe_error",
+          "code": "NOT_FOUND",
+          "channel": "issue:KAN-99999999999999999999999",
+          "req_id": "bad-seq"
+        }
+      ],
+      "replay_cursor_overflow": {
+        "resync_required": true,
+        "latest_event_id": "0",
+        "events": []
+      }
+    },
+    "sse_lone_surrogate_query_param": {
+      "http_status": 422,
+      "media_type": "application/problem+json",
+      "body": {
+        "code": "INVALID_UTF8_SURROGATE",
+        "detail": "Query parameter or header contains forbidden UTF-16 lone surrogate",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "about:blank"
+      },
+      "leaked_connection_slots": 0
+    }
+  }
+}

@@ -24,6 +24,7 @@ from kanban.realtime.hub import (
     RealtimeHub,
     SSEConnection,
 )
+from kanban.security.scrubber import contains_lone_surrogates
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -73,6 +74,35 @@ async def _resolve_authenticated_session(
     return (user_session.principal_id, user_session.workspace_id, user_session.id, token_sha256)
 
 
+async def _bind_sse_channels(
+    hub: RealtimeHub,
+    conn: SSEConnection,
+    session_factory: RLSSessionFactory | None,
+    requested_channels: list[str],
+) -> None:
+    """Resolve and bind authorized SSE channels, unregistering slot on setup error."""
+    try:
+        if session_factory is not None and requested_channels:
+            ctx = RLSContext(
+                principal_id=conn.principal_id,
+                workspace_id=conn.workspace_id,
+                token_scopes=("realtime",),
+                aal_level=1,
+            )
+            async with session_factory.session(ctx) as session:
+                for ch in requested_channels:
+                    resolved = await hub.resolve_channel(
+                        session, conn.workspace_id, conn.principal_id, ch
+                    )
+                    if resolved is not None:
+                        canonical_ch, _, _ = resolved
+                        conn.subscribed_channels.add(ch)
+                        conn.subscribed_channels.add(canonical_ch)
+    except Exception:
+        await hub.unregister_connection(conn.id)
+        raise
+
+
 async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONResponse:  # noqa: C901
     """Handle incoming SSE stream connection, authentication, and event replay."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
@@ -95,8 +125,24 @@ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONRespo
 
     principal_id, workspace_id, session_id, token_sha256 = session_auth
 
-    # 2. Parse and validate channel parameters
+    # 2. Parse and validate channel and Last-Event-ID parameters
     channels_raw = request.query_params.get("channels") or request.query_params.get("channel", "")
+    last_event_id = request.headers.get("last-event-id") or request.query_params.get(
+        "last_event_id"
+    )
+    if contains_lone_surrogates(channels_raw) or contains_lone_surrogates(last_event_id):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "INVALID_UTF8_SURROGATE",
+                "detail": "Query parameter or header contains forbidden UTF-16 lone surrogate",
+                "status": 422,
+                "title": "Unprocessable Entity",
+                "type": "about:blank",
+            },
+            media_type="application/problem+json",
+        )
+
     requested_channels = [c.strip() for c in channels_raw.split(",") if c.strip()]
     if len(requested_channels) > MAX_CHANNELS_PER_CONNECTION:
         return JSONResponse(
@@ -145,25 +191,8 @@ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONRespo
             media_type="application/problem+json",
         )
 
-    # 5. Anti-enumeration channel subscription validation
-    if session_factory is not None and requested_channels:
-        ctx = RLSContext(
-            principal_id=principal_id,
-            workspace_id=workspace_id,
-            token_scopes=("realtime",),
-            aal_level=1,
-        )
-        async with session_factory.session(ctx) as session:
-            for ch in requested_channels:
-                resolved = await hub.resolve_channel(session, workspace_id, principal_id, ch)
-                if resolved is not None:
-                    canonical_ch, _, _ = resolved
-                    conn.subscribed_channels.add(ch)
-                    conn.subscribed_channels.add(canonical_ch)
-
-    last_event_id = request.headers.get("last-event-id") or request.query_params.get(
-        "last_event_id"
-    )
+    # 5. Anti-enumeration channel subscription validation (unregister on error to prevent leaks)
+    await _bind_sse_channels(hub, conn, session_factory, requested_channels)
 
     async def sse_event_generator() -> AsyncIterator[str]:
         try:

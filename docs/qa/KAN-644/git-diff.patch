@@ -1,0 +1,753 @@
+diff --git a/kanban/api/sse.py b/kanban/api/sse.py
+index 6dbb16a0..fcfa8646 100644
+--- a/kanban/api/sse.py
++++ b/kanban/api/sse.py
+@@ -24,6 +24,7 @@ from kanban.realtime.hub import (
+     RealtimeHub,
+     SSEConnection,
+ )
++from kanban.security.scrubber import contains_lone_surrogates
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator
+@@ -73,6 +74,35 @@ async def _resolve_authenticated_session(
+     return (user_session.principal_id, user_session.workspace_id, user_session.id, token_sha256)
+ 
+ 
++async def _bind_sse_channels(
++    hub: RealtimeHub,
++    conn: SSEConnection,
++    session_factory: RLSSessionFactory | None,
++    requested_channels: list[str],
++) -> None:
++    """Resolve and bind authorized SSE channels, unregistering slot on setup error."""
++    try:
++        if session_factory is not None and requested_channels:
++            ctx = RLSContext(
++                principal_id=conn.principal_id,
++                workspace_id=conn.workspace_id,
++                token_scopes=("realtime",),
++                aal_level=1,
++            )
++            async with session_factory.session(ctx) as session:
++                for ch in requested_channels:
++                    resolved = await hub.resolve_channel(
++                        session, conn.workspace_id, conn.principal_id, ch
++                    )
++                    if resolved is not None:
++                        canonical_ch, _, _ = resolved
++                        conn.subscribed_channels.add(ch)
++                        conn.subscribed_channels.add(canonical_ch)
++    except Exception:
++        await hub.unregister_connection(conn.id)
++        raise
++
++
+ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONResponse:  # noqa: C901
+     """Handle incoming SSE stream connection, authentication, and event replay."""
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+@@ -95,8 +125,24 @@ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONRespo
+ 
+     principal_id, workspace_id, session_id, token_sha256 = session_auth
+ 
+-    # 2. Parse and validate channel parameters
++    # 2. Parse and validate channel and Last-Event-ID parameters
+     channels_raw = request.query_params.get("channels") or request.query_params.get("channel", "")
++    last_event_id = request.headers.get("last-event-id") or request.query_params.get(
++        "last_event_id"
++    )
++    if contains_lone_surrogates(channels_raw) or contains_lone_surrogates(last_event_id):
++        return JSONResponse(
++            status_code=422,
++            content={
++                "code": "INVALID_UTF8_SURROGATE",
++                "detail": "Query parameter or header contains forbidden UTF-16 lone surrogate",
++                "status": 422,
++                "title": "Unprocessable Entity",
++                "type": "about:blank",
++            },
++            media_type="application/problem+json",
++        )
++
+     requested_channels = [c.strip() for c in channels_raw.split(",") if c.strip()]
+     if len(requested_channels) > MAX_CHANNELS_PER_CONNECTION:
+         return JSONResponse(
+@@ -145,25 +191,8 @@ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONRespo
+             media_type="application/problem+json",
+         )
+ 
+-    # 5. Anti-enumeration channel subscription validation
+-    if session_factory is not None and requested_channels:
+-        ctx = RLSContext(
+-            principal_id=principal_id,
+-            workspace_id=workspace_id,
+-            token_scopes=("realtime",),
+-            aal_level=1,
+-        )
+-        async with session_factory.session(ctx) as session:
+-            for ch in requested_channels:
+-                resolved = await hub.resolve_channel(session, workspace_id, principal_id, ch)
+-                if resolved is not None:
+-                    canonical_ch, _, _ = resolved
+-                    conn.subscribed_channels.add(ch)
+-                    conn.subscribed_channels.add(canonical_ch)
+-
+-    last_event_id = request.headers.get("last-event-id") or request.query_params.get(
+-        "last_event_id"
+-    )
++    # 5. Anti-enumeration channel subscription validation (unregister on error to prevent leaks)
++    await _bind_sse_channels(hub, conn, session_factory, requested_channels)
+ 
+     async def sse_event_generator() -> AsyncIterator[str]:
+         try:
+diff --git a/kanban/api/ws.py b/kanban/api/ws.py
+index f0904346..6e80d864 100644
+--- a/kanban/api/ws.py
++++ b/kanban/api/ws.py
+@@ -31,6 +31,7 @@ from kanban.realtime.hub import (
+     RealtimeHub,
+     WebSocketConnection,
+ )
++from kanban.security.scrubber import contains_lone_surrogates
+ from kanban.settings import Settings
+ 
+ if TYPE_CHECKING:
+@@ -248,6 +249,9 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
+     mcp_session_id = websocket.headers.get("x-kb-mcp-session") or websocket.query_params.get(
+         "mcp_session"
+     )
++    if mcp_session_id and contains_lone_surrogates(mcp_session_id):
++        await websocket.close(code=WS_CLOSE_UNAUTHENTICATED, reason="INVALID_UTF8_SURROGATE")
++        return
+     conn = WebSocketConnection(
+         id=uuid.uuid4(),
+         websocket=websocket,
+@@ -282,6 +286,16 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
+             text_payload = message.get("text")
+             bytes_payload = message.get("bytes")
+ 
++            if text_payload is not None and contains_lone_surrogates(text_payload):
++                await conn.send_json(
++                    {
++                        "code": "INVALID_UTF8_SURROGATE",
++                        "message": "WebSocket frame contains forbidden UTF-16 lone surrogate",
++                        "type": "error",
++                    }
++                )
++                continue
++
+             raw_bytes = (
+                 text_payload.encode("utf-8") if text_payload is not None else (bytes_payload or b"")
+             )
+@@ -304,6 +318,19 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
+                 )
+                 continue
+ 
++            if contains_lone_surrogates(data):
++                err_frame: dict[str, Any] = {
++                    "code": "INVALID_UTF8_SURROGATE",
++                    "message": "JSON payload contains forbidden UTF-16 lone surrogate",
++                    "type": "error",
++                }
++                if isinstance(data, dict):
++                    raw_req_id = data.get("req_id")
++                    if isinstance(raw_req_id, str) and not contains_lone_surrogates(raw_req_id):
++                        err_frame["req_id"] = raw_req_id
++                await conn.send_json(err_frame)
++                continue
++
+             if not isinstance(data, dict):
+                 await conn.send_json(
+                     {"code": "INVALID_FRAME", "message": "Expected JSON object", "type": "error"}
+diff --git a/kanban/realtime/hub.py b/kanban/realtime/hub.py
+index 4394ea26..1351bf99 100644
+--- a/kanban/realtime/hub.py
++++ b/kanban/realtime/hub.py
+@@ -24,6 +24,7 @@ from kanban.realtime.rls_filter import (
+     authorize_event_recipients,
+     authorize_principal_objects,
+ )
++from kanban.security.scrubber import contains_lone_surrogates
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable, Sequence
+@@ -46,6 +47,7 @@ DEFAULT_SESSION_CHECK_INTERVAL_S: Final[float] = 60.0
+ DEFAULT_WS_SEND_QUEUE_MAXSIZE: Final[int] = 1024
+ DEFAULT_WS_SEND_TIMEOUT_S: Final[float] = 2.0
+ DEFAULT_WS_CLOSE_TIMEOUT_S: Final[float] = 0.25
++MAX_PG_INT32: Final[int] = (1 << 31) - 1
+ 
+ WS_CLOSE_UNAUTHENTICATED: Final[int] = 4401
+ WS_CLOSE_ORIGIN_MISMATCH: Final[int] = 4403
+@@ -641,7 +643,8 @@ class RealtimeHub:
+         except ValueError:
+             if "-" in raw_id:
+                 ident, seq_str = raw_id.rsplit("-", 1)
+-                if seq_str.isdigit():
++                seq_id = self._parse_issue_sequence_id(seq_str)
++                if seq_id is not None:
+                     stmt = text(
+                         "SELECT i.id FROM issues i "
+                         "JOIN projects p ON p.id = i.project_id "
+@@ -655,7 +658,7 @@ class RealtimeHub:
+                             {
+                                 "ws_id": workspace_id,
+                                 "ident": ident.upper(),
+-                                "seq_id": int(seq_str),
++                                "seq_id": seq_id,
+                             },
+                         )
+                     ).first()
+@@ -738,13 +741,10 @@ class RealtimeHub:
+ 
+         Returns None if channel format is invalid, target does not exist, or principal lacks VIEW.
+         """
+-        if ":" not in channel:
+-            return None
+-
+-        kind, raw_id = channel.split(":", 1)
+-        raw_id = raw_id.strip()
+-        if not raw_id:
++        parsed = self._parse_channel_request(channel)
++        if parsed is None:
+             return None
++        kind, raw_id = parsed
+ 
+         result: tuple[str, uuid.UUID, str] | None = None
+         if kind == "workspace":
+@@ -775,7 +775,7 @@ class RealtimeHub:
+     @staticmethod
+     def _parse_channel_request(channel: str) -> tuple[str, str] | None:
+         """Split raw channel string into (kind, stripped_raw_id) or None if malformed."""
+-        if ":" not in channel:
++        if ":" not in channel or contains_lone_surrogates(channel):
+             return None
+         kind, raw_id = channel.split(":", 1)
+         raw_id = raw_id.strip()
+@@ -783,6 +783,16 @@ class RealtimeHub:
+             return None
+         return (kind, raw_id)
+ 
++    @staticmethod
++    def _parse_issue_sequence_id(seq_str: str) -> int | None:
++        """Parse ASCII positive 32-bit integer issue sequence ID, returning None if invalid."""
++        if not seq_str or not seq_str.isascii() or not seq_str.isdigit():
++            return None
++        seq_id = int(seq_str)
++        if seq_id < 1 or seq_id > MAX_PG_INT32:
++            return None
++        return seq_id
++
+     @staticmethod
+     def _try_parse_uuid(raw_id: str) -> uuid.UUID | None:
+         """Parse UUID string or return None."""
+@@ -934,9 +944,12 @@ class RealtimeHub:
+ 
+         if (issue_uuid := cls._try_parse_uuid(raw_id)) is not None:
+             buckets["pending_auth"][ch] = ("issue", issue_uuid)
+-        elif "-" in raw_id and raw_id.rsplit("-", 1)[1].isdigit():
+-            ident, seq_str = raw_id.rsplit("-", 1)
+-            buckets["issue_seq_keys"][ch] = (ident.upper(), int(seq_str), raw_id)
++        elif (
++            "-" in raw_id
++            and (seq_id := cls._parse_issue_sequence_id(raw_id.rsplit("-", 1)[1])) is not None
++        ):
++            ident = raw_id.rsplit("-", 1)[0]
++            buckets["issue_seq_keys"][ch] = (ident.upper(), seq_id, raw_id)
+         else:
+             buckets["issue_fallback_keys"][ch] = raw_id
+ 
+diff --git a/kanban/realtime/replay.py b/kanban/realtime/replay.py
+index 266d14f7..85da09c7 100644
+--- a/kanban/realtime/replay.py
++++ b/kanban/realtime/replay.py
+@@ -7,7 +7,7 @@ from __future__ import annotations
+ import json
+ import uuid
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, Final
+ 
+ from sqlalchemy import text
+ 
+@@ -16,6 +16,7 @@ from kanban.realtime.rls_filter import (
+     OutboxEventLike,
+     authorize_principal_objects,
+ )
++from kanban.security.scrubber import contains_lone_surrogates
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -26,6 +27,7 @@ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ __all__ = [
++    "MAX_PG_BIGINT",
+     "OutboxReplayer",
+     "ReplayResult",
+     "ReplayedEvent",
+@@ -33,6 +35,7 @@ __all__ = [
+ 
+ DEFAULT_MAX_REPLAY_EVENTS = 500
+ DEFAULT_RETENTION_MINUTES = 15
++MAX_PG_BIGINT: Final[int] = (1 << 63) - 1
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -260,6 +263,24 @@ class OutboxReplayer:
+             if target_id is None or target_id in authorized_targets
+         ]
+ 
++    @staticmethod
++    def _parse_cursor(last_event_id: str | int) -> int | None:
++        """Parse non-negative 64-bit integer replay cursor, or return None if invalid."""
++        if isinstance(last_event_id, bool):
++            return None
++        raw_cursor = str(last_event_id).strip()
++        if (
++            not raw_cursor
++            or contains_lone_surrogates(raw_cursor)
++            or not raw_cursor.isascii()
++            or not raw_cursor.isdigit()
++        ):
++            return None
++        last_seq = int(raw_cursor)
++        if last_seq < 0 or last_seq > MAX_PG_BIGINT:
++            return None
++        return last_seq
++
+     async def replay_events(
+         self,
+         session: AsyncSession,
+@@ -270,12 +291,8 @@ class OutboxReplayer:
+         last_event_id: str | int,
+     ) -> ReplayResult:
+         """Replay missed events for channels, filtering each event through current RLS."""
+-        try:
+-            last_seq = int(str(last_event_id).strip())
+-        except (ValueError, TypeError):
+-            return ReplayResult(resync_required=True, latest_event_id="0", events=[])
+-
+-        if last_seq < 0:
++        last_seq = self._parse_cursor(last_event_id)
++        if last_seq is None:
+             return ReplayResult(resync_required=True, latest_event_id="0", events=[])
+ 
+         channel_set = set(channels)
+diff --git a/kanban/tests/realtime/test_sec_rltime_006.py b/kanban/tests/realtime/test_sec_rltime_006.py
+new file mode 100644
+index 00000000..de2238e4
+--- /dev/null
++++ b/kanban/tests/realtime/test_sec_rltime_006.py
+@@ -0,0 +1,411 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-644 (SEC-RLTIME-006).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit / Bypass Closure (Unicode superscript/Arabic-Indic issue digits,
++   >64-bit BIGINT sequence/cursor overflow, JSON-escaped UTF-16 lone surrogates
++   in WS & SSE, and SSE post-register exception slot-leak prevention)
++3. Environment & Mode Compatibility Parity (standalone & production WS/SSE)
++4. Resource, Concurrency & Boundary Limits (exact 64-bit BIGINT boundaries and
++   16-slot exhaustion immunity on repeated SSE errors)
++"""
++
++from __future__ import annotations
++
++import json
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import text
++
++from database.session import RLSContext, RLSSessionFactory
++from kanban.api.sse import handle_sse_endpoint
++from kanban.api.ws import handle_ws_connection
++from kanban.app import create_app
++from kanban.realtime.hub import MAX_PG_INT32, WS_CLOSE_UNAUTHENTICATED, RealtimeHub
++from kanban.realtime.replay import MAX_PG_BIGINT, OutboxReplayer
++from kanban.settings import Settings
++from kanban.tests.realtime.conftest import (
++    AsyncSSETestClient,
++    AsyncWebSocketTestClient,
++    build_realtime_test_app,
++    create_auth_session,
++    create_realtime_test_fixtures,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++    from kanban.auth.sessions.service import SessionService
++
++
++def _build_ws_app(
++    factory: RLSSessionFactory,
++    service: SessionService,
++    *,
++    mode: str = "production",
++) -> tuple[Any, RealtimeHub]:
++    """Create FastAPI test app configured for WS & SSE validation tests."""
++    settings = Settings(
++        deployment_mode=mode,  # type: ignore[arg-type]
++        public_base_url="https://kanban.example",
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "testserver"}),
++    )
++    app = create_app(settings)
++    app.state.session_factory = factory
++    app.state.session_service = service
++    hub = RealtimeHub(
++        broker=None,
++        session_factory=factory,
++        session_service=service,
++        ping_interval_s=60.0,
++    )
++    app.state.realtime_hub = hub
++    return app, hub
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_006_authorized_happy_path_non_regression(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 1: Valid issue keys, clean Unicode, and valid BIGINT cursors work unchanged."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++    proj_id = fixtures["proj_id"]
++    issue_id = fixtures["issue_id"]
++
++    admin_ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++    async with factory.session(admin_ctx) as session:
++        seq0 = int(
++            (
++                await session.execute(
++                    text(
++                        "INSERT INTO outbox_events "
++                        "(topic, workspace_id, project_id, object_id, payload) "
++                        "VALUES ('issue.created', :ws_id, :pid, :oid, '{}'::jsonb) RETURNING seq"
++                    ),
++                    {"oid": issue_id, "pid": proj_id, "ws_id": ws_id},
++                )
++            ).scalar_one()
++        )
++        seq1 = int(
++            (
++                await session.execute(
++                    text(
++                        "INSERT INTO outbox_events "
++                        "(topic, workspace_id, project_id, object_id, payload) "
++                        "VALUES ('issue.updated', :ws_id, :pid, :oid, "
++                        '\'{"title":"\U0001f44d OK"}\'::jsonb) RETURNING seq'
++                    ),
++                    {"oid": issue_id, "pid": proj_id, "ws_id": ws_id},
++                )
++            ).scalar_one()
++        )
++        await session.commit()
++
++    app, _ = _build_ws_app(factory, session_service)
++    admin_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++
++    async with AsyncWebSocketTestClient(
++        app,
++        headers={
++            "Cookie": f"__Host-kb_session={admin_sess.cookie_val}",
++            "Origin": "https://kanban.example",
++        },
++    ) as ws:
++        # Valid human issue key + valid surrogate-free emoji req_id + valid cursor
++        await ws.send_text(
++            json.dumps(
++                {
++                    "op": "subscribe",
++                    "req_id": "ok-\U0001f44d",
++                    "channels": ["issue:KAN-1"],
++                    "last_event_id": str(seq0),
++                }
++            )
++        )
++        ack = await ws.receive_json()
++        assert ack == {
++            "channels": ["issue:KAN-1"],
++            "req_id": "ok-\U0001f44d",
++            "type": "subscribe_ack",
++        }
++
++        ev = await ws.receive_json()
++        assert ev["type"] == "event"
++        assert ev["event_id"] == str(seq1)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_006_rejects_unicode_digits_bigint_overflow_and_lone_surrogates(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 2a: Superscript/non-ASCII digits, >64-bit ints, and JSON surrogates fail closed."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++
++    app, hub = _build_ws_app(factory, session_service)
++    admin_ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++
++    # 1. Direct resolve_channel & OutboxReplayer defense against Unicode digits & BIGINT overflow
++    async with factory.session(admin_ctx) as session:
++        for hostile_chan in (
++            "issue:KAN-\u00b2",
++            "issue:KAN-\u0661\u0662\u0663",
++            "issue:KAN-99999999999999999999999",
++            f"issue:KAN-{MAX_PG_INT32 + 1}",
++            f"issue:KAN-{MAX_PG_BIGINT}",
++            "issue:KAN-0",
++            "issue:\ud800",
++        ):
++            assert await hub.resolve_channel(session, ws_id, admin_id, hostile_chan) is None
++
++        replayer = OutboxReplayer()
++        for bad_cursor in (
++            "\u00b2",
++            "99999999999999999999999",
++            str(MAX_PG_BIGINT + 1),
++            "1_0",
++            "\ud800",
++            True,
++        ):
++            res = await replayer.replay_events(
++                session,
++                workspace_id=ws_id,
++                principal_id=admin_id,
++                channels=[f"issue:{fixtures['issue_id']}"],
++                last_event_id=bad_cursor,
++            )
++            assert res.resync_required is True
++            assert res.events == []
++
++    # 2. WebSocket rejects JSON-escaped lone surrogates & raw surrogates without crashing loop
++    admin_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    async with AsyncWebSocketTestClient(
++        app,
++        headers={
++            "Cookie": f"__Host-kb_session={admin_sess.cookie_val}",
++            "Origin": "https://kanban.example",
++        },
++    ) as ws:
++        # 2a. JSON-escaped lone surrogate in channel name
++        await ws.send_text('{"op":"subscribe","req_id":"surr-1","channels":["issue:\\uD800"]}')
++        err1 = await ws.receive_json()
++        assert err1["type"] == "error"
++        assert err1["code"] == "INVALID_UTF8_SURROGATE"
++        assert err1["req_id"] == "surr-1"
++
++        # 2b. JSON-escaped lone surrogate in req_id must NOT be echoed back
++        await ws.send_text('{"op":"subscribe","req_id":"\\uDFFF","channels":["project:KAN"]}')
++        err2 = await ws.receive_json()
++        assert err2["type"] == "error"
++        assert err2["code"] == "INVALID_UTF8_SURROGATE"
++        assert "req_id" not in err2
++
++        # 2c. Raw lone surrogate string delivered directly in ASGI text payload
++        await ws.in_q.put({"text": '{"op":"ping","val":"\ud800"}', "type": "websocket.receive"})
++        err3 = await ws.receive_json()
++        assert err3["type"] == "error"
++        assert err3["code"] == "INVALID_UTF8_SURROGATE"
++
++        # 2d. Hostile superscript/overflow subscribe frames keep WS loop healthy
++        await ws.send_text(
++            json.dumps(
++                {
++                    "op": "subscribe",
++                    "req_id": "bad-seq",
++                    "channels": ["issue:KAN-\u00b2", "issue:KAN-99999999999999999999999"],
++                    "last_event_id": "99999999999999999999999",
++                }
++            )
++        )
++        sub_err1 = await ws.receive_json()
++        sub_err2 = await ws.receive_json()
++        assert sub_err1["code"] == "NOT_FOUND"
++        assert sub_err2["code"] == "NOT_FOUND"
++
++        # 2e. Legitimate subscribe after hostile frames still succeeds cleanly
++        await ws.send_text(
++            json.dumps(
++                {
++                    "op": "subscribe",
++                    "req_id": "after-hostile",
++                    "channels": ["project:KAN"],
++                    "last_event_id": str(MAX_PG_BIGINT),
++                }
++            )
++        )
++        ack = await ws.receive_json()
++        assert ack["type"] == "subscribe_ack"
++        assert ack["channels"] == ["project:KAN"]
++
++    # 3. Surrogate mcp_session header rejected before registration
++    closed_calls: list[tuple[int, str]] = []
++
++    class SurrogateHeaderWebSocket:
++        def __init__(self) -> None:
++            self.app = app
++            self.headers = {
++                "cookie": f"__Host-kb_session={admin_sess.cookie_val}",
++                "origin": "https://kanban.example",
++                "x-kb-mcp-session": "bad-\ud800",
++            }
++            self.query_params: dict[str, str] = {}
++
++        async def close(self, code: int = 1000, reason: str = "") -> None:
++            closed_calls.append((code, reason))
++
++    await handle_ws_connection(SurrogateHeaderWebSocket())  # type: ignore[arg-type]
++    assert closed_calls == [(WS_CLOSE_UNAUTHENTICATED, "INVALID_UTF8_SURROGATE")]
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_006_sse_surrogate_rejection_and_zero_slot_leak(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 2b & 4: /sse rejects lone surrogates (422) and never leaks connection slots."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++
++    app, hub = build_realtime_test_app(factory, session_service)
++    admin_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++
++    # 1. /sse rejects lone surrogates in query parameters / Last-Event-ID with 422 and 0 slots
++    fake_req = SimpleNamespace(
++        app=app,
++        headers={"cookie": f"__Host-kb_session={admin_sess.cookie_val}"},
++        query_params={"channels": "issue:\ud800", "last_event_id": "0"},
++    )
++    resp = await handle_sse_endpoint(fake_req)  # type: ignore[arg-type]
++    assert resp.status_code == 422
++    assert json.loads(bytes(resp.body))["code"] == "INVALID_UTF8_SURROGATE"
++    assert hub.active_connection_count == 0
++
++    fake_req_cursor = SimpleNamespace(
++        app=app,
++        headers={
++            "cookie": f"__Host-kb_session={admin_sess.cookie_val}",
++            "last-event-id": "\udfff",
++        },
++        query_params={"channels": "project:KAN"},
++    )
++    resp_cursor = await handle_sse_endpoint(fake_req_cursor)  # type: ignore[arg-type]
++    assert resp_cursor.status_code == 422
++    assert json.loads(bytes(resp_cursor.body))["code"] == "INVALID_UTF8_SURROGATE"
++    assert hub.active_connection_count == 0
++
++    # 2. Simulate unhandled DB exception inside /sse channel resolution (>16 times):
++    #    must unregister connection slot every time so valid /sse still connects!
++    class PostAuthFailFactory:
++        def __init__(self) -> None:
++            self.calls = 0
++
++        def session(self, ctx: RLSContext) -> Any:  # noqa: ANN401
++            self.calls += 1
++            if self.calls % 2 == 0:
++                msg = "simulated post-register channel resolve failure"
++                raise RuntimeError(msg)
++            return factory.session(ctx)
++
++    fail_app, fail_hub = _build_ws_app(factory, session_service)
++    fail_app.state.session_factory = PostAuthFailFactory()
++    for _ in range(20):
++        with pytest.raises(RuntimeError, match="simulated post-register"):
++            async with AsyncSSETestClient(
++                fail_app,
++                path="/sse?channels=project:KAN",
++                headers={"Cookie": f"__Host-kb_session={admin_sess.cookie_val}"},
++            ) as err_client:
++                assert err_client.status_code == 500
++        assert fail_hub.active_connection_count == 0
++
++    # 3. After 20 post-register failures, a valid SSE connection succeeds (no slot leak!)
++    fail_app.state.session_factory = factory
++    async with AsyncSSETestClient(
++        fail_app,
++        path="/sse?channels=project:KAN",
++        headers={"Cookie": f"__Host-kb_session={admin_sess.cookie_val}"},
++    ) as ok_sse:
++        assert ok_sse.status_code == 200
++        assert fail_hub.active_connection_count == 1
++    assert fail_hub.active_connection_count == 0
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_006_mode_parity_and_bigint_boundaries(
++    pg_worker_db: AsyncEngine,
++    session_service: SessionService,
++) -> None:
++    """Case 3 & 4: Standalone/production parity and exact 32-bit/64-bit integer boundaries."""
++    # Exact _parse_issue_sequence_id boundary checks (PostgreSQL int4 sequence_id)
++    assert RealtimeHub._parse_issue_sequence_id("1") == 1  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id(str(MAX_PG_INT32)) == MAX_PG_INT32  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id(str(MAX_PG_INT32 + 1)) is None  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id(str(MAX_PG_BIGINT)) is None  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id("0") is None  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id("\u00b2") is None  # noqa: SLF001
++    assert RealtimeHub._parse_issue_sequence_id("") is None  # noqa: SLF001
++
++    factory = RLSSessionFactory(pg_worker_db)
++    fixtures = await create_realtime_test_fixtures(factory)
++    ws_id = fixtures["ws_id"]
++    admin_id = fixtures["admin_id"]
++
++    # Standalone mode parity for WS + SSE
++    app_std, _ = _build_ws_app(factory, session_service, mode="standalone")
++    admin_sess = await create_auth_session(
++        factory, session_service, principal_id=admin_id, workspace_id=ws_id
++    )
++    async with AsyncWebSocketTestClient(
++        app_std,
++        headers={
++            "Cookie": f"__Host-kb_session={admin_sess.cookie_val}",
++            "Origin": "http://localhost:5173",
++        },
++    ) as ws:
++        await ws.send_text(
++            json.dumps(
++                {
++                    "op": "subscribe",
++                    "req_id": "std-edge",
++                    "channels": [
++                        "issue:KAN-1",
++                        f"issue:KAN-{MAX_PG_INT32}",
++                        f"issue:KAN-{MAX_PG_BIGINT}",
++                    ],
++                    "last_event_id": str(MAX_PG_BIGINT),
++                }
++            )
++        )
++        err_max32 = await ws.receive_json()
++        err_max64 = await ws.receive_json()
++        assert err_max32["code"] == "NOT_FOUND"
++        assert err_max64["code"] == "NOT_FOUND"
++        ack = await ws.receive_json()
++        assert ack["type"] == "subscribe_ack"
++        assert ack["channels"] == ["issue:KAN-1"]
++
++    async with AsyncSSETestClient(
++        app_std,
++        path=f"/sse?channels=issue:KAN-1,issue:KAN-0&last_event_id={MAX_PG_BIGINT}",
++        headers={"Cookie": f"__Host-kb_session={admin_sess.cookie_val}"},
++    ) as sse:
++        assert sse.status_code == 200
