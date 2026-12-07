@@ -14,6 +14,7 @@ from kanban.security.permissions import Capability
 from kanban.services.mentions import extract_mentions, resolve_mentions
 from kanban.tests.security.helpers import (
     add_acl_entry,
+    add_role_binding,
     create_project,
     create_registered_object,
     create_user,
@@ -93,9 +94,12 @@ async def test_resolve_mentions_access_boundaries_and_enumeration(db_session: As
     ws1_id = await create_workspace(db_session, name="Workspace 1")
     ws2_id = await create_workspace(db_session, name="Workspace 2")
 
-    # Users in Workspace 1
+    # Users in Workspace 1 (workspace admin and member lacking issue VIEW)
     adam_id = await create_user(db_session, ws1_id, handle="@adam", display_name="Adam Outler")
     maya_id = await create_user(db_session, ws1_id, handle="@maya", display_name="Maya Lin")
+    await add_role_binding(
+        db_session, ws1_id, adam_id, role="WORKSPACE_ADMIN", scope_type="workspace"
+    )
 
     # User in Workspace 2 (outside boundary)
     _ = await create_user(db_session, ws2_id, handle="@other", display_name="Other User")
