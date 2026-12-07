@@ -1,0 +1,59 @@
+{
+  "ticket": "KAN-705",
+  "security_id": "SEC-AUTH-012",
+  "cwe": "CWE-755",
+  "contracts": {
+    "oauth_authorize_decision_allowed_project_id": {
+      "authorized_all": {
+        "allowed_project_id": "__ALL__",
+        "response_status": 302,
+        "scope_tier": "workspace",
+        "allowed_projects": null
+      },
+      "authorized_project_uuid": {
+        "allowed_project_id": "01950000-0000-7000-8000-000000000001",
+        "response_status": 302,
+        "scope_tier": "project",
+        "allowed_projects": ["01950000-0000-7000-8000-000000000001"]
+      },
+      "malformed_uuid_rejected": {
+        "allowed_project_id": "not-a-uuid",
+        "response_status": 400,
+        "response_body": {
+          "error": "invalid_request",
+          "error_description": "Invalid allowed_project_id UUID"
+        }
+      }
+    },
+    "rfc8693_token_exchange_policy_id": {
+      "malformed_uuid_rejected": {
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "policy_id": "not-a-uuid",
+        "response_status": 400,
+        "response_body": {
+          "error": "invalid_request",
+          "error_description": "Invalid policy_id UUID"
+        }
+      }
+    },
+    "introspect_subject_token": {
+      "malformed_allowed_projects_rejected": {
+        "claims_sample": {
+          "allowed_projects": ["01950000-0000-7000-8000-000000000001", "not-a-uuid"]
+        },
+        "result": {
+          "active": false
+        }
+      },
+      "malformed_workload_allowed_project_ids_rejected": {
+        "claims_sample": {
+          "token_kind": "workload",
+          "allowed_project_ids": ["not-a-uuid"]
+        },
+        "result": {
+          "active": false
+        }
+      }
+    }
+  }
+}
