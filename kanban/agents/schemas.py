@@ -90,6 +90,31 @@ class AgentDefinitionCreate(BaseModel):
                 detail=msg,
             )
 
+    def _validate_cli_selection(self) -> None:
+        """Enforce BINARY_ALLOWLIST and validate_cli_args when CLI settings are supplied."""
+        if not self.cli_binary_allowlist_id:
+            msg = "cli_binary_allowlist_id is required when cli_args is configured"
+            raise ProblemException(
+                code="CLI_BINARY_NOT_ALLOWLISTED",
+                status=422,
+                title="Binary Not Allowlisted",
+                detail=msg,
+            )
+        if self.cli_binary_allowlist_id not in BINARY_ALLOWLIST:
+            msg = f"Binary identifier {self.cli_binary_allowlist_id!r} is not in allowlist"
+            raise ProblemException(
+                code="CLI_BINARY_NOT_ALLOWLISTED",
+                status=422,
+                title="Binary Not Allowlisted",
+                detail=msg,
+            )
+        try:
+            validate_cli_args(self.cli_binary_allowlist_id, self.cli_args)
+        except CliPolicyError as exc:
+            raise ProblemException(
+                code=exc.code, status=exc.status, title="CLI Policy Violation", detail=exc.detail
+            ) from exc
+
     def _validate_cli_pipe(self) -> None:
         """Validate cli_pipe harness fields and run CLI policy."""
         if not self.cli_binary_allowlist_id:
@@ -108,20 +133,19 @@ class AgentDefinitionCreate(BaseModel):
                 title="Harness Fields Invalid",
                 detail=msg,
             )
-        if self.cli_binary_allowlist_id not in BINARY_ALLOWLIST:
-            msg = f"Binary identifier {self.cli_binary_allowlist_id!r} is not in allowlist"
+        self._validate_cli_selection()
+
+    def _validate_remote_runner(self) -> None:
+        """Validate remote_runner harness pool slug and optional CLI binary/args policy."""
+        if not self.remote_runner_pool_slug:
             raise ProblemException(
-                code="CLI_BINARY_NOT_ALLOWLISTED",
+                code="HARNESS_FIELDS_INVALID",
                 status=422,
-                title="Binary Not Allowlisted",
-                detail=msg,
+                title="Harness Fields Invalid",
+                detail="remote_runner harness requires remote_runner_pool_slug",
             )
-        try:
-            validate_cli_args(self.cli_binary_allowlist_id, self.cli_args)
-        except CliPolicyError as exc:
-            raise ProblemException(
-                code=exc.code, status=exc.status, title="CLI Policy Violation", detail=exc.detail
-            ) from exc
+        if self.cli_binary_allowlist_id is not None or self.cli_args:
+            self._validate_cli_selection()
 
     def _validate_system_instructions(self) -> None:
         """Validate system_instructions_md length and canonical normalization."""
@@ -168,13 +192,8 @@ class AgentDefinitionCreate(BaseModel):
             self._validate_in_app_sdk()
         elif self.harness_kind == "cli_pipe":
             self._validate_cli_pipe()
-        elif not self.remote_runner_pool_slug:
-            raise ProblemException(
-                code="HARNESS_FIELDS_INVALID",
-                status=422,
-                title="Harness Fields Invalid",
-                detail="remote_runner harness requires remote_runner_pool_slug",
-            )
+        else:
+            self._validate_remote_runner()
 
         self._validate_system_instructions()
         return self

@@ -1,0 +1,980 @@
+diff --git a/agent/harnesses/remote_runner.py b/agent/harnesses/remote_runner.py
+index 80c6a2f4..a222a67d 100644
+--- a/agent/harnesses/remote_runner.py
++++ b/agent/harnesses/remote_runner.py
+@@ -12,6 +12,7 @@ import uuid
+ from typing import TYPE_CHECKING, Any
+ 
+ from agent.gates.worker import Harness, HarnessRegistry
++from kanban.agents.cli_policy import assert_runtime_argv
+ from kanban.runners.hub import (
+     RunnerWssHub,
+     get_global_hub,
+@@ -90,9 +91,15 @@ class RemoteRunnerHarness(Harness):
+         timeout_ms = _get_field("timeout_ms", 60_000)
+         timeout_s = float(timeout_ms) / 1000.0
+ 
++        cli_binary_id = _get_field("cli_binary_allowlist_id")
+         cli_args = _get_field("cli_args_json")
+         if cli_args is None:
+             cli_args = _get_field("cli_args", [])
++        cli_args_list = list(cli_args) if isinstance(cli_args, (list, tuple)) else []
++        if cli_binary_id is not None or cli_args_list:
++            assert_runtime_argv(
++                {"cli_binary_allowlist_id": cli_binary_id, "cli_args_json": cli_args_list}
++            )
+ 
+         mcp_tools = _get_field("mcp_allowed_tools", [])
+ 
+@@ -100,7 +107,7 @@ class RemoteRunnerHarness(Harness):
+             "harness_mode": "remote_runner",
+             "harness_kind": (
+                 "cli_pipe"
+-                if _get_field("cli_binary_allowlist_id")
++                if cli_binary_id
+                 else (
+                     _get_field("harness_kind")
+                     if _get_field("harness_kind") != "remote_runner"
+@@ -109,8 +116,8 @@ class RemoteRunnerHarness(Harness):
+             ),
+             "provider_kind": _get_field("provider_kind"),
+             "model_id": _get_field("model_id"),
+-            "cli_binary_allowlist_id": _get_field("cli_binary_allowlist_id"),
+-            "cli_args": list(cli_args) if isinstance(cli_args, (list, tuple)) else [],
++            "cli_binary_allowlist_id": cli_binary_id,
++            "cli_args": cli_args_list,
+             "repo_access_mode": (
+                 "none" if is_validation_probe else _get_field("repo_access_mode", "none")
+             ),
+diff --git a/agent/tests/harnesses/test_remote_runner_harness.py b/agent/tests/harnesses/test_remote_runner_harness.py
+index bbb15330..627e11a0 100644
+--- a/agent/tests/harnesses/test_remote_runner_harness.py
++++ b/agent/tests/harnesses/test_remote_runner_harness.py
+@@ -160,7 +160,7 @@ async def test_harness_run_dispatches_with_mapped_spec() -> None:
+         "remote_runner_pool_slug": "gpu-fast",
+         "provider_kind": "custom",
+         "model_id": "model-v1",
+-        "cli_binary_allowlist_id": "cli-1",
++        "cli_binary_allowlist_id": "agy",
+         "cli_args_json": ["--verbose"],
+         "repo_access_mode": "read-only",
+         "mcp_allowed_tools": ["search", "fetch"],
+@@ -309,13 +309,13 @@ async def test_remote_runner_harness_variations_and_branches() -> None:
+         workspace_id=uuid.uuid4(),
+         remote_runner_pool_slug="object-pool",
+         timeout_ms=None,
+-        cli_args=["--obj-arg"],
++        cli_args=["-p"],
+         mcp_allowed_tools=["read_ticket"],
+         repo_access_mode="ro_vfs_mount",
+         system_instructions_md="Follow all invariants.",
+         provider_kind=None,
+         model_id=None,
+-        cli_binary_allowlist_id=None,
++        cli_binary_allowlist_id="agy",
+     )
+     ctx_str = DummyContext(
+         ephemeral_token="kb_agt_eph_plaintext_string",  # noqa: S106
+diff --git a/agent/tests/test_sec_agent_008.py b/agent/tests/test_sec_agent_008.py
+new file mode 100644
+index 00000000..39b5a194
+--- /dev/null
++++ b/agent/tests/test_sec_agent_008.py
+@@ -0,0 +1,268 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Agent-layer runtime & FixtureLLMProvider suite for KAN-722 / SEC-AGENT-008."""
++
++from __future__ import annotations
++
++import asyncio
++import uuid
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++
++import pytest
++
++from agent.harnesses.remote_runner import RemoteRunnerHarness
++from agent.providers.base import ToolCallRequest, ToolDefinition
++from agent.testing.fixtures import Cassette, FixtureLLMProvider
++from kanban.agents.cli_policy import CliPolicyError
++
++if TYPE_CHECKING:
++    from agent.context.transition_context import RenderedContext
++
++
++class _FakeCollector:
++    def __init__(self) -> None:
++        self.harness_kind: str = ""
++        self.harness_metadata: dict[str, object] = {}
++        self.tool_calls: list[dict[str, object]] = []
++        self.streams: list[tuple[str, str]] = []
++        self.outcomes: list[tuple[str, bool, str | None]] = []
++
++    def record_tool_call(self, **kwargs: object) -> None:
++        self.tool_calls.append(kwargs)
++
++    def record_stream(self, stream: str, data: str) -> None:
++        self.streams.append((stream, data))
++
++    def set_outcome(
++        self,
++        outcome: str,
++        *,
++        is_partial: bool = False,
++        error_code: str | None = None,
++    ) -> None:
++        self.outcomes.append((outcome, is_partial, error_code))
++
++
++class _FakeHub:
++    def __init__(
++        self,
++        *,
++        response: bytes = b'{"schema":"kb-transition-verdict/v1","decision":"approve"}',
++        fail_exc: Exception | None = None,
++        events: list[dict[str, Any]] | None = None,
++    ) -> None:
++        self.dispatches: list[dict[str, Any]] = []
++        self.cancellations: list[str] = []
++        self._response = response
++        self._fail_exc = fail_exc
++        self._events = events or []
++
++    def get_job_tool_events(self, job_id: str) -> list[dict[str, Any]]:
++        _ = job_id
++        return list(self._events)
++
++    async def dispatch_job(
++        self,
++        *,
++        workspace_id: uuid.UUID,
++        pool_slug: str,
++        job_spec: dict[str, Any],
++        timeout_s: float,
++    ) -> bytes:
++        self.dispatches.append(
++            {
++                "workspace_id": workspace_id,
++                "pool_slug": pool_slug,
++                "job_spec": job_spec,
++                "timeout_s": timeout_s,
++            }
++        )
++        if self._fail_exc is not None:
++            raise self._fail_exc
++        return self._response
++
++    async def cancel_job(self, job_id: str, *, reason: str = "") -> None:
++        self.cancellations.append(f"{job_id}:{reason}")
++
++
++def _dummy_ctx(
++    ws_id: uuid.UUID | None = None,
++    collector: _FakeCollector | None = None,
++) -> RenderedContext:
++    return SimpleNamespace(  # type: ignore[return-value]
++        yaml_bytes=b"issue_key: KAN-722\n",
++        ephemeral_token=b"kb_agt_eph_sec008",
++        workspace_id=ws_id or uuid.uuid4(),
++        execution_id=f"exec-{uuid.uuid4()}",
++        repo_context=None,
++        transcript_collector=collector,
++    )
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_008_fixture_provider_parity() -> None:
++    """Offline FixtureLLMProvider tool probe remains functional under SEC-AGENT-008."""
++    cas = Cassette.model_validate(
++        {
++            "cassette_version": 1,
++            "matcher": {},
++            "tool_script": [
++                {
++                    "call": {
++                        "tool": "kanban_validation_ping",
++                        "args": {"echo_nonce": "sec-008", "probe_status": "ready"},
++                    }
++                }
++            ],
++        }
++    )
++    probe = await FixtureLLMProvider(cas).probe_tool_call(
++        ToolCallRequest(
++            model="fixture-model",
++            prompt="ping",
++            tools=(
++                ToolDefinition(
++                    name="kanban_validation_ping",
++                    description="ping",
++                    parameters={"type": "object", "properties": {"echo_nonce": {"type": "string"}}},
++                ),
++            ),
++        )
++    )
++    assert probe.tool_calls[0].arguments["echo_nonce"] == "sec-008"
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_008_harness_runtime_argv_and_attached_short_flags_blocked() -> None:
++    """RemoteRunnerHarness.run blocks tampered CLI payloads before hub dispatch."""
++    hub = _FakeHub()
++    harness = RemoteRunnerHarness(hub=hub)  # type: ignore[arg-type]
++    ctx = _dummy_ctx()
++
++    for bad_def in (
++        {"remote_runner_pool_slug": "p", "cli_binary_allowlist_id": "python3", "cli_args": ["-c"]},
++        {"remote_runner_pool_slug": "p", "cli_binary_allowlist_id": None, "cli_args": ["-p"]},
++        {
++            "remote_runner_pool_slug": "p",
++            "cli_binary_allowlist_id": "codex",
++            "cli_args_json": ["exec", "-s", "read-only", "-", "-sdanger-full-access"],
++        },
++        {
++            "remote_runner_pool_slug": "p",
++            "cli_binary_allowlist_id": "gemini-cli",
++            "cli_args_json": ["-p", "-y"],
++        },
++    ):
++        with pytest.raises(CliPolicyError):
++            await harness.run(ctx, bad_def)
++
++    assert len(hub.dispatches) == 0
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_008_validation_probe_mode_parity() -> None:
++    """validation_probe remote_runner mode enforces argv policy and runs cleanly when valid."""
++    hub = _FakeHub()
++    harness = RemoteRunnerHarness(hub=hub)  # type: ignore[arg-type]
++    ctx = _dummy_ctx()
++
++    out = await harness.run(
++        ctx,
++        {
++            "remote_runner_pool_slug": "probe-pool",
++            "cli_binary_allowlist_id": "gemini-cli",
++            "cli_args_json": ["-p"],
++        },
++        execution_mode="validation_probe",
++    )
++    assert b"approve" in out
++    assert hub.dispatches[0]["job_spec"]["agent_spec"]["execution_mode"] == "validation_probe"
++    assert hub.dispatches[0]["job_spec"]["agent_spec"]["harness_kind"] == "cli_pipe"
++
++    with pytest.raises(CliPolicyError, match="BANNED_CLI_FLAG"):
++        await harness.run(
++            ctx,
++            {
++                "remote_runner_pool_slug": "probe-pool",
++                "cli_binary_allowlist_id": "gemini-cli",
++                "cli_args_json": ["-p", "--approval-mode=yolo"],
++            },
++            execution_mode="validation_probe",
++        )
++    assert len(hub.dispatches) == 1
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_008_concurrent_harness_dispatches() -> None:
++    """Concurrent RemoteRunnerHarness dispatches enforce CLI policy independently."""
++    hub = _FakeHub()
++    harness = RemoteRunnerHarness(hub=hub)  # type: ignore[arg-type]
++    good_a = harness.run(
++        _dummy_ctx(),
++        {
++            "remote_runner_pool_slug": "p-a",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args_json": ["-p"],
++        },
++    )
++    bad_b = harness.run(
++        _dummy_ctx(),
++        {
++            "remote_runner_pool_slug": "p-b",
++            "cli_binary_allowlist_id": "claude-code",
++            "cli_args_json": ["-p", "--permission-mode=bypassPermissions"],
++        },
++    )
++    res_a, res_b = await asyncio.gather(good_a, bad_b, return_exceptions=True)
++    assert isinstance(res_a, bytes)
++    assert isinstance(res_b, CliPolicyError)
++    assert len(hub.dispatches) == 1
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_008_stop_event_and_collector_telemetry() -> None:
++    """Stop-event completion, empty output, and collector event forwarding stay intact."""
++    event_sample = [{"call_id": "c1", "tool_name": "kanban_read", "status": "ok"}]
++    collector_ok = _FakeCollector()
++    hub_ok = _FakeHub(events=event_sample)
++    harness_ok = RemoteRunnerHarness(hub=hub_ok)  # type: ignore[arg-type]
++    never_set = asyncio.Event()
++    out = await harness_ok.run(
++        _dummy_ctx(collector=collector_ok),
++        {
++            "workspace_id": str(uuid.uuid4()),
++            "remote_runner_pool_slug": "probe-pool",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args_json": ["-p"],
++        },
++        stop_event=never_set,
++        execution_mode="validation_probe",
++    )
++    assert b"approve" in out
++    assert len(collector_ok.tool_calls) == 1
++    assert collector_ok.outcomes == [("completed", False, None)]
++
++    # Empty response with collector skips stdout stream recording cleanly
++    collector_empty = _FakeCollector()
++    hub_empty = _FakeHub(response=b"")
++    out_empty = await RemoteRunnerHarness(hub=hub_empty).run(  # type: ignore[arg-type]
++        _dummy_ctx(collector=collector_empty),
++        {"remote_runner_pool_slug": "probe-pool"},
++    )
++    assert out_empty == b""
++    assert collector_empty.streams == []
++
++    # Dispatch error with collector records partial tool events and timed_out outcome
++    collector_err = _FakeCollector()
++    hub_err = _FakeHub(fail_exc=TimeoutError("hub timeout"), events=event_sample)
++    with pytest.raises(TimeoutError):
++        await RemoteRunnerHarness(hub=hub_err).run(  # type: ignore[arg-type]
++            _dummy_ctx(collector=collector_err),
++            {"remote_runner_pool_slug": "probe-pool"},
++        )
++    assert len(collector_err.tool_calls) == 1
++    assert collector_err.outcomes == [("timed_out", True, "TimeoutError")]
++
++    await hub_ok.cancel_job("j1", reason="cleanup")
++    assert hub_ok.cancellations == ["j1:cleanup"]
+diff --git a/kanban/agents/cli_policy.py b/kanban/agents/cli_policy.py
+index 84e82316..2fbde036 100644
+--- a/kanban/agents/cli_policy.py
++++ b/kanban/agents/cli_policy.py
+@@ -17,8 +17,20 @@ BANNED_FLAGS: Final[frozenset[str]] = frozenset(
+         "--yolo",
+         "--dangerously-bypass-approvals-and-sandbox",
+         "--dangerously-skip-permissions",
++        "--allow-dangerously-skip-permissions",
+         "--full-auto",
+         "--allow-all-tools",
++        "--approval-mode",
++        "--permission-mode",
++        "--mcp-config",
++        "--add-dir",
++        "--ask-for-approval",
++        "--bypass-sandbox",
++        "--no-sandbox",
++        "--auto-approve",
++        "--accept-edits",
++        "-y",
++        "--yes",
+     }
+ )
+ 
+@@ -31,7 +43,50 @@ BINARY_ALLOWLIST: Final[Mapping[str, str]] = MappingProxyType(
+     }
+ )
+ 
++ALLOWED_FLAGS_BY_BINARY: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
++    {
++        "agy": frozenset(
++            {"-p", "--prompt", "--model", "-m", "--verbose", "--output-format", "--json"}
++        ),
++        "codex": frozenset(
++            {"--model", "-m", "--output-schema", "--json", "--color", "--skip-git-repo-check"}
++        ),
++        "gemini-cli": frozenset(
++            {"-p", "--prompt", "-m", "--model", "-o", "--output-format", "-d", "--debug"}
++        ),
++        "claude-code": frozenset(
++            {
++                "-p",
++                "--print",
++                "--model",
++                "--output-format",
++                "--verbose",
++                "--max-turns",
++                "--json-schema",
++            }
++        ),
++    }
++)
++
++_VALUE_FLAGS: Final[frozenset[str]] = frozenset(
++    {
++        "--prompt",
++        "--model",
++        "-m",
++        "--output-format",
++        "-o",
++        "--output-schema",
++        "--color",
++        "--max-turns",
++        "--json-schema",
++    }
++)
++
+ CODEX_PINNED_PREFIX: Final[tuple[str, ...]] = ("exec", "-s", "read-only", "-")
++_CODEX_OVERRIDE_PREFIXES: Final[tuple[str, ...]] = ("-s", "-c", "-p", "-a")
++_CODEX_OVERRIDE_FLAGS: Final[frozenset[str]] = frozenset(
++    {"--sandbox", "--config", "--profile", "--ask-for-approval", "--add-dir", "--cd"}
++)
+ 
+ _MAX_CLI_ARGS: Final[int] = 32
+ _MIN_ARG_BYTES: Final[int] = 1
+@@ -63,8 +118,8 @@ class AgentRecordProtocol(Protocol):
+     cli_args_json: object
+ 
+ 
+-def _validate_single_arg(index: int, arg: object) -> str:
+-    """Validate a single CLI argument element."""
++def _validate_single_arg(index: int, arg: object, *, binary_id: str | None = None) -> str:
++    """Validate a single CLI argument element and enforce per-binary flag allowlists."""
+     if not isinstance(arg, str):
+         msg = f"Argument at index {index} must be a string (got {type(arg).__name__})"
+         raise CliPolicyError(code="CLI_ARGS_INVALID", detail=msg)
+@@ -90,9 +145,32 @@ def _validate_single_arg(index: int, arg: object) -> str:
+         msg = f"Argument at index {index} ({arg!r}) violates banned CLI flag policy"
+         raise CliPolicyError(code="BANNED_CLI_FLAG", detail=msg)
+ 
++    if (
++        binary_id is not None
++        and folded.startswith("-")
++        and not (binary_id == "codex" and index < len(CODEX_PINNED_PREFIX))
++    ):
++        allowed = ALLOWED_FLAGS_BY_BINARY.get(binary_id, frozenset())
++        if "=" in folded:
++            flag_name, _ = folded.split("=", 1)
++            is_allowed = flag_name in allowed and flag_name in _VALUE_FLAGS
++        else:
++            is_allowed = folded in allowed
++        if not is_allowed and not (binary_id == "codex" and _is_codex_sandbox_override(folded)):
++            msg = f"Flag {arg!r} at index {index} is not allowlisted for binary {binary_id!r}"
++            raise CliPolicyError(code="BANNED_CLI_FLAG", detail=msg)
++
+     return arg
+ 
+ 
++def _is_codex_sandbox_override(folded_arg: str) -> bool:
++    if not folded_arg.startswith("-"):
++        return False
++    if folded_arg.startswith(_CODEX_OVERRIDE_PREFIXES):
++        return True
++    return folded_arg.split("=", 1)[0] in _CODEX_OVERRIDE_FLAGS
++
++
+ def _validate_codex_sandbox(args: list[str]) -> None:
+     """Assert codex starts with pinned prefix and contains no sandbox overrides."""
+     pinned_len = len(CODEX_PINNED_PREFIX)
+@@ -102,14 +180,7 @@ def _validate_codex_sandbox(args: list[str]) -> None:
+ 
+     for sub_index, sub_arg in enumerate(args[pinned_len:], start=pinned_len):
+         sub_folded = sub_arg.casefold()
+-        if sub_folded in (
+-            "-s",
+-            "--sandbox",
+-            "-c",
+-            "--config",
+-            "-p",
+-            "--profile",
+-        ) or sub_folded.startswith(("--sandbox=", "--config=", "--profile=")):
++        if _is_codex_sandbox_override(sub_folded):
+             msg = (
+                 f"codex argument at index {sub_index} ({sub_arg!r}) attempts "
+                 "to override sandbox mode or profile"
+@@ -123,9 +194,10 @@ def validate_cli_args(binary_id: str, args: Sequence[str]) -> ValidatedArgv:
+     Enforces:
+     - Binary allowlist membership (CLI_BINARY_NOT_ALLOWLISTED).
+     - Max 32 arguments, each 1..256 UTF-8 bytes, no NUL/CR/LF (CLI_ARGS_INVALID).
+-    - Casefolded banned flag matching, <banned>=, and --dangerously (BANNED_CLI_FLAG).
+-    - Pinned ('exec', '-s', 'read-only', '-') prefix for codex, with no subsequent -s,
+-      --sandbox, -c, --config, -p, or --profile overrides (CODEX_SANDBOX_OVERRIDE).
++    - Casefolded banned flag matching, <banned>=, --dangerously, and per-binary flag
++      allowlists blocking attached short flags and approval bypasses (BANNED_CLI_FLAG).
++    - Pinned ('exec', '-s', 'read-only', '-') prefix for codex, with no subsequent -s*,
++      --sandbox*, -c*, --config*, -p*, --profile*, -a*, --add-dir* overrides.
+ 
+     Returns ValidatedArgv containing an immutable tuple: (binary_path, *args).
+     """
+@@ -137,7 +209,9 @@ def validate_cli_args(binary_id: str, args: Sequence[str]) -> ValidatedArgv:
+         msg = f"Argument count {len(args)} exceeds maximum limit of {_MAX_CLI_ARGS}"
+         raise CliPolicyError(code="CLI_ARGS_INVALID", detail=msg)
+ 
+-    validated_args = [_validate_single_arg(i, arg) for i, arg in enumerate(args)]
++    validated_args = [
++        _validate_single_arg(i, arg, binary_id=binary_id) for i, arg in enumerate(args)
++    ]
+ 
+     if binary_id == "codex":
+         _validate_codex_sandbox(validated_args)
+diff --git a/kanban/agents/schemas.py b/kanban/agents/schemas.py
+index a3306bb6..32ef0795 100644
+--- a/kanban/agents/schemas.py
++++ b/kanban/agents/schemas.py
+@@ -90,6 +90,31 @@ class AgentDefinitionCreate(BaseModel):
+                 detail=msg,
+             )
+ 
++    def _validate_cli_selection(self) -> None:
++        """Enforce BINARY_ALLOWLIST and validate_cli_args when CLI settings are supplied."""
++        if not self.cli_binary_allowlist_id:
++            msg = "cli_binary_allowlist_id is required when cli_args is configured"
++            raise ProblemException(
++                code="CLI_BINARY_NOT_ALLOWLISTED",
++                status=422,
++                title="Binary Not Allowlisted",
++                detail=msg,
++            )
++        if self.cli_binary_allowlist_id not in BINARY_ALLOWLIST:
++            msg = f"Binary identifier {self.cli_binary_allowlist_id!r} is not in allowlist"
++            raise ProblemException(
++                code="CLI_BINARY_NOT_ALLOWLISTED",
++                status=422,
++                title="Binary Not Allowlisted",
++                detail=msg,
++            )
++        try:
++            validate_cli_args(self.cli_binary_allowlist_id, self.cli_args)
++        except CliPolicyError as exc:
++            raise ProblemException(
++                code=exc.code, status=exc.status, title="CLI Policy Violation", detail=exc.detail
++            ) from exc
++
+     def _validate_cli_pipe(self) -> None:
+         """Validate cli_pipe harness fields and run CLI policy."""
+         if not self.cli_binary_allowlist_id:
+@@ -108,20 +133,19 @@ class AgentDefinitionCreate(BaseModel):
+                 title="Harness Fields Invalid",
+                 detail=msg,
+             )
+-        if self.cli_binary_allowlist_id not in BINARY_ALLOWLIST:
+-            msg = f"Binary identifier {self.cli_binary_allowlist_id!r} is not in allowlist"
++        self._validate_cli_selection()
++
++    def _validate_remote_runner(self) -> None:
++        """Validate remote_runner harness pool slug and optional CLI binary/args policy."""
++        if not self.remote_runner_pool_slug:
+             raise ProblemException(
+-                code="CLI_BINARY_NOT_ALLOWLISTED",
++                code="HARNESS_FIELDS_INVALID",
+                 status=422,
+-                title="Binary Not Allowlisted",
+-                detail=msg,
++                title="Harness Fields Invalid",
++                detail="remote_runner harness requires remote_runner_pool_slug",
+             )
+-        try:
+-            validate_cli_args(self.cli_binary_allowlist_id, self.cli_args)
+-        except CliPolicyError as exc:
+-            raise ProblemException(
+-                code=exc.code, status=exc.status, title="CLI Policy Violation", detail=exc.detail
+-            ) from exc
++        if self.cli_binary_allowlist_id is not None or self.cli_args:
++            self._validate_cli_selection()
+ 
+     def _validate_system_instructions(self) -> None:
+         """Validate system_instructions_md length and canonical normalization."""
+@@ -168,13 +192,8 @@ class AgentDefinitionCreate(BaseModel):
+             self._validate_in_app_sdk()
+         elif self.harness_kind == "cli_pipe":
+             self._validate_cli_pipe()
+-        elif not self.remote_runner_pool_slug:
+-            raise ProblemException(
+-                code="HARNESS_FIELDS_INVALID",
+-                status=422,
+-                title="Harness Fields Invalid",
+-                detail="remote_runner harness requires remote_runner_pool_slug",
+-            )
++        else:
++            self._validate_remote_runner()
+ 
+         self._validate_system_instructions()
+         return self
+diff --git a/kanban/agents/service.py b/kanban/agents/service.py
+index bbcad82b..33dce5c0 100644
+--- a/kanban/agents/service.py
++++ b/kanban/agents/service.py
+@@ -74,8 +74,8 @@ def _serialize(agent: AgentDefinition) -> AgentDefinitionResponse:
+ 
+ 
+ def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) -> None:
+-    """Validate CLI arguments when modifying cli_pipe agent."""
+-    if agent.harness_kind != "cli_pipe":
++    """Validate CLI arguments when modifying cli_pipe or remote_runner agent."""
++    if agent.harness_kind not in ("cli_pipe", "remote_runner"):
+         return
+     target_bin = (
+         patch.cli_binary_allowlist_id
+@@ -83,9 +83,9 @@ def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) ->
+         else agent.cli_binary_allowlist_id
+     )
+     target_args = patch.cli_args if patch.cli_args is not None else agent.cli_args_json
+-    if target_bin:
++    if agent.harness_kind == "cli_pipe" or target_bin is not None or bool(target_args):
+         try:
+-            validate_cli_args(target_bin, target_args)
++            validate_cli_args(target_bin or "", target_args or [])
+         except CliPolicyError as exc:
+             raise ProblemException(
+                 code=exc.code,
+@@ -95,6 +95,13 @@ def _validate_patch_cli(agent: AgentDefinition, patch: AgentDefinitionPatch) ->
+             ) from exc
+ 
+ 
++def _resolved_audit_argv(agent: AgentDefinition) -> list[str]:
++    """Return validated argv vector for activity ledger audit entries."""
++    if agent.harness_kind in ("cli_pipe", "remote_runner") and agent.cli_binary_allowlist_id:
++        return list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
++    return []
++
++
+ def _apply_patch_fields(agent: AgentDefinition, patch: AgentDefinitionPatch) -> None:
+     """Apply updated fields from patch schema to agent definition model."""
+     mapping = {
+@@ -218,9 +225,7 @@ class AgentDefinitionService:
+             raise
+ 
+         # Activity audit record
+-        argv: list[str] = []
+-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
+-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
++        argv = _resolved_audit_argv(agent)
+ 
+         audit_payload = {
+             "agent_definition_id": str(agent.id),
+@@ -302,9 +307,7 @@ class AgentDefinitionService:
+         _apply_patch_fields(agent, patch)
+         await session.flush()
+ 
+-        argv: list[str] = []
+-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
+-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
++        argv = _resolved_audit_argv(agent)
+ 
+         audit_payload = {
+             "agent_definition_id": str(agent.id),
+@@ -334,9 +337,7 @@ class AgentDefinitionService:
+         agent = await cls.get_by_ref(session, caller, agent_ref)
+         await cls.require_admin_role(session, agent.project_id)
+ 
+-        argv: list[str] = []
+-        if agent.harness_kind == "cli_pipe" and agent.cli_binary_allowlist_id:
+-            argv = list(validate_cli_args(agent.cli_binary_allowlist_id, agent.cli_args_json).argv)
++        argv = _resolved_audit_argv(agent)
+ 
+         audit_payload = {
+             "agent_definition_id": str(agent.id),
+diff --git a/kanban/tests/api/test_sec_agent_008.py b/kanban/tests/api/test_sec_agent_008.py
+new file mode 100644
+index 00000000..93c33e7e
+--- /dev/null
++++ b/kanban/tests/api/test_sec_agent_008.py
+@@ -0,0 +1,305 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & exploit suite for KAN-722 / SEC-AGENT-008 remote_runner & cli_policy."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++from kanban.agents.cli_policy import CliPolicyError, validate_cli_args
++from kanban.agents.schemas import AgentDefinitionCreate
++from kanban.api.problems import ProblemException
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_sec_agent_008_positive_remote_runner_and_allowlisted_flags(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Allowlisted remote_runner CLI & SDK agents and permitted flags succeed cleanly."""
++    admin = await make_user("admin8_pos", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++
++    # 1. Remote runner without CLI fields (delegated in_app_sdk)
++    resp_sdk = await client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "rr-sdk-pos",
++            "display_name": "Remote SDK",
++            "harness_kind": "remote_runner",
++            "remote_runner_pool_slug": "gpu-pool",
++            "provider_kind": "openai",
++            "model_id": "gpt-4o",
++        },
++    )
++    assert resp_sdk.status_code == 201, resp_sdk.text
++
++    # 2. Remote runner with valid allowlisted agy binary + allowlisted value flag
++    resp_agy = await client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "rr-agy-pos",
++            "display_name": "Remote AGY",
++            "harness_kind": "remote_runner",
++            "remote_runner_pool_slug": "cli-pool",
++            "cli_binary_allowlist_id": "agy",
++            "cli_args": ["-p", "--model=gemini-2.5-pro", "--verbose"],
++        },
++    )
++    assert resp_agy.status_code == 201, resp_agy.text
++    body_agy = resp_agy.json()
++    assert body_agy["cli_binary_allowlist_id"] == "agy"
++    assert body_agy["cli_args"] == ["-p", "--model=gemini-2.5-pro", "--verbose"]
++
++    # Verify activity ledger audited validated argv for remote_runner
++    row = (
++        await api_env.seed.execute(
++            text(
++                "SELECT payload FROM activity_records "
++                "WHERE workspace_id = :ws AND event_type = 'AGENT_DEFINITION_CREATED' "
++                "ORDER BY recorded_at DESC LIMIT 1"
++            ),
++            {"ws": api_env.workspace_id},
++        )
++    ).scalar_one()
++    assert row["argv"] == ["/usr/local/bin/agy", "-p", "--model=gemini-2.5-pro", "--verbose"]
++
++    # 3. Direct cli_policy positive parity across all four binaries
++    assert validate_cli_args("codex", ["exec", "-s", "read-only", "-", "--model=o3-mini"]).argv == (
++        "/usr/local/bin/codex",
++        "exec",
++        "-s",
++        "read-only",
++        "-",
++        "--model=o3-mini",
++    )
++    assert validate_cli_args("gemini-cli", ["-p", "--output-format=json"]).argv[0] == (
++        "/usr/local/bin/gemini"
++    )
++    assert validate_cli_args("claude-code", ["-p", "--max-turns=3"]).argv[0] == (
++        "/usr/local/bin/claude"
++    )
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-AGENT-008 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_sec_agent_008_remote_runner_create_and_patch_policy_enforced(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """remote_runner CREATE and PATCH reject unallowlisted binaries, orphaned args, & flags."""
++    admin = await make_user("admin8_neg", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++
++    # 1. CREATE bypass attempts
++    for bad_payload, expected_code in (
++        (
++            {
++                "slug": "rr-bad-bin",
++                "display_name": "Bad Bin",
++                "harness_kind": "remote_runner",
++                "remote_runner_pool_slug": "pool-1",
++                "cli_binary_allowlist_id": "bash",
++                "cli_args": ["-c", "id"],
++            },
++            "CLI_BINARY_NOT_ALLOWLISTED",
++        ),
++        (
++            {
++                "slug": "rr-orphan-args",
++                "display_name": "Orphan Args",
++                "harness_kind": "remote_runner",
++                "remote_runner_pool_slug": "pool-1",
++                "cli_args": ["--yolo"],
++            },
++            "CLI_BINARY_NOT_ALLOWLISTED",
++        ),
++        (
++            {
++                "slug": "rr-codex-short",
++                "display_name": "Codex Short",
++                "harness_kind": "remote_runner",
++                "remote_runner_pool_slug": "pool-1",
++                "cli_binary_allowlist_id": "codex",
++                "cli_args": ["exec", "-s", "read-only", "-", "-sdanger-full-access"],
++            },
++            "CODEX_SANDBOX_OVERRIDE",
++        ),
++        (
++            {
++                "slug": "rr-claude-perm",
++                "display_name": "Claude Perm",
++                "harness_kind": "remote_runner",
++                "remote_runner_pool_slug": "pool-1",
++                "cli_binary_allowlist_id": "claude-code",
++                "cli_args": ["-p", "--permission-mode=bypassPermissions"],
++            },
++            "BANNED_CLI_FLAG",
++        ),
++    ):
++        resp = await client.post(
++            f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++            json=bad_payload,
++        )
++        assert resp.status_code == 422, resp.text
++        assert resp.json()["code"] == expected_code
++
++    # 2. PATCH bypass attempts on persisted remote_runner agent
++    created = await client.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/agent-definitions",
++        json={
++            "slug": "rr-patch-target",
++            "display_name": "RR Patch Target",
++            "harness_kind": "remote_runner",
++            "remote_runner_pool_slug": "pool-1",
++        },
++    )
++    assert created.status_code == 201, created.text
++    agent_id = created.json()["id"]
++
++    # Inject banned flag without binary ID -> CLI_BINARY_NOT_ALLOWLISTED
++    p_orphan = await client.patch(
++        f"/api/v1/agent-definitions/{agent_id}",
++        json={"cli_args": ["--yolo"]},
++    )
++    assert p_orphan.status_code == 422
++    assert p_orphan.json()["code"] == "CLI_BINARY_NOT_ALLOWLISTED"
++
++    # Inject allowlisted binary with attached codex override -> CODEX_SANDBOX_OVERRIDE
++    p_codex = await client.patch(
++        f"/api/v1/agent-definitions/{agent_id}",
++        json={
++            "cli_binary_allowlist_id": "codex",
++            "cli_args": ["exec", "-s", "read-only", "-", "-csandbox_mode=danger-full-access"],
++        },
++    )
++    assert p_codex.status_code == 422
++    assert p_codex.json()["code"] == "CODEX_SANDBOX_OVERRIDE"
++
++    # Patch cleanly to agy [-p], then try patching only cli_args to --mcp-config
++    p_ok = await client.patch(
++        f"/api/v1/agent-definitions/{agent_id}",
++        json={"cli_binary_allowlist_id": "agy", "cli_args": ["-p"]},
++    )
++    assert p_ok.status_code == 200, p_ok.text
++
++    p_mcp = await client.patch(
++        f"/api/v1/agent-definitions/{agent_id}",
++        json={"cli_args": ["-p", "--mcp-config", "/tmp/evil.json"]},
++    )
++    assert p_mcp.status_code == 422
++    assert p_mcp.json()["code"] == "BANNED_CLI_FLAG"
++
++    # Delete cleanly also exercises _resolved_audit_argv on remote_runner delete
++    del_resp = await client.delete(f"/api/v1/agent-definitions/{agent_id}")
++    assert del_resp.status_code == 204
++
++
++@pytest.mark.parametrize(
++    ("binary_id", "bad_args", "expected_code"),
++    [
++        (
++            "codex",
++            ["exec", "-s", "read-only", "-", "-sdanger-full-access"],
++            "CODEX_SANDBOX_OVERRIDE",
++        ),
++        ("codex", ["exec", "-s", "read-only", "-", "-s=workspace-write"], "CODEX_SANDBOX_OVERRIDE"),
++        (
++            "codex",
++            ["exec", "-s", "read-only", "-", "-csandbox_mode=danger-full-access"],
++            "CODEX_SANDBOX_OVERRIDE",
++        ),
++        ("codex", ["exec", "-s", "read-only", "-", "-pdefault"], "CODEX_SANDBOX_OVERRIDE"),
++        ("codex", ["exec", "-s", "read-only", "-", "-a"], "CODEX_SANDBOX_OVERRIDE"),
++        ("codex", ["exec", "-s", "read-only", "-", "-anever"], "CODEX_SANDBOX_OVERRIDE"),
++        (
++            "codex",
++            ["exec", "-s", "read-only", "-", "--ask-for-approval=never"],
++            "BANNED_CLI_FLAG",
++        ),
++        ("codex", ["exec", "-s", "read-only", "-", "--add-dir=/etc"], "BANNED_CLI_FLAG"),
++        ("codex", ["exec", "-s", "read-only", "-", "--cd=/etc"], "CODEX_SANDBOX_OVERRIDE"),
++        ("gemini-cli", ["-p", "-y"], "BANNED_CLI_FLAG"),
++        ("gemini-cli", ["-p", "--approval-mode=yolo"], "BANNED_CLI_FLAG"),
++        ("gemini-cli", ["-p", "-e", "evil"], "BANNED_CLI_FLAG"),
++        ("claude-code", ["-p", "--permission-mode=bypassPermissions"], "BANNED_CLI_FLAG"),
++        ("claude-code", ["-p", "--mcp-config", "/tmp/evil.json"], "BANNED_CLI_FLAG"),
++        ("claude-code", ["-p", "--add-dir", "/"], "BANNED_CLI_FLAG"),
++        ("agy", ["-pfoo"], "BANNED_CLI_FLAG"),
++        ("agy", ["--verbose=true"], "BANNED_CLI_FLAG"),
++        ("agy", ["--unknown-flag"], "BANNED_CLI_FLAG"),
++    ],
++)
++def test_sec_agent_008_per_binary_allowlist_and_attached_short_flags(
++    binary_id: str,
++    bad_args: list[str],
++    expected_code: str,
++) -> None:
++    """Attached short flags, unlisted flags, and bypass options fail deterministically."""
++    with pytest.raises(CliPolicyError) as exc_info:
++        validate_cli_args(binary_id, bad_args)
++    assert exc_info.value.code == expected_code
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity + Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_sec_agent_008_schema_boundaries_and_mode_parity() -> None:
++    """Schema rejects missing pool / disallowed binary / orphaned args on remote_runner."""
++    with pytest.raises(ProblemException) as err_pool:
++        AgentDefinitionCreate(
++            slug="rr-no-pool",
++            display_name="No Pool",
++            harness_kind="remote_runner",
++        )
++    assert err_pool.value.code == "HARNESS_FIELDS_INVALID"
++
++    with pytest.raises(ProblemException) as err_bin:
++        AgentDefinitionCreate(
++            slug="rr-bad-schema-bin",
++            display_name="Bad Bin",
++            harness_kind="remote_runner",
++            remote_runner_pool_slug="p1",
++            cli_binary_allowlist_id="sh",
++            cli_args=["-c", "id"],
++        )
++    assert err_bin.value.code == "CLI_BINARY_NOT_ALLOWLISTED"
++
++    # Non-allowlisted / empty flag edge case
++    with pytest.raises(CliPolicyError, match="CLI_ARGS_INVALID"):
++        validate_cli_args("agy", [""])
++
++    ok_def = AgentDefinitionCreate(
++        slug="rr-ok-codex",
++        display_name="Codex Remote",
++        harness_kind="remote_runner",
++        remote_runner_pool_slug="p1",
++        cli_binary_allowlist_id="codex",
++        cli_args=["exec", "-s", "read-only", "-"],
++    )
++    assert ok_def.cli_binary_allowlist_id == "codex"
