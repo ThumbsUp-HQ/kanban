@@ -12,7 +12,7 @@ async def test_p6_43_harden_ai_provider_secret_rls_migration_lifecycle() -> None
     """Verify p6_43 upgrade, role isolation, downgrade, and re-upgrade parity."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_43_harden_ai_provider_secret_rls")
-        assert prev_rev == "p6_42_harden_outbox_rls_and_replay"
+        assert prev_rev == "p6_43_public_share_archived_filter"
 
         async def _assert_hardened_state() -> None:
             role_row = (
