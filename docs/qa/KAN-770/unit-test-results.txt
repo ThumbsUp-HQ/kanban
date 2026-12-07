@@ -1,0 +1,15 @@
+=== uv run coverage run -m pytest kanban/tests/api/test_sec_cntweb_003.py kanban/tests/repos/test_commit_signature_verifier.py kanban/tests/content/ -W error -q ===
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+........                                                                 [100%]
+224 passed in 12.87s
+PYTEST_EXIT=0
+
+=== uv run coverage report --include='kanban/repos/signature_verifier.py' --show-missing ===
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+kanban/repos/signature_verifier.py     161      0     48      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                  161      0     48      0   100%
+COVERAGE_EXIT=0

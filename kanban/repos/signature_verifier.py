@@ -12,7 +12,6 @@ Supports:
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -39,6 +38,55 @@ _RE_GPG_VALIDSIG: Final[re.Pattern[str]] = re.compile(
 _RE_GPG_GOODSIG: Final[re.Pattern[str]] = re.compile(
     r"\[GNUPG:\] GOODSIG (?P<keyid>[0-9A-Fa-f]+) (?P<identity>.+)"
 )
+_RE_GPG_BAD_STATUS: Final[re.Pattern[str]] = re.compile(
+    r"\[GNUPG:\] (?:BADSIG|ERRSIG|REVKEYSIG|EXPSIG)\b"
+)
+_SANITIZED_PATH: Final[str] = "/usr/local/bin:/usr/bin:/bin"
+_CTL_OR_SPACE_MAX: Final[int] = 32
+_DEL_CODE_POINT: Final[int] = 127
+_TAG_FORBIDDEN_RE: Final[re.Pattern[str]] = re.compile(r"(\.\.|@\{|//)")
+_TAG_FORBIDDEN_CHARS: Final[frozenset[str]] = frozenset({"~", "^", ":", "?", "*", "[", "\\"})
+
+
+def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build minimal replaced env for git/gpg subprocesses without inheriting os.environ."""
+    env: dict[str, str] = {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "PATH": _SANITIZED_PATH,
+        "LC_ALL": "C",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
+    """Construct hardened git argv prefix disabling hooks and fsmonitor."""
+    argv = [
+        "git",
+        "-C",
+        str(repo_dir),
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ]
+    for cfg in extra_configs:
+        argv.extend(["-c", cfg])
+    return argv
+
+
+def _is_valid_tag_name(tag_name: str) -> bool:
+    """Validate git tag name, rejecting option injection, control chars, and ref traversal."""
+    if not tag_name or tag_name.startswith(("-", "/")) or tag_name.endswith(("/", ".")):
+        return False
+    if any(ord(ch) <= _CTL_OR_SPACE_MAX or ord(ch) == _DEL_CODE_POINT for ch in tag_name):
+        return False
+    if any(ch in _TAG_FORBIDDEN_CHARS for ch in tag_name):
+        return False
+    return _TAG_FORBIDDEN_RE.search(tag_name) is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,9 +141,15 @@ class CommitSignatureVerifier:
             )
 
         # 1. Inspect commit buffer to determine signature scheme
-        cat_argv = ["git", "-C", str(repo_dir), "cat-file", "-p", clean_sha]
+        cat_argv = [
+            *_hardened_git_prefix(repo_dir),
+            "cat-file",
+            "-p",
+            "--end-of-options",
+            clean_sha,
+        ]
         try:
-            cat_res = await self._runner.run(cat_argv, env=os.environ)
+            cat_res = await self._runner.run(cat_argv, env=_build_sanitized_git_env())
         except Exception as exc:  # noqa: BLE001
             return SignatureVerificationResult(
                 verified=False,
@@ -117,13 +171,16 @@ class CommitSignatureVerifier:
             )
 
         commit_text = cat_res.stdout
-        is_ssh = "BEGIN SSH SIGNATURE" in commit_text
-        is_gpg = "BEGIN PGP SIGNATURE" in commit_text or "BEGIN PGP MESSAGE" in commit_text
-        is_sigstore = "sigstore" in commit_text.lower() or (
-            sigstore_trusted_identities and not (is_ssh or is_gpg) and "gpgsig" in commit_text
+        header_section = commit_text.split("\n\n", 1)[0]
+        is_ssh = "BEGIN SSH SIGNATURE" in header_section
+        is_gpg = "BEGIN PGP SIGNATURE" in header_section or "BEGIN PGP MESSAGE" in header_section
+        is_sigstore = "BEGIN SIGSTORE BUNDLE" in header_section or (
+            bool(sigstore_trusted_identities)
+            and not (is_ssh or is_gpg)
+            and "gpgsig" in header_section
         )
 
-        if not (is_ssh or is_gpg or is_sigstore or "gpgsig" in commit_text):
+        if not (is_ssh or is_gpg or is_sigstore or "gpgsig" in header_section):
             return SignatureVerificationResult(
                 verified=False,
                 sig_scheme="none",
@@ -141,7 +198,7 @@ class CommitSignatureVerifier:
         if is_gpg:
             return await self._verify_gpg(repo_dir, clean_sha, gpg_trusted_armored_keys)
 
-        # 4. Verify Sigstore / Identity bundle
+        # 4. Verify Sigstore / Identity bundle (fails closed until Fulcio/Rekor verification)
         if sigstore_trusted_identities:
             return await self._verify_sigstore(clean_sha, commit_text, sigstore_trusted_identities)
 
@@ -165,18 +222,37 @@ class CommitSignatureVerifier:
         """Verify cryptographic signature on annotated tag."""
         del sigstore_trusted_identities
         repo_dir = Path(repo_path)
+        if not repo_dir.exists():  # noqa: ASYNC240
+            return SignatureVerificationResult(
+                verified=False,
+                sig_scheme="none",
+                commit_sha="",
+                error_code="REPO_PATH_INVALID",
+                error_detail=f"Repository path does not exist: {repo_dir}",
+            )
+
         clean_tag = tag_name.strip()
+        if not _is_valid_tag_name(clean_tag):
+            return SignatureVerificationResult(
+                verified=False,
+                sig_scheme="none",
+                commit_sha="",
+                error_code="TAG_NAME_INVALID",
+                error_detail=f"Invalid tag name syntax: {clean_tag}",
+            )
+
+        tag_ref = f"refs/tags/{clean_tag}"
+        sanitized_env = _build_sanitized_git_env()
 
         # Resolve tag object
         rev_argv = [
-            "git",
-            "-C",
-            str(repo_dir),
+            *_hardened_git_prefix(repo_dir),
             "rev-parse",
             "--verify",
-            f"refs/tags/{clean_tag}",
+            "--end-of-options",
+            tag_ref,
         ]
-        rev_res = await self._runner.run(rev_argv, env=os.environ)
+        rev_res = await self._runner.run(rev_argv, env=sanitized_env)
         if rev_res.returncode != 0:
             return SignatureVerificationResult(
                 verified=False,
@@ -188,8 +264,14 @@ class CommitSignatureVerifier:
         target_sha = rev_res.stdout.strip()
 
         # Check if tag object itself has signature
-        cat_argv = ["git", "-C", str(repo_dir), "cat-file", "-p", f"refs/tags/{clean_tag}"]
-        cat_res = await self._runner.run(cat_argv, env=os.environ)
+        cat_argv = [
+            *_hardened_git_prefix(repo_dir),
+            "cat-file",
+            "-p",
+            "--end-of-options",
+            tag_ref,
+        ]
+        cat_res = await self._runner.run(cat_argv, env=sanitized_env)
         tag_text = cat_res.stdout
         is_ssh = "-----BEGIN SSH SIGNATURE-----" in tag_text
         is_gpg = "-----BEGIN PGP SIGNATURE-----" in tag_text
@@ -232,18 +314,18 @@ class CommitSignatureVerifier:
             signers_file.write_text(ssh_allowed_signers.strip() + "\n", encoding="utf-8")
             signers_file.chmod(0o600)
 
+            verify_target = f"refs/tags/{commit_sha}" if is_tag else commit_sha
             argv = [
-                "git",
-                "-C",
-                str(repo_dir),
-                "-c",
-                "gpg.format=ssh",
-                "-c",
-                f"gpg.ssh.allowedSignersFile={signers_file}",
+                *_hardened_git_prefix(
+                    repo_dir,
+                    "gpg.format=ssh",
+                    f"gpg.ssh.allowedSignersFile={signers_file}",
+                ),
                 "verify-tag" if is_tag else "verify-commit",
-                commit_sha,
+                "--end-of-options",
+                verify_target,
             ]
-            res = await self._runner.run(argv, env=os.environ)
+            res = await self._runner.run(argv, env=_build_sanitized_git_env({"HOME": tmp_dir}))
             combined_output = f"{res.stdout}\n{res.stderr}".strip()
 
             if res.returncode == 0:
@@ -302,6 +384,8 @@ class CommitSignatureVerifier:
             key_file.write_text(gpg_trusted_armored_keys.strip() + "\n", encoding="utf-8")
             key_file.chmod(0o600)
 
+            env = _build_sanitized_git_env({"HOME": tmp_dir, "GNUPGHOME": str(gnupg_home)})
+
             import_proc = await asyncio.create_subprocess_exec(
                 "gpg",
                 "--homedir",
@@ -310,30 +394,33 @@ class CommitSignatureVerifier:
                 "--yes",
                 "--import",
                 str(key_file),
+                env=env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             await import_proc.communicate()
 
-            env = dict(os.environ)
-            env["GNUPGHOME"] = str(gnupg_home)
-
+            verify_target = f"refs/tags/{commit_sha}" if is_tag else commit_sha
             argv = [
-                "git",
-                "-C",
-                str(repo_dir),
-                "-c",
-                "gpg.program=gpg",
-                "-c",
-                "gpg.format=openpgp",
+                *_hardened_git_prefix(
+                    repo_dir,
+                    "gpg.program=gpg",
+                    "gpg.format=openpgp",
+                ),
                 "verify-tag" if is_tag else "verify-commit",
                 "--raw",
-                commit_sha,
+                "--end-of-options",
+                verify_target,
             ]
             res = await self._runner.run(argv, env=env)
             combined_output = f"{res.stdout}\n{res.stderr}".strip()
 
-            if res.returncode == 0 or "VALIDSIG" in combined_output:
+            if (
+                res.returncode == 0
+                and _RE_GPG_BAD_STATUS.search(combined_output) is None
+                and _RE_GPG_VALIDSIG.search(combined_output) is not None
+                and _RE_GPG_GOODSIG.search(combined_output) is not None
+            ):
                 fp_match = _RE_GPG_VALIDSIG.search(combined_output)
                 id_match = _RE_GPG_GOODSIG.search(combined_output)
                 fingerprint = fp_match.group("fingerprint") if fp_match else ""
@@ -349,8 +436,6 @@ class CommitSignatureVerifier:
 
             if "NO_PUBKEY" in combined_output or "public key not found" in combined_output:
                 err_code = "UNTRUSTED_SIGNER"
-            elif "BADSIG" in combined_output:
-                err_code = "SIGNATURE_INVALID"
             else:
                 err_code = "SIGNATURE_INVALID"
 
@@ -369,33 +454,17 @@ class CommitSignatureVerifier:
         commit_text: str,
         sigstore_trusted_identities: list[dict[str, Any]],
     ) -> SignatureVerificationResult:
-        """Verify Sigstore/OIDC identity claims against trusted identities allowlist."""
-        matched_identity: dict[str, Any] | None = None
-        for trusted in sigstore_trusted_identities:
-            expected_issuer = str(trusted.get("issuer", ""))
-            expected_subject = str(trusted.get("subject", ""))
-            if (expected_issuer in commit_text or not expected_issuer) and (
-                expected_subject in commit_text or not expected_subject
-            ):
-                matched_identity = trusted
-                break
-
-        if matched_identity is not None:
-            return SignatureVerificationResult(
-                verified=True,
-                sig_scheme="sigstore",
-                signer_identity=str(matched_identity.get("subject", "")),
-                key_fingerprint=str(matched_identity.get("issuer", "")),
-                commit_sha=commit_sha,
-                raw_output=commit_text,
-            )
-
+        """Fail closed on Sigstore bundles until cryptographic verification is enabled."""
+        del sigstore_trusted_identities
         return SignatureVerificationResult(
             verified=False,
             sig_scheme="sigstore",
             commit_sha=commit_sha,
-            error_code="UNTRUSTED_SIGNER",
-            error_detail="Sigstore signer identity does not match configured trusted identities",
+            error_code="UNSUPPORTED_SIGNATURE_SCHEME",
+            error_detail=(
+                "Cryptographic Sigstore/Fulcio/Rekor verification is not enabled; "
+                "failing closed rather than trusting unverified commit metadata"
+            ),
             raw_output=commit_text,
         )
 

@@ -1,0 +1,10 @@
+8db813e45ff7c28f9bdb1299c36de0124929a9c2648a54647c3f87d1c4487585  kanban/repos/signature_verifier.py
+d1b8e9b7e960127dfd44ecc4d71681b69b4e0842b79d7c8906e7ed778b024567  kanban/tests/repos/test_commit_signature_verifier.py
+daf5b8041b009b980f556b7b1f9185e08f9fd4e44eb75a17ca6926b0156f28e3  kanban/tests/api/test_sec_cntweb_003.py
+4cbbab48cd5516e07eafe80d421b2a26b748780667bd37857f3f92e5a0350ab9  docs/qa/KAN-770/git-diff.patch
+31e978825505e38f99498680cd28b0ac98b412c4e57c7f228ed09e47706f028e  docs/qa/KAN-770/unit-test-results.txt
+ef0ec61f68ae675d2d1876acfde5cc172225b0e0c12a84c9fa4d43a44d7d155f  docs/qa/KAN-770/build-check.txt
+ef0ec61f68ae675d2d1876acfde5cc172225b0e0c12a84c9fa4d43a44d7d155f  docs/qa/KAN-770/build-or-typecheck.txt
+5cdc0bf899229cbe6abeaaf470ef1e564dfca46705c5c6083588e305327144db  docs/qa/KAN-770/ui-specialist-review.md
+638761916844a1d5cf12cad0efd649c906780dcfd1372f826621e60280b83e7d  docs/qa/KAN-770/api-specialist-review.md
+f32487ba1550ba58992a1a570f7203c6cd334ffc3b886ed7572cfe8de376768c  docs/qa/KAN-770/message-to-reality-checker.md
