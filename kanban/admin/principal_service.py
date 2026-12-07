@@ -42,6 +42,68 @@ _RFC4122_UUID_REGEX = re.compile(
 )
 MAX_PRINCIPAL_NAME_LEN: Final[int] = 120
 MAX_PRINCIPALS_LIMIT: Final[int] = 100
+_WORKSPACE_PROVISION_ROLES: Final[frozenset[str]] = frozenset(
+    {"WORKSPACE_ADMIN", "WORKSPACE_MEMBER", "WORKSPACE_GUEST"}
+)
+
+
+async def is_verified_server_admin(session: AsyncSession, actor_id: uuid.UUID) -> bool:
+    """Verify caller holds active SERVER_ADMIN role via RLS context or unbound actor fallback."""
+    admin_check = await session.execute(
+        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+    )
+    if bool(admin_check.scalar()):
+        return True
+
+    # Fall back to actor_id RoleBinding only when app.principal_id is unset (non-RLS sessions),
+    # preventing spoofed actor_id bypasses when RLS context is active.
+    rls_pid_res = await session.execute(
+        text("SELECT NULLIF(current_setting('app.principal_id', true), '')")
+    )
+    if rls_pid_res.scalar() is not None:
+        return False
+
+    actor_check = await session.execute(
+        select(RoleBinding.id)
+        .join(Principal, Principal.id == RoleBinding.principal_id)
+        .where(
+            RoleBinding.principal_id == actor_id,
+            RoleBinding.role == RbacRole.SERVER_ADMIN,
+            RoleBinding.scope_type == "server",
+            Principal.status == "ACTIVE",
+        )
+    )
+    return actor_check.scalar_one_or_none() is not None
+
+
+async def validate_provision_role(
+    session: AsyncSession,
+    actor_id: uuid.UUID,
+    role: str | None,
+) -> tuple[str, str]:
+    """Validate provisioning role against workspace allowlist or SERVER_ADMIN gate."""
+    norm_role = role.strip().upper() if role and role.strip() else "WORKSPACE_MEMBER"
+    if norm_role == "SERVER_ADMIN":
+        if not await is_verified_server_admin(session, actor_id):
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Insufficient Capability",
+                detail="Only SERVER_ADMIN can grant SERVER_ADMIN role.",
+            )
+        return norm_role, "server"
+
+    if norm_role not in _WORKSPACE_PROVISION_ROLES:
+        allowed = ", ".join(sorted(_WORKSPACE_PROVISION_ROLES))
+        msg = f"Invalid provisioning role '{role}'. Workspace provisioning allows: {allowed}."
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail=msg,
+            errors=[FieldError(path="role", message=msg)],
+        )
+    return norm_role, "workspace"
 
 
 def normalize_handle(handle: str) -> str:
@@ -439,6 +501,8 @@ async def provision_user(  # noqa: PLR0913, PLR0917
             errors=[FieldError(path="email", message=msg)],
         )
 
+    target_role, scope_type = await validate_provision_role(session, creator_id, role)
+
     canonical_key = f"@{norm_handle}"
     user_id = uuid.uuid4()
 
@@ -479,18 +543,8 @@ async def provision_user(  # noqa: PLR0913, PLR0917
         session.add(user)
         await session.flush()
 
-        # 4. Bind initial RBAC role
-        target_role = role or "WORKSPACE_MEMBER"
-        scope_type = "server" if target_role == "SERVER_ADMIN" else "workspace"
-        role_binding = RoleBinding(
-            id=uuid.uuid4(),
-            workspace_id=workspace_id,
-            principal_id=user_id,
-            role=target_role,
-            scope_type=scope_type,
-        )
-        session.add(role_binding)
-        await session.flush()
+        # 4. Bind initial RBAC role via bind_role (SEC-RBAC-004)
+        await bind_role(session, workspace_id, creator_id, user_id, target_role, scope_type)
 
         # 5. Provision local credentials if password provided
         if password:
@@ -1025,7 +1079,7 @@ async def list_group_members(
     return [await _format_principal_entry(session, workspace_id, p) for p in members]
 
 
-async def bind_role(  # noqa: C901, PLR0912, PLR0913, PLR0917
+async def bind_role(  # noqa: C901, PLR0913, PLR0917
     session: AsyncSession,
     workspace_id: uuid.UUID,
     actor_id: uuid.UUID,
@@ -1120,26 +1174,13 @@ async def bind_role(  # noqa: C901, PLR0912, PLR0913, PLR0917
         )
 
     # Block non-SERVER_ADMIN from granting SERVER_ADMIN role
-    if rbac_role == RbacRole.SERVER_ADMIN:
-        admin_check = await session.execute(
-            text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+    if rbac_role == RbacRole.SERVER_ADMIN and not await is_verified_server_admin(session, actor_id):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Only SERVER_ADMIN can grant SERVER_ADMIN role.",
         )
-        is_sa = bool(admin_check.scalar())
-        if not is_sa:
-            actor_check = await session.execute(
-                select(RoleBinding).where(
-                    RoleBinding.principal_id == actor_id,
-                    RoleBinding.role == RbacRole.SERVER_ADMIN,
-                )
-            )
-            is_sa = actor_check.scalar_one_or_none() is not None
-        if not is_sa:
-            raise ProblemException(
-                code="INSUFFICIENT_CAPABILITY",
-                status=403,
-                title="Insufficient Capability",
-                detail="Only SERVER_ADMIN can grant SERVER_ADMIN role.",
-            )
 
     # Check project exists in workspace if project scope
     if project_id is not None:
