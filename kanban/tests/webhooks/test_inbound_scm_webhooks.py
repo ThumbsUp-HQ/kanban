@@ -318,14 +318,15 @@ async def test_webhook_security_rejections(
     )
     assert resp_no_sig.status_code == 401
 
-    # 3. Unknown repo binding (404)
+    # 3. Unknown repo binding returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
     fake_id = uuid.uuid4()
-    resp_404 = await anon_client.post(
+    resp_unknown = await anon_client.post(
         f"/api/v1/webhooks/git/github?binding_id={fake_id}",
         content=payload,
         headers=bad_headers,
     )
-    assert resp_404.status_code == 404
+    assert resp_unknown.status_code == 401
+    assert resp_unknown.json()["code"] == "INVALID_SIGNATURE"
 
     # 4. Oversized payload > 1 MiB (413)
     oversized = json.dumps({"action": "ping", "data": "x" * (1_048_576 + 10)}).encode("utf-8")
@@ -524,7 +525,7 @@ async def test_forgejo_inbound_webhooks(
     )
     assert resp_fj_pr.status_code == 200, resp_fj_pr.text
 
-    # 3. Unconfigured webhook secret returns 400
+    # 3. Unconfigured webhook secret returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
     no_sec_binding = ProjectRepoBinding(
         id=uuid.uuid4(),
         workspace_id=admin.workspace_id,
@@ -546,8 +547,8 @@ async def test_forgejo_inbound_webhooks(
         content=json.dumps({"action": "ping"}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    assert resp_no_sec.status_code == 400
-    assert resp_no_sec.json()["code"] == "WEBHOOK_SECRET_NOT_CONFIGURED"
+    assert resp_no_sec.status_code == 401
+    assert resp_no_sec.json()["code"] == "INVALID_SIGNATURE"
 
     # 4. Signature errors
     resp_fj_no_sig = await anon_client.post(
@@ -592,13 +593,14 @@ async def test_forgejo_inbound_webhooks(
     assert resp_gitea.status_code == 200
     assert resp_gitea.json()["delivery_id"]
 
-    # 7. Non-UUID binding_id falls back to 404
+    # 7. Non-UUID binding_id returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
     resp_bad_uuid = await anon_client.post(
         "/api/v1/webhooks/git/github?binding_id=invalid-uuid",
         content=json.dumps({"action": "ping"}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    assert resp_bad_uuid.status_code == 404
+    assert resp_bad_uuid.status_code == 401
+    assert resp_bad_uuid.json()["code"] == "INVALID_SIGNATURE"
 
     # 8. Subsequent webhook updates existing PR artifact
     fj_pr_update = json.dumps(
