@@ -1,0 +1,28 @@
+=== Standalone KAN-723 Suite ===
+......                                                                   [100%]
+6 passed in 3.86s
+
+=== Local CLI Validation Smoke Check ===
+usage: kanban-agent validate-tool-call [-h]
+                                       [--provider {fixture,ollama,gemini,openai,router,cli_pipe}]
+                                       [--route ROUTE] [--air-gap]
+                                       [--model MODEL] [--cassette CASSETTE]
+                                       [--http-cassette HTTP_CASSETTE]
+
+=== Agent Runtime & Fixture Non-Regression Suite ===
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 9.01s
+
+=== Kanban AI Config & Provider API Coverage Suite ===
+..................................................................       [100%]
+66 passed in 31.13s
+
+=== Statement & Branch Coverage Report ===
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+kanban/ai_config/service.py                668     15    224     14    97%   218, 318, 648-649, 751-752, 844-845, 908->920, 920->923, 1051->1056, 1062->1072, 1064->1072, 1067->1072, 1107->1122, 1249, 1341, 1361-1362, 1371, 1450->1476, 1471-1472
+kanban/api/v1/admin/ai_providers.py        478      6     84      6    98%   328, 667, 752, 958, 971->973, 973->975, 1142-1143
+kanban/tests/api/test_sec_agent_009.py     299      0     18      1    99%   74->79
+------------------------------------------------------------------------------------
+TOTAL                                     1445     21    326     21    98%

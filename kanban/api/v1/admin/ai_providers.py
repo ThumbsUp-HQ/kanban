@@ -105,6 +105,105 @@ def _to_public_config(config: AIProviderConfig) -> ProviderConfigPublic:
     )
 
 
+async def _execute_provider_update(
+    *,
+    config: AIProviderConfig,
+    body: ProviderConfigUpdate,
+    caller: PrincipalContext,
+    session: AsyncSession,
+    request: Request,
+) -> ProviderConfigPublic:
+    """Apply provider update, clear key on origin change, audit activity, and commit."""
+    clear_key = False
+    new_key: str | None = None
+    if "api_key" in body.model_fields_set:
+        if body.api_key is None:
+            clear_key = True
+        else:
+            new_key = body.api_key.get_secret_value()
+
+    had_key_before = bool(
+        config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
+    )
+    service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+    is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
+
+    try:
+        updated = await service.update_config(
+            config_id=config.id,
+            display_name=body.display_name,
+            model_allowlist=body.model_allowlist,
+            residency_tier=body.residency_tier,
+            base_url=body.base_url,
+            priority=body.priority,
+            settings_json=body.settings,
+            is_enabled=body.is_enabled,
+            api_key=new_key,
+            clear_api_key=clear_key,
+            air_gap_mode=is_air_gap,
+        )
+    except AirGapViolation as exc:
+        raise ProblemException(
+            code="AIR_GAP_EGRESS_DENIED",
+            status=409,
+            title="Air Gap Egress Denied",
+            detail=str(exc),
+        ) from exc
+    except AIConfigValidationError as exc:
+        code = "INVALID_BASE_URL" if "base_url" in str(exc) else "INVALID_REQUEST"
+        raise ProblemException(
+            code=code,
+            status=422,
+            title="Validation Error",
+            detail=str(exc),
+        ) from exc
+
+    key_cleared = bool(
+        clear_key
+        or (had_key_before and updated.dek_kid is None and updated.wrapped_api_key is None)
+    )
+    await record_activity(
+        session=session,
+        workspace_id=caller.workspace_id,
+        actor_principal_id=caller.principal_id,
+        event_type=ActivityEventType.AI_PROVIDER_CONFIG_UPDATED,
+        payload={
+            "config_id": str(updated.id),
+            "display_name": updated.display_name,
+            "is_enabled": updated.is_enabled,
+            "api_key_cleared": key_cleared,
+            "api_key_updated": bool(new_key is not None),
+        },
+    )
+    await session.commit()
+    return _to_public_config(updated)
+
+
+async def _execute_saved_provider_probe(
+    *,
+    config: AIProviderConfig,
+    workspace_id: uuid.UUID,
+    session: AsyncSession,
+    request: Request,
+    body: SavedProviderProbeRequest | None,
+) -> ProviderProbeResult:
+    """Execute saved-provider probe using persisted origin-bound configuration."""
+    service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+    is_air_gap = await _is_air_gap_active(session, workspace_id)
+    api_key_str = (
+        body.api_key.get_secret_value() if body is not None and body.api_key is not None else None
+    )
+    probe_res = await service.probe_provider(
+        provider_kind=config.provider_kind,
+        base_url=config.base_url,
+        api_key=api_key_str,
+        config_id=config.id,
+        air_gap_mode=is_air_gap,
+        settings_json=body.settings_json if body is not None else None,
+    )
+    return ProviderProbeResult.model_validate(probe_res)
+
+
 async def _is_air_gap_active(session: AsyncSession, workspace_id: uuid.UUID) -> bool:
     """Evaluate whether air-gap mode is active via environment or workspace settings."""
     env_val = os.environ.get("KANBAN_AIR_GAP_MODE") or os.environ.get("KB_AIR_GAP_MODE", "")
@@ -347,22 +446,13 @@ async def probe_saved_provider_models(
             not_found()
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = (
-            body.api_key.get_secret_value()
-            if body is not None and body.api_key is not None
-            else None
+        return await _execute_saved_provider_probe(
+            config=config,
+            workspace_id=caller.workspace_id,
+            session=session,
+            request=request,
+            body=body,
         )
-        probe_res = await service.probe_provider(
-            provider_kind=config.provider_kind,
-            base_url=config.base_url,
-            api_key=api_key_str,
-            config_id=config.id,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json if body is not None else None,
-        )
-        return ProviderProbeResult.model_validate(probe_res)
 
 
 @router.post(
@@ -386,22 +476,13 @@ async def check_saved_provider_connection(
             not_found()
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = (
-            body.api_key.get_secret_value()
-            if body is not None and body.api_key is not None
-            else None
+        return await _execute_saved_provider_probe(
+            config=config,
+            workspace_id=caller.workspace_id,
+            session=session,
+            request=request,
+            body=body,
         )
-        probe_res = await service.probe_provider(
-            provider_kind=config.provider_kind,
-            base_url=config.base_url,
-            api_key=api_key_str,
-            config_id=config.id,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json if body is not None else None,
-        )
-        return ProviderProbeResult.model_validate(probe_res)
 
 
 @router.get(
@@ -518,62 +599,13 @@ async def update_provider(
 
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        clear_key = False
-        new_key: str | None = None
-        if "api_key" in body.model_fields_set:
-            if body.api_key is None:
-                clear_key = True
-            else:
-                new_key = body.api_key.get_secret_value()
-
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-
-        try:
-            updated = await service.update_config(
-                config_id=provider_id,
-                display_name=body.display_name,
-                model_allowlist=body.model_allowlist,
-                residency_tier=body.residency_tier,
-                base_url=body.base_url,
-                priority=body.priority,
-                settings_json=body.settings,
-                is_enabled=body.is_enabled,
-                api_key=new_key,
-                clear_api_key=clear_key,
-                air_gap_mode=is_air_gap,
-            )
-        except AirGapViolation as exc:
-            raise ProblemException(
-                code="AIR_GAP_EGRESS_DENIED",
-                status=409,
-                title="Air Gap Egress Denied",
-                detail=str(exc),
-            ) from exc
-        except AIConfigValidationError as exc:
-            code = "INVALID_BASE_URL" if "base_url" in str(exc) else "INVALID_REQUEST"
-            raise ProblemException(
-                code=code,
-                status=422,
-                title="Validation Error",
-                detail=str(exc),
-            ) from exc
-
-        await record_activity(
+        return await _execute_provider_update(
+            config=config,
+            body=body,
+            caller=caller,
             session=session,
-            workspace_id=caller.workspace_id,
-            actor_principal_id=caller.principal_id,
-            event_type=ActivityEventType.AI_PROVIDER_CONFIG_UPDATED,
-            payload={
-                "config_id": str(updated.id),
-                "display_name": updated.display_name,
-                "is_enabled": updated.is_enabled,
-                "api_key_cleared": clear_key,
-                "api_key_updated": bool(new_key is not None),
-            },
+            request=request,
         )
-        await session.commit()
-        return _to_public_config(updated)
 
 
 @router.post(
@@ -1201,62 +1233,13 @@ async def workspace_update_provider(  # noqa: PLR0913, PLR0917
 
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        clear_key = False
-        new_key: str | None = None
-        if "api_key" in body.model_fields_set:
-            if body.api_key is None:
-                clear_key = True
-            else:
-                new_key = body.api_key.get_secret_value()
-
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-
-        try:
-            updated = await service.update_config(
-                config_id=provider_id,
-                display_name=body.display_name,
-                model_allowlist=body.model_allowlist,
-                residency_tier=body.residency_tier,
-                base_url=body.base_url,
-                priority=body.priority,
-                settings_json=body.settings,
-                is_enabled=body.is_enabled,
-                api_key=new_key,
-                clear_api_key=clear_key,
-                air_gap_mode=is_air_gap,
-            )
-        except AirGapViolation as exc:
-            raise ProblemException(
-                code="AIR_GAP_EGRESS_DENIED",
-                status=409,
-                title="Air Gap Egress Denied",
-                detail=str(exc),
-            ) from exc
-        except AIConfigValidationError as exc:
-            code = "INVALID_BASE_URL" if "base_url" in str(exc) else "INVALID_REQUEST"
-            raise ProblemException(
-                code=code,
-                status=422,
-                title="Validation Error",
-                detail=str(exc),
-            ) from exc
-
-        await record_activity(
+        return await _execute_provider_update(
+            config=config,
+            body=body,
+            caller=caller,
             session=session,
-            workspace_id=caller.workspace_id,
-            actor_principal_id=caller.principal_id,
-            event_type=ActivityEventType.AI_PROVIDER_CONFIG_UPDATED,
-            payload={
-                "config_id": str(updated.id),
-                "display_name": updated.display_name,
-                "is_enabled": updated.is_enabled,
-                "api_key_cleared": clear_key,
-                "api_key_updated": bool(new_key is not None),
-            },
+            request=request,
         )
-        await session.commit()
-        return _to_public_config(updated)
 
 
 @workspace_router.delete(
@@ -1372,22 +1355,13 @@ async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
             not_found()
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = (
-            body.api_key.get_secret_value()
-            if body is not None and body.api_key is not None
-            else None
+        return await _execute_saved_provider_probe(
+            config=config,
+            workspace_id=caller.workspace_id,
+            session=session,
+            request=request,
+            body=body,
         )
-        probe_res = await service.probe_provider(
-            provider_kind=config.provider_kind,
-            base_url=config.base_url,
-            api_key=api_key_str,
-            config_id=config.id,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json if body is not None else None,
-        )
-        return ProviderProbeResult.model_validate(probe_res)
 
 
 @workspace_router.post(
@@ -1413,19 +1387,10 @@ async def workspace_check_saved_provider_connection(  # noqa: PLR0913, PLR0917
             not_found()
         await _assert_admin_for_scope(session, caller, config.project_id)
 
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = (
-            body.api_key.get_secret_value()
-            if body is not None and body.api_key is not None
-            else None
+        return await _execute_saved_provider_probe(
+            config=config,
+            workspace_id=caller.workspace_id,
+            session=session,
+            request=request,
+            body=body,
         )
-        probe_res = await service.probe_provider(
-            provider_kind=config.provider_kind,
-            base_url=config.base_url,
-            api_key=api_key_str,
-            config_id=config.id,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json if body is not None else None,
-        )
-        return ProviderProbeResult.model_validate(probe_res)
