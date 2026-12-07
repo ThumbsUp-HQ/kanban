@@ -2,7 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, useEffect, useRef, type JSX, type ChangeEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import {
   fetchDeviceCodeInfo,
   submitDeviceActivation,
@@ -13,12 +13,16 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { isAal2StepUpCode } from '../../api/problem';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { useSessionGuard } from '../auth/useSessionGuard';
 import './DeviceActivatePage.css';
 
 const BASE20_CHARS = 'BCDFGHJKLMNPQRSTVWXZ';
+const MAX_USER_CODE_RAW_LEN = 64;
 
+/** Formats raw input into consonant-only XXXX-XXXX device code format. */
 export function formatUserCodeInput(raw: string): string {
-  const cleaned = raw
+  const bounded = raw.slice(0, MAX_USER_CODE_RAW_LEN);
+  const cleaned = bounded
     .toUpperCase()
     .split('')
     .filter((ch) => BASE20_CHARS.includes(ch))
@@ -27,6 +31,17 @@ export function formatUserCodeInput(raw: string): string {
     return cleaned;
   }
   return `${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
+}
+
+/**
+ * Identifies privileged or state-mutating OAuth scopes that must stay opt-in.
+ */
+export function isSensitiveScope(scope: string): boolean {
+  const normalized = scope.trim().toLowerCase();
+  if (normalized === 'read') {
+    return false;
+  }
+  return !(normalized.endsWith(':read') && !normalized.startsWith('admin:'));
 }
 
 export interface WorkspaceProject {
@@ -65,9 +80,19 @@ async function fetchWorkspaceProjects(): Promise<WorkspaceProject[]> {
 
 export function DeviceActivatePage(): JSX.Element {
   useDocumentTitle(formatDocumentTitle(['Device Activation']));
-  const [searchParams] = useSearchParams();
+  const sessionGuard = useSessionGuard({ enabled: true, requireSession: true });
+  const isSessionAuthorized =
+    sessionGuard.status === 'authenticated' &&
+    sessionGuard.authenticated !== false &&
+    !sessionGuard.mfaPending &&
+    sessionGuard.initialized !== false;
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [userCode, setUserCode] = useState<string>(() =>
     formatUserCodeInput(searchParams.get('user_code') ?? ''),
+  );
+  const [hasUrlPrefillNotice, setHasUrlPrefillNotice] = useState<boolean>(
+    () => formatUserCodeInput(searchParams.get('user_code') ?? '').length > 0,
   );
   const [info, setInfo] = useState<DeviceCodeInfoResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -81,65 +106,51 @@ export function DeviceActivatePage(): JSX.Element {
   useEffect(() => {
     workspaceProjectsRef.current = workspaceProjects;
   }, [workspaceProjects]);
+  const isMountedRef = useRef<boolean>(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [invalidCharNotice, setInvalidCharNotice] = useState<string | null>(null);
 
+  // Security Invariant (SEC-WEBAUTH-002): Scrub ?user_code= from URL history
+  // immediately on load and never auto-trigger consent lookup without explicit user click.
   useEffect(() => {
-    const codeParam = searchParams.get('user_code');
-    if (!codeParam) {
-      return;
-    }
-    const formatted = formatUserCodeInput(codeParam);
-    if (formatted.length !== 9) {
+    if (!searchParams.has('user_code')) {
       return;
     }
 
-    const isMounted = { current: true };
-    void (async () => {
-      try {
-        const cachedProjects = workspaceProjectsRef.current;
-        const [data, wsProjects] = await Promise.all([
-          fetchDeviceCodeInfo(formatted),
-          cachedProjects.length > 0
-            ? Promise.resolve(cachedProjects)
-            : fetchWorkspaceProjects(),
-        ]);
-        if (isMounted.current) {
-          if (cachedProjects.length === 0 && wsProjects.length > 0) {
-            setWorkspaceProjects(wsProjects);
-          }
-          setInfo(data);
-          setSelectedScopes(data.requested_scopes);
-          const effectiveProjects =
-            data.allowed_projects && data.allowed_projects.length > 0
-              ? data.allowed_projects
-              : wsProjects.map((p) => p.id);
-          setSelectedProjects(effectiveProjects);
-        }
-      } catch (err: unknown) {
-        if (isMounted.current) {
-          const errObj = err as { code?: string; message?: string };
-          if (errObj.code === 'RATE_LIMIT_EXCEEDED') {
-            setErrorMessage('Too many attempts. Please wait 5 minutes before trying again.');
-          } else if (errObj.code === 'EXPIRED_CODE') {
-            setErrorMessage('This user code has expired. Please initiate device login again.');
-          } else if (errObj.code === 'ALREADY_PROCESSED') {
-            setErrorMessage('This device code has already been approved or denied.');
-          } else {
-            setErrorMessage(errObj.message ?? 'Invalid code or code not found.');
-          }
-          setInfo(null);
-        }
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('user_code');
+    const nextQuery = nextParams.toString();
+
+    /* v8 ignore start */
+    if (typeof window !== 'undefined' && typeof window.history.replaceState === 'function') {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.searchParams.has('user_code')) {
+        currentUrl.searchParams.delete('user_code');
+        const scrubbedBrowserUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState(window.history.state, '', scrubbedBrowserUrl);
+      } else {
+        const cleanQuery = nextQuery ? `?${nextQuery}` : '';
+        const scrubbedRouteUrl = `${location.pathname}${cleanQuery}${location.hash}`;
+        window.history.replaceState(window.history.state, '', scrubbedRouteUrl);
       }
-    })();
-
-    return () => {
-      isMounted.current = false;
-    };
-  }, [searchParams]);
+    }
+    /* v8 ignore stop */
+    setSearchParams(nextQuery ? nextParams : {}, { replace: true });
+  }, [location.hash, location.pathname, searchParams, setSearchParams]);
 
   const handleLookup = async (codeToLookup: string): Promise<void> => {
+    /* v8 ignore next 3 - unreachable defensive guard when lookup UI is hidden by session guard */
+    if (!isSessionAuthorized) {
+      return;
+    }
     setLoading(true);
     setErrorMessage(null);
+    setHasUrlPrefillNotice(false);
     try {
       const cachedProjects = workspaceProjectsRef.current;
       const [data, wsProjects] = await Promise.all([
@@ -148,17 +159,20 @@ export function DeviceActivatePage(): JSX.Element {
           ? Promise.resolve(cachedProjects)
           : fetchWorkspaceProjects(),
       ]);
+      if (!isMountedRef.current) {
+        return;
+      }
       if (cachedProjects.length === 0 && wsProjects.length > 0) {
         setWorkspaceProjects(wsProjects);
       }
       setInfo(data);
-      setSelectedScopes(data.requested_scopes);
-      const effectiveProjects =
-        data.allowed_projects && data.allowed_projects.length > 0
-          ? data.allowed_projects
-          : wsProjects.map((p) => p.id);
-      setSelectedProjects(effectiveProjects);
+      // Strict least-privilege: do not blindly pre-select sensitive scopes or workspace projects.
+      setSelectedScopes([]);
+      setSelectedProjects([]);
     } catch (err: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
       const errObj = err as { code?: string; message?: string };
       if (errObj.code === 'RATE_LIMIT_EXCEEDED') {
         setErrorMessage('Too many attempts. Please wait 5 minutes before trying again.');
@@ -171,7 +185,9 @@ export function DeviceActivatePage(): JSX.Element {
       }
       setInfo(null);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -191,8 +207,8 @@ export function DeviceActivatePage(): JSX.Element {
   };
 
   const handleDecision = async (approved: boolean): Promise<void> => {
-    /* v8 ignore next 3 - unreachable defensive guard when no info is rendered */
-    if (!info) {
+    /* v8 ignore next 3 - unreachable defensive guard when no info or unauthenticated */
+    if (!info || !isSessionAuthorized) {
       return;
     }
     setSubmitting(true);
@@ -204,8 +220,13 @@ export function DeviceActivatePage(): JSX.Element {
         scopes: approved ? selectedScopes : undefined,
         allowed_projects: approved ? selectedProjects : undefined,
       });
-      setCompletionStatus(res.status);
+      if (isMountedRef.current) {
+        setCompletionStatus(res.status);
+      }
     } catch (err: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
       const errObj = err as { code?: string; message?: string };
       if (isAal2StepUpCode(errObj.code)) {
         setErrorMessage(
@@ -215,7 +236,9 @@ export function DeviceActivatePage(): JSX.Element {
         setErrorMessage(errObj.message ?? 'An error occurred while processing approval.');
       }
     } finally {
-      setSubmitting(false);
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -259,14 +282,24 @@ export function DeviceActivatePage(): JSX.Element {
           </p>
         </header>
 
-        {errorMessage && (
+        {!isSessionAuthorized && (
+          <div
+            className="kb-device-status-box kb-device-session-checking"
+            role="status"
+            data-testid="session-guard-pending"
+          >
+            <p>Verifying your authenticated session...</p>
+          </div>
+        )}
+
+        {isSessionAuthorized && errorMessage && (
           <div className="kb-device-error-banner" role="alert" data-testid="error-banner">
             <span>{errorMessage}</span>
             <ErrorHelpHint error={errorMessage} />
           </div>
         )}
 
-        {completionStatus === 'approved' && (
+        {isSessionAuthorized && completionStatus === 'approved' && (
           <div
             className="kb-device-status-box kb-device-status-success"
             data-testid="completion-approved"
@@ -276,7 +309,7 @@ export function DeviceActivatePage(): JSX.Element {
           </div>
         )}
 
-        {completionStatus === 'denied' && (
+        {isSessionAuthorized && completionStatus === 'denied' && (
           <div
             className="kb-device-status-box kb-device-status-denied"
             data-testid="completion-denied"
@@ -286,8 +319,17 @@ export function DeviceActivatePage(): JSX.Element {
           </div>
         )}
 
-        {!completionStatus && !info && (
+        {isSessionAuthorized && !completionStatus && !info && (
           <div className="kb-device-input-group">
+            {hasUrlPrefillNotice && (
+              <div
+                className="kb-device-prefill-notice"
+                role="status"
+                data-testid="prefill-confirmation-notice"
+              >
+                Code pre-filled from link and scrubbed from browser history. Verify it matches your terminal prompt, then click Verify &amp; Continue.
+              </div>
+            )}
             <label htmlFor="user-code-input" className="kb-device-input-label">
               Enter 8-Character Device Code:
             </label>
@@ -325,12 +367,12 @@ export function DeviceActivatePage(): JSX.Element {
                 void handleLookup(userCode);
               }}
             >
-              {loading ? 'Verifying...' : 'Continue'}
+              {loading ? 'Verifying...' : 'Verify & Continue'}
             </button>
           </div>
         )}
 
-        {!completionStatus && info && (
+        {isSessionAuthorized && !completionStatus && info && (
           <section className="kb-device-consent-section" data-testid="consent-section">
             <div className="kb-device-app-info">
               <div className="kb-device-app-row">
@@ -368,22 +410,65 @@ export function DeviceActivatePage(): JSX.Element {
               </div>
             )}
 
-            <div className="kb-device-scopes-group">
-              <div className="kb-device-group-title">Requested Scopes:</div>
-              {info.requested_scopes.map((scope) => (
-                <label key={scope} className="kb-device-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={selectedScopes.includes(scope)}
-                    onChange={() => {
-                      toggleScope(scope);
-                    }}
-                    data-testid={`scope-checkbox-${scope}`}
-                  />
-                  <span>{scope}</span>
-                </label>
-              ))}
-            </div>
+            <p className="kb-device-least-privilege-note" data-testid="least-privilege-notice">
+              Scopes and projects start unselected by default. Select only what this CLI requires.
+            </p>
+
+            {(() => {
+              const readOnlyScopes = info.requested_scopes.filter((s) => !isSensitiveScope(s));
+              const allScopesSelected =
+                info.requested_scopes.length > 0 &&
+                info.requested_scopes.every((s) => selectedScopes.includes(s));
+              return (
+                <div className="kb-device-scopes-group">
+                  <div className="kb-device-group-header">
+                    <div className="kb-device-group-title">Requested Scopes:</div>
+                    {info.requested_scopes.length > 0 && (
+                      <div className="kb-device-group-actions">
+                        {readOnlyScopes.length > 0 && (
+                          <button
+                            type="button"
+                            className="kb-device-chip-button"
+                            data-testid="select-readonly-scopes-button"
+                            onClick={() => {
+                              setSelectedScopes(readOnlyScopes);
+                            }}
+                          >
+                            Read-Only
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="kb-device-chip-button"
+                          data-testid="select-all-scopes-button"
+                          onClick={() => {
+                            setSelectedScopes(allScopesSelected ? [] : [...info.requested_scopes]);
+                          }}
+                        >
+                          {allScopesSelected ? 'Clear' : 'Select All'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {info.requested_scopes.map((scope) => (
+                    <label key={scope} className="kb-device-checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={selectedScopes.includes(scope)}
+                        onChange={() => {
+                          toggleScope(scope);
+                        }}
+                        data-testid={`scope-checkbox-${scope}`}
+                      />
+                      <span>{scope}</span>
+                      {isSensitiveScope(scope) && (
+                        <span className="kb-device-scope-badge-sensitive">Elevated</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+              );
+            })()}
 
             {(() => {
               const displayProjects: WorkspaceProject[] =
@@ -396,9 +481,27 @@ export function DeviceActivatePage(): JSX.Element {
               if (displayProjects.length === 0) {
                 return null;
               }
+              const displayProjectIds = displayProjects.map((p) => p.id);
+              const allProjectsSelected = displayProjectIds.every((id) =>
+                selectedProjects.includes(id),
+              );
               return (
                 <div className="kb-device-projects-group">
-                  <div className="kb-device-group-title">Project Narrowing:</div>
+                  <div className="kb-device-group-header">
+                    <div className="kb-device-group-title">Project Narrowing:</div>
+                    <div className="kb-device-group-actions">
+                      <button
+                        type="button"
+                        className="kb-device-chip-button"
+                        data-testid="select-all-projects-button"
+                        onClick={() => {
+                          setSelectedProjects(allProjectsSelected ? [] : displayProjectIds);
+                        }}
+                      >
+                        {allProjectsSelected ? 'Clear' : 'Select All'}
+                      </button>
+                    </div>
+                  </div>
                   {displayProjects.map((proj) => (
                     <label key={proj.id} className="kb-device-checkbox-label">
                       <input

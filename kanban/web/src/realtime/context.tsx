@@ -47,6 +47,8 @@ function isPublicAuthRoute(): boolean {
     path.startsWith('/setup/') ||
     path === '/activate' ||
     path.startsWith('/activate/') ||
+    path === '/oauth/device' ||
+    path.startsWith('/oauth/device/') ||
     path === '/share' ||
     path.startsWith('/share/')
   );

@@ -65,24 +65,28 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     expect(screen.getByTestId('verified-code').textContent).toContain('WDJB-MJHT');
     expect(screen.getByTestId('resource-target').textContent).toContain('/mcp/agent');
 
-    // Narrow scopes and projects
-    const scopeWrite = screen.getByTestId('scope-checkbox-agent:write');
-    const scopeRead = screen.getByTestId('scope-checkbox-agent:read');
-    fireEvent.click(scopeWrite); // Uncheck write
-    fireEvent.click(scopeWrite); // Re-check write
-    fireEvent.click(scopeWrite); // Uncheck write again
-
-    // Uncheck read to test empty scopes disabling approve button
-    fireEvent.click(scopeRead);
+    // Least-privilege invariant: sensitive scopes and projects start unchecked
+    const scopeWrite = screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:write');
+    const scopeRead = screen.getByTestId<HTMLInputElement>('scope-checkbox-agent:read');
+    const projBox = screen.getByTestId<HTMLInputElement>(`project-checkbox-${PROJECT_UUID}`);
     const approveBtn = screen.getByTestId<HTMLButtonElement>('approve-button');
+
+    expect(scopeWrite.checked).toBe(false);
+    expect(scopeRead.checked).toBe(false);
+    expect(projBox.checked).toBe(false);
+    expect(approveBtn.disabled).toBe(true);
+
+    // Explicit opt-in of read-only scope and project
+    fireEvent.click(scopeRead);
+    expect(approveBtn.disabled).toBe(false);
+    fireEvent.click(scopeRead); // Uncheck read to confirm approve disables again
     expect(approveBtn.disabled).toBe(true);
     fireEvent.click(scopeRead); // Re-check read
     expect(approveBtn.disabled).toBe(false);
 
     // Toggle project using valid UUID
-    const projBox = screen.getByTestId(`project-checkbox-${PROJECT_UUID}`);
-    fireEvent.click(projBox); // Uncheck project
-    fireEvent.click(projBox); // Check project back
+    fireEvent.click(projBox); // Check project
+    expect(projBox.checked).toBe(true);
 
     fireEvent.click(approveBtn);
 
@@ -129,7 +133,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     expect(input.value).toBe('BCDF');
   });
 
-  it('auto-loads device info when pre-filled via query parameter', async () => {
+  it('scrubs ?user_code= from history and requires explicit Verify click when pre-filled', async () => {
     const mockInfo: oauthApi.DeviceCodeInfoResponse = {
       user_code: 'BCDF-GHJK',
       client_name: 'Claude Code',
@@ -141,7 +145,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       expires_at: new Date().toISOString(),
     };
 
-    vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(mockInfo);
+    const lookupSpy = vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(mockInfo);
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
 
     render(
       <MemoryRouter initialEntries={['/activate?user_code=bcdfghjk']}>
@@ -149,13 +154,21 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       </MemoryRouter>,
     );
 
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(screen.getByTestId<HTMLInputElement>('user-code-input').value).toBe('BCDF-GHJK');
+    expect(screen.getByTestId('prefill-confirmation-notice')).not.toBeNull();
+    expect(lookupSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('consent-section')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('lookup-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('consent-section')).not.toBeNull();
       expect(screen.getByTestId('client-name').textContent).toContain('Claude Code');
     });
   });
 
-  it('handles query param with short code or failed auto-lookup', async () => {
+  it('handles query param with short code or failed manual verification lookup', async () => {
     // 1. Short code query param
     const { unmount } = render(
       <MemoryRouter initialEntries={['/activate?user_code=short']}>
@@ -165,7 +178,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     expect(screen.getByTestId('user-code-input')).not.toBeNull();
     unmount();
 
-    // 2. Failed auto-lookup via query param (expired)
+    // 2. Failed verification lookup after pre-fill (expired)
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
       code: 'EXPIRED_CODE',
     });
@@ -175,6 +188,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
 
     await waitFor(() => {
       expect(screen.getByTestId('error-banner').textContent).toContain(
@@ -183,7 +197,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     });
     unmount2();
 
-    // 3. Failed auto-lookup via query param (rate limited)
+    // 3. Failed verification lookup after pre-fill (rate limited)
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
       code: 'RATE_LIMIT_EXCEEDED',
     });
@@ -192,12 +206,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('error-banner').textContent).toContain('Too many attempts.');
     });
     unmount3();
 
-    // 4. Failed auto-lookup via query param (already processed)
+    // 4. Failed verification lookup after pre-fill (already processed)
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce({
       code: 'ALREADY_PROCESSED',
     });
@@ -206,18 +221,20 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('error-banner').textContent).toContain('already been approved');
     });
     unmount4();
 
-    // 5. Failed auto-lookup via query param (generic error)
+    // 5. Failed verification lookup after pre-fill (generic error)
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockRejectedValueOnce(new Error('Unknown failure'));
     render(
       <MemoryRouter initialEntries={['/activate?user_code=bcdfghjk']}>
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('error-banner').textContent).toContain('Unknown failure');
     });
@@ -243,6 +260,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByTestId('lookup-button'));
 
     await waitFor(() => {
       expect(screen.getByTestId('deny-button')).not.toBeNull();
@@ -285,10 +304,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByTestId('lookup-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('aal2-banner')).not.toBeNull();
     });
 
+    fireEvent.click(screen.getByTestId('scope-checkbox-admin:read'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     await waitFor(() => {
@@ -377,10 +399,13 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByTestId('lookup-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('approve-button')).not.toBeNull();
     });
 
+    fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     await waitFor(() => {
@@ -390,7 +415,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     });
   });
 
-  it('does not set state if unmounted during query param auto-lookup', () => {
+  it('does not set state if unmounted during manual verification lookup', async () => {
     let resolvePromise!: (val: oauthApi.DeviceCodeInfoResponse) => void;
     let rejectPromise!: (err: unknown) => void;
 
@@ -407,6 +432,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByTestId('lookup-button'));
     unmount1();
     resolvePromise({
       user_code: 'BCDF-GHJK',
@@ -418,6 +444,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       allowed_projects: null,
       expires_at: new Date().toISOString(),
     });
+    await Promise.resolve();
 
     // 2. Reject after unmount
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockReturnValueOnce(
@@ -432,8 +459,10 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByTestId('lookup-button'));
     unmount2();
     rejectPromise(new Error('Rejected after unmount'));
+    await Promise.resolve();
   });
 
   it('renders hostile client names strictly as escaped text nodes (Anti-XSS)', async () => {
@@ -456,6 +485,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByTestId('lookup-button'));
 
     await waitFor(() => {
       const clientNameEl = screen.getByTestId('client-name');
@@ -502,6 +533,8 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByTestId('lookup-button'));
 
     await waitFor(() => {
       expect(screen.getByTestId(`project-checkbox-${KAN_UUID}`)).not.toBeNull();
@@ -562,6 +595,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('client-name')).not.toBeNull();
     });
@@ -574,6 +608,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('client-name')).not.toBeNull();
     });
@@ -615,6 +650,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
         <DeviceActivatePage />
       </MemoryRouter>,
     );
+    fireEvent.click(screen.getByTestId('lookup-button'));
     await waitFor(() => {
       expect(screen.getByTestId('error-banner').textContent).toContain(
         'Invalid code or code not found.',
