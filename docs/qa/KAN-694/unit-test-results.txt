@@ -1,0 +1,3054 @@
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/web
+      Coverage enabled with v8
+   Start at 16:27:12
+   Duration 902ms
+   Start at 16:27:12
+   Duration 1.10s
+   Start at 16:27:12
+   Duration 1.41s
+   Start at 16:27:12
+   Duration 1.51s
+   Start at 16:27:12
+   Duration 1.61s
+   Start at 16:27:12
+   Duration 1.81s
+   Start at 16:27:12
+   Duration 1.91s
+   Start at 16:27:12
+   Duration 2.01s
+   Start at 16:27:12
+   Duration 2.21s
+   Start at 16:27:12
+   Duration 2.31s
+   Start at 16:27:12
+   Duration 2.41s
+   Start at 16:27:12
+   Duration 2.51s
+   Start at 16:27:12
+   Duration 2.61s
+   Start at 16:27:12
+   Duration 2.71s
+   Start at 16:27:12
+   Duration 2.91s
+   Start at 16:27:12
+   Duration 3.01s
+   Start at 16:27:12
+   Duration 3.11s
+   Start at 16:27:12
+   Duration 3.31s
+   Start at 16:27:12
+   Duration 3.41s
+   Start at 16:27:12
+   Duration 3.51s
+   Start at 16:27:12
+   Duration 3.81s
+   Start at 16:27:12
+   Duration 3.91s
+   Start at 16:27:12
+   Duration 4.11s
+   Start at 16:27:12
+   Duration 4.21s
+   Start at 16:27:12
+   Duration 4.51s
+   Start at 16:27:12
+   Duration 4.61s
+   Start at 16:27:12
+   Duration 4.81s
+   Start at 16:27:12
+   Duration 4.91s
+   Start at 16:27:12
+   Duration 5.01s
+   Start at 16:27:12
+   Duration 5.11s
+   Start at 16:27:12
+   Duration 5.31s
+   Start at 16:27:12
+   Duration 5.41s
+   Start at 16:27:12
+   Duration 5.61s
+   Start at 16:27:12
+   Duration 5.71s
+   Start at 16:27:12
+   Duration 5.91s
+   Start at 16:27:12
+   Duration 6.01s
+   Start at 16:27:12
+   Duration 6.21s
+   Start at 16:27:12
+   Duration 6.41s
+   Start at 16:27:12
+   Duration 6.72s
+   Start at 16:27:12
+   Duration 6.82s
+   Start at 16:27:12
+   Duration 6.92s
+   Start at 16:27:12
+   Duration 7.42s
+   Start at 16:27:12
+   Duration 7.62s
+   Start at 16:27:12
+   Duration 7.92s
+   Start at 16:27:12
+   Duration 8.12s
+   Start at 16:27:12
+   Duration 8.22s
+   Start at 16:27:12
+   Duration 8.32s
+   Start at 16:27:12
+   Duration 8.52s
+   Start at 16:27:12
+   Duration 8.72s
+   Start at 16:27:12
+   Duration 8.92s
+   Start at 16:27:12
+   Duration 9.02s
+   Start at 16:27:12
+   Duration 9.22s
+   Start at 16:27:12
+   Duration 9.32s
+   Start at 16:27:12
+   Duration 9.52s
+   Start at 16:27:12
+   Duration 9.72s
+   Start at 16:27:12
+   Duration 9.92s
+   Start at 16:27:12
+   Duration 10.02s
+   Start at 16:27:12
+   Duration 10.32s
+   Start at 16:27:12
+   Duration 10.72s
+   Start at 16:27:12
+   Duration 10.82s
+   Start at 16:27:12
+   Duration 11.02s
+   Start at 16:27:12
+   Duration 11.32s
+   Start at 16:27:12
+   Duration 11.42s
+   Start at 16:27:12
+   Duration 11.62s
+   Start at 16:27:12
+   Duration 11.92s
+   Start at 16:27:12
+   Duration 12.13s
+   Start at 16:27:12
+   Duration 12.43s
+   Start at 16:27:12
+   Duration 12.63s
+   Start at 16:27:12
+   Duration 12.93s
+   Start at 16:27:12
+   Duration 13.43s
+   Start at 16:27:12
+   Duration 13.53s
+   Start at 16:27:12
+   Duration 13.63s
+   Start at 16:27:12
+   Duration 13.83s
+   Start at 16:27:12
+   Duration 13.93s
+   Start at 16:27:12
+   Duration 14.13s
+   Start at 16:27:12
+   Duration 14.23s
+   Start at 16:27:12
+   Duration 14.53s
+   Start at 16:27:12
+   Duration 14.63s
+   Start at 16:27:12
+   Duration 14.83s
+   Start at 16:27:12
+   Duration 14.93s
+   Start at 16:27:12
+   Duration 15.13s
+   Start at 16:27:12
+   Duration 15.33s
+   Start at 16:27:12
+   Duration 15.53s
+   Start at 16:27:12
+   Duration 15.63s
+   Start at 16:27:12
+   Duration 15.93s
+   Start at 16:27:12
+   Duration 16.03s
+   Start at 16:27:12
+   Duration 16.13s
+   Start at 16:27:12
+   Duration 16.23s
+stderr | src/features/views/viewRegistry.test.tsx > viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) > Live Mode API Wiring & Board State Normalization (KANBA-164) > covers live mode optimistic creation with new key, backlog state selection, and wip_hard/wip_soft aliases
+   Start at 16:27:12
+   Duration 16.23s
+   Start at 16:27:12
+   Duration 16.33s
+   Start at 16:27:12
+   Duration 16.53s
+   Start at 16:27:12
+   Duration 16.73s
+   Start at 16:27:12
+   Duration 16.93s
+   Start at 16:27:12
+   Duration 17.03s
+   Start at 16:27:12
+   Duration 17.23s
+   Start at 16:27:12
+   Duration 17.33s
+   Start at 16:27:12
+   Duration 17.53s
+stderr | src/features/views/viewRegistry.test.tsx > viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) > Live Mode API Wiring & Board State Normalization (KANBA-164) > handles live mode patch failure and state fetch failure gracefully
+   Start at 16:27:12
+   Duration 17.64s
+   Start at 16:27:12
+   Duration 17.83s
+   Start at 16:27:12
+   Duration 17.93s
+   Start at 16:27:12
+   Duration 18.03s
+   Start at 16:27:12
+   Duration 18.54s
+   Start at 16:27:12
+   Duration 18.64s
+   Start at 16:27:12
+   Duration 18.74s
+   Start at 16:27:12
+   Duration 18.94s
+   Start at 16:27:12
+   Duration 19.04s
+   Start at 16:27:12
+   Duration 19.24s
+   Start at 16:27:12
+   Duration 19.44s
+   Start at 16:27:12
+   Duration 19.64s
+   Start at 16:27:12
+   Duration 19.74s
+   Start at 16:27:12
+   Duration 19.84s
+   Start at 16:27:12
+   Duration 19.94s
+   Start at 16:27:12
+   Duration 20.14s
+   Start at 16:27:12
+   Duration 20.34s
+   Start at 16:27:12
+   Duration 20.54s
+   Start at 16:27:12
+   Duration 20.74s
+   Start at 16:27:12
+   Duration 20.84s
+   Start at 16:27:12
+   Duration 20.94s
+   Start at 16:27:12
+   Duration 21.14s
+   Start at 16:27:12
+   Duration 21.24s
+   Start at 16:27:12
+   Duration 21.34s
+   Start at 16:27:12
+   Duration 21.44s
+   Start at 16:27:12
+   Duration 21.64s
+   Start at 16:27:12
+   Duration 21.74s
+   Start at 16:27:12
+   Duration 21.94s
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 7. AuthStudioPage & 8. AuthCardEditorDrawer > covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab
+   Start at 16:27:12
+   Duration 22.24s
+   Start at 16:27:12
+   Duration 22.34s
+   Start at 16:27:12
+   Duration 22.44s
+   Start at 16:27:12
+   Duration 22.64s
+   Start at 16:27:12
+   Duration 22.74s
+   Start at 16:27:12
+   Duration 22.84s
+   Start at 16:27:12
+   Duration 22.94s
+   Start at 16:27:12
+   Duration 23.04s
+   Start at 16:27:12
+   Duration 23.14s
+   Start at 16:27:12
+   Duration 23.34s
+   Start at 16:27:12
+   Duration 23.64s
+   Start at 16:27:12
+   Duration 23.74s
+   Start at 16:27:12
+   Duration 23.84s
+   Start at 16:27:12
+   Duration 23.94s
+   Start at 16:27:12
+   Duration 24.14s
+   Start at 16:27:12
+   Duration 24.24s
+   Start at 16:27:12
+   Duration 24.44s
+   Start at 16:27:12
+   Duration 24.64s
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
+   Start at 16:27:12
+   Duration 24.84s
+   Start at 16:27:12
+   Duration 24.94s
+   Start at 16:27:12
+   Duration 25.14s
+   Start at 16:27:12
+   Duration 25.34s
+   Start at 16:27:12
+   Duration 25.44s
+   Start at 16:27:12
+   Duration 25.54s
+   Start at 16:27:12
+   Duration 25.74s
+   Start at 16:27:12
+   Duration 25.84s
+   Start at 16:27:12
+   Duration 25.94s
+   Start at 16:27:12
+   Duration 26.15s
+   Start at 16:27:12
+   Duration 26.25s
+   Start at 16:27:12
+   Duration 26.45s
+   Start at 16:27:12
+   Duration 26.55s
+   Start at 16:27:12
+   Duration 26.65s
+   Start at 16:27:12
+   Duration 26.75s
+   Start at 16:27:12
+   Duration 26.95s
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 10. Sidebar > covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 10. Sidebar > covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 10. Sidebar > covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 11. KanbanIcons, StateBadge, AppErrorModal & Dev Stories > covers EditorStory, StickiesStory, and DrawerActionsStory interactive handlers
+   Start at 16:27:12
+   Duration 27.35s
+   Start at 16:27:12
+   Duration 27.45s
+   Start at 16:27:12
+   Duration 27.55s
+   Start at 16:27:12
+   Duration 27.75s
+   Start at 16:27:12
+   Duration 27.85s
+   Start at 16:27:12
+   Duration 27.95s
+   Start at 16:27:12
+   Duration 28.15s
+   Start at 16:27:12
+   Duration 28.25s
+   Start at 16:27:12
+   Duration 28.36s
+   Start at 16:27:12
+   Duration 28.46s
+   Start at 16:27:12
+   Duration 28.66s
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+   Start at 16:27:12
+   Duration 28.76s
+   Start at 16:27:12
+   Duration 28.86s
+   Start at 16:27:12
+   Duration 29.06s
+   Start at 16:27:12
+   Duration 29.16s
+   Start at 16:27:12
+   Duration 29.46s
+stderr | src/features/admin-auth/AuthStudioPage.test.tsx > AuthStudioPage (KB-P3-36) > handles Aal2StepUpCancelledError during user create or role change
+   Start at 16:27:12
+   Duration 29.66s
+   Start at 16:27:12
+   Duration 29.96s
+   Start at 16:27:12
+   Duration 30.16s
+   Start at 16:27:12
+   Duration 30.26s
+   Start at 16:27:12
+   Duration 30.36s
+   Start at 16:27:12
+   Duration 30.76s
+   Start at 16:27:12
+   Duration 30.86s
+   Start at 16:27:12
+   Duration 30.96s
+   Start at 16:27:12
+   Duration 31.16s
+stderr | src/app/phase5CoverageBooster.test.tsx > Phase 5 Branch Coverage Booster > 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi > covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow
+   Start at 16:27:12
+   Duration 31.36s
+   Start at 16:27:12
+   Duration 31.56s
+   Start at 16:27:12
+   Duration 31.86s
+   Start at 16:27:12
+   Duration 31.96s
+   Start at 16:27:12
+   Duration 32.16s
+   Start at 16:27:12
+   Duration 32.36s
+   Start at 16:27:12
+   Duration 32.46s
+   Start at 16:27:12
+   Duration 32.56s
+   Start at 16:27:12
+   Duration 32.76s
+   Start at 16:27:12
+   Duration 32.86s
+   Start at 16:27:12
+   Duration 33.06s
+   Start at 16:27:12
+   Duration 33.16s
+   Start at 16:27:12
+   Duration 33.26s
+   Start at 16:27:12
+   Duration 33.36s
+   Start at 16:27:12
+   Duration 33.56s
+   Start at 16:27:12
+   Duration 33.66s
+   Start at 16:27:12
+   Duration 33.96s
+   Start at 16:27:12
+   Duration 34.06s
+   Start at 16:27:12
+   Duration 34.36s
+   Start at 16:27:12
+   Duration 34.76s
+   Start at 16:27:12
+   Duration 34.86s
+   Start at 16:27:12
+   Duration 34.96s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
+   Start at 16:27:12
+   Duration 35.16s
+   Start at 16:27:12
+   Duration 35.26s
+   Start at 16:27:12
+   Duration 35.36s
+stderr | src/features/admin-auth/AuthStudioPage.test.tsx > AuthStudioPage (KB-P3-36) > StudioDocLink Header Integration (KAN-446) > renders auth-studio-doc-link in .auth-studio-header-actions when rbac tab is active without CTA button
+   Start at 16:27:12
+   Duration 35.46s
+   Start at 16:27:12
+   Duration 35.66s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > focuses #main when skip link is clicked
+stderr | src/app/routes.test.tsx > routes and AppShell integration > focuses #main when skip link is clicked
+   Start at 16:27:12
+   Duration 35.66s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > opens CommandPalette with Ctrl/Cmd+K even from a focused input
+   Start at 16:27:12
+   Duration 35.76s
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders sidebar navigation items with WorkspaceBadge and workspace brand
+   Start at 16:27:12
+   Duration 35.96s
+stderr | src/app/Sidebar.test.tsx > Sidebar > collapses and expands project subitems section
+   Start at 16:27:12
+   Duration 36.27s
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-601: omits workspace gear & mid-tree links, and renders <Workspace Name> Settings in footer & dropdown for admins only
+   Start at 16:27:12
+   Duration 36.37s
+   Start at 16:27:12
+   Duration 36.57s
+   Start at 16:27:12
+   Duration 36.87s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders various project routes, auth routes, and dev story routes
+   Start at 16:27:12
+   Duration 36.97s
+   Start at 16:27:12
+   Duration 37.27s
+   Start at 16:27:12
+   Duration 37.47s
+   Start at 16:27:12
+   Duration 37.57s
+   Start at 16:27:12
+   Duration 37.67s
+   Start at 16:27:12
+   Duration 37.77s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders WorkspaceHomeView projects from /api/v1/projects and opens CreateProjectModal
+   Start at 16:27:12
+   Duration 37.97s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)
+   Start at 16:27:12
+   Duration 38.07s
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174)
+   Start at 16:27:12
+   Duration 38.17s
+stderr | src/app/routes.test.tsx > routes and AppShell integration > preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1
+stderr | src/app/routes.test.tsx > routes and AppShell integration > closes StandaloneStatusRoute and navigates back on Close click
+stderr | src/app/routes.test.tsx > routes and AppShell integration > closes StandaloneStatusRoute and navigates back on Close click
+   Start at 16:27:12
+   Duration 38.27s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders TableView when layout=table in search params
+   Start at 16:27:12
+   Duration 38.47s
+   Start at 16:27:12
+   Duration 38.57s
+   Start at 16:27:12
+   Duration 38.67s
+   Start at 16:27:12
+   Duration 38.87s
+   Start at 16:27:12
+   Duration 39.07s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectCyclesView supports start and end dates and displays error banner on failure
+   Start at 16:27:12
+   Duration 39.17s
+   Start at 16:27:12
+   Duration 39.27s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > ProjectModulesView displays error banner on failure and renders module description
+   Start at 16:27:12
+   Duration 39.47s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > renders ProjectViewsRedirect, ProjectSavedViewsView, and fallback views without query client
+   Start at 16:27:12
+   Duration 39.67s
+   Start at 16:27:12
+   Duration 39.77s
+   Start at 16:27:12
+   Duration 39.87s
+   Start at 16:27:12
+   Duration 39.97s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > Strict RBAC Route Guards (KANBA-209) > gates /admin/standalone behind SERVER_ADMIN and AAL2
+   Start at 16:27:12
+   Duration 40.07s
+   Start at 16:27:12
+   Duration 40.17s
+   Start at 16:27:12
+   Duration 40.27s
+   Start at 16:27:12
+   Duration 40.47s
+   Start at 16:27:12
+   Duration 40.57s
+   Start at 16:27:12
+   Duration 40.57s
+   Start at 16:27:12
+   Duration 40.57s
+   Start at 16:27:12
+   Duration 40.67s
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji
+   Start at 16:27:12
+   Duration 40.77s
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home
+   Start at 16:27:12
+   Duration 40.87s
+   Start at 16:27:12
+   Duration 40.97s
+   Start at 16:27:12
+   Duration 41.07s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+   Start at 16:27:12
+   Duration 41.17s
+   Start at 16:27:12
+   Duration 41.37s
+   Start at 16:27:12
+   Duration 41.48s
+   Start at 16:27:12
+   Duration 41.68s
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option
+stderr | src/app/Sidebar.test.tsx > Sidebar workspace wiki link (KAN-578) > renders the Wiki link directly after Stickies pointing to /wiki
+   Start at 16:27:12
+   Duration 41.78s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+stderr | src/app/Sidebar.test.tsx > KAN-576 workspace creation gating and dedupe > hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+   Start at 16:27:12
+   Duration 41.98s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+stderr | src/app/Sidebar.test.tsx > KAN-576 workspace creation gating and dedupe > covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+   Start at 16:27:12
+   Duration 42.08s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+   Start at 16:27:12
+   Duration 42.18s
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
+   Start at 16:27:12
+   Duration 42.38s
+   Start at 16:27:12
+   Duration 42.48s
+   Start at 16:27:12
+   Duration 42.58s
+   Start at 16:27:12
+   Duration 42.68s
+   Start at 16:27:12
+   Duration 42.78s
+   Start at 16:27:12
+   Duration 42.98s
+   Start at 16:27:12
+   Duration 43.18s
+   Start at 16:27:12
+   Duration 43.38s
+   Start at 16:27:12
+   Duration 43.58s
+   Start at 16:27:12
+   Duration 43.98s
+   Start at 16:27:12
+   Duration 44.08s
+   Start at 16:27:12
+   Duration 44.58s
+   Start at 16:27:12
+   Duration 44.68s
+   Start at 16:27:12
+   Duration 44.78s
+   Start at 16:27:12
+   Duration 44.88s
+   Start at 16:27:12
+   Duration 45.08s
+stderr | src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx > WorkspaceSettingsPage (KANBA-202) > validates empty inputs and handles user creation error on members tab
+   Start at 16:27:12
+   Duration 45.18s
+   Start at 16:27:12
+   Duration 45.28s
+   Start at 16:27:12
+   Duration 45.38s
+   Start at 16:27:12
+   Duration 45.58s
+   Start at 16:27:12
+   Duration 45.68s
+   Start at 16:27:12
+   Duration 45.88s
+   Start at 16:27:12
+   Duration 45.98s
+   Start at 16:27:12
+   Duration 46.08s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView inline editing & capability edge branches > covers inline state Cancelled/In Review, cycle clear, date clear, start_date and created_by sorting, and empty state
+   Start at 16:27:12
+   Duration 46.18s
+   Start at 16:27:12
+   Duration 46.28s
+   Start at 16:27:12
+   Duration 46.38s
+   Start at 16:27:12
+   Duration 46.58s
+   Start at 16:27:12
+   Duration 46.68s
+   Start at 16:27:12
+   Duration 46.78s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView fallback branches > covers non-array data, issue key without hyphen, identifier project key, and non-matching assignees
+   Start at 16:27:12
+   Duration 46.88s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView cycle and date fallback branches > covers unlisted cycle ID fallback and non-editable date/cycle cells
+   Start at 16:27:12
+   Duration 46.98s
+   Start at 16:27:12
+   Duration 47.18s
+   Start at 16:27:12
+   Duration 47.28s
+   Start at 16:27:12
+   Duration 47.38s
+   Start at 16:27:12
+   Duration 47.48s
+   Start at 16:27:12
+   Duration 47.58s
+   Start at 16:27:12
+   Duration 47.68s
+   Start at 16:27:12
+   Duration 47.78s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard drop reorder and out-of-bounds branches > covers handleDropReorder valid drop, same id drop, and invalid id drop
+   Start at 16:27:12
+   Duration 47.88s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyPromotePreviewModal empty fields > covers preview response with undefined rendered_markdown and original_sha256
+   Start at 16:27:12
+   Duration 48.08s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute bulk action and keyboard shortcuts integration > covers keyboard navigation and bulk state/priority updates
+   Start at 16:27:12
+   Duration 48.28s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers PropertiesRail early return with empty or undefined projectKey
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers IssuesWorkspaceRoute with viewer capabilities (canEdit false)
+   Start at 16:27:12
+   Duration 48.38s
+   Start at 16:27:12
+   Duration 48.58s
+   Start at 16:27:12
+   Duration 48.69s
+   Start at 16:27:12
+   Duration 48.89s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectIssuesRoute using ProjectRouteContext fallback when projectKey param missing
+   Start at 16:27:12
+   Duration 49.09s
+stderr | src/features/settings/__tests__/WorkspaceSettingsPage.test.tsx > WorkspaceSettingsPage (KANBA-202) > Workspace EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:workspace-updated
+   Start at 16:27:12
+   Duration 49.29s
+   Start at 16:27:12
+   Duration 49.49s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > exercises all inline field state and priority changes in TableView
+   Start at 16:27:12
+   Duration 49.59s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+   Start at 16:27:12
+   Duration 49.79s
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView error banners on create, edit, complete, delete failure
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers DraftsWorkspaceView empty state and draft resume/publish and delete
+   Start at 16:27:12
+   Duration 49.99s
+   Start at 16:27:12
+   Duration 50.09s
+   Start at 16:27:12
+   Duration 50.19s
+   Start at 16:27:12
+   Duration 50.39s
+   Start at 16:27:12
+   Duration 50.49s
+   Start at 16:27:12
+   Duration 50.59s
+   Start at 16:27:12
+   Duration 50.89s
+   Start at 16:27:12
+   Duration 50.99s
+   Start at 16:27:12
+   Duration 51.19s
+   Start at 16:27:12
+   Duration 51.39s
+   Start at 16:27:12
+   Duration 51.49s
+   Start at 16:27:12
+   Duration 51.59s
+   Start at 16:27:12
+   Duration 51.79s
+   Start at 16:27:12
+   Duration 51.99s
+   Start at 16:27:12
+   Duration 52.09s
+   Start at 16:27:12
+   Duration 52.19s
+   Start at 16:27:12
+   Duration 52.39s
+   Start at 16:27:12
+   Duration 52.49s
+   Start at 16:27:12
+   Duration 52.59s
+   Start at 16:27:12
+   Duration 52.79s
+   Start at 16:27:12
+   Duration 52.89s
+   Start at 16:27:12
+   Duration 52.99s
+   Start at 16:27:12
+   Duration 53.09s
+   Start at 16:27:12
+   Duration 53.19s
+   Start at 16:27:12
+   Duration 53.39s
+   Start at 16:27:12
+   Duration 53.49s
+   Start at 16:27:12
+   Duration 53.59s
+   Start at 16:27:12
+   Duration 53.69s
+   Start at 16:27:12
+   Duration 53.89s
+   Start at 16:27:12
+   Duration 53.99s
+   Start at 16:27:12
+   Duration 54.19s
+   Start at 16:27:12
+   Duration 54.29s
+   Start at 16:27:12
+   Duration 54.39s
+   Start at 16:27:12
+   Duration 54.49s
+   Start at 16:27:12
+   Duration 54.79s
+   Start at 16:27:12
+   Duration 54.89s
+   Start at 16:27:12
+   Duration 54.99s
+   Start at 16:27:12
+   Duration 55.09s
+   Start at 16:27:12
+   Duration 55.29s
+   Start at 16:27:12
+   Duration 55.39s
+   Start at 16:27:12
+   Duration 55.49s
+   Start at 16:27:12
+   Duration 55.59s
+   Start at 16:27:12
+   Duration 55.79s
+   Start at 16:27:12
+   Duration 55.90s
+   Start at 16:27:12
+   Duration 56.10s
+stderr | src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches
+   Start at 16:27:12
+   Duration 56.20s
+   Start at 16:27:12
+   Duration 56.30s
+   Start at 16:27:12
+   Duration 56.50s
+   Start at 16:27:12
+   Duration 56.60s
+   Start at 16:27:12
+   Duration 57.00s
+   Start at 16:27:12
+   Duration 57.40s
+   Start at 16:27:12
+   Duration 57.70s
+   Start at 16:27:12
+   Duration 57.90s
+   Start at 16:27:12
+   Duration 58.00s
+   Start at 16:27:12
+   Duration 58.10s
+   Start at 16:27:12
+   Duration 58.30s
+   Start at 16:27:12
+   Duration 58.40s
+   Start at 16:27:12
+   Duration 58.60s
+   Start at 16:27:12
+   Duration 58.70s
+   Start at 16:27:12
+   Duration 58.90s
+   Start at 16:27:12
+   Duration 59.00s
+   Start at 16:27:12
+   Duration 59.10s
+   Start at 16:27:12
+   Duration 59.20s
+   Start at 16:27:12
+   Duration 59.30s
+   Start at 16:27:12
+   Duration 59.40s
+   Start at 16:27:12
+   Duration 59.60s
+   Start at 16:27:12
+   Duration 59.70s
+   Start at 16:27:12
+   Duration 59.80s
+   Start at 16:27:12
+   Duration 59.90s
+   Start at 16:27:12
+   Duration 60.00s
+   Start at 16:27:12
+   Duration 60.20s
+   Start at 16:27:12
+   Duration 60.30s
+   Start at 16:27:12
+   Duration 60.40s
+   Start at 16:27:12
+   Duration 60.50s
+stderr | src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx > KAN-632: View-Switch No-Blanking & Stale-While-Revalidate Cache > (a) switching list -> board -> table -> list with >120 issues keeps IssuesWorkspaceRoute mounted with zero blanking and zero Page-1 truncation
+   Start at 16:27:12
+   Duration 60.70s
+   Start at 16:27:12
+   Duration 60.90s
+   Start at 16:27:12
+   Duration 61.00s
+   Start at 16:27:12
+   Duration 61.10s
+   Start at 16:27:12
+   Duration 61.20s
+   Start at 16:27:12
+   Duration 61.30s
+stderr | src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx > KAN-632: View-Switch No-Blanking & Stale-While-Revalidate Cache > (f) standalone IssuesWorkspaceRoute updates layout reactively via popstate and saved view selection
+   Start at 16:27:12
+   Duration 61.40s
+   Start at 16:27:12
+   Duration 61.60s
+   Start at 16:27:12
+   Duration 61.80s
+   Start at 16:27:12
+   Duration 61.90s
+   Start at 16:27:12
+   Duration 62.10s
+   Start at 16:27:12
+   Duration 62.30s
+   Start at 16:27:12
+   Duration 62.50s
+   Start at 16:27:12
+   Duration 62.70s
+   Start at 16:27:12
+   Duration 62.80s
+   Start at 16:27:12
+   Duration 62.90s
+   Start at 16:27:12
+   Duration 63.01s
+   Start at 16:27:12
+   Duration 63.21s
+   Start at 16:27:12
+   Duration 63.41s
+   Start at 16:27:12
+   Duration 63.61s
+   Start at 16:27:12
+   Duration 63.71s
+   Start at 16:27:12
+   Duration 63.91s
+   Start at 16:27:12
+   Duration 64.01s
+   Start at 16:27:12
+   Duration 64.11s
+   Start at 16:27:12
+   Duration 64.31s
+stderr | src/features/a11y/formInputsA11y.test.tsx > Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) > Case 1: Programmatic Label Binding across Form Controls > QuickCreateIssueModal binds accessible labels to summary, description, state, priority, module, and draft controls
+   Start at 16:27:12
+   Duration 64.51s
+   Start at 16:27:12
+   Duration 64.71s
+   Start at 16:27:12
+   Duration 64.81s
+   Start at 16:27:12
+   Duration 64.91s
+   Start at 16:27:12
+   Duration 65.11s
+   Start at 16:27:12
+   Duration 65.21s
+   Start at 16:27:12
+   Duration 65.31s
+   Start at 16:27:12
+   Duration 65.41s
+   Start at 16:27:12
+   Duration 65.51s
+   Start at 16:27:12
+   Duration 65.71s
+   Start at 16:27:12
+   Duration 65.91s
+   Start at 16:27:12
+   Duration 66.11s
+   Start at 16:27:12
+   Duration 66.31s
+   Start at 16:27:12
+   Duration 66.41s
+   Start at 16:27:12
+   Duration 66.51s
+   Start at 16:27:12
+   Duration 66.81s
+   Start at 16:27:12
+   Duration 66.91s
+   Start at 16:27:12
+   Duration 67.01s
+   Start at 16:27:12
+   Duration 67.21s
+   Start at 16:27:12
+   Duration 67.31s
+   Start at 16:27:12
+   Duration 67.51s
+   Start at 16:27:12
+   Duration 67.61s
+   Start at 16:27:12
+   Duration 67.81s
+   Start at 16:27:12
+   Duration 67.91s
+   Start at 16:27:12
+   Duration 68.11s
+   Start at 16:27:12
+   Duration 68.31s
+   Start at 16:27:12
+   Duration 68.41s
+   Start at 16:27:12
+   Duration 68.51s
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+   Start at 16:27:12
+   Duration 68.61s
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > renders modules list and handles edit and delete modals
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > renders modules list and handles edit and delete modals
+   Start at 16:27:12
+   Duration 68.71s
+   Start at 16:27:12
+   Duration 68.91s
+   Start at 16:27:12
+   Duration 69.01s
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > renders WorkspaceHomeView with direct array response, opens modal, creates project, and renders subviews
+   Start at 16:27:12
+   Duration 69.21s
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+   Start at 16:27:12
+   Duration 69.31s
+   Start at 16:27:12
+   Duration 69.51s
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssuesWorkspaceRoute bulk action and field selection branches > executes batch update state for done and todo and updates priority
+   Start at 16:27:12
+   Duration 69.61s
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
+   Start at 16:27:12
+   Duration 69.71s
+   Start at 16:27:12
+   Duration 69.91s
+   Start at 16:27:12
+   Duration 70.01s
+   Start at 16:27:12
+   Duration 70.11s
+   Start at 16:27:12
+   Duration 70.21s
+   Start at 16:27:12
+   Duration 70.31s
+   Start at 16:27:12
+   Duration 70.51s
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
+   Start at 16:27:12
+   Duration 70.61s
+   Start at 16:27:12
+   Duration 70.81s
+   Start at 16:27:12
+   Duration 70.91s
+   Start at 16:27:12
+   Duration 71.12s
+   Start at 16:27:12
+   Duration 71.32s
+   Start at 16:27:12
+   Duration 71.92s
+   Start at 16:27:12
+   Duration 72.12s
+   Start at 16:27:12
+   Duration 72.32s
+   Start at 16:27:12
+   Duration 72.52s
+   Start at 16:27:12
+   Duration 72.62s
+   Start at 16:27:12
+   Duration 72.82s
+   Start at 16:27:12
+   Duration 72.92s
+   Start at 16:27:12
+   Duration 73.12s
+   Start at 16:27:12
+   Duration 73.22s
+   Start at 16:27:12
+   Duration 73.32s
+   Start at 16:27:12
+   Duration 73.42s
+   Start at 16:27:12
+   Duration 73.52s
+   Start at 16:27:12
+   Duration 73.72s
+   Start at 16:27:12
+   Duration 73.82s
+   Start at 16:27:12
+   Duration 73.92s
+   Start at 16:27:12
+   Duration 74.02s
+   Start at 16:27:12
+   Duration 74.12s
+   Start at 16:27:12
+   Duration 74.22s
+   Start at 16:27:12
+   Duration 74.42s
+   Start at 16:27:12
+   Duration 74.52s
+   Start at 16:27:12
+   Duration 74.72s
+   Start at 16:27:12
+   Duration 74.82s
+   Start at 16:27:12
+   Duration 74.92s
+   Start at 16:27:12
+   Duration 75.12s
+   Start at 16:27:12
+   Duration 75.32s
+   Start at 16:27:12
+   Duration 75.62s
+   Start at 16:27:12
+   Duration 75.72s
+stderr | src/features/auth/LoginPage.test.tsx > LoginPage (KB-P3-35) > copies emergency unlock command to clipboard
+   Start at 16:27:12
+   Duration 75.82s
+   Start at 16:27:12
+   Duration 76.02s
+   Start at 16:27:12
+   Duration 76.12s
+   Start at 16:27:12
+   Duration 76.22s
+   Start at 16:27:12
+   Duration 76.42s
+   Start at 16:27:12
+   Duration 76.52s
+   Start at 16:27:12
+   Duration 76.62s
+   Start at 16:27:12
+   Duration 76.72s
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
+   Start at 16:27:12
+   Duration 76.92s
+   Start at 16:27:12
+   Duration 77.03s
+   Start at 16:27:12
+   Duration 77.13s
+   Start at 16:27:12
+   Duration 77.23s
+stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > prevents concurrent TOTP enrollment verification in Step 2
+   Start at 16:27:12
+   Duration 77.43s
+   Start at 16:27:12
+   Duration 77.43s
+   Start at 16:27:12
+   Duration 77.53s
+   Start at 16:27:12
+   Duration 77.63s
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > unmounts modules row when initialMetadata.modules_enabled is false
+   Start at 16:27:12
+   Duration 77.73s
+stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > covers Step 2 copy secret button and Step 3 copy/download/finish flow
+   Start at 16:27:12
+   Duration 77.93s
+   Start at 16:27:12
+   Duration 78.03s
+   Start at 16:27:12
+   Duration 78.13s
+   Start at 16:27:12
+   Duration 78.23s
+   Start at 16:27:12
+   Duration 78.43s
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
+   Start at 16:27:12
+   Duration 78.43s
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
+   Start at 16:27:12
+   Duration 78.53s
+   Start at 16:27:12
+   Duration 78.73s
+   Start at 16:27:12
+   Duration 78.93s
+   Start at 16:27:12
+   Duration 79.13s
+   Start at 16:27:12
+   Duration 79.23s
+   Start at 16:27:12
+   Duration 79.33s
+   Start at 16:27:12
+   Duration 79.53s
+   Start at 16:27:12
+   Duration 79.63s
+   Start at 16:27:12
+   Duration 79.83s
+   Start at 16:27:12
+   Duration 79.93s
+   Start at 16:27:12
+   Duration 80.13s
+   Start at 16:27:12
+   Duration 80.23s
+   Start at 16:27:12
+   Duration 80.43s
+   Start at 16:27:12
+   Duration 80.53s
+   Start at 16:27:12
+   Duration 80.63s
+   Start at 16:27:12
+   Duration 80.83s
+   Start at 16:27:12
+   Duration 80.93s
+stderr | src/features/a11y/wcag22FullReview.test.tsx > WCAG 2.2 AA Full Review and Remediation Suite (KAN-315) > Problem 2: Mobile Viewport Dialog Roles, Focus Trapping, and Inert Backgrounds > AppShell marks main canvas with inert and aria-hidden when mobile sidebar is open
+   Start at 16:27:12
+   Duration 81.13s
+   Start at 16:27:12
+   Duration 81.23s
+   Start at 16:27:12
+   Duration 81.43s
+   Start at 16:27:12
+   Duration 81.53s
+   Start at 16:27:12
+   Duration 81.63s
+   Start at 16:27:12
+   Duration 81.83s
+   Start at 16:27:12
+   Duration 81.94s
+   Start at 16:27:12
+   Duration 82.14s
+   Start at 16:27:12
+   Duration 82.34s
+   Start at 16:27:12
+   Duration 82.44s
+   Start at 16:27:12
+   Duration 82.54s
+   Start at 16:27:12
+   Duration 82.64s
+   Start at 16:27:12
+   Duration 82.74s
+   Start at 16:27:12
+   Duration 82.94s
+   Start at 16:27:12
+   Duration 83.04s
+   Start at 16:27:12
+   Duration 83.14s
+   Start at 16:27:12
+   Duration 83.24s
+   Start at 16:27:12
+   Duration 83.44s
+   Start at 16:27:12
+   Duration 83.54s
+   Start at 16:27:12
+   Duration 83.64s
+   Start at 16:27:12
+   Duration 83.74s
+   Start at 16:27:12
+   Duration 83.84s
+   Start at 16:27:12
+   Duration 83.94s
+   Start at 16:27:12
+   Duration 84.14s
+   Start at 16:27:12
+   Duration 84.26s
+   Start at 16:27:12
+   Duration 84.46s
+   Start at 16:27:12
+   Duration 84.56s
+   Start at 16:27:12
+   Duration 84.86s
+   Start at 16:27:12
+   Duration 84.96s
+   Start at 16:27:12
+   Duration 85.06s
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > redirects /share/:token to default_view, redirects unchecked views, renders clean read-only header, and makes zero auth/workspace calls
+   Start at 16:27:12
+   Duration 85.26s
+   Start at 16:27:12
+   Duration 85.46s
+   Start at 16:27:12
+   Duration 85.56s
+   Start at 16:27:12
+   Duration 85.66s
+   Start at 16:27:12
+   Duration 85.86s
+stderr | src/app/AppShell.test.tsx > AppShell > renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors
+   Start at 16:27:12
+   Duration 86.16s
+   Start at 16:27:12
+   Duration 86.26s
+stderr | src/app/AppShell.test.tsx > AppShell > toggles mobile sidebar via hamburger button and closes it
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+   Start at 16:27:12
+   Duration 86.46s
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+   Start at 16:27:12
+   Duration 86.56s
+stderr | src/app/AppShell.test.tsx > AppShell > renders with all optional props passed explicitly
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+   Start at 16:27:12
+   Duration 86.66s
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+   Start at 16:27:12
+   Duration 86.86s
+   Start at 16:27:12
+   Duration 86.96s
+   Start at 16:27:12
+   Duration 87.16s
+stderr | src/app/AppShell.test.tsx > AppShell > toggles sidebar collapse state via [ shortcut and header buttons
+stderr | src/app/AppShell.test.tsx > AppShell > does not mount duplicate global IssueSurface drawer when layout is list on project issues route
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: does not mount duplicate global drawer when layout is omitted on /issues route
+   Start at 16:27:12
+   Duration 87.16s
+   Start at 16:27:12
+   Duration 87.26s
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: Topbar & Hamburger Always Accessible Above Ticket Views and auto-closes mobile sidebar on resize
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban
+   Start at 16:27:12
+   Duration 87.36s
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+   Start at 16:27:12
+   Duration 87.56s
+   Start at 16:27:12
+   Duration 87.66s
+   Start at 16:27:12
+   Duration 87.86s
+   Start at 16:27:12
+   Duration 87.86s
+   Start at 16:27:12
+   Duration 87.96s
+   Start at 16:27:12
+   Duration 88.06s
+   Start at 16:27:12
+   Duration 88.56s
+   Start at 16:27:12
+   Duration 88.87s
+   Start at 16:27:12
+   Duration 88.97s
+   Start at 16:27:12
+   Duration 89.17s
+   Start at 16:27:12
+   Duration 89.27s
+   Start at 16:27:12
+   Duration 89.37s
+   Start at 16:27:12
+   Duration 89.57s
+   Start at 16:27:12
+   Duration 89.67s
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents multiple concurrent submissions when isVerifying is active
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent recovery code submission when isVerifying is true
+   Start at 16:27:12
+   Duration 89.77s
+stderr | src/features/views/FilterDisplayBar.test.tsx > FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f) > KB-P3-AUDIT-08: does NOT call fetchProjectModules when modulesEnabled is false
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent passkey assertions when isVerifying is already true
+stderr | src/features/views/FilterDisplayBar.test.tsx > FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f) > KB-P3-AUDIT-08: never calls /assignee-suggestions?q= with empty query string on mount
+   Start at 16:27:12
+   Duration 89.87s
+   Start at 16:27:12
+   Duration 89.97s
+   Start at 16:27:12
+   Duration 90.17s
+   Start at 16:27:12
+   Duration 90.37s
+   Start at 16:27:12
+   Duration 90.47s
+   Start at 16:27:12
+   Duration 90.57s
+   Start at 16:27:12
+   Duration 90.77s
+stderr | src/features/views/FilterDisplayBar.test.tsx > FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f) > FieldHelpHint & HTML 4.10.4 Shift-Left Invariants (KAN-479) > covers Display tune export, import, report modals, saved views selection, and callbacks (KAN-479)
+   Start at 16:27:12
+   Duration 90.77s
+   Start at 16:27:12
+   Duration 90.87s
+   Start at 16:27:12
+   Duration 91.07s
+   Start at 16:27:12
+   Duration 91.27s
+   Start at 16:27:12
+   Duration 91.68s
+   Start at 16:27:12
+   Duration 91.88s
+   Start at 16:27:12
+   Duration 92.08s
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+   Start at 16:27:12
+   Duration 92.28s
+   Start at 16:27:12
+   Duration 92.48s
+   Start at 16:27:12
+   Duration 92.68s
+   Start at 16:27:12
+   Duration 92.78s
+   Start at 16:27:12
+   Duration 92.88s
+   Start at 16:27:12
+   Duration 92.98s
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+stderr | src/features/docs/docsCoverageBooster.test.tsx > Docs Coverage Boosters > PageEditorPane handles control characters in title and title typing validation
+   Start at 16:27:12
+   Duration 93.08s
+   Start at 16:27:12
+   Duration 93.28s
+   Start at 16:27:12
+   Duration 93.38s
+   Start at 16:27:12
+   Duration 93.48s
+   Start at 16:27:12
+   Duration 93.58s
+stderr | src/features/timeline/TimelineView.test.tsx > TimelineView > covers fallback anchorStart and Today button with invalid date string
+stderr | src/features/timeline/TimelineView.test.tsx > TimelineView > covers left row click, anchor click with onOpenPeek, milestone pointer down, and 200 arrow cap
+   Start at 16:27:12
+   Duration 93.78s
+   Start at 16:27:12
+   Duration 93.88s
+   Start at 16:27:12
+   Duration 93.98s
+   Start at 16:27:12
+   Duration 94.18s
+   Start at 16:27:12
+   Duration 94.28s
+   Start at 16:27:12
+   Duration 94.38s
+   Start at 16:27:12
+   Duration 94.68s
+   Start at 16:27:12
+   Duration 94.78s
+   Start at 16:27:12
+   Duration 94.88s
+   Start at 16:27:12
+   Duration 95.28s
+   Start at 16:27:12
+   Duration 95.38s
+   Start at 16:27:12
+   Duration 95.69s
+   Start at 16:27:12
+   Duration 95.99s
+   Start at 16:27:12
+   Duration 96.09s
+   Start at 16:27:12
+   Duration 96.19s
+   Start at 16:27:12
+   Duration 96.29s
+   Start at 16:27:12
+   Duration 96.39s
+   Start at 16:27:12
+   Duration 96.49s
+   Start at 16:27:12
+   Duration 96.89s
+   Start at 16:27:12
+   Duration 97.19s
+   Start at 16:27:12
+   Duration 97.29s
+   Start at 16:27:12
+   Duration 97.39s
+   Start at 16:27:12
+   Duration 97.59s
+stderr | src/editor/mermaid/MermaidBlockView.test.tsx > MermaidBlockView > MermaidNodeView (ProseMirror Integration) > executes handleSourceChange and dispatches transaction to EditorView
+   Start at 16:27:12
+   Duration 97.69s
+stderr | src/editor/mermaid/MermaidBlockView.test.tsx > MermaidBlockView > MermaidNodeView (ProseMirror Integration) > handles non-Error thrown during executeRender and mutation with class attribute
+stderr | src/editor/mermaid/MermaidBlockView.test.tsx > MermaidBlockView > MermaidNodeView (ProseMirror Integration) > handles non-Error thrown during executeRender and mutation with class attribute
+   Start at 16:27:12
+   Duration 97.89s
+   Start at 16:27:12
+   Duration 97.99s
+   Start at 16:27:12
+   Duration 98.09s
+   Start at 16:27:12
+   Duration 98.19s
+   Start at 16:27:12
+   Duration 98.49s
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectCyclesView edit with inverted dates, valid update, complete without target, and delete
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
+stderr | src/app/routesEdgeCoverage.test.tsx > ProjectCyclesView and ProjectModulesView status and date error branches > covers ProjectModulesView edit with inverted dates, valid update, and delete
+   Start at 16:27:12
+   Duration 98.49s
+   Start at 16:27:12
+   Duration 98.69s
+   Start at 16:27:12
+   Duration 98.79s
+   Start at 16:27:12
+   Duration 99.00s
+   Start at 16:27:12
+   Duration 99.50s
+   Start at 16:27:12
+   Duration 99.70s
+   Start at 16:27:12
+   Duration 99.90s
+   Start at 16:27:12
+   Duration 100.00s
+   Start at 16:27:12
+   Duration 100.20s
+   Start at 16:27:12
+   Duration 100.30s
+   Start at 16:27:12
+   Duration 100.50s
+   Start at 16:27:12
+   Duration 100.60s
+   Start at 16:27:12
+   Duration 100.70s
+   Start at 16:27:12
+   Duration 100.80s
+   Start at 16:27:12
+   Duration 100.90s
+   Start at 16:27:12
+   Duration 101.10s
+   Start at 16:27:12
+   Duration 101.20s
+   Start at 16:27:12
+   Duration 101.30s
+   Start at 16:27:12
+   Duration 101.40s
+   Start at 16:27:12
+   Duration 101.50s
+   Start at 16:27:12
+   Duration 101.60s
+   Start at 16:27:12
+   Duration 101.70s
+   Start at 16:27:12
+   Duration 101.90s
+   Start at 16:27:12
+   Duration 102.10s
+   Start at 16:27:12
+   Duration 102.70s
+   Start at 16:27:12
+   Duration 102.90s
+   Start at 16:27:12
+   Duration 103.10s
+   Start at 16:27:12
+   Duration 103.20s
+   Start at 16:27:12
+   Duration 103.41s
+   Start at 16:27:12
+   Duration 103.50s
+   Start at 16:27:12
+   Duration 103.70s
+   Start at 16:27:12
+   Duration 103.80s
+   Start at 16:27:12
+   Duration 104.00s
+   Start at 16:27:12
+   Duration 104.10s
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles attachment file upload in WYSIWYG and Raw modes, and handles upload failure
+   Start at 16:27:12
+   Duration 104.20s
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > renders and dismisses/reverts SanitizedPastePill on HTML paste in WYSIWYG and Raw modes
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > renders and dismisses/reverts SanitizedPastePill on HTML paste in WYSIWYG and Raw modes
+   Start at 16:27:12
+   Duration 104.30s
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+   Start at 16:27:12
+   Duration 104.40s
+stderr | src/editor/MarkdownEditor.test.tsx > MarkdownEditor Component > handles oversized files, empty file selection, non-empty selection link, and raw mode paste revert
+   Start at 16:27:12
+   Duration 104.60s
+   Start at 16:27:12
+   Duration 104.80s
+   Start at 16:27:12
+   Duration 105.00s
+   Start at 16:27:12
+   Duration 105.31s
+   Start at 16:27:12
+   Duration 105.81s
+   Start at 16:27:12
+   Duration 106.01s
+   Start at 16:27:12
+   Duration 106.11s
+   Start at 16:27:12
+   Duration 106.41s
+   Start at 16:27:12
+   Duration 106.51s
+   Start at 16:27:12
+   Duration 106.61s
+   Start at 16:27:12
+   Duration 106.71s
+   Start at 16:27:12
+   Duration 106.91s
+   Start at 16:27:12
+   Duration 107.01s
+   Start at 16:27:12
+   Duration 107.21s
+   Start at 16:27:12
+   Duration 107.31s
+   Start at 16:27:12
+   Duration 107.41s
+stderr | src/features/a11y/stickiesA11y.test.tsx > KAN-359 Stickies Canvas Accessibility & Conformance Suite > Test Case 3: aria-live="polite" Status Announcements for Moves, Colors, and Doc Promotions > handles errors gracefully in StickyCard during recolor, snooze, and promote
+stderr | src/features/a11y/stickiesA11y.test.tsx > KAN-359 Stickies Canvas Accessibility & Conformance Suite > Test Case 3: aria-live="polite" Status Announcements for Moves, Colors, and Doc Promotions > handles errors gracefully in StickyCard during recolor, snooze, and promote
+   Start at 16:27:12
+   Duration 107.61s
+   Start at 16:27:12
+   Duration 107.91s
+stderr | src/features/docs/DocsWorkspaceViewIsolated.test.tsx > DocsWorkspaceViewIsolated > executes own tree and page queryFn and handles announcement timeout
+   Start at 16:27:12
+   Duration 107.91s
+   Start at 16:27:12
+   Duration 108.21s
+stderr | src/app/__tests__/MenuConsolidation_KAN363.test.tsx > Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) > Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation > disambiguates project-level docs from global docs in the project tree
+   Start at 16:27:12
+   Duration 108.21s
+   Start at 16:27:12
+   Duration 108.31s
+   Start at 16:27:12
+   Duration 108.61s
+   Start at 16:27:12
+   Duration 108.71s
+   Start at 16:27:12
+   Duration 108.81s
+   Start at 16:27:12
+   Duration 109.01s
+   Start at 16:27:12
+   Duration 109.11s
+   Start at 16:27:12
+   Duration 109.51s
+   Start at 16:27:12
+   Duration 109.71s
+   Start at 16:27:12
+   Duration 109.91s
+   Start at 16:27:12
+   Duration 110.02s
+   Start at 16:27:12
+   Duration 110.32s
+   Start at 16:27:12
+   Duration 110.42s
+   Start at 16:27:12
+   Duration 110.52s
+   Start at 16:27:12
+   Duration 110.62s
+   Start at 16:27:12
+   Duration 110.82s
+   Start at 16:27:12
+   Duration 110.92s
+   Start at 16:27:12
+   Duration 111.02s
+   Start at 16:27:12
+   Duration 111.22s
+   Start at 16:27:12
+   Duration 111.32s
+   Start at 16:27:12
+   Duration 111.42s
+   Start at 16:27:12
+   Duration 111.72s
+   Start at 16:27:12
+   Duration 111.82s
+   Start at 16:27:12
+   Duration 111.92s
+   Start at 16:27:12
+   Duration 112.12s
+   Start at 16:27:12
+   Duration 112.32s
+   Start at 16:27:12
+   Duration 112.52s
+   Start at 16:27:12
+   Duration 112.72s
+   Start at 16:27:12
+   Duration 112.92s
+   Start at 16:27:12
+   Duration 113.02s
+   Start at 16:27:12
+   Duration 113.12s
+   Start at 16:27:12
+   Duration 113.32s
+   Start at 16:27:12
+   Duration 113.42s
+   Start at 16:27:12
+   Duration 113.52s
+   Start at 16:27:12
+   Duration 113.72s
+   Start at 16:27:12
+   Duration 113.82s
+   Start at 16:27:12
+   Duration 113.93s
+   Start at 16:27:12
+   Duration 114.22s
+   Start at 16:27:12
+   Duration 114.32s
+stderr | src/features/admin-agents/__tests__/AgentStudioPage.test.tsx > AgentStudioPage & Components (KANBA-219) > AgentStudioPage & ValidationModal non-Error fallback coverage > creating an agent with custom system_instructions_md submits custom prompt and opening Edit displays saved custom prompt
+   Start at 16:27:12
+   Duration 114.42s
+   Start at 16:27:12
+   Duration 114.52s
+   Start at 16:27:12
+   Duration 114.82s
+   Start at 16:27:12
+   Duration 114.92s
+   Start at 16:27:12
+   Duration 115.13s
+   Start at 16:27:12
+   Duration 115.23s
+   Start at 16:27:12
+   Duration 115.43s
+   Start at 16:27:12
+   Duration 115.53s
+   Start at 16:27:12
+   Duration 115.63s
+   Start at 16:27:12
+   Duration 115.83s
+   Start at 16:27:12
+   Duration 115.93s
+   Start at 16:27:12
+   Duration 116.03s
+   Start at 16:27:12
+   Duration 116.23s
+   Start at 16:27:12
+   Duration 116.33s
+   Start at 16:27:12
+   Duration 116.43s
+   Start at 16:27:12
+   Duration 116.53s
+   Start at 16:27:12
+   Duration 116.63s
+stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > fetches suggestions with debounce, adds assignee via click and keyboard Enter
+   Start at 16:27:12
+   Duration 116.93s
+   Start at 16:27:12
+   Duration 116.93s
+stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > allows adding free-text external assignee
+   Start at 16:27:12
+   Duration 116.93s
+   Start at 16:27:12
+   Duration 117.13s
+   Start at 16:27:12
+   Duration 117.23s
+   Start at 16:27:12
+   Duration 117.33s
+   Start at 16:27:12
+   Duration 117.53s
+   Start at 16:27:12
+   Duration 117.63s
+   Start at 16:27:12
+   Duration 117.73s
+   Start at 16:27:12
+   Duration 117.93s
+   Start at 16:27:12
+   Duration 118.03s
+   Start at 16:27:12
+   Duration 118.13s
+   Start at 16:27:12
+   Duration 118.23s
+   Start at 16:27:12
+   Duration 118.33s
+   Start at 16:27:12
+   Duration 118.43s
+   Start at 16:27:12
+   Duration 118.63s
+   Start at 16:27:12
+   Duration 118.73s
+   Start at 16:27:12
+   Duration 118.93s
+   Start at 16:27:12
+   Duration 119.23s
+   Start at 16:27:12
+   Duration 119.33s
+   Start at 16:27:12
+   Duration 119.43s
+   Start at 16:27:12
+   Duration 119.73s
+   Start at 16:27:12
+   Duration 119.93s
+   Start at 16:27:12
+   Duration 120.33s
+   Start at 16:27:12
+   Duration 120.63s
+stderr | src/features/stickies/StickyCard.test.tsx > StickyCard > clicking Promote to Doc invokes onPromote callback
+stderr | src/features/stickies/StickyCard.test.tsx > StickyCard > clicking Promote to Doc invokes onPromote callback
+stderr | src/features/stickies/StickyCard.test.tsx > StickyCard > ⋯ menu allows Convert to Doc and Delete Sticky actions
+stderr | src/features/stickies/StickyCard.test.tsx > StickyCard > ⋯ menu allows Convert to Doc and Delete Sticky actions
+   Start at 16:27:12
+   Duration 120.73s
+   Start at 16:27:12
+   Duration 120.83s
+   Start at 16:27:12
+   Duration 120.93s
+   Start at 16:27:12
+   Duration 121.13s
+   Start at 16:27:12
+   Duration 121.23s
+   Start at 16:27:12
+   Duration 121.43s
+   Start at 16:27:12
+   Duration 121.53s
+   Start at 16:27:12
+   Duration 121.73s
+   Start at 16:27:12
+   Duration 121.93s
+   Start at 16:27:12
+   Duration 122.43s
+   Start at 16:27:12
+   Duration 122.53s
+   Start at 16:27:12
+   Duration 122.73s
+   Start at 16:27:12
+   Duration 122.83s
+   Start at 16:27:12
+   Duration 122.93s
+   Start at 16:27:12
+   Duration 123.13s
+   Start at 16:27:12
+   Duration 123.23s
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel
+   Start at 16:27:12
+   Duration 123.33s
+   Start at 16:27:12
+   Duration 123.43s
+   Start at 16:27:12
+   Duration 123.43s
+   Start at 16:27:12
+   Duration 123.63s
+   Start at 16:27:12
+   Duration 123.73s
+   Start at 16:27:12
+   Duration 123.93s
+stderr | src/features/projects/CreateProjectModal.test.tsx > CreateProjectModal & useSessionGuard > renders Agent-Safe Sequence Numbering help hint with default value (KAN-394)
+   Start at 16:27:12
+   Duration 124.13s
+   Start at 16:27:12
+   Duration 124.23s
+   Start at 16:27:12
+   Duration 124.43s
+   Start at 16:27:12
+   Duration 124.53s
+   Start at 16:27:12
+   Duration 124.73s
+   Start at 16:27:12
+   Duration 124.93s
+   Start at 16:27:12
+   Duration 125.03s
+   Start at 16:27:12
+   Duration 125.13s
+   Start at 16:27:12
+   Duration 125.23s
+   Start at 16:27:12
+   Duration 125.53s
+   Start at 16:27:12
+   Duration 125.63s
+   Start at 16:27:12
+   Duration 125.83s
+   Start at 16:27:12
+   Duration 125.94s
+   Start at 16:27:12
+   Duration 126.04s
+   Start at 16:27:12
+   Duration 126.24s
+   Start at 16:27:12
+   Duration 126.64s
+stderr | src/features/auth/LocalAdminDisclosure.test.tsx > LocalAdminDisclosure (KB-P3-35) > prevents double submission when already submitting
+   Start at 16:27:12
+   Duration 126.84s
+   Start at 16:27:12
+   Duration 126.94s
+   Start at 16:27:12
+   Duration 127.44s
+   Start at 16:27:12
+   Duration 127.84s
+   Start at 16:27:12
+   Duration 127.94s
+stderr | src/features/docs/OutlineAndVersionsRail.test.tsx > OutlineAndVersionsRail > scrolls into view when an outline heading is clicked and handles observer callback
+   Start at 16:27:12
+   Duration 128.14s
+   Start at 16:27:12
+   Duration 128.24s
+   Start at 16:27:12
+   Duration 128.34s
+stderr | src/app/__tests__/MenuConsolidation_KAN364.test.tsx > Menu & Navigation Consolidation Suite - KAN-364 > 1. Sidebar project tree expands with clear, high-density hierarchy without vertical bloat > renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat
+   Start at 16:27:12
+   Duration 128.44s
+   Start at 16:27:12
+   Duration 128.64s
+stderr | src/features/drawer-rail/ParentLabelsRows.test.tsx > ParentLabelsRows > renders normal parent key link and allows clearing parent and editing then cancelling
+   Start at 16:27:12
+   Duration 128.74s
+stderr | src/app/__tests__/MenuConsolidation_KAN364.test.tsx > Menu & Navigation Consolidation Suite - KAN-364 > 2. Modules link is conditionally hidden when modules are disabled on the project > renders Modules link when modulesEnabled is true
+   Start at 16:27:12
+   Duration 128.94s
+   Start at 16:27:12
+   Duration 128.94s
+stderr | src/app/__tests__/MenuConsolidation_KAN364.test.tsx > Menu & Navigation Consolidation Suite - KAN-364 > 2. Modules link is conditionally hidden when modules are disabled on the project > completely unmounts Modules link from DOM when modulesEnabled is false
+   Start at 16:27:12
+   Duration 129.04s
+   Start at 16:27:12
+   Duration 129.24s
+   Start at 16:27:12
+   Duration 129.34s
+   Start at 16:27:12
+   Duration 129.74s
+   Start at 16:27:12
+   Duration 129.94s
+   Start at 16:27:12
+   Duration 130.14s
+   Start at 16:27:12
+   Duration 130.34s
+   Start at 16:27:12
+   Duration 130.54s
+   Start at 16:27:12
+   Duration 130.84s
+   Start at 16:27:12
+   Duration 130.94s
+   Start at 16:27:12
+   Duration 131.14s
+   Start at 16:27:12
+   Duration 131.24s
+   Start at 16:27:12
+   Duration 131.34s
+   Start at 16:27:12
+   Duration 131.44s
+   Start at 16:27:12
+   Duration 131.64s
+stderr | src/features/access/AccessInspectorPopover.test.tsx > AccessInspectorPopover > traps Tab and Shift+Tab focus correctly within dialog
+   Start at 16:27:12
+   Duration 131.84s
+   Start at 16:27:12
+   Duration 131.84s
+   Start at 16:27:12
+   Duration 131.94s
+   Start at 16:27:12
+   Duration 132.04s
+   Start at 16:27:12
+   Duration 132.14s
+   Start at 16:27:12
+   Duration 132.34s
+   Start at 16:27:12
+   Duration 132.54s
+   Start at 16:27:12
+   Duration 132.74s
+   Start at 16:27:12
+   Duration 132.84s
+   Start at 16:27:12
+   Duration 132.94s
+   Start at 16:27:12
+   Duration 133.14s
+   Start at 16:27:12
+   Duration 133.24s
+   Start at 16:27:12
+   Duration 133.34s
+   Start at 16:27:12
+   Duration 133.44s
+   Start at 16:27:12
+   Duration 133.54s
+   Start at 16:27:12
+   Duration 133.74s
+stderr | src/features/auth/LdapLoginForm.test.tsx > LdapLoginForm (KB-P3-35) > early returns when submit is triggered while already submitting
+   Start at 16:27:12
+   Duration 133.95s
+   Start at 16:27:12
+   Duration 134.05s
+   Start at 16:27:12
+   Duration 134.15s
+stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > Sidebar omits version/about link from footer to declutter navigation (KAN-601)
+   Start at 16:27:12
+   Duration 134.25s
+   Start at 16:27:12
+   Duration 134.35s
+stderr | src/app/__tests__/AboutNavigation.test.tsx > About Navigation Entry Points (KB-ABOUT-SBOM, KAN-34) > PersonalSettingsPage renders muted footer link to /about
+   Start at 16:27:12
+   Duration 134.45s
+   Start at 16:27:12
+   Duration 134.55s
+stderr | src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx > ConnectOAuthAppModal (KAN-28) > Default Scope Option with FieldHelpHint (KAN-519) > blocks sloppy highlight drag from snippet pre onto backdrop and allows subsequent clean click (KAN-559)
+   Start at 16:27:12
+   Duration 134.75s
+   Start at 16:27:12
+   Duration 134.75s
+   Start at 16:27:12
+   Duration 134.85s
+   Start at 16:27:12
+   Duration 134.95s
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles markdown change, shortcut save with active debounce, and blur save
+   Start at 16:27:12
+   Duration 135.15s
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles copy draft timeout and clipboard rejection fallback
+   Start at 16:27:12
+   Duration 135.35s
+   Start at 16:27:12
+   Duration 135.55s
+   Start at 16:27:12
+   Duration 135.65s
+   Start at 16:27:12
+   Duration 135.75s
+   Start at 16:27:12
+   Duration 135.85s
+   Start at 16:27:12
+   Duration 135.95s
+   Start at 16:27:12
+   Duration 136.15s
+   Start at 16:27:12
+   Duration 136.35s
+   Start at 16:27:12
+   Duration 136.45s
+   Start at 16:27:12
+   Duration 136.65s
+   Start at 16:27:12
+   Duration 136.75s
+   Start at 16:27:12
+   Duration 136.95s
+   Start at 16:27:12
+   Duration 137.15s
+stderr | src/features/docs/PageEditorPaneIsolated.test.tsx > PageEditorPaneIsolated > handles copy draft timeout and clipboard rejection fallback
+   Start at 16:27:12
+   Duration 137.25s
+   Start at 16:27:12
+   Duration 137.35s
+   Start at 16:27:12
+   Duration 137.95s
+   Start at 16:27:12
+   Duration 138.05s
+   Start at 16:27:12
+   Duration 138.25s
+   Start at 16:27:12
+   Duration 138.35s
+   Start at 16:27:12
+   Duration 138.45s
+   Start at 16:27:12
+   Duration 138.65s
+   Start at 16:27:12
+   Duration 138.85s
+   Start at 16:27:12
+   Duration 138.95s
+   Start at 16:27:12
+   Duration 139.35s
+   Start at 16:27:12
+   Duration 139.55s
+stderr | src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx > KAN-595 WORKSPACE_ADMIN Project Settings RBAC > Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny
+   Start at 16:27:12
+   Duration 139.65s
+   Start at 16:27:12
+   Duration 139.95s
+   Start at 16:27:12
+   Duration 140.15s
+   Start at 16:27:12
+   Duration 140.35s
+   Start at 16:27:12
+   Duration 140.45s
+   Start at 16:27:12
+   Duration 140.65s
+   Start at 16:27:12
+   Duration 140.85s
+   Start at 16:27:12
+   Duration 140.95s
+   Start at 16:27:12
+   Duration 141.05s
+   Start at 16:27:12
+   Duration 141.25s
+   Start at 16:27:12
+   Duration 141.35s
+   Start at 16:27:12
+   Duration 141.55s
+   Start at 16:27:12
+   Duration 141.86s
+   Start at 16:27:12
+   Duration 141.96s
+   Start at 16:27:12
+   Duration 142.06s
+   Start at 16:27:12
+   Duration 142.16s
+   Start at 16:27:12
+   Duration 142.26s
+   Start at 16:27:12
+   Duration 142.46s
+   Start at 16:27:12
+   Duration 142.56s
+   Start at 16:27:12
+   Duration 142.66s
+   Start at 16:27:12
+   Duration 142.86s
+   Start at 16:27:12
+   Duration 142.96s
+   Start at 16:27:12
+   Duration 143.06s
+   Start at 16:27:12
+   Duration 143.16s
+   Start at 16:27:12
+   Duration 143.26s
+   Start at 16:27:12
+   Duration 143.46s
+   Start at 16:27:12
+   Duration 143.56s
+   Start at 16:27:12
+   Duration 143.66s
+   Start at 16:27:12
+   Duration 143.86s
+   Start at 16:27:12
+   Duration 143.96s
+   Start at 16:27:12
+   Duration 144.16s
+   Start at 16:27:12
+   Duration 144.26s
+   Start at 16:27:12
+   Duration 144.46s
+   Start at 16:27:12
+   Duration 144.56s
+   Start at 16:27:12
+   Duration 144.76s
+   Start at 16:27:12
+   Duration 144.96s
+   Start at 16:27:12
+   Duration 145.06s
+   Start at 16:27:12
+   Duration 145.16s
+   Start at 16:27:12
+   Duration 145.36s
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers keyboard navigation wrapping: ArrowLeft from 0 wraps to 3
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+   Start at 16:27:12
+   Duration 145.46s
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+   Start at 16:27:12
+   Duration 145.66s
+   Start at 16:27:12
+   Duration 145.86s
+   Start at 16:27:12
+   Duration 145.96s
+   Start at 16:27:12
+   Duration 146.06s
+   Start at 16:27:12
+   Duration 146.16s
+   Start at 16:27:12
+   Duration 146.36s
+   Start at 16:27:12
+   Duration 146.46s
+   Start at 16:27:12
+   Duration 146.56s
+   Start at 16:27:12
+   Duration 146.66s
+   Start at 16:27:12
+   Duration 146.97s
+   Start at 16:27:12
+   Duration 147.27s
+   Start at 16:27:12
+   Duration 147.47s
+   Start at 16:27:12
+   Duration 147.77s
+   Start at 16:27:12
+   Duration 147.97s
+   Start at 16:27:12
+   Duration 148.17s
+   Start at 16:27:12
+   Duration 148.27s
+   Start at 16:27:12
+   Duration 148.37s
+   Start at 16:27:12
+   Duration 148.47s
+   Start at 16:27:12
+   Duration 148.57s
+   Start at 16:27:12
+   Duration 148.67s
+   Start at 16:27:12
+   Duration 148.67s
+   Start at 16:27:12
+   Duration 148.97s
+   Start at 16:27:12
+   Duration 149.97s
+   Start at 16:27:12
+   Duration 150.07s
+   Start at 16:27:12
+   Duration 150.17s
+   Start at 16:27:12
+   Duration 150.37s
+   Start at 16:27:12
+   Duration 150.47s
+   Start at 16:27:12
+   Duration 150.57s
+   Start at 16:27:12
+   Duration 150.67s
+   Start at 16:27:12
+   Duration 150.98s
+   Start at 16:27:12
+   Duration 151.58s
+   Start at 16:27:12
+   Duration 151.78s
+   Start at 16:27:12
+   Duration 151.88s
+   Start at 16:27:12
+   Duration 151.98s
+   Start at 16:27:12
+   Duration 152.08s
+   Start at 16:27:12
+   Duration 152.28s
+   Start at 16:27:12
+   Duration 152.38s
+   Start at 16:27:12
+   Duration 152.48s
+   Start at 16:27:12
+   Duration 152.58s
+   Start at 16:27:12
+   Duration 152.78s
+   Start at 16:27:12
+   Duration 152.88s
+   Start at 16:27:12
+   Duration 152.98s
+   Start at 16:27:12
+   Duration 153.18s
+   Start at 16:27:12
+   Duration 153.28s
+   Start at 16:27:12
+   Duration 153.38s
+   Start at 16:27:12
+   Duration 153.48s
+   Start at 16:27:12
+   Duration 153.68s
+   Start at 16:27:12
+   Duration 153.88s
+   Start at 16:27:12
+   Duration 153.98s
+   Start at 16:27:12
+   Duration 154.19s
+   Start at 16:27:12
+   Duration 154.38s
+   Start at 16:27:12
+   Duration 154.68s
+   Start at 16:27:12
+   Duration 154.79s
+   Start at 16:27:12
+   Duration 154.88s
+stderr | src/features/a11y/landmarksAndHeadings.test.tsx > Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosures (KAN-356) > Test Case 1: Strict Landmark Regions and Skip-To-Main Enclosures > AppShell renders an active <main id="main"> with tabIndex={-1} and a functional skip-to-content link
+   Start at 16:27:12
+   Duration 154.98s
+stderr | src/features/a11y/landmarksAndHeadings.test.tsx > Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosures (KAN-356) > Test Case 1: Strict Landmark Regions and Skip-To-Main Enclosures > AppShell marks <main id="main"> as inert and aria-hidden when mobile sidebar drawer is open
+   Start at 16:27:12
+   Duration 155.08s
+   Start at 16:27:12
+   Duration 155.19s
+   Start at 16:27:12
+   Duration 155.19s
+stderr | src/features/a11y/landmarksAndHeadings.test.tsx > Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosures (KAN-356) > Test Case 1: Strict Landmark Regions and Skip-To-Main Enclosures > Standalone route views (DocsCenterPage, LoginPage, SetupClaimPage, DeviceActivatePage) declare <main id="main"> and skip link
+stderr | src/features/a11y/landmarksAndHeadings.test.tsx > Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosures (KAN-356) > Test Case 1: Strict Landmark Regions and Skip-To-Main Enclosures > Standalone route views (DocsCenterPage, LoginPage, SetupClaimPage, DeviceActivatePage) declare <main id="main"> and skip link
+   Start at 16:27:12
+   Duration 155.19s
+stderr | src/features/a11y/landmarksAndHeadings.test.tsx > Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosures (KAN-356) > Test Case 2: Explicit, Distinct Accessible Labels Across All Navigation (<nav>) Landmarks > 100% of <nav> landmarks across AppShell, Sidebar, and Breadcrumb carry distinct explicit accessible names
+   Start at 16:27:12
+   Duration 155.49s
+   Start at 16:27:12
+   Duration 155.69s
+   Start at 16:27:12
+   Duration 155.79s
+   Start at 16:27:12
+   Duration 155.99s
+   Start at 16:27:12
+   Duration 156.19s
+   Start at 16:27:12
+   Duration 156.29s
+   Start at 16:27:12
+   Duration 156.49s
+   Start at 16:27:12
+   Duration 156.89s
+   Start at 16:27:12
+   Duration 156.99s
+   Start at 16:27:12
+   Duration 157.09s
+   Start at 16:27:12
+   Duration 157.19s
+   Start at 16:27:12
+   Duration 157.29s
+   Start at 16:27:12
+   Duration 157.59s
+   Start at 16:27:12
+   Duration 157.69s
+   Start at 16:27:12
+   Duration 157.79s
+stderr | src/features/gates/__tests__/GateTranscriptModal.test.tsx > ActivityEventRow gate events and transcript links > KAN-580 branch coverage: covers fallback labels, SDK harness variants, pill/row event dispatch, and modal non-Escape/token branches
+   Start at 16:27:12
+   Duration 157.99s
+   Start at 16:27:12
+   Duration 158.09s
+   Start at 16:27:12
+   Duration 158.19s
+   Start at 16:27:12
+   Duration 158.29s
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
+   Start at 16:27:12
+   Duration 158.39s
+   Start at 16:27:12
+   Duration 158.59s
+   Start at 16:27:12
+   Duration 158.90s
+stderr | src/components/ui/ExampleSnippet.test.tsx > ExampleSnippet > copies value to clipboard and shows Copied feedback when copyable=true
+   Start at 16:27:12
+   Duration 158.90s
+   Start at 16:27:12
+   Duration 159.10s
+   Start at 16:27:12
+   Duration 159.30s
+   Start at 16:27:12
+   Duration 159.50s
+   Start at 16:27:12
+   Duration 159.70s
+   Start at 16:27:12
+   Duration 159.80s
+   Start at 16:27:12
+   Duration 159.90s
+   Start at 16:27:12
+   Duration 160.00s
+   Start at 16:27:12
+   Duration 160.10s
+   Start at 16:27:12
+   Duration 160.30s
+   Start at 16:27:12
+   Duration 160.40s
+   Start at 16:27:12
+   Duration 160.50s
+   Start at 16:27:12
+   Duration 160.70s
+   Start at 16:27:12
+   Duration 161.00s
+   Start at 16:27:12
+   Duration 161.10s
+   Start at 16:27:12
+   Duration 161.20s
+   Start at 16:27:12
+   Duration 161.40s
+   Start at 16:27:12
+   Duration 161.70s
+   Start at 16:27:12
+   Duration 161.80s
+   Start at 16:27:12
+   Duration 162.00s
+   Start at 16:27:12
+   Duration 162.20s
+   Start at 16:27:12
+   Duration 162.30s
+   Start at 16:27:12
+   Duration 162.40s
+   Start at 16:27:12
+   Duration 162.60s
+   Start at 16:27:12
+   Duration 162.70s
+   Start at 16:27:12
+   Duration 162.90s
+   Start at 16:27:12
+   Duration 163.00s
+   Start at 16:27:12
+   Duration 163.21s
+   Start at 16:27:12
+   Duration 163.31s
+   Start at 16:27:12
+   Duration 163.51s
+   Start at 16:27:12
+   Duration 163.51s
+   Start at 16:27:12
+   Duration 163.61s
+   Start at 16:27:12
+   Duration 163.71s
+   Start at 16:27:12
+   Duration 163.71s
+   Start at 16:27:12
+   Duration 164.01s
+   Start at 16:27:12
+   Duration 164.21s
+   Start at 16:27:12
+   Duration 164.41s
+   Start at 16:27:12
+   Duration 164.61s
+   Start at 16:27:12
+   Duration 164.71s
+   Start at 16:27:12
+   Duration 165.01s
+   Start at 16:27:12
+   Duration 165.11s
+   Start at 16:27:12
+   Duration 165.31s
+   Start at 16:27:12
+   Duration 165.41s
+   Start at 16:27:12
+   Duration 165.51s
+   Start at 16:27:12
+   Duration 165.91s
+   Start at 16:27:12
+   Duration 166.01s
+   Start at 16:27:12
+   Duration 166.11s
+   Start at 16:27:12
+   Duration 166.31s
+   Start at 16:27:12
+   Duration 166.41s
+   Start at 16:27:12
+   Duration 166.71s
+   Start at 16:27:12
+   Duration 166.81s
+   Start at 16:27:12
+   Duration 166.91s
+   Start at 16:27:12
+   Duration 167.01s
+   Start at 16:27:12
+   Duration 167.21s
+   Start at 16:27:12
+   Duration 167.31s
+   Start at 16:27:12
+   Duration 167.61s
+   Start at 16:27:12
+   Duration 168.01s
+   Start at 16:27:12
+   Duration 168.21s
+   Start at 16:27:12
+   Duration 168.31s
+   Start at 16:27:12
+   Duration 168.51s
+   Start at 16:27:12
+   Duration 168.61s
+   Start at 16:27:12
+   Duration 168.71s
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-579 branch coverage: nested link children, path gateTranscript click, disabled image paragraph, and sparse MDAST nodes
+>       <a
+>         href="https://example.com"
+>         target="_blank"
+>         rel="noopener noreferrer"
+>         className="safe-md__link"
+>         title={undefined}
+>       >
+>               <a
+>                 download="a.png"
+>                 href="/api/v1/media-proxy?u=https%3A%2F%2Fexample.com%2Fa.png"
+>                 className="media-btn"
+>                 aria-label="Download media asset"
+>                 data-testid="p-0-0-media-0-download"
+>               >
+   Start at 16:27:12
+   Duration 168.91s
+   Start at 16:27:12
+   Duration 168.91s
+stderr | src/features/theme/__tests__/KANBA213Verification.test.tsx > KANBA-213 Verification: Theme Contrast, Mobile Layout, CLS & SPA 404 > Requirement 4: Branded SPA 404 Screen (<NotFoundView />) > navigates home when Return to Workspace button is clicked inside Router
+   Start at 16:27:12
+   Duration 168.91s
+   Start at 16:27:12
+   Duration 169.01s
+   Start at 16:27:12
+   Duration 170.01s
+   Start at 16:27:12
+   Duration 170.21s
+   Start at 16:27:12
+   Duration 170.31s
+   Start at 16:27:12
+   Duration 170.41s
+   Start at 16:27:12
+   Duration 170.51s
+   Start at 16:27:12
+   Duration 170.72s
+   Start at 16:27:12
+   Duration 170.82s
+   Start at 16:27:12
+   Duration 170.92s
+   Start at 16:27:12
+   Duration 171.02s
+   Start at 16:27:12
+   Duration 171.22s
+   Start at 16:27:12
+   Duration 171.32s
+   Start at 16:27:12
+   Duration 171.42s
+   Start at 16:27:12
+   Duration 171.52s
+   Start at 16:27:12
+   Duration 171.62s
+   Start at 16:27:12
+   Duration 172.02s
+   Start at 16:27:12
+   Duration 172.12s
+   Start at 16:27:12
+   Duration 172.32s
+   Start at 16:27:12
+   Duration 172.72s
+   Start at 16:27:12
+   Duration 172.82s
+   Start at 16:27:12
+   Duration 172.92s
+   Start at 16:27:12
+   Duration 173.22s
+   Start at 16:27:12
+   Duration 173.32s
+   Start at 16:27:12
+   Duration 173.42s
+   Start at 16:27:12
+   Duration 173.53s
+   Start at 16:27:12
+   Duration 173.83s
+   Start at 16:27:12
+   Duration 173.93s
+   Start at 16:27:12
+   Duration 174.03s
+   Start at 16:27:12
+   Duration 174.03s
+   Start at 16:27:12
+   Duration 174.23s
+   Start at 16:27:12
+   Duration 174.43s
+   Start at 16:27:12
+   Duration 174.53s
+   Start at 16:27:12
+   Duration 174.73s
+   Start at 16:27:12
+   Duration 175.03s
+   Start at 16:27:12
+   Duration 175.13s
+   Start at 16:27:12
+   Duration 175.33s
+   Start at 16:27:12
+   Duration 175.43s
+   Start at 16:27:12
+   Duration 175.73s
+   Start at 16:27:12
+   Duration 175.83s
+   Start at 16:27:12
+   Duration 175.93s
+   Start at 16:27:12
+   Duration 176.33s
+   Start at 16:27:12
+   Duration 176.43s
+   Start at 16:27:12
+   Duration 176.64s
+   Start at 16:27:12
+   Duration 176.94s
+   Start at 16:27:12
+   Duration 177.14s
+   Start at 16:27:12
+   Duration 177.24s
+stderr | src/realtime/index.test.tsx > Realtime Module & React Hooks > Session gating & KAN-7 remediation > queries /api/v1/auth/session via useQuery when session prop is omitted on protected path
+   Start at 16:27:12
+   Duration 177.34s
+   Start at 16:27:12
+   Duration 177.54s
+   Start at 16:27:12
+   Duration 177.74s
+   Start at 16:27:12
+   Duration 177.94s
+   Start at 16:27:12
+   Duration 178.24s
+   Start at 16:27:12
+   Duration 178.34s
+   Start at 16:27:12
+   Duration 178.44s
+   Start at 16:27:12
+   Duration 178.54s
+   Start at 16:27:12
+   Duration 178.74s
+   Start at 16:27:12
+   Duration 178.94s
+   Start at 16:27:12
+   Duration 179.04s
+   Start at 16:27:12
+   Duration 179.14s
+   Start at 16:27:12
+   Duration 179.24s
+   Start at 16:27:12
+   Duration 179.54s
+   Start at 16:27:12
+   Duration 179.74s
+   Start at 16:27:12
+   Duration 179.94s
+   Start at 16:27:12
+   Duration 180.14s
+   Start at 16:27:12
+   Duration 180.34s
+   Start at 16:27:12
+   Duration 180.54s
+   Start at 16:27:12
+   Duration 180.84s
+   Start at 16:27:12
+   Duration 180.94s
+   Start at 16:27:12
+   Duration 181.14s
+   Start at 16:27:12
+   Duration 181.24s
+   Start at 16:27:12
+   Duration 181.34s
+   Start at 16:27:12
+   Duration 181.44s
+   Start at 16:27:12
+   Duration 181.85s
+   Start at 16:27:12
+   Duration 181.95s
+   Start at 16:27:12
+   Duration 182.15s
+   Start at 16:27:12
+   Duration 182.25s
+   Start at 16:27:12
+   Duration 182.45s
+   Start at 16:27:12
+   Duration 182.95s
+   Start at 16:27:12
+   Duration 183.06s
+   Start at 16:27:12
+   Duration 183.26s
+   Start at 16:27:12
+   Duration 183.76s
+   Start at 16:27:12
+   Duration 183.86s
+   Start at 16:27:12
+   Duration 184.16s
+   Start at 16:27:12
+   Duration 184.36s
+   Start at 16:27:12
+   Duration 184.66s
+   Start at 16:27:12
+   Duration 184.76s
+   Start at 16:27:12
+   Duration 184.96s
+   Start at 16:27:12
+   Duration 185.16s
+   Start at 16:27:12
+   Duration 185.56s
+stderr | src/editor/__tests__/MarkdownEditor.test.tsx > MediaViewport & MarkdownEditor Theme Cadence (KAN-444) > renders MarkdownEditor containing markdown content cleanly in light and dark themes
+   Start at 16:27:12
+   Duration 185.97s
+stderr | src/editor/__tests__/MarkdownEditor.test.tsx > MediaViewport & MarkdownEditor Theme Cadence (KAN-444) > renders MarkdownEditor containing markdown content cleanly in light and dark themes
+stderr | src/editor/__tests__/MarkdownEditor.test.tsx > MediaViewport & MarkdownEditor Theme Cadence (KAN-444) > renders MarkdownEditor containing markdown content cleanly in light and dark themes
+stderr | src/editor/__tests__/MarkdownEditor.test.tsx > MediaViewport & MarkdownEditor Theme Cadence (KAN-444) > renders MarkdownEditor containing markdown content cleanly in light and dark themes
+   Start at 16:27:12
+   Duration 186.07s
+   Start at 16:27:12
+   Duration 186.28s
+   Start at 16:27:12
+   Duration 186.38s
+   Start at 16:27:12
+   Duration 186.58s
+stderr | src/features/views/__tests__/SearchBarOverlapRegression.test.tsx > SearchBarOverlapRegression - KAN-385 Flex Basis and Non-Overlap Invariants > Component Rendering: FilterDisplayBar > renders FilterDisplayBar with search form and state filter trigger as discrete siblings
+   Start at 16:27:12
+   Duration 186.68s
+   Start at 16:27:12
+   Duration 186.88s
+   Start at 16:27:12
+   Duration 187.08s
+   Start at 16:27:12
+   Duration 187.78s
+   Start at 16:27:12
+   Duration 187.98s
+   Start at 16:27:12
+   Duration 188.18s
+   Start at 16:27:12
+   Duration 188.28s
+   Start at 16:27:12
+   Duration 188.38s
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+   Start at 16:27:12
+   Duration 188.48s
+   Start at 16:27:12
+   Duration 188.68s
+   Start at 16:27:12
+   Duration 188.78s
+   Start at 16:27:12
+   Duration 188.88s
+   Start at 16:27:12
+   Duration 189.08s
+   Start at 16:27:12
+   Duration 189.39s
+   Start at 16:27:12
+   Duration 189.59s
+   Start at 16:27:12
+   Duration 189.99s
+   Start at 16:27:12
+   Duration 190.50s
+   Start at 16:27:12
+   Duration 190.70s
+   Start at 16:27:12
+   Duration 190.90s
+   Start at 16:27:12
+   Duration 191.10s
+   Start at 16:27:12
+   Duration 191.20s
+   Start at 16:27:12
+   Duration 191.40s
+   Start at 16:27:12
+   Duration 191.70s
+   Start at 16:27:12
+   Duration 192.00s
+   Start at 16:27:12
+   Duration 192.50s
+   Start at 16:27:12
+   Duration 192.60s
+   Start at 16:27:12
+   Duration 192.80s
+   Start at 16:27:12
+   Duration 192.91s
+stdout | src/api/optimistic.test.tsx > useOptimisticMutation > 500-issue synchronous apply median is under 12ms (20 runs)
+   Start at 16:27:12
+   Duration 193.01s
+   Start at 16:27:12
+   Duration 193.21s
+   Start at 16:27:12
+   Duration 193.31s
+   Start at 16:27:12
+   Duration 193.51s
+   Start at 16:27:12
+   Duration 193.81s
+   Start at 16:27:12
+   Duration 194.01s
+   Start at 16:27:12
+   Duration 194.11s
+   Start at 16:27:12
+   Duration 194.21s
+   Start at 16:27:12
+   Duration 194.31s
+   Start at 16:27:12
+   Duration 194.52s
+   Start at 16:27:12
+   Duration 195.02s
+   Start at 16:27:12
+   Duration 195.12s
+   Start at 16:27:12
+   Duration 195.32s
+   Start at 16:27:12
+   Duration 195.42s
+   Start at 16:27:12
+   Duration 195.52s
+   Start at 16:27:12
+   Duration 195.62s
+   Start at 16:27:12
+   Duration 195.72s
+   Start at 16:27:12
+   Duration 196.02s
+   Start at 16:27:12
+   Duration 196.22s
+   Start at 16:27:12
+   Duration 196.32s
+   Start at 16:27:12
+   Duration 196.52s
+   Start at 16:27:12
+   Duration 196.72s
+   Start at 16:27:12
+   Duration 196.82s
+   Start at 16:27:12
+   Duration 197.03s
+   Start at 16:27:12
+   Duration 197.13s
+   Start at 16:27:12
+   Duration 197.23s
+   Start at 16:27:12
+   Duration 197.33s
+   Start at 16:27:12
+   Duration 197.53s
+   Start at 16:27:12
+   Duration 197.63s
+   Start at 16:27:12
+   Duration 197.73s
+   Start at 16:27:12
+   Duration 198.03s
+   Start at 16:27:12
+   Duration 198.23s
+   Start at 16:27:12
+   Duration 198.53s
+   Start at 16:27:12
+   Duration 198.73s
+   Start at 16:27:12
+   Duration 198.83s
+   Start at 16:27:12
+   Duration 198.93s
+   Start at 16:27:12
+   Duration 199.03s
+   Start at 16:27:12
+   Duration 199.23s
+   Start at 16:27:12
+   Duration 199.33s
+   Start at 16:27:12
+   Duration 199.43s
+   Start at 16:27:12
+   Duration 199.53s
+   Start at 16:27:12
+   Duration 199.73s
+   Start at 16:27:12
+   Duration 199.93s
+   Start at 16:27:12
+   Duration 200.53s
+   Start at 16:27:12
+   Duration 200.73s
+   Start at 16:27:12
+   Duration 200.93s
+   Start at 16:27:12
+   Duration 201.03s
+   Start at 16:27:12
+   Duration 201.13s
+   Start at 16:27:12
+   Duration 201.23s
+   Start at 16:27:12
+   Duration 201.33s
+   Start at 16:27:12
+   Duration 201.43s
+   Start at 16:27:12
+   Duration 201.63s
+   Start at 16:27:12
+   Duration 201.73s
+   Start at 16:27:12
+   Duration 202.04s
+   Start at 16:27:12
+   Duration 202.44s
+   Start at 16:27:12
+   Duration 202.64s
+   Start at 16:27:12
+   Duration 202.84s
+   Start at 16:27:12
+   Duration 202.94s
+   Start at 16:27:12
+   Duration 203.14s
+   Start at 16:27:12
+   Duration 203.34s
+   Start at 16:27:12
+   Duration 203.44s
+   Start at 16:27:12
+   Duration 203.64s
+   Start at 16:27:12
+   Duration 203.94s
+   Start at 16:27:12
+   Duration 204.24s
+   Start at 16:27:12
+   Duration 204.44s
+   Start at 16:27:12
+   Duration 204.54s
+   Start at 16:27:12
+   Duration 204.64s
+   Start at 16:27:12
+   Duration 204.74s
+   Start at 16:27:12
+   Duration 204.94s
+   Start at 16:27:12
+   Duration 205.14s
+   Start at 16:27:12
+   Duration 205.24s
+   Start at 16:27:12
+   Duration 205.34s
+   Start at 16:27:12
+   Duration 205.44s
+   Start at 16:27:12
+   Duration 205.74s
+   Start at 16:27:12
+   Duration 205.85s
+   Start at 16:27:12
+   Duration 205.95s
+   Start at 16:27:12
+   Duration 206.35s
+   Start at 16:27:12
+   Duration 206.65s
+   Start at 16:27:12
+   Duration 206.75s
+   Start at 16:27:12
+   Duration 206.85s
+   Start at 16:27:12
+   Duration 206.95s
+   Start at 16:27:12
+   Duration 206.95s
+   Start at 16:27:12
+   Duration 207.15s
+   Start at 16:27:12
+   Duration 207.25s
+   Start at 16:27:12
+   Duration 207.45s
+   Start at 16:27:12
+   Duration 207.55s
+   Start at 16:27:12
+   Duration 207.65s
+   Start at 16:27:12
+   Duration 207.95s
+   Start at 16:27:12
+   Duration 208.15s
+   Start at 16:27:12
+   Duration 208.35s
+   Start at 16:27:12
+   Duration 208.45s
+   Start at 16:27:12
+   Duration 208.65s
+   Start at 16:27:12
+   Duration 208.75s
+   Start at 16:27:12
+   Duration 208.95s
+   Start at 16:27:12
+   Duration 209.15s
+   Start at 16:27:12
+   Duration 209.95s
+   Start at 16:27:12
+   Duration 210.05s
+   Start at 16:27:12
+   Duration 210.26s
+   Start at 16:27:12
+   Duration 210.36s
+   Start at 16:27:12
+   Duration 210.46s
+   Start at 16:27:12
+   Duration 210.56s
+   Start at 16:27:12
+   Duration 210.96s
+   Start at 16:27:12
+   Duration 211.56s
+   Start at 16:27:12
+   Duration 211.76s
+   Start at 16:27:12
+   Duration 211.86s
+   Start at 16:27:12
+   Duration 211.96s
+   Start at 16:27:12
+   Duration 212.16s
+   Start at 16:27:12
+   Duration 212.26s
+   Start at 16:27:12
+   Duration 212.96s
+   Start at 16:27:12
+   Duration 213.16s
+   Start at 16:27:12
+   Duration 213.36s
+   Start at 16:27:12
+   Duration 213.46s
+   Start at 16:27:12
+   Duration 213.56s
+   Start at 16:27:12
+   Duration 213.66s
+   Start at 16:27:12
+   Duration 213.86s
+   Start at 16:27:12
+   Duration 213.96s
+   Start at 16:27:12
+   Duration 214.96s
+   Start at 16:27:12
+   Duration 215.06s
+   Start at 16:27:12
+   Duration 215.27s
+   Start at 16:27:12
+   Duration 215.47s
+   Start at 16:27:12
+   Duration 215.97s
+   Start at 16:27:12
+   Duration 216.17s
+   Start at 16:27:12
+   Duration 216.37s
+   Start at 16:27:12
+   Duration 216.47s
+   Start at 16:27:12
+   Duration 216.67s
+   Start at 16:27:12
+   Duration 216.97s
+   Start at 16:27:12
+   Duration 217.07s
+   Start at 16:27:12
+   Duration 217.77s
+   Start at 16:27:12
+   Duration 217.87s
+   Start at 16:27:12
+   Duration 217.97s
+   Start at 16:27:12
+   Duration 218.27s
+   Start at 16:27:12
+   Duration 218.47s
+   Start at 16:27:12
+   Duration 218.97s
+   Start at 16:27:12
+   Duration 219.17s
+   Start at 16:27:12
+   Duration 219.28s
+   Start at 16:27:12
+   Duration 219.88s
+   Start at 16:27:12
+   Duration 219.98s
+   Start at 16:27:12
+   Duration 220.38s
+   Start at 16:27:12
+   Duration 220.58s
+   Start at 16:27:12
+   Duration 220.98s
+   Start at 16:27:12
+   Duration 221.18s
+   Start at 16:27:12
+   Duration 221.28s
+   Start at 16:27:12
+   Duration 221.38s
+   Start at 16:27:12
+   Duration 221.58s
+   Start at 16:27:12
+   Duration 221.68s
+   Start at 16:27:12
+   Duration 221.78s
+   Start at 16:27:12
+   Duration 221.98s
+   Start at 16:27:12
+   Duration 222.68s
+   Start at 16:27:12
+   Duration 222.78s
+   Start at 16:27:12
+   Duration 222.98s
+   Start at 16:27:12
+   Duration 223.78s
+   Start at 16:27:12
+   Duration 223.98s
+   Start at 16:27:12
+   Duration 224.18s
+   Start at 16:27:12
+   Duration 224.38s
+   Start at 16:27:12
+   Duration 224.98s
+   Start at 16:27:12
+   Duration 225.18s
+   Start at 16:27:12
+   Duration 225.28s
+   Start at 16:27:12
+   Duration 225.48s
+   Start at 16:27:12
+   Duration 225.58s
+   Start at 16:27:12
+   Duration 225.98s
+   Start at 16:27:12
+   Duration 226.49s
+   Start at 16:27:12
+   Duration 226.69s
+   Start at 16:27:12
+   Duration 226.79s
+   Start at 16:27:12
+   Duration 226.89s
+   Start at 16:27:12
+   Duration 226.99s
+   Start at 16:27:12
+   Duration 227.89s
+   Start at 16:27:12
+   Duration 227.99s
+   Start at 16:27:12
+   Duration 228.09s
+   Start at 16:27:12
+   Duration 229.00s
+   Start at 16:27:12
+   Duration 229.10s
+   Start at 16:27:12
+   Duration 230.00s
+   Start at 16:27:12
+   Duration 230.10s
+   Start at 16:27:12
+   Duration 230.20s
+   Start at 16:27:12
+   Duration 230.40s
+   Start at 16:27:12
+   Duration 231.00s
+   Start at 16:27:12
+   Duration 231.30s
+   Start at 16:27:12
+   Duration 231.40s
+   Start at 16:27:12
+   Duration 231.50s
+   Start at 16:27:12
+   Duration 232.00s
+   Start at 16:27:12
+   Duration 232.60s
+   Start at 16:27:12
+   Duration 232.70s
+   Start at 16:27:12
+   Duration 232.80s
+   Start at 16:27:12
+   Duration 233.00s
+   Start at 16:27:12
+   Duration 233.71s
+   Start at 16:27:12
+   Duration 233.81s
+   Start at 16:27:12
+   Duration 234.01s
+   Start at 16:27:12
+   Duration 234.11s
+   Start at 16:27:12
+   Duration 234.91s
+   Start at 16:27:12
+   Duration 235.01s
+   Start at 16:27:12
+   Duration 235.11s
+   Start at 16:27:12
+   Duration 235.21s
+   Start at 16:27:12
+   Duration 235.99s
+   Start at 16:27:12
+   Duration 236.97s
+   Start at 16:27:12
+   Duration 238.05s
+ Test Files  324 passed (324)
+      Tests  5057 passed (5057)
+   Start at  16:27:12
+   Duration  238.28s (tests 50%, environment 36%, import 12%, worker 2%)
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.81 |    95.48 |   98.61 |   99.21 |
+ src/api           |   99.23 |    95.91 |   99.29 |   99.23 |
+ src/app           |   97.52 |     94.5 |   96.95 |      98 |
+ src/components    |       0 |        0 |       0 |       0 |
+ src/components/ui |     100 |    97.95 |     100 |     100 |
+ src/dev           |   93.95 |    85.71 |   92.95 |   96.48 |
+ src/editor        |   99.17 |    96.85 |     100 |   99.15 |
+ src/editor/media  |   99.78 |    98.19 |     100 |   99.78 |
+  safeSvg.ts       |   99.47 |    95.04 |     100 |   99.46 | 307
+ src/features/auth |   98.91 |    96.07 |   97.67 |   99.74 |
+ src/features/docs |   99.36 |    94.42 |   99.05 |   99.55 |
+ src/features/help |       0 |        0 |       0 |       0 |
+ src/features/list |    99.3 |    96.19 |     100 |   99.63 |
+ src/features/rbac |     100 |    98.27 |     100 |     100 |
+ src/hooks         |     100 |      100 |     100 |     100 |
+ src/realtime      |     100 |      100 |     100 |     100 |
+ src/styles        |     100 |      100 |     100 |     100 |
+ src/test          |     100 |    80.76 |     100 |     100 |
+ src/theme         |     100 |      100 |     100 |     100 |
+ src/ui            |     100 |      100 |     100 |     100 |
+ src/utils         |   99.38 |       95 |     100 |   99.37 |
+-------------------|---------|----------|---------|---------|-------------------

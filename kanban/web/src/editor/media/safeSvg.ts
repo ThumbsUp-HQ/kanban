@@ -145,6 +145,63 @@ function toTrustedHtml(markup: string): string {
 
 const DOMPurify = DOMPurifyFactory(window);
 
+const HREF_PERMITTED_TAGS: ReadonlySet<string> = new Set([
+  'use',
+  'lineargradient',
+  'radialgradient',
+]);
+
+const LOCAL_FRAGMENT_REF_PATTERN = /^#[A-Za-z0-9_.:-]+$/;
+
+const LOCAL_URL_FRAGMENT_PATTERN =
+  /^url\(\s*(?:#[A-Za-z0-9_.:-]+|'#[A-Za-z0-9_.:-]+'|"#[A-Za-z0-9_.:-]+")\s*\)$/i;
+
+const PAINT_AND_REF_ATTRS: readonly string[] = [
+  'fill',
+  'stroke',
+  'clip-path',
+  'marker',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+];
+
+const FORBIDDEN_CSS_VALUE_TOKENS: readonly string[] = [
+  'expression(',
+  'javascript:',
+  '@import',
+  'image-set(',
+];
+
+function decodeCssEscapes(value: string): string {
+  const withoutComments = value.replace(/\/\*[\s\S]*?\*\//g, '');
+  const hexDecoded = withoutComments.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_match, hex: string) => {
+    const codePoint = Number.parseInt(hex, 16);
+    if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
+      return '';
+    }
+    return String.fromCodePoint(codePoint);
+  });
+  return hexDecoded.replace(/\\(.)/g, '$1');
+}
+
+function getUseTargetRefs(el: Element): string[] {
+  const rawRefs = [
+    (el.getAttribute('href') ?? '').trim(),
+    (el.getAttribute('xlink:href') ?? '').trim(),
+  ];
+  const refs: string[] = [];
+  for (const raw of rawRefs) {
+    if (raw.startsWith('#')) {
+      const id = raw.slice(1);
+      if (id && !refs.includes(id)) {
+        refs.push(id);
+      }
+    }
+  }
+  return refs;
+}
+
 function countSubtreeNodes(el: Element): number {
   let count = 1;
   for (const child of Array.from(el.children)) {
@@ -269,7 +326,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
     };
   }
 
-  // 4. Scrub attributes: on* handlers and foreign/non-fragment hrefs
+  // 4. Scrub attributes: on* handlers, restricted href/xlink:href, and unsafe url() paint attrs
   const allElements = Array.from(doc.querySelectorAll('*'));
   for (const el of allElements) {
     // Strip on* event attributes
@@ -280,32 +337,58 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
       }
     }
 
-    // Strip href or xlink:href if not a purely local fragment identifier
+    // Restrict href / xlink:href to permitted SVG elements and local fragment identifiers
+    const localTag = el.localName.toLowerCase();
+    const hrefPermitted = HREF_PERMITTED_TAGS.has(localTag);
     const href = el.getAttribute('href');
     if (href !== null) {
-      if (!/^#[A-Za-z0-9_.:-]+$/.test(href)) {
+      if (!hrefPermitted || !LOCAL_FRAGMENT_REF_PATTERN.test(href)) {
         el.removeAttribute('href');
       }
     }
     const xlinkHref = el.getAttribute('xlink:href');
     if (xlinkHref !== null) {
-      if (!/^#[A-Za-z0-9_.:-]+$/.test(xlinkHref)) {
+      if (!hrefPermitted || !LOCAL_FRAGMENT_REF_PATTERN.test(xlinkHref)) {
         el.removeAttribute('xlink:href');
+      }
+    }
+
+    // Strip non-fragment url(...) and dangerous CSS tokens from fill/stroke/clip-path/marker attrs
+    for (const attrName of PAINT_AND_REF_ATTRS) {
+      const attrVal = el.getAttribute(attrName);
+      if (attrVal === null) {
+        continue;
+      }
+      const trimmed = attrVal.trim();
+      const decodedLower = decodeCssEscapes(trimmed).toLowerCase();
+      if (FORBIDDEN_CSS_VALUE_TOKENS.some((token) => decodedLower.includes(token))) {
+        el.removeAttribute(attrName);
+        continue;
+      }
+      if (decodedLower.includes('url(') && !LOCAL_URL_FRAGMENT_PATTERN.test(trimmed)) {
+        el.removeAttribute(attrName);
       }
     }
   }
 
-  // 5. Build ID map for <use> element reference inspection
+  // 5. Build ID map preserving the FIRST element per ID in tree order (matches browser DOM)
   const idMap = new Map<string, Element>();
   for (const el of allElements) {
     const id = el.getAttribute('id');
-    if (id) {
+    if (id && !idMap.has(id)) {
       idMap.set(id, el);
     }
   }
 
   // 6. Inspect <use> reference graph for cycles, max depth, and node expansion
   const useElements = Array.from(doc.querySelectorAll('use'));
+
+  function expansionLimitError(nodeCount: number): { error: SafeSvgErrorCode; message: string } {
+    return {
+      error: 'SVG_EXPANSION_LIMIT_EXCEEDED',
+      message: `Expanded <use> node count (${String(nodeCount)}) exceeds limit of ${String(MAX_SVG_EXPANDED_NODES)}.`,
+    };
+  }
 
   function evaluateUseTarget(
     targetId: string,
@@ -338,17 +421,39 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
 
     let maxDepth = depth;
     let targetNodes = countSubtreeNodes(targetEl);
+    if (targetNodes > MAX_SVG_EXPANDED_NODES) {
+      return expansionLimitError(targetNodes);
+    }
 
-    const childUses = Array.from(targetEl.querySelectorAll('use'));
-    for (const childUse of childUses) {
-      const ref = (childUse.getAttribute('href') ?? childUse.getAttribute('xlink:href') ?? '').replace(/^#/, '');
-      if (ref) {
-        const result = evaluateUseTarget(ref, nextAncestors, depth + 1);
+    // Follow direct <use>-to-<use> chains on targetEl itself (querySelectorAll excludes targetEl)
+    if (targetEl.localName.toLowerCase() === 'use') {
+      for (const ownRef of getUseTargetRefs(targetEl)) {
+        const result = evaluateUseTarget(ownRef, nextAncestors, depth + 1);
         if ('error' in result) {
           return result;
         }
         maxDepth = Math.max(maxDepth, result.depth);
         targetNodes += result.expandedNodes;
+        if (targetNodes > MAX_SVG_EXPANDED_NODES) {
+          return expansionLimitError(targetNodes);
+        }
+      }
+    }
+
+    const childUses = Array.from(targetEl.querySelectorAll('use'));
+    for (const childUse of childUses) {
+      const childId = childUse.getAttribute('id');
+      const childAncestors = childId ? new Set([...nextAncestors, childId]) : nextAncestors;
+      for (const ref of getUseTargetRefs(childUse)) {
+        const result = evaluateUseTarget(ref, childAncestors, depth + 1);
+        if ('error' in result) {
+          return result;
+        }
+        maxDepth = Math.max(maxDepth, result.depth);
+        targetNodes += result.expandedNodes;
+        if (targetNodes > MAX_SVG_EXPANDED_NODES) {
+          return expansionLimitError(targetNodes);
+        }
       }
     }
 
@@ -358,27 +463,35 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
   let totalExpandedNodes = 0;
 
   for (const useEl of useElements) {
-    const ref = (useEl.getAttribute('href') ?? useEl.getAttribute('xlink:href') ?? '').replace(/^#/, '');
-    if (!ref) {
+    const refs = getUseTargetRefs(useEl);
+    if (refs.length === 0) {
       continue;
     }
 
-    const evaluation = evaluateUseTarget(ref, new Set(), 1);
-    if ('error' in evaluation) {
-      return {
-        ok: false,
-        error: evaluation.error,
-        message: evaluation.message,
-      };
+    const initialAncestors = new Set<string>();
+    const ownId = useEl.getAttribute('id');
+    if (ownId) {
+      initialAncestors.add(ownId);
     }
 
-    totalExpandedNodes += evaluation.expandedNodes;
-    if (totalExpandedNodes > MAX_SVG_EXPANDED_NODES) {
-      return {
-        ok: false,
-        error: 'SVG_EXPANSION_LIMIT_EXCEEDED',
-        message: `Expanded <use> node count (${String(totalExpandedNodes)}) exceeds limit of ${String(MAX_SVG_EXPANDED_NODES)}.`,
-      };
+    for (const ref of refs) {
+      const evaluation = evaluateUseTarget(ref, initialAncestors, 1);
+      if ('error' in evaluation) {
+        return {
+          ok: false,
+          error: evaluation.error,
+          message: evaluation.message,
+        };
+      }
+
+      totalExpandedNodes += evaluation.expandedNodes;
+      if (totalExpandedNodes > MAX_SVG_EXPANDED_NODES) {
+        return {
+          ok: false,
+          error: 'SVG_EXPANSION_LIMIT_EXCEEDED',
+          message: `Expanded <use> node count (${String(totalExpandedNodes)}) exceeds limit of ${String(MAX_SVG_EXPANDED_NODES)}.`,
+        };
+      }
     }
   }
 
