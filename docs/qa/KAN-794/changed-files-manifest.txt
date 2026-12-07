@@ -2,7 +2,7 @@
 d21bd98a0053e12494ca6c2d12d45694f821003f24606868cc05cd3cced98ea3  kanban/realtime/replay.py
 db16038febaadf51752026f0738b34609ce6809decbdaba3f54788c4c98ce52b  kanban/realtime/hub.py
 1b780fce37e0cbe091e0712ca4ed66f9b2350fed5d65e98499c57d02e1d6f439  kanban/tests/realtime/test_rls_event_filter.py
-b1ac78bdd869c4891ae1f66a1e29c6931b4b63b76eb216f20b6803e0e8a96a4e  kanban/tests/realtime/test_sec_rltime_001.py
+fe4c75b42c1727aced8b569fb59cdb0d4647a7f2ad88daec75b5538de7976540  kanban/tests/realtime/test_sec_rltime_001.py
 8b5c37cf7301528ff4299629b673b5d4a8a93dd843ad47b0a1f1b470d5e31218  kanban/tests/realtime/test_sec_rltime_004.py
 7a626998c8d0e19bf329bd555adfd292efe9f567963640f8c0879fdf1c624c7e  docs/qa/KAN-794/unit-test-results.txt
 c0dff0ebefa8273a3da9a0732ffb795fba95aa09d85f86e22dd9a9a00ef480ff  docs/qa/KAN-794/build-check.txt
@@ -10,3 +10,5 @@ c0dff0ebefa8273a3da9a0732ffb795fba95aa09d85f86e22dd9a9a00ef480ff  docs/qa/KAN-79
 9fbcee78bc729834b064f467cb8e614f51340159d399f24bd36fcdd47b68030b  docs/qa/KAN-794/contract-sample.json
 02128a3867d25d993911fd6185127b802648057d6eff87681803a05dce5534bf  docs/qa/KAN-794/message-to-reality-checker.md
 9d84239197d16bff89780488bc68a6ca4b5556b30ee073101ec1ad4e253ca850  docs/qa/KAN-794/git-diff.patch
+29e200642f6a811b1b648386d83fc538ae30b1d3d523f5e61293df969fb288b8  docs/qa/KAN-794/api-specialist-review.md
+ab46a8cfec730e3a1739970dad2c3936b3a371e7501353dd68dacc59e68485e2  docs/qa/KAN-794/ui-specialist-review.md
