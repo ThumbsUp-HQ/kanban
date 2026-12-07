@@ -166,70 +166,188 @@ def format_approve_comment(  # noqa: PLR0913
     return f"{header}\n\n{capped}"
 
 
-async def _ensure_agent_acl_and_role(
+_GATE_COMMENT_ACL_MASK: Final[int] = 3  # READ (1) for trigger lookup + COMMENT (2) for insert RLS
+
+
+async def _set_app_principal(session: AsyncSession, value: str) -> None:
+    """Set transaction-local app.principal_id GUC."""
+    await session.execute(
+        text("SELECT set_config('app.principal_id', :val, true)"),
+        {"val": value},
+    )
+
+
+async def _resolve_ephemeral_acl_target(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
     issue_id: uuid.UUID,
-    principal_id: uuid.UUID,
-) -> None:
-    """Ensure agent principal has project member role and issue capability mask 15."""
-    rb_sql = text(
-        "INSERT INTO role_bindings "
-        "(id, workspace_id, principal_id, role, scope_type, project_id) "
-        "VALUES (uuidv7(), :ws_id, :p_id, 'MEMBER'::rbac_role, 'project', :proj_id) "
-        "ON CONFLICT DO NOTHING"
+    author_id: uuid.UUID,
+) -> tuple[bool, uuid.UUID | None, int | None]:
+    """Determine if author_id needs a transient bit-3 ACL and fetch any prior ALLOW entry."""
+    has_cap_res = await session.execute(
+        text(
+            "SELECT EXISTS ("
+            "  SELECT 1 FROM effective_resource_access era"
+            "  WHERE era.object_id = :obj_id"
+            "    AND era.workspace_id = :ws_id"
+            "    AND era.principal_id = ANY (app_effective_principal_set_for(:p_id))"
+            "    AND (era.allow_mask & 3) = 3"
+            "    AND (era.deny_mask & 3) = 0"
+            ")"
+        ),
+        {"obj_id": issue_id, "ws_id": workspace_id, "p_id": author_id},
     )
-    await session.execute(
-        rb_sql,
-        {"ws_id": workspace_id, "p_id": principal_id, "proj_id": project_id},
-    )
-    acl_sql = text(
-        "INSERT INTO resource_acl_entries "
-        "(id, workspace_id, object_id, principal_id, effect, capability_mask) "
-        "VALUES (uuidv7(), :ws_id, :obj_id, :p_id, 'ALLOW', 15) "
-        "ON CONFLICT (object_id, principal_id, effect) "
-        "DO UPDATE SET capability_mask = resource_acl_entries.capability_mask | 15"
-    )
-    await session.execute(
-        acl_sql,
-        {"ws_id": workspace_id, "obj_id": issue_id, "p_id": principal_id},
-    )
+    if bool(has_cap_res.scalar_one()):
+        return False, None, None
 
-
-_SQLSTATE_INSUFFICIENT_PRIVILEGE: Final[str] = "42501"
-
-
-async def _ensure_agent_acl_and_role_best_effort(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
-    issue_id: uuid.UUID,
-    principal_id: uuid.UUID,
-) -> None:
-    """Provision agent access at dispatch time without failing non-admin callers.
-
-    The dispatching caller may be a plain project MEMBER whose RLS context cannot
-    INSERT role_bindings / resource_acl_entries (SQLSTATE 42501). That must not
-    abort the transition: the admin-context decision/timeout paths re-run the
-    idempotent provisioning before the agent authors anything. Runs in a SAVEPOINT
-    so a denied INSERT leaves the outer transaction usable. Other DB errors propagate.
-    """
-    try:
-        async with session.begin_nested():
-            await _ensure_agent_acl_and_role(
-                session=session,
-                workspace_id=workspace_id,
-                project_id=project_id,
-                issue_id=issue_id,
-                principal_id=principal_id,
-            )
-    except ProgrammingError as exc:
-        if getattr(exc.orig, "sqlstate", None) != _SQLSTATE_INSUFFICIENT_PRIVILEGE:
-            raise
-        logger.info(
-            "Deferring agent ACL provisioning for issue %s: caller lacks privilege", issue_id
+    prev_row = (
+        await session.execute(
+            text(
+                "SELECT id, capability_mask FROM resource_acl_entries"
+                " WHERE workspace_id = :ws_id"
+                "   AND object_id = :obj_id"
+                "   AND principal_id = :p_id"
+                "   AND effect = 'ALLOW'"
+            ),
+            {"ws_id": workspace_id, "obj_id": issue_id, "p_id": author_id},
         )
+    ).first()
+    if prev_row is not None:
+        return True, prev_row[0], int(prev_row[1])
+    return True, None, None
+
+
+async def _apply_or_revoke_ephemeral_acl(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    author_id: uuid.UUID,
+    prev_acl_id: uuid.UUID | None,
+    prev_acl_mask: int | None,
+    revoke: bool,
+) -> None:
+    """Grant transient mask-3 ACL for comment flush or atomically revert it afterward."""
+    if not revoke:
+        if prev_acl_id is None:
+            await session.execute(
+                text(
+                    "INSERT INTO resource_acl_entries "
+                    "(id, workspace_id, object_id, principal_id, effect, capability_mask) "
+                    "VALUES (uuidv7(), :ws_id, :obj_id, :p_id, 'ALLOW', :mask)"
+                ),
+                {
+                    "ws_id": workspace_id,
+                    "obj_id": issue_id,
+                    "p_id": author_id,
+                    "mask": _GATE_COMMENT_ACL_MASK,
+                },
+            )
+            return
+        await session.execute(
+            text(
+                "UPDATE resource_acl_entries "
+                "SET capability_mask = capability_mask | :mask "
+                "WHERE id = :acl_id"
+            ),
+            {"mask": _GATE_COMMENT_ACL_MASK, "acl_id": prev_acl_id},
+        )
+        return
+
+    if prev_acl_id is None:
+        await session.execute(
+            text(
+                "DELETE FROM resource_acl_entries "
+                "WHERE workspace_id = :ws_id "
+                "  AND object_id = :obj_id "
+                "  AND principal_id = :p_id "
+                "  AND effect = 'ALLOW'"
+            ),
+            {"ws_id": workspace_id, "obj_id": issue_id, "p_id": author_id},
+        )
+    else:
+        await session.execute(
+            text("UPDATE resource_acl_entries SET capability_mask = :prev_mask WHERE id = :acl_id"),
+            {"prev_mask": prev_acl_mask, "acl_id": prev_acl_id},
+        )
+    await session.flush()
+
+
+async def _post_agent_gate_comment(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    author_id: uuid.UUID,
+    body_markdown: str,
+    use_ephemeral_acl: bool,
+) -> IssueComment:
+    """Persist an issue comment authored by a gate agent without leaving persistent ACLs.
+
+    Never inserts project-wide ``role_bindings`` (``MEMBER``). When ``use_ephemeral_acl``
+    is ``True`` and ``author_id`` lacks ``READ | COMMENT`` capability (``3``) on
+    ``issue_id``, temporarily grants ONLY capability mask ``3`` inside a SAVEPOINT while
+    switching ``app.principal_id`` for ``issue_comments_workspace_biu`` and
+    ``issue_comments_insert_rls``, then atomically deletes (or restores) the
+    ``resource_acl_entries`` row before returning.
+    """
+    comment = IssueComment(
+        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+        workspace_id=workspace_id,
+        issue_id=issue_id,
+        author_id=author_id,
+        body_markdown=body_markdown,
+    )
+    saved_p_res = await session.execute(text("SELECT current_setting('app.principal_id', true)"))
+    saved_p = saved_p_res.scalar_one_or_none()
+    switch_needed = saved_p != str(author_id)
+
+    needs_ephemeral_acl = False
+    prev_acl_id: uuid.UUID | None = None
+    prev_acl_mask: int | None = None
+    if use_ephemeral_acl:
+        needs_ephemeral_acl, prev_acl_id, prev_acl_mask = await _resolve_ephemeral_acl_target(
+            session, workspace_id, issue_id, author_id
+        )
+
+    if not needs_ephemeral_acl:
+        if switch_needed:
+            await _set_app_principal(session, str(author_id))
+        try:
+            session.add(comment)
+            await session.flush()
+        finally:
+            if switch_needed:
+                await _set_app_principal(session, saved_p or "")
+        return comment
+
+    async with session.begin_nested():
+        await _apply_or_revoke_ephemeral_acl(
+            session,
+            workspace_id=workspace_id,
+            issue_id=issue_id,
+            author_id=author_id,
+            prev_acl_id=prev_acl_id,
+            prev_acl_mask=prev_acl_mask,
+            revoke=False,
+        )
+        if switch_needed:
+            await _set_app_principal(session, str(author_id))
+        session.add(comment)
+        await session.flush()
+        if switch_needed:
+            await _set_app_principal(session, saved_p or "")
+        await _apply_or_revoke_ephemeral_acl(
+            session,
+            workspace_id=workspace_id,
+            issue_id=issue_id,
+            author_id=author_id,
+            prev_acl_id=prev_acl_id,
+            prev_acl_mask=prev_acl_mask,
+            revoke=True,
+        )
+
+    return comment
 
 
 def _is_valid_hook_manifest(hook: WorkflowTransitionHook) -> bool:
@@ -342,14 +460,6 @@ async def _open_next_agent_invocation(
         if next_hook.agent_definition_id
         else None
     )
-    if next_agent_def and next_agent_def.principal_id is not None:
-        await _ensure_agent_acl_and_role(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            issue_id=issue.id,
-            principal_id=next_agent_def.principal_id,
-        )
     project = await session.get(Project, execution.project_id)
     proj_timeout = project.default_gate_timeout_ms if project else None
     next_timeout = resolve_effective_gate_timeout_ms(
@@ -438,14 +548,6 @@ class AgentGateDispatcher:
             if first_hook.agent_definition_id
             else None
         )
-        if agent_def and agent_def.principal_id is not None:
-            await _ensure_agent_acl_and_role_best_effort(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                issue_id=issue.id,
-                principal_id=agent_def.principal_id,
-            )
         project = await session.get(Project, execution.project_id)
         proj_timeout = project.default_gate_timeout_ms if project else None
         agent_timeout = agent_def.timeout_ms if agent_def else None
@@ -788,15 +890,8 @@ class GateCoordinator:
             # Clear hold
             issue.pending_transition_exec_id = None
 
-            # Post veto comment authored by agent principal
+            # Post veto comment authored by agent principal via ephemeral scoped write path
             if agent_def is not None and agent_def.principal_id is not None:
-                await _ensure_agent_acl_and_role(
-                    session=session,
-                    workspace_id=execution.workspace_id,
-                    project_id=execution.project_id,
-                    issue_id=issue.id,
-                    principal_id=agent_def.principal_id,
-                )
                 veto_body = format_veto_comment(
                     hook.name,
                     harness_label,
@@ -809,28 +904,14 @@ class GateCoordinator:
                     f"{veto_body}\n\n"
                     f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
                 )
-                comment = IssueComment(
-                    id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+                await _post_agent_gate_comment(
+                    session,
                     workspace_id=issue.workspace_id,
                     issue_id=issue.id,
                     author_id=agent_def.principal_id,
                     body_markdown=veto_body,
+                    use_ephemeral_acl=True,
                 )
-                saved_p_res = await session.execute(
-                    text("SELECT current_setting('app.principal_id', true)")
-                )
-                saved_p = saved_p_res.scalar_one_or_none()
-                await session.execute(
-                    text("SELECT set_config('app.principal_id', :val, true)"),
-                    {"val": str(agent_def.principal_id)},
-                )
-                session.add(comment)
-                await session.flush()
-                if saved_p and saved_p != str(agent_def.principal_id):
-                    await session.execute(
-                        text("SELECT set_config('app.principal_id', :val, true)"),
-                        {"val": saved_p},
-                    )
 
             # Record GATE_REJECTED activity
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
@@ -1083,20 +1164,12 @@ class GateCoordinator:
         }
         execution.completed_at = now
 
-        # Format and persist approval comment authored by agent principal
+        # Persist approval comment authored by agent principal via ephemeral scoped write path
         approve_author_id = (
             agent_def.principal_id
             if agent_def and agent_def.principal_id is not None
             else execution.invoking_principal_id
         )
-        if agent_def and agent_def.principal_id is not None:
-            await _ensure_agent_acl_and_role(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                issue_id=issue.id,
-                principal_id=agent_def.principal_id,
-            )
         approve_comment_body = format_approve_comment(
             hook.name,
             harness_label,
@@ -1109,28 +1182,14 @@ class GateCoordinator:
             f"{approve_comment_body}\n\n"
             f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
         )
-        comment = IssueComment(
-            id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+        comment = await _post_agent_gate_comment(
+            session,
             workspace_id=issue.workspace_id,
             issue_id=issue.id,
             author_id=approve_author_id,
             body_markdown=approve_comment_body,
+            use_ephemeral_acl=bool(agent_def and agent_def.principal_id is not None),
         )
-        saved_p_res = await session.execute(
-            text("SELECT current_setting('app.principal_id', true)")
-        )
-        saved_p = saved_p_res.scalar_one_or_none()
-        await session.execute(
-            text("SELECT set_config('app.principal_id', :val, true)"),
-            {"val": str(approve_author_id)},
-        )
-        session.add(comment)
-        await session.flush()
-        if saved_p and saved_p != str(approve_author_id):
-            await session.execute(
-                text("SELECT set_config('app.principal_id', :val, true)"),
-                {"val": saved_p},
-            )
         await record_activity(
             session=session,
             workspace_id=execution.workspace_id,
@@ -1419,15 +1478,8 @@ class GateCoordinator:
         if hasattr(issue, "pending_gate_invocation_id"):
             issue.pending_gate_invocation_id = None
 
-        # Post veto comment authored by agent principal
+        # Post veto comment authored by agent principal via ephemeral scoped write path
         if agent_def is not None and agent_def.principal_id is not None:
-            await _ensure_agent_acl_and_role(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                issue_id=issue.id,
-                principal_id=agent_def.principal_id,
-            )
             if is_timeout:
                 header = (
                     f"🛑🤖 Gate `{hook.name}` ({harness_label}) vetoed {from_name} -> {to_name}"
@@ -1441,28 +1493,14 @@ class GateCoordinator:
                 f"{header}\n\n{reason_text}\n\n"
                 f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
             )
-            comment = IssueComment(
-                id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+            await _post_agent_gate_comment(
+                session,
                 workspace_id=issue.workspace_id,
                 issue_id=issue.id,
                 author_id=agent_def.principal_id,
                 body_markdown=veto_comment_body,
+                use_ephemeral_acl=True,
             )
-            saved_p_res = await session.execute(
-                text("SELECT current_setting('app.principal_id', true)")
-            )
-            saved_p = saved_p_res.scalar_one_or_none()
-            await session.execute(
-                text("SELECT set_config('app.principal_id', :val, true)"),
-                {"val": str(agent_def.principal_id)},
-            )
-            session.add(comment)
-            await session.flush()
-            if saved_p and saved_p != str(agent_def.principal_id):
-                await session.execute(
-                    text("SELECT set_config('app.principal_id', :val, true)"),
-                    {"val": saved_p},
-                )
 
         act_type = (
             ActivityEventType.GATE_TIMED_OUT if is_timeout else ActivityEventType.GATE_REJECTED
