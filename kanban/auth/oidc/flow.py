@@ -65,6 +65,30 @@ BROWSER_BINDING_TTL_SECONDS: Final[int] = 300
 MAX_TOKEN_RESPONSE_BYTES: Final[int] = 65536  # 64 KiB
 
 
+def _parse_email_verified_claim(value: object) -> bool:
+    """Strictly parse an email_verified claim, accepting only boolean True."""
+    return value is True
+
+
+def _select_verified_github_email(emails_data: object) -> str | None:
+    """Select a verified email from GitHub /user/emails, preferring primary+verified."""
+    if not isinstance(emails_data, list):
+        return None
+    fallback_verified: str | None = None
+    for em_item in emails_data:
+        if not isinstance(em_item, dict) or em_item.get("verified") is not True:
+            continue
+        raw_email = em_item.get("email")
+        if not isinstance(raw_email, str) or not raw_email.strip():
+            continue
+        clean_email = raw_email.strip()
+        if em_item.get("primary") is True:
+            return clean_email
+        if fallback_verified is None:
+            fallback_verified = clean_email
+    return fallback_verified
+
+
 def sanitize_return_to(return_to: str | None) -> str:
     """Validate and sanitize redirect return_to target against open-redirect vectors."""
     if not return_to:
@@ -640,7 +664,9 @@ class OidcFlow:
             subject = str(raw_sub)
             email_val = claims.get(config.email_claim)
             email = str(email_val) if email_val is not None else None
-            email_verified = bool(claims.get(config.email_verified_claim, False))
+            email_verified = _parse_email_verified_claim(
+                claims.get(config.email_verified_claim, False)
+            )
             name_val = claims.get("name") or claims.get("preferred_username")
             display_name = str(name_val) if name_val is not None else None
             groups_val = claims.get(config.groups_claim) if config.groups_claim else ()
@@ -726,9 +752,11 @@ class OidcFlow:
             subject = str(raw_sub)
             email_val = userinfo.get(config.email_claim)
             email = str(email_val) if email_val is not None else None
-            email_verified = bool(userinfo.get(config.email_verified_claim, False))
+            email_verified = _parse_email_verified_claim(
+                userinfo.get(config.email_verified_claim, False)
+            )
 
-            # GitHub email handling: fetch /user/emails or fallback {login}@users.noreply.github.com
+            # GitHub email handling: fetch /user/emails (verified) or unverified noreply fallback
             if not email and userinfo_endpoint and "api.github.com" in userinfo_endpoint:
                 emails_url = "https://api.github.com/user/emails"
 
@@ -750,22 +778,9 @@ class OidcFlow:
                             emails_resp = await _do_emails_get(default_client)
 
                     if emails_resp.status_code == HTTPStatus.OK:
-                        emails_data = emails_resp.json()
-                        if isinstance(emails_data, list):
-                            for em_item in emails_data:
-                                if (
-                                    isinstance(em_item, dict)
-                                    and em_item.get("primary")
-                                    and em_item.get("verified")
-                                ):
-                                    email = str(em_item.get("email"))
-                                    break
-                            if (
-                                not email
-                                and len(emails_data) > 0
-                                and isinstance(emails_data[0], dict)
-                            ):
-                                email = str(emails_data[0].get("email"))
+                        email = _select_verified_github_email(emails_resp.json())
+                        if email:
+                            email_verified = True
                 except Exception:
                     logger.debug(
                         "Failed to retrieve emails from GitHub /user/emails", exc_info=True
@@ -774,7 +789,7 @@ class OidcFlow:
                 if not email:
                     login_name = userinfo.get("login") or "user"
                     email = f"{login_name}@users.noreply.github.com"
-                email_verified = True
+                    email_verified = False
 
             name_val = userinfo.get("name") or userinfo.get("login")
             display_name = str(name_val) if name_val is not None else None

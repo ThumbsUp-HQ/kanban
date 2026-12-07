@@ -534,8 +534,8 @@ class DatabaseIdentityResolver:
     def _validate_assertion_email(
         card_row: RowMapping | Mapping[str, Any], assertion: ExternalIdentityAssertion
     ) -> None:
-        """Validate assertion email is present, verified, and in allowed domains."""
-        if not assertion.email or not assertion.email_verified:
+        """Validate assertion email is present, strictly verified True, and in allowed domains."""
+        if not assertion.email or assertion.email_verified is not True:
             raise ProblemException(
                 code="EMAIL_NOT_VERIFIED",
                 status=403,

@@ -1,0 +1,43 @@
+{
+  "ticket": "KAN-704",
+  "security_id": "SEC-AUTH-011",
+  "cwe": "CWE-287",
+  "contracts": {
+    "email_verified_claim_parser": {
+      "function": "kanban.auth.oidc.flow._parse_email_verified_claim",
+      "accepted_true": [true],
+      "rejected_false": [false, null, "false", "False", "0", "true", 1, 0, ["true"], {"v": true}]
+    },
+    "github_emails_selection": {
+      "function": "kanban.auth.oidc.flow._select_verified_github_email",
+      "verified_primary_and_secondary": {
+        "input": [
+          {"email": "unverified-primary@victim.test", "primary": true, "verified": false},
+          {"email": "verified-secondary@corp.test", "primary": false, "verified": true}
+        ],
+        "selected_email": "verified-secondary@corp.test",
+        "email_verified": true
+      },
+      "unverified_only": {
+        "input": [
+          {"email": "victim-admin@corp.test", "primary": true, "verified": false}
+        ],
+        "selected_email": null,
+        "fallback_email": "<login>@users.noreply.github.com",
+        "email_verified": false,
+        "auth_resolution_error": {
+          "status": 403,
+          "code": "EMAIL_NOT_VERIFIED"
+        }
+      }
+    },
+    "identity_resolver_defense_in_depth": {
+      "method": "kanban.auth.identity_service.DatabaseIdentityResolver._validate_assertion_email",
+      "check": "assertion.email_verified is True",
+      "non_boolean_truthy_result": {
+        "status": 403,
+        "code": "EMAIL_NOT_VERIFIED"
+      }
+    }
+  }
+}
