@@ -7,7 +7,7 @@ fbe4a89ab1b105d9319c5f14f20fc9ecfa398c31b0ee2c846d60a08f44c21ad4  kanban/web/src
 431f2e554c0cddf7a0c6905b89dc96d7f4861091a69e0fa600b7c99c214945c5  kanban/web/src/features/views/viewRegistry.tsx
 3d60157a24656d82c583a771e57278fc8db7bbdb3b4783948fa1a76dac3bf695  kanban/web/src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx
 6c017d79f17016e5ecec86f791321cda8ea3762d0f1b9354db4349454a0402ac  docs/qa/KAN-632/git-diff.patch
-6f487bdddf60946f9f5dec851aea736d26f6f1ff053261b61fdc19f74325b286  docs/qa/KAN-632/unit-test-results.txt
+2ced1caa50a3ee3207676b2f6d2f5150c3e24a19efe9f83a82c1fc1ad28f5146  docs/qa/KAN-632/unit-test-results.txt
 2ccb39801a17b82f9e5daf58af7e19f316b0a6e26158361fb7881c7e385ec427  docs/qa/KAN-632/build-check.txt
 d4394d85545bbae83638c625e29895ff00b165ea7043faf4983556deb259fca9  docs/qa/KAN-632/message-to-reality-checker.md
 7475c0aeb281b2ed9cfd5d026eb2607052d7708d0daf38254108bdcb19b46094  docs/qa/KAN-632/ui-specialist-review.md
