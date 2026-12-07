@@ -1,0 +1,51 @@
+{
+  "ticket": "KAN-659",
+  "finding_id": "SEC-RUNNR-013",
+  "title": "Bounded Hub Tool Events, WS Handshake Timeout/JSON Dict Guard, and Daemon PoP/Task Cleanup",
+  "components": [
+    "kanban/runners/hub.py",
+    "kanban/api/v1/remote_runners.py",
+    "agent/remote_runner/daemon.py"
+  ],
+  "cases": {
+    "authorized_job_lifecycle": {
+      "hub_tool_event_cap": 1000,
+      "during_job": {
+        "frame": {
+          "type": "job.tool_event",
+          "job_id": "job-pos-1",
+          "tool_name": "repo_grep",
+          "duration_ms": 15,
+          "status": "ok"
+        },
+        "retained_under": "_job_tool_events['job-pos-1']"
+      },
+      "post_dispatch_cleanup": {
+        "get_job_tool_events('job-pos-1')": [],
+        "_tool_events_attribute_exists": false
+      }
+    },
+    "rejected_hostile_inputs": {
+      "missing_hello_frame_timeout": {
+        "timeout_seconds": 5.0,
+        "close_frame": {
+          "type": "websocket.close",
+          "code": 4408,
+          "reason": "handshake timeout"
+        }
+      },
+      "non_dict_json_or_forgery_frame": {
+        "inputs": ["[]", "123", "CrossRunnerJobForgeryError"],
+        "close_frame": {
+          "type": "websocket.close",
+          "code": 4401,
+          "reason": "invalid frame payload OR cross-runner job forgery detected"
+        }
+      },
+      "daemon_mid_session_pop_oracle": {
+        "trigger": "challenge_hello after HelloAckFrame OR ch_frame.runner_id != self.runner_id",
+        "outcome": "ValueError raised; zero ChallengeResponseFrame emitted; running tasks cancelled on disconnect"
+      }
+    }
+  }
+}

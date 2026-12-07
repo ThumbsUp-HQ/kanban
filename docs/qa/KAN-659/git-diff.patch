@@ -1,0 +1,1436 @@
+diff --git a/agent/remote_runner/daemon.py b/agent/remote_runner/daemon.py
+index f59c89d9..1680556d 100644
+--- a/agent/remote_runner/daemon.py
++++ b/agent/remote_runner/daemon.py
+@@ -162,8 +162,8 @@ class RunnerDaemon:
+                 if self._stop_event.is_set():
+                     break
+                 # Check for 4003 close code
+-                close_code = getattr(exc, "code", None) or getattr(
+-                    getattr(exc, "rcvd", None), "code", None
++                close_code = getattr(getattr(exc, "rcvd", None), "code", None) or getattr(
++                    exc, "code", None
+                 )
+                 if close_code == CLOSE_CODE_REVOKED:
+                     self.stop()
+@@ -182,6 +182,9 @@ class RunnerDaemon:
+ 
+     def _sign_challenge(self, nonce: str, runner_id: str | uuid.UUID) -> str:
+         """Sign Proof-of-Possession challenge using leaf certificate's private key."""
++        if str(runner_id) != str(self.runner_id):
++            msg = f"Refusing PoP challenge signature for mismatched runner_id {runner_id}"
++            raise ValueError(msg)
+         cert_path = self.config.client_cert_path or self.config.cert_path
+         key_path = self.config.client_key_path or self.config.key_path
+         if cert_path is None or key_path is None:
+@@ -213,6 +216,44 @@ class RunnerDaemon:
+ 
+         return base64.b64encode(sig).decode("ascii")
+ 
++    async def _perform_handshake(self, ws: Any) -> None:
++        """Send HelloFrame, answer matching PoP challenge if requested, and verify HelloAckFrame."""
++        hello = HelloFrame(
++            schema="kb-runner-ws/v1",
++            runner_id=self.runner_id,
++            max_concurrency=self.config.max_concurrency,
++            capabilities=self.config.capabilities,
++        )
++        await ws.send(hello.model_dump_json(by_alias=True))
++
++        raw_msg = await ws.recv()
++        data = json.loads(raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg)
++
++        if isinstance(data, dict) and data.get("type") == "challenge_hello":
++            ch_frame = ChallengeHelloFrame.model_validate(data)
++            if ch_frame.runner_id != self.runner_id:
++                msg = f"Handshake PoP challenge runner_id mismatch: {ch_frame.runner_id}"
++                raise ValueError(msg)
++            sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
++            pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
++            await ws.send(pop_resp.model_dump_json())
++
++            raw_msg = await ws.recv()
++            data = json.loads(raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg)
++
++        HelloAckFrame.model_validate(data)
++
++    async def _cleanup_running_tasks(self) -> None:
++        """Cancel and drain active job tasks on disconnect so stale results cannot leak."""
++        for task in list(self._running_tasks.values()):
++            if not task.done():
++                task.cancel()
++        for task in list(self._running_tasks.values()):
++            with contextlib.suppress(asyncio.CancelledError, Exception):
++                await task
++        self._running_tasks.clear()
++        self._active_jobs.clear()
++
+     async def _connect_and_run(self, wss_url: str, ssl_ctx: ssl.SSLContext) -> None:
+         """Establish mTLS WSS connection and handle messages until disconnected."""
+         async with self.ws_connector(
+@@ -221,61 +262,37 @@ class RunnerDaemon:
+             max_size=1_310_720,
+         ) as ws:
+             self._ws = ws
++            await self._perform_handshake(ws)
+ 
+-            # 1. Perform Hello handshake
+-            hello = HelloFrame(
+-                schema="kb-runner-ws/v1",
+-                runner_id=self.runner_id,
+-                max_concurrency=self.config.max_concurrency,
+-                capabilities=self.config.capabilities,
+-            )
+-            await ws.send(hello.model_dump_json(by_alias=True))
+-
+-            raw_msg = await ws.recv()
+-            if isinstance(raw_msg, bytes):
+-                raw_msg = raw_msg.decode("utf-8")
+-            data = json.loads(raw_msg)
+-
+-            if data.get("type") == "challenge_hello":
+-                ch_frame = ChallengeHelloFrame.model_validate(data)
+-                sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
+-                pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
+-                await ws.send(pop_resp.model_dump_json())
+-
+-                raw_msg = await ws.recv()
+-                if isinstance(raw_msg, bytes):
+-                    raw_msg = raw_msg.decode("utf-8")
+-                data = json.loads(raw_msg)
+-
+-            HelloAckFrame.model_validate(data)
+-
+-            # 2. Launch background heartbeat task
+             heartbeat_task = asyncio.create_task(self._heartbeat_loop(ws))
+             try:
+-                # 3. Main receive loop
+                 async for raw_msg in ws:
+                     if self._stop_event.is_set():
+                         break
+                     msg_text = raw_msg.decode("utf-8") if isinstance(raw_msg, bytes) else raw_msg
+                     msg_dict = json.loads(msg_text)
++                    if not isinstance(msg_dict, dict):
++                        logger.warning("Ignoring non-object WebSocket frame")
++                        continue
+                     msg_type = msg_dict.get("type")
+ 
+                     if msg_type == "challenge_hello":
+-                        ch_frame = ChallengeHelloFrame.model_validate(msg_dict)
+-                        sig_b64 = self._sign_challenge(ch_frame.nonce, ch_frame.runner_id)
+-                        pop_resp = ChallengeResponseFrame(signature_b64=sig_b64)
+-                        await ws.send(pop_resp.model_dump_json())
+-                    elif msg_type == "job.dispatch":
+-                        dispatch = JobDispatchFrame.model_validate(msg_dict)
+-                        self._spawn_job(dispatch)
++                        logger.warning(
++                            "Rejecting post-handshake challenge_hello frame (runner_id=%s)",
++                            msg_dict.get("runner_id"),
++                        )
++                        msg = "Post-handshake challenge_hello frame rejected"
++                        raise ValueError(msg)
++                    if msg_type == "job.dispatch":
++                        self._spawn_job(JobDispatchFrame.model_validate(msg_dict))
+                     elif msg_type == "job.cancel":
+-                        cancel = JobCancelFrame.model_validate(msg_dict)
+-                        self._cancel_job(cancel.job_id)
++                        self._cancel_job(JobCancelFrame.model_validate(msg_dict).job_id)
+             finally:
+                 heartbeat_task.cancel()
+                 with contextlib.suppress(asyncio.CancelledError):
+                     await heartbeat_task
+                 self._ws = None
++                await self._cleanup_running_tasks()
+ 
+     def _spawn_job(self, dispatch: JobDispatchFrame) -> None:
+         """Spawn concurrent job execution under semaphore guard."""
+diff --git a/agent/tests/remote_runner/test_daemon_e2e.py b/agent/tests/remote_runner/test_daemon_e2e.py
+index 5ad37c64..26a96185 100644
+--- a/agent/tests/remote_runner/test_daemon_e2e.py
++++ b/agent/tests/remote_runner/test_daemon_e2e.py
+@@ -273,6 +273,21 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
+         "verdict_nonce": "nonce-1234",
+         "delimiter": "===TEST===",
+     }
++    observed_tool_events: list[dict[str, Any]] = []
++    orig_handle_frame = hub.handle_frame
++
++    def _recording_handle_frame(
++        runner_id: uuid.UUID,
++        frame_data: dict[str, Any] | None = None,
++        *,
++        frame: dict[str, Any] | None = None,
++    ) -> None:
++        orig_handle_frame(runner_id, frame_data, frame=frame)
++        payload = frame if frame is not None else (frame_data or {})
++        if payload.get("type") == "job.tool_event":
++            observed_tool_events.append(payload)
++
++    hub.handle_frame = _recording_handle_frame  # type: ignore[method-assign]
+     res_in_app = await hub.dispatch_job(
+         workspace_id=workspace_id,
+         pool_slug=pool_slug,
+@@ -294,7 +309,8 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
+         timeout_s=5.0,
+     )
+     assert len(res_in_app) > 0
+-    assert len(hub._tool_events) >= 2
++    assert len(observed_tool_events) >= 2
++    assert hub.get_job_tool_events("job-e2e-in-app") == []
+ 
+     # 2. Dispatch cli_pipe job via hub
+     ctx_cli = {
+@@ -324,7 +340,7 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
+         timeout_s=5.0,
+     )
+     assert b"approve" in res_cli
+-    tool_events_str = [e.get("tool_name") for e in hub._tool_events]
++    tool_events_str = [e.get("tool_name") for e in observed_tool_events]
+     print(f"\n[mTLS Loopback] In-App SDK tool events: {tool_events_str}")
+     print(f"[mTLS Loopback] CLI Pipe verdict bytes received: {len(res_cli)} bytes")
+ 
+diff --git a/agent/tests/remote_runner/test_sec_runnr_013_daemon.py b/agent/tests/remote_runner/test_sec_runnr_013_daemon.py
+new file mode 100644
+index 00000000..a8ac2df4
+--- /dev/null
++++ b/agent/tests/remote_runner/test_sec_runnr_013_daemon.py
+@@ -0,0 +1,413 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Daemon-side security and regression tests for SEC-RUNNR-013 (KAN-659).
++
++Covers RunnerDaemon handshake PoP runner_id binding, post-handshake challenge_hello
++oracle rejection, _running_tasks cancellation across disconnects, and signing key bounds.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import ssl
++import uuid
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any, cast
++
++import pytest
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
++from cryptography.x509.oid import NameOID
++
++from agent.remote_runner.config import RunnerConfig
++from agent.remote_runner.daemon import RunnerDaemon
++from kanban.runners.hub import (
++    ChallengeHelloFrame,
++    HelloAckFrame,
++    JobResultFrame,
++    JobToolEventFrame,
++)
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _b64(raw: bytes) -> str:
++    return base64.b64encode(raw).decode("ascii")
++
++
++class _DaemonFakeWs:
++    """In-memory fake websockets client connection for deterministic RunnerDaemon tests."""
++
++    def __init__(self, inbound_frames: list[str]) -> None:
++        self._inbound: asyncio.Queue[str | None] = asyncio.Queue()
++        for frame in inbound_frames:
++            self._inbound.put_nowait(frame)
++        self._inbound.put_nowait(None)
++        self.sent: list[str] = []
++        self.result_event = asyncio.Event()
++
++    async def send(self, data: str) -> None:
++        self.sent.append(data)
++        if '"job.result"' in data:
++            self.result_event.set()
++
++    async def recv(self) -> str:
++        item = await self._inbound.get()
++        assert item is not None
++        return item
++
++    def __aiter__(self) -> _DaemonFakeWs:
++        return self
++
++    async def __anext__(self) -> str:
++        item = await self._inbound.get()
++        if item is None:
++            raise StopAsyncIteration
++        return item
++
++
++class _DaemonWsContext:
++    """Async context manager yielding a _DaemonFakeWs."""
++
++    def __init__(self, ws: _DaemonFakeWs) -> None:
++        self._ws = ws
++
++    async def __aenter__(self) -> _DaemonFakeWs:
++        return self._ws
++
++    async def __aexit__(self, *args: object) -> None:
++        return None
++
++
++def _write_daemon_cert_pair(
++    tmp_path: Path, runner_id: uuid.UUID
++) -> tuple[Path, Path, Path, ec.EllipticCurvePrivateKey]:
++    """Write self-signed CA + runner leaf certificate and 0600 private key."""
++    key = ec.generate_private_key(ec.SECP256R1())
++    now = datetime.now(UTC)
++    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"runner:{runner_id}")])
++    cert = (
++        x509.CertificateBuilder()
++        .subject_name(subject)
++        .issuer_name(subject)
++        .public_key(key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - timedelta(minutes=5))
++        .not_valid_after(now + timedelta(days=1))
++        .sign(key, hashes.SHA256())
++    )
++    ca_path = tmp_path / "ca.crt"
++    cert_path = tmp_path / "runner.crt"
++    key_path = tmp_path / "runner.key"
++    pem_cert = cert.public_bytes(serialization.Encoding.PEM)
++    pem_key = key.private_bytes(
++        serialization.Encoding.PEM,
++        serialization.PrivateFormat.PKCS8,
++        serialization.NoEncryption(),
++    )
++    ca_path.write_bytes(pem_cert)
++    cert_path.write_bytes(pem_cert)
++    key_path.write_bytes(pem_key)
++    key_path.chmod(0o600)
++    return ca_path, cert_path, key_path, key
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_positive_daemon_handshake_and_job_execution(tmp_path: Path) -> None:
++    """RunnerDaemon accepts valid matching challenge_hello, completes job, and exits cleanly."""
++    runner_id = uuid.uuid4()
++    ca_path, cert_path, key_path, _key = _write_daemon_cert_pair(tmp_path, runner_id)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal:8444",
++        pool_slug="pool-pos",
++        runner_id=runner_id,
++        client_cert_path=cert_path,
++        client_key_path=key_path,
++        ca_cert_path=ca_path,
++        heartbeat_interval_s=60.0,
++    )
++
++    class _FakeExecutor:
++        async def execute_job(
++            self,
++            dispatch: Any,  # noqa: ANN401
++            *,
++            on_tool_event: Any,  # noqa: ANN401
++        ) -> JobResultFrame:
++            await on_tool_event(
++                JobToolEventFrame(
++                    job_id=dispatch.job_id,
++                    tool_name="repo_read_file",
++                    duration_ms=5,
++                    status="ok",
++                )
++            )
++            return JobResultFrame(
++                job_id=dispatch.job_id,
++                status="ok",
++                exit_code=0,
++                stdout_b64=_b64(b"ok"),
++            )
++
++    ch = ChallengeHelloFrame(nonce="a" * 64, runner_id=runner_id).model_dump_json()
++    ack = HelloAckFrame(heartbeat_interval_s=3600).model_dump_json()
++    dispatch_msg = json.dumps(
++        {
++            "type": "job.dispatch",
++            "job_id": "job-daemon-ok",
++            "execution_id": "exec-ok",
++            "agent_spec": {"slug": "check"},
++            "context_yaml_b64": _b64(b"ok: true"),
++            "ephemeral_mcp_token": "tok-1",
++        }
++    )
++
++    fake_ws = _DaemonFakeWs([ch, ack, dispatch_msg])
++    daemon = RunnerDaemon(
++        cfg,
++        executor=cast("Any", _FakeExecutor()),
++        ws_connector=lambda *_a, **_kw: _DaemonWsContext(fake_ws),
++    )
++
++    async def _stop_after_result() -> None:
++        await fake_ws.result_event.wait()
++        fake_ws._inbound.put_nowait(None)  # noqa: SLF001
++
++    stopper = asyncio.create_task(_stop_after_result())
++    await daemon._connect_and_run(  # noqa: SLF001
++        "wss://kanban.internal:8444/ws", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
++    )
++    await stopper
++
++    assert any(json.loads(s).get("type") == "challenge_response" for s in fake_ws.sent)
++    assert any(json.loads(s).get("type") == "job.result" for s in fake_ws.sent)
++    assert daemon._running_tasks == {}  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_daemon_rejects_mid_session_oracle_and_foreign_runner_id(
++    tmp_path: Path,
++) -> None:
++    """Daemon rejects foreign runner_id during handshake and any post-handshake challenge_hello."""
++    runner_id = uuid.uuid4()
++    foreign_id = uuid.uuid4()
++    ca_path, cert_path, key_path, _key = _write_daemon_cert_pair(tmp_path, runner_id)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal:8444",
++        pool_slug="pool-oracle",
++        runner_id=runner_id,
++        client_cert_path=cert_path,
++        client_key_path=key_path,
++        ca_cert_path=ca_path,
++        heartbeat_interval_s=60.0,
++    )
++
++    # Direct _sign_challenge rejects foreign runner_id
++    daemon = RunnerDaemon(cfg)
++    with pytest.raises(ValueError, match="mismatched runner_id"):
++        daemon._sign_challenge("n" * 64, foreign_id)  # noqa: SLF001
++
++    # Handshake challenge_hello with foreign runner_id raises and never signs
++    bad_hs_ch = ChallengeHelloFrame(nonce="b" * 64, runner_id=foreign_id).model_dump_json()
++    ws_foreign = _DaemonFakeWs([bad_hs_ch])
++    daemon_hs = RunnerDaemon(cfg, ws_connector=lambda *_a, **_kw: _DaemonWsContext(ws_foreign))
++    with pytest.raises(ValueError, match="runner_id mismatch"):
++        await daemon_hs._connect_and_run(  # noqa: SLF001
++            "wss://kanban.internal:8444/ws", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
++        )
++    assert not any(json.loads(s).get("type") == "challenge_response" for s in ws_foreign.sent)
++
++    # Mid-session challenge_hello AFTER HelloAckFrame is rejected even if runner_id matches
++    valid_ch = ChallengeHelloFrame(nonce="c" * 64, runner_id=runner_id).model_dump_json()
++    ack = HelloAckFrame(heartbeat_interval_s=3600).model_dump_json()
++    mid_oracle_ch = ChallengeHelloFrame(nonce="d" * 64, runner_id=runner_id).model_dump_json()
++    ws_mid = _DaemonFakeWs([valid_ch, ack, mid_oracle_ch])
++    daemon_mid = RunnerDaemon(cfg, ws_connector=lambda *_a, **_kw: _DaemonWsContext(ws_mid))
++    with pytest.raises(ValueError, match="Post-handshake challenge_hello"):
++        await daemon_mid._connect_and_run(  # noqa: SLF001
++            "wss://kanban.internal:8444/ws", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
++        )
++    responses = [s for s in ws_mid.sent if json.loads(s).get("type") == "challenge_response"]
++    assert len(responses) == 1, "Only the initial handshake PoP challenge may be signed"
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_daemon_cancels_running_tasks_on_disconnect(tmp_path: Path) -> None:
++    """Disconnect cancels _running_tasks so stale job.result never leaks onto next connection."""
++    runner_id = uuid.uuid4()
++    ca_path, cert_path, key_path, _key = _write_daemon_cert_pair(tmp_path, runner_id)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal:8444",
++        pool_slug="pool-cancel",
++        runner_id=runner_id,
++        client_cert_path=cert_path,
++        client_key_path=key_path,
++        ca_cert_path=ca_path,
++        heartbeat_interval_s=60.0,
++    )
++
++    started = asyncio.Event()
++    cancelled = asyncio.Event()
++
++    class _SlowExecutor:
++        async def execute_job(
++            self,
++            dispatch: Any,  # noqa: ANN401
++            *,
++            on_tool_event: Any,  # noqa: ANN401
++        ) -> JobResultFrame:
++            del dispatch, on_tool_event
++            started.set()
++            try:
++                await asyncio.sleep(30.0)
++            except asyncio.CancelledError:
++                cancelled.set()
++                raise
++            return JobResultFrame(job_id="unused", status="ok", exit_code=0)
++
++    valid_ch = ChallengeHelloFrame(nonce="e" * 64, runner_id=runner_id).model_dump_json()
++    ack = HelloAckFrame(heartbeat_interval_s=3600).model_dump_json()
++    dispatch_msg = json.dumps(
++        {
++            "type": "job.dispatch",
++            "job_id": "job-slow-stale",
++            "execution_id": "exec-slow",
++            "agent_spec": {"slug": "check"},
++            "context_yaml_b64": _b64(b"ok: true"),
++            "ephemeral_mcp_token": "tok-2",
++        }
++    )
++    ws_conn1 = _DaemonFakeWs([valid_ch, ack, dispatch_msg])
++    ws_conn1._inbound = asyncio.Queue()  # noqa: SLF001
++    ws_conn1._inbound.put_nowait(valid_ch)  # noqa: SLF001
++    ws_conn1._inbound.put_nowait(ack)  # noqa: SLF001
++    ws_conn1._inbound.put_nowait(dispatch_msg)  # noqa: SLF001
++
++    daemon = RunnerDaemon(
++        cfg,
++        executor=cast("Any", _SlowExecutor()),
++        ws_connector=lambda *_a, **_kw: _DaemonWsContext(ws_conn1),
++    )
++
++    async def _drop_once_started() -> None:
++        await started.wait()
++        ws_conn1._inbound.put_nowait(None)  # noqa: SLF001
++
++    dropper = asyncio.create_task(_drop_once_started())
++    await daemon._connect_and_run(  # noqa: SLF001
++        "wss://kanban.internal:8444/ws", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
++    )
++    await dropper
++
++    assert cancelled.is_set()
++    assert daemon._running_tasks == {}  # noqa: SLF001
++    assert daemon._active_jobs == set()  # noqa: SLF001
++    assert not any(json.loads(s).get("type") == "job.result" for s in ws_conn1.sent)
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_daemon_legacy_cfg_and_non_dict_frame(tmp_path: Path) -> None:
++    """Legacy cert_path/key_path config parity and non-dict JSON ignored cleanly in main loop."""
++    runner_id = uuid.uuid4()
++    ca_path, cert_path, key_path, _key = _write_daemon_cert_pair(tmp_path, runner_id)
++    cfg = RunnerConfig(
++        server_url="https://kanban.internal:8444",
++        pool_slug="pool-legacy-cfg",
++        runner_id=runner_id,
++        cert_path=cert_path,
++        key_path=key_path,
++        ca_cert_path=ca_path,
++        heartbeat_interval_s=60.0,
++    )
++    valid_ch = ChallengeHelloFrame(nonce="f" * 64, runner_id=runner_id).model_dump_json()
++    ack = HelloAckFrame(heartbeat_interval_s=3600).model_dump_json()
++    ws_daemon = _DaemonFakeWs([valid_ch, ack, "[]"])
++    daemon = RunnerDaemon(cfg, ws_connector=lambda *_a, **_kw: _DaemonWsContext(ws_daemon))
++    await daemon._connect_and_run(  # noqa: SLF001
++        "wss://kanban.internal:8444/ws", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
++    )
++
++
++def test_sec_runnr_013_daemon_sign_challenge_key_types_and_bounds(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify Ed25519, RSA-PSS, missing-cert, and unsupported key errors in _sign_challenge."""
++    runner_id = uuid.uuid4()
++    priv_keys: list[ed25519.Ed25519PrivateKey | rsa.RSAPrivateKey] = [
++        ed25519.Ed25519PrivateKey.generate(),
++        rsa.generate_private_key(public_exponent=65537, key_size=2048),
++    ]
++    for idx, priv_key in enumerate(priv_keys):
++        sub_dir = tmp_path / f"alg-{idx}"
++        sub_dir.mkdir()
++        now = datetime.now(UTC)
++        subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"r-{runner_id}")])
++        cert = (
++            x509.CertificateBuilder()
++            .subject_name(subj)
++            .issuer_name(subj)
++            .public_key(priv_key.public_key())
++            .serial_number(x509.random_serial_number())
++            .not_valid_before(now - timedelta(minutes=5))
++            .not_valid_after(now + timedelta(days=1))
++            .sign(
++                priv_key,
++                None if isinstance(priv_key, ed25519.Ed25519PrivateKey) else hashes.SHA256(),
++            )
++        )
++        cert_path = sub_dir / "runner.crt"
++        key_path = sub_dir / "runner.key"
++        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
++        key_path.write_bytes(
++            priv_key.private_bytes(
++                serialization.Encoding.PEM,
++                serialization.PrivateFormat.PKCS8,
++                serialization.NoEncryption(),
++            )
++        )
++        key_path.chmod(0o600)
++        d = RunnerDaemon(
++            RunnerConfig(
++                server_url="https://kanban.internal:8444",
++                pool_slug="pool-alg",
++                runner_id=runner_id,
++                client_cert_path=cert_path,
++                client_key_path=key_path,
++                ca_cert_path=cert_path,
++            )
++        )
++        nonce = "a" * 64
++        sig = base64.b64decode(d._sign_challenge(nonce, runner_id))  # noqa: SLF001
++        fp_hex = cert.fingerprint(hashes.SHA256()).hex()
++        payload = f"kb-runner-pop-v1:{runner_id}:{nonce}:{fp_hex}".encode()
++        if isinstance(priv_key, ed25519.Ed25519PrivateKey):
++            priv_key.public_key().verify(sig, payload)
++        else:
++            priv_key.public_key().verify(
++                sig,
++                payload,
++                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
++                hashes.SHA256(),
++            )
++
++    monkeypatch.setattr(serialization, "load_pem_private_key", lambda *_a, **_kw: object())
++    with pytest.raises(TypeError, match="Unsupported key type"):
++        d._sign_challenge("b" * 64, runner_id)  # noqa: SLF001
++
++    d.config = cast(
++        "Any",
++        SimpleNamespace(
++            client_cert_path=None,
++            cert_path=None,
++            client_key_path=None,
++            key_path=None,
++        ),
++    )
++    with pytest.raises(ValueError, match="Missing client certificate or key path"):
++        d._sign_challenge("c" * 64, runner_id)  # noqa: SLF001
+diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
+index 029b1be8..d6903ff6 100644
+--- a/kanban/api/v1/remote_runners.py
++++ b/kanban/api/v1/remote_runners.py
+@@ -39,6 +39,7 @@ from kanban.runners.hub import (
+     MAX_FRAME_BYTES,
+     ChallengeHelloFrame,
+     ChallengeResponseFrame,
++    CrossRunnerJobForgeryError,
+     HelloAckFrame,
+     HelloFrame,
+     RunnerAlreadyConnectedError,
+@@ -527,20 +528,21 @@ async def _perform_pop_handshake(
+                     await websocket.close(code=1009, reason="frame too large")
+                     return False, None
+                 data = json.loads(incoming)
+-                msg_type = data.get("type")
+-                if msg_type == "challenge_response":
+-                    pop_resp = ChallengeResponseFrame.model_validate(data)
+-                    sig_bytes = base64.b64decode(pop_resp.signature_b64)
+-                    expected_msg = (
+-                        f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
+-                    )
+-                    _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
+-                    return True, stashed_hello
+-                if msg_type == "hello":
+-                    stashed_hello = incoming
+-                else:
+-                    await websocket.close(code=4401, reason="unexpected frame during challenge")
+-                    return False, None
++                if isinstance(data, dict):
++                    msg_type = data.get("type")
++                    if msg_type == "challenge_response":
++                        pop_resp = ChallengeResponseFrame.model_validate(data)
++                        sig_bytes = base64.b64decode(pop_resp.signature_b64)
++                        expected_msg = (
++                            f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
++                        )
++                        _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
++                        return True, stashed_hello
++                    if msg_type == "hello":
++                        stashed_hello = incoming
++                        continue
++                await websocket.close(code=4401, reason="unexpected frame during challenge")
++                return False, None
+     except TimeoutError:
+         await websocket.close(code=4408, reason="challenge response timeout")
+         return False, None
+@@ -629,7 +631,11 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+         raw_hello = stashed_hello
+     else:
+         try:
+-            raw_hello = await websocket.receive_text()
++            async with asyncio.timeout(5.0):
++                raw_hello = await websocket.receive_text()
++        except TimeoutError:
++            await websocket.close(code=4408, reason="handshake timeout")
++            return
+         except WebSocketDisconnect:
+             return
+ 
+@@ -639,8 +645,17 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+ 
+     try:
+         hello_data = json.loads(raw_hello)
++    except json.JSONDecodeError:
++        await websocket.close(code=4401, reason="invalid handshake frame")
++        return
++
++    if not isinstance(hello_data, dict):
++        await websocket.close(code=4401, reason="invalid handshake frame")
++        return
++
++    try:
+         hello = HelloFrame.model_validate(hello_data)
+-    except (json.JSONDecodeError, ValueError, KeyError):
++    except (ValueError, KeyError):
+         await websocket.close(code=4401, reason="invalid handshake frame")
+         return
+ 
+@@ -683,8 +698,18 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+                 frame_data = json.loads(raw_msg)
+             except json.JSONDecodeError:
+                 continue
++            if not isinstance(frame_data, dict):
++                await websocket.close(code=4401, reason="invalid frame payload")
++                break
+ 
+-            hub.handle_frame(runner_id, frame_data)
++            try:
++                hub.handle_frame(runner_id, frame_data)
++            except CrossRunnerJobForgeryError:
++                await websocket.close(code=4401, reason="cross-runner job forgery detected")
++                break
++            except (ProblemException, TypeError, ValueError):
++                await websocket.close(code=4401, reason="invalid frame payload")
++                break
+ 
+             if frame_data.get("type") == "heartbeat":
+                 with contextlib.suppress(Exception):
+diff --git a/kanban/runners/hub.py b/kanban/runners/hub.py
+index 4cffead5..47680682 100644
+--- a/kanban/runners/hub.py
++++ b/kanban/runners/hub.py
+@@ -28,6 +28,7 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "MAX_FRAME_BYTES",
++    "MAX_JOB_TOOL_EVENTS",
+     "ChallengeHelloFrame",
+     "ChallengeResponseFrame",
+     "ConnectedRunner",
+@@ -50,6 +51,7 @@ __all__ = [
+ ]
+ 
+ MAX_FRAME_BYTES: Final[int] = 1_310_720
++MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
+ HEARTBEAT_INTERVAL_S: Final[int] = 15
+ DEAD_EVICTION_S: Final[float] = 45.0
+ 
+@@ -256,7 +258,6 @@ class RunnerWssHub:
+         self._time_func: Callable[[], float] = (
+             time_func if time_func is not None else time.monotonic
+         )
+-        self._tool_events: list[dict[str, Any]] = []
+         self._job_tool_events: dict[str, list[dict[str, Any]]] = {}
+ 
+     def set_time_func(self, time_func: Callable[[], float]) -> None:
+@@ -313,6 +314,7 @@ class RunnerWssHub:
+         for job_id in list(runner.active_jobs):
+             fut = self._pending_jobs.pop(job_id, None)
+             self._job_to_runner.pop(job_id, None)
++            self._job_tool_events.pop(job_id, None)
+             if fut and not fut.done():
+                 fut.set_exception(exc_cls(fail_code, f"Runner {reason} during execution"))
+         runner.active_jobs.clear()
+@@ -372,6 +374,7 @@ class RunnerWssHub:
+             runner.active_jobs.discard(job_id)
+         fut = self._pending_jobs.pop(job_id, None)
+         self._job_to_runner.pop(job_id, None)
++        self._job_tool_events.pop(job_id, None)
+         if fut and not fut.done():
+             fut.cancel()
+         return True
+@@ -380,6 +383,41 @@ class RunnerWssHub:
+         """Notify that a runner was revoked, cancelling its pending jobs and evicting it."""
+         self.unregister_runner(runner_id, reason="revoked")
+ 
++    def _handle_tool_event(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
++        """Validate ownership, scrub, and record a bounded per-job tool event."""
++        event = JobToolEventFrame.model_validate(data)
++        owner_runner_id = self._job_to_runner.get(event.job_id)
++        if owner_runner_id is None or owner_runner_id != runner_id:
++            msg = (
++                f"Cross-runner tool event forgery: runner {runner_id} does not own "
++                f"job {event.job_id} (assigned to {owner_runner_id})"
++            )
++            logger.warning(msg)
++            err_code = "CROSS_RUNNER_FORGERY_DETECTED"
++            raise CrossRunnerJobForgeryError(err_code, msg)
++        scrubbed_event = scrub_transcript_payload(event.model_dump())
++        job_events = self._job_tool_events.setdefault(event.job_id, [])
++        if len(job_events) < MAX_JOB_TOOL_EVENTS:
++            job_events.append(scrubbed_event)
++
++    def _handle_job_result(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
++        """Validate ownership and resolve pending job future with scrubbed payload."""
++        res = JobResultFrame.model_validate(data)
++        owner_runner_id = self._job_to_runner.get(res.job_id)
++        if owner_runner_id is None or owner_runner_id != runner_id:
++            msg = (
++                f"Cross-runner result forgery: runner {runner_id} does not own "
++                f"job {res.job_id} (assigned to {owner_runner_id})"
++            )
++            logger.warning(msg)
++            err_code = "CROSS_RUNNER_FORGERY_DETECTED"
++            raise CrossRunnerJobForgeryError(err_code, msg)
++        fut = self._pending_jobs.get(res.job_id)
++        if fut and not fut.done():
++            dumped = res.model_dump()
++            dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
++            fut.set_result(scrub_transcript_payload(dumped))
++
+     def handle_frame(
+         self,
+         runner_id: uuid.UUID,
+@@ -388,7 +426,13 @@ class RunnerWssHub:
+         frame: dict[str, Any] | None = None,
+     ) -> None:
+         """Handle incoming parsed JSON frame from a runner."""
+-        data = frame if frame is not None else (frame_data or {})
++        raw_payload: object = (
++            frame if frame is not None else (frame_data if frame_data is not None else {})
++        )
++        if not isinstance(raw_payload, dict):
++            msg = "Remote runner frame payload must be a JSON object"
++            raise TypeError(msg)
++        data: dict[str, Any] = raw_payload
+         runner = self._runners.get(runner_id)
+         if runner is None:
+             return
+@@ -406,35 +450,9 @@ class RunnerWssHub:
+             runner.last_heartbeat_at = self._time_func()
+             runner.active_jobs = set(hb.active_jobs)
+         elif frame_type == "job.tool_event":
+-            event = JobToolEventFrame.model_validate(data)
+-            owner_runner_id = self._job_to_runner.get(event.job_id)
+-            if owner_runner_id is None or owner_runner_id != runner_id:
+-                msg = (
+-                    f"Cross-runner tool event forgery: runner {runner_id} does not own "
+-                    f"job {event.job_id} (assigned to {owner_runner_id})"
+-                )
+-                logger.warning(msg)
+-                err_code = "CROSS_RUNNER_FORGERY_DETECTED"
+-                raise CrossRunnerJobForgeryError(err_code, msg)
+-            scrubbed_event = scrub_transcript_payload(event.model_dump())
+-            self._tool_events.append(scrubbed_event)
+-            self._job_tool_events.setdefault(event.job_id, []).append(scrubbed_event)
++            self._handle_tool_event(runner_id, data)
+         elif frame_type == "job.result":
+-            res = JobResultFrame.model_validate(data)
+-            owner_runner_id = self._job_to_runner.get(res.job_id)
+-            if owner_runner_id is None or owner_runner_id != runner_id:
+-                msg = (
+-                    f"Cross-runner result forgery: runner {runner_id} does not own "
+-                    f"job {res.job_id} (assigned to {owner_runner_id})"
+-                )
+-                logger.warning(msg)
+-                err_code = "CROSS_RUNNER_FORGERY_DETECTED"
+-                raise CrossRunnerJobForgeryError(err_code, msg)
+-            fut = self._pending_jobs.get(res.job_id)
+-            if fut and not fut.done():
+-                dumped = res.model_dump()
+-                dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
+-                fut.set_result(scrub_transcript_payload(dumped))
++            self._handle_job_result(runner_id, data)
+ 
+     def get_job_tool_events(self, job_id: str) -> list[dict[str, Any]]:
+         """Return scrubbed tool events recorded for a specific remote runner job."""
+@@ -494,6 +512,7 @@ class RunnerWssHub:
+             runner.active_jobs.discard(job_id)
+             self._pending_jobs.pop(job_id, None)
+             self._job_to_runner.pop(job_id, None)
++            self._job_tool_events.pop(job_id, None)
+             msg = "REMOTE_RUNNER_DISCONNECTED"
+             raise RemoteRunnerDisconnectedError(msg) from exc
+ 
+@@ -515,6 +534,7 @@ class RunnerWssHub:
+             runner.active_jobs.discard(job_id)
+             self._pending_jobs.pop(job_id, None)
+             self._job_to_runner.pop(job_id, None)
++            self._job_tool_events.pop(job_id, None)
+ 
+         status = result.get("status")
+         exit_code = result.get("exit_code")
+diff --git a/kanban/tests/api/test_sec_runnr_013.py b/kanban/tests/api/test_sec_runnr_013.py
+new file mode 100644
+index 00000000..5e7e496f
+--- /dev/null
++++ b/kanban/tests/api/test_sec_runnr_013.py
+@@ -0,0 +1,507 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Server-side security and regression tests for SEC-RUNNR-013 (KAN-659).
++
++Covers:
++1. Bounded per-job tool events and eviction in RunnerWssHub (removing unbounded _tool_events).
++2. HelloFrame 5s asyncio.timeout (4408), non-dict JSON guard (4401), and CrossRunnerJobForgeryError
++   handling (4401) in remote_runner_websocket_endpoint.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import uuid
++from typing import TYPE_CHECKING, Any, cast
++
++import pytest
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec
++from cryptography.x509.oid import NameOID
++from sqlalchemy import text
++from starlette.websockets import WebSocket
++
++from kanban.api.v1.remote_runners import remote_runner_websocket_endpoint
++from kanban.runners.hub import (
++    MAX_JOB_TOOL_EVENTS,
++    ChallengeHelloFrame,
++    ChallengeResponseFrame,
++    HelloAckFrame,
++    HelloFrame,
++    RemoteRunnerDisconnectedError,
++    RunnerWssHub,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _b64(raw: bytes) -> str:
++    return base64.b64encode(raw).decode("ascii")
++
++
++@pytest.fixture(autouse=True)
++def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Ensure deterministic test key material per test."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-sec-013")
++
++
++class _WsHarness:
++    """In-memory ASGI WebSocket simulator with scope['client_cert']."""
++
++    def __init__(self, app: Any, *, client_cert: str | bytes) -> None:  # noqa: ANN401
++        self.scope: dict[str, Any] = {
++            "type": "websocket",
++            "asgi": {"version": "3.0"},
++            "http_version": "1.1",
++            "server": ("127.0.0.1", 8000),
++            "client": ("127.0.0.1", 54321),
++            "scheme": "wss",
++            "path": "/api/v1/agent-runners/ws",
++            "raw_path": b"/api/v1/agent-runners/ws",
++            "query_string": b"",
++            "headers": [],
++            "app": app,
++            "client_cert": client_cert,
++        }
++        self.inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++        self.inbound.put_nowait({"type": "websocket.connect"})
++        self.outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++        self.ws = WebSocket(
++            self.scope,
++            receive=self.inbound.get,
++            send=self.outbound.put,  # type: ignore[arg-type]
++        )
++
++    async def send_text(self, text_msg: str) -> None:
++        await self.inbound.put({"type": "websocket.receive", "text": text_msg})
++
++    async def disconnect(self, code: int = 1000) -> None:
++        await self.inbound.put({"type": "websocket.disconnect", "code": code})
++
++    async def receive_msg(self) -> dict[str, Any]:
++        return await self.outbound.get()
++
++
++class _HubMockWs:
++    """Minimal mock WebSocket for unit testing RunnerWssHub directly."""
++
++    def __init__(self, *, fail_send: bool = False) -> None:
++        self.sent: list[str] = []
++        self.sent_event = asyncio.Event()
++        self.closed_calls: list[tuple[int, str]] = []
++        self.fail_send = fail_send
++
++    async def send_text(self, text_msg: str) -> None:
++        if self.fail_send:
++            raise ConnectionResetError
++        self.sent.append(text_msg)
++        self.sent_event.set()
++
++    async def close(self, code: int = 1000, reason: str = "") -> None:
++        self.closed_calls.append((code, reason))
++
++
++async def _enroll_totp(api_env: ApiEnv, principal_id: uuid.UUID) -> None:
++    """Enroll and confirm active TOTP factor to satisfy require_admin_aal2."""
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": principal_id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await api_env.seed.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": principal_id},
++    )
++    p_row = res.mappings().first()
++    if p_row:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": p_row["id"]},
++        )
++    await api_env.seed.commit()
++
++
++async def _enroll_test_runner(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> tuple[uuid.UUID, str, str, ec.EllipticCurvePrivateKey, Any]:
++    """Mint enrollment token, enroll runner, and return PKI/app artifacts."""
++    admin = await make_user(f"rnr013-{uuid.uuid4().hex[:6]}", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env, admin.id)
++    admin_client = as_principal(admin, aal_level=2)
++    mint_resp = await admin_client.post(
++        "/api/v1/admin/agent-runners/enrollment-tokens",
++        json={"pool_slug": "sec013-pool", "ttl_seconds": 300},
++    )
++    assert mint_resp.status_code == 201
++    token = mint_resp.json()["enrollment_token"]
++
++    runner_key = ec.generate_private_key(ec.SECP256R1())
++    csr_pem = (
++        x509.CertificateSigningRequestBuilder()
++        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sec-013-node")]))
++        .sign(runner_key, hashes.SHA256())
++        .public_bytes(serialization.Encoding.PEM)
++        .decode("ascii")
++    )
++
++    api_env.resolver.principal = None
++    enroll_resp = await api_env.client.post(
++        "/api/v1/agent-runners/enroll",
++        json={"enrollment_token": token, "csr_pem": csr_pem, "hostname": "sec-013-node"},
++    )
++    assert enroll_resp.status_code == 201
++    data = enroll_resp.json()
++    runner_uuid = uuid.UUID(data["runner_id"])
++    leaf_pem = str(data["client_cert_pem"])
++    fp_hex = (
++        x509.load_pem_x509_certificate(leaf_pem.encode("ascii")).fingerprint(hashes.SHA256()).hex()
++    )
++    transport = cast("Any", api_env.client._transport)  # noqa: SLF001
++    return runner_uuid, leaf_pem, fp_hex, runner_key, transport.app
++
++
++async def _complete_pop_only(
++    session: _WsHarness,
++    runner_uuid: uuid.UUID,
++    fp_hex: str,
++    runner_key: ec.EllipticCurvePrivateKey,
++) -> None:
++    """Complete WebSocket PoP handshake without yet sending HelloFrame."""
++    accept_msg = await session.receive_msg()
++    assert accept_msg["type"] == "websocket.accept"
++    ch_msg = await session.receive_msg()
++    ch = ChallengeHelloFrame.model_validate_json(ch_msg["text"])
++    pop_payload = f"kb-runner-pop-v1:{runner_uuid}:{ch.nonce}:{fp_hex}".encode()
++    sig = runner_key.sign(pop_payload, ec.ECDSA(hashes.SHA256()))
++    await session.send_text(ChallengeResponseFrame(signature_b64=_b64(sig)).model_dump_json())
++
++
++async def _complete_full_handshake(
++    session: _WsHarness,
++    runner_uuid: uuid.UUID,
++    fp_hex: str,
++    runner_key: ec.EllipticCurvePrivateKey,
++) -> None:
++    """Complete PoP + HelloFrame handshake and assert HelloAckFrame."""
++    await _complete_pop_only(session, runner_uuid, fp_hex, runner_key)
++    hello = HelloFrame(schema="kb-runner-ws/v1", runner_id=runner_uuid, max_concurrency=1)
++    await session.send_text(hello.model_dump_json(by_alias=True))
++    ack_msg = await session.receive_msg()
++    HelloAckFrame.model_validate_json(ack_msg["text"])
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_positive_hub_dispatch_tool_events_and_cleanup() -> None:
++    """Hub captures bounded scrubbed tool events during job and cleans up on completion."""
++    hub = RunnerWssHub()
++    assert not hasattr(hub, "_tool_events")
++
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    mock_ws = _HubMockWs()
++    hub.register_runner(runner_id, ws_id, "pool-a", "host-a", cast("Any", mock_ws))
++
++    observed_during_job: list[dict[str, Any]] = []
++
++    async def _simulate_runner() -> None:
++        await mock_ws.sent_event.wait()
++        job_id = json.loads(mock_ws.sent[0])["job_id"]
++        hub.handle_frame(
++            runner_id,
++            {
++                "type": "job.tool_event",
++                "job_id": job_id,
++                "tool_name": "repo_grep",
++                "duration_ms": 15,
++                "status": "ok",
++            },
++        )
++        observed_during_job.extend(hub.get_job_tool_events(job_id))
++        hub.handle_frame(
++            runner_id,
++            {
++                "type": "job.result",
++                "job_id": job_id,
++                "status": "ok",
++                "exit_code": 0,
++                "stdout_b64": _b64(b"approved"),
++            },
++        )
++
++    sim_task = asyncio.create_task(_simulate_runner())
++    out = await hub.dispatch_job(ws_id, "pool-a", {"job_id": "job-pos-1", "execution_id": "e1"})
++    await sim_task
++
++    assert out == b"approved"
++    assert len(observed_during_job) == 1
++    assert observed_during_job[0]["tool_name"] == "repo_grep"
++    assert hub.get_job_tool_events("job-pos-1") == []
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-RUNNR-013 Negative Security Invariants)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_tool_event_cap_and_eviction_on_disconnect_and_cancel() -> None:
++    """Flooding job.tool_event is capped; disconnect, cancel, and send error evict events."""
++    hub = RunnerWssHub()
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    mock_ws = _HubMockWs()
++    hub.register_runner(runner_id, ws_id, "pool-flood", "host-flood", cast("Any", mock_ws))
++
++    runner = hub._runners[runner_id]  # noqa: SLF001
++    runner.active_jobs.add("job-flood")
++    hub._job_to_runner["job-flood"] = runner_id  # noqa: SLF001
++    for i in range(MAX_JOB_TOOL_EVENTS + 75):
++        hub.handle_frame(
++            runner_id,
++            {
++                "type": "job.tool_event",
++                "job_id": "job-flood",
++                "tool_name": f"tool-{i}",
++                "duration_ms": 1,
++                "status": "ok",
++            },
++        )
++    assert len(hub.get_job_tool_events("job-flood")) == MAX_JOB_TOOL_EVENTS
++
++    hub.unregister_runner(runner_id, reason="disconnected")
++    assert hub.get_job_tool_events("job-flood") == []
++
++    runner_id_2 = uuid.uuid4()
++    hub.register_runner(runner_id_2, ws_id, "pool-flood", "host-2", cast("Any", _HubMockWs()))
++    hub._runners[runner_id_2].active_jobs.add("job-cancel")  # noqa: SLF001
++    hub._job_to_runner["job-cancel"] = runner_id_2  # noqa: SLF001
++    hub.handle_frame(
++        runner_id_2,
++        {
++            "type": "job.tool_event",
++            "job_id": "job-cancel",
++            "tool_name": "grep",
++            "duration_ms": 2,
++            "status": "ok",
++        },
++    )
++    assert len(hub.get_job_tool_events("job-cancel")) == 1
++    assert await hub.cancel_job("job-cancel")
++    assert hub.get_job_tool_events("job-cancel") == []
++
++    fail_runner = uuid.uuid4()
++    hub.register_runner(
++        fail_runner, ws_id, "pool-fail", "host-fail", cast("Any", _HubMockWs(fail_send=True))
++    )
++    hub._job_tool_events["job-send-fail"] = [{"tool_name": "stale"}]  # noqa: SLF001
++    with pytest.raises(RemoteRunnerDisconnectedError):
++        await hub.dispatch_job(ws_id, "pool-fail", {"job_id": "job-send-fail", "execution_id": "e"})
++    assert hub.get_job_tool_events("job-send-fail") == []
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_ws_hello_timeout_non_dict_json_and_forgery_closure(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Missing HelloFrame times out (4408); non-dict JSON & forgery close cleanly with 4401."""
++    runner_uuid, leaf_pem, fp_hex, runner_key, app = await _enroll_test_runner(
++        api_env, make_user, as_principal
++    )
++
++    # Non-dict JSON during PoP closes 4401
++    ws_pop_arr = _WsHarness(app, client_cert=leaf_pem)
++    t_pop_arr = asyncio.create_task(remote_runner_websocket_endpoint(ws_pop_arr.ws))
++    await ws_pop_arr.receive_msg()
++    await ws_pop_arr.receive_msg()
++    await ws_pop_arr.send_text("[]")
++    assert (await ws_pop_arr.receive_msg())["code"] == 4401
++    await t_pop_arr
++
++    # Non-dict JSON at HelloFrame wait closes 4401
++    ws_hello_num = _WsHarness(app, client_cert=leaf_pem)
++    t_hello_num = asyncio.create_task(remote_runner_websocket_endpoint(ws_hello_num.ws))
++    await _complete_pop_only(ws_hello_num, runner_uuid, fp_hex, runner_key)
++    await ws_hello_num.send_text("123")
++    assert (await ws_hello_num.receive_msg())["code"] == 4401
++    await t_hello_num
++
++    # Non-dict JSON inside active WebSocket loop closes 4401 cleanly
++    ws_loop_arr = _WsHarness(app, client_cert=leaf_pem)
++    t_loop_arr = asyncio.create_task(remote_runner_websocket_endpoint(ws_loop_arr.ws))
++    await _complete_full_handshake(ws_loop_arr, runner_uuid, fp_hex, runner_key)
++    await ws_loop_arr.send_text("[]")
++    assert (await ws_loop_arr.receive_msg())["code"] == 4401
++    await t_loop_arr
++
++    # CrossRunnerJobForgeryError in active loop closes 4401 cleanly
++    ws_forge = _WsHarness(app, client_cert=leaf_pem)
++    t_forge = asyncio.create_task(remote_runner_websocket_endpoint(ws_forge.ws))
++    await _complete_full_handshake(ws_forge, runner_uuid, fp_hex, runner_key)
++    await ws_forge.send_text(
++        json.dumps(
++            {
++                "type": "job.result",
++                "job_id": "unassigned-job-999",
++                "status": "ok",
++                "exit_code": 0,
++            }
++        )
++    )
++    close_forge = await ws_forge.receive_msg()
++    assert close_forge["code"] == 4401
++    assert "forgery" in close_forge["reason"]
++    await t_forge
++
++    # Lone surrogate ProblemException in active loop closes 4401 cleanly
++    ws_surr = _WsHarness(app, client_cert=leaf_pem)
++    t_surr = asyncio.create_task(remote_runner_websocket_endpoint(ws_surr.ws))
++    await _complete_full_handshake(ws_surr, runner_uuid, fp_hex, runner_key)
++    await ws_surr.send_text('{"type": "heartbeat", "extra": "\\ud800"}')
++    assert (await ws_surr.receive_msg())["code"] == 4401
++    await t_surr
++
++    # HelloFrame wait timeout closes 4408
++    orig_timeout = asyncio.timeout
++    timeout_calls = 0
++
++    def _selective_timeout(secs: float) -> Any:  # noqa: ANN401
++        nonlocal timeout_calls
++        timeout_calls += 1
++        return orig_timeout(secs if timeout_calls == 1 else 0.02)
++
++    monkeypatch.setattr(asyncio, "timeout", _selective_timeout)
++    ws_to = _WsHarness(app, client_cert=leaf_pem)
++    t_to = asyncio.create_task(remote_runner_websocket_endpoint(ws_to.ws))
++    await _complete_pop_only(ws_to, runner_uuid, fp_hex, runner_key)
++    close_to = await ws_to.receive_msg()
++    assert close_to["code"] == 4408
++    await t_to
++    monkeypatch.setattr(asyncio, "timeout", orig_timeout)
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_mode_parity_stashed_hello(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Stashed HelloFrame sent during PoP remains fully supported."""
++    runner_uuid, leaf_pem, fp_hex, runner_key, app = await _enroll_test_runner(
++        api_env, make_user, as_principal
++    )
++    ws_stash = _WsHarness(app, client_cert=leaf_pem)
++    t_stash = asyncio.create_task(remote_runner_websocket_endpoint(ws_stash.ws))
++    await ws_stash.receive_msg()
++    ch_msg = await ws_stash.receive_msg()
++    ch = ChallengeHelloFrame.model_validate_json(ch_msg["text"])
++    hello = HelloFrame(schema="kb-runner-ws/v1", runner_id=runner_uuid, max_concurrency=1)
++    await ws_stash.send_text(hello.model_dump_json(by_alias=True))
++    pop_payload = f"kb-runner-pop-v1:{runner_uuid}:{ch.nonce}:{fp_hex}".encode()
++    sig = runner_key.sign(pop_payload, ec.ECDSA(hashes.SHA256()))
++    await ws_stash.send_text(ChallengeResponseFrame(signature_b64=_b64(sig)).model_dump_json())
++    ack_msg = await ws_stash.receive_msg()
++    HelloAckFrame.model_validate_json(ack_msg["text"])
++    await ws_stash.disconnect()
++    await t_stash
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_runnr_013_exact_cap_boundary_and_concurrent_job_isolation() -> None:
++    """Cap keeps N events, drops N+1, isolates concurrent jobs, and rejects non-dicts."""
++    hub = RunnerWssHub()
++    ws_id = uuid.uuid4()
++    r1 = uuid.uuid4()
++    r2 = uuid.uuid4()
++    ws1 = _HubMockWs()
++    ws2 = _HubMockWs()
++    hub.register_runner(r1, ws_id, "pool-b", "h1", cast("Any", ws1))
++    hub.register_runner(r2, ws_id, "pool-b", "h2", cast("Any", ws2))
++
++    with pytest.raises(TypeError, match="JSON object"):
++        hub.handle_frame(r1, frame=cast("Any", ["not-a-dict"]))
++
++    hub._runners[r1].active_jobs.add("job-b1")  # noqa: SLF001
++    hub._runners[r2].active_jobs.add("job-b2")  # noqa: SLF001
++    hub._job_to_runner["job-b1"] = r1  # noqa: SLF001
++    hub._job_to_runner["job-b2"] = r2  # noqa: SLF001
++
++    for i in range(MAX_JOB_TOOL_EVENTS):
++        hub.handle_frame(
++            r1,
++            {
++                "type": "job.tool_event",
++                "job_id": "job-b1",
++                "tool_name": f"ev-{i}",
++                "duration_ms": 1,
++                "status": "ok",
++            },
++        )
++    events_b1 = hub.get_job_tool_events("job-b1")
++    assert len(events_b1) == MAX_JOB_TOOL_EVENTS
++    assert events_b1[-1]["tool_name"] == f"ev-{MAX_JOB_TOOL_EVENTS - 1}"
++
++    hub.handle_frame(
++        r1,
++        {
++            "type": "job.tool_event",
++            "job_id": "job-b1",
++            "tool_name": "overflow-event",
++            "duration_ms": 1,
++            "status": "ok",
++        },
++    )
++    assert len(hub.get_job_tool_events("job-b1")) == MAX_JOB_TOOL_EVENTS
++    assert all(ev["tool_name"] != "overflow-event" for ev in hub.get_job_tool_events("job-b1"))
++
++    hub.handle_frame(
++        r2,
++        {
++            "type": "job.tool_event",
++            "job_id": "job-b2",
++            "tool_name": "sibling-ev",
++            "duration_ms": 2,
++            "status": "ok",
++        },
++    )
++    hub.unregister_runner(r1)
++    assert hub.get_job_tool_events("job-b1") == []
++    assert len(hub.get_job_tool_events("job-b2")) == 1
++    hub.unregister_runner(r2)
++    assert hub.get_job_tool_events("job-b2") == []
+diff --git a/kanban/tests/runners/test_wss_hub.py b/kanban/tests/runners/test_wss_hub.py
+index 19d4f558..e03d8624 100644
+--- a/kanban/tests/runners/test_wss_hub.py
++++ b/kanban/tests/runners/test_wss_hub.py
+@@ -253,6 +253,8 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
+         "head_commit": "aabbcc1122",
+     }
+ 
++    observed_events: list[dict[str, Any]] = []
++
+     async def _runner_simulation() -> None:
+         await mock_ws.sent_event.wait()
+         raw_dispatch = mock_ws.sent[0]
+@@ -271,6 +273,7 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
+                 "status": "passed",
+             },
+         )
++        observed_events.extend(hub.get_job_tool_events("job-test-101"))
+ 
+         # 2. Return result frame
+         b64_stdout = base64.b64encode(b"all tests passed").decode("ascii")
+@@ -293,8 +296,9 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
+     )
+     await task
+     assert res == b"all tests passed"
+-    assert len(hub._tool_events) == 1  # noqa: SLF001
+-    assert hub._tool_events[0]["tool_name"] == "pytest_runner"  # noqa: SLF001
++    assert len(observed_events) == 1
++    assert observed_events[0]["tool_name"] == "pytest_runner"
++    assert hub.get_job_tool_events("job-test-101") == []
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/kanban/tests/security/test_runner_hub_frame_ownership.py b/kanban/tests/security/test_runner_hub_frame_ownership.py
+index 83cf5985..d57019a8 100644
+--- a/kanban/tests/security/test_runner_hub_frame_ownership.py
++++ b/kanban/tests/security/test_runner_hub_frame_ownership.py
+@@ -98,8 +98,9 @@ async def test_case_1_positive_job_dispatch_and_result(
+             "status": "passed",
+         },
+     )
+-    assert len(hub._tool_events) == 1
+-    assert hub._tool_events[0]["job_id"] == job_id
++    job_events = hub.get_job_tool_events(job_id)
++    assert len(job_events) == 1
++    assert job_events[0]["job_id"] == job_id
+ 
+     # Runner 1 sends result
+     b64_out = base64.b64encode(b"success").decode("ascii")
+@@ -170,7 +171,7 @@ def test_case_3_cross_runner_tool_event_forgery_blocked(
+             },
+         )
+     assert exc_info.value.code == "CROSS_RUNNER_FORGERY_DETECTED"
+-    assert len(hub._tool_events) == 0, "Forged tool events must not be recorded"
++    assert len(hub.get_job_tool_events(job_id)) == 0, "Forged tool events must not be recorded"
+ 
+ 
+ def test_case_4_unknown_job_id_forgery_blocked(

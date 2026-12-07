@@ -253,6 +253,8 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
         "head_commit": "aabbcc1122",
     }
 
+    observed_events: list[dict[str, Any]] = []
+
     async def _runner_simulation() -> None:
         await mock_ws.sent_event.wait()
         raw_dispatch = mock_ws.sent[0]
@@ -271,6 +273,7 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
                 "status": "passed",
             },
         )
+        observed_events.extend(hub.get_job_tool_events("job-test-101"))
 
         # 2. Return result frame
         b64_stdout = base64.b64encode(b"all tests passed").decode("ascii")
@@ -293,8 +296,9 @@ async def test_hub_job_dispatch_and_tool_event() -> None:
     )
     await task
     assert res == b"all tests passed"
-    assert len(hub._tool_events) == 1  # noqa: SLF001
-    assert hub._tool_events[0]["tool_name"] == "pytest_runner"  # noqa: SLF001
+    assert len(observed_events) == 1
+    assert observed_events[0]["tool_name"] == "pytest_runner"
+    assert hub.get_job_tool_events("job-test-101") == []
 
 
 @pytest.mark.asyncio

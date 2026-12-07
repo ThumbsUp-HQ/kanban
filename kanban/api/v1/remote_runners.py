@@ -39,6 +39,7 @@ from kanban.runners.hub import (
     MAX_FRAME_BYTES,
     ChallengeHelloFrame,
     ChallengeResponseFrame,
+    CrossRunnerJobForgeryError,
     HelloAckFrame,
     HelloFrame,
     RunnerAlreadyConnectedError,
@@ -533,20 +534,21 @@ async def _perform_pop_handshake(
                     await websocket.close(code=1009, reason="frame too large")
                     return False, None
                 data = json.loads(incoming)
-                msg_type = data.get("type")
-                if msg_type == "challenge_response":
-                    pop_resp = ChallengeResponseFrame.model_validate(data)
-                    sig_bytes = base64.b64decode(pop_resp.signature_b64)
-                    expected_msg = (
-                        f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
-                    )
-                    _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
-                    return True, stashed_hello
-                if msg_type == "hello":
-                    stashed_hello = incoming
-                else:
-                    await websocket.close(code=4401, reason="unexpected frame during challenge")
-                    return False, None
+                if isinstance(data, dict):
+                    msg_type = data.get("type")
+                    if msg_type == "challenge_response":
+                        pop_resp = ChallengeResponseFrame.model_validate(data)
+                        sig_bytes = base64.b64decode(pop_resp.signature_b64)
+                        expected_msg = (
+                            f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
+                        )
+                        _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
+                        return True, stashed_hello
+                    if msg_type == "hello":
+                        stashed_hello = incoming
+                        continue
+                await websocket.close(code=4401, reason="unexpected frame during challenge")
+                return False, None
     except TimeoutError:
         await websocket.close(code=4408, reason="challenge response timeout")
         return False, None
@@ -635,7 +637,11 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
         raw_hello = stashed_hello
     else:
         try:
-            raw_hello = await websocket.receive_text()
+            async with asyncio.timeout(5.0):
+                raw_hello = await websocket.receive_text()
+        except TimeoutError:
+            await websocket.close(code=4408, reason="handshake timeout")
+            return
         except WebSocketDisconnect:
             return
 
@@ -645,8 +651,17 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
 
     try:
         hello_data = json.loads(raw_hello)
+    except json.JSONDecodeError:
+        await websocket.close(code=4401, reason="invalid handshake frame")
+        return
+
+    if not isinstance(hello_data, dict):
+        await websocket.close(code=4401, reason="invalid handshake frame")
+        return
+
+    try:
         hello = HelloFrame.model_validate(hello_data)
-    except (json.JSONDecodeError, ValueError, KeyError):
+    except (ValueError, KeyError):
         await websocket.close(code=4401, reason="invalid handshake frame")
         return
 
@@ -689,8 +704,18 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
                 frame_data = json.loads(raw_msg)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(frame_data, dict):
+                await websocket.close(code=4401, reason="invalid frame payload")
+                break
 
-            hub.handle_frame(runner_id, frame_data)
+            try:
+                hub.handle_frame(runner_id, frame_data)
+            except CrossRunnerJobForgeryError:
+                await websocket.close(code=4401, reason="cross-runner job forgery detected")
+                break
+            except (ProblemException, TypeError, ValueError):
+                await websocket.close(code=4401, reason="invalid frame payload")
+                break
 
             if frame_data.get("type") == "heartbeat":
                 with contextlib.suppress(Exception):
