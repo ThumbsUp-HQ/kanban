@@ -1,0 +1,8 @@
+40b6db0a3fc2e03bdb8ea8d8537cbcf2c0d6f56e6762f2464087a5d634f463eb  mcp/protocol.py
+560165c9c88d387d8de66a4cfd7f91dc72fc187eeb212b1a5a46f6c3feb1ae98  mcp/tests/test_sec_mcp_005.py
+3e2ecc74aa3540adb5976e40c599f3a1e204be75a337299572075a37549d0bd8  docs/qa/KAN-681/build-check.txt
+3e2ecc74aa3540adb5976e40c599f3a1e204be75a337299572075a37549d0bd8  docs/qa/KAN-681/build-or-typecheck.txt
+7c20256d940e31e999af81167ceeda9a93e04386571b15d2357565e9faccff3b  docs/qa/KAN-681/contract-sample.json
+4bdc7af0f29929e0aea6308317fdbed0be381df466fd1e087cf36528d944847d  docs/qa/KAN-681/git-diff.patch
+d1019fb6b389d8eecd6cbada820ce0901ebe5740ca4085e26bc0b96aef624ecd  docs/qa/KAN-681/message-to-reality-checker.md
+d23ab48c8694c678276a630047856f585741a66db6a71251ceeb93764844a063  docs/qa/KAN-681/unit-test-results.txt

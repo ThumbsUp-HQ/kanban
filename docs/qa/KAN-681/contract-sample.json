@@ -1,0 +1,117 @@
+{
+  "ticket": "KAN-681",
+  "finding": "SEC-MCP-005",
+  "cwe": "CWE-770",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "happy_path": {
+    "description": "Streaming chunked POST <= 1 MiB passes _read_bounded_body, MCP_INITIALIZE_RATE_LIMIT (30/60s), and per-principal session quota (32 active sessions).",
+    "request": {
+      "method": "POST",
+      "path": "/mcp/agent",
+      "headers": {
+        "Authorization": "Bearer kb_agt_005_alice_tok",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {},
+          "clientInfo": {
+            "name": "sec-mcp-005",
+            "version": "1.0"
+          }
+        }
+      }
+    },
+    "response": {
+      "status_code": 200,
+      "headers": {
+        "mcp-session-id": "mcss1.<payload>.<hmac>"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-06-18"
+        }
+      }
+    }
+  },
+  "rejected_hostile_vectors": [
+    {
+      "vector": "Oversized Content-Length or chunked POST stream > request_body_limit_bytes (1 MiB)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/agent",
+        "headers": {
+          "Authorization": "Bearer kb_agt_005_attacker",
+          "Transfer-Encoding": "chunked"
+        },
+        "body_summary": "Incremental chunks totaling > 1048576 bytes (aborted at first exceeding chunk)"
+      },
+      "response": {
+        "status_code": 413,
+        "body": "Payload Too Large"
+      }
+    },
+    {
+      "vector": "Initialize flood exceeding MCP_INITIALIZE_RATE_LIMIT (30 per 60s)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/agent",
+        "headers": {
+          "Authorization": "Bearer kb_agt_005_attacker_flood"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 131,
+          "method": "initialize"
+        }
+      },
+      "response": {
+        "status_code": 429,
+        "headers": {
+          "Retry-After": "60"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Rate Limit Exceeded",
+          "status": 429,
+          "detail": "Rate limit exceeded for policy 'mcp_initialize_rate_limit'",
+          "code": "RATE_LIMITED"
+        }
+      }
+    },
+    {
+      "vector": "Single principal exceeding DEFAULT_MAX_SESSIONS_PER_PRINCIPAL (32 active sessions)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/agent",
+        "headers": {
+          "Authorization": "Bearer kb_agt_005_quota_abuser"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 999,
+          "method": "initialize"
+        }
+      },
+      "response": {
+        "status_code": 429,
+        "headers": {
+          "Retry-After": "60"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Session Quota Exceeded",
+          "status": 429,
+          "detail": "Active MCP session quota exceeded for caller (limit=32)",
+          "code": "SESSION_QUOTA_EXCEEDED"
+        }
+      }
+    }
+  ]
+}
