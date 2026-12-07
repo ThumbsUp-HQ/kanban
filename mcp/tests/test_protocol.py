@@ -855,7 +855,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     docs_registry = ToolRegistry(Surface.DOCS)
     docs_registry.register(ToolSpec("search", "Search tool", {}, Surface.DOCS, lambda _args: {}))
     mock_client = MagicMock()
-    mock_client.request = AsyncMock(side_effect=RuntimeError("internal err"))
+    mock_client.internal_request = AsyncMock(side_effect=RuntimeError("internal err"))
     handler_eph = McpProtocolHandler(
         Surface.DOCS,
         docs_registry,
@@ -877,7 +877,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     )
     assert "UPSTREAM_UNAVAILABLE" in str(res_eph_err.body)
 
-    mock_client.request = AsyncMock(
+    mock_client.internal_request = AsyncMock(
         return_value={"active": False, "reason": "EPHEMERAL_TOOL_FORBIDDEN"}
     )
     res_eph_forb = await handler_eph._dispatch_method(
@@ -885,7 +885,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     )
     assert "EPHEMERAL_TOOL_FORBIDDEN" in str(res_eph_forb.body)
 
-    mock_client.request = AsyncMock(
+    mock_client.internal_request = AsyncMock(
         return_value={"active": False, "reason": "TOKEN_EXPIRED_OR_REVOKED"}
     )
     res_eph_exp = await handler_eph._dispatch_method(
@@ -893,14 +893,14 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     )
     assert "TOKEN_EXPIRED_OR_REVOKED" in str(res_eph_exp.body)
 
-    mock_client.request = AsyncMock(return_value={"active": False, "reason": "OTHER"})
+    mock_client.internal_request = AsyncMock(return_value={"active": False, "reason": "OTHER"})
     res_eph_oth = await handler_eph._dispatch_method(
         "tools/call", 11, {"name": "search", "arguments": {}}, auth_context=eph_auth
     )
     assert "UNAUTHENTICATED" in str(res_eph_oth.body)
 
     eph_read_doc = replace(eph_auth, allowed_tools=frozenset({"read_doc"}))
-    mock_client.request = AsyncMock(return_value={"active": True})
+    mock_client.internal_request = AsyncMock(return_value={"active": True})
     await handler_eph._dispatch_method(
         "tools/call", 12, {"name": "search", "arguments": {}}, auth_context=eph_read_doc
     )
@@ -1044,7 +1044,7 @@ async def test_case_13_protocol_coverage_exhaustion() -> None:
 
     # 5. Ephemeral budget exceeded branch
     mock_client = MagicMock()
-    mock_client.request = AsyncMock(
+    mock_client.internal_request = AsyncMock(
         return_value={
             "active": False,
             "reason": "EPHEMERAL_CALL_BUDGET_EXCEEDED",

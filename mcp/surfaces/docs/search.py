@@ -692,7 +692,10 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
     if target_type in ("STICKY", "ALL"):
         try:
             stickies_resp = await active_client.request(
-                "GET", f"/api/v1/stickies?limit={limit}", subject_token=active_token
+                "GET",
+                "/api/v1/stickies",
+                params={"limit": limit},
+                subject_token=active_token,
             )
             stickies_list = []
             raw_items = (

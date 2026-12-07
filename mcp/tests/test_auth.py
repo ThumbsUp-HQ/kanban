@@ -629,7 +629,7 @@ async def test_upstream_introspection_error_paths() -> None:
     client_mismatch = KanbanApiClient(
         settings, transport=httpx.MockTransport(lambda _: httpx.Response(200))
     )
-    client_mismatch.request = mock_mismatch  # type: ignore[method-assign]
+    client_mismatch.internal_request = mock_mismatch  # type: ignore[method-assign]
     mw1 = McpAuthMiddleware(
         app, surface=Surface.AGENT, internal_client=client_mismatch, settings=settings
     )
@@ -647,7 +647,7 @@ async def test_upstream_introspection_error_paths() -> None:
     client_exc = KanbanApiClient(
         settings, transport=httpx.MockTransport(lambda _: httpx.Response(200))
     )
-    client_exc.request = mock_exc  # type: ignore[method-assign]
+    client_exc.internal_request = mock_exc  # type: ignore[method-assign]
     mw2 = McpAuthMiddleware(
         app, surface=Surface.AGENT, internal_client=client_exc, settings=settings
     )

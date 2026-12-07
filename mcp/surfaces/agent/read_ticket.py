@@ -10,6 +10,7 @@ from kanban.security.scrubber import scrub_text
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import Lod, _compact_access_manifest, extract_issue_sequence, parse_lod, project_issue
 
 if TYPE_CHECKING:
@@ -176,9 +177,10 @@ async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] 
     if ctx.client is None:
         return None
     try:
+        encoded_key = encode_path_segment(issue_key, field_name="identifier")
         links_res = await ctx.client.request(
             "GET",
-            f"/api/v1/objects/{issue_key}/links",
+            f"/api/v1/objects/{encoded_key}/links",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -248,9 +250,10 @@ async def _load_comments(
     if comments_limit <= 0 or ctx.client is None:
         return []
     try:
+        encoded_key = encode_path_segment(issue_key, field_name="identifier")
         comm_res = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{issue_key}/comments",
+            f"/api/v1/issues/{encoded_key}/comments",
             params={"limit": comments_limit},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -308,9 +311,10 @@ async def _load_activity(issue_key: str, ctx: McpRequestContext) -> list[dict[st
     if ctx.client is None:
         return []
     try:
+        encoded_key = encode_path_segment(issue_key, field_name="identifier")
         act_res = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{issue_key}/activity",
+            f"/api/v1/issues/{encoded_key}/activity",
             params={"limit": 50},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -331,9 +335,10 @@ async def _load_workpad(issue_key: str, ctx: McpRequestContext) -> dict[str, Any
     if ctx.client is None:
         return None
     try:
+        encoded_key = encode_path_segment(issue_key, field_name="identifier")
         res = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{issue_key}/workpad",
+            f"/api/v1/issues/{encoded_key}/workpad",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -383,10 +388,11 @@ async def _fetch_issue_data(
     if ctx.client is None:
         msg = "MCP request context client unavailable"
         raise KbMcpError(McpErrorCode.INTERNAL, msg)
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
     try:
         issue_data = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{identifier}",
+            f"/api/v1/issues/{encoded_identifier}",
             params=req_params or None,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,

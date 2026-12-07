@@ -1,0 +1,1282 @@
+diff --git a/kanban/api/internal/mcp_ephemeral.py b/kanban/api/internal/mcp_ephemeral.py
+index 13586fb4..f65a84ad 100644
+--- a/kanban/api/internal/mcp_ephemeral.py
++++ b/kanban/api/internal/mcp_ephemeral.py
+@@ -73,11 +73,14 @@ async def verify_mint_service_principal(request: Request) -> None:
+ 
+ 
+ async def verify_revoke_auth(request: Request) -> None:
+-    """Enforce verified internal service authentication for token revocation."""
++    """Enforce verified internal service authentication for token revocation.
++
++    mcp-gateway is strictly forbidden (HTTP 403), matching mint authorization.
++    """
+     body_bytes = await request.body()
+     verify_internal_service_auth(
+         request,
+-        allowed_principals=("agent-runtime", "kanban-api", "mcp-gateway"),
++        allowed_principals=("agent-runtime", "kanban-api"),
+         body_bytes=body_bytes,
+     )
+ 
+diff --git a/kanban/tests/security/test_ephemeral_mcp_tokens.py b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+index 47e4ef0e..fc2c8551 100644
+--- a/kanban/tests/security/test_ephemeral_mcp_tokens.py
++++ b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+@@ -897,13 +897,26 @@ async def test_case_7_edge_cases_and_branch_coverage(db_session: AsyncSession) -
+         )
+         assert res_rev_cert.status_code == 401
+ 
+-        # Revoke with role-bound internal HMAC auth header
+-        hmac_header = create_internal_service_auth_header(
++        # Revoke with mcp-gateway HMAC signature is rejected (403 FORBIDDEN)
++        gw_revoke_hmac = create_internal_service_auth_header(
+             principal="mcp-gateway",
+             method="POST",
+             path=revoke_path,
+             body_bytes=b"",
+         )
++        res_rev_gw = await client.post(
++            revoke_path,
++            headers={"X-KB-Internal-Auth": gw_revoke_hmac},
++        )
++        assert res_rev_gw.status_code == 403
++
++        # Revoke with role-bound agent-runtime HMAC signature succeeds (200)
++        hmac_header = create_internal_service_auth_header(
++            principal="agent-runtime",
++            method="POST",
++            path=revoke_path,
++            body_bytes=b"",
++        )
+         res_rev_hmac = await client.post(
+             revoke_path,
+             headers={"X-KB-Internal-Auth": hmac_header},
+diff --git a/kanban/tests/security/test_internal_route_isolation.py b/kanban/tests/security/test_internal_route_isolation.py
+index 4cdb4019..27a79919 100644
+--- a/kanban/tests/security/test_internal_route_isolation.py
++++ b/kanban/tests/security/test_internal_route_isolation.py
+@@ -296,14 +296,28 @@ async def test_case_1_positive_verified_service_auth_and_bound_execution(
+         assert res_intro.json()["active"] is True
+         assert res_intro.json()["execution_id"] == str(exec_id)
+ 
+-        # 3. Valid mcp-gateway signature revokes token by execution_id (200)
++        # 3. mcp-gateway signature calling revoke endpoint is rejected (403 FORBIDDEN)
+         revoke_path = f"/internal/v1/mcp/ephemeral-tokens/by-execution/{exec_id}/revoke"
+-        revoke_auth = create_internal_service_auth_header(
++        gw_revoke_auth = create_internal_service_auth_header(
+             principal="mcp-gateway",
+             method="POST",
+             path=revoke_path,
+             body_bytes=b"",
+         )
++        res_gw_revoke = await client.post(
++            revoke_path,
++            headers={"X-KB-Internal-Auth": gw_revoke_auth},
++        )
++        assert res_gw_revoke.status_code == 403
++        assert res_gw_revoke.json()["code"] == "FORBIDDEN"
++
++        # 4. Valid agent-runtime signature revokes token by execution_id (200)
++        revoke_auth = create_internal_service_auth_header(
++            principal="agent-runtime",
++            method="POST",
++            path=revoke_path,
++            body_bytes=b"",
++        )
+         res_revoke = await client.post(
+             revoke_path,
+             headers={"X-KB-Internal-Auth": revoke_auth},
+diff --git a/mcp/auth.py b/mcp/auth.py
+index fb3a0642..ba3981fb 100644
+--- a/mcp/auth.py
++++ b/mcp/auth.py
+@@ -636,7 +636,7 @@ class McpAuthMiddleware:
+                 return
+ 
+             try:
+-                res_data = await client.request(
++                res_data = await client.internal_request(
+                     "POST",
+                     "/internal/v1/mcp/introspect",
+                     json_data={"token": token, "surface": surface.value},
+diff --git a/mcp/help.py b/mcp/help.py
+index f86dae2d..25b806da 100644
+--- a/mcp/help.py
++++ b/mcp/help.py
+@@ -7,6 +7,7 @@ import logging
+ from typing import TYPE_CHECKING, Any
+ 
+ from mcp.errors import KbMcpError
++from mcp.internal_client import encode_path_segment
+ 
+ if TYPE_CHECKING:
+     from mcp.internal_client import KanbanApiClient
+@@ -122,9 +123,10 @@ async def _resolve_live_metadata(
+         _logger.debug("Failed to resolve project key for JIT help: %s", exc)
+ 
+     try:
++        encoded_proj_key = encode_path_segment(proj_key, field_name="project")
+         fetched = await client.request(
+             "GET",
+-            f"/api/v1/projects/{proj_key}",
++            f"/api/v1/projects/{encoded_proj_key}",
+             subject_token=subject_token,
+             mcp_session_id=mcp_session_id,
+         )
+diff --git a/mcp/internal_client.py b/mcp/internal_client.py
+index 8090423f..cf6c7297 100644
+--- a/mcp/internal_client.py
++++ b/mcp/internal_client.py
+@@ -24,8 +24,50 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "KanbanApiClient",
++    "encode_hierarchical_path",
++    "encode_path_segment",
+ ]
+ 
++_ALLOWED_INTERNAL_PATHS: Final[frozenset[str]] = frozenset({"/internal/v1/mcp/introspect"})
++_ASCII_SPACE: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++
++
++def _has_control_chars(value: str) -> bool:
++    """Return True if string contains ASCII control characters or DEL."""
++    return any(ord(ch) < _ASCII_SPACE or ord(ch) == _ASCII_DEL for ch in value)
++
++
++def encode_path_segment(value: object, *, field_name: str = "identifier") -> str:
++    """Validate and percent-encode a single dynamic URL path segment using safe=''."""
++    raw = str(value).strip() if value is not None else ""
++    if not raw:
++        msg = f"{field_name} must be a non-empty string"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    if _has_control_chars(raw) or raw in (".", "..") or ".." in raw:
++        msg = f"Invalid {field_name}: path traversal or control characters are forbidden"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    return urllib.parse.quote(raw, safe="")
++
++
++def encode_hierarchical_path(value: object, *, field_name: str = "identifier") -> str:
++    """Validate and percent-encode a slash-delimited resource path segment by segment."""
++    raw = str(value).strip().lstrip("/") if value is not None else ""
++    if not raw:
++        msg = f"{field_name} must be a non-empty string"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    if _has_control_chars(raw) or "//" in raw or "?" in raw or "#" in raw or "\\" in raw:
++        msg = f"Invalid {field_name}: unsafe path characters are forbidden"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    encoded_segments: list[str] = []
++    for seg in raw.split("/"):
++        if not seg or seg in (".", "..") or ".." in seg:
++            msg = f"Invalid {field_name}: empty or traversal path segment is forbidden"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++        encoded_segments.append(urllib.parse.quote(seg, safe=""))
++    return "/".join(encoded_segments)
++
++
+ _CONNECT_TIMEOUT_S: Final[float] = 2.0
+ _READ_TIMEOUT_S: Final[float] = 10.0
+ _WRITE_TIMEOUT_S: Final[float] = 10.0
+@@ -250,7 +292,117 @@ class KanbanApiClient:
+         if self._csrf_token:
+             req_headers["X-CSRF-Token"] = self._csrf_token
+ 
+-    async def request(  # noqa: C901, PLR0912, PLR0913
++    @staticmethod
++    def _validate_request_path(path: str, *, allow_internal: bool) -> None:
++        """Reject traversal, query/fragment smuggling, control chars, and internal paths."""
++        if not path or not path.startswith("/"):
++            msg = "Request path must be a non-empty path starting with '/'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++        if (
++            _has_control_chars(path)
++            or ".." in path
++            or "//" in path
++            or "?" in path
++            or "#" in path
++            or "\\" in path
++        ):
++            msg = (
++                "Request path contains forbidden traversal, query, fragment, or control characters"
++            )
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++        for seg in path.split("/")[1:]:
++            decoded_seg = urllib.parse.unquote(seg)
++            if (
++                decoded_seg in (".", "..")
++                or ".." in decoded_seg
++                or _has_control_chars(decoded_seg)
++                or "\\" in decoded_seg
++            ):
++                msg = "Request path segment contains forbidden traversal or control characters"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++        decoded_path = urllib.parse.unquote(path)
++        if allow_internal:
++            if path not in _ALLOWED_INTERNAL_PATHS:
++                msg = f"Internal service path '{path}' is not allowlisted"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++        elif (
++            path == "/internal"
++            or path.startswith("/internal/")
++            or decoded_path == "/internal"
++            or decoded_path.startswith("/internal/")
++        ):
++            msg = "Internal service endpoints cannot be invoked via public API request()"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++    def _verify_built_request(
++        self,
++        req: httpx.Request,
++        intended_path: str,
++        *,
++        allow_internal: bool,
++    ) -> None:
++        """Verify httpx did not normalize, split, or redirect the built request URL path."""
++        base_url = self._client.base_url
++        if (req.url.scheme, req.url.host, req.url.port) != (
++            base_url.scheme,
++            base_url.host,
++            base_url.port,
++        ):
++            msg = "Constructed request origin does not match configured base URL"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++        base_path = base_url.path.rstrip("/")
++        raw_path_bytes = req.url.raw_path.split(b"?", 1)[0]
++        try:
++            actual_raw_path = raw_path_bytes.decode("ascii", errors="strict")
++        except UnicodeDecodeError as exc:
++            msg = "Constructed request raw path contains non-ASCII bytes"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path") from exc
++
++        expected_url_path = f"{base_path}{urllib.parse.unquote(intended_path)}"
++        if (
++            urllib.parse.unquote(actual_raw_path) != req.url.path
++            or req.url.path != expected_url_path
++            or req.url.fragment
++        ):
++            msg = "Constructed request URL path does not match intended path"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++        if not allow_internal and (
++            req.url.path == f"{base_path}/internal"
++            or req.url.path.startswith(f"{base_path}/internal/")
++        ):
++            msg = "Internal service path is forbidden on public API request()"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++
++    async def request(  # noqa: PLR0913
++        self,
++        method: str,
++        path: str,
++        *,
++        subject_token: str | None = None,
++        mcp_session_id: str | None = None,
++        json_data: object = None,
++        params: dict[str, Any] | None = None,
++        headers: dict[str, str] | None = None,
++        timeout_s: float | None = None,
++    ) -> object:
++        """Send authenticated request to /api/v1/* endpoints (never /internal/*)."""
++        return await self._execute_request(
++            method,
++            path,
++            allow_internal=False,
++            subject_token=subject_token,
++            mcp_session_id=mcp_session_id,
++            json_data=json_data,
++            params=params,
++            headers=headers,
++            timeout_s=timeout_s,
++        )
++
++    async def internal_request(  # noqa: PLR0913
+         self,
+         method: str,
+         path: str,
+@@ -262,7 +414,51 @@ class KanbanApiClient:
+         headers: dict[str, str] | None = None,
+         timeout_s: float | None = None,
+     ) -> object:
+-        """Send authenticated internal request with identity forwarding and error mapping."""
++        """Send authenticated request strictly to allowlisted /internal/v1/* endpoints."""
++        return await self._execute_request(
++            method,
++            path,
++            allow_internal=True,
++            subject_token=subject_token,
++            mcp_session_id=mcp_session_id,
++            json_data=json_data,
++            params=params,
++            headers=headers,
++            timeout_s=timeout_s,
++        )
++
++    @staticmethod
++    def _apply_context_scope_headers(req_headers: dict[str, str]) -> None:
++        """Forward active MCP session and connection scope headers if present."""
++        from mcp.context import get_current_mcp_context  # noqa: PLC0415
++
++        ctx = get_current_mcp_context()
++        if ctx is None:
++            return
++        if ctx.session_id and "X-KB-MCP-Session" not in req_headers:
++            req_headers["X-KB-MCP-Session"] = ctx.session_id
++        scope = ctx.connection_scope
++        if scope is None:
++            return
++        if scope.workspace_slug or scope.workspace_id:
++            req_headers.setdefault(
++                "X-KB-Scope-Workspace", str(scope.workspace_slug or scope.workspace_id)
++            )
++        if scope.project_key or scope.project_id:
++            req_headers.setdefault("X-KB-Scope-Project", str(scope.project_key or scope.project_id))
++        if scope.is_global:
++            req_headers.setdefault("X-KB-Scope-Global", "true")
++
++    async def _build_request_headers(
++        self,
++        method: str,
++        path: str,
++        *,
++        subject_token: str | None,
++        mcp_session_id: str | None,
++        headers: dict[str, str] | None,
++    ) -> dict[str, str]:
++        """Assemble identity, CSRF, session, and scope headers for upstream requests."""
+         req_headers = dict(headers or {})
+         if subject_token:
+             req_headers["X-KB-Subject-Token"] = subject_token
+@@ -280,26 +476,31 @@ class KanbanApiClient:
+             req_headers["X-KB-MCP-Session"] = mcp_session_id
+ 
+         await self._ensure_csrf_token(req_headers, method, path)
++        self._apply_context_scope_headers(req_headers)
++        return req_headers
+ 
+-        # Forward resolved connection scope headers
+-        from mcp.context import get_current_mcp_context  # noqa: PLC0415
+-
+-        ctx = get_current_mcp_context()
+-        if ctx is not None:
+-            if ctx.session_id and "X-KB-MCP-Session" not in req_headers:
+-                req_headers["X-KB-MCP-Session"] = ctx.session_id
+-            if ctx.connection_scope is not None:
+-                scope = ctx.connection_scope
+-                if scope.workspace_slug or scope.workspace_id:
+-                    req_headers.setdefault(
+-                        "X-KB-Scope-Workspace", str(scope.workspace_slug or scope.workspace_id)
+-                    )
+-                if scope.project_key or scope.project_id:
+-                    req_headers.setdefault(
+-                        "X-KB-Scope-Project", str(scope.project_key or scope.project_id)
+-                    )
+-                if scope.is_global:
+-                    req_headers.setdefault("X-KB-Scope-Global", "true")
++    async def _execute_request(  # noqa: PLR0913
++        self,
++        method: str,
++        path: str,
++        *,
++        allow_internal: bool,
++        subject_token: str | None = None,
++        mcp_session_id: str | None = None,
++        json_data: object = None,
++        params: dict[str, Any] | None = None,
++        headers: dict[str, str] | None = None,
++        timeout_s: float | None = None,
++    ) -> object:
++        """Send authenticated internal request with path validation and error mapping."""
++        self._validate_request_path(path, allow_internal=allow_internal)
++        req_headers = await self._build_request_headers(
++            method,
++            path,
++            subject_token=subject_token,
++            mcp_session_id=mcp_session_id,
++            headers=headers,
++        )
+ 
+         try:
+             req = self._client.build_request(
+@@ -319,6 +520,7 @@ class KanbanApiClient:
+                     else httpx.USE_CLIENT_DEFAULT
+                 ),
+             )
++            self._verify_built_request(req, path, allow_internal=allow_internal)
+             if self.mode == "standalone_inprocess" and "x-kb-internal-auth" not in req.headers:
+                 req.headers["X-KB-Internal-Auth"] = create_internal_service_auth_header(
+                     principal="mcp-gateway",
+diff --git a/mcp/protocol.py b/mcp/protocol.py
+index b1625732..010a95cc 100644
+--- a/mcp/protocol.py
++++ b/mcp/protocol.py
+@@ -1060,7 +1060,7 @@ class McpProtocolHandler:
+         res_data: dict[str, Any] | None = None
+         if self.internal_client is not None:
+             try:
+-                raw_res = await self.internal_client.request(
++                raw_res = await self.internal_client.internal_request(
+                     "POST",
+                     "/internal/v1/mcp/introspect",
+                     json_data={
+@@ -1384,7 +1384,7 @@ class McpProtocolHandler:
+                     else:
+                         introspect_tool = "search_knowledge"
+                 try:
+-                    res_data = await self.internal_client.request(
++                    res_data = await self.internal_client.internal_request(
+                         "POST",
+                         "/internal/v1/mcp/introspect",
+                         json_data={
+diff --git a/mcp/surfaces/admin/manage_access_policies.py b/mcp/surfaces/admin/manage_access_policies.py
+index 29aa897e..ac471000 100644
+--- a/mcp/surfaces/admin/manage_access_policies.py
++++ b/mcp/surfaces/admin/manage_access_policies.py
+@@ -6,10 +6,10 @@ from __future__ import annotations
+ 
+ import logging
+ from typing import Any
+-from urllib.parse import quote
+ 
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.internal_client import encode_path_segment
+ from mcp.registry import Surface, ToolSpec
+ 
+ logger = logging.getLogger(__name__)
+@@ -205,8 +205,9 @@ async def manage_access_policies_tool(  # noqa: C901
+ 
+     # 1. inspect
+     if action == "inspect":
++        encoded_object_ref = encode_path_segment(object_ref, field_name="object")
+         manifest_data = await client.request(
+-            "GET", f"/api/v1/admin/acl-entries/{quote(str(object_ref).strip())}/manifest"
++            "GET", f"/api/v1/admin/acl-entries/{encoded_object_ref}/manifest"
+         )
+         if not isinstance(manifest_data, dict):
+             return {"object": object_ref}
+diff --git a/mcp/surfaces/agent/add_comment.py b/mcp/surfaces/agent/add_comment.py
+index 84324a23..5133d0c8 100644
+--- a/mcp/surfaces/agent/add_comment.py
++++ b/mcp/surfaces/agent/add_comment.py
+@@ -10,6 +10,7 @@ from kanban.security.push_protection import scan_text_for_secrets
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
++from mcp.internal_client import encode_path_segment
+ 
+ __all__ = [
+     "ADD_COMMENT_SCHEMA",
+@@ -130,7 +131,7 @@ async def add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
+ 
+     _validate_add_comment_arguments(arguments)
+ 
+-    identifier = str(arguments["identifier"]).strip()
++    identifier = encode_path_segment(arguments["identifier"], field_name="identifier")
+     body_markdown = str(arguments["body_markdown"])
+     reply_to = arguments.get("reply_to")
+     ack_mentions = bool(arguments.get("ack_mentions", False))
+diff --git a/mcp/surfaces/agent/complete_work.py b/mcp/surfaces/agent/complete_work.py
+index fa3b5f4b..0ac0b375 100644
+--- a/mcp/surfaces/agent/complete_work.py
++++ b/mcp/surfaces/agent/complete_work.py
+@@ -12,6 +12,7 @@ from kanban.security.push_protection import scan_text_for_secrets
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
++from mcp.internal_client import encode_path_segment
+ from mcp.lod import extract_issue_sequence
+ from mcp.surfaces.agent.proof import (
+     VERIFICATION_PROOF_SCHEMA,
+@@ -298,9 +299,10 @@ async def _complete_single(  # noqa: C901
+     if arguments.get("lease_action") is not None:
+         payload["lease_action"] = arguments["lease_action"]
+ 
++    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
+     resp_data = await active_client.request(
+         "POST",
+-        f"/api/v1/issues/{identifier}/complete-work",
++        f"/api/v1/issues/{encoded_identifier}/complete-work",
+         json_data=payload,
+         params={"wait": "true", "wait_timeout_ms": 75000},
+         timeout_s=85.0,
+diff --git a/mcp/surfaces/agent/create_ticket.py b/mcp/surfaces/agent/create_ticket.py
+index bd1c5d7b..67fb8557 100644
+--- a/mcp/surfaces/agent/create_ticket.py
++++ b/mcp/surfaces/agent/create_ticket.py
+@@ -10,6 +10,7 @@ from kanban.security.push_protection import scan_text_for_secrets
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
++from mcp.internal_client import encode_path_segment
+ from mcp.lod import extract_issue_sequence
+ from mcp.protocol import format_cli_example
+ from mcp.registry import Surface
+@@ -364,12 +365,13 @@ async def create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     project = project_arg.strip()
++    encoded_project = encode_path_segment(project, field_name="project")
+     payload = dict(arguments)
+     payload.pop("project", None)
+ 
+     res = await ctx.client.request(
+         "POST",
+-        f"/api/v1/projects/{project}/issue-trees",
++        f"/api/v1/projects/{encoded_project}/issue-trees",
+         json_data=payload,
+         subject_token=ctx.subject_token,
+         mcp_session_id=ctx.session_id,
+diff --git a/mcp/surfaces/agent/read_ticket.py b/mcp/surfaces/agent/read_ticket.py
+index 60453e52..c608b746 100644
+--- a/mcp/surfaces/agent/read_ticket.py
++++ b/mcp/surfaces/agent/read_ticket.py
+@@ -10,6 +10,7 @@ from kanban.security.scrubber import scrub_text
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
++from mcp.internal_client import encode_path_segment
+ from mcp.lod import Lod, _compact_access_manifest, extract_issue_sequence, parse_lod, project_issue
+ 
+ if TYPE_CHECKING:
+@@ -176,9 +177,10 @@ async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any]
+     if ctx.client is None:
+         return None
+     try:
++        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+         links_res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/objects/{issue_key}/links",
++            f"/api/v1/objects/{encoded_key}/links",
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+@@ -248,9 +250,10 @@ async def _load_comments(
+     if comments_limit <= 0 or ctx.client is None:
+         return []
+     try:
++        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+         comm_res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{issue_key}/comments",
++            f"/api/v1/issues/{encoded_key}/comments",
+             params={"limit": comments_limit},
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+@@ -308,9 +311,10 @@ async def _load_activity(issue_key: str, ctx: McpRequestContext) -> list[dict[st
+     if ctx.client is None:
+         return []
+     try:
++        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+         act_res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{issue_key}/activity",
++            f"/api/v1/issues/{encoded_key}/activity",
+             params={"limit": 50},
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+@@ -331,9 +335,10 @@ async def _load_workpad(issue_key: str, ctx: McpRequestContext) -> dict[str, Any
+     if ctx.client is None:
+         return None
+     try:
++        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+         res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{issue_key}/workpad",
++            f"/api/v1/issues/{encoded_key}/workpad",
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+@@ -383,10 +388,11 @@ async def _fetch_issue_data(
+     if ctx.client is None:
+         msg = "MCP request context client unavailable"
+         raise KbMcpError(McpErrorCode.INTERNAL, msg)
++    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
+     try:
+         issue_data = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{identifier}",
++            f"/api/v1/issues/{encoded_identifier}",
+             params=req_params or None,
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+diff --git a/mcp/surfaces/agent/transition_ticket.py b/mcp/surfaces/agent/transition_ticket.py
+index b7e6b180..17ea370a 100644
+--- a/mcp/surfaces/agent/transition_ticket.py
++++ b/mcp/surfaces/agent/transition_ticket.py
+@@ -11,6 +11,7 @@ from pydantic import ValidationError
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
++from mcp.internal_client import encode_path_segment
+ from mcp.lod import extract_issue_sequence
+ from mcp.surfaces.agent.proof import (
+     VERIFICATION_PROOF_SCHEMA,
+@@ -183,10 +184,11 @@ async def transition_ticket(  # noqa: C901
+     if arguments.get("lease_action") is not None:
+         payload["lease_action"] = arguments["lease_action"]
+ 
++    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
+     try:
+         resp_data = await active_client.request(
+             "POST",
+-            f"/api/v1/issues/{identifier}/transition",
++            f"/api/v1/issues/{encoded_identifier}/transition",
+             json_data=payload,
+             params={"wait": "true", "wait_timeout_ms": 75000},
+             timeout_s=85.0,
+diff --git a/mcp/surfaces/docs/search.py b/mcp/surfaces/docs/search.py
+index 0ed0d987..821b71ba 100644
+--- a/mcp/surfaces/docs/search.py
++++ b/mcp/surfaces/docs/search.py
+@@ -692,7 +692,10 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     if target_type in ("STICKY", "ALL"):
+         try:
+             stickies_resp = await active_client.request(
+-                "GET", f"/api/v1/stickies?limit={limit}", subject_token=active_token
++                "GET",
++                "/api/v1/stickies",
++                params={"limit": limit},
++                subject_token=active_token,
+             )
+             stickies_list = []
+             raw_items = (
+diff --git a/mcp/tests/agent/test_sec_mcp_001.py b/mcp/tests/agent/test_sec_mcp_001.py
+new file mode 100644
+index 00000000..16ffb15e
+--- /dev/null
++++ b/mcp/tests/agent/test_sec_mcp_001.py
+@@ -0,0 +1,550 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security & non-regression tests for KAN-808 (SEC-MCP-001: MCP path traversal & injection)."""
++
++from __future__ import annotations
++
++import uuid
++from types import SimpleNamespace
++from typing import Any, Literal
++from unittest.mock import AsyncMock, MagicMock
++
++import httpx
++import pytest
++from fastapi import FastAPI
++from starlette.requests import Request as StarletteRequest
++
++from kanban.api.internal.mcp_ephemeral import verify_mint_service_principal, verify_revoke_auth
++from kanban.api.problems import ProblemException
++from kanban.security.service_auth import create_internal_service_auth_header
++from mcp.auth import McpAuthMiddleware
++from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.help import build_help
++from mcp.internal_client import (
++    KanbanApiClient,
++    encode_hierarchical_path,
++    encode_path_segment,
++)
++from mcp.protocol import InMemorySessionStore
++from mcp.registry import Surface
++from mcp.settings import McpSettings
++from mcp.surfaces.admin.manage_access_policies import manage_access_policies_tool
++from mcp.surfaces.agent.create_ticket import create_ticket
++from mcp.surfaces.agent.read_ticket import read_ticket
++
++
++def _make_recording_client(
++    responses: dict[str, httpx.Response] | None = None,
++    *,
++    mode: str = "standalone_inprocess",
++    base_url: str | None = None,
++    api_token: str | None = None,
++) -> tuple[KanbanApiClient, list[httpx.Request]]:
++    """Build a KanbanApiClient backed by MockTransport that records every dispatched request."""
++    recorded: list[httpx.Request] = []
++    resp_map = responses or {}
++
++    def _handler(req: httpx.Request) -> httpx.Response:
++        recorded.append(req)
++        raw_path = req.url.raw_path.decode("ascii").split("?", 1)[0]
++        if raw_path == "/api/v1/auth/session":
++            return httpx.Response(200, json={"csrf_token": "csrf_test_tok"})
++        if raw_path in resp_map:
++            return resp_map[raw_path]
++        return httpx.Response(200, json={"ok": True, "path": raw_path})
++
++    settings_mode: Literal["mtls", "standalone_inprocess"] = (
++        "mtls" if mode == "mtls" else "standalone_inprocess"
++    )
++    settings = McpSettings(mode=settings_mode)
++    client = KanbanApiClient(
++        settings,
++        transport=httpx.MockTransport(_handler),
++        mode=mode,
++        base_url=base_url,
++        api_token=api_token,
++    )
++    return client, recorded
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_1_positive_authorized_workflows_non_regression() -> None:
++    """Case 1: Legitimate callers across all target modules succeed with unchanged behavior."""
++    assert encode_path_segment("KANBA", field_name="project") == "KANBA"
++    assert encode_path_segment("KAN-808", field_name="identifier") == "KAN-808"
++    assert encode_path_segment("@adam", field_name="object") == "%40adam"
++    assert encode_hierarchical_path("docs/arch/auth-studio") == "docs/arch/auth-studio"
++    assert encode_hierarchical_path("/docs/arch/auth-studio") == "docs/arch/auth-studio"
++
++    client, recorded = _make_recording_client(
++        {
++            "/api/v1/projects/KAN/issue-trees": httpx.Response(
++                200,
++                json={
++                    "created": 1,
++                    "root": {
++                        "key": "KAN-42",
++                        "summary": "Legit ticket",
++                        "state": "Backlog",
++                        "priority": "medium",
++                    },
++                    "children": [],
++                },
++            ),
++            "/api/v1/issues/KAN-42": httpx.Response(
++                200,
++                json={
++                    "key": "KAN-42",
++                    "summary": "Legit ticket",
++                    "state": {"name": "Backlog", "state_group": "backlog"},
++                    "priority": {"slug": "medium"},
++                    "description_markdown": "Safe body",
++                    "labels": [],
++                    "assignees": [],
++                    "etag": "etag-42",
++                    "access": "Project",
++                },
++            ),
++            "/api/v1/objects/KAN-42/links": httpx.Response(
++                200, json={"outbound": [], "inbound": []}
++            ),
++            "/api/v1/issues/KAN-42/comments": httpx.Response(200, json={"items": []}),
++            "/api/v1/issues/KAN-42/activity": httpx.Response(200, json={"items": []}),
++            "/api/v1/issues/KAN-42/workpad": httpx.Response(200, json={"body_markdown": "pad"}),
++            "/api/v1/resolve": httpx.Response(200, json={"key": "KAN"}),
++            "/api/v1/projects/KAN": httpx.Response(
++                200,
++                json={"key": "KAN", "states": ["Backlog", "Done"], "priorities": ["high"]},
++            ),
++            "/api/v1/admin/acl-entries/KAN-42/manifest": httpx.Response(
++                200,
++                json={
++                    "inherited_scope": {"project_key": "KAN"},
++                    "users": [],
++                    "groups": [],
++                    "agents": [],
++                    "deny_overrides": [],
++                },
++            ),
++            "/internal/v1/mcp/introspect": httpx.Response(
++                200,
++                json={"active": True, "surface": "agent"},
++            ),
++        }
++    )
++
++    intro = await client.internal_request(
++        "POST",
++        "/internal/v1/mcp/introspect",
++        json_data={"token": "kb_agt_test", "surface": "agent"},
++    )
++    assert intro == {"active": True, "surface": "agent"}
++
++    ctx_token = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=client,
++            subject_token="kb_agt_subject",  # noqa: S106
++            session_id="sess-1",
++            caller_scopes=frozenset({"admin:read", "admin:write"}),
++        )
++    )
++    try:
++        created = await create_ticket({"project": "KAN", "summary": "Legit ticket"})
++        assert created["created"] == 1
++        assert created["root"]["key"] == "KAN-42"
++
++        read_res = await read_ticket({"identifier": "KAN-42", "lod": "full"})
++        assert read_res["key"] == "KAN-42"
++        assert read_res["workpad"] == {"body_markdown": "pad"}
++
++        help_res = await build_help("create_ticket", project="KAN", client=client)
++        assert help_res["project"] == "KAN"
++        assert help_res["states"] == ["Backlog", "Done"]
++
++        acl_res = await manage_access_policies_tool({"action": "inspect", "object": "KAN-42"})
++        assert acl_res["object"] == "KAN-42"
++        assert acl_res["inherited_scope"] == "Project: KAN"
++    finally:
++        reset_current_mcp_context(ctx_token)
++        await client.aclose()
++
++    signed_paths = [r.url.path for r in recorded if "x-kb-internal-auth" in r.headers]
++    assert "/internal/v1/mcp/introspect" in signed_paths
++    assert "/api/v1/projects/KAN/issue-trees" in signed_paths
++    assert "/api/v1/issues/KAN-42" in signed_paths
++    assert "/api/v1/admin/acl-entries/KAN-42/manifest" in signed_paths
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (SEC-MCP-001 Negative Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_2a_internal_client_path_validation_blocks_traversal() -> None:
++    """Case 2a: KanbanApiClient rejects traversal, //, ?, #, controls, and /internal/*."""
++    client, recorded = _make_recording_client()
++
++    hostile_paths = [
++        "",
++        "api/v1/issues/KAN-1",
++        "/api/v1/projects/../../internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke",
++        "/api/v1/projects/%2e%2e/%2e%2e/internal/v1/mcp/introspect",
++        "/api/v1/projects/%2E%2E/issue-trees",
++        "/api/v1//admin/auth-cards",
++        "//evil.example.com/api/v1/issues",
++        "/api/v1/issues/KAN-1?admin=true",
++        "/api/v1/issues/KAN-1#fragment",
++        "/api/v1/issues/KAN-1\\..\\admin",
++        "/api/v1/issues/KAN-1\x00evil",
++        "/api/v1/issues/KAN-1\r\nX-Injected: 1",
++        "/api/v1/issues/KAN-1%00evil",
++        "/internal/v1/mcp/introspect",
++        "/internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke",
++        "/internal",
++        "/%69nternal/v1/mcp/introspect",
++    ]
++    for bad_path in hostile_paths:
++        with pytest.raises(KbMcpError) as exc_info:
++            await client.request("POST", bad_path, json_data={})
++        assert exc_info.value.code == McpErrorCode.VALIDATION_FAILED, f"Failed for {bad_path!r}"
++
++    for disallowed_internal in (
++        "/internal/v1/mcp/ephemeral-tokens",
++        "/internal/v1/mcp/ephemeral-tokens/by-execution/01930000-0000-7000-8000-000000000001/revoke",
++        "/internal/mcp/introspect",
++        "/internal/v1/mcp/introspect/../ephemeral-tokens",
++    ):
++        with pytest.raises(KbMcpError) as exc_int:
++            await client.internal_request("POST", disallowed_internal, json_data={})
++        assert exc_int.value.code == McpErrorCode.VALIDATION_FAILED
++
++    assert recorded == []
++
++    bad_req_origin = httpx.Request("GET", "https://evil.example.com/api/v1/issues/KAN-1")
++    with pytest.raises(KbMcpError) as exc_origin:
++        client._verify_built_request(  # noqa: SLF001
++            bad_req_origin, "/api/v1/issues/KAN-1", allow_internal=False
++        )
++    assert exc_origin.value.code == McpErrorCode.VALIDATION_FAILED
++
++    bad_req_frag = httpx.Request("GET", "http://localhost/api/v1/issues/KAN-1#frag")
++    with pytest.raises(KbMcpError) as exc_frag:
++        client._verify_built_request(  # noqa: SLF001
++            bad_req_frag, "/api/v1/issues/KAN-1", allow_internal=False
++        )
++    assert exc_frag.value.code == McpErrorCode.VALIDATION_FAILED
++
++    bad_req_norm = httpx.Request("GET", "http://localhost/api/v1/other")
++    with pytest.raises(KbMcpError) as exc_norm:
++        client._verify_built_request(  # noqa: SLF001
++            bad_req_norm, "/api/v1/issues/KAN-1", allow_internal=False
++        )
++    assert exc_norm.value.code == McpErrorCode.VALIDATION_FAILED
++
++    bad_req_non_ascii = SimpleNamespace(
++        url=SimpleNamespace(
++            scheme="http",
++            host="localhost",
++            port=None,
++            raw_path=b"/api/v1/issues/\xff",
++            path="/api/v1/issues/KAN-1",
++            fragment="",
++        )
++    )
++    with pytest.raises(KbMcpError) as exc_ascii:
++        client._verify_built_request(  # noqa: SLF001
++            bad_req_non_ascii,  # type: ignore[arg-type]
++            "/api/v1/issues/KAN-1",
++            allow_internal=False,
++        )
++    assert exc_ascii.value.code == McpErrorCode.VALIDATION_FAILED
++
++    bad_req_internal = httpx.Request("POST", "http://localhost/internal/v1/mcp/introspect")
++    with pytest.raises(KbMcpError) as exc_blk_int:
++        client._verify_built_request(  # noqa: SLF001
++            bad_req_internal, "/internal/v1/mcp/introspect", allow_internal=False
++        )
++    assert exc_blk_int.value.code == McpErrorCode.VALIDATION_FAILED
++    await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_case_2b_tool_handlers_encode_and_reject_traversal() -> None:
++    """Case 2b: Tool handlers reject traversal fail-closed and encode ?, #, / with safe=''."""
++    client, recorded = _make_recording_client()
++    ctx_token = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=client,
++            subject_token="kb_agt_subject",  # noqa: S106
++            session_id="sess-sec",
++            caller_scopes=frozenset({"admin:read", "admin:write"}),
++        )
++    )
++    try:
++        for bad_proj in (
++            "../../internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke#",
++            "..",
++            ".",
++            "KAN\x00evil",
++        ):
++            with pytest.raises(KbMcpError) as exc_ct:
++                await create_ticket({"project": bad_proj, "summary": "Exploit"})
++            assert exc_ct.value.code == McpErrorCode.VALIDATION_FAILED
++
++        for bad_id in ("../../internal/v1/mcp/introspect", "..", "KAN\x7f"):
++            with pytest.raises(KbMcpError) as exc_rt:
++                await read_ticket({"identifier": bad_id})
++            assert exc_rt.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_acl:
++            await manage_access_policies_tool(
++                {"action": "inspect", "object": "../../internal/v1/mcp/introspect"}
++            )
++        assert exc_acl.value.code == McpErrorCode.VALIDATION_FAILED
++        assert recorded == []
++
++        ct_enc = await create_ticket({"project": "KAN?admin=1#frag", "summary": "Encoded test"})
++        assert ct_enc["created"] == 1
++        await read_ticket({"identifier": "KAN-1?secret=1#frag", "lod": "summary"})
++        await read_ticket({"identifier": "KAN-1/comments", "lod": "summary"})
++        await manage_access_policies_tool({"action": "inspect", "object": "docs/arch/auth?x=1#y"})
++        help_bad = await build_help(
++            "create_ticket",
++            project="../../internal/v1/mcp/introspect",
++            client=client,
++        )
++        assert help_bad["tool"] == "create_ticket"
++    finally:
++        reset_current_mcp_context(ctx_token)
++        await client.aclose()
++
++    raw_paths = [req.url.raw_path for req in recorded]
++    assert b"/api/v1/projects/KAN%3Fadmin%3D1%23frag/issue-trees" in raw_paths
++    assert b"/api/v1/issues/KAN-1%3Fsecret%3D1%23frag" in raw_paths
++    assert b"/api/v1/issues/KAN-1%2Fcomments" in raw_paths
++    assert b"/api/v1/admin/acl-entries/docs%2Farch%2Fauth%3Fx%3D1%23y/manifest" in raw_paths
++    assert all(req.url.query == b"" or req.url.path == "/api/v1/resolve" for req in recorded)
++    assert all(req.url.fragment == "" for req in recorded)
++    assert not any("/internal/" in req.url.path for req in recorded)
++    assert not any("/projects/.." in req.url.path for req in recorded)
++
++
++@pytest.mark.asyncio
++async def test_case_2c_verify_revoke_auth_blocks_mcp_gateway() -> None:
++    """Case 2c: verify_revoke_auth in mcp_ephemeral.py rejects mcp-gateway with HTTP 403."""
++    exec_id = uuid.uuid4()
++    revoke_path = f"/internal/v1/mcp/ephemeral-tokens/by-execution/{exec_id}/revoke"
++    mint_path = "/internal/v1/mcp/ephemeral-tokens"
++
++    async def _build_req(path: str, principal: str) -> StarletteRequest:
++        auth_hdr = create_internal_service_auth_header(
++            principal=principal,
++            method="POST",
++            path=path,
++            body_bytes=b"",
++        )
++        scope: dict[str, Any] = {
++            "type": "http",
++            "method": "POST",
++            "path": path,
++            "headers": [(b"x-kb-internal-auth", auth_hdr.encode("ascii"))],
++        }
++
++        async def _receive() -> dict[str, Any]:
++            return {"type": "http.request", "body": b"", "more_body": False}
++
++        return StarletteRequest(scope, _receive)
++
++    gw_revoke_req = await _build_req(revoke_path, "mcp-gateway")
++    with pytest.raises(ProblemException) as exc_rev:
++        await verify_revoke_auth(gw_revoke_req)
++    assert exc_rev.value.status == 403
++
++    gw_mint_req = await _build_req(mint_path, "mcp-gateway")
++    with pytest.raises(ProblemException) as exc_mint:
++        await verify_mint_service_principal(gw_mint_req)
++    assert exc_mint.value.status == 403
++
++    for allowed_principal in ("agent-runtime", "kanban-api"):
++        ok_req = await _build_req(revoke_path, allowed_principal)
++        await verify_revoke_auth(ok_req)
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_3_mode_compatibility_parity() -> None:
++    """Case 3: standalone_inprocess, cli_remote, and mtls modes share identical path guards."""
++    for mode, base_url, token in (
++        ("standalone_inprocess", None, None),
++        ("cli_remote", "http://localhost:8080", "kb_cli_token"),
++        ("mtls", None, None),
++    ):
++        client, recorded = _make_recording_client(mode=mode, base_url=base_url, api_token=token)
++        try:
++            res = await client.request("GET", "/api/v1/projects/KANBA")
++            assert isinstance(res, dict)
++            assert res["path"] == "/api/v1/projects/KANBA"
++
++            with pytest.raises(KbMcpError) as exc_trav:
++                await client.request("GET", "/api/v1/projects/../internal/v1/mcp/introspect")
++            assert exc_trav.value.code == McpErrorCode.VALIDATION_FAILED
++
++            with pytest.raises(KbMcpError) as exc_int:
++                await client.request("POST", "/internal/v1/mcp/introspect", json_data={})
++            assert exc_int.value.code == McpErrorCode.VALIDATION_FAILED
++        finally:
++            await client.aclose()
++
++        assert len(recorded) == 1
++
++    dummy_app = FastAPI()
++    settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
++    failing_client, _ = _make_recording_client()
++    failing_client.internal_request = AsyncMock(  # type: ignore[method-assign]
++        side_effect=KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, "introspect down")
++    )
++    mw = McpAuthMiddleware(
++        dummy_app,
++        surface=Surface.AGENT,
++        internal_client=failing_client,
++        settings=settings,
++    )
++    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mw), base_url="http://t") as hc:
++        resp = await hc.post(
++            "/mcp/agent",
++            headers={"Authorization": "Bearer kb_agt_dummy_tok_for_sec_mcp_001"},
++            json={},
++        )
++        assert resp.status_code == 401
++    await failing_client.aclose()
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_4_boundary_and_validation_limits() -> None:
++    """Case 4: Empty/malformed inputs, hierarchical path guards, and edge branches fail closed."""
++    for empty_val in ("", "   ", None):
++        with pytest.raises(KbMcpError) as exc_empty:
++            encode_path_segment(empty_val, field_name="project")
++        assert exc_empty.value.code == McpErrorCode.VALIDATION_FAILED
++
++    for bad_hier in (
++        "",
++        "/",
++        "docs//secret",
++        "docs/a/../b",
++        "docs/.",
++        "docs/..",
++        "docs/page?q=1",
++        "docs/page#frag",
++        "docs/page\\x",
++        "docs/page\x00",
++        "docs/",
++    ):
++        with pytest.raises(KbMcpError) as exc_hier:
++            encode_hierarchical_path(bad_hier, field_name="identifier")
++        assert exc_hier.value.code == McpErrorCode.VALIDATION_FAILED
++
++    client, _ = _make_recording_client(
++        {"/api/v1/admin/acl-entries/KAN-1/manifest": httpx.Response(200, json=["not-a-dict"])}
++    )
++    ctx_token = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_agt_admin",  # noqa: S106
++            session_id="sess-bnd",
++            caller_scopes=frozenset({"admin:read", "admin:write"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_no_act:
++            await manage_access_policies_tool({})
++        assert exc_no_act.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_bad_act:
++            await manage_access_policies_tool({"action": "bogus"})
++        assert exc_bad_act.value.code == McpErrorCode.VALIDATION_FAILED
++
++        non_dict_res = await manage_access_policies_tool({"action": "inspect", "object": "KAN-1"})
++        assert non_dict_res == {"object": "KAN-1"}
++    finally:
++        reset_current_mcp_context(ctx_token)
++        await client.aclose()
++
++    ok_client, _ = _make_recording_client()
++    ok_req = httpx.Request("POST", "http://localhost/internal/v1/mcp/introspect")
++    ok_client._verify_built_request(  # noqa: SLF001
++        ok_req, "/internal/v1/mcp/introspect", allow_internal=True
++    )
++    await ok_client.aclose()
++
++    dummy = MagicMock()
++    assert dummy is not None
++
++    # Auth middleware edge branches: empty bearer token & allowed_workspace_ids/project_ids
++    ok_intro_client, _ = _make_recording_client(
++        {
++            "/internal/v1/mcp/introspect": httpx.Response(
++                200,
++                json={
++                    "active": True,
++                    "scopes": ["agent:read"],
++                    "allowed_workspace_ids": [str(uuid.uuid4())],
++                    "allowed_project_ids": [str(uuid.uuid4())],
++                },
++            )
++        }
++    )
++    ok_app = FastAPI()
++
++    @ok_app.post("/mcp/agent")
++    async def _ok_endpoint() -> dict[str, str]:
++        return {"status": "ok"}
++
++    ok_mw = McpAuthMiddleware(
++        ok_app,
++        surface=Surface.AGENT,
++        internal_client=ok_intro_client,
++        settings=McpSettings(mode="standalone_inprocess", auth_enabled=True),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=ok_mw), base_url="http://t"
++    ) as hc:
++        empty_tok_resp = await hc.post(
++            "/mcp/agent",
++            headers={"Authorization": "Bearer   "},
++            json={},
++        )
++        assert empty_tok_resp.status_code == 401
++
++        good_tok_resp = await hc.post(
++            "/mcp/agent",
++            headers={"Authorization": "Bearer kb_agt_valid_scope_ids_test"},
++            json={},
++        )
++        assert good_tok_resp.status_code == 200
++    await ok_intro_client.aclose()
++
++    # InMemorySessionStore stateless ID decoding boundary checks
++    store = InMemorySessionStore()
++    assert store.get_session("mcss1.onlyonepart") is None
++    assert store.get_session("mcss1..sig") is None
++    assert store.get_session("mcss1.abc.") is None
+diff --git a/mcp/tests/test_auth.py b/mcp/tests/test_auth.py
+index a3ab3d71..3e9f3077 100644
+--- a/mcp/tests/test_auth.py
++++ b/mcp/tests/test_auth.py
+@@ -629,7 +629,7 @@ async def test_upstream_introspection_error_paths() -> None:
+     client_mismatch = KanbanApiClient(
+         settings, transport=httpx.MockTransport(lambda _: httpx.Response(200))
+     )
+-    client_mismatch.request = mock_mismatch  # type: ignore[method-assign]
++    client_mismatch.internal_request = mock_mismatch  # type: ignore[method-assign]
+     mw1 = McpAuthMiddleware(
+         app, surface=Surface.AGENT, internal_client=client_mismatch, settings=settings
+     )
+@@ -647,7 +647,7 @@ async def test_upstream_introspection_error_paths() -> None:
+     client_exc = KanbanApiClient(
+         settings, transport=httpx.MockTransport(lambda _: httpx.Response(200))
+     )
+-    client_exc.request = mock_exc  # type: ignore[method-assign]
++    client_exc.internal_request = mock_exc  # type: ignore[method-assign]
+     mw2 = McpAuthMiddleware(
+         app, surface=Surface.AGENT, internal_client=client_exc, settings=settings
+     )
+diff --git a/mcp/tests/test_protocol.py b/mcp/tests/test_protocol.py
+index 87e2b514..738d7c35 100644
+--- a/mcp/tests/test_protocol.py
++++ b/mcp/tests/test_protocol.py
+@@ -855,7 +855,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
+     docs_registry = ToolRegistry(Surface.DOCS)
+     docs_registry.register(ToolSpec("search", "Search tool", {}, Surface.DOCS, lambda _args: {}))
+     mock_client = MagicMock()
+-    mock_client.request = AsyncMock(side_effect=RuntimeError("internal err"))
++    mock_client.internal_request = AsyncMock(side_effect=RuntimeError("internal err"))
+     handler_eph = McpProtocolHandler(
+         Surface.DOCS,
+         docs_registry,
+@@ -877,7 +877,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
+     )
+     assert "UPSTREAM_UNAVAILABLE" in str(res_eph_err.body)
+ 
+-    mock_client.request = AsyncMock(
++    mock_client.internal_request = AsyncMock(
+         return_value={"active": False, "reason": "EPHEMERAL_TOOL_FORBIDDEN"}
+     )
+     res_eph_forb = await handler_eph._dispatch_method(
+@@ -885,7 +885,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
+     )
+     assert "EPHEMERAL_TOOL_FORBIDDEN" in str(res_eph_forb.body)
+ 
+-    mock_client.request = AsyncMock(
++    mock_client.internal_request = AsyncMock(
+         return_value={"active": False, "reason": "TOKEN_EXPIRED_OR_REVOKED"}
+     )
+     res_eph_exp = await handler_eph._dispatch_method(
+@@ -893,14 +893,14 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
+     )
+     assert "TOKEN_EXPIRED_OR_REVOKED" in str(res_eph_exp.body)
+ 
+-    mock_client.request = AsyncMock(return_value={"active": False, "reason": "OTHER"})
++    mock_client.internal_request = AsyncMock(return_value={"active": False, "reason": "OTHER"})
+     res_eph_oth = await handler_eph._dispatch_method(
+         "tools/call", 11, {"name": "search", "arguments": {}}, auth_context=eph_auth
+     )
+     assert "UNAUTHENTICATED" in str(res_eph_oth.body)
+ 
+     eph_read_doc = replace(eph_auth, allowed_tools=frozenset({"read_doc"}))
+-    mock_client.request = AsyncMock(return_value={"active": True})
++    mock_client.internal_request = AsyncMock(return_value={"active": True})
+     await handler_eph._dispatch_method(
+         "tools/call", 12, {"name": "search", "arguments": {}}, auth_context=eph_read_doc
+     )
+@@ -1044,7 +1044,7 @@ async def test_case_13_protocol_coverage_exhaustion() -> None:
+ 
+     # 5. Ephemeral budget exceeded branch
+     mock_client = MagicMock()
+-    mock_client.request = AsyncMock(
++    mock_client.internal_request = AsyncMock(
+         return_value={
+             "active": False,
+             "reason": "EPHEMERAL_CALL_BUDGET_EXCEEDED",

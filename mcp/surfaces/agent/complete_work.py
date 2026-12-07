@@ -12,6 +12,7 @@ from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import extract_issue_sequence
 from mcp.surfaces.agent.proof import (
     VERIFICATION_PROOF_SCHEMA,
@@ -298,9 +299,10 @@ async def _complete_single(  # noqa: C901
     if arguments.get("lease_action") is not None:
         payload["lease_action"] = arguments["lease_action"]
 
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
     resp_data = await active_client.request(
         "POST",
-        f"/api/v1/issues/{identifier}/complete-work",
+        f"/api/v1/issues/{encoded_identifier}/complete-work",
         json_data=payload,
         params={"wait": "true", "wait_timeout_ms": 75000},
         timeout_s=85.0,

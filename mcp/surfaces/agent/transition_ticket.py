@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import extract_issue_sequence
 from mcp.surfaces.agent.proof import (
     VERIFICATION_PROOF_SCHEMA,
@@ -183,10 +184,11 @@ async def transition_ticket(  # noqa: C901
     if arguments.get("lease_action") is not None:
         payload["lease_action"] = arguments["lease_action"]
 
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier")
     try:
         resp_data = await active_client.request(
             "POST",
-            f"/api/v1/issues/{identifier}/transition",
+            f"/api/v1/issues/{encoded_identifier}/transition",
             json_data=payload,
             params={"wait": "true", "wait_timeout_ms": 75000},
             timeout_s=85.0,

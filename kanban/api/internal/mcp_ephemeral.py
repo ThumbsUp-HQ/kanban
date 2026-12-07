@@ -73,11 +73,14 @@ async def verify_mint_service_principal(request: Request) -> None:
 
 
 async def verify_revoke_auth(request: Request) -> None:
-    """Enforce verified internal service authentication for token revocation."""
+    """Enforce verified internal service authentication for token revocation.
+
+    mcp-gateway is strictly forbidden (HTTP 403), matching mint authorization.
+    """
     body_bytes = await request.body()
     verify_internal_service_auth(
         request,
-        allowed_principals=("agent-runtime", "kanban-api", "mcp-gateway"),
+        allowed_principals=("agent-runtime", "kanban-api"),
         body_bytes=body_bytes,
     )
 

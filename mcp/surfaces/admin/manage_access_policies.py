@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import quote
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -205,8 +205,9 @@ async def manage_access_policies_tool(  # noqa: C901
 
     # 1. inspect
     if action == "inspect":
+        encoded_object_ref = encode_path_segment(object_ref, field_name="object")
         manifest_data = await client.request(
-            "GET", f"/api/v1/admin/acl-entries/{quote(str(object_ref).strip())}/manifest"
+            "GET", f"/api/v1/admin/acl-entries/{encoded_object_ref}/manifest"
         )
         if not isinstance(manifest_data, dict):
             return {"object": object_ref}

@@ -10,6 +10,7 @@ from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import extract_issue_sequence
 from mcp.protocol import format_cli_example
 from mcp.registry import Surface
@@ -364,12 +365,13 @@ async def create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     project = project_arg.strip()
+    encoded_project = encode_path_segment(project, field_name="project")
     payload = dict(arguments)
     payload.pop("project", None)
 
     res = await ctx.client.request(
         "POST",
-        f"/api/v1/projects/{project}/issue-trees",
+        f"/api/v1/projects/{encoded_project}/issue-trees",
         json_data=payload,
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,

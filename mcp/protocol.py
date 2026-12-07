@@ -1060,7 +1060,7 @@ class McpProtocolHandler:
         res_data: dict[str, Any] | None = None
         if self.internal_client is not None:
             try:
-                raw_res = await self.internal_client.request(
+                raw_res = await self.internal_client.internal_request(
                     "POST",
                     "/internal/v1/mcp/introspect",
                     json_data={
@@ -1384,7 +1384,7 @@ class McpProtocolHandler:
                     else:
                         introspect_tool = "search_knowledge"
                 try:
-                    res_data = await self.internal_client.request(
+                    res_data = await self.internal_client.internal_request(
                         "POST",
                         "/internal/v1/mcp/introspect",
                         json_data={

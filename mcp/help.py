@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from mcp.errors import KbMcpError
+from mcp.internal_client import encode_path_segment
 
 if TYPE_CHECKING:
     from mcp.internal_client import KanbanApiClient
@@ -122,9 +123,10 @@ async def _resolve_live_metadata(
         _logger.debug("Failed to resolve project key for JIT help: %s", exc)
 
     try:
+        encoded_proj_key = encode_path_segment(proj_key, field_name="project")
         fetched = await client.request(
             "GET",
-            f"/api/v1/projects/{proj_key}",
+            f"/api/v1/projects/{encoded_proj_key}",
             subject_token=subject_token,
             mcp_session_id=mcp_session_id,
         )

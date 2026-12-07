@@ -636,7 +636,7 @@ class McpAuthMiddleware:
                 return
 
             try:
-                res_data = await client.request(
+                res_data = await client.internal_request(
                     "POST",
                     "/internal/v1/mcp/introspect",
                     json_data={"token": token, "surface": surface.value},
