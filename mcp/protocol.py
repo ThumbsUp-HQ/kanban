@@ -189,8 +189,10 @@ def _resolve_mcp_session_hmac_key() -> bytes:
         # CASCADING CONTRACT [CRYP-03]: Purpose "mcp/session-v1" registered in storage_contracts.py
         return derive_subkey(km.session_hmac_key, "mcp/session-v1")
     except (KeyMaterialError, OSError, ValueError):
-        env_session = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
-            "KB_SESSION_HMAC_KEY_B64"
+        env_session = (
+            os.environ.get("KANBAN_SESSION_HMAC_KEY")
+            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
+            or os.environ.get("KB_SESSION_HMAC_KEY")
         )
         if env_session:
             from kanban.security.keys import KeyMaterialError, derive_subkey  # noqa: PLC0415
@@ -475,12 +477,43 @@ class McpProtocolHandler:
         self.session_store: Final[SessionStore] = session_store
         self.settings: Final[McpSettings] = settings
         self.internal_client: Final[KanbanApiClient | None] = internal_client
+        self._fallback_rate_limit_hmac_key: bytes | None = None
+
+    def _resolve_rate_limit_hmac_key(self, request: Request) -> bytes:
+        """Resolve key material or HKDF-derived session HMAC key for rate-limit bucketing."""
+        km = (
+            getattr(request.app.state, "key_material", None)
+            if hasattr(request, "app") and hasattr(request.app, "state")
+            else None
+        )
+        hmac_k = getattr(km, "session_hmac_key", None) if km else None
+        if isinstance(hmac_k, bytes) and hmac_k:
+            return hmac_k
+
+        from kanban.security.keys import KeyMaterialError, load_key_material  # noqa: PLC0415
+
+        with contextlib.suppress(KeyMaterialError, OSError, ValueError):
+            return load_key_material().session_hmac_key
+
+        env_session = (
+            os.environ.get("KANBAN_SESSION_HMAC_KEY")
+            or os.environ.get("KB_SESSION_HMAC_KEY")
+            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
+        )
+        if env_session:
+            return _resolve_mcp_session_hmac_key()
+
+        if self._fallback_rate_limit_hmac_key is None:
+            self._fallback_rate_limit_hmac_key = _resolve_mcp_session_hmac_key()
+        return self._fallback_rate_limit_hmac_key
 
     def _check_request_preconditions(self, request: Request) -> Response | None:
         """Validate HTTP method, DNS-rebinding origin, and protocol version header."""
-        origin = request.headers.get("origin")
-        if origin and self.settings.allowed_origins and origin not in self.settings.allowed_origins:
-            return Response("Forbidden Origin", status_code=403)
+        if "origin" in request.headers:
+            origin = request.headers["origin"].strip()
+            allowed = {o.strip() for o in self.settings.allowed_origins if o.strip()}
+            if not origin or origin not in allowed:
+                return Response("Forbidden Origin", status_code=403)
 
         if request.method == "HEAD":
             return Response(
@@ -716,17 +749,7 @@ class McpProtocolHandler:
                     or session_id
                     or (request.client.host if request.client else "unknown")
                 )
-                km = (
-                    getattr(request.app.state, "key_material", None)
-                    if hasattr(request, "app") and hasattr(request.app, "state")
-                    else None
-                )
-                hmac_k = getattr(km, "session_hmac_key", None) if km else None
-                if hmac_k is None and not (
-                    os.environ.get("KANBAN_SESSION_HMAC_KEY")
-                    or os.environ.get("KB_SESSION_HMAC_KEY")
-                ):
-                    hmac_k = b"\x01" * 32
+                hmac_k = self._resolve_rate_limit_hmac_key(request)
                 rl_key = make_key(MCP_TOOLS_CALL_RATE_LIMIT, key_id, session_hmac_key=hmac_k)
                 try:
                     rl_decision = await active_limiter.hit(MCP_TOOLS_CALL_RATE_LIMIT, rl_key)

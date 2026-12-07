@@ -1,0 +1,676 @@
+diff --git a/mcp/app.py b/mcp/app.py
+index 4de8b318..2f2b909e 100644
+--- a/mcp/app.py
++++ b/mcp/app.py
+@@ -3,12 +3,15 @@
+ 
+ from __future__ import annotations
+ 
++import time
++from collections import OrderedDict, deque
+ from typing import TYPE_CHECKING, Final
+ 
+ from starlette.applications import Starlette
+ from starlette.routing import Mount, Route
+ 
+ from kanban.logging import configure_logging
++from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
+ from mcp.auth import McpAuthMiddleware
+ from mcp.internal_client import KanbanApiClient
+ from mcp.metadata import protected_resource_metadata_endpoint
+@@ -24,10 +27,78 @@ if TYPE_CHECKING:
+     from starlette.types import ASGIApp
+ 
+ __all__ = [
++    "InMemorySlidingWindowRateLimiter",
+     "create_mcp_app",
+ ]
+ 
+ 
++class InMemorySlidingWindowRateLimiter:
++    """Bounded in-memory sliding-window RateLimiter for standalone MCP deployments."""
++
++    def __init__(self, *, max_keys: int = 10_000) -> None:
++        """Initialize sliding-window hit map with bounded key capacity."""
++        self._max_keys: Final[int] = max_keys
++        self._hits: OrderedDict[tuple[str, bytes], deque[float]] = OrderedDict()
++
++    async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
++        """Record a hit for `(policy.name, key)` and enforce `policy.limit` per window."""
++        now = time.monotonic()
++        cutoff = now - float(policy.window_seconds)
++        bucket_key = (policy.name, key)
++        bucket = self._hits.get(bucket_key)
++        if bucket is None:
++            if len(self._hits) >= self._max_keys:
++                self._hits.popitem(last=False)
++            bucket = deque()
++            self._hits[bucket_key] = bucket
++        else:
++            self._hits.move_to_end(bucket_key)
++
++        while bucket and bucket[0] <= cutoff:
++            bucket.popleft()
++
++        if len(bucket) >= policy.limit:
++            oldest = bucket[0]
++            retry_after = max(1, int((oldest + float(policy.window_seconds)) - now) + 1)
++            return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=retry_after)
++
++        bucket.append(now)
++        remaining = max(0, policy.limit - len(bucket))
++        return RateLimitDecision(allowed=True, remaining=remaining, retry_after_seconds=0)
++
++    async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
++        """Clear sliding-window bucket state for `(policy.name, key)`."""
++        self._hits.pop((policy.name, key), None)
++
++
++def _resolve_default_rate_limiter(
++    kanban_app: ASGIApp | None,
++    override: RateLimiter | None,
++) -> RateLimiter:
++    """Resolve RateLimiter from explicit override, kanban_app state/backends, or memory."""
++    if override is not None:
++        return override
++
++    kb_state = getattr(kanban_app, "state", None)
++    if kb_state is not None:
++        existing = getattr(kb_state, "rate_limiter", None)
++        if existing is not None:
++            return existing  # type: ignore[no-any-return]
++        sf_obj = getattr(kb_state, "session_factory", None)
++        engine = (
++            (getattr(sf_obj, "engine", None) or getattr(sf_obj, "_engine", None))
++            if sf_obj is not None
++            else None
++        )
++        valkey_client = getattr(kb_state, "valkey_client", None)
++        if engine is not None or valkey_client is not None:
++            from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
++
++            return build_rate_limiter(kb_state, engine=engine, valkey_client=valkey_client)
++
++    return InMemorySlidingWindowRateLimiter()
++
++
+ def _build_surface_sub_app(
+     handler: McpProtocolHandler,
+ ) -> Starlette:
+@@ -77,6 +148,7 @@ def create_mcp_app(  # noqa: PLR0913
+     agent_registry: ToolRegistry | None = None,
+     docs_registry: ToolRegistry | None = None,
+     admin_registry: ToolRegistry | None = None,
++    rate_limiter: RateLimiter | None = None,
+ ) -> Starlette:
+     """Construct Starlette application mounting exactly 3 isolated MCP surfaces.
+ 
+@@ -272,9 +344,14 @@ def create_mcp_app(  # noqa: PLR0913
+     app.router.redirect_slashes = False
+ 
+     # Attach references to app state
++    active_rate_limiter = _resolve_default_rate_limiter(active_kanban_app, rate_limiter)
+     app.state.settings = active_settings
+     app.state.session_store = session_store
+     app.state.internal_client = active_internal_client
++    app.state.rate_limiter = active_rate_limiter
++    agent_app.state.rate_limiter = active_rate_limiter
++    docs_app.state.rate_limiter = active_rate_limiter
++    admin_app.state.rate_limiter = active_rate_limiter
+     app.state.agent_registry = active_agent_reg
+     app.state.docs_registry = active_docs_reg
+     app.state.admin_registry = active_admin_reg
+diff --git a/mcp/protocol.py b/mcp/protocol.py
+index 010a95cc..b2581d02 100644
+--- a/mcp/protocol.py
++++ b/mcp/protocol.py
+@@ -189,8 +189,10 @@ def _resolve_mcp_session_hmac_key() -> bytes:
+         # CASCADING CONTRACT [CRYP-03]: Purpose "mcp/session-v1" registered in storage_contracts.py
+         return derive_subkey(km.session_hmac_key, "mcp/session-v1")
+     except (KeyMaterialError, OSError, ValueError):
+-        env_session = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
+-            "KB_SESSION_HMAC_KEY_B64"
++        env_session = (
++            os.environ.get("KANBAN_SESSION_HMAC_KEY")
++            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
++            or os.environ.get("KB_SESSION_HMAC_KEY")
+         )
+         if env_session:
+             from kanban.security.keys import KeyMaterialError, derive_subkey  # noqa: PLC0415
+@@ -475,12 +477,43 @@ class McpProtocolHandler:
+         self.session_store: Final[SessionStore] = session_store
+         self.settings: Final[McpSettings] = settings
+         self.internal_client: Final[KanbanApiClient | None] = internal_client
++        self._fallback_rate_limit_hmac_key: bytes | None = None
++
++    def _resolve_rate_limit_hmac_key(self, request: Request) -> bytes:
++        """Resolve key material or HKDF-derived session HMAC key for rate-limit bucketing."""
++        km = (
++            getattr(request.app.state, "key_material", None)
++            if hasattr(request, "app") and hasattr(request.app, "state")
++            else None
++        )
++        hmac_k = getattr(km, "session_hmac_key", None) if km else None
++        if isinstance(hmac_k, bytes) and hmac_k:
++            return hmac_k
++
++        from kanban.security.keys import KeyMaterialError, load_key_material  # noqa: PLC0415
++
++        with contextlib.suppress(KeyMaterialError, OSError, ValueError):
++            return load_key_material().session_hmac_key
++
++        env_session = (
++            os.environ.get("KANBAN_SESSION_HMAC_KEY")
++            or os.environ.get("KB_SESSION_HMAC_KEY")
++            or os.environ.get("KB_SESSION_HMAC_KEY_B64")
++        )
++        if env_session:
++            return _resolve_mcp_session_hmac_key()
++
++        if self._fallback_rate_limit_hmac_key is None:
++            self._fallback_rate_limit_hmac_key = _resolve_mcp_session_hmac_key()
++        return self._fallback_rate_limit_hmac_key
+ 
+     def _check_request_preconditions(self, request: Request) -> Response | None:
+         """Validate HTTP method, DNS-rebinding origin, and protocol version header."""
+-        origin = request.headers.get("origin")
+-        if origin and self.settings.allowed_origins and origin not in self.settings.allowed_origins:
+-            return Response("Forbidden Origin", status_code=403)
++        if "origin" in request.headers:
++            origin = request.headers["origin"].strip()
++            allowed = {o.strip() for o in self.settings.allowed_origins if o.strip()}
++            if not origin or origin not in allowed:
++                return Response("Forbidden Origin", status_code=403)
+ 
+         if request.method == "HEAD":
+             return Response(
+@@ -716,17 +749,7 @@ class McpProtocolHandler:
+                     or session_id
+                     or (request.client.host if request.client else "unknown")
+                 )
+-                km = (
+-                    getattr(request.app.state, "key_material", None)
+-                    if hasattr(request, "app") and hasattr(request.app, "state")
+-                    else None
+-                )
+-                hmac_k = getattr(km, "session_hmac_key", None) if km else None
+-                if hmac_k is None and not (
+-                    os.environ.get("KANBAN_SESSION_HMAC_KEY")
+-                    or os.environ.get("KB_SESSION_HMAC_KEY")
+-                ):
+-                    hmac_k = b"\x01" * 32
++                hmac_k = self._resolve_rate_limit_hmac_key(request)
+                 rl_key = make_key(MCP_TOOLS_CALL_RATE_LIMIT, key_id, session_hmac_key=hmac_k)
+                 try:
+                     rl_decision = await active_limiter.hit(MCP_TOOLS_CALL_RATE_LIMIT, rl_key)
+diff --git a/mcp/settings.py b/mcp/settings.py
+index 3e39434e..33961a9d 100644
+--- a/mcp/settings.py
++++ b/mcp/settings.py
+@@ -32,4 +32,4 @@ class McpSettings(BaseSettings):
+     request_body_limit_bytes: int = 1048576  # 1 MiB
+     response_body_limit_bytes: int = 8388608  # 8 MiB
+ 
+-    auth_enabled: bool = False
++    auth_enabled: bool = True
+diff --git a/mcp/tests/test_lod_help.py b/mcp/tests/test_lod_help.py
+index e1b41988..61db19a5 100644
+--- a/mcp/tests/test_lod_help.py
++++ b/mcp/tests/test_lod_help.py
+@@ -501,7 +501,7 @@ async def test_mcp_transcript_help_and_ambiguity() -> None:
+         )
+     )
+ 
+-    settings = McpSettings(mode="standalone_inprocess")
++    settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
+     test_app = create_mcp_app(settings, agent_registry=test_reg)
+     transport = httpx.ASGITransport(app=test_app)
+     async with httpx.AsyncClient(transport=transport, base_url="http://test") as mcp_client:
+@@ -584,7 +584,7 @@ async def test_internal_exception_non_disclosure() -> None:
+         )
+     )
+ 
+-    settings = McpSettings(mode="standalone_inprocess")
++    settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
+     test_app = create_mcp_app(settings, agent_registry=test_reg)
+     transport = httpx.ASGITransport(app=test_app)
+     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+diff --git a/mcp/tests/test_protocol.py b/mcp/tests/test_protocol.py
+index 738d7c35..f9540386 100644
+--- a/mcp/tests/test_protocol.py
++++ b/mcp/tests/test_protocol.py
+@@ -326,6 +326,7 @@ async def test_disallowed_origin_rejection() -> None:
+     settings = McpSettings(
+         mode="standalone_inprocess",
+         allowed_origins=["https://allowed.kanban.local"],
++        auth_enabled=False,
+     )
+     app = create_mcp_app(settings)
+     transport = httpx.ASGITransport(app=app)
+diff --git a/mcp/tests/test_sec_mcp_004.py b/mcp/tests/test_sec_mcp_004.py
+new file mode 100644
+index 00000000..07450c18
+--- /dev/null
++++ b/mcp/tests/test_sec_mcp_004.py
+@@ -0,0 +1,421 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for KAN-680 (SEC-MCP-004, CWE-1188).
++
++Validates:
++1. McpSettings fail-closed defaults (auth_enabled=True, empty allowed_origins rejects Origins).
++2. create_mcp_app() automatically wires McpAuthMiddleware and app.state.rate_limiter.
++3. Unauthenticated callers with spoofed X-KB-* headers are rejected (401).
++4. Rate-limit HMAC bucketing uses CRYP-03 HKDF / per-instance CSPRNG (never static 0x01*32).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock
++
++import httpx
++import pytest
++from starlette.applications import Starlette
++
++from kanban.security.ratelimit import MCP_TOOLS_CALL_RATE_LIMIT
++from kanban.security.ratelimit.base import RateLimitDecision, RateLimitPolicy
++from mcp.app import InMemorySlidingWindowRateLimiter, create_mcp_app
++from mcp.internal_client import KanbanApiClient
++from mcp.protocol import _resolve_mcp_session_hmac_key
++from mcp.registry import Surface, ToolRegistry, ToolSpec
++from mcp.settings import McpSettings
++
++_VALID_KEY_PREFIX = "kb_agt_testsec004_"
++
++
++@pytest.fixture(autouse=True)
++def _clean_crypto_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Clear ambient keyring and session HMAC env vars for deterministic testing."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KB_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KB_SESSION_HMAC_KEY_B64", raising=False)
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
++    monkeypatch.delenv("KB_MCP_AUTH_ENABLED", raising=False)
++
++
++def _agent_registry() -> ToolRegistry:
++    """Create a small frozen agent ToolRegistry for MCP dispatch tests."""
++    reg = ToolRegistry(Surface.AGENT)
++
++    async def _ping(_args: dict[str, Any]) -> dict[str, str]:
++        return {"status": "pong"}
++
++    reg.register(
++        ToolSpec(
++            name="ping_agent",
++            description="Liveness check",
++            surface=Surface.AGENT,
++            input_schema={"type": "object"},
++            handler=_ping,
++        )
++    )
++    reg.freeze()
++    return reg
++
++
++def _mock_introspect_client(settings: McpSettings) -> KanbanApiClient:
++    """Build an in-process KanbanApiClient that accepts _VALID_KEY_PREFIX Bearer tokens."""
++
++    def _handler(req: httpx.Request) -> httpx.Response:
++        if req.url.path == "/internal/v1/mcp/introspect":
++            body = json.loads(req.content.decode("utf-8"))
++            tok = str(body.get("token") or "")
++            if tok.startswith(_VALID_KEY_PREFIX):
++                return httpx.Response(
++                    200,
++                    json={
++                        "active": True,
++                        "key_id": "00000000-0000-0000-0000-000000000680",
++                        "principal_id": "00000000-0000-0000-0000-000000000681",
++                        "workspace_id": "00000000-0000-0000-0000-000000000682",
++                        "workspace_slug": "acme",
++                        "surface": "agent",
++                        "scopes": ["agent:read"],
++                        "token_kind": "api_key",
++                        "scope_tier": "workspace",
++                        "capability_mask": 255,
++                    },
++                )
++            return httpx.Response(200, json={"active": False})
++        return httpx.Response(200, json={"ok": True})
++
++    return KanbanApiClient(settings, transport=httpx.MockTransport(_handler))
++
++
++def _init_payload(req_id: int = 1) -> dict[str, Any]:
++    """Return a minimal MCP initialize request body."""
++    return {
++        "jsonrpc": "2.0",
++        "id": req_id,
++        "method": "initialize",
++        "params": {
++            "protocolVersion": "2025-06-18",
++            "capabilities": {},
++            "clientInfo": {"name": "sec-mcp-004", "version": "1.0"},
++        },
++    }
++
++
++def _call_payload(req_id: int = 2) -> dict[str, Any]:
++    """Return a minimal MCP tools/call request body."""
++    return {
++        "jsonrpc": "2.0",
++        "id": req_id,
++        "method": "tools/call",
++        "params": {"name": "ping_agent", "arguments": {}},
++    }
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_1_authorized_happy_path_non_regression() -> None:
++    """Default McpSettings permits authenticated CLI (no Origin) and allowlisted Origin."""
++    settings = McpSettings(mode="standalone_inprocess")
++    assert settings.auth_enabled is True
++    assert settings.allowed_origins == []
++
++    app = create_mcp_app(
++        settings,
++        internal_client=_mock_introspect_client(settings),
++        agent_registry=_agent_registry(),
++    )
++    assert isinstance(app.state.rate_limiter, InMemorySlidingWindowRateLimiter)
++
++    tok = f"{_VALID_KEY_PREFIX}valid1"
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://test",
++    ) as client:
++        # Authenticated CLI/stdio request omitting Origin succeeds
++        r_init = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {tok}"},
++            json=_init_payload(1),
++        )
++        assert r_init.status_code == 200
++        sid = r_init.headers["mcp-session-id"]
++
++        r_call = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {tok}", "Mcp-Session-Id": sid},
++            json=_call_payload(2),
++        )
++        assert r_call.status_code == 200
++        assert "pong" in json.dumps(r_call.json())
++
++    # Explicitly allowlisted Origin succeeds cleanly when authenticated
++    browser_settings = McpSettings(
++        mode="standalone_inprocess",
++        allowed_origins=["https://ui.kanban.local"],
++    )
++    browser_app = create_mcp_app(
++        browser_settings,
++        internal_client=_mock_introspect_client(browser_settings),
++        agent_registry=_agent_registry(),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=browser_app),
++        base_url="http://test",
++    ) as b_client:
++        r_browser = await b_client.post(
++            "/mcp/agent",
++            headers={
++                "Authorization": f"Bearer {tok}",
++                "Origin": "https://ui.kanban.local",
++            },
++            json=_init_payload(3),
++        )
++        assert r_browser.status_code == 200
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (SEC-MCP-004, CWE-1188)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_2_exploit_bypass_closure_sec_mcp_004() -> None:
++    """Default create_mcp_app blocks spoofed X-KB-*, empty-list Origins, and static HMAC."""
++    default_settings = McpSettings()
++    assert default_settings.auth_enabled is True
++    assert default_settings.allowed_origins == []
++
++    # 2a. Unauthenticated caller with spoofed X-KB-* headers rejected 401
++    default_app = create_mcp_app(agent_registry=_agent_registry())
++    assert hasattr(default_app.state, "rate_limiter")
++    assert default_app.state.rate_limiter is not None
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=default_app),
++        base_url="http://test",
++    ) as client:
++        r_spoof = await client.post(
++            "/mcp/agent",
++            headers={
++                "X-KB-Subject-Token": "kb_adm_spoofed_token",
++                "X-KB-Scopes": "admin:read,admin:write",
++                "X-KB-AAL-Level": "2",
++            },
++            json=_init_payload(10),
++        )
++        assert r_spoof.status_code == 401
++
++    # 2b. Empty allowed_origins MUST reject ANY Origin header (DNS-rebinding defense)
++    tok = f"{_VALID_KEY_PREFIX}origincheck"
++    authed_empty_origins = create_mcp_app(
++        default_settings,
++        internal_client=_mock_introspect_client(default_settings),
++        agent_registry=_agent_registry(),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=authed_empty_origins),
++        base_url="http://test",
++    ) as authed_client:
++        for hostile_origin in ("https://evil.dnsrebind.example", "http://localhost", ""):
++            r_origin = await authed_client.post(
++                "/mcp/agent",
++                headers={"Authorization": f"Bearer {tok}", "Origin": hostile_origin},
++                json=_init_payload(11),
++            )
++            assert r_origin.status_code == 403
++            assert "Forbidden Origin" in r_origin.text
++
++    # 2c. Unauthenticated handler with auth_enabled=False still blocks Origin when empty
++    noauth_settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
++    noauth_app = create_mcp_app(noauth_settings, agent_registry=_agent_registry())
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=noauth_app),
++        base_url="http://test",
++    ) as noauth_client:
++        r_dns_rebind = await noauth_client.post(
++            "/mcp/agent",
++            headers={"Origin": "https://attacker.local"},
++            json=_init_payload(12),
++        )
++        assert r_dns_rebind.status_code == 403
++
++    # 2d. Default wired rate_limiter enforces 429 on burst WITHOUT manual wiring
++    burst_app = create_mcp_app(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        agent_registry=_agent_registry(),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=burst_app),
++        base_url="http://test",
++    ) as burst_client:
++        init_res = await burst_client.post("/mcp/agent", json=_init_payload(13))
++        assert init_res.status_code == 200
++        sid = init_res.headers["mcp-session-id"]
++        call_headers = {"Mcp-Session-Id": sid}
++
++        statuses: list[int] = []
++        for idx in range(MCP_TOOLS_CALL_RATE_LIMIT.limit + 2):
++            res = await burst_client.post(
++                "/mcp/agent",
++                headers=call_headers,
++                json=_call_payload(100 + idx),
++            )
++            statuses.append(res.status_code)
++            if res.status_code == 429:
++                assert int(res.headers["retry-after"]) >= 1
++                assert res.json()["code"] == "RATE_LIMITED"
++                break
++        assert statuses[-1] == 429
++        assert len(statuses) == MCP_TOOLS_CALL_RATE_LIMIT.limit + 1
++
++    # 2e. Rate-limit HMAC key resolution never falls back to static b'\x01' * 32
++    from mcp.protocol import InMemorySessionStore, McpProtocolHandler  # noqa: PLC0415
++
++    handler_a = McpProtocolHandler(
++        Surface.AGENT,
++        _agent_registry(),
++        InMemorySessionStore(),
++        noauth_settings,
++    )
++    handler_b = McpProtocolHandler(
++        Surface.AGENT,
++        _agent_registry(),
++        InMemorySessionStore(),
++        noauth_settings,
++    )
++    fake_req = MagicMock()
++    fake_req.app = noauth_app
++    key_a1 = handler_a._resolve_rate_limit_hmac_key(fake_req)  # noqa: SLF001
++    key_a2 = handler_a._resolve_rate_limit_hmac_key(fake_req)  # noqa: SLF001
++    key_b1 = handler_b._resolve_rate_limit_hmac_key(fake_req)  # noqa: SLF001
++    assert len(key_a1) == 32
++    assert key_a1 != b"\x01" * 32
++    assert key_a1 == key_a2
++    assert key_a1 != key_b1
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_3_environment_and_mode_compatibility_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify env overrides, kanban_app rate-limiter reuse, and CRYP-03 key parity."""
++    # 3a. KB_MCP_AUTH_ENABLED=false opt-out override respected
++    monkeypatch.setenv("KB_MCP_AUTH_ENABLED", "false")
++    env_settings = McpSettings()
++    assert env_settings.auth_enabled is False
++
++    # 3b. kanban_app.state.rate_limiter reuse + rate_limiter override kwarg
++    custom_limiter = InMemorySlidingWindowRateLimiter(max_keys=50)
++    kb_app = Starlette()
++    kb_app.state.rate_limiter = custom_limiter
++    mounted_app = create_mcp_app(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        kanban_app=kb_app,
++        agent_registry=_agent_registry(),
++    )
++    assert mounted_app.state.rate_limiter is custom_limiter
++
++    override_limiter = InMemorySlidingWindowRateLimiter(max_keys=10)
++    overridden_app = create_mcp_app(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        kanban_app=kb_app,
++        agent_registry=_agent_registry(),
++        rate_limiter=override_limiter,
++    )
++    assert overridden_app.state.rate_limiter is override_limiter
++
++    # 3c. kanban_app with valkey_client wires ValkeyRateLimiter via build_rate_limiter
++    kb_valkey = Starlette()
++    kb_valkey.state.deployment_mode = "distributed"
++    kb_valkey.state.valkey_client = AsyncMock()
++    valkey_app = create_mcp_app(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        kanban_app=kb_valkey,
++        agent_registry=_agent_registry(),
++    )
++    assert valkey_app.state.rate_limiter is not None
++    assert not isinstance(valkey_app.state.rate_limiter, InMemorySlidingWindowRateLimiter)
++
++    # 3d. KB_SESSION_HMAC_KEY env and key_material HKDF derivation parity
++    raw_b64 = base64.urlsafe_b64encode(b"k" * 32).decode("ascii").rstrip("=")
++    monkeypatch.setenv("KB_SESSION_HMAC_KEY", raw_b64)
++    derived_1 = _resolve_mcp_session_hmac_key()
++    derived_2 = _resolve_mcp_session_hmac_key()
++    assert len(derived_1) == 32
++    assert derived_1 == derived_2
++    assert derived_1 != b"\x01" * 32
++
++    from mcp.protocol import InMemorySessionStore, McpProtocolHandler  # noqa: PLC0415
++
++    handler = McpProtocolHandler(
++        Surface.AGENT,
++        _agent_registry(),
++        InMemorySessionStore(),
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++    )
++    req_env = MagicMock()
++    req_env.app = overridden_app
++    assert handler._resolve_rate_limit_hmac_key(req_env) == derived_1  # noqa: SLF001
++
++    monkeypatch.setenv(
++        "KANBAN_MASTER_KEK",
++        base64.urlsafe_b64encode(b"m" * 32).decode("ascii").rstrip("="),
++    )
++    monkeypatch.setenv(
++        "KANBAN_AUTH_PEPPER",
++        base64.urlsafe_b64encode(b"p" * 32).decode("ascii").rstrip("="),
++    )
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", raw_b64)
++    km_key = handler._resolve_rate_limit_hmac_key(req_env)  # noqa: SLF001
++    assert len(km_key) == 32
++    assert km_key != b"\x01" * 32
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_4_resource_concurrency_and_boundary_limits() -> None:
++    """Verify InMemorySlidingWindowRateLimiter max_keys eviction, reset, and concurrency."""
++    limiter = InMemorySlidingWindowRateLimiter(max_keys=3)
++    policy = RateLimitPolicy(name="mcp_test_bucket", limit=5, window_seconds=60, fail_mode="closed")
++
++    # Fill 3 keys then insert a 4th to trigger LRU eviction at max_keys=3
++    for idx in range(4):
++        dec = await limiter.hit(policy, f"key-{idx}".encode())
++        assert dec == RateLimitDecision(allowed=True, remaining=4, retry_after_seconds=0)
++    assert len(limiter._hits) == 3  # noqa: SLF001
++    assert (policy.name, b"key-0") not in limiter._hits  # noqa: SLF001
++
++    # Concurrent burst against a single bucket: 4 remaining allowed, overflow denied
++    concurrent_decisions = await asyncio.gather(
++        *[limiter.hit(policy, b"key-1") for _ in range(10)],
++    )
++    allowed_count = sum(1 for d in concurrent_decisions if d.allowed)
++    denied = [d for d in concurrent_decisions if not d.allowed]
++    assert allowed_count == 4
++    assert len(denied) == 6
++    assert all(d.retry_after_seconds >= 1 for d in denied)
++
++    # Reset clears bucket and restores full allowance
++    await limiter.reset(policy, b"key-1")
++    after_reset = await limiter.hit(policy, b"key-1")
++    assert after_reset.allowed is True
++    assert after_reset.remaining == 4

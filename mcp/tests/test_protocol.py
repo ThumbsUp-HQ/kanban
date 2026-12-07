@@ -326,6 +326,7 @@ async def test_disallowed_origin_rejection() -> None:
     settings = McpSettings(
         mode="standalone_inprocess",
         allowed_origins=["https://allowed.kanban.local"],
+        auth_enabled=False,
     )
     app = create_mcp_app(settings)
     transport = httpx.ASGITransport(app=app)
