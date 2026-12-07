@@ -3,7 +3,7 @@
 """Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
 
 Revision ID: p6_38_shred_confirmation_tokens
-Revises: p6_37_user_project_order
+Revises: p6_39_mcp_api_keys_personal_rls
 Create Date: 2026-12-07 17:13:47.000000
 """
 
@@ -13,7 +13,7 @@ from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
 revision: str = "p6_38_shred_confirmation_tokens"
-down_revision: str | None = "p6_37_user_project_order"
+down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

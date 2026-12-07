@@ -78,7 +78,7 @@ index 00000000..ebe563c1
 +GRANT SELECT ON TABLE shred_confirmation_tokens TO app_rls_reader;
 diff --git a/database/migrations/versions/p6_38_shred_confirmation_tokens.py b/database/migrations/versions/p6_38_shred_confirmation_tokens.py
 new file mode 100644
-index 00000000..7c5878f7
+index 00000000..6c756d3a
 --- /dev/null
 +++ b/database/migrations/versions/p6_38_shred_confirmation_tokens.py
 @@ -0,0 +1,28 @@
@@ -87,7 +87,7 @@ index 00000000..7c5878f7
 +"""Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
 +
 +Revision ID: p6_38_shred_confirmation_tokens
-+Revises: p6_37_user_project_order
++Revises: p6_39_mcp_api_keys_personal_rls
 +Create Date: 2026-12-07 17:13:47.000000
 +"""
 +
@@ -97,7 +97,7 @@ index 00000000..7c5878f7
 +
 +# revision identifiers, used by Alembic.
 +revision: str = "p6_38_shred_confirmation_tokens"
-+down_revision: str | None = "p6_37_user_project_order"
++down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
 +branch_labels: str | Sequence[str] | None = None
 +depends_on: str | Sequence[str] | None = None
 +
@@ -255,7 +255,7 @@ index 00000000..242142b2
 +    )
 diff --git a/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py b/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py
 new file mode 100644
-index 00000000..04426b9c
+index 00000000..ed6293ab
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py
 @@ -0,0 +1,24 @@
@@ -273,7 +273,7 @@ index 00000000..04426b9c
 +    """Verify p6_38_shred_confirmation_tokens upgrade and downgrade revert cleanly."""
 +    async with MigrationHarness() as harness:
 +        prev_rev = harness.previous_of("p6_38_shred_confirmation_tokens")
-+        assert prev_rev == "p6_37_user_project_order"
++        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
 +
 +        # 1. Upgrade to p6_38_shred_confirmation_tokens
 +        await harness.upgrade("p6_38_shred_confirmation_tokens")
