@@ -5,7 +5,7 @@ eee27193b749817af7f4bd369e0956d9f802f1bf7d9edf60c00b869be11052ab  agent/tests/te
 44057e8028c1e6b1f39a2a63bd585bd3d30232d16bf292bb59cce143204b48ea  docs/qa/KAN-666/api-specialist-review.md
 5ea65dbc6c9eea13a30f6bfda22bbb07c2a6ed607cf52517f5b3e78039e730ed  docs/qa/KAN-666/build-check.txt
 5ea65dbc6c9eea13a30f6bfda22bbb07c2a6ed607cf52517f5b3e78039e730ed  docs/qa/KAN-666/build-or-typecheck.txt
-db91a5853c2aacb2971d6d8825b325cfc5bd79faee1c61d5537c38e3165a79f4  docs/qa/KAN-666/git-diff.patch
+a9f3dbe6f92703a10578bc10dc9e4b8922972d6cda0b1a03c98d8738f80b6e97  docs/qa/KAN-666/git-diff.patch
 a8a1b3ba53fe67fc045ff4123f2d201818201121290d50f0a377ae82bcf03f49  docs/qa/KAN-666/message-to-reality-checker.md
 2dd19172703879b2101f556d66558102ecbbcb9b19d22148dcdc5b3c259fc7d0  docs/qa/KAN-666/ui-specialist-review.md
 18149f49e7d2507ba64a0e11a2b3cd2a462ed6a3c0a9599e7ff83c2b53eaa6bf  docs/qa/KAN-666/unit-test-results.txt
