@@ -1,0 +1,80 @@
+{
+  "ticket": "KAN-733",
+  "finding": "SEC-CNTWEB-001",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "endpoints": {
+    "receive_scm_webhook": {
+      "route": "POST /api/v1/webhooks/git/{provider}",
+      "authorized_github_pr_request": {
+        "headers": {
+          "Content-Type": "application/json",
+          "X-GitHub-Delivery": "cnt-happy-1",
+          "X-GitHub-Event": "pull_request",
+          "X-Hub-Signature-256": "sha256=<valid_hmac>"
+        },
+        "body": {
+          "action": "opened",
+          "number": 77,
+          "pull_request": {
+            "id": 990077,
+            "number": 77,
+            "title": "feat: Implement CNT-1 cleanly",
+            "html_url": "https://github.com/example/cnt-repo/pull/77"
+          }
+        }
+      },
+      "authorized_github_pr_response": {
+        "status_code": 200,
+        "body": {
+          "status": "ok",
+          "provider": "github",
+          "delivery_id": "cnt-happy-1",
+          "links_created": 1,
+          "issues_linked": ["CNT-1"]
+        }
+      },
+      "rejected_chunked_oversized_response": {
+        "status_code": 413,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:PAYLOAD_TOO_LARGE",
+          "title": "Payload Too Large",
+          "status": 413,
+          "code": "PAYLOAD_TOO_LARGE",
+          "detail": "Payload exceeds limit of 1048576 bytes"
+        }
+      },
+      "rejected_rate_limited_response": {
+        "status_code": 429,
+        "headers": {
+          "Retry-After": "42"
+        },
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:RATE_LIMITED",
+          "title": "Rate Limit Exceeded",
+          "status": 429,
+          "code": "RATE_LIMITED",
+          "detail": "Rate limit exceeded for policy 'scm_webhook_ip'"
+        }
+      },
+      "rejected_non_object_json_response": {
+        "status_code": 400,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:INVALID_JSON",
+          "title": "Invalid JSON",
+          "status": 400,
+          "code": "INVALID_JSON",
+          "detail": "Webhook JSON payload must be a JSON object"
+        }
+      },
+      "sanitized_hostile_artifact_behavior": {
+        "foreign_prefix_keys": "CVE-1 / OTHER-1 / KAN-1 against project PRFX -> 200 ok with links_created=0 (zero cross-project prefix collision)",
+        "unsafe_artifact_url": "javascript:alert(1) / data:text/html / http://... / mailto:... -> stored url='' (https:// only via is_safe_url)",
+        "unsafe_artifact_title": "<script>alert(1)</script>Fix\\u200b SAN-1\\nwith <b>tags</b> -> stored title='Fix SAN-1 with tags' via normalize_plain_text",
+        "missing_external_id": "PR missing id/number/iid or commit missing id/sha -> skipped during extraction; direct upsert rejects empty external_id with 422 INVALID_ARTIFACT"
+      }
+    }
+  }
+}

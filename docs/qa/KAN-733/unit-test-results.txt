@@ -1,0 +1,15 @@
+=== uv run coverage run -m pytest kanban/tests/api/test_sec_cntweb_001.py kanban/tests/webhooks/test_inbound_scm_webhooks.py kanban/tests/content/ -W error -q ===
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+.........                                                                [100%]
+225 passed in 39.15s
+PYTEST_EXIT=0
+
+=== uv run coverage report --include='kanban/api/v1/webhooks_scm.py' --show-missing ===
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/api/v1/webhooks_scm.py     422      4    166      9    98%   172->exit, 244->238, 362->358, 394, 545->550, 624, 726->724, 752->750, 851-852
+---------------------------------------------------------------------------
+TOTAL                             422      4    166      9    98%
+COVERAGE_EXIT=0
