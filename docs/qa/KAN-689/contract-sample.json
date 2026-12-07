@@ -1,0 +1,95 @@
+{
+  "ticket": "KAN-689",
+  "finding": "SEC-AUTH-005",
+  "cwe": "CWE-269",
+  "authorized_examples": {
+    "oidc_verified_email_admin": {
+      "card_provider_kind": "OIDC",
+      "admin_allowlist": ["lead@corp.com"],
+      "assertion": {
+        "email": "lead@corp.com",
+        "email_verified": true,
+        "subject": "sub-lead",
+        "display_name": "Lead"
+      },
+      "decision": {
+        "is_allowed": true,
+        "is_admin": true
+      }
+    },
+    "ldap_normalized_dn_and_mapped_group": {
+      "card_provider_kind": "LDAP",
+      "group_dn_map": {
+        "CN=Platform Admins, OU=Groups, DC=corp, DC=example": "Platform Admins"
+      },
+      "admin_groups": ["Platform Admins"],
+      "memberOf": ["cn=platform admins,ou=groups,dc=corp,dc=example"],
+      "decision": {
+        "is_allowed": true,
+        "is_admin": true,
+        "groups": ["Platform Admins", "SERVER_ADMIN"]
+      }
+    }
+  },
+  "rejected_exploit_vectors": {
+    "display_name_spoofing": {
+      "admin_allowlist": ["alice@corp.com"],
+      "assertion": {
+        "email": "attacker@evil.tld",
+        "email_verified": true,
+        "display_name": "alice@corp.com"
+      },
+      "decision": {
+        "is_allowed": false,
+        "is_admin": false,
+        "http_status": 403,
+        "code": "IDENTITY_NOT_PROVISIONED"
+      }
+    },
+    "email_local_part_collision": {
+      "admin_allowlist": ["admin@corp.com", "admin"],
+      "assertion": {
+        "email": "admin@evil.tld",
+        "email_verified": true
+      },
+      "decision": {
+        "is_allowed": false,
+        "is_admin": false,
+        "http_status": 403,
+        "code": "IDENTITY_NOT_PROVISIONED"
+      }
+    },
+    "unverified_email": {
+      "admin_allowlist": ["alice@corp.com"],
+      "assertion": {
+        "email": "alice@corp.com",
+        "email_verified": false
+      },
+      "decision": {
+        "is_allowed": false,
+        "is_admin": false
+      }
+    },
+    "oidc_raw_server_admin_group_claim": {
+      "card_provider_kind": "OIDC",
+      "admin_allowlist": [],
+      "groups": ["SERVER_ADMIN"],
+      "decision": {
+        "is_allowed": true,
+        "is_admin": false
+      }
+    },
+    "ldap_intermediate_cn_and_escaped_comma_bypass": {
+      "admin_groups": ["Domain Admins"],
+      "memberOf": [
+        "CN=Interns,CN=Domain Admins,OU=Groups,DC=corp,DC=example",
+        "CN=Dev\\, CN=Domain Admins,OU=Groups,DC=corp,DC=example"
+      ],
+      "decision": {
+        "http_status": 403,
+        "code": "IDENTITY_NOT_PROVISIONED",
+        "server_admin_granted": false
+      }
+    }
+  }
+}
