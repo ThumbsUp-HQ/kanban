@@ -1,0 +1,1000 @@
+diff --git a/mcp/auth.py b/mcp/auth.py
+index ba3981fb..a55baf98 100644
+--- a/mcp/auth.py
++++ b/mcp/auth.py
+@@ -236,6 +236,22 @@ def get_default_cache() -> IntrospectionCache:
+ register_mcp_key_revocation_listener(lambda key_id: get_default_cache().evict_by_key_id(key_id))
+ 
+ 
++def _non_uuid_upper_keys(values: list[str] | None) -> frozenset[str]:
++    """Extract canonical uppercase non-UUID project keys from a list of project refs."""
++    if not values:
++        return frozenset()
++    out: set[str] = set()
++    for val in values:
++        cleaned = str(val).strip()
++        if not cleaned:
++            continue
++        try:
++            uuid.UUID(cleaned)
++        except ValueError:
++            out.add(cleaned.upper())
++    return frozenset(out)
++
++
+ class McpAuthMiddleware:
+     """ASGI middleware enforcing Bearer tokens, surface prefixes, and introspection."""
+ 
+@@ -545,6 +561,7 @@ class McpAuthMiddleware:
+                     surface=surface.value,
+                     workspace_allowlist=frozenset({ws_uuid}) if ws_uuid else frozenset(),
+                     project_allowlist=frozenset(workload_proj_set),
++                    project_key_allowlist=_non_uuid_upper_keys(proj_strings),
+                     capability_mask=cap_mask,
+                     allowed_tools=None,
+                     allowed_cidrs=cidrs_tuple,
+@@ -823,11 +840,15 @@ class McpAuthMiddleware:
+ 
+         from mcp.scoping import CredentialBoundary  # noqa: PLC0415
+ 
++        proj_key_set = _non_uuid_upper_keys(allowed_project_keys) or _non_uuid_upper_keys(
++            allowed_projects
++        )
+         cred_boundary = CredentialBoundary(
+             scope_tier=resolved_scope_tier,
+             surface=surface.value,
+             workspace_allowlist=frozenset(ws_set),
+             project_allowlist=frozenset(proj_set),
++            project_key_allowlist=proj_key_set,
+             capability_mask=cap_mask,
+             allowed_tools=allowed_tools_set,
+             allowed_cidrs=allowed_cidrs_tuple,
+diff --git a/mcp/scoping.py b/mcp/scoping.py
+index fce9a414..4ea48545 100644
+--- a/mcp/scoping.py
++++ b/mcp/scoping.py
+@@ -63,6 +63,7 @@ class CredentialBoundary:
+     surface: str = "agent"
+     workspace_allowlist: frozenset[uuid.UUID] = frozenset()
+     project_allowlist: frozenset[uuid.UUID] = frozenset()
++    project_key_allowlist: frozenset[str] = frozenset()
+     capability_mask: int = 255
+     allowed_tools: frozenset[str] | None = None
+     allowed_cidrs: tuple[str, ...] = ()
+@@ -83,12 +84,31 @@ class CredentialBoundary:
+         return self.scope_tier == "global"
+ 
+     def allows_project(self, project_id: uuid.UUID | str | None) -> bool:
+-        """Check whether the project is permitted under this credential boundary."""
++        """Check whether the project UUID or key is permitted under this credential boundary."""
+         if project_id is None:
+             return True
+-        target = uuid.UUID(str(project_id)) if not isinstance(project_id, uuid.UUID) else project_id
++        target_uuid = _as_uuid(project_id)
++        if target_uuid is None:
++            return self.allows_project_key(str(project_id))
+         if self.project_allowlist:
+-            return target in self.project_allowlist
++            return target_uuid in self.project_allowlist
++        return self.scope_tier != "project"
++
++    def allows_project_key(self, project_key: str | None) -> bool:
++        """Check whether a canonical human project key is permitted under this boundary."""
++        if project_key is None:
++            return True
++        normalized = str(project_key).strip().upper()
++        if not normalized:
++            return False
++        if self.project_key_allowlist:
++            return normalized in {k.strip().upper() for k in self.project_key_allowlist}
++        if self.scope_tier == "ephemeral" and len(self.project_allowlist) <= 1:
++            # Single-project ephemeral tokens carry a UUID project_id without human keys;
++            # kanban-api + FORCE RLS (app.ephemeral_project_id) enforces anti-enumeration 404.
++            return True
++        if self.project_allowlist:
++            return False
+         return self.scope_tier != "project"
+ 
+     def allows_ip(self, client_ip: str | None) -> bool:
+@@ -241,54 +261,130 @@ def _validate_boundary_project(
+     scope: ConnectionScope,
+     auth_ctx: McpAuthContext,
+ ) -> None:
+-    if boundary is not None and boundary.project_allowlist:
+-        proj_uuid = (
+-            _as_uuid(scope.project_id)
+-            or _as_uuid(auth_ctx.project_id)
+-            or _as_uuid(scope.project_key)
+-        )
+-        if proj_uuid is not None and not boundary.allows_project(proj_uuid):
++    if boundary is None:
++        return
++    has_proj_boundary = bool(
++        boundary.project_allowlist
++        or boundary.project_key_allowlist
++        or boundary.scope_tier == "project"
++    )
++    if not has_proj_boundary:
++        return
++
++    proj_uuid = (
++        _as_uuid(scope.project_id) or _as_uuid(auth_ctx.project_id) or _as_uuid(scope.project_key)
++    )
++    allowed_extra = [str(p) for p in boundary.project_allowlist] + sorted(
++        boundary.project_key_allowlist
++    )
++    if proj_uuid is not None:
++        if boundary.project_allowlist and not boundary.allows_project(proj_uuid):
+             msg = (
+-                f"Requested project '{scope.project_key}' is outside "
+-                f"the scope boundary of this credential."
++                f"Requested project '{scope.project_key or proj_uuid}' is outside "
++                "the scope boundary of this credential."
++            )
++            raise KbMcpError(
++                McpErrorCode.KEY_SCOPE_VIOLATION,
++                msg,
++                extra={"allowed_projects": allowed_extra},
++                hint="Use an API key with permissions for this project.",
++            )
++        if not boundary.project_allowlist and not (
++            scope.project_key and boundary.allows_project_key(scope.project_key)
++        ):
++            msg = (
++                f"Requested project '{scope.project_key or proj_uuid}' is outside "
++                "the scope boundary of this credential."
+             )
+             raise KbMcpError(
+                 McpErrorCode.KEY_SCOPE_VIOLATION,
+                 msg,
+-                extra={"allowed_projects": [str(p) for p in boundary.project_allowlist]},
++                extra={"allowed_projects": allowed_extra},
+                 hint="Use an API key with permissions for this project.",
+             )
++        return
++
++    if not scope.project_key or not boundary.allows_project_key(scope.project_key):
++        msg = (
++            f"Requested project '{scope.project_key}' is outside "
++            "the scope boundary of this credential."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_projects": allowed_extra},
++            hint="Use an API key with permissions for this project.",
++        )
+ 
+ 
+-def intersect_key_and_connection_scope(
++def _intersect_global_connection_scope(
+     auth_ctx: McpAuthContext,
+     scope: ConnectionScope,
+ ) -> ConnectionScope:
+-    """Validate monotonic narrowing: connection scope may only narrow token scope, never widen."""
++    """Resolve global /mcp/{surface} connection scope without widening project-pinned keys."""
+     token_ws = getattr(auth_ctx, "workspace_slug", None) or auth_ctx.workspace_id
+-    token_tier = getattr(auth_ctx, "scope_tier", None)
++    scope_tier = getattr(auth_ctx, "scope_tier", None)
+     allowed_projects = getattr(auth_ctx, "allowed_projects", None)
++    allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
+ 
+-    # 1. Global connection mode
+-    if scope.is_global:
+-        if token_tier in ("global", "server") or not token_ws:
+-            return scope
+-
+-        # Token is pinned to workspace or project: connection inherits token scope
+-        if allowed_projects and len(allowed_projects) == 1:
+-            return ConnectionScope(
+-                mode=ScopeMode.PROJECT,
+-                workspace_slug=str(token_ws),
+-                workspace_id=auth_ctx.workspace_id,
+-                project_key=str(allowed_projects[0]),
+-                project_id=str(allowed_projects[0]),
+-            )
++    if scope_tier in ("global", "server"):
++        return scope
++    if not token_ws and not allowed_projects and not allowed_proj_keys and scope_tier != "project":
++        return scope
++
++    if (allowed_projects and len(allowed_projects) > 1) or len(allowed_proj_keys) > 1:
++        allowed_list = list(allowed_projects or allowed_proj_keys)
++        msg = (
++            "Multi-project API key cannot connect to global /mcp/{surface}; "
++            "connect to a specific allowed project via /w/{workspace}/p/{project}."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_projects": allowed_list},
++            hint="Connect using /mcp/<surface>/w/<workspace>/p/<project> for an allowed project.",
++        )
++
++    if (allowed_projects and len(allowed_projects) == 1) or len(allowed_proj_keys) == 1:
++        single_id = str(allowed_projects[0]) if allowed_projects else None
++        single_key = str(allowed_proj_keys[0]).upper() if allowed_proj_keys else str(single_id)
+         return ConnectionScope(
+-            mode=ScopeMode.WORKSPACE,
+-            workspace_slug=str(token_ws),
++            mode=ScopeMode.PROJECT,
++            workspace_slug=str(token_ws) if token_ws else None,
+             workspace_id=auth_ctx.workspace_id,
++            project_key=single_key,
++            project_id=single_id,
+         )
+ 
++    if scope_tier == "project" and auth_ctx.project_id:
++        return ConnectionScope(
++            mode=ScopeMode.PROJECT,
++            workspace_slug=str(token_ws) if token_ws else None,
++            workspace_id=auth_ctx.workspace_id,
++            project_key=str(auth_ctx.project_id),
++            project_id=str(auth_ctx.project_id),
++        )
++
++    return ConnectionScope(
++        mode=ScopeMode.WORKSPACE,
++        workspace_slug=str(token_ws),
++        workspace_id=auth_ctx.workspace_id,
++    )
++
++
++def intersect_key_and_connection_scope(
++    auth_ctx: McpAuthContext,
++    scope: ConnectionScope,
++) -> ConnectionScope:
++    """Validate monotonic narrowing: connection scope may only narrow token scope, never widen."""
++    # 1. Global connection mode
++    if scope.is_global:
++        return _intersect_global_connection_scope(auth_ctx, scope)
++
++    token_tier = getattr(auth_ctx, "scope_tier", None)
++    allowed_projects = getattr(auth_ctx, "allowed_projects", None)
++    allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
++
+     # 2. Workspace connection mode
+     if scope.is_workspace:
+         ws_match = (
+@@ -315,14 +411,14 @@ def intersect_key_and_connection_scope(
+                 extra={"allowed_workspaces": allowed_ws},
+                 hint="Use an API key with global or appropriate workspace permissions.",
+             )
+-        if allowed_projects:
++        if allowed_projects or allowed_proj_keys:
+             msg = (
+                 "Token is pinned to specific project(s) and cannot connect in workspace-wide mode."
+             )
+             raise KbMcpError(
+                 McpErrorCode.KEY_SCOPE_VIOLATION,
+                 msg,
+-                extra={"allowed_projects": list(allowed_projects)},
++                extra={"allowed_projects": list(allowed_projects or allowed_proj_keys)},
+             )
+         return ConnectionScope(
+             mode=ScopeMode.WORKSPACE,
+@@ -358,18 +454,24 @@ def intersect_key_and_connection_scope(
+             )
+ 
+         proj_str = str(auth_ctx.project_id) if auth_ctx.project_id is not None else None
+-        allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
++        norm_proj_keys = {str(k).strip().upper() for k in allowed_proj_keys}
++        scope_key_upper = scope.project_key.strip().upper() if scope.project_key else None
++        has_proj_restriction = bool(allowed_projects or allowed_proj_keys)
+         proj_match = (
+             (
+-                scope.project_key in allowed_projects
+-                or scope.project_key in allowed_proj_keys
+-                or (scope.project_id is not None and scope.project_id in allowed_projects)
++                (allowed_projects is not None and scope.project_key in allowed_projects)
++                or (scope_key_upper is not None and scope_key_upper in norm_proj_keys)
++                or (
++                    allowed_projects is not None
++                    and scope.project_id is not None
++                    and scope.project_id in allowed_projects
++                )
+                 or (proj_str is not None and proj_str in (scope.project_key, scope.project_id))
+             )
+-            if allowed_projects
++            if has_proj_restriction
+             else True
+         )
+-        if allowed_projects and not proj_match:
++        if has_proj_restriction and not proj_match:
+             msg = (
+                 f"Requested project '{scope.project_key}' is outside "
+                 f"the scope boundary of this API key."
+@@ -377,7 +479,7 @@ def intersect_key_and_connection_scope(
+             raise KbMcpError(
+                 McpErrorCode.KEY_SCOPE_VIOLATION,
+                 msg,
+-                extra={"allowed_projects": list(allowed_projects)},
++                extra={"allowed_projects": list(allowed_projects or allowed_proj_keys)},
+                 hint="Use an API key with permissions for this project.",
+             )
+         return ConnectionScope(
+@@ -680,6 +782,22 @@ def _check_boundary_capability_mask(
+         )
+ 
+ 
++def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
++    """Collect explicit project references and issue-key project prefixes from tool arguments."""
++    targets: list[str] = []
++    for field_key in ("project", "project_id"):
++        val = arguments.get(field_key)
++        if val is not None and str(val).strip() != "":
++            targets.append(str(val).strip())
++    for ident_key in ("identifier", "parent", "ticket", "id"):
++        ident = arguments.get(ident_key)
++        if ident and isinstance(ident, str):
++            match = _ISSUE_KEY_REGEX.match(ident.strip().upper())
++            if match:
++                targets.append(match.group(1).upper())
++    return targets
++
++
+ def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str, Any]) -> None:
+     ws_allow = getattr(boundary, "workspace_allowlist", None)
+     if ws_allow:
+@@ -700,30 +818,30 @@ def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str
+                 hint=hint_ws,
+             )
+ 
+-    proj_allow = getattr(boundary, "project_allowlist", None)
+-    if proj_allow:
+-        raw_proj = arguments.get("project") or arguments.get("project_id")
+-        if not raw_proj:
+-            ident = (
+-                arguments.get("identifier")
+-                or arguments.get("parent")
+-                or arguments.get("ticket")
+-                or arguments.get("id")
+-            )
+-            if ident and isinstance(ident, str):
+-                match = _ISSUE_KEY_REGEX.match(ident)
+-                if match:
+-                    raw_proj = match.group(1).upper()
++    proj_allow = getattr(boundary, "project_allowlist", None) or frozenset()
++    proj_key_allow = getattr(boundary, "project_key_allowlist", None) or frozenset()
++    is_proj_restricted = bool(
++        proj_allow or proj_key_allow or getattr(boundary, "scope_tier", None) == "project"
++    )
++    if not is_proj_restricted:
++        return
+ 
+-        target_proj = _as_uuid(raw_proj)
+-        if target_proj is not None and not boundary.allows_project(target_proj):
++    for raw_proj in _extract_project_targets(arguments):
++        target_uuid = _as_uuid(raw_proj)
++        allowed = (
++            boundary.allows_project(target_uuid)
++            if target_uuid is not None
++            else boundary.allows_project_key(raw_proj)
++        )
++        if not allowed:
+             msg = (
+                 f"Target project '{raw_proj}' is outside the allowed projects for this credential."
+             )
++            allowed_list = [str(p) for p in proj_allow] + sorted(proj_key_allow)
+             raise KbMcpError(
+                 McpErrorCode.KEY_SCOPE_VIOLATION,
+                 msg,
+-                extra={"allowed_projects": [str(p) for p in proj_allow]},
++                extra={"allowed_projects": allowed_list},
+                 hint="Target an allowed project or use a credential with appropriate permissions.",
+             )
+ 
+diff --git a/mcp/tests/agent/test_sec_mcp_002.py b/mcp/tests/agent/test_sec_mcp_002.py
+new file mode 100644
+index 00000000..389a5897
+--- /dev/null
++++ b/mcp/tests/agent/test_sec_mcp_002.py
+@@ -0,0 +1,608 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security & non-regression tests for KAN-809 (SEC-MCP-002: multi-project scoping)."""
++
++from __future__ import annotations
++
++import base64
++import time
++import uuid
++from typing import Any
++
++import httpx
++import pytest
++import yaml
++from fastapi import FastAPI, Request
++from joserfc import jwt
++
++from kanban.oauth.jwt import _get_signing_eckey
++from mcp.app import create_mcp_app
++from mcp.auth import McpAuthContext, McpAuthMiddleware, _non_uuid_upper_keys
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.registry import Surface, ToolRegistry, ToolSpec
++from mcp.scoping import (
++    ConnectionScope,
++    CredentialBoundary,
++    ScopeMode,
++    compute_session_fingerprint,
++    enforce_credential_boundary_on_tool_call,
++    intersect_key_and_connection_scope,
++    parse_connection_scope,
++)
++from mcp.settings import McpSettings
++
++
++def _build_scoping_middleware_app(
++    introspect_payload: dict[str, Any],
++) -> httpx.AsyncClient:
++    """Construct an ASGI test app wrapped with McpAuthMiddleware."""
++    reg = ToolRegistry(Surface.AGENT)
++
++    async def _echo_tool(args: dict[str, Any]) -> dict[str, Any]:
++        return {"ok": True, "args": args}
++
++    for tool_name in ("create_ticket", "read_ticket", "search_tickets"):
++        reg.register(
++            ToolSpec(
++                name=tool_name,
++                description=f"Test {tool_name}",
++                surface=Surface.AGENT,
++                input_schema={"type": "object"},
++                handler=_echo_tool,
++            )
++        )
++    reg.freeze()
++
++    settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
++    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=introspect_payload))
++    internal_client = KanbanApiClient(settings, transport=transport)
++    base_app = create_mcp_app(settings, agent_registry=reg, internal_client=internal_client)
++    mw = McpAuthMiddleware(
++        base_app,
++        surface=Surface.AGENT,
++        internal_client=internal_client,
++        settings=settings,
++    )
++    return httpx.AsyncClient(transport=httpx.ASGITransport(app=mw), base_url="http://test")
++
++
++def _build_passthrough_auth_app(
++    introspect_payload: dict[str, Any],
++) -> httpx.AsyncClient:
++    """Construct a minimal app capturing resolved connection_scope and mcp_auth."""
++    app = FastAPI()
++
++    @app.post("/mcp/agent")
++    @app.post("/mcp/agent/w/{ws}")
++    @app.post("/mcp/agent/w/{ws}/p/{proj}")
++    async def _probe(request: Request) -> dict[str, Any]:
++        scope: ConnectionScope = request.state.connection_scope
++        auth: McpAuthContext = request.state.mcp_auth
++        return {
++            "mode": scope.mode.value,
++            "workspace": scope.workspace_slug,
++            "project_key": scope.project_key,
++            "project_id": scope.project_id,
++            "boundary_keys": sorted(auth.credential_boundary.project_key_allowlist)
++            if auth.credential_boundary
++            else [],
++        }
++
++    settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
++    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=introspect_payload))
++    internal_client = KanbanApiClient(settings, transport=transport)
++    mw = McpAuthMiddleware(
++        app,
++        surface=Surface.AGENT,
++        internal_client=internal_client,
++        settings=settings,
++    )
++    return httpx.AsyncClient(transport=httpx.ASGITransport(app=mw), base_url="http://test")
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_1_positive_single_and_multi_project_allowed_paths() -> None:
++    """Case 1: Single-project global inheritance and explicit multi-project paths succeed."""
++    ws_id = str(uuid.uuid4())
++    proj_a_id = uuid.uuid4()
++    proj_b_id = uuid.uuid4()
++
++    # 1a. Single-project key inherits ScopeMode.PROJECT on global /mcp/agent
++    single_ctx = McpAuthContext(
++        token="kb_agt_single",  # noqa: S106
++        token_sha256=b"s1",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read", "agent:write"}),
++        workspace_id=ws_id,
++        workspace_slug="acme",
++        scope_tier="project",
++        allowed_projects=[str(proj_a_id)],
++        allowed_project_keys=["PRJA"],
++    )
++    inherited = intersect_key_and_connection_scope(single_ctx, ConnectionScope(ScopeMode.GLOBAL))
++    assert inherited.is_project
++    assert inherited.workspace_slug == "acme"
++    assert inherited.project_key == "PRJA"
++    assert inherited.project_id == str(proj_a_id)
++
++    # 1b. Multi-project key connecting explicitly to /w/{ws}/p/PRJA and /w/{ws}/p/PRJB succeeds
++    multi_ctx = McpAuthContext(
++        token="kb_agt_multi",  # noqa: S106
++        token_sha256=b"m1",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read", "agent:write"}),
++        workspace_id=ws_id,
++        workspace_slug="acme",
++        scope_tier="project",
++        allowed_projects=[str(proj_a_id), str(proj_b_id)],
++        allowed_project_keys=["PRJA", "PRJB"],
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="agent",
++            workspace_allowlist=frozenset({uuid.UUID(ws_id)}),
++            project_allowlist=frozenset({proj_a_id, proj_b_id}),
++            project_key_allowlist=frozenset({"PRJA", "PRJB"}),
++        ),
++    )
++    for allowed_key in ("PRJA", "PRJB"):
++        conn_scope = intersect_key_and_connection_scope(
++            multi_ctx,
++            ConnectionScope(ScopeMode.PROJECT, workspace_slug="acme", project_key=allowed_key),
++        )
++        assert conn_scope.is_project
++        assert conn_scope.project_key == allowed_key
++
++    # 1c. CredentialBoundary allows both UUIDs and canonical human keys on allowed projects
++    boundary = multi_ctx.credential_boundary
++    assert boundary is not None
++    enforce_credential_boundary_on_tool_call("create_ticket", {"project": "PRJA"}, boundary)
++    enforce_credential_boundary_on_tool_call("create_ticket", {"project": "prjb"}, boundary)
++    enforce_credential_boundary_on_tool_call("create_ticket", {"project": str(proj_a_id)}, boundary)
++    enforce_credential_boundary_on_tool_call("read_ticket", {"identifier": "PRJB-42"}, boundary)
++
++    # 1d. End-to-end middleware accepts multi-project key on explicit /w/acme/p/PRJA
++    async with _build_passthrough_auth_app(
++        {
++            "active": True,
++            "principal_id": str(uuid.uuid4()),
++            "workspace_id": ws_id,
++            "workspace_slug": "acme",
++            "surface": "agent",
++            "scopes": ["agent:read", "agent:write"],
++            "scope_tier": "project",
++            "allowed_projects": [str(proj_a_id), str(proj_b_id)],
++            "allowed_project_keys": ["PRJA", "PRJB"],
++        }
++    ) as client:
++        resp = await client.post(
++            "/mcp/agent/w/acme/p/PRJA",
++            headers={"Authorization": "Bearer kb_agt_multi_allowed"},
++            json={},
++        )
++        assert resp.status_code == 200
++        body = resp.json()
++        assert body["mode"] == "PROJECT"
++        assert body["project_key"] == "PRJA"
++        assert body["boundary_keys"] == ["PRJA", "PRJB"]
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (SEC-MCP-002 Negative Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_2a_multi_project_global_widening_blocked() -> None:
++    """Case 2a: Multi-project keys cannot connect to global /mcp/{surface} or workspace mode."""
++    ws_id = str(uuid.uuid4())
++    proj_a = str(uuid.uuid4())
++    proj_b = str(uuid.uuid4())
++
++    # 1. With workspace_slug present (exact SEC-MCP-002 trace)
++    multi_ctx = McpAuthContext(
++        token="kb_agt_multi",  # noqa: S106
++        token_sha256=b"m2",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read", "agent:write"}),
++        workspace_id=ws_id,
++        workspace_slug="acme",
++        scope_tier="project",
++        allowed_projects=[proj_a, proj_b],
++        allowed_project_keys=["PRJA", "PRJB"],
++    )
++    with pytest.raises(KbMcpError) as exc_global:
++        intersect_key_and_connection_scope(multi_ctx, ConnectionScope(ScopeMode.GLOBAL))
++    assert exc_global.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 2. Without workspace_slug/workspace_id (token_ws=None must still block multi-project keys)
++    multi_no_ws = McpAuthContext(
++        token="kb_agt_multi_nows",  # noqa: S106
++        token_sha256=b"m3",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        scope_tier="project",
++        allowed_projects=[proj_a, proj_b],
++    )
++    with pytest.raises(KbMcpError) as exc_nows:
++        intersect_key_and_connection_scope(multi_no_ws, ConnectionScope(ScopeMode.GLOBAL))
++    assert exc_nows.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 3. End-to-end McpAuthMiddleware rejects global /mcp/agent and /mcp/agent/w/acme with 403
++    async with _build_passthrough_auth_app(
++        {
++            "active": True,
++            "principal_id": str(uuid.uuid4()),
++            "workspace_id": ws_id,
++            "workspace_slug": "acme",
++            "surface": "agent",
++            "scopes": ["agent:read", "agent:write"],
++            "scope_tier": "project",
++            "allowed_projects": [proj_a, proj_b],
++            "allowed_project_keys": ["PRJA", "PRJB"],
++        }
++    ) as client:
++        r_global = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": "Bearer kb_agt_multi_global"},
++            json={},
++        )
++        assert r_global.status_code == 403
++        assert r_global.json()["error"] == "KEY_SCOPE_VIOLATION"
++
++        r_ws = await client.post(
++            "/mcp/agent/w/acme",
++            headers={"Authorization": "Bearer kb_agt_multi_ws"},
++            json={},
++        )
++        assert r_ws.status_code == 403
++        assert r_ws.json()["error"] == "KEY_SCOPE_VIOLATION"
++
++        r_foreign = await client.post(
++            "/mcp/agent/w/acme/p/FORBIDDEN",
++            headers={"Authorization": "Bearer kb_agt_multi_foreign"},
++            json={},
++        )
++        assert r_foreign.status_code == 403
++        assert r_foreign.json()["error"] == "KEY_SCOPE_VIOLATION"
++
++
++@pytest.mark.asyncio
++async def test_case_2b_boundary_allowlists_block_forbidden_human_keys() -> None:
++    """Case 2b: _check_boundary_allowlists rejects forbidden human keys and unverified targets."""
++    ws_id = uuid.uuid4()
++    proj_a = uuid.uuid4()
++    proj_b = uuid.uuid4()
++    proj_forbidden = uuid.uuid4()
++
++    # 1. Boundary with both UUID and human key allowlists blocks FORBIDDEN human/issue/UUID targets
++    boundary_both = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_a, proj_b}),
++        project_key_allowlist=frozenset({"PRJA", "PRJB"}),
++    )
++    hostile_args_list: list[tuple[str, dict[str, Any]]] = [
++        ("create_ticket", {"project": "FORBIDDEN", "summary": "x"}),
++        ("create_ticket", {"project": "forbidden", "summary": "x"}),
++        ("create_ticket", {"project_id": str(proj_forbidden), "summary": "x"}),
++        ("read_ticket", {"identifier": "FORBIDDEN-1"}),
++        ("read_ticket", {"identifier": "forbidden-99"}),
++        ("create_ticket", {"project": "PRJA", "parent": "FORBIDDEN-2", "summary": "x"}),
++        ("create_ticket", {"parent": "FORBIDDEN-2", "summary": "x"}),
++        ("transition_ticket", {"ticket": "FORBIDDEN-3"}),
++        ("update", {"id": "FORBIDDEN-4"}),
++    ]
++    for tool_name, args in hostile_args_list:
++        with pytest.raises(KbMcpError) as exc_b:
++            enforce_credential_boundary_on_tool_call(tool_name, args, boundary_both)
++        assert exc_b.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 2. UUID-only boundary fails closed on unverified human project/issue keys
++    boundary_uuid_only = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_a, proj_b}),
++    )
++    enforce_credential_boundary_on_tool_call(
++        "create_ticket", {"project": str(proj_a)}, boundary_uuid_only
++    )
++    for unverified_args in (
++        {"project": "FORBIDDEN"},
++        {"identifier": "FORBIDDEN-1"},
++        {"project": str(proj_forbidden)},
++    ):
++        with pytest.raises(KbMcpError) as exc_u:
++            enforce_credential_boundary_on_tool_call(
++                "read_ticket", unverified_args, boundary_uuid_only
++            )
++        assert exc_u.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 3. End-to-end JSON-RPC tool call rejects FORBIDDEN-1 when boundary is active
++    async with _build_scoping_middleware_app(
++        {
++            "active": True,
++            "principal_id": str(uuid.uuid4()),
++            "workspace_id": str(ws_id),
++            "workspace_slug": "acme",
++            "surface": "agent",
++            "scopes": ["agent:read", "agent:write"],
++            "scope_tier": "project",
++            "allowed_projects": [str(proj_a), str(proj_b)],
++            "allowed_project_keys": ["PRJA", "PRJB"],
++        }
++    ) as client:
++        init_resp = await client.post(
++            "/mcp/agent/w/acme/p/PRJA",
++            headers={"Authorization": "Bearer kb_agt_rpc_multi"},
++            json={
++                "jsonrpc": "2.0",
++                "id": 1,
++                "method": "initialize",
++                "params": {
++                    "protocolVersion": "2025-06-18",
++                    "capabilities": {},
++                    "clientInfo": {"name": "sec-test", "version": "1.0"},
++                },
++            },
++        )
++        assert init_resp.status_code == 200
++        sid = init_resp.headers["mcp-session-id"]
++
++        ok_call = await client.post(
++            "/mcp/agent/w/acme/p/PRJA",
++            headers={"Authorization": "Bearer kb_agt_rpc_multi", "Mcp-Session-Id": sid},
++            json={
++                "jsonrpc": "2.0",
++                "id": 2,
++                "method": "tools/call",
++                "params": {"name": "read_ticket", "arguments": {"identifier": "PRJA-7"}},
++            },
++        )
++        assert ok_call.status_code == 200
++        assert ok_call.json()["result"].get("isError") is not True
++
++        bad_call = await client.post(
++            "/mcp/agent/w/acme/p/PRJA",
++            headers={"Authorization": "Bearer kb_agt_rpc_multi", "Mcp-Session-Id": sid},
++            json={
++                "jsonrpc": "2.0",
++                "id": 3,
++                "method": "tools/call",
++                "params": {"name": "read_ticket", "arguments": {"identifier": "FORBIDDEN-1"}},
++            },
++        )
++        assert bad_call.status_code == 200
++        err_doc = yaml.safe_load(bad_call.json()["result"]["content"][0]["text"])
++        assert err_doc["error"]["code"] == "KEY_SCOPE_VIOLATION"
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_3_workload_jwt_and_human_key_parity(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Case 3: Workload JWT fast-path and human-key introspection preserve scoping parity."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", base64.urlsafe_b64encode(b"p" * 32).decode("ascii"))
++    monkeypatch.setenv(
++        "KANBAN_SESSION_HMAC_KEY", base64.urlsafe_b64encode(b"s" * 32).decode("ascii")
++    )
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-sec-mcp-002")
++    ws_id = str(uuid.uuid4())
++    proj_a_id = str(uuid.uuid4())
++    proj_b_id = str(uuid.uuid4())
++
++    # 3a. Multi-project Workload JWT (UUIDs) blocked on global /mcp/agent
++    eckey, kid = _get_signing_eckey()
++    now = int(time.time())
++    jwt_multi_uuid = jwt.encode(
++        {"alg": "ES256", "typ": "JWT", "kid": kid},
++        {
++            "iss": "http://test",
++            "sub": str(uuid.uuid4()),
++            "aud": "http://test/mcp/agent",
++            "surface": "agent",
++            "scope": "agent:read agent:write",
++            "ws": ws_id,
++            "jti": str(uuid.uuid4()),
++            "iat": now - 10,
++            "exp": now + 3600,
++            "token_kind": "workload",
++            "allowed_projects": [proj_a_id, proj_b_id],
++        },
++        eckey,
++    )
++    async with _build_passthrough_auth_app({"active": False}) as client:
++        r_glob = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {jwt_multi_uuid}"},
++            json={},
++        )
++        assert r_glob.status_code == 403
++        assert r_glob.json()["error"] == "KEY_SCOPE_VIOLATION"
++
++    # 3b. Multi-project human keys in allowed_projects without allowed_project_keys
++    async with _build_passthrough_auth_app(
++        {
++            "active": True,
++            "principal_id": str(uuid.uuid4()),
++            "workspace_id": ws_id,
++            "workspace_slug": "acme",
++            "surface": "agent",
++            "scopes": ["agent:read"],
++            "scope_tier": "project",
++            "allowed_projects": ["PRJA", "PRJB"],
++        }
++    ) as client:
++        r_ok = await client.post(
++            "/mcp/agent/w/acme/p/PRJB",
++            headers={"Authorization": "Bearer kb_agt_human_multi"},
++            json={},
++        )
++        assert r_ok.status_code == 200
++        assert r_ok.json()["boundary_keys"] == ["PRJA", "PRJB"]
++
++        r_glob_human = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": "Bearer kb_agt_human_multi"},
++            json={},
++        )
++        assert r_glob_human.status_code == 403
++
++    # 3c. _non_uuid_upper_keys extracts uppercase non-UUID keys cleanly
++    assert _non_uuid_upper_keys([proj_a_id, " kanba ", "", "sec"]) == frozenset({"KANBA", "SEC"})
++    assert _non_uuid_upper_keys(None) == frozenset()
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_case_4_boundary_limits_and_edge_branches() -> None:
++    """Case 4: Empty/unverified project boundaries, workspace boundary, and edge cases."""
++    ws_id = uuid.uuid4()
++    ws_other = uuid.uuid4()
++    proj_id = uuid.uuid4()
++
++    # 4a. CredentialBoundary.allows_project & allows_project_key edge inputs
++    b_proj_empty = CredentialBoundary(scope_tier="project")
++    assert b_proj_empty.allows_project(None) is True
++    assert b_proj_empty.allows_project(proj_id) is False
++    assert b_proj_empty.allows_project("FORBIDDEN") is False
++    assert b_proj_empty.allows_project_key(None) is True
++    assert b_proj_empty.allows_project_key("   ") is False
++    assert b_proj_empty.allows_project_key("FORBIDDEN") is False
++
++    b_key_only = CredentialBoundary(
++        scope_tier="project",
++        project_key_allowlist=frozenset({"KANBA"}),
++    )
++    assert b_key_only.allows_project("kanba") is True
++    assert b_key_only.allows_project("OTHER") is False
++    assert b_key_only.allows_project(proj_id) is False
++
++    b_ephemeral = CredentialBoundary(
++        scope_tier="ephemeral",
++        project_allowlist=frozenset({proj_id}),
++    )
++    assert b_ephemeral.allows_project_key("KAN") is True
++
++    # 4b. Whitespace-only project argument falls back to identifier check and rejects FORBIDDEN-1
++    with pytest.raises(KbMcpError) as exc_ws_proj:
++        enforce_credential_boundary_on_tool_call(
++            "read_ticket",
++            {"project": "   ", "identifier": "FORBIDDEN-1"},
++            b_key_only,
++        )
++    assert exc_ws_proj.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 4c. _validate_boundary_project & _validate_boundary_workspace edge rejections
++    ctx_ws_boundary = McpAuthContext(
++        token="t",  # noqa: S106
++        token_sha256=b"h",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        workspace_id=str(ws_other),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            workspace_allowlist=frozenset({ws_id}),
++            project_key_allowlist=frozenset({"KANBA"}),
++        ),
++    )
++    with pytest.raises(KbMcpError) as exc_ws_b:
++        intersect_key_and_connection_scope(
++            ctx_ws_boundary,
++            ConnectionScope(
++                ScopeMode.WORKSPACE, workspace_slug="other", workspace_id=str(ws_other)
++            ),
++        )
++    assert exc_ws_b.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    ctx_proj_key_only = McpAuthContext(
++        token="t",  # noqa: S106
++        token_sha256=b"h",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        workspace_slug="acme",
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            project_key_allowlist=frozenset({"KANBA"}),
++        ),
++    )
++    with pytest.raises(KbMcpError) as exc_pk_bad:
++        intersect_key_and_connection_scope(
++            ctx_proj_key_only,
++            ConnectionScope(
++                ScopeMode.PROJECT,
++                workspace_slug="acme",
++                project_key="OTHER",
++                project_id=str(proj_id),
++            ),
++        )
++    assert exc_pk_bad.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    with pytest.raises(KbMcpError) as exc_pk_missing:
++        intersect_key_and_connection_scope(
++            ctx_proj_key_only,
++            ConnectionScope(ScopeMode.PROJECT, workspace_slug="acme", project_key=None),
++        )
++    assert exc_pk_missing.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    ctx_proj_uuid_boundary = McpAuthContext(
++        token="t",  # noqa: S106
++        token_sha256=b"h",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        workspace_slug="acme",
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            project_allowlist=frozenset({proj_id}),
++        ),
++    )
++    with pytest.raises(KbMcpError) as exc_p_uuid_bad:
++        intersect_key_and_connection_scope(
++            ctx_proj_uuid_boundary,
++            ConnectionScope(
++                ScopeMode.PROJECT,
++                workspace_slug="acme",
++                project_key="KANBA",
++                project_id=str(uuid.uuid4()),
++            ),
++        )
++    assert exc_p_uuid_bad.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # 4d. Global mode with auth_ctx.project_id pinned
++    ctx_pinned_proj_id = McpAuthContext(
++        token="t",  # noqa: S106
++        token_sha256=b"h",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        workspace_slug="acme",
++        scope_tier="project",
++        project_id=str(proj_id),
++    )
++    pinned_res = intersect_key_and_connection_scope(
++        ctx_pinned_proj_id, ConnectionScope(ScopeMode.GLOBAL)
++    )
++    assert pinned_res.is_project
++    assert pinned_res.project_id == str(proj_id)
++
++    # 4e. parse_connection_scope and compute_session_fingerprint parity
++    parsed = parse_connection_scope("/mcp/agent/w/acme/p/KANBA")
++    assert parsed.is_project
++    assert parsed.project_key == "KANBA"
++    fp1 = compute_session_fingerprint(b"tok", b"acme", b"KANBA")
++    fp2 = compute_session_fingerprint(b"tok", "acme", "KANBA")
++    assert fp1 == fp2
