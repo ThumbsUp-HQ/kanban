@@ -391,6 +391,15 @@ async def test_admin_diagnostics_security_and_redaction(
             assert dir_item["path"].startswith("[REDACTED]")
 
         # 6. Realtime Probe POST /api/v1/admin/diagnostics/probes/realtime
+        # SEC-RBAC-006: WORKSPACE_ADMIN is denied (403); SERVER_ADMIN is allowed (200)
+        res_probe_wa = await client.post("/api/v1/admin/diagnostics/probes/realtime")
+        assert res_probe_wa.status_code == 403
+        assert res_probe_wa.json()["code"] == "INSUFFICIENT_CAPABILITY"
+
+        client.cookies.set(SESSION_COOKIE_NAME, sess_server_admin.cookie_val)
+        client.cookies.set(CSRF_COOKIE_NAME, sess_server_admin.csrf_token)
+        client.headers[CSRF_HEADER_NAME] = sess_server_admin.csrf_token
+
         res_probe = await client.post("/api/v1/admin/diagnostics/probes/realtime")
         assert res_probe.status_code == 200
         probe_data = res_probe.json()
@@ -833,11 +842,11 @@ async def test_alembic_heads_inspection() -> None:
     """Verify alembic heads inspection and exception fallback."""
     from kanban.api.v1.admin.diagnostics import _inspect_alembic_heads
 
-    # Exception fallback branch
+    # Exception fallback branch (fails closed on DB error)
     mock_session = AsyncMock()
     mock_session.execute.side_effect = Exception("DB disconnect")
     is_curr_err, _, _ = await _inspect_alembic_heads(mock_session)
-    assert is_curr_err is True
+    assert is_curr_err is False
 
 
 @pytest.mark.committed_db
@@ -892,10 +901,8 @@ async def test_realtime_probe_with_pg_url(
         assert data["success"] is True
         assert data["notify_rtt_ms"] is not None
 
-        # 2. Connection failure branch (mock asyncpg.connect raising OSError)
-        import asyncpg  # type: ignore[import-untyped]
-
-        with patch.object(asyncpg, "connect", side_effect=OSError("Network down")):
+        # 2. Connection failure branch (pooled AsyncEngine.connect raising OSError)
+        with patch.object(type(pg_worker_db), "connect", side_effect=OSError("Network down")):
             res_fail = await client.post("/api/v1/admin/diagnostics/probes/realtime")
             assert res_fail.status_code == 200
             data_fail = res_fail.json()

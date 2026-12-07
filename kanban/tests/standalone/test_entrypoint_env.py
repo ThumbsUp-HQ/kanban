@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import socket
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -267,8 +268,12 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
     assert server.sock_path.exists()
 
     try:
+        peer_cred_1000 = struct.pack("3i", 1234, 1000, 1000)
         # 1. Connect and close immediately without data (tested as non-root)
-        with patch("os.geteuid", return_value=1000):
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("socket.socket.getsockopt", return_value=peer_cred_1000),
+        ):
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client0:
                 client0.connect(str(server.sock_path))
 
@@ -292,8 +297,6 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
             assert "Unknown operation: ping_test_op" in resp["message"]
 
         # 2. Test os.geteuid() == 0 branch with mock run_as_postgres and SO_PEERCRED UID 65532
-        import struct
-
         mock_proc_ok = SimpleNamespace(
             returncode=0, stdout=json.dumps({"status": "ok", "msg": "root"}), stderr=""
         )
@@ -342,7 +345,11 @@ def test_ops_socket_server_lifecycle_and_rpc(tmp_path: Path) -> None:
                 assert "Privileged error" in resp3["message"]
 
         # 4. Test malformed json error response
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("socket.socket.getsockopt", return_value=peer_cred_1000),
+            socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client,
+        ):
             client.connect(str(server.sock_path))
             client.sendall(b"not-json\n")
             raw4 = b""
@@ -365,8 +372,10 @@ async def test_ops_socket_export_service_dump(tmp_path: Path) -> None:
     server = OpsSocketServer(run_dir=str(tmp_path))
     server.start()
     try:
+        peer_cred_1000 = struct.pack("3i", 1234, 1000, 1000)
         with (
             patch("os.geteuid", return_value=1000),
+            patch("socket.socket.getsockopt", return_value=peer_cred_1000),
             patch.dict(
                 os.environ,
                 {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},
@@ -395,8 +404,10 @@ async def test_ops_socket_system_status_endpoints(tmp_path: Path) -> None:
     server = OpsSocketServer(run_dir=str(tmp_path))
     server.start()
     try:
+        peer_cred_1000 = struct.pack("3i", 1234, 1000, 1000)
         with (
             patch("os.geteuid", return_value=1000),
+            patch("socket.socket.getsockopt", return_value=peer_cred_1000),
             patch.dict(
                 os.environ,
                 {"KB_OPS_SOCK": str(server.sock_path), "KB_OPS_TOKEN": server.auth_token},

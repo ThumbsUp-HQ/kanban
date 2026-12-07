@@ -207,6 +207,14 @@ async def test_project_inheritance_autocomplete_and_non_destructive_guards(  # n
 ) -> None:
     """Verify inheritance, autocomplete flags, 404 FEATURE_DISABLED guards, and data retention."""
     admin = await make_user("padmin", workspace_role="WORKSPACE_ADMIN")
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO totp_factors "
+            "(id, principal_id, encrypted_secret_blob, wrapped_dek, status) "
+            "VALUES (:id, :p_id, :sec, :dek, 'ACTIVE')"
+        ),
+        {"id": uuid.uuid4(), "p_id": admin.id, "sec": b"\x01" * 32, "dek": b"\x02" * 32},
+    )
     client = as_principal(admin, aal_level=2)
 
     ws_slug = (

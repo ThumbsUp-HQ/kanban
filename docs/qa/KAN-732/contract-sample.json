@@ -1,0 +1,116 @@
+{
+  "ticket": "KAN-732",
+  "finding_id": "SEC-DOMAIN-003",
+  "title": "Runaway Jinja2 Report Template Subprocess Sandbox & Project Ownership Isolation",
+  "authorized_samples": {
+    "create_owned_project_template_201": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/report-templates",
+        "body": {
+          "slug": "dom3-owned-tpl",
+          "name": "Owned Project Template",
+          "project_id": "<owned_project_uuid>",
+          "template_markdown": "# {{ project_key or workspace_name }}\\nRelease: {{ release }}\\n{{ issues_table }}",
+          "allowed_formats": ["MD", "HTML"]
+        }
+      },
+      "response_status": 201,
+      "response_excerpt": {
+        "slug": "dom3-owned-tpl",
+        "project_id": "<owned_project_uuid>",
+        "is_builtin": false
+      }
+    },
+    "preview_report_200": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/reports/preview",
+        "body": {
+          "template_markdown": "# Hello {{ workspace_name }} ({{ release }})\\n{{ issues_table }}",
+          "parameters": {"release": "v1.0"},
+          "format": "MD"
+        }
+      },
+      "response_status": 200,
+      "response_excerpt": {
+        "format": "MD",
+        "rendered_content": "# Hello Preview Workspace (v1.0)\\n| Key | Summary | ..."
+      }
+    }
+  },
+  "rejected_exploit_samples": {
+    "runaway_cpu_timeout_422": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/reports/preview",
+        "body": {
+          "template_markdown": "{% for i in range(10000) %}{% for j in range(10000) %}{{ i }}{{ j }}{% endfor %}{% endfor %}",
+          "format": "MD"
+        }
+      },
+      "response_status": 422,
+      "response_body": {
+        "code": "REPORT_RENDER_TIMEOUT",
+        "status": 422,
+        "title": "Report Rendering Timed Out",
+        "detail": "Report rendering exceeded timeout ceiling of 0.25s."
+      },
+      "sandbox_invariant": "Isolated python -I subprocess killed via SIGKILL on process group; event loop remains non-blocked."
+    },
+    "oom_and_streaming_cap_422": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/reports/preview",
+        "body": {
+          "template_markdown": "{{ 'A' * 300000000 }}",
+          "format": "MD"
+        }
+      },
+      "response_status": 422,
+      "response_body": {
+        "code": "REPORT_LIMIT_EXCEEDED",
+        "status": 422,
+        "title": "Report Limit Exceeded",
+        "detail": "Report rendering exceeded subprocess memory cap (RLIMIT_AS)."
+      },
+      "sandbox_invariant": "Subprocess RLIMIT_AS=256 MiB and streaming template.generate() cap prevent host OOM."
+    },
+    "ssti_payload_422": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/reports/preview",
+        "body": {
+          "template_markdown": "{{ [].__class__.__mro__ }}",
+          "format": "MD"
+        }
+      },
+      "response_status": 422,
+      "response_body": {
+        "code": "UNSAFE_REPORT_TEMPLATE",
+        "status": 422,
+        "title": "Unsafe Report Template",
+        "detail": "Template violated security sandbox policy: Access to attribute '__class__' is forbidden."
+      }
+    },
+    "cross_workspace_project_id_404": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{ws_id}/report-templates",
+        "body": {
+          "slug": "cross-ws-template",
+          "name": "Cross WS Template",
+          "project_id": "<foreign_workspace_project_uuid>",
+          "template_markdown": "# Hi"
+        }
+      },
+      "response_status": 404,
+      "response_body": {
+        "code": "NOT_FOUND",
+        "status": 404,
+        "title": "Project Not Found",
+        "detail": "Project '<foreign_workspace_project_uuid>' not found in workspace."
+      }
+    }
+  }
+}

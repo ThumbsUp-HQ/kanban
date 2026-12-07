@@ -1,0 +1,9 @@
+03098cbf1f2bb974096a446dff43ca9c9ea0c35ceb41504c000821da5e79c11d  agent/runners/repo_snapshot.py
+d7f28b933329b8df5a8a408828489b70ebfeb741a898acaa2858b1b7b352fb7d  agent/remote_runner/executor.py
+ca25211e46736669913a6d562f6b1a7f8253c90df917bd8808b7062e1aa3d694  agent/tests/test_sec_runnr_008.py
+1930c2d680665531f4744ed2663cb773588eabe6c380edbee1d8085eda8ff3b2  docs/qa/KAN-796/unit-test-results.txt
+a8e605763f23df025bc4968f991e49e7fc02557a102bf8ae579e0044bfc97fc9  docs/qa/KAN-796/build-check.txt
+b41c8c3ee63234f3681f79a99bfcdcd8614b1ce153347a8ec487b68a7581c821  docs/qa/KAN-796/ui-specialist-review.md
+80974c436e1196bcf257f20c73e22293528cb2fad291208db0be57b58e55e442  docs/qa/KAN-796/api-specialist-review.md
+f9a656b5e6e4f0e26f832462754a3714418ed8aab52eb41762cc33c939757c81  docs/qa/KAN-796/message-to-reality-checker.md
+0ce691ea50e7a3f8eed95c13bac185c8959e3fac95e01fc2de16e07a68e33b1d  docs/qa/KAN-796/git-diff.patch

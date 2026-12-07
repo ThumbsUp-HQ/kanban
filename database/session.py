@@ -145,9 +145,13 @@ class RLSSessionFactory:
 
         def _rebind_on_begin(
             sync_sess: Session,
-            _trans: SessionTransaction,
+            trans: SessionTransaction,
             conn: Any,  # noqa: ANN401
         ) -> None:
+            # Only bind on top-level transaction begin; SAVEPOINTs (begin_nested)
+            # inherit the active transaction's GUCs without clobbering scoped overrides.
+            if trans.parent is not None:
+                return
             sync_sess.info["rls_bound"] = True
             sync_sess.info["rls_context"] = ctx
             if conn is not None:

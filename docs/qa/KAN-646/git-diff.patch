@@ -1,0 +1,943 @@
+diff --git a/kanban/services/mentions.py b/kanban/services/mentions.py
+index f2add2e8..0fdf68f6 100644
+--- a/kanban/services/mentions.py
++++ b/kanban/services/mentions.py
+@@ -6,16 +6,24 @@ from __future__ import annotations
+ 
+ import re
+ import uuid  # noqa: TC003  # Runtime import required for Pydantic / type annotations
++from collections import defaultdict
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Final
+ 
+ from sqlalchemy import select
+ 
+-from database.models.principals import Principal, User
++from database.models.principals import (
++    EffectiveResourceAccess,
++    Principal,
++    PrincipalGroupClosure,
++    RoleBinding,
++    User,
++)
+ from database.models.spine import ObjectRecord
+ from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+ from kanban.security.permissions import Capability, evaluate_capabilities
++from kanban.security.scrubber import contains_lone_surrogates
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -30,6 +38,10 @@ __all__ = [
+ ]
+ 
+ MAX_DISTINCT_MENTIONS: Final[int] = 50
++_WORKSPACE_INTERNAL_ROLES: Final[frozenset[str]] = frozenset(
++    {"SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"}
++)
++_WORKSPACE_ADMIN_ROLES: Final[frozenset[str]] = frozenset({"SERVER_ADMIN", "WORKSPACE_ADMIN"})
+ 
+ _MENTION_RE: Final[re.Pattern[str]] = re.compile(
+     r"(?<![\w@])@([a-z0-9][a-z0-9_.-]{0,38})", re.IGNORECASE
+@@ -49,6 +61,15 @@ class ResolvedMention:
+     has_access: bool
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class _CallerVisibility:
++    """Spec S3.4 caller visibility boundary computed for a target issue."""
++
++    visible_principal_ids: frozenset[uuid.UUID] | None
++    excluded_principal_ids: frozenset[uuid.UUID]
++    allow_unauthorized_warning: bool
++
++
+ def extract_mentions(markdown: str) -> list[str]:
+     """Extract distinct mention handles outside code fences, inline spans, and link URLs.
+ 
+@@ -87,24 +108,254 @@ def extract_mentions(markdown: str) -> list[str]:
+ 
+ 
+ def _build_candidate_map(
+-    rows: Sequence[tuple[Principal, User, str | None]],
++    rows: Sequence[tuple[Principal, str | None]],
+ ) -> dict[str, tuple[uuid.UUID, str]]:
++    """Index deterministically ordered principals by handle and display name (never email)."""
+     candidates_by_handle: dict[str, tuple[uuid.UUID, str]] = {}
+-    for p, u, ckey in rows:
++    for p, ckey in rows:
+         canonical_handle = (
+             ckey.lstrip("@").lower() if ckey else p.display_name.lower().replace(" ", "")
+         )
+         p_id = p.id
+         if ckey:
+-            candidates_by_handle[ckey.lstrip("@").lower()] = (p_id, canonical_handle)
++            candidates_by_handle.setdefault(ckey.lstrip("@").lower(), (p_id, canonical_handle))
+         display_clean = p.display_name.lower().replace(" ", "")
+-        candidates_by_handle.setdefault(display_clean, (p_id, canonical_handle))
+-        if u.email:
+-            email_prefix = u.email.split("@")[0].lower()
+-            candidates_by_handle.setdefault(email_prefix, (p_id, canonical_handle))
++        if display_clean:
++            candidates_by_handle.setdefault(display_clean, (p_id, canonical_handle))
+     return candidates_by_handle
+ 
+ 
++async def _fetch_group_members_map(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++) -> dict[uuid.UUID, set[uuid.UUID]]:
++    """Return mapping of group_id -> expanded member principal_ids within workspace."""
++    closure_rows = (
++        await session.execute(
++            select(
++                PrincipalGroupClosure.ancestor_group_id,
++                PrincipalGroupClosure.member_id,
++            ).where(PrincipalGroupClosure.workspace_id == workspace_id)
++        )
++    ).all()
++    members_by_group: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
++    for group_id, member_id in closure_rows:
++        members_by_group[group_id].add(member_id)
++    return members_by_group
++
++
++async def _fetch_view_capable_principals(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    object_id: uuid.UUID,
++    members_by_group: dict[uuid.UUID, set[uuid.UUID]],
++) -> set[uuid.UUID]:
++    """Return principals with VIEW capability on object_id honoring group & explicit DENY."""
++    era_rows = (
++        await session.execute(
++            select(
++                EffectiveResourceAccess.principal_id,
++                EffectiveResourceAccess.allow_mask,
++                EffectiveResourceAccess.deny_mask,
++            ).where(
++                EffectiveResourceAccess.workspace_id == workspace_id,
++                EffectiveResourceAccess.object_id == object_id,
++            )
++        )
++    ).all()
++
++    allow_by_pid: dict[uuid.UUID, int] = defaultdict(int)
++    deny_by_pid: dict[uuid.UUID, int] = defaultdict(int)
++    for p_id, allow_mask, deny_mask in era_rows:
++        targets = members_by_group.get(p_id)
++        if targets:
++            for member_id in targets:
++                allow_by_pid[member_id] |= int(allow_mask)
++                deny_by_pid[member_id] |= int(deny_mask)
++        else:
++            allow_by_pid[p_id] |= int(allow_mask)
++            deny_by_pid[p_id] |= int(deny_mask)
++
++    view_bit = int(Capability.VIEW)
++    return {
++        pid
++        for pid, allow_mask in allow_by_pid.items()
++        if ((allow_mask & ~deny_by_pid.get(pid, 0)) & view_bit) == view_bit
++    }
++
++
++async def _compute_caller_visibility(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    issue_id: uuid.UUID,
++) -> _CallerVisibility:
++    """Compute Spec S3.4 caller visibility boundary for mention candidate filtering."""
++    issue_obj = await session.get(ObjectRecord, issue_id)
++    if issue_obj is None or issue_obj.workspace_id != caller.workspace_id:
++        return _CallerVisibility(
++            visible_principal_ids=frozenset(),
++            excluded_principal_ids=frozenset(),
++            allow_unauthorized_warning=False,
++        )
++
++    project_id = issue_obj.project_id
++    members_by_group = await _fetch_group_members_map(session, caller.workspace_id)
++
++    rb_rows = (
++        await session.execute(
++            select(
++                RoleBinding.principal_id,
++                RoleBinding.role,
++                RoleBinding.scope_type,
++                RoleBinding.project_id,
++            ).where(RoleBinding.workspace_id == caller.workspace_id)
++        )
++    ).all()
++
++    ws_roles_by_pid: dict[uuid.UUID, set[str]] = defaultdict(set)
++    proj_roles_by_pid: dict[uuid.UUID, set[str]] = defaultdict(set)
++    for rb_pid, raw_role, scope_type, rb_proj_id in rb_rows:
++        role_name = str(getattr(raw_role, "value", raw_role))
++        expanded = members_by_group.get(rb_pid) or {rb_pid}
++        if scope_type in ("workspace", "server"):
++            for pid in expanded:
++                ws_roles_by_pid[pid].add(role_name)
++        elif scope_type == "project" and project_id is not None and rb_proj_id == project_id:
++            for pid in expanded:
++                proj_roles_by_pid[pid].add(role_name)
++
++    guest_pids: set[uuid.UUID] = {
++        pid
++        for pid in set(ws_roles_by_pid) | set(proj_roles_by_pid)
++        if "WORKSPACE_GUEST" in ws_roles_by_pid.get(pid, set())
++        or "WORKSPACE_GUEST" in proj_roles_by_pid.get(pid, set())
++    }
++    ws_internal_pids: set[uuid.UUID] = {
++        pid
++        for pid, roles in ws_roles_by_pid.items()
++        if (roles & _WORKSPACE_INTERNAL_ROLES) and pid not in guest_pids
++    }
++
++    caller_ws_roles = ws_roles_by_pid.get(caller.principal_id, set())
++    caller_proj_roles = proj_roles_by_pid.get(caller.principal_id, set())
++    caller_is_guest = caller.principal_id in guest_pids
++    caller_is_ws_admin = (not caller_is_guest) and (
++        caller.is_server_admin or bool(caller_ws_roles & _WORKSPACE_ADMIN_ROLES)
++    )
++    caller_is_ws_member = (
++        (not caller_is_guest)
++        and (not caller_is_ws_admin)
++        and ("WORKSPACE_MEMBER" in caller_ws_roles)
++    )
++
++    issue_view_pids = await _fetch_view_capable_principals(
++        session, caller.workspace_id, issue_id, members_by_group
++    )
++    proj_view_pids = (
++        await _fetch_view_capable_principals(
++            session, caller.workspace_id, project_id, members_by_group
++        )
++        if project_id is not None
++        else set()
++    )
++
++    if caller_is_ws_admin:
++        # Workspace/Server admins see all non-guest workspace users plus collaborators
++        # actively sharing this project or issue.
++        excluded_guests = frozenset(guest_pids - issue_view_pids - proj_view_pids)
++        return _CallerVisibility(
++            visible_principal_ids=None,
++            excluded_principal_ids=excluded_guests,
++            allow_unauthorized_warning=True,
++        )
++
++    if caller_is_ws_member:
++        allowed_pids = (ws_internal_pids | proj_view_pids | issue_view_pids) - guest_pids
++        allowed_pids.add(caller.principal_id)
++        return _CallerVisibility(
++            visible_principal_ids=frozenset(allowed_pids),
++            excluded_principal_ids=frozenset(),
++            allow_unauthorized_warning=True,
++        )
++
++    caller_is_proj_collaborator = (
++        (not caller_is_guest)
++        and (project_id is not None)
++        and (caller.principal_id in proj_view_pids or bool(caller_proj_roles - {"WORKSPACE_GUEST"}))
++    )
++    if caller_is_proj_collaborator:
++        allowed_pids = (proj_view_pids | issue_view_pids) - guest_pids
++        allowed_pids.add(caller.principal_id)
++        return _CallerVisibility(
++            visible_principal_ids=frozenset(allowed_pids),
++            excluded_principal_ids=frozenset(),
++            allow_unauthorized_warning=True,
++        )
++
++    # Restricted external collaborator / WORKSPACE_GUEST / single-issue ACL user:
++    # only active non-guest principals already holding VIEW on this issue are visible.
++    allowed_pids = set(issue_view_pids) - guest_pids
++    allowed_pids.add(caller.principal_id)
++    return _CallerVisibility(
++        visible_principal_ids=frozenset(allowed_pids),
++        excluded_principal_ids=frozenset(),
++        allow_unauthorized_warning=False,
++    )
++
++
++def _normalize_distinct_handles(handles: Sequence[str]) -> list[str]:
++    """Normalize and deduplicate requested handles while enforcing MAX_DISTINCT_MENTIONS."""
++    normalized: list[str] = []
++    seen: set[str] = set()
++    for raw_handle in handles:
++        raw_obj: object = raw_handle
++        if not isinstance(raw_obj, str) or contains_lone_surrogates(raw_obj):
++            continue
++        lookup_key = raw_obj.lstrip("@").strip().lower()
++        if not lookup_key or lookup_key in seen:
++            continue
++        seen.add(lookup_key)
++        normalized.append(lookup_key)
++
++    if len(normalized) > MAX_DISTINCT_MENTIONS:
++        raise ProblemException(
++            code="TOO_MANY_MENTIONS",
++            status=422,
++            title="Too Many Mentions",
++            detail=f"A comment may not mention more than {MAX_DISTINCT_MENTIONS} distinct handles.",
++        )
++    return normalized
++
++
++async def _load_visible_candidates(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    visibility: _CallerVisibility,
++) -> dict[str, tuple[uuid.UUID, str]]:
++    """Query active USER principals inside caller's S3.4 boundary ordered by Principal.id."""
++    if visibility.visible_principal_ids is not None and not visibility.visible_principal_ids:
++        return {}
++
++    stmt = (
++        select(Principal, ObjectRecord.canonical_key)
++        .join(User, Principal.id == User.id)
++        .outerjoin(ObjectRecord, ObjectRecord.id == Principal.id)
++        .where(
++            Principal.workspace_id == caller.workspace_id,
++            Principal.status == "ACTIVE",
++            Principal.principal_type == "USER",
++        )
++        .order_by(Principal.id.asc())
++    )
++    if visibility.visible_principal_ids is not None:
++        stmt = stmt.where(Principal.id.in_(visibility.visible_principal_ids))
++    elif visibility.excluded_principal_ids:
++        stmt = stmt.where(Principal.id.notin_(visibility.excluded_principal_ids))
++
++    rows = (await session.execute(stmt)).all()
++    return _build_candidate_map(rows)  # type: ignore[arg-type]
++
++
+ async def resolve_mentions(
+     session: AsyncSession,
+     caller: PrincipalContext,
+@@ -114,30 +365,25 @@ async def resolve_mentions(
+ ) -> tuple[list[ResolvedMention], list[ResolvedMention], list[uuid.UUID]]:
+     """Resolve handles within caller's workspace visibility boundary and enforce access gate.
+ 
+-    - Handles outside workspace boundary or nonexistent are ignored (zero enumeration signal).
+-    - In-boundary principals lacking VIEW on the issue trigger 409 MENTION_ACCESS_WARNING
+-      unless acknowledged in acknowledge_mentions.
++    - Handles outside caller's Spec S3.4 visibility boundary or nonexistent are ignored
++      with zero enumeration signal and zero raw principal_id UUID disclosure.
++    - Private email prefixes are never indexed for mention resolution.
++    - In-boundary principals visible to non-guest callers lacking VIEW on the issue trigger
++      409 MENTION_ACCESS_WARNING unless acknowledged in acknowledge_mentions.
+     - Mentions never modify resource_acl_entries.
+ 
+     Returns:
+         (authorized_mentions, unnotified_mentions, newly_acknowledged_principal_ids)
+ 
+     """
+-    if not handles:
++    normalized_handles = _normalize_distinct_handles(handles)
++    if not normalized_handles:
+         return [], [], []
+ 
+-    # Query all active user principals in caller's workspace
+-    stmt = (
+-        select(Principal, User, ObjectRecord.canonical_key)
+-        .join(User, Principal.id == User.id)
+-        .outerjoin(ObjectRecord, ObjectRecord.id == Principal.id)
+-        .where(
+-            Principal.workspace_id == caller.workspace_id,
+-            Principal.status == "ACTIVE",
+-        )
+-    )
+-    rows = (await session.execute(stmt)).all()
+-    candidates_by_handle = _build_candidate_map(rows)  # type: ignore[arg-type]
++    visibility = await _compute_caller_visibility(session, caller, issue_id)
++    candidates_by_handle = await _load_visible_candidates(session, caller, visibility)
++    if not candidates_by_handle:
++        return [], [], []
+ 
+     ack_set: set[uuid.UUID] = set(acknowledge_mentions)
+     unauthorized_list: list[dict[str, str]] = []
+@@ -147,11 +393,10 @@ async def resolve_mentions(
+ 
+     seen_resolved_pids: set[uuid.UUID] = set()
+ 
+-    for raw_handle in handles:
+-        lookup_key = raw_handle.lstrip("@").lower()
++    for lookup_key in normalized_handles:
+         match = candidates_by_handle.get(lookup_key)
+         if match is None:
+-            # Handle not found in caller's workspace boundary: leave as plain text
++            # Handle not found in caller's S3.4 visibility boundary: leave as plain text
+             continue
+ 
+         p_id, canonical_handle = match
+@@ -159,7 +404,6 @@ async def resolve_mentions(
+             continue
+         seen_resolved_pids.add(p_id)
+ 
+-        # Check VIEW capability on target issue
+         user_ctx = PrincipalContext(
+             principal_id=p_id,
+             workspace_id=caller.workspace_id,
+@@ -173,6 +417,9 @@ async def resolve_mentions(
+             authorized_mentions.append(
+                 ResolvedMention(handle=canonical_handle, principal_id=p_id, has_access=True)
+             )
++        elif not visibility.allow_unauthorized_warning:
++            # Out-of-boundary / guest callers must never trigger 409 enumeration or receive UUIDs
++            continue
+         elif p_id in ack_set:
+             unnotified_mentions.append(
+                 ResolvedMention(handle=canonical_handle, principal_id=p_id, has_access=False)
+diff --git a/kanban/tests/realtime/test_sec_rltime_008.py b/kanban/tests/realtime/test_sec_rltime_008.py
+new file mode 100644
+index 00000000..b8d50286
+--- /dev/null
++++ b/kanban/tests/realtime/test_sec_rltime_008.py
+@@ -0,0 +1,518 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & security tests for SEC-RLTIME-008 (KAN-646).
++
++Covers:
++1. Authorized happy-path non-regression: workspace members/admins and project collaborators
++   resolve in-boundary mentions and receive 409 MENTION_ACCESS_WARNING only for in-boundary
++   colleagues lacking issue VIEW, with acknowledge_mentions preserving zero ACL widening.
++2. Exploit / bypass closure (`CWE-200`):
++   - Private `u.email` local-parts are never indexed for handle lookup.
++   - WORKSPACE_GUEST and single-issue direct-ACL collaborators receive zero 409 enumeration
++     oracle and zero `principal_id` UUID leakage when probing workspace/project/guest users.
++   - Non-admin workspace members cannot enumerate out-of-boundary WORKSPACE_GUEST users.
++   - Project-scoped collaborators cannot enumerate users outside their project.
++3. Mode & group-inheritance parity: `PrincipalGroupClosure` role & explicit DENY evaluation,
++   plus `canonical_key` / `display_name` fallback when `ObjectRecord` is absent.
++4. Boundary & resource limits: deterministic `ORDER BY Principal.id` on display-name ties,
++   50 vs 51 distinct handle limit, lone-surrogate / foreign-issue fail-closed handling, and
++   non-superuser `kanban_app` (`FORCE ROW LEVEL SECURITY`) parity.
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++from database.session import RLSContext, RLSSessionFactory
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.security.permissions import Capability
++from kanban.services.mentions import (
++    MAX_DISTINCT_MENTIONS,
++    _build_candidate_map,
++    extract_mentions,
++    resolve_mentions,
++)
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_group_member,
++    add_role_binding,
++    create_group,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++
++async def _seed_mention_isolation_world(
++    session: AsyncSession,
++) -> dict[str, uuid.UUID]:
++    """Seed isolated multi-role workspace, projects, issues, and users under RLS."""
++    ws_id = await create_workspace(session, name="SecRltime008 WS")
++    admin_id = await create_user(
++        session,
++        ws_id,
++        handle="@ws_admin",
++        display_name="Workspace Admin",
++        email="secret.admin.prefix@internal.example",
++    )
++    member_id = await create_user(
++        session,
++        ws_id,
++        handle="@ws_member",
++        display_name="Workspace Member",
++        email="secret.member.prefix@internal.example",
++    )
++    hidden_member_id = await create_user(
++        session,
++        ws_id,
++        handle="@hidden_member",
++        display_name="Hidden Colleague",
++        email="hidden.local@private.example",
++    )
++    proj_a_peer_id = await create_user(
++        session,
++        ws_id,
++        handle="@proj_a_peer",
++        display_name="Project A Peer",
++        email="proja.secret@private.example",
++    )
++    proj_b_only_id = await create_user(
++        session,
++        ws_id,
++        handle="@proj_b_only",
++        display_name="Project B Secret",
++        email="projb.secret@private.example",
++    )
++    ws_outsider_id = await create_user(
++        session,
++        ws_id,
++        handle="@ws_outsider",
++        display_name="Workspace Non-Member",
++    )
++    guest_attacker_id = await create_user(
++        session,
++        ws_id,
++        handle="@guest_attacker",
++        display_name="Guest Attacker",
++    )
++    other_guest_id = await create_user(
++        session,
++        ws_id,
++        handle="@other_guest",
++        display_name="Other Guest",
++    )
++    issue_only_collab_id = await create_user(
++        session,
++        ws_id,
++        handle="@issue_collab",
++        display_name="Single Issue Collab",
++    )
++
++    await add_role_binding(session, ws_id, admin_id, role="WORKSPACE_ADMIN", scope_type="workspace")
++    await add_role_binding(
++        session, ws_id, member_id, role="WORKSPACE_MEMBER", scope_type="workspace"
++    )
++    await add_role_binding(
++        session, ws_id, hidden_member_id, role="WORKSPACE_MEMBER", scope_type="workspace"
++    )
++    await add_role_binding(
++        session, ws_id, guest_attacker_id, role="WORKSPACE_GUEST", scope_type="workspace"
++    )
++    await add_role_binding(
++        session, ws_id, other_guest_id, role="WORKSPACE_GUEST", scope_type="workspace"
++    )
++
++    proj_a = await create_project(
++        session, ws_id, identifier="PA", name="Project A", created_by_id=admin_id
++    )
++    proj_b = await create_project(
++        session, ws_id, identifier="PB", name="Project B", created_by_id=admin_id
++    )
++
++    await add_role_binding(
++        session, ws_id, proj_a_peer_id, role="MEMBER", scope_type="project", project_id=proj_a
++    )
++    await add_role_binding(
++        session, ws_id, proj_b_only_id, role="MEMBER", scope_type="project", project_id=proj_b
++    )
++
++    issue_a = await create_registered_object(
++        session, ws_id, kind="issue", key="PA-1", title="Issue A", project_id=proj_a
++    )
++
++    # Grant VIEW on issue_a to admin, member, guest_attacker, other_guest, and issue_only_collab.
++    # Explicitly DENY proj_a_peer on issue_a so proj_a_peer has project access but not issue VIEW.
++    for pid in (admin_id, member_id, guest_attacker_id, other_guest_id, issue_only_collab_id):
++        await add_acl_entry(
++            session,
++            ws_id,
++            issue_a,
++            pid,
++            effect="ALLOW",
++            capability_mask=int(Capability.VIEW | Capability.COMMENT),
++        )
++    # Explicitly DENY hidden_member and proj_a_peer on issue_a so neither has VIEW on issue_a
++    for denied_pid in (hidden_member_id, proj_a_peer_id):
++        await add_acl_entry(
++            session,
++            ws_id,
++            issue_a,
++            denied_pid,
++            effect="DENY",
++            capability_mask=int(Capability.VIEW),
++        )
++    await rebuild_era(session, ws_id)
++
++    return {
++        "ws_id": ws_id,
++        "admin_id": admin_id,
++        "member_id": member_id,
++        "hidden_member_id": hidden_member_id,
++        "proj_a_peer_id": proj_a_peer_id,
++        "proj_b_only_id": proj_b_only_id,
++        "ws_outsider_id": ws_outsider_id,
++        "guest_attacker_id": guest_attacker_id,
++        "other_guest_id": other_guest_id,
++        "issue_only_collab_id": issue_only_collab_id,
++        "proj_a": proj_a,
++        "proj_b": proj_b,
++        "issue_a": issue_a,
++    }
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_008_authorized_happy_path_non_regression(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Case 1: Authorized members & admins resolve colleagues and receive 409 for internal peers."""
++    factory = RLSSessionFactory(pg_worker_db)
++    bootstrap_ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=1)
++    async with factory.session(bootstrap_ctx) as session:
++        ids = await _seed_mention_isolation_world(session)
++
++    ws_id = ids["ws_id"]
++    admin_ctx = PrincipalContext(
++        principal_id=ids["admin_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    member_ctx = PrincipalContext(
++        principal_id=ids["member_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    peer_ctx = PrincipalContext(
++        principal_id=ids["proj_a_peer_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++
++    async with factory.session(RLSContext(principal_id=ids["admin_id"], workspace_id=ws_id)) as s:
++        # 1. Admin mentioning in-boundary viewer succeeds
++        auth, unnotified, acked = await resolve_mentions(
++            s, admin_ctx, ids["issue_a"], ["ws_member"]
++        )
++        assert len(auth) == 1
++        assert auth[0].principal_id == ids["member_id"]
++        assert auth[0].has_access is True
++        assert unnotified == []
++        assert acked == []
++
++        # 2. Workspace member mentioning workspace colleague lacking issue VIEW triggers 409
++        with pytest.raises(ProblemException) as exc_info:
++            await resolve_mentions(s, member_ctx, ids["issue_a"], ["hidden_member"])
++        assert exc_info.value.code == "MENTION_ACCESS_WARNING"
++        assert exc_info.value.status == 409
++        assert exc_info.value.unauthorized_mentions == [
++            {"handle": "hidden_member", "principal_id": str(ids["hidden_member_id"])}
++        ]
++
++        # 3. Project peer (no workspace role) still receives 409 for fellow Project A member
++        proj_a_collab = await create_user(
++            s, ws_id, handle="@pa_collab2", display_name="Project A Second"
++        )
++        await add_role_binding(
++            s, ws_id, proj_a_collab, role="MEMBER", scope_type="project", project_id=ids["proj_a"]
++        )
++        await add_acl_entry(
++            s, ws_id, ids["issue_a"], proj_a_collab, effect="DENY", capability_mask=1
++        )
++        await rebuild_era(s, ws_id)
++
++        with pytest.raises(ProblemException) as proj_exc:
++            await resolve_mentions(s, peer_ctx, ids["issue_a"], ["pa_collab2"])
++        assert proj_exc.value.code == "MENTION_ACCESS_WARNING"
++        assert proj_exc.value.unauthorized_mentions == [
++            {"handle": "pa_collab2", "principal_id": str(proj_a_collab)}
++        ]
++
++        # Acknowledge resolves without widening resource_acl_entries
++        acl_before = (
++            await s.execute(text("SELECT count(*) FROM resource_acl_entries"))
++        ).scalar_one()
++        _, unnot_ack, newly_ack = await resolve_mentions(
++            s, member_ctx, ids["issue_a"], ["hidden_member"], [ids["hidden_member_id"]]
++        )
++        acl_after = (
++            await s.execute(text("SELECT count(*) FROM resource_acl_entries"))
++        ).scalar_one()
++        assert acl_before == acl_after
++        assert len(unnot_ack) == 1
++        assert unnot_ack[0].principal_id == ids["hidden_member_id"]
++        assert newly_ack == [ids["hidden_member_id"]]
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_008_blocks_guest_enumeration_email_prefix_and_uuids(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Case 2: Block email-prefix resolution, guest/ACL enumeration, and cross-project leaks."""
++    factory = RLSSessionFactory(pg_worker_db)
++    async with factory.session(
++        RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=1)
++    ) as session:
++        ids = await _seed_mention_isolation_world(session)
++
++    ws_id = ids["ws_id"]
++    admin_ctx = PrincipalContext(
++        principal_id=ids["admin_id"], workspace_id=ws_id, token_scopes=("session",), aal_level=1
++    )
++    member_ctx = PrincipalContext(
++        principal_id=ids["member_id"], workspace_id=ws_id, token_scopes=("session",), aal_level=1
++    )
++    guest_ctx = PrincipalContext(
++        principal_id=ids["guest_attacker_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    collab_ctx = PrincipalContext(
++        principal_id=ids["issue_only_collab_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    proj_peer_ctx = PrincipalContext(
++        principal_id=ids["proj_a_peer_id"],
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++
++    async with factory.session(RLSContext(principal_id=ids["admin_id"], workspace_id=ws_id)) as s:
++        # 1. Private email local-part prefixes NEVER match even for admins or members
++        for ctx in (admin_ctx, member_ctx, guest_ctx):
++            res_email = await resolve_mentions(
++                s,
++                ctx,
++                ids["issue_a"],
++                ["secret.admin.prefix", "secret.member.prefix", "hidden.local", "proja.secret"],
++            )
++            assert res_email == ([], [], [])
++
++        # 2. WORKSPACE_GUEST attacker gets ZERO 409 / handle / UUID for non-viewers or other guests
++        for probe_ctx in (guest_ctx, collab_ctx):
++            probe_res = await resolve_mentions(
++                s,
++                probe_ctx,
++                ids["issue_a"],
++                [
++                    "hidden_member",
++                    "proj_a_peer",
++                    "proj_b_only",
++                    "other_guest",
++                    "nonexistent_user",
++                ],
++                acknowledge_mentions=[ids["hidden_member_id"], ids["proj_b_only_id"]],
++            )
++            assert probe_res == ([], [], [])
++
++            # Shared non-guest viewers on the same issue still resolve cleanly
++            ok_res = await resolve_mentions(s, probe_ctx, ids["issue_a"], ["ws_member"])
++            assert len(ok_res[0]) == 1
++            assert ok_res[0][0].principal_id == ids["member_id"]
++
++        # 3. Non-admin workspace member cannot enumerate out-of-boundary WORKSPACE_GUEST or Proj B
++        mem_probe = await resolve_mentions(
++            s, member_ctx, ids["issue_a"], ["other_guest", "proj_b_only"]
++        )
++        assert mem_probe == ([], [], [])
++
++        # 4. Project A peer cannot enumerate Project B, guests, or users outside Project A
++        peer_probe = await resolve_mentions(
++            s, proj_peer_ctx, ids["issue_a"], ["ws_outsider", "proj_b_only", "other_guest"]
++        )
++        assert peer_probe == ([], [], [])
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_008_mode_parity_group_roles_and_explicit_deny(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Case 3: Group-inherited roles, explicit DENY precedence, and display_name fallback."""
++    factory = RLSSessionFactory(pg_worker_db)
++    async with factory.session(
++        RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=1)
++    ) as session:
++        ids = await _seed_mention_isolation_world(session)
++        ws_id = ids["ws_id"]
++
++        grp_member = await create_group(session, ws_id, "WS Members Group")
++        grp_guest = await create_group(session, ws_id, "WS Guests Group")
++        grp_issue = await create_group(session, ws_id, "Issue Access Group")
++
++        grp_user_id = await create_user(
++            session, ws_id, handle="@grp_user", display_name="Group User"
++        )
++        denied_user_id = await create_user(
++            session, ws_id, handle="@denied_grp_user", display_name="Denied Group User"
++        )
++        guest_via_grp_id = await create_user(
++            session, ws_id, handle="@grp_guest", display_name="Group Guest"
++        )
++        # Drop ObjectRecord canonical_key for grp_user_id via display_name fallback check
++        await add_group_member(session, ws_id, grp_member, grp_user_id)
++        await add_group_member(session, ws_id, grp_guest, guest_via_grp_id)
++        await add_group_member(session, ws_id, grp_issue, denied_user_id)
++        await add_group_member(session, ws_id, grp_issue, grp_user_id)
++
++        await add_role_binding(
++            session, ws_id, grp_member, role="WORKSPACE_MEMBER", scope_type="workspace"
++        )
++        await add_role_binding(
++            session, ws_id, grp_guest, role="WORKSPACE_GUEST", scope_type="workspace"
++        )
++        await add_acl_entry(
++            session, ws_id, ids["issue_a"], grp_issue, effect="ALLOW", capability_mask=1
++        )
++        await add_acl_entry(
++            session, ws_id, ids["issue_a"], denied_user_id, effect="DENY", capability_mask=1
++        )
++        await rebuild_era(session, ws_id)
++
++        # Guest via group cannot enumerate denied_user_id (who inherits ALLOW via grp_issue
++        # but has explicit DENY), while grp_user_id resolves legitimately
++        guest_ctx = PrincipalContext(
++            principal_id=guest_via_grp_id,
++            workspace_id=ws_id,
++            token_scopes=("session",),
++            aal_level=1,
++        )
++        res = await resolve_mentions(
++            session, guest_ctx, ids["issue_a"], ["denied_grp_user", "grp_user"]
++        )
++        assert [m.principal_id for m in res[0]] == [grp_user_id]
++        assert res[1] == []
++
++        # Disabled principal cannot be enumerated even by admin
++        await session.execute(
++            text("UPDATE principals SET status = 'DISABLED' WHERE id = :pid"),
++            {"pid": grp_user_id},
++        )
++        admin_ctx = PrincipalContext(
++            principal_id=ids["admin_id"], workspace_id=ws_id, token_scopes=("session",), aal_level=1
++        )
++        assert await resolve_mentions(session, admin_ctx, ids["issue_a"], ["grp_user"]) == (
++            [],
++            [],
++            [],
++        )
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_008_boundaries_deterministic_order_and_limits(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Case 4: Deterministic ORDER BY Principal.id, 50/51 handle cap, and foreign fail-closed."""
++    factory = RLSSessionFactory(pg_worker_db)
++    async with factory.session(
++        RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), aal_level=1)
++    ) as session:
++        ids = await _seed_mention_isolation_world(session)
++        ws_id = ids["ws_id"]
++
++        # Create two users with identical display_name to verify deterministic UUID ordering
++        low_uuid = uuid.UUID("00000000-0000-4000-8000-000000000001")
++        high_uuid = uuid.UUID("ffffffff-ffff-4fff-8fff-ffffffffffff")
++        for uid, handle in ((high_uuid, "dup_high"), (low_uuid, "dup_low")):
++            await session.execute(
++                text(
++                    "INSERT INTO principals "
++                    "(id, workspace_id, principal_type, status, display_name) "
++                    "VALUES (:id, :ws_id, 'USER', 'ACTIVE', 'Twin Name')"
++                ),
++                {"id": uid, "ws_id": ws_id},
++            )
++            await session.execute(
++                text(
++                    "SELECT register_object("
++                    "  'user'::object_kind, :ws_id, NULL, :ck, 'Twin Name', :id, :id"
++                    ")"
++                ),
++                {"ws_id": ws_id, "ck": handle, "id": uid},
++            )
++            await session.execute(
++                text(
++                    "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
++                    "VALUES (:id, 'user', 'USER', :ws_id, :email)"
++                ),
++                {"id": uid, "ws_id": ws_id, "email": f"{handle}@example.com"},
++            )
++            await add_role_binding(
++                session, ws_id, uid, role="WORKSPACE_MEMBER", scope_type="workspace"
++            )
++            await add_acl_entry(
++                session, ws_id, ids["issue_a"], uid, effect="ALLOW", capability_mask=1
++            )
++        await rebuild_era(session, ws_id)
++
++        admin_ctx = PrincipalContext(
++            principal_id=ids["admin_id"], workspace_id=ws_id, token_scopes=("session",), aal_level=1
++        )
++        # "twinname" deterministically resolves to low_uuid first
++        twin_res = await resolve_mentions(session, admin_ctx, ids["issue_a"], ["twinname"])
++        assert [m.principal_id for m in twin_res[0]] == [low_uuid]
++
++        # Empty, surrogate, and duplicate handles fail closed cleanly
++        assert await resolve_mentions(session, admin_ctx, ids["issue_a"], []) == ([], [], [])
++        assert await resolve_mentions(
++            session, admin_ctx, ids["issue_a"], ["@", "  ", "\ud800"]
++        ) == ([], [], [])
++
++        # Foreign / nonexistent issue returns empty fail-closed
++        assert await resolve_mentions(session, admin_ctx, uuid.uuid4(), ["ws_member"]) == (
++            [],
++            [],
++            [],
++        )
++
++        # Direct resolve_mentions enforces MAX_DISTINCT_MENTIONS (50 ok, 51 -> 422)
++        fifty = [f"unknown_{i}" for i in range(MAX_DISTINCT_MENTIONS)]
++        assert await resolve_mentions(session, admin_ctx, ids["issue_a"], fifty) == ([], [], [])
++        fifty_one = [f"unknown_{i}" for i in range(MAX_DISTINCT_MENTIONS + 1)]
++        with pytest.raises(ProblemException) as exc_lim:
++            await resolve_mentions(session, admin_ctx, ids["issue_a"], fifty_one)
++        assert exc_lim.value.code == "TOO_MANY_MENTIONS"
++        assert exc_lim.value.status == 422
++
++    # Unit boundary check for _build_candidate_map display_name fallback (canonical_key=None)
++    class _StubPrincipal:
++        id = uuid.uuid4()
++        display_name = "Fallback User"
++
++    cand_map = _build_candidate_map([(_StubPrincipal(), None)])  # type: ignore[list-item]
++    assert cand_map["fallbackuser"] == (_StubPrincipal.id, "fallbackuser")
++    assert extract_mentions("@valid_user") == ["valid_user"]
+diff --git a/kanban/tests/services/test_mentions.py b/kanban/tests/services/test_mentions.py
+index 1f206fe2..337e9d68 100644
+--- a/kanban/tests/services/test_mentions.py
++++ b/kanban/tests/services/test_mentions.py
+@@ -14,6 +14,7 @@ from kanban.security.permissions import Capability
+ from kanban.services.mentions import extract_mentions, resolve_mentions
+ from kanban.tests.security.helpers import (
+     add_acl_entry,
++    add_role_binding,
+     create_project,
+     create_registered_object,
+     create_user,
+@@ -93,9 +94,12 @@ async def test_resolve_mentions_access_boundaries_and_enumeration(db_session: As
+     ws1_id = await create_workspace(db_session, name="Workspace 1")
+     ws2_id = await create_workspace(db_session, name="Workspace 2")
+ 
+-    # Users in Workspace 1
++    # Users in Workspace 1 (workspace admin and member lacking issue VIEW)
+     adam_id = await create_user(db_session, ws1_id, handle="@adam", display_name="Adam Outler")
+     maya_id = await create_user(db_session, ws1_id, handle="@maya", display_name="Maya Lin")
++    await add_role_binding(
++        db_session, ws1_id, adam_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
+ 
+     # User in Workspace 2 (outside boundary)
+     _ = await create_user(db_session, ws2_id, handle="@other", display_name="Other User")

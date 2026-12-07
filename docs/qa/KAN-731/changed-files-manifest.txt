@@ -1,0 +1,11 @@
+27b176687ae73402b537c424b8378db78b9869faa3b6b8527152b5108f342229  kanban/api/v1/workspaces.py
+6f8bbb67a8090253ad26668979a02babd2661f7521d0e26dc85b7f309de77949  kanban/tests/api/test_feature_toggles_kan602.py
+e943a830d144c02d0dfc24b317efe6f3fbe21e386ef70c858dc189a68e27d548  kanban/tests/api/test_sec_domain_002.py
+6c066439e0972a8864f69c95762121d5943b7d9c337bec8d439e13b0dc2bf222  docs/qa/KAN-731/api-specialist-review.md
+77eae19b03280e5157801ee8a2935fe2cfae4396ff78ad683dce248479d396d4  docs/qa/KAN-731/build-check.txt
+77eae19b03280e5157801ee8a2935fe2cfae4396ff78ad683dce248479d396d4  docs/qa/KAN-731/build-or-typecheck.txt
+d395bca4d61a8873b880b122faefb34e88da7ab7395f48d62c7ff9677cab3597  docs/qa/KAN-731/contract-sample.json
+d4b1368c22bd89246ae308d9b88e8cf5ee56bb56d0ae91bc7223d7c09eefd161  docs/qa/KAN-731/git-diff.patch
+e7daf62cf6b09672745dd6be6ab2a60f4fe47210eb2f7a52a5ba7e548a8bbc10  docs/qa/KAN-731/message-to-reality-checker.md
+592219fa520c336a9a5f5f58db1834eb1e853a1ac45927b0b4eb7cc79cb89b66  docs/qa/KAN-731/ui-specialist-review.md
+867ff60a23f209dbd1636db4f0d9373525622fc64968aff9e0c6fa656524c5f5  docs/qa/KAN-731/unit-test-results.txt

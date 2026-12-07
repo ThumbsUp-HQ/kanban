@@ -13,8 +13,13 @@ from sqlalchemy import text
 
 from kanban.realtime.rls_filter import (
     NOTIFICATION_TOPICS,
+    WORKSPACE_ALLOWLISTED_TOPICS,
     OutboxEventLike,
     authorize_principal_objects,
+    authorize_workspace_principals,
+    is_excluded_client_topic,
+    is_notification_topic,
+    requires_object_id,
 )
 from kanban.security.scrubber import contains_lone_surrogates
 
@@ -155,6 +160,8 @@ class OutboxReplayer:
         ws_id: uuid.UUID,
         proj_id: uuid.UUID | None,
         obj_id: uuid.UUID | None,
+        *,
+        topic: str | None = None,
     ) -> str | None:
         """Determine matching subscribed channel pattern for event."""
         if obj_id is not None:
@@ -170,13 +177,16 @@ class OutboxReplayer:
             if proj_chan in channel_set:
                 return proj_chan
 
+        if requires_object_id(topic) and "workspace:stickies" in channel_set:
+            return "workspace:stickies"
+
         ws_chan = f"workspace:{ws_id}"
         if ws_chan in channel_set:
             return ws_chan
 
         return None
 
-    async def _fetch_and_filter_events(
+    async def _fetch_and_filter_events(  # noqa: C901
         self,
         session: AsyncSession,
         workspace_id: uuid.UUID,
@@ -200,8 +210,9 @@ class OutboxReplayer:
         )
         rows: Sequence[RowMapping] = events_res.mappings().all()
 
-        candidate_events: list[tuple[ReplayedEvent, uuid.UUID | None]] = []
+        candidate_events: list[tuple[ReplayedEvent, uuid.UUID | None, bool]] = []
         target_ids_to_authorize: list[uuid.UUID] = []
+        needs_workspace_auth = False
 
         for row in rows:
             row_ws_id = uuid.UUID(str(row["workspace_id"]))
@@ -212,13 +223,19 @@ class OutboxReplayer:
             row_topic = str(row["topic"])
             row_payload = dict(row["payload"]) if isinstance(row["payload"], dict) else {}
 
-            if row_topic in NOTIFICATION_TOPICS or row_topic.startswith("notification."):
+            if is_excluded_client_topic(row_topic):
+                continue
+            if requires_object_id(row_topic) and row_obj_id is None:
+                continue
+
+            is_notif = row_topic in NOTIFICATION_TOPICS or is_notification_topic(row_topic)
+            if is_notif:
                 matching_channel = self._match_notification_channel(
                     channel_set, row_payload, principal_id
                 )
             else:
                 matching_channel = self._match_channel(
-                    channel_set, row_ws_id, row_proj_id, row_obj_id
+                    channel_set, row_ws_id, row_proj_id, row_obj_id, topic=row_topic
                 )
             if matching_channel is None:
                 continue
@@ -226,6 +243,10 @@ class OutboxReplayer:
             target_id = row_obj_id if row_obj_id is not None else row_proj_id
             if target_id is not None:
                 target_ids_to_authorize.append(target_id)
+            elif not is_notif:
+                if row_topic.strip().lower() not in WORKSPACE_ALLOWLISTED_TOPICS:
+                    continue
+                needs_workspace_auth = True
 
             candidate_events.append(
                 (
@@ -240,6 +261,7 @@ class OutboxReplayer:
                         created_at=row["created_at"],
                     ),
                     target_id,
+                    is_notif,
                 )
             )
 
@@ -256,11 +278,23 @@ class OutboxReplayer:
             if target_ids_to_authorize
             else set()
         )
+        workspace_authorized = (
+            principal_id
+            in await authorize_workspace_principals(
+                session,
+                workspace_id=workspace_id,
+                candidate_principals=[principal_id],
+            )
+            if needs_workspace_auth
+            else False
+        )
 
         return [
             event
-            for event, target_id in candidate_events
-            if target_id is None or target_id in authorized_targets
+            for event, target_id, is_notif in candidate_events
+            if (is_notif and target_id is None)
+            or (target_id is not None and target_id in authorized_targets)
+            or (not is_notif and target_id is None and workspace_authorized)
         ]
 
     @staticmethod

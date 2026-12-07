@@ -9,18 +9,22 @@ import contextlib
 import datetime
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from urllib.parse import quote, urlparse
+from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote, unquote, urlparse
 
 import asyncpg  # type: ignore[import-untyped]
 import httpx
+
+from kanban.security.ssrf import is_public_global_ip
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -117,6 +121,318 @@ def _raise_attachment_cap_exceeded(key: str) -> None:
     raise PlaneExportSecurityError(msg)
 
 
+_NAT64_PREFIX: Final[ipaddress.IPv6Network] = ipaddress.IPv6Network("64:ff9b::/96")
+_CGNAT_NETWORK: Final[ipaddress.IPv4Network] = ipaddress.IPv4Network("100.64.0.0/10")
+_BLOCKED_METADATA_HOSTS: Final[frozenset[str]] = frozenset(
+    {"metadata.google.internal", "metadata.azure.internal", "metadata"}
+)
+_SAFE_MINIO_BUCKET_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+_SAFE_WORKSPACE_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SAFE_PROJECT_IDENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MAX_UNQUOTE_PASSES: Final[int] = 3
+
+
+def _has_disallowed_key_chars(text: str) -> bool:
+    """Return True if text contains control chars, NUL, backslash, query, fragment, or '//'."""
+    if any(ch in text for ch in ("\x00", "\\", "?", "#")) or "//" in text:
+        return True
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
+
+def validate_minio_object_key(object_key: str) -> str:
+    """Validate MinIO object_key against cross-bucket traversal and URI delimiter injection.
+
+    Rejects NUL/control bytes, backslashes, '//', '?', '#', '..', '.' path segments, and
+    percent-encoded equivalents (up to 3 URL-decode passes) before SigV4 signing or dispatch.
+    """
+    if not object_key or _has_disallowed_key_chars(object_key):
+        msg = f"Rejected unsafe MinIO object_key: {object_key!r}"
+        raise PlaneExportSecurityError(msg)
+
+    decoded = object_key
+    for _ in range(_MAX_UNQUOTE_PASSES):
+        next_decoded = unquote(decoded)
+        if _has_disallowed_key_chars(next_decoded) or ".." in next_decoded:
+            msg = f"Rejected unsafe MinIO object_key traversal/delimiter: {object_key!r}"
+            raise PlaneExportSecurityError(msg)
+        normalized = next_decoded.lstrip("/")
+        if any(seg in ("", ".", "..") for seg in normalized.split("/")):
+            msg = f"Rejected unsafe MinIO object_key path segment: {object_key!r}"
+            raise PlaneExportSecurityError(msg)
+        if next_decoded == decoded:
+            break
+        decoded = next_decoded
+
+    clean_key = object_key.lstrip("/")
+    if (
+        not clean_key
+        or ".." in clean_key
+        or any(seg in ("", ".", "..") for seg in clean_key.split("/"))
+    ):
+        msg = f"Rejected unsafe MinIO object_key: {object_key!r}"
+        raise PlaneExportSecurityError(msg)
+    return clean_key
+
+
+def _validate_minio_bucket(bucket: str) -> str:
+    """Validate MinIO bucket name against strict S3 bucket allowlist without traversal."""
+    if not bucket or ".." in bucket or not _SAFE_MINIO_BUCKET_RE.fullmatch(bucket):
+        msg = f"Invalid MinIO bucket name: {bucket!r}"
+        raise PlaneExportSecurityError(msg)
+    return bucket
+
+
+def _unwrap_ip_address(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Unwrap IPv4-mapped IPv6 or NAT64 addresses to their underlying IPv4 address."""
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            return ip_obj.ipv4_mapped
+        if ip_obj in _NAT64_PREFIX:
+            return ipaddress.IPv4Address(ip_obj.packed[-4:])
+    return ip_obj
+
+
+def _resolve_endpoint_ips(
+    hostname: str,
+    port: int,
+) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Resolve MinIO endpoint hostname or IP literal into IP objects fail-closed."""
+    lower_host = hostname.rstrip(".").lower()
+    if lower_host in _BLOCKED_METADATA_HOSTS:
+        msg = f"Blocked cloud metadata host in MinIO endpoint: {hostname!r}"
+        raise PlaneExportSecurityError(msg)
+
+    if lower_host == "localhost" or lower_host.endswith(".localhost"):
+        return [ipaddress.ip_address("127.0.0.1")]
+
+    try:
+        return [ipaddress.ip_address(hostname.strip("[]"))]
+    except ValueError:
+        try:
+            addr_infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+            ip_list = [ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in addr_infos]
+        except OSError as exc:
+            msg = f"DNS resolution failed for MinIO endpoint host {hostname!r}: {exc}"
+            raise PlaneExportSecurityError(msg) from exc
+
+    if not ip_list:
+        msg = f"DNS resolution returned zero records for MinIO endpoint host {hostname!r}"
+        raise PlaneExportSecurityError(msg)
+    return ip_list
+
+
+def _validate_resolved_endpoint_ip(
+    raw_ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    scheme: str,
+    endpoint: str,
+    allow_loopback_http: bool,
+    allow_private_cidr: bool,
+) -> None:
+    """Validate a single resolved MinIO endpoint IP against SSRF egress rules."""
+    ip = _unwrap_ip_address(raw_ip)
+    if is_public_global_ip(ip):
+        if scheme != "https":
+            msg = (
+                f"HTTP scheme forbidden for non-loopback MinIO endpoint {endpoint!r}. "
+                "HTTPS is required."
+            )
+            raise PlaneExportSecurityError(msg)
+        return
+
+    if (
+        ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip in _CGNAT_NETWORK
+    ):
+        msg = f"MinIO endpoint resolved to blocked link-local/metadata/reserved IP {ip}."
+        raise PlaneExportSecurityError(msg)
+
+    if ip.is_loopback:
+        if not allow_loopback_http:
+            msg = f"MinIO endpoint resolved to loopback IP {ip}, which is blocked."
+            raise PlaneExportSecurityError(msg)
+        return
+
+    if not allow_private_cidr:
+        msg = f"MinIO endpoint resolved to blocked private IP {ip}."
+        raise PlaneExportSecurityError(msg)
+
+
+def validate_minio_endpoint(
+    endpoint: str,
+    *,
+    allow_loopback_http: bool = True,
+    allow_private_cidr: bool = False,
+) -> str:
+    """Validate MinIO endpoint URL with fail-closed scheme, metadata, and SSRF IP guards."""
+    if not endpoint or not endpoint.strip():
+        msg = "Invalid MinIO endpoint: empty URL."
+        raise PlaneExportSecurityError(msg)
+
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in endpoint):
+        msg = f"Invalid MinIO endpoint: control/whitespace characters in {endpoint!r}"
+        raise PlaneExportSecurityError(msg)
+
+    parsed = urlparse(endpoint)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        msg = f"Unsupported MinIO endpoint scheme: {scheme!r}. Must be http or https."
+        raise PlaneExportSecurityError(msg)
+    if parsed.username is not None or parsed.password is not None:
+        msg = "MinIO endpoint URL must not embed credentials."
+        raise PlaneExportSecurityError(msg)
+    if parsed.query or parsed.fragment or parsed.path.strip("/"):
+        msg = f"MinIO endpoint must not include path, query, or fragment: {endpoint!r}"
+        raise PlaneExportSecurityError(msg)
+
+    hostname = parsed.hostname
+    if not hostname:
+        msg = f"Invalid MinIO endpoint: missing hostname in {endpoint!r}"
+        raise PlaneExportSecurityError(msg)
+
+    port = parsed.port or (443 if scheme == "https" else 80)
+    for raw_ip in _resolve_endpoint_ips(hostname, port):
+        _validate_resolved_endpoint_ip(
+            raw_ip,
+            scheme=scheme,
+            endpoint=endpoint,
+            allow_loopback_http=allow_loopback_http,
+            allow_private_cidr=allow_private_cidr,
+        )
+
+    return endpoint.rstrip("/")
+
+
+def _ensure_safe_dest_path(dest_file: Path) -> None:
+    """Ensure stream destination is not a symlink and prepare parent directory."""
+    if dest_file.is_symlink():
+        msg = f"Refusing to stream MinIO object into symlink destination: {dest_file}"
+        raise PlaneExportSecurityError(msg)
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _unlink_partial_file(dest_file: Path) -> None:
+    """Best-effort unlink of partially streamed attachment file on error."""
+    with contextlib.suppress(OSError):
+        dest_file.unlink(missing_ok=True)
+
+
+def _raise_redirect_rejected(url: str, status_code: int) -> None:
+    """Raise fail-closed SSRF error when MinIO returns an HTTP redirect."""
+    msg = f"MinIO redirect rejected for {url} (status {status_code})"
+    raise PlaneExportSecurityError(msg)
+
+
+def _raise_stream_limit_exceeded(object_key: str, total_bytes: int) -> None:
+    """Raise fail-closed error when streamed attachment exceeds 25 MiB."""
+    msg = f"Attachment {object_key} exceeds 25 MiB limit ({total_bytes} bytes)"
+    raise PlaneExportSecurityError(msg)
+
+
+def _prepare_confined_bundle_dirs(
+    out_dir: Path,
+    ws_slug: str,
+    p_ident: str,
+) -> tuple[Path, Path]:
+    """Validate and create confined workspace/project/attachments directories under out_dir."""
+    resolved_out_dir = out_dir.resolve()
+    ws_dir = out_dir / ws_slug
+    if ws_dir.is_symlink():
+        msg = f"Refusing symlink workspace bundle directory: {ws_dir}"
+        raise PlaneExportSecurityError(msg)
+    resolved_ws_dir = ws_dir.resolve()
+    if not resolved_ws_dir.is_relative_to(resolved_out_dir) or resolved_ws_dir == resolved_out_dir:
+        msg = f"Workspace bundle directory escapes out_dir: {ws_dir}"
+        raise PlaneExportSecurityError(msg)
+
+    proj_bundle_dir = ws_dir / p_ident
+    if proj_bundle_dir.is_symlink():
+        msg = f"Refusing symlink project bundle directory: {proj_bundle_dir}"
+        raise PlaneExportSecurityError(msg)
+    resolved_proj_dir = proj_bundle_dir.resolve()
+    if (
+        not resolved_proj_dir.is_relative_to(resolved_out_dir)
+        or not resolved_proj_dir.is_relative_to(resolved_ws_dir)
+        or resolved_proj_dir == resolved_ws_dir
+    ):
+        msg = f"Project bundle directory escapes out_dir: {proj_bundle_dir}"
+        raise PlaneExportSecurityError(msg)
+
+    proj_bundle_dir.mkdir(parents=True, exist_ok=True)
+    att_dir = proj_bundle_dir / "attachments"
+    if att_dir.is_symlink():
+        msg = f"Refusing symlink attachments directory: {att_dir}"
+        raise PlaneExportSecurityError(msg)
+    if not att_dir.resolve().is_relative_to(resolved_proj_dir):
+        msg = f"Attachments directory escapes project bundle: {att_dir}"
+        raise PlaneExportSecurityError(msg)
+    att_dir.mkdir(parents=True, exist_ok=True)
+    return proj_bundle_dir, att_dir
+
+
+def _validate_bundle_identifier(
+    value: object,
+    *,
+    kind: str,
+    pattern: re.Pattern[str],
+) -> str:
+    """Validate remote workspace/project identifier against strict path-safe allowlist."""
+    if (
+        not isinstance(value, str)
+        or value in (".", "..")
+        or ".." in value
+        or any(ch in value for ch in ("/", "\\", "\x00"))
+        or not pattern.fullmatch(value)
+    ):
+        msg = f"Rejected unsafe Plane {kind} identifier for bundle path: {value!r}"
+        raise PlaneExportSecurityError(msg)
+    return value
+
+
+def _derive_safe_attachment_path(
+    orig_fn: str,
+    att_dir: Path,
+    obj_key: str,
+) -> tuple[str, Path]:
+    """Derive safe attachment filename under att_dir, blocking '.', '..', 'manifest.json', and symlinks."""
+    resolved_att_dir = att_dir.resolve()
+    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", orig_fn)
+    if not safe_name:
+        safe_name = f"attachment-{uuid.uuid4().hex[:8]}"
+
+    if (
+        safe_name in (".", "..")
+        or all(ch == "." for ch in safe_name)
+        or safe_name.lower() == "manifest.json"
+    ):
+        msg = f"Rejected unsafe attachment filename: {orig_fn!r}"
+        raise PlaneExportSecurityError(msg)
+
+    dest_file = att_dir / safe_name
+    if dest_file.is_symlink():
+        msg = f"Refusing attachment destination symlink: {dest_file}"
+        raise PlaneExportSecurityError(msg)
+
+    if dest_file.exists():
+        prefix = hashlib.sha256(obj_key.encode("utf-8")).hexdigest()[:8]
+        safe_name = f"{prefix}_{safe_name}"
+        dest_file = att_dir / safe_name
+        if dest_file.is_symlink():
+            msg = f"Refusing attachment destination symlink: {dest_file}"
+            raise PlaneExportSecurityError(msg)
+
+    if not dest_file.resolve().is_relative_to(resolved_att_dir):
+        msg = f"Attachment path escapes attachments directory: {dest_file}"
+        raise PlaneExportSecurityError(msg)
+
+    return safe_name, dest_file
+
+
 class MinioSigV4Downloader:
     """Zero-new-dependency pure-stdlib AWS S3 SigV4 streamer for MinIO object downloads."""
 
@@ -128,9 +444,18 @@ class MinioSigV4Downloader:
         secret_key: str | None,
         region: str = "us-east-1",
         timeout: float = 30.0,
+        *,
+        allow_loopback_http: bool = True,
+        allow_private_cidr: bool = False,
     ) -> None:
-        self.endpoint = endpoint.rstrip("/")
-        self.bucket = bucket
+        self.allow_loopback_http = allow_loopback_http
+        self.allow_private_cidr = allow_private_cidr
+        self.endpoint = validate_minio_endpoint(
+            endpoint,
+            allow_loopback_http=allow_loopback_http,
+            allow_private_cidr=allow_private_cidr,
+        )
+        self.bucket = _validate_minio_bucket(bucket)
         self.access_key = access_key
         self.secret_key = secret_key
         self.region = region
@@ -148,7 +473,15 @@ class MinioSigV4Downloader:
         return self._sign(k_service, "aws4_request")
 
     def build_auth_headers(self, method: str, object_key: str) -> dict[str, str]:
-        """Compute AWS SigV4 authorization headers."""
+        """Compute AWS SigV4 authorization headers after validating target endpoint and key."""
+        validated_endpoint = validate_minio_endpoint(
+            self.endpoint,
+            allow_loopback_http=self.allow_loopback_http,
+            allow_private_cidr=self.allow_private_cidr,
+        )
+        validated_bucket = _validate_minio_bucket(self.bucket)
+        clean_key = validate_minio_object_key(object_key)
+
         if not self.access_key or not self.secret_key:
             return {}
 
@@ -156,11 +489,10 @@ class MinioSigV4Downloader:
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
 
-        parsed = urlparse(self.endpoint)
+        parsed = urlparse(validated_endpoint)
         host = parsed.netloc
 
-        clean_key = object_key.lstrip("/")
-        canonical_uri = f"/{self.bucket}/{quote(clean_key, safe='/-_.~')}"
+        canonical_uri = f"/{validated_bucket}/{quote(clean_key, safe='/-_.~')}"
         payload_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
         canonical_headers = (
@@ -200,39 +532,59 @@ class MinioSigV4Downloader:
         client: httpx.AsyncClient | None = None,
     ) -> int:
         """Stream object from MinIO to dest_file, strictly capped at 25 MiB."""
-        dest_file.parent.mkdir(parents=True, exist_ok=True)
-        clean_key = object_key.lstrip("/")
-        url = f"{self.endpoint}/{self.bucket}/{quote(clean_key, safe='/-_.~')}"
+        validated_endpoint = validate_minio_endpoint(
+            self.endpoint,
+            allow_loopback_http=self.allow_loopback_http,
+            allow_private_cidr=self.allow_private_cidr,
+        )
+        validated_bucket = _validate_minio_bucket(self.bucket)
+        clean_key = validate_minio_object_key(object_key)
+        _ensure_safe_dest_path(dest_file)
+        url = f"{validated_endpoint}/{validated_bucket}/{quote(clean_key, safe='/-_.~')}"
         headers = self.build_auth_headers("GET", clean_key)
 
         async def _do_stream(c: httpx.AsyncClient) -> int:
             async with c.stream("GET", url, headers=headers, timeout=self.timeout) as resp:
+                if 300 <= resp.status_code <= 399:
+                    _raise_redirect_rejected(url, resp.status_code)
                 if resp.status_code != 200:
                     msg = f"MinIO GET {url} failed with status {resp.status_code}"
                     raise PlaneExportError(msg)
                 total_bytes = 0
-                with dest_file.open("wb") as f:
-                    async for chunk in resp.aiter_bytes():
-                        total_bytes += len(chunk)
-                        if total_bytes > MAX_ATTACHMENT_BYTES:
-                            msg = f"Attachment {object_key} exceeds 25 MiB limit ({total_bytes} bytes)"
-                            raise PlaneExportSecurityError(msg)
-                        f.write(chunk)
+                try:
+                    with dest_file.open("wb") as f:
+                        async for chunk in resp.aiter_bytes():
+                            total_bytes += len(chunk)
+                            if total_bytes > MAX_ATTACHMENT_BYTES:
+                                _raise_stream_limit_exceeded(object_key, total_bytes)
+                            f.write(chunk)
+                except BaseException:
+                    _unlink_partial_file(dest_file)
+                    raise
                 return total_bytes
 
         if client is not None:
             return await _do_stream(client)
-        async with httpx.AsyncClient() as c:
+        async with httpx.AsyncClient(follow_redirects=False) as c:
             return await _do_stream(c)
 
     async def download_object(self, client: httpx.AsyncClient, object_key: str) -> bytes | None:
         """Download object from MinIO with streaming cap at 25 MiB."""
-        clean_key = object_key.lstrip("/")
-        url = f"{self.endpoint}/{self.bucket}/{quote(clean_key, safe='/-_.~')}"
+        validated_endpoint = validate_minio_endpoint(
+            self.endpoint,
+            allow_loopback_http=self.allow_loopback_http,
+            allow_private_cidr=self.allow_private_cidr,
+        )
+        validated_bucket = _validate_minio_bucket(self.bucket)
+        clean_key = validate_minio_object_key(object_key)
+
+        url = f"{validated_endpoint}/{validated_bucket}/{quote(clean_key, safe='/-_.~')}"
         headers = self.build_auth_headers("GET", clean_key)
 
         try:
             async with client.stream("GET", url, headers=headers, timeout=self.timeout) as response:
+                if 300 <= response.status_code <= 399:
+                    _raise_redirect_rejected(url, response.status_code)
                 if response.status_code != 200:
                     logger.warning("MinIO GET %s returned status %d", url, response.status_code)
                     return None
@@ -267,6 +619,8 @@ class ExporterConfig:
     minio_bucket: str = "plane"
     minio_access_key: str | None = None
     minio_secret_key: str | None = None
+    minio_allow_loopback_http: bool = True
+    minio_allow_private_cidr: bool = False
 
     def __post_init__(self) -> None:
         """Initialize ExporterConfig defaults and normalize excluded identifiers."""
@@ -342,6 +696,8 @@ class PlaneDbExporter:
                 bucket=self.config.minio_bucket,
                 access_key=self.config.minio_access_key,
                 secret_key=self.config.minio_secret_key,
+                allow_loopback_http=self.config.minio_allow_loopback_http,
+                allow_private_cidr=self.config.minio_allow_private_cidr,
             )
 
         # Normalize asyncpg URL (strip postgresql+asyncpg:// if present)
@@ -389,10 +745,12 @@ class PlaneDbExporter:
         total_comments = 0
         total_attachments = 0
 
-        async with httpx.AsyncClient(timeout=30.0) as http_client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as http_client:
             for ws in ws_rows:
                 ws_id = ws["id"]
-                ws_slug = ws["slug"]
+                ws_slug = _validate_bundle_identifier(
+                    ws["slug"], kind="workspace slug", pattern=_SAFE_WORKSPACE_SLUG_RE
+                )
 
                 # 2. Resolve Projects in Workspace
                 proj_rows = await conn.fetch(
@@ -415,14 +773,14 @@ class PlaneDbExporter:
 
                 for proj in filtered_projects:
                     p_id = proj["id"]
-                    p_ident = proj["identifier"]
+                    p_ident = _validate_bundle_identifier(
+                        proj["identifier"], kind="project", pattern=_SAFE_PROJECT_IDENT_RE
+                    )
 
                     # Export per-workspace/per-project PlaneBundle directory
-                    proj_bundle_dir = self.config.out_dir / ws_slug / p_ident
-
-                    proj_bundle_dir.mkdir(parents=True, exist_ok=True)
-                    att_dir = proj_bundle_dir / "attachments"
-                    att_dir.mkdir(parents=True, exist_ok=True)
+                    proj_bundle_dir, att_dir = _prepare_confined_bundle_dirs(
+                        self.config.out_dir, ws_slug, p_ident
+                    )
 
                     # Export Project metadata
                     project_dict = {
@@ -892,17 +1250,8 @@ class PlaneDbExporter:
         downloaded_count = 0
 
         for obj_key, orig_fn in asset_keys.items():
-            # Derive safe local filename
-            safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", orig_fn)
-            if not safe_name:
-                safe_name = f"attachment-{uuid.uuid4().hex[:8]}"
-
-            dest_file = att_dir / safe_name
-            # Prevent overwriting distinct keys with same name
-            if dest_file.exists():
-                prefix = hashlib.sha256(obj_key.encode("utf-8")).hexdigest()[:8]
-                safe_name = f"{prefix}_{safe_name}"
-                dest_file = att_dir / safe_name
+            validate_minio_object_key(obj_key)
+            safe_name, dest_file = _derive_safe_attachment_path(orig_fn, att_dir, obj_key)
 
             raw_bytes = await minio_downloader.download_object(http_client, obj_key)
             if raw_bytes is not None:
@@ -919,6 +1268,10 @@ class PlaneDbExporter:
                 )
 
         if manifest:
-            (att_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            manifest_path = att_dir / "manifest.json"
+            if manifest_path.is_symlink():
+                msg = f"Refusing symlink manifest path: {manifest_path}"
+                raise PlaneExportSecurityError(msg)
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
         return downloaded_count

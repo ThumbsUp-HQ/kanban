@@ -161,6 +161,7 @@ class RenderedContext:
     repo_context: RepoContext | None = None
     mcp_access: McpAccess | None = None
     transcript_collector: TranscriptCollector | None = None
+    execution_id: str | None = None
 
     def destroy(self) -> None:
         """Securely zeroize ephemeral token bytes in mutable memory."""

@@ -21,6 +21,9 @@ from database.models.principals import (
     Principal,
     PrincipalGroupClosure,
     PrincipalGroupEdge,
+    PrincipalRoleLabel,
+    RbacRoleModel,
+    RbacRolePermission,
     RoleBinding,
     User,
 )
@@ -74,6 +77,175 @@ async def is_verified_server_admin(session: AsyncSession, actor_id: uuid.UUID) -
         )
     )
     return actor_check.scalar_one_or_none() is not None
+
+
+async def _is_verified_workspace_or_server_admin(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    actor_id: uuid.UUID,
+) -> bool:
+    """Verify caller holds active SERVER_ADMIN or WORKSPACE_ADMIN in the workspace."""
+    if await is_verified_server_admin(session, actor_id):
+        return True
+    admin_check = await session.execute(
+        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+    )
+    if bool(admin_check.scalar()):
+        return True
+    rls_pid_res = await session.execute(
+        text("SELECT NULLIF(current_setting('app.principal_id', true), '')")
+    )
+    if rls_pid_res.scalar() is not None:
+        return False
+    actor_check = await session.execute(
+        select(RoleBinding.id)
+        .join(Principal, Principal.id == RoleBinding.principal_id)
+        .where(
+            RoleBinding.principal_id == actor_id,
+            RoleBinding.workspace_id == workspace_id,
+            RoleBinding.role == RbacRole.WORKSPACE_ADMIN,
+            Principal.status == "ACTIVE",
+        )
+    )
+    return actor_check.scalar_one_or_none() is not None
+
+
+async def _principal_group_closure_ids(
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    """Return principal_id plus all ancestor group IDs from principal_group_closure."""
+    ancestors = set(
+        (
+            await session.execute(
+                select(PrincipalGroupClosure.ancestor_group_id).where(
+                    PrincipalGroupClosure.member_id == principal_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ancestors.add(principal_id)
+    return ancestors
+
+
+async def _principal_holds_server_admin(
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+) -> bool:
+    """Check if principal holds SERVER_ADMIN directly, via group closure, or via role label."""
+    pset = await _principal_group_closure_ids(session, principal_id)
+    sa_rb = (
+        await session.execute(
+            select(RoleBinding.id).where(
+                RoleBinding.principal_id.in_(pset),
+                RoleBinding.role == RbacRole.SERVER_ADMIN,
+            )
+        )
+    ).first()
+    if sa_rb is not None:
+        return True
+
+    sa_lbl = (
+        await session.execute(
+            select(PrincipalRoleLabel.id)
+            .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
+            .where(
+                PrincipalRoleLabel.principal_id.in_(pset),
+                (
+                    (RbacRoleModel.slug == "system-admin")
+                    | (RbacRoleModel.system_role == "SERVER_ADMIN")
+                ),
+            )
+        )
+    ).first()
+    return sa_lbl is not None
+
+
+async def _require_server_admin_for_target(
+    session: AsyncSession,
+    actor_id: uuid.UUID,
+    target_principal_id: uuid.UUID,
+    detail: str,
+) -> None:
+    """Block non-SERVER_ADMIN callers from acting on principals holding SERVER_ADMIN."""
+    if await _principal_holds_server_admin(session, target_principal_id) and not (
+        await is_verified_server_admin(session, actor_id)
+    ):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail=detail,
+        )
+
+
+async def _require_group_dominance(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> None:
+    """Enforce caller tier dominance over all roles and workspace:* labels on group ancestors."""
+    pset = await _principal_group_closure_ids(session, group_id)
+
+    # 1. Server-admin bindings or workspace:* labels require SERVER_ADMIN caller
+    has_sa_or_ws_perm = await _principal_holds_server_admin(session, group_id)
+    if not has_sa_or_ws_perm:
+        ws_perm_row = (
+            await session.execute(
+                select(PrincipalRoleLabel.id)
+                .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
+                .join(RbacRolePermission, RbacRolePermission.role_id == RbacRoleModel.id)
+                .where(
+                    PrincipalRoleLabel.principal_id.in_(pset),
+                    PrincipalRoleLabel.workspace_id == workspace_id,
+                    RbacRolePermission.permission_key.like("workspace:%"),
+                    RbacRolePermission.effect == "ALLOW",
+                )
+            )
+        ).first()
+        has_sa_or_ws_perm = ws_perm_row is not None
+
+    if has_sa_or_ws_perm and not await is_verified_server_admin(session, actor_id):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Only SERVER_ADMIN can add members to a SERVER_ADMIN or workspace:* group.",
+        )
+
+    # 2. WORKSPACE_ADMIN role/label on group or ancestors requires WORKSPACE_ADMIN or SERVER_ADMIN
+    ws_admin_rb = (
+        await session.execute(
+            select(RoleBinding.id).where(
+                RoleBinding.principal_id.in_(pset),
+                RoleBinding.workspace_id == workspace_id,
+                RoleBinding.role == RbacRole.WORKSPACE_ADMIN,
+            )
+        )
+    ).first()
+    ws_admin_lbl = (
+        await session.execute(
+            select(PrincipalRoleLabel.id)
+            .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
+            .where(
+                PrincipalRoleLabel.principal_id.in_(pset),
+                PrincipalRoleLabel.workspace_id == workspace_id,
+                RbacRoleModel.system_role == "WORKSPACE_ADMIN",
+            )
+        )
+    ).first()
+    if (ws_admin_rb is not None or ws_admin_lbl is not None) and not (
+        await _is_verified_workspace_or_server_admin(session, workspace_id, actor_id)
+    ):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Caller does not dominate WORKSPACE_ADMIN privileges on target group.",
+        )
 
 
 async def validate_provision_role(
@@ -623,6 +795,13 @@ async def reset_password(
     if principal is None or principal.principal_type != "USER":
         not_found()
 
+    await _require_server_admin_for_target(
+        session,
+        creator_id,
+        principal_id,
+        "Only SERVER_ADMIN can reset or initialize credentials for a SERVER_ADMIN account.",
+    )
+
     pepper = get_auth_pepper()
     pw_hash = hash_password_sync(password, pepper)
 
@@ -837,6 +1016,13 @@ async def update_principal(  # noqa: PLR0913
     if principal is None:
         not_found()
 
+    await _require_server_admin_for_target(
+        session,
+        actor_id,
+        principal_id,
+        "Only SERVER_ADMIN can modify or deactivate a SERVER_ADMIN account.",
+    )
+
     if display_name is not None:
         dn = display_name.strip()
         if len(dn) < 1 or len(dn) > MAX_PRINCIPAL_NAME_LEN:
@@ -981,6 +1167,8 @@ async def add_group_member(
     ).scalar_one_or_none()
     if mbr is None:
         not_found()
+
+    await _require_group_dominance(session, workspace_id, actor_id, group_id)
 
     try:
         edge = PrincipalGroupEdge(
@@ -1263,6 +1451,21 @@ async def unbind_role(  # noqa: PLR0913, PLR0917
         ) from exc
 
     st = scope_type.strip().lower()
+
+    # Block non-SERVER_ADMIN callers from unbinding SERVER_ADMIN or modifying SERVER_ADMIN targets
+    if rbac_role == RbacRole.SERVER_ADMIN and not await is_verified_server_admin(session, actor_id):
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Only SERVER_ADMIN can unbind SERVER_ADMIN role.",
+        )
+    await _require_server_admin_for_target(
+        session,
+        actor_id,
+        principal_id,
+        "Only SERVER_ADMIN can unbind roles on a SERVER_ADMIN account.",
+    )
 
     # Anti-lockout: verify we are not unbinding the last SERVER_ADMIN
     if rbac_role == RbacRole.SERVER_ADMIN and st == "server":

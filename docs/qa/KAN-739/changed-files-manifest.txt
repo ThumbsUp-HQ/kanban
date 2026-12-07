@@ -1,0 +1,10 @@
+e64635a4252b9c751ac757f2ce63572bade55085f03cd2665151ced6bcbce3f6  kanban/api/v1/admin/diagnostics.py
+384a341e8ae6c56d130b369d4c8418c0f0c09b1c88917cb48d7111242d730b97  kanban/tests/api/test_admin_diagnostics.py
+518ab4fd2448289f36e62d4a4def1a73d37b59c0ff30b72ebfc2cbb0b64664ea  kanban/tests/api/test_sec_rbac_006.py
+c1f93cd5c57b7e924a7b07d5685333013d69869fcbe6aad2bdf25787c2816cbb  docs/qa/KAN-739/build-check.txt
+b29df4f4bd951f21ff4d45e8fee4f16c06eb173c5f324a33b5bfe72faa96c663  docs/qa/KAN-739/contract-sample.json
+2570567ba38a20c1bf97c15c9581c141589c0b22b6eb5a649d647fca19021de6  docs/qa/KAN-739/git-diff.patch
+6f189a0cae90338a35ae950af7d60e2b8eef4739e2a39c5825289ccebfceb131  docs/qa/KAN-739/message-to-reality-checker.md
+5e3de5da5723d3d8a5f31f11e19f90aac671dbded3c7761f7292593cbfa4083a  docs/qa/KAN-739/unit-test-results.txt
+6c46994100b82f607b55e732e094a400b0fd8abf5e333e00e6a68d9cc3337833  docs/qa/KAN-739/api-specialist-review.md
+6bba893a96eda391e115b81b69e04a8cc7e5481bcb9fcd01e6c21dd8368c8811  docs/qa/KAN-739/ui-specialist-review.md

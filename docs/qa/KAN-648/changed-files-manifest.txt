@@ -1,0 +1,8 @@
+5c6e44f56aa09bf529f25df743ab2759a27dfaa364e14f3470f1bf89da13bb46  kanban/ops/llms_txt.py
+f5ad02ac05730a66c842e5d54132add0f69b796bf0c1af55777f94fad3b7d42c  kanban/tests/ops/test_sec_opsio_002.py
+f408b929b11f411509b59832bd8c885bf5748a344c30bc91d2d712eab8deb750  docs/qa/KAN-648/unit-test-results.txt
+1695a7691965adc03e67816b9e98c4d27f33f87b64f47e0d3b5d6e9dfe5dc596  docs/qa/KAN-648/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-648/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-648/api-specialist-review.md
+4a803fd7695d0ffd1fd9412ed1dd889b50a4879a29ab4b0de067f3d1530a4dab  docs/qa/KAN-648/message-to-reality-checker.md
+863d2f8df89b3c3176c97a5dfa502cde2fabba9b0400d767641135cb2ff29e31  docs/qa/KAN-648/git-diff.patch

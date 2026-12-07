@@ -40,8 +40,13 @@ class MockRecordingBroker(RealtimeBroker):
         async with self._lock:
             self.published_events.append(event)
 
-    async def subscribe(self, _topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
         """No-op subscription generator for mock broker."""
+        _ = (topic_pattern, workspace_id)
         empty: tuple[OutboxEnvelope, ...] = ()
         for item in empty:
             yield item

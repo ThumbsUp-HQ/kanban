@@ -62,12 +62,23 @@ _RE_KEY_VALUE_ASSIGNMENT: Final[re.Pattern[str]] = re.compile(
     r"[\"']?(?P<val>[^\s\"';]{8,256})[\"']?"
 )
 
-# Connection URI regex capturing protocol, user, password, and host
+# Connection URI regex capturing protocol, user, non-whitespace password, and host
 _RE_CONNECTION_URI: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
 )
 _RE_REDIS_URI: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(redis(?:s)?://:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+    r"(?i)\b(redis(?:s)?://:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+)
+
+_RULE14_PREFILTER_KEYWORDS: Final[tuple[str, ...]] = (
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "SECRET",
+    "TOKEN",
+    "API_KEY",
+    "API_SECRET",
+    "PRIVATE_KEY",
 )
 
 # Exemption matchers
@@ -305,7 +316,7 @@ def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
 def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
     text: str,
     *,
-    allow_markers: bool = True,
+    allow_markers: bool = False,
 ) -> list[SecretFinding]:
     """Scan untrusted text synchronously for secrets using signatures and Shannon entropy.
 
@@ -548,7 +559,8 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                 )
 
     # 14. Key-Value Secret Assignments
-    if any(k in text.upper() for k in ("PASSWORD", "SECRET", "TOKEN", "API_KEY")):
+    upper_text = text.upper()
+    if any(k in upper_text for k in _RULE14_PREFILTER_KEYWORDS):
         for match in _RE_KEY_VALUE_ASSIGNMENT.finditer(text):
             val = match.group("val")
             if not is_exempt_token(val):
@@ -633,7 +645,7 @@ def enforce_secret_push_protection(  # noqa: PLR0913
     field: str,
     *,
     mode: PushProtectionMode | str = PushProtectionMode.BLOCK,
-    allow_markers: bool = True,
+    allow_markers: bool = False,
     code: str = DEFAULT_PUSH_PROTECTION_CODE,
     workspace_id: uuid.UUID | None = None,  # noqa: ARG001  # Reserved for workspace policy lookup
 ) -> str | None:

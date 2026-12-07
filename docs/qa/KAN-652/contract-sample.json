@@ -1,0 +1,56 @@
+{
+  "ticket": "KAN-652",
+  "finding": "SEC-CNTWEB-008",
+  "authorized_pinned_delivery": {
+    "target_url": "https://hooks.example.com:8443/events?v=1",
+    "resolved_pinned_ip": "93.184.216.34",
+    "wire_request": {
+      "method": "POST",
+      "url": "https://93.184.216.34:8443/events?v=1",
+      "headers": {
+        "Host": "hooks.example.com:8443",
+        "X-Kanban-Timestamp": "<unix_seconds>",
+        "X-Kanban-Signature-256": "sha256=HMAC_SHA256(secret, '<unix_seconds>.' + body)"
+      },
+      "extensions": {
+        "sni_hostname": "hooks.example.com"
+      },
+      "follow_redirects": false,
+      "max_response_bytes": 65536
+    },
+    "delivery_result": {
+      "status": "delivered",
+      "status_code": 200
+    }
+  },
+  "rejected_reactivate_under_air_gap_or_ssrf": {
+    "method": "PATCH",
+    "path": "/api/v1/admin/webhooks/{subscription_id}",
+    "body": {
+      "is_active": true
+    },
+    "responses": [
+      {
+        "scenario": "target_rebound_to_169_254_169_254",
+        "status": 400,
+        "code": "SSRF_TARGET_BLOCKED"
+      },
+      {
+        "scenario": "workspace_air_gap_mode_enabled",
+        "status": 400,
+        "code": "AIR_GAP_RESTRICTION"
+      }
+    ]
+  },
+  "rejected_fail_closed_secret_unseal": {
+    "delivery_status": "failed",
+    "error_message_prefix": "SECRET_UNSEAL_FAILED:",
+    "outbound_http_requests_sent": 0
+  },
+  "rejected_oversized_response": {
+    "threshold_bytes": 65536,
+    "tested_over_bytes": 65537,
+    "delivery_status": "failed",
+    "error_message_prefix": "RESPONSE_TOO_LARGE:"
+  }
+}

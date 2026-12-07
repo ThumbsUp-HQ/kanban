@@ -160,7 +160,7 @@ async def test_harness_run_dispatches_with_mapped_spec() -> None:
         "remote_runner_pool_slug": "gpu-fast",
         "provider_kind": "custom",
         "model_id": "model-v1",
-        "cli_binary_allowlist_id": "cli-1",
+        "cli_binary_allowlist_id": "agy",
         "cli_args_json": ["--verbose"],
         "repo_access_mode": "read-only",
         "mcp_allowed_tools": ["search", "fetch"],
@@ -309,13 +309,13 @@ async def test_remote_runner_harness_variations_and_branches() -> None:
         workspace_id=uuid.uuid4(),
         remote_runner_pool_slug="object-pool",
         timeout_ms=None,
-        cli_args=["--obj-arg"],
+        cli_args=["-p"],
         mcp_allowed_tools=["read_ticket"],
         repo_access_mode="ro_vfs_mount",
         system_instructions_md="Follow all invariants.",
         provider_kind=None,
         model_id=None,
-        cli_binary_allowlist_id=None,
+        cli_binary_allowlist_id="agy",
     )
     ctx_str = DummyContext(
         ephemeral_token="kb_agt_eph_plaintext_string",  # noqa: S106

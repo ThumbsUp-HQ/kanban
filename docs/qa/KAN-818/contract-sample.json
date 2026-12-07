@@ -1,0 +1,55 @@
+{
+  "ticket": "KAN-818",
+  "finding": "SEC-DOMAIN-004",
+  "cwe": "CWE-863",
+  "branch": "fix/KAN-818-search-synaptic-deny-precedence",
+  "base_commit": "22393015",
+  "exchanges": {
+    "authorized_group_allow_hybrid_search": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search?q=unrelatedvector&mode=hybrid",
+        "caller": {
+          "group_acl": "ALLOW(VIEW)",
+          "token_scopes": ["session"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "executed_mode": "hybrid",
+        "items_include": ["<iss_id>", "<linked_doc_id>"]
+      }
+    },
+    "rejected_group_allow_plus_deny_bypass": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search?q=ModeParity&mode=hybrid",
+        "caller": {
+          "group_acl": ["grp_allow:ALLOW(VIEW)", "grp_deny:DENY(VIEW)"],
+          "token_scopes": ["read"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "executed_mode": "hybrid",
+        "items_exclude": ["<denied_iss_id>", "<denied_doc_id>"]
+      }
+    },
+    "scoped_workspace_header_preserved": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search?q=WorkspaceTwo&mode=hybrid",
+        "headers": {
+          "x-kb-scope-workspace": "<ws2_id>"
+        },
+        "caller_default_workspace_id": "<ws1_id>"
+      },
+      "response": {
+        "status": 200,
+        "executed_mode": "hybrid",
+        "post_query_app_workspace_id_guc": "<ws2_id>",
+        "items_include": ["<ws2_iss_id>", "<ws2_doc_id>"]
+      }
+    }
+  }
+}

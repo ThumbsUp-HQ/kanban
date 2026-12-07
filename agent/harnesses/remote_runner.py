@@ -12,6 +12,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from agent.gates.worker import Harness, HarnessRegistry
+from kanban.agents.cli_policy import assert_runtime_argv
 from kanban.runners.hub import (
     RunnerWssHub,
     get_global_hub,
@@ -90,9 +91,15 @@ class RemoteRunnerHarness(Harness):
         timeout_ms = _get_field("timeout_ms", 60_000)
         timeout_s = float(timeout_ms) / 1000.0
 
+        cli_binary_id = _get_field("cli_binary_allowlist_id")
         cli_args = _get_field("cli_args_json")
         if cli_args is None:
             cli_args = _get_field("cli_args", [])
+        cli_args_list = list(cli_args) if isinstance(cli_args, (list, tuple)) else []
+        if cli_binary_id is not None or cli_args_list:
+            assert_runtime_argv(
+                {"cli_binary_allowlist_id": cli_binary_id, "cli_args_json": cli_args_list}
+            )
 
         mcp_tools = _get_field("mcp_allowed_tools", [])
 
@@ -100,7 +107,7 @@ class RemoteRunnerHarness(Harness):
             "harness_mode": "remote_runner",
             "harness_kind": (
                 "cli_pipe"
-                if _get_field("cli_binary_allowlist_id")
+                if cli_binary_id
                 else (
                     _get_field("harness_kind")
                     if _get_field("harness_kind") != "remote_runner"
@@ -109,8 +116,8 @@ class RemoteRunnerHarness(Harness):
             ),
             "provider_kind": _get_field("provider_kind"),
             "model_id": _get_field("model_id"),
-            "cli_binary_allowlist_id": _get_field("cli_binary_allowlist_id"),
-            "cli_args": list(cli_args) if isinstance(cli_args, (list, tuple)) else [],
+            "cli_binary_allowlist_id": cli_binary_id,
+            "cli_args": cli_args_list,
             "repo_access_mode": (
                 "none" if is_validation_probe else _get_field("repo_access_mode", "none")
             ),

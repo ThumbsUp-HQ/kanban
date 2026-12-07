@@ -24,7 +24,10 @@ from database.outbox.relay import OutboxRelay
 from database.session import RLSContext
 from database.testing.pg_harness import build_dsn
 from kanban.security.envelope import StaticKekProvider, seal_bound
-from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
+from kanban.webhooks.outbound_dispatcher import (
+    OutboundWebhookDispatcher,
+    WebhookSecretUnsealError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -128,9 +131,11 @@ async def test_outbound_webhook_dispatch_signed_positive(
     sig_header = req.headers.get("X-Kanban-Signature-256")
     assert sig_header is not None
     assert sig_header.startswith("sha256=")
-    expected_sig = hmac.new(secret_str.encode("utf-8"), req.content, hashlib.sha256).hexdigest()
+    ts_header = req.headers.get("X-Kanban-Timestamp")
+    assert ts_header is not None
+    signing_input = f"{ts_header}.".encode("ascii") + req.content
+    expected_sig = hmac.new(secret_str.encode("utf-8"), signing_input, hashlib.sha256).hexdigest()
     assert sig_header == f"sha256={expected_sig}"
-    assert req.headers.get("X-Kanban-Timestamp")
     assert req.headers.get("X-Kanban-Delivery-Id") == str(d.id)
 
 
@@ -592,15 +597,17 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
         await net_dispatcher(envelope)
         mock_dispatch.assert_awaited_once_with(envelope)
 
-    # 6. Unseal short secret returns empty
-    sub_short = WebhookSubscription(
-        id=sub_id,
-        workspace_id=ws_id,
-        target_url="https://valid.target.org",
-        secret_ciphertext=b"x",
-        secret_dek_kid="kid",  # noqa: S106
-    )
-    assert net_dispatcher._unseal_secret(sub_short) == b""  # noqa: SLF001
+    # 6 & 8. Unseal short or corrupted secrets fail closed
+    for ct, kid in ((b"x", "kid"), (b"\x00\x051234567890corrupted", "kek-v1")):
+        bad_secret_sub = WebhookSubscription(
+            id=sub_id,
+            workspace_id=ws_id,
+            target_url="https://valid.target.org",
+            secret_ciphertext=ct,
+            secret_dek_kid=kid,
+        )
+        with pytest.raises(WebhookSecretUnsealError):
+            net_dispatcher._unseal_secret(bad_secret_sub)  # noqa: SLF001
 
     # 7. Intermediate failure when attempt_count < max_attempts
     retry_dispatcher = OutboundWebhookDispatcher(
@@ -621,16 +628,6 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
     await retry_dispatcher.execute_delivery(mock_session, delivery_retry, valid_sub)
     assert delivery_retry.status == "failed"
     assert delivery_retry.attempt_count == 1
-
-    # 8. Unseal with invalid decryption blob logs warning and returns empty
-    sub_corrupted = WebhookSubscription(
-        id=sub_id,
-        workspace_id=ws_id,
-        target_url="https://valid.target.org",
-        secret_ciphertext=b"\x00\x051234567890corrupted",
-        secret_dek_kid="kek-v1",  # noqa: S106
-    )
-    assert net_dispatcher._unseal_secret(sub_corrupted) == b""  # noqa: SLF001
 
 
 async def test_outbox_relay_event_hook_invocation(

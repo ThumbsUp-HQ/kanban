@@ -1,0 +1,86 @@
+{
+  "ticket": "KAN-740",
+  "finding_id": "SEC-RBAC-007",
+  "cwe": "CWE-863",
+  "authorized_happy_path_samples": {
+    "create_custom_role": {
+      "endpoint": "POST /api/v1/admin/rbac/roles",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "name": "Custom Triage Role",
+        "color_hex": "#10b981"
+      },
+      "status_code": 201,
+      "response_excerpt": {
+        "slug": "custom-triage-role",
+        "is_system": false,
+        "scope_tier": "workspace"
+      }
+    },
+    "batch_set_in_workspace_role_labels": {
+      "endpoint": "PUT /api/v1/admin/principals/{principal_id}/role-labels",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "role_ids": [
+          "00000000-0000-0000-0000-000000000001",
+          "00000000-0000-0000-0000-000000000002"
+        ]
+      },
+      "status_code": 200
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "foreign_role_id_in_batch_role_labels": {
+      "endpoint": "PUT /api/v1/admin/principals/{principal_id}/role-labels",
+      "caller_role": "WORKSPACE_ADMIN",
+      "status_code": 404,
+      "body": {
+        "code": "NOT_FOUND",
+        "status": 404,
+        "title": "Not Found",
+        "detail": "One or more RBAC roles were not found."
+      }
+    },
+    "foreign_principal_id_in_role_labels": {
+      "endpoint": "POST /api/v1/admin/principals/{foreign_principal_id}/role-labels",
+      "caller_role": "WORKSPACE_ADMIN",
+      "status_code": 404,
+      "body": {
+        "code": "NOT_FOUND",
+        "status": 404,
+        "title": "Not Found",
+        "detail": "Principal not found."
+      }
+    },
+    "system_role_permission_tampering_by_workspace_admin": {
+      "endpoint": "PUT /api/v1/admin/rbac/roles/{system_admin_role_id}/permissions",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "permissions": ["issue:view", "field:modify_summary"]
+      },
+      "status_code": 403,
+      "body": {
+        "code": "SYSTEM_ROLE_PROTECTED",
+        "status": 403,
+        "title": "System Role Protected",
+        "detail": "Only Server Admin can modify permissions on built-in system roles."
+      }
+    },
+    "foreign_clone_from_role_id": {
+      "endpoint": "POST /api/v1/admin/rbac/roles",
+      "caller_role": "WORKSPACE_ADMIN",
+      "request": {
+        "name": "Cloned Foreign",
+        "clone_from_role_id": "00000000-0000-0000-0000-000000000099"
+      },
+      "status_code": 404,
+      "body": {
+        "code": "NOT_FOUND",
+        "status": 404,
+        "title": "Not Found",
+        "detail": "Source RBAC role not found."
+      }
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

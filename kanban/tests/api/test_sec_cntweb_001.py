@@ -682,15 +682,17 @@ async def test_3_mode_compatibility_parity_gitea_valkey_and_key_material(
     kek = _get_kek(fake_req)  # type: ignore[arg-type]
     assert isinstance(kek, StaticKekProvider)
 
-    # Unsealing invalid ciphertext falls back gracefully without crashing
+    # Unsealing invalid/truncated ciphertext fails closed (HTTP 500, never raw ciphertext)
     bad_binding = {
         "id": binding_id,
         "project_id": project_id,
         "wrapped_webhook_secret": b"\x00\x04ABCDbroken",
         "webhook_secret_dek_kid": "km-v1",
     }
-    raw_fallback = _unseal_webhook_secret(bad_binding, fake_req)  # type: ignore[arg-type]
-    assert raw_fallback == b"\x00\x04ABCDbroken"
+    with pytest.raises(ProblemException) as bad_unseal_exc:
+        _unseal_webhook_secret(bad_binding, fake_req)  # type: ignore[arg-type]
+    assert bad_unseal_exc.value.status == 500
+    assert bad_unseal_exc.value.code == "WEBHOOK_SECRET_UNSEAL_FAILED"
 
     short_binding = {
         "id": binding_id,
@@ -698,7 +700,10 @@ async def test_3_mode_compatibility_parity_gitea_valkey_and_key_material(
         "wrapped_webhook_secret": b"ab",
         "webhook_secret_dek_kid": "km-v1",
     }
-    assert _unseal_webhook_secret(short_binding, fake_req) == b"ab"  # type: ignore[arg-type]
+    with pytest.raises(ProblemException) as short_unseal_exc:
+        _unseal_webhook_secret(short_binding, fake_req)  # type: ignore[arg-type]
+    assert short_unseal_exc.value.status == 500
+    assert short_unseal_exc.value.code == "WEBHOOK_SECRET_UNSEAL_FAILED"
 
 
 # ---------------------------------------------------------------------------

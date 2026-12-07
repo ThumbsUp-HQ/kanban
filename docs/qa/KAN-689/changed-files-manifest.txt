@@ -1,0 +1,12 @@
+8fa245f0eeba40031416f4f4c127fb195317f26ef355a4480c83c2dfe526f165  kanban/auth/identity_service.py
+033bf6302e8fdaddd78b272d03b29d1c75e18fe95f6843d73bcad2833f4841d8  kanban/auth/ldap/service.py
+e98bcbe11ff67cb7ce1acaf0713825cf0c5c7778fbd810784f973a4a14eaa6a8  kanban/tests/auth/test_kan27_targeted_coverage.py
+6a679b4f211caf0c6ed244f25afa0ea8b5082c3ea74daf3d0864f4e3ba887cf9  kanban/tests/api/test_sec_auth_005.py
+cdfb8884101a5b44c780795d327b3ac6f7d7f1cc2bc629b27d0d7c13062c49e3  docs/qa/KAN-689/api-specialist-review.md
+2ea41d440e6fe2b006e4355ff4344d7ba31e779599f6fe7a6296375f134516e9  docs/qa/KAN-689/build-check.txt
+2ea41d440e6fe2b006e4355ff4344d7ba31e779599f6fe7a6296375f134516e9  docs/qa/KAN-689/build-or-typecheck.txt
+afd97809763942037824c01fba557f404cacfc2a5606e84f87ff8bf2f20dae92  docs/qa/KAN-689/contract-sample.json
+fc8c3613a099c7cd64abcb4f5d66cf938f45b2faa7bb2f52b8e65e0d694a6f59  docs/qa/KAN-689/git-diff.patch
+274f15319aff4d9c0c951a289b1289553f9a01b893f4b1a2103dcaf1e0b051cf  docs/qa/KAN-689/message-to-reality-checker.md
+fbcf5c7e0f606492329bdac893a6421e2f0d31e8c8cf1c014e97eb286476b2a6  docs/qa/KAN-689/ui-specialist-review.md
+4e47ec75a1266b35f415e17a44a09842d13483b0d02d89b4069de0f8a0a62d78  docs/qa/KAN-689/unit-test-results.txt

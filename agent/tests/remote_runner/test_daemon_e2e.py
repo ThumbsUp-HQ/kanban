@@ -594,21 +594,28 @@ def test_daemon_key_permissions_refusal(tmp_path: Path) -> None:
 
 
 def test_daemon_ssl_context_variations(tmp_path: Path) -> None:
-    """Test build_ssl_context when CA or client cert paths are missing."""
+    """Test build_ssl_context fails closed with FileNotFoundError on missing cert or CA files."""
     key_file = tmp_path / "client.key"
     key_file.write_text("key")
     key_file.chmod(0o600)
 
-    cfg_no_ca = RunnerConfig(
+    cfg_no_cert = RunnerConfig(
         server_url="https://localhost:8000",
         pool_slug="pool-no-ca",
         client_cert_path=tmp_path / "missing_client.crt",
         client_key_path=key_file,
         ca_cert_path=tmp_path / "missing_ca.crt",
     )
+    daemon_no_cert = RunnerDaemon(cfg_no_cert)
+    with pytest.raises(FileNotFoundError):
+        daemon_no_cert.build_ssl_context()
+
+    cert_file = tmp_path / "client.crt"
+    cert_file.write_text("cert")
+    cfg_no_ca = cfg_no_cert.model_copy(update={"client_cert_path": cert_file})
     daemon_no_ca = RunnerDaemon(cfg_no_ca)
-    ctx = daemon_no_ca.build_ssl_context()
-    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_3
+    with pytest.raises(FileNotFoundError):
+        daemon_no_ca.build_ssl_context()
 
 
 @pytest.mark.enable_socket

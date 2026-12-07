@@ -1,0 +1,11 @@
+0936cac80e9e766fcab15225ab6edb553e91daeb6295873a38eed77db512c793  kanban/auth/oidc/flow.py
+de8fb42638af072488b7ed7e92797257b00ba44f755c67f053337469c1dd6d5b  kanban/auth/identity_service.py
+7c129563a962cb5ce6c16d6b16e44208927003aed128c86cd4028f32a8d9b036  kanban/tests/api/test_sec_auth_011.py
+f1a49ae38b31e23126c7fcdc9c42cf66d906ee13a904b6eb32694d89ece0ee06  docs/qa/KAN-704/build-check.txt
+f1a49ae38b31e23126c7fcdc9c42cf66d906ee13a904b6eb32694d89ece0ee06  docs/qa/KAN-704/build-or-typecheck.txt
+4b5cadd1d1f2a564d75ec4e97af3e30968abefe891de72d3ba5d04b92ef17f64  docs/qa/KAN-704/contract-sample.json
+cb7ec8340c98bfcd662f83bfd250177eb1338eb68e447dfcd4aba97f889b02dc  docs/qa/KAN-704/git-diff.patch
+9fc572942b2057455feb85968ceae3c907bdf00428e0e1ab0b553b0d34714dbb  docs/qa/KAN-704/message-to-reality-checker.md
+30d61bbb0ca4a31c93504896e81346a4992872a1beb6ab0d4493df9b24f3e8d2  docs/qa/KAN-704/unit-test-results.txt
+79a49c59e51d940ebd7af5de4c53368bbce6456f9c3a2e39431b1c8e482ff1ed  docs/qa/KAN-704/api-specialist-review.md
+6c577bfbe9138112f3cc5980fc13e92e211dcda11d711e4d086857ba7e94893f  docs/qa/KAN-704/ui-specialist-review.md

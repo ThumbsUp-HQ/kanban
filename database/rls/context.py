@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import text
@@ -54,6 +54,8 @@ class RLSContext:
     credential_projects: tuple[uuid.UUID, ...] | frozenset[uuid.UUID] = ()
     credential_capability_mask: int | None = None
     credential_boundary: Any = None
+    _deny_all_workspaces: bool = field(default=False, init=False, repr=False, compare=False)
+    _deny_all_projects: bool = field(default=False, init=False, repr=False, compare=False)
 
     def _validate_aal_and_scopes(self) -> None:
         if self.aal_level not in (1, 2):
@@ -78,18 +80,34 @@ class RLSContext:
                 raise ValueError(msg)
 
     def _normalize_credential_boundary(self) -> None:
+        raw_ws = self.credential_workspaces
+        raw_proj = self.credential_projects
+        deny_all_ws = isinstance(raw_ws, (set, frozenset)) and len(raw_ws) == 0
+        deny_all_proj = isinstance(raw_proj, (set, frozenset)) and len(raw_proj) == 0
+
         cb = self.credential_boundary
         if cb is not None:
+            raw_tier = getattr(cb, "scope_tier", "workspace")
+            scope_tier = raw_tier if isinstance(raw_tier, str) else "workspace"
             if not self.credential_workspaces and hasattr(cb, "workspace_allowlist"):
                 ws_allow = cb.workspace_allowlist
                 if ws_allow:
                     object.__setattr__(self, "credential_workspaces", tuple(ws_allow))
+                    deny_all_ws = False
+                elif ws_allow is not None and scope_tier != "global":
+                    deny_all_ws = True
             if not self.credential_projects and hasattr(cb, "project_allowlist"):
                 proj_allow = cb.project_allowlist
                 if proj_allow:
                     object.__setattr__(self, "credential_projects", tuple(proj_allow))
+                    deny_all_proj = False
+                elif proj_allow is not None and scope_tier == "project":
+                    deny_all_proj = True
             if self.credential_capability_mask is None and hasattr(cb, "capability_mask"):
                 object.__setattr__(self, "credential_capability_mask", cb.capability_mask)
+
+        object.__setattr__(self, "_deny_all_workspaces", deny_all_ws)
+        object.__setattr__(self, "_deny_all_projects", deny_all_proj)
 
         ws_tuple: tuple[uuid.UUID, ...] = tuple(
             w if isinstance(w, uuid.UUID) else uuid.UUID(str(w))  # type: ignore[redundant-expr]
@@ -124,10 +142,19 @@ def _build_rls_bind_stmt_and_params(ctx: RLSContext) -> tuple[Any, dict[str, Any
         else:
             user_hash_val = str(ctx.user_access_hash)
 
-    ws_list = (
-        ",".join(str(w) for w in ctx.credential_workspaces) if ctx.credential_workspaces else ""
-    )
-    proj_list = ",".join(str(p) for p in ctx.credential_projects) if ctx.credential_projects else ""
+    if ctx._deny_all_workspaces:  # noqa: SLF001
+        ws_list = "NONE"
+    elif ctx.credential_workspaces:
+        ws_list = ",".join(str(w) for w in ctx.credential_workspaces)
+    else:
+        ws_list = ""
+
+    if ctx._deny_all_projects:  # noqa: SLF001
+        proj_list = "NONE"
+    elif ctx.credential_projects:
+        proj_list = ",".join(str(p) for p in ctx.credential_projects)
+    else:
+        proj_list = ""
     cap_mask_str = (
         str(ctx.credential_capability_mask) if ctx.credential_capability_mask is not None else ""
     )

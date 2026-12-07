@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -20,12 +22,14 @@ from agent.providers.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from uuid import UUID
 
 __all__ = [
     "DEFAULT_FAILURE_THRESHOLD",
+    "DEFAULT_MAX_TRANSITION_LOG",
     "DEFAULT_OPEN_COOLDOWN_S",
+    "DEFAULT_PROBE_DEADLINE_S",
     "MAX_COOLDOWN_S",
     "CircuitBreaker",
     "CircuitBreakerEntry",
@@ -37,6 +41,8 @@ _logger = logging.getLogger(__name__)
 
 DEFAULT_FAILURE_THRESHOLD: int = 5
 DEFAULT_OPEN_COOLDOWN_S: float = 30.0
+DEFAULT_PROBE_DEADLINE_S: float = 120.0
+DEFAULT_MAX_TRANSITION_LOG: int = 1000
 MAX_COOLDOWN_S: float = 300.0
 
 _HTTP_STATUS_TOO_MANY_REQUESTS: int = 429
@@ -88,6 +94,7 @@ class CircuitBreakerEntry:
     opened_at: float = 0.0
     cooldown_until: float = 0.0
     probe_in_flight: bool = False
+    probe_started_at: float | None = None
 
 
 class CircuitBreaker:
@@ -98,21 +105,31 @@ class CircuitBreaker:
     Clock is injected (Callable[[], float]) so tests never sleep.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
         open_cooldown_s: float = DEFAULT_OPEN_COOLDOWN_S,
         max_cooldown_s: float = MAX_COOLDOWN_S,
+        probe_deadline_s: float = DEFAULT_PROBE_DEADLINE_S,
+        max_transition_log: int = DEFAULT_MAX_TRANSITION_LOG,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Initialize circuit breaker registry with configurable thresholds and clock."""
+        """Initialize circuit breaker registry with configurable thresholds, deadline, and clock."""
+        if probe_deadline_s <= 0.0:
+            msg = "probe_deadline_s must be positive"
+            raise ValueError(msg)
+        if max_transition_log < 1:
+            msg = "max_transition_log must be >= 1"
+            raise ValueError(msg)
         self.failure_threshold: int = failure_threshold
         self.open_cooldown_s: float = open_cooldown_s
         self.max_cooldown_s: float = max_cooldown_s
+        self.probe_deadline_s: float = probe_deadline_s
+        self.max_transition_log: int = max_transition_log
         self._clock: Callable[[], float] = clock
         self._entries: dict[tuple[UUID, UUID], CircuitBreakerEntry] = {}
-        self._transition_log: list[dict[str, object]] = []
+        self._transition_log: deque[dict[str, object]] = deque(maxlen=max_transition_log)
 
     @property
     def transition_log(self) -> list[dict[str, object]]:
@@ -157,6 +174,23 @@ class CircuitBreaker:
             reason,
         )
 
+    def _expire_stale_probe(self, entry: CircuitBreakerEntry, now: float) -> None:
+        """Release a HALF_OPEN probe slot if its execution deadline has elapsed."""
+        if entry.state != CircuitBreakerState.HALF_OPEN or not entry.probe_in_flight:
+            return
+        if entry.probe_started_at is None:
+            entry.probe_started_at = now
+            return
+        if (now - entry.probe_started_at) >= self.probe_deadline_s:
+            entry.probe_in_flight = False
+            entry.probe_started_at = None
+            self._log_transition(
+                entry,
+                CircuitBreakerState.HALF_OPEN,
+                CircuitBreakerState.HALF_OPEN,
+                f"Half-open probe exceeded {self.probe_deadline_s:.1f}s deadline; slot released",
+            )
+
     def get_state(self, workspace_id: UUID, provider_config_id: UUID) -> CircuitBreakerState:
         """Return current state, advancing from OPEN to HALF_OPEN if cooldown elapsed."""
         entry = self._get_entry(workspace_id, provider_config_id)
@@ -165,7 +199,10 @@ class CircuitBreaker:
             old_state = entry.state
             entry.state = CircuitBreakerState.HALF_OPEN
             entry.probe_in_flight = False
+            entry.probe_started_at = None
             self._log_transition(entry, old_state, entry.state, "Cooldown elapsed, ready to probe")
+        else:
+            self._expire_stale_probe(entry, now)
         return entry.state
 
     def can_attempt(self, workspace_id: UUID, provider_config_id: UUID) -> bool:
@@ -177,6 +214,7 @@ class CircuitBreaker:
                 old_state = entry.state
                 entry.state = CircuitBreakerState.HALF_OPEN
                 entry.probe_in_flight = True
+                entry.probe_started_at = now
                 self._log_transition(
                     entry,
                     old_state,
@@ -187,12 +225,31 @@ class CircuitBreaker:
             return False
 
         if entry.state == CircuitBreakerState.HALF_OPEN:
+            self._expire_stale_probe(entry, now)
             if not entry.probe_in_flight:
                 entry.probe_in_flight = True
+                entry.probe_started_at = now
                 return True
             return False
 
         return True
+
+    def release_probe(self, workspace_id: UUID, provider_config_id: UUID) -> None:
+        """Clear an active HALF_OPEN probe slot on cancellation or unsettled exit."""
+        entry = self._entries.get((workspace_id, provider_config_id))
+        if entry is not None and entry.probe_in_flight:
+            entry.probe_in_flight = False
+            entry.probe_started_at = None
+
+    @contextmanager
+    def probe_slot(self, workspace_id: UUID, provider_config_id: UUID) -> Iterator[bool]:
+        """Context manager admitting 1 HALF_OPEN probe and releasing it on any unsettled exit."""
+        allowed = self.can_attempt(workspace_id, provider_config_id)
+        try:
+            yield allowed
+        finally:
+            if allowed:
+                self.release_probe(workspace_id, provider_config_id)
 
     def record_success(self, workspace_id: UUID, provider_config_id: UUID) -> None:
         """Record successful invocation, resetting failure count and closing breaker."""
@@ -200,6 +257,7 @@ class CircuitBreaker:
         old_state = entry.state
         entry.consecutive_failures = 0
         entry.probe_in_flight = False
+        entry.probe_started_at = None
         if old_state != CircuitBreakerState.CLOSED:
             entry.state = CircuitBreakerState.CLOSED
             self._log_transition(
@@ -219,6 +277,7 @@ class CircuitBreaker:
     ) -> None:
         """Record invocation failure; trips to OPEN if threshold reached or probe failed."""
         if err is not None and not is_availability_failure(err):
+            self.release_probe(workspace_id, provider_config_id)
             return
 
         entry = self._get_entry(workspace_id, provider_config_id)
@@ -238,6 +297,7 @@ class CircuitBreaker:
             entry.opened_at = now
             entry.cooldown_until = now + cooldown
             entry.probe_in_flight = False
+            entry.probe_started_at = None
             self._log_transition(
                 entry,
                 old_state,
@@ -252,6 +312,7 @@ class CircuitBreaker:
             entry.opened_at = now
             entry.cooldown_until = now + cooldown
             entry.probe_in_flight = False
+            entry.probe_started_at = None
             self._log_transition(
                 entry,
                 old_state,

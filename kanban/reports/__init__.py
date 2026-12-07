@@ -27,6 +27,7 @@ from kanban.reports.sandbox import (
     generate_issues_table,
     generate_markdown_toc,
     render_sandboxed_template,
+    render_sandboxed_template_async,
 )
 from kanban.reports.zip_packaging import create_aes256_zip, read_aes256_zip
 
@@ -52,5 +53,6 @@ __all__ = [
     "render_pdf",
     "render_report_bundle",
     "render_sandboxed_template",
+    "render_sandboxed_template_async",
     "render_xlsx",
 ]

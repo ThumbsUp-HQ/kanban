@@ -1,0 +1,10 @@
+dd3c849b263e913fff12e1ab3bdd124c9dd774fd4d7383ced3d402b96899cb5a  kanban/repos/url_policy.py
+94d83288380b4f073932c564eda2b01e814e1f8f9b9add32d8f1267ffd0c1803  kanban/repos/mirror.py
+2afadf79a3dec90a352634632df6948c044d1db0a7373fae2d288e1efe26ea43  kanban/tests/api/test_sec_cntweb_007.py
+dbd695edd010fcd2d05c5b422a6fc34ed6fb61d54adeab082a2d8742aa5ff409  docs/qa/KAN-651/git-diff.patch
+e90a7ecb432e9c5136a12285ed1668601576e2e797e63e7c9438e4ab50c9a85b  docs/qa/KAN-651/unit-test-results.txt
+c30d84665a940b0264a6a81bc328f5595f8f403f25cce06ee9d66ebf354b2732  docs/qa/KAN-651/build-check.txt
+c30d84665a940b0264a6a81bc328f5595f8f403f25cce06ee9d66ebf354b2732  docs/qa/KAN-651/build-or-typecheck.txt
+247a42d8ed86ded02b1683c0b3fb45c52d333a0ed47b86fada4d1337d1c83587  docs/qa/KAN-651/ui-specialist-review.md
+0af1b253cfdacf6f6e2cc99e96b6a70451249e81e401a8976f7da6f3ad6500d8  docs/qa/KAN-651/api-specialist-review.md
+5c955c66b765517975e146eb3f7ed4406240d45c304f0024179fc931e1c25f7d  docs/qa/KAN-651/message-to-reality-checker.md

@@ -12,6 +12,7 @@ import logging
 import re
 import uuid
 import zoneinfo
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
@@ -43,7 +44,7 @@ from kanban.services.activity import ActivityEventType, record_activity
 from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import AsyncIterator, Mapping
 
     from sqlalchemy.engine import RowMapping
 
@@ -63,6 +64,103 @@ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
 USER_MIN_PASSWORD_LENGTH: Final[int] = 12
 _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
 ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
+_NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
+    {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
+)
+
+
+def _build_rls_context_from_principal(principal: PrincipalContext) -> RLSContext:
+    """Build an RLSContext preserving read-only, OBO, ephemeral, and boundary confinement."""
+    ephemeral_project_id = getattr(principal, "ephemeral_project_id", None)
+    read_only = bool(getattr(principal, "read_only", False)) or (ephemeral_project_id is not None)
+    return RLSContext(
+        principal_id=principal.principal_id,
+        workspace_id=principal.workspace_id,
+        token_scopes=principal.token_scopes,
+        aal_level=cast("Literal[1, 2]", principal.aal_level),
+        agent_principal_id=getattr(principal, "agent_principal_id", None),
+        ephemeral_project_id=ephemeral_project_id,
+        read_only=read_only,
+        user_access_hash=getattr(principal, "user_access_hash", None),
+        credential_boundary=getattr(principal, "credential_boundary", None),
+    )
+
+
+def _require_unconfined_human_session(principal: PrincipalContext) -> None:
+    """Reject read-only, ephemeral, OBO agent, and non-session API credentials."""
+    if getattr(principal, "read_only", False):
+        raise ProblemException(
+            code="READ_ONLY_CREDENTIAL",
+            status=403,
+            title="Read-Only Credential",
+            detail="Read-only credentials cannot modify account settings.",
+        )
+    if getattr(principal, "ephemeral_project_id", None) is not None:
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail="Ephemeral project script tokens cannot modify account settings.",
+        )
+    if getattr(principal, "agent_principal_id", None) is not None:
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail="Delegated OBO agent tokens cannot modify account settings.",
+        )
+    if (
+        getattr(principal, "is_mcp_credential", False)
+        or getattr(principal, "credential_boundary", None) is not None
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail="Non-session API credentials cannot modify account settings.",
+        )
+    principal_type = (getattr(principal, "principal_type", None) or "").upper()
+    if principal_type in _NON_HUMAN_PRINCIPAL_TYPES:
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail="Non-human principals cannot modify account settings.",
+        )
+    has_interactive_scope = "session" in principal.token_scopes or (
+        principal.session_id is not None and "user" in principal.token_scopes
+    )
+    if not has_interactive_scope:
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail="Interactive browser session scope is required to modify account settings.",
+        )
+
+
+@asynccontextmanager
+async def _resolve_account_rls_session(
+    request: Request,
+    principal: PrincipalContext,
+    injected_session: AsyncSession | None,
+) -> AsyncIterator[AsyncSession]:
+    """Yield an RLS-bound session via Depends(get_rls_session) or confined fallback."""
+    if injected_session is not None:
+        _require_unconfined_human_session(principal)
+        yield injected_session
+        await injected_session.commit()
+        return
+
+    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        msg = "Session factory is not configured on app.state.session_factory"
+        raise RuntimeError(msg)
+
+    _require_unconfined_human_session(principal)
+    rls_ctx = _build_rls_context_from_principal(principal)
+    async with session_factory.session(rls_ctx) as fallback_session:
+        yield fallback_session
 
 
 class UserProfileResponse(BaseModel):
@@ -158,12 +256,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
     has_local_password = False
 
     if session_factory is not None:
-        rls_ctx = RLSContext(
-            principal_id=principal.principal_id,
-            workspace_id=principal.workspace_id,
-            token_scopes=principal.token_scopes,
-            aal_level=cast("Literal[1, 2]", principal.aal_level),
-        )
+        rls_ctx = _build_rls_context_from_principal(principal)
         async with session_factory.session(rls_ctx) as async_session:
             p_res = await async_session.execute(
                 text("SELECT display_name FROM principals WHERE id = :p_id"),
@@ -418,8 +511,12 @@ async def update_profile(
     body: UpdateProfileRequest,
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> JSONResponse:
     """Update own profile display name and timezone."""
+    if session is not None:
+        _require_unconfined_human_session(principal)
+
     cleaned_name = body.display_name.strip()
     if not (1 <= len(cleaned_name) <= MAX_DISPLAY_NAME_LENGTH):
         raise ProblemException(
@@ -438,20 +535,8 @@ async def update_profile(
             detail=f"Timezone '{cleaned_tz}' is not a valid IANA timezone identifier.",
         )
 
-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-    if session_factory is None:
-        msg = "Session factory is not configured on app.state.session_factory"
-        raise RuntimeError(msg)
-
-    rls_ctx = RLSContext(
-        principal_id=principal.principal_id,
-        workspace_id=principal.workspace_id,
-        token_scopes=principal.token_scopes,
-        aal_level=cast("Literal[1, 2]", principal.aal_level),
-    )
-
-    async with session_factory.session(rls_ctx) as session:
-        await session.execute(
+    async with _resolve_account_rls_session(request, principal, session) as db_session:
+        await db_session.execute(
             text("SELECT kb_auth.user_update_own_profile(:p_id, :name, :tz)"),
             {
                 "p_id": principal.principal_id,
@@ -460,9 +545,9 @@ async def update_profile(
             },
         )
         try:
-            async with session.begin_nested():
+            async with db_session.begin_nested():
                 await evaluate_profile_completion(
-                    session,
+                    db_session,
                     workspace_id=principal.workspace_id,
                     principal_id=principal.principal_id,
                     actor_channel=principal.actor_channel,
@@ -502,8 +587,12 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str 
 async def upload_avatar(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> JSONResponse:
     """Upload, sanitize, re-encode and set a personal avatar."""
+    if session is not None:
+        _require_unconfined_human_session(principal)
+
     chunks: list[bytes] = []
     total_bytes = 0
     async for chunk in request.stream():
@@ -533,15 +622,18 @@ async def upload_avatar(
         filename=filename,
         declared_ct=declared_ct,
         raw_bytes=raw_bytes,
+        session=session,
     )
 
 
-async def _process_and_store_avatar(
+async def _process_and_store_avatar(  # noqa: PLR0913
     request: Request,
     principal: PrincipalContext,
     filename: str,
     declared_ct: str | None,
     raw_bytes: bytes,
+    *,
+    session: AsyncSession | None = None,
 ) -> JSONResponse:
     if len(raw_bytes) > MAX_AVATAR_BYTES:
         raise ProblemException(
@@ -587,23 +679,11 @@ async def _process_and_store_avatar(
         )
 
     processed = await sanitize_and_reencode_avatar(raw_bytes, detected)
-    blob_store = _get_blob_store(request)
-    storage_key, raw_sha = blob_store.store(processed.clean_bytes)
 
-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-    if session_factory is None:
-        msg = "Session factory is not configured on app.state.session_factory"
-        raise RuntimeError(msg)
-
-    rls_ctx = RLSContext(
-        principal_id=principal.principal_id,
-        workspace_id=principal.workspace_id,
-        token_scopes=principal.token_scopes,
-        aal_level=cast("Literal[1, 2]", principal.aal_level),
-    )
-
-    async with session_factory.session(rls_ctx) as session:
-        await session.execute(
+    async with _resolve_account_rls_session(request, principal, session) as db_session:
+        blob_store = _get_blob_store(request)
+        storage_key, raw_sha = blob_store.store(processed.clean_bytes)
+        await db_session.execute(
             text(
                 "INSERT INTO public.user_preferences "
                 "(principal_id, workspace_id, avatar_storage_key, avatar_content_type, "
@@ -624,9 +704,9 @@ async def _process_and_store_avatar(
             },
         )
         try:
-            async with session.begin_nested():
+            async with db_session.begin_nested():
                 await evaluate_profile_completion(
-                    session,
+                    db_session,
                     workspace_id=principal.workspace_id,
                     principal_id=principal.principal_id,
                     actor_channel=principal.actor_channel,
@@ -641,22 +721,11 @@ async def _process_and_store_avatar(
 async def delete_avatar(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> JSONResponse:
     """Remove personal avatar."""
-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-    if session_factory is None:
-        msg = "Session factory is not configured on app.state.session_factory"
-        raise RuntimeError(msg)
-
-    rls_ctx = RLSContext(
-        principal_id=principal.principal_id,
-        workspace_id=principal.workspace_id,
-        token_scopes=principal.token_scopes,
-        aal_level=cast("Literal[1, 2]", principal.aal_level),
-    )
-
-    async with session_factory.session(rls_ctx) as session:
-        await session.execute(
+    async with _resolve_account_rls_session(request, principal, session) as db_session:
+        await db_session.execute(
             text(
                 "UPDATE public.user_preferences "
                 "SET avatar_storage_key = NULL, avatar_content_type = NULL, "
@@ -745,31 +814,20 @@ async def get_user_avatar(
 
 
 @router.post("/auth/me/password")
-async def change_password(  # noqa: C901
+async def change_password(
     body: ChangePasswordRequest,
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> JSONResponse:
     """Change own local password with length validation, AAL2 check, and session revocation."""
-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-    if session_factory is None:
-        msg = "Session factory is not configured on app.state.session_factory"
-        raise RuntimeError(msg)
-
-    rls_ctx = RLSContext(
-        principal_id=principal.principal_id,
-        workspace_id=principal.workspace_id,
-        token_scopes=principal.token_scopes,
-        aal_level=cast("Literal[1, 2]", principal.aal_level),
-    )
-
-    async with session_factory.session(rls_ctx) as session:
-        admin_res = await session.execute(
+    async with _resolve_account_rls_session(request, principal, session) as db_session:
+        admin_res = await db_session.execute(
             text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
         )
         is_server_admin = bool(admin_res.scalar_one())
 
-        proj_admin_res = await session.execute(
+        proj_admin_res = await db_session.execute(
             text(
                 "SELECT EXISTS ("
                 "  SELECT 1 FROM role_bindings "
@@ -797,7 +855,7 @@ async def change_password(  # noqa: C901
                 detail="New password cannot be identical to current password.",
             )
 
-        cred_res = await session.execute(
+        cred_res = await db_session.execute(
             text("SELECT * FROM kb_auth.local_get_credential_by_principal(:p_id)"),
             {"p_id": principal.principal_id},
         )
@@ -824,7 +882,7 @@ async def change_password(  # noqa: C901
                     detail="Current password is incorrect.",
                 )
 
-        status_res = await session.execute(
+        status_res = await db_session.execute(
             text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
             {"p_id": principal.principal_id},
         )
@@ -844,7 +902,7 @@ async def change_password(  # noqa: C901
         new_hash = await hash_password(body.new_password, pepper=pepper)
 
         if cred is not None:
-            await session.execute(
+            await db_session.execute(
                 text("SELECT kb_auth.local_set_password_hash(:p_id, :hash, :expected_hash)"),
                 {
                     "p_id": principal.principal_id,
@@ -853,7 +911,7 @@ async def change_password(  # noqa: C901
                 },
             )
         else:
-            p_res = await session.execute(
+            p_res = await db_session.execute(
                 text("SELECT display_name FROM principals WHERE id = :p_id"),
                 {"p_id": principal.principal_id},
             )
@@ -861,7 +919,7 @@ async def change_password(  # noqa: C901
             clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
             if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
                 clean_username = f"user-{principal.principal_id.hex[:8]}"
-            await session.execute(
+            await db_session.execute(
                 text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
                 {
                     "p_id": principal.principal_id,
@@ -870,7 +928,7 @@ async def change_password(  # noqa: C901
                 },
             )
 
-        await session.execute(
+        await db_session.execute(
             text("SELECT kb_auth.session_revoke_all_except(:p_id, :s_id)"),
             {
                 "p_id": principal.principal_id,
@@ -880,7 +938,7 @@ async def change_password(  # noqa: C901
 
         try:
             await record_activity(
-                session,
+                db_session,
                 workspace_id=principal.workspace_id,
                 actor_principal_id=principal.principal_id,
                 event_type=ActivityEventType.USER_PASSWORD_CHANGED,
@@ -1126,12 +1184,7 @@ async def get_user_preferences(
     focus_mute_dt: datetime | None = None
 
     if session_factory is not None:
-        rls_ctx = RLSContext(
-            principal_id=principal.principal_id,
-            workspace_id=principal.workspace_id,
-            token_scopes=principal.token_scopes,
-            aal_level=cast("Literal[1, 2]", principal.aal_level),
-        )
+        rls_ctx = _build_rls_context_from_principal(principal)
         async with session_factory.session(rls_ctx) as session:
             res = await session.execute(
                 text(
@@ -1262,6 +1315,20 @@ async def update_user_preferences(  # noqa: C901
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> UserPreferencesResponse:
     """Update personal preferences for the authenticated principal."""
+    if (
+        getattr(principal, "read_only", False)
+        or getattr(principal, "ephemeral_project_id", None) is not None
+        or getattr(principal, "agent_principal_id", None) is not None
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Forbidden",
+            detail=(
+                "Confined read-only, ephemeral, or delegated credentials cannot update preferences."
+            ),
+        )
+
     requested_pinned_uuids: list[uuid.UUID] | None = None
     if body.pinned_achievement_ids is not None:
         requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
@@ -1281,12 +1348,7 @@ async def update_user_preferences(  # noqa: C901
     current_focus_mute_dt: datetime | None = None
 
     if session_factory is not None:
-        rls_ctx = RLSContext(
-            principal_id=principal.principal_id,
-            workspace_id=principal.workspace_id,
-            token_scopes=principal.token_scopes,
-            aal_level=cast("Literal[1, 2]", principal.aal_level),
-        )
+        rls_ctx = _build_rls_context_from_principal(principal)
         async with session_factory.session(rls_ctx) as session:
             res = await session.execute(
                 text(
@@ -1361,12 +1423,7 @@ async def update_user_preferences(  # noqa: C901
     )
 
     if session_factory is not None:
-        rls_ctx = RLSContext(
-            principal_id=principal.principal_id,
-            workspace_id=principal.workspace_id,
-            token_scopes=principal.token_scopes,
-            aal_level=cast("Literal[1, 2]", principal.aal_level),
-        )
+        rls_ctx = _build_rls_context_from_principal(principal)
         async with session_factory.session(rls_ctx) as session:
             await session.execute(
                 text(

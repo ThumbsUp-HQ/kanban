@@ -30,6 +30,9 @@ _PEM_HEADER_CHARS: Final[set[str]] = set(
 _RE_KANBAN_KEY: Final[re.Pattern[str]] = re.compile(
     r"\bkb_(?:agt_eph|agt_val|agt|doc|adm|setup|pat|eat|runner|rnr_enroll)_[A-Za-z0-9_-]{16,128}(?![A-Za-z0-9_-])"
 )
+_RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])"
+)
 _RE_GITHUB_TOKEN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"
 )
@@ -65,6 +68,7 @@ class SecretKind(StrEnum):
     BEARER_TOKEN = "BEARER_TOKEN"  # noqa: S105  # Secret class identifier
     JWT = "JWT"
     KANBAN_KEY = "KANBAN_KEY"
+    PUBLIC_SHARE_TOKEN = "PUBLIC_SHARE_TOKEN"  # noqa: S105  # Secret class identifier
     SLACK_TOKEN = "SLACK_TOKEN"  # noqa: S105  # Secret class identifier
     GOOGLE_KEY = "GOOGLE_KEY"
     STRIPE_KEY = "STRIPE_KEY"
@@ -99,25 +103,35 @@ class ScrubResult:
     findings: tuple[ScrubFinding, ...]
 
 
+def _next_pem_delimiter(text: str, curr: int, cutoff: int) -> tuple[int, int]:
+    """Return (position, length) of the earliest real or escaped newline before cutoff."""
+    best_pos = cutoff
+    best_len = 0
+    for delim in ("\\r\\n", "\r\n", "\\n", "\\r", "\n", "\r"):
+        idx = text.find(delim, curr, cutoff)
+        if idx != -1 and (idx < best_pos or (idx == best_pos and len(delim) > best_len)):
+            best_pos = idx
+            best_len = len(delim)
+    return best_pos, best_len
+
+
 def _find_base64_body_end(text: str, start: int, cutoff: int) -> int:
     """Locate the terminal index of a PEM base64 body before cutoff."""
     curr = start
     last_valid = start
     while curr < cutoff:
-        nl = text.find("\n", curr, cutoff)
-        line_end = nl + 1 if nl != -1 else cutoff
-        line = text[curr:line_end]
-        stripped = line.strip()
-        if not stripped:
-            curr = line_end
+        delim_pos, delim_len = _next_pem_delimiter(text, curr, cutoff)
+        seg = text[curr:delim_pos].strip()
+        if not seg:
+            if delim_len == 0:
+                break
+            curr = delim_pos + delim_len
             continue
-        if ":" in stripped and set(stripped).issubset(_PEM_HEADER_CHARS):
-            last_valid = curr + len(line.rstrip("\r\n"))
-            curr = line_end
-            continue
-        if set(stripped).issubset(_B64_CHARS):
-            last_valid = curr + len(line.rstrip("\r\n"))
-            curr = line_end
+        if (":" in seg and set(seg).issubset(_PEM_HEADER_CHARS)) or set(seg).issubset(_B64_CHARS):
+            last_valid = delim_pos
+            if delim_len == 0:
+                break
+            curr = delim_pos + delim_len
             continue
         # If the header had no trailing newline and base64 followed inline
         if curr == start:
@@ -196,11 +210,22 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  
     if "-----BEGIN " in text:
         candidates.extend(_scan_pem_private_keys(text))
 
-    # Rule 2: Kanban Platform Keys
+    # Rule 2: Kanban Platform Keys & Public Share Tokens
     if "kb_" in text:
         candidates.extend(
             (match.start(), match.end(), SecretKind.KANBAN_KEY, "[REDACTED:KANBAN_KEY]", 2)
             for match in _RE_KANBAN_KEY.finditer(text)
+        )
+    if "shr_" in text:
+        candidates.extend(
+            (
+                match.start(),
+                match.end(),
+                SecretKind.PUBLIC_SHARE_TOKEN,
+                "[REDACTED:PUBLIC_SHARE_TOKEN]",
+                2,
+            )
+            for match in _RE_PUBLIC_SHARE_TOKEN.finditer(text)
         )
 
     # Rule 3: GitHub Tokens
@@ -512,6 +537,57 @@ def scrub_transcript_payload(
     return _scrub_recursive(payload, tuple(secrets_list))
 
 
+_IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
+    {"data_base64", "image_base64", "base64", "data_url"}
+)
+
+
+def _scrub_image_payload_dict(
+    value: dict[Any, Any],
+    b64_data: str,
+    raw_mime: str,
+    extra_secrets: tuple[str, ...],
+) -> dict[str, Any]:
+    """Scrub image payload keys, path, and mime metadata before replacing raw base64 pixels."""
+    mime = scrub_transcript_text(raw_mime, extra_secrets=extra_secrets)
+    raw_path_val = value.get("path")
+    if raw_path_val is None:
+        path: str | None = None
+    elif isinstance(raw_path_val, bytes):
+        path = scrub_transcript_text(
+            raw_path_val.decode("utf-8", errors="replace"),
+            extra_secrets=extra_secrets,
+        )
+    else:
+        path = scrub_transcript_text(str(raw_path_val), extra_secrets=extra_secrets)
+
+    raw_width = value.get("width")
+    raw_height = value.get("height")
+    width = raw_width if isinstance(raw_width, int) and not isinstance(raw_width, bool) else None
+    height = (
+        raw_height if isinstance(raw_height, int) and not isinstance(raw_height, bool) else None
+    )
+
+    meta = _image_metadata_from_base64(
+        b64_data,
+        mime_type=mime,
+        path=path,
+        width=width,
+        height=height,
+    )
+    cleaned_dict: dict[str, Any] = {
+        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
+        for k, v in value.items()
+        if k not in _IMAGE_BLOB_KEYS
+    }
+    if isinstance(raw_width, bool):
+        cleaned_dict.pop("width", None)
+    if isinstance(raw_height, bool):
+        cleaned_dict.pop("height", None)
+    cleaned_dict.update(meta)
+    return cleaned_dict
+
+
 def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -531,43 +607,17 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
             (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
             None,
         )
-        data_url = value.get("data_url")
         if b64_key is not None:
-            mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
-            path = str(value["path"]) if value.get("path") is not None else None
-            width = int(value["width"]) if isinstance(value.get("width"), int) else None
-            height = int(value["height"]) if isinstance(value.get("height"), int) else None
-            meta = _image_metadata_from_base64(
-                value[b64_key],
-                mime_type=mime,
-                path=path,
-                width=width,
-                height=height,
-            )
-            cleaned_dict = {
-                str(k): _scrub_recursive(v, extra_secrets)
-                for k, v in value.items()
-                if k not in ("data_base64", "image_base64", "base64", "data_url")
-            }
-            cleaned_dict.update(meta)
-            return cleaned_dict
+            raw_mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
+            return _scrub_image_payload_dict(value, value[b64_key], raw_mime, extra_secrets)
+
+        data_url = value.get("data_url")
         if isinstance(data_url, str) and data_url.startswith("data:image/"):
             match = _RE_DATA_IMAGE_BASE64.search(data_url)
             if match:
-                meta = _image_metadata_from_base64(
-                    match.group(2),
-                    mime_type=match.group(1),
-                    path=str(value["path"]) if value.get("path") is not None else None,
-                    width=int(value["width"]) if isinstance(value.get("width"), int) else None,
-                    height=int(value["height"]) if isinstance(value.get("height"), int) else None,
+                return _scrub_image_payload_dict(
+                    value, match.group(2), match.group(1), extra_secrets
                 )
-                cleaned_dict = {
-                    str(k): _scrub_recursive(v, extra_secrets)
-                    for k, v in value.items()
-                    if k != "data_url"
-                }
-                cleaned_dict.update(meta)
-                return cleaned_dict
 
         return {
             _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import PrincipalRoleLabel, RbacRoleModel, RbacRolePermission
+from database.models import Principal, PrincipalRoleLabel, RbacRoleModel, RbacRolePermission
 from kanban.admin import principal_service
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import FieldError, ProblemException
@@ -465,8 +465,22 @@ class BatchSetRoleLabelsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role_ids: list[uuid.UUID]
+    role_ids: list[uuid.UUID] = Field(max_length=100)
     project_id: uuid.UUID | None = None
+
+
+async def _require_principal_in_workspace(
+    session: AsyncSession, workspace_id: uuid.UUID, principal_id: uuid.UUID
+) -> Principal:
+    principal = await session.get(Principal, principal_id)
+    if principal is None or principal.workspace_id != workspace_id:
+        raise ProblemException(
+            code="NOT_FOUND",
+            status=status.HTTP_404_NOT_FOUND,
+            title="Not Found",
+            detail="Principal not found.",
+        )
+    return principal
 
 
 async def _is_server_admin_caller(session: AsyncSession, caller: PrincipalContext) -> bool:
@@ -566,6 +580,7 @@ async def assign_principal_role_label_endpoint(
     session: Session,
 ) -> PrincipalRoleLabelItem:
     """Attach a role label to a principal (Rule 1)."""
+    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
     role = await session.get(RbacRoleModel, body.role_id)
     if role is None or role.workspace_id != caller.workspace_id:
         raise ProblemException(
@@ -614,6 +629,25 @@ async def batch_set_principal_role_labels_endpoint(
     session: Session,
 ) -> list[PrincipalRoleLabelItem]:
     """Batch replace all role labels on a principal (multi-role chip picker support)."""
+    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
+
+    new_role_ids = set(body.role_ids)
+    if new_role_ids:
+        target_roles_stmt = select(RbacRoleModel).where(
+            RbacRoleModel.id.in_(new_role_ids),
+            RbacRoleModel.workspace_id == caller.workspace_id,
+        )
+        resolved_target_ids = {
+            r.id for r in (await session.execute(target_roles_stmt)).scalars().all()
+        }
+        if len(resolved_target_ids) != len(new_role_ids):
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=status.HTTP_404_NOT_FOUND,
+                title="Not Found",
+                detail="One or more RBAC roles were not found.",
+            )
+
     # Fetch existing labels
     cur_labels = (
         (
@@ -633,7 +667,6 @@ async def batch_set_principal_role_labels_endpoint(
         .all()
     )
     cur_role_ids = {lbl.role_id for lbl in cur_labels}
-    new_role_ids = set(body.role_ids)
 
     # Check escalation on all changed roles
     changed_ids = cur_role_ids ^ new_role_ids
@@ -694,6 +727,7 @@ async def remove_principal_role_label_endpoint(
     project_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> dict[str, object]:
     """Detach a role label from a principal (Rule 1)."""
+    await _require_principal_in_workspace(session, caller.workspace_id, principal_id)
     role = await session.get(RbacRoleModel, role_id)
     if role is not None and role.workspace_id == caller.workspace_id:
         await _check_role_label_escalation(session, caller, role)

@@ -79,37 +79,58 @@ class RepoImageResult:
 
 _RE_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{40,64}$")
 _RE_BASE_REF: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._/~^-]{1,120}$")
+_LOG_RECORD_MARKER: Final[str] = "__KB_LOG__"
+MAX_GIT_STDOUT_BYTES: Final[int] = MAX_BLOB_READ_BYTES  # 1 MiB
+MAX_GIT_STDERR_BYTES: Final[int] = MAX_OUTPUT_BYTES  # 64 KiB
+_GIT_STREAM_CHUNK_BYTES: Final[int] = 65_536
+_GIT_ESCAPE_BYTES: Final[dict[str, int]] = {
+    "\\": 0x5C,
+    '"': 0x22,
+    "a": 0x07,
+    "b": 0x08,
+    "t": 0x09,
+    "n": 0x0A,
+    "v": 0x0B,
+    "f": 0x0C,
+    "r": 0x0D,
+}
 
 _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
-    ":(exclude).env*",
-    ":(exclude)*.env",
-    ":(exclude)*.pem",
-    ":(exclude)*.key",
-    ":(exclude)*.p12",
-    ":(exclude)*.pfx",
-    ":(exclude)*.jks",
-    ":(exclude)*id_rsa*",
-    ":(exclude)*id_ed25519*",
-    ":(exclude)*id_ecdsa*",
-    ":(exclude)*/.env*",
-    ":(exclude)*/.git/*",
-    ":(exclude)*/secrets.*",
-    ":(exclude).git",
-    ":(exclude).git/*",
-    ":(exclude).netrc",
-    ":(exclude).npmrc",
-    ":(exclude).pypirc",
-    ":(exclude).ssh/*",
-    ":(exclude)*/.ssh/*",
-    ":(exclude).aws/*",
-    ":(exclude)*/.aws/*",
-    ":(exclude).kube/*",
-    ":(exclude)*/.kube/*",
-    ":(exclude)*.tfvars",
-    ":(exclude)*.tfstate*",
-    ":(exclude)*credentials*",
-    ":(exclude)*.keystore",
-    ":(exclude)secrets.*",
+    ":(exclude,icase).env*",
+    ":(exclude,icase)*.env",
+    ":(exclude,icase)*.pem",
+    ":(exclude,icase)*.key",
+    ":(exclude,icase)*.p12",
+    ":(exclude,icase)*.pfx",
+    ":(exclude,icase)*.jks",
+    ":(exclude,icase)*id_rsa*",
+    ":(exclude,icase)*id_ed25519*",
+    ":(exclude,icase)*id_ecdsa*",
+    ":(exclude,icase)*/.env*",
+    ":(exclude,icase)*/.git/*",
+    ":(exclude,icase)*/secrets.*",
+    ":(exclude,icase).git",
+    ":(exclude,icase).git/*",
+    ":(exclude,icase).netrc",
+    ":(exclude,icase)*/.netrc",
+    ":(exclude,icase).npmrc",
+    ":(exclude,icase)*/.npmrc",
+    ":(exclude,icase).pypirc",
+    ":(exclude,icase)*/.pypirc",
+    ":(exclude,icase).ssh",
+    ":(exclude,icase).ssh/*",
+    ":(exclude,icase)*/.ssh/*",
+    ":(exclude,icase).aws",
+    ":(exclude,icase).aws/*",
+    ":(exclude,icase)*/.aws/*",
+    ":(exclude,icase).kube",
+    ":(exclude,icase).kube/*",
+    ":(exclude,icase)*/.kube/*",
+    ":(exclude,icase)*.tfvars",
+    ":(exclude,icase)*.tfstate*",
+    ":(exclude,icase)*credentials*",
+    ":(exclude,icase)*.keystore",
+    ":(exclude,icase)secrets.*",
 )
 
 _CLEAN_GIT_ENV: Final[dict[str, str]] = {
@@ -149,8 +170,8 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
         if not line_str or "\t" not in line_str:
             continue
 
-        metadata, file_path = line_str.split("\t", 1)
-        file_path = file_path.strip()
+        metadata, raw_file_path = line_str.split("\t", 1)
+        file_path = _unquote_git_path(raw_file_path.strip())
 
         if is_secret_repo_path(file_path):
             continue
@@ -177,20 +198,176 @@ def _filter_tree_lines(stdout: bytes, norm_path: str, depth: int) -> list[str]:
     return filtered_entries
 
 
+def _unquote_git_path(raw: str) -> str:
+    """Decode a Git C-style quoted path literal or return raw unchanged when unquoted."""
+    val = raw.strip()
+    if len(val) < 2 or not (val.startswith('"') and val.endswith('"')):  # noqa: PLR2004
+        return val
+    inner = val[1:-1]
+    out = bytearray()
+    idx = 0
+    total = len(inner)
+    while idx < total:
+        ch = inner[idx]
+        if ch != "\\":
+            out.extend(ch.encode("utf-8", errors="replace"))
+            idx += 1
+            continue
+        idx += 1
+        if idx >= total:
+            out.append(0x5C)
+            break
+        esc = inner[idx]
+        if esc in _GIT_ESCAPE_BYTES:
+            out.append(_GIT_ESCAPE_BYTES[esc])
+            idx += 1
+        elif (
+            "0" <= esc <= "7"
+            and idx + 2 < total
+            and all("0" <= inner[idx + offset] <= "7" for offset in range(3))
+        ):
+            out.append(int(inner[idx : idx + 3], 8))
+            idx += 3
+        else:
+            out.extend(esc.encode("utf-8", errors="replace"))
+            idx += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _strip_ab_prefix(path: str) -> str:
+    return path[2:] if path.startswith(("a/", "b/")) else path
+
+
+def _tokenize_git_header_args(rest: str) -> list[str]:
+    """Split a diff --git header argument list respecting Git double quotes."""
+    tokens: list[str] = []
+    idx = 0
+    total = len(rest)
+    while idx < total:
+        while idx < total and rest[idx] == " ":
+            idx += 1
+        if idx >= total:
+            break
+        if rest[idx] == '"':
+            end = idx + 1
+            while end < total:
+                if rest[end] == "\\" and end + 1 < total:
+                    end += 2
+                    continue
+                if rest[end] == '"':
+                    end += 1
+                    break
+                end += 1
+            tokens.append(rest[idx:end])
+            idx = end
+        else:
+            end = idx
+            while end < total and rest[end] != " ":
+                end += 1
+            tokens.append(rest[idx:end])
+            idx = end
+    return tokens
+
+
+def _parse_diff_git_header(rest: str) -> list[str]:
+    """Extract candidate repo paths from a diff --git header line safely."""
+    candidates: list[str] = []
+    tokens = _tokenize_git_header_args(rest)
+    if len(tokens) == 2:  # noqa: PLR2004
+        for tok in tokens:
+            unquoted = _unquote_git_path(tok)
+            if unquoted.startswith(("a/", "b/")):
+                candidates.append(unquoted[2:])
+
+    if rest.startswith("a/"):
+        search_from = 2
+        while True:
+            split_idx = rest.find(" b/", search_from)
+            if split_idx < 0:
+                break
+            left = _unquote_git_path(rest[:split_idx])
+            right = _unquote_git_path(rest[split_idx + 1 :])
+            if left.startswith(("a/", "b/")):
+                candidates.append(left[2:])
+            if right.startswith(("a/", "b/")):
+                candidates.append(right[2:])
+            search_from = split_idx + 3
+
+    return candidates
+
+
+def _parse_binary_diff_paths(line: str) -> list[str]:
+    if not (line.startswith("Binary files ") and line.endswith(" differ")):
+        return []
+    mid = line[len("Binary files ") : -len(" differ")]
+    paths: list[str] = []
+    search_from = 0
+    while True:
+        sep_idx = mid.find(" and ", search_from)
+        if sep_idx < 0:
+            break
+        for part in (mid[:sep_idx], mid[sep_idx + 5 :]):
+            unquoted = _unquote_git_path(part)
+            if unquoted != "/dev/null":
+                paths.append(_strip_ab_prefix(unquoted))
+        search_from = sep_idx + 5
+    return paths
+
+
+def _parse_diff_header_line(raw_line: str) -> list[str]:
+    if raw_line.startswith("diff --git "):
+        return _parse_diff_git_header(raw_line[len("diff --git ") :])
+    if raw_line.startswith(("--- ", "+++ ")):
+        candidate = raw_line[4:]
+        if "\t" in candidate and not candidate.startswith('"'):
+            candidate = candidate.split("\t", 1)[0]
+        unquoted = _unquote_git_path(candidate)
+        return [_strip_ab_prefix(unquoted)] if unquoted != "/dev/null" else []
+    for prefix in ("rename from ", "rename to ", "copy from ", "copy to "):
+        if raw_line.startswith(prefix):
+            unquoted = _unquote_git_path(raw_line[len(prefix) :])
+            return [unquoted] if unquoted else []
+    return _parse_binary_diff_paths(raw_line)
+
+
+def _extract_diff_block_paths(block: str) -> list[str]:
+    """Extract all referenced repository paths from a single git diff block header."""
+    paths: list[str] = []
+    for raw_line in block.splitlines():
+        if raw_line.startswith(("@@ ", "GIT binary patch")):
+            break
+        paths.extend(_parse_diff_header_line(raw_line))
+    return paths
+
+
 def _filter_diff_blocks(diff_text: str) -> str:
     """Drop per-file diff blocks whose path matches a secret pattern."""
     blocks = re.split(r"(?m)^(?=diff --git )", diff_text)
     kept: list[str] = []
     for block in blocks:
         if block.startswith("diff --git "):
-            header = block.split("\n", 1)[0]
-            paths = [
-                p[2:] for p in header[len("diff --git ") :].split(" ") if p[:2] in ("a/", "b/")
-            ]
-            if any(is_secret_repo_path(p) for p in paths):
+            paths = _extract_diff_block_paths(block)
+            if not paths or any(is_secret_repo_path(p) for p in paths):
                 continue
         kept.append(block)
     return "".join(kept)
+
+
+def _filter_log_records(log_text: str) -> str:
+    """Post-filter git log records, dropping commits touching only secret paths."""
+    if _LOG_RECORD_MARKER not in log_text:
+        return log_text
+    kept: list[str] = []
+    for chunk in log_text.split(_LOG_RECORD_MARKER):
+        if not chunk:
+            continue
+        lines = chunk.splitlines()
+        header = lines[0]
+        changed_files = [_unquote_git_path(ln) for ln in lines[1:] if ln.strip()]
+        if changed_files and all(is_secret_repo_path(path) for path in changed_files):
+            continue
+        kept.append(header)
+    return ("\n".join(kept) + "\n") if kept else ""
 
 
 def _parse_png_dims(data: bytes, norm_path: str) -> tuple[int, int]:
@@ -320,6 +497,76 @@ def _inspect_raster_image(
     return mime_type, width, height
 
 
+async def _read_stream_capped(
+    stream: asyncio.StreamReader | None,
+    max_bytes: int,
+) -> tuple[bytes, bool]:
+    """Read an async subprocess stream incrementally up to max_bytes + 1 bytes."""
+    if stream is None:
+        return b"", False
+    buf = bytearray()
+    while True:
+        remaining = (max_bytes + 1) - len(buf)
+        if remaining <= 0:
+            return bytes(buf), True
+        chunk = await stream.read(min(_GIT_STREAM_CHUNK_BYTES, remaining))
+        if not chunk:
+            return bytes(buf), False
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            return bytes(buf), True
+
+
+async def _terminate_process_group(proc: asyncio.subprocess.Process) -> None:
+    """Forcibly terminate a subprocess process group, close pipes, and reap the process."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    transport = getattr(proc, "_transport", None)
+    close_fn = getattr(transport, "close", None)
+    if callable(close_fn):
+        with contextlib.suppress(Exception):
+            close_fn()
+    with contextlib.suppress(Exception):
+        await asyncio.shield(proc.wait())
+
+
+async def _collect_capped_streams(
+    proc: asyncio.subprocess.Process,
+    stdout_cap: int,
+) -> tuple[int, bytes, bytes]:
+    """Stream stdout/stderr concurrently up to caps, killing process group on overflow."""
+    out_task = asyncio.create_task(_read_stream_capped(proc.stdout, stdout_cap))
+    err_task = asyncio.create_task(_read_stream_capped(proc.stderr, MAX_GIT_STDERR_BYTES))
+    try:
+        done, pending = await asyncio.wait(
+            {out_task, err_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if (out_task in done and out_task.result()[1]) or (
+            err_task in done and err_task.result()[1]
+        ):
+            await _terminate_process_group(proc)
+
+        if pending:
+            await asyncio.gather(*pending)
+
+        stdout_bytes, stdout_truncated = out_task.result()
+        stderr_bytes, stderr_truncated = err_task.result()
+        if (stdout_truncated or stderr_truncated) and proc.returncode is None:
+            await _terminate_process_group(proc)
+
+        rc = await proc.wait()
+        if stdout_truncated:
+            return 0, stdout_bytes, stderr_bytes
+        return rc, stdout_bytes, stderr_bytes
+    finally:
+        for stream_task in (out_task, err_task):
+            if not stream_task.done():
+                stream_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await stream_task
+
+
 class BareGitRepoToolkit:
     """Read-only bare Git repository toolkit executing against a pinned commit."""
 
@@ -398,8 +645,13 @@ class BareGitRepoToolkit:
             "core.fsmonitor=false",
             "-c",
             "diff.external=false",
+            "-c",
+            "core.quotePath=false",
             *args,
         ]
+        stdout_cap = (
+            MAX_IMAGE_READ_BYTES + 1 if args[:2] == ("cat-file", "-p") else MAX_GIT_STDOUT_BYTES
+        )
 
         proc: asyncio.subprocess.Process | None = None
         try:
@@ -411,14 +663,10 @@ class BareGitRepoToolkit:
                     env=_CLEAN_GIT_ENV,
                     start_new_session=True,
                 )
-                stdout, stderr = await proc.communicate()
-                return proc.returncode if proc.returncode is not None else -1, stdout, stderr
+                return await _collect_capped_streams(proc, stdout_cap)
         except (TimeoutError, asyncio.CancelledError) as exc:
             if proc is not None:
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                with contextlib.suppress(Exception):
-                    await asyncio.shield(proc.wait())
+                await _terminate_process_group(proc)
             if isinstance(exc, asyncio.CancelledError):
                 raise
             msg = f"Git subprocess execution timed out after {self.timeout_s}s: {' '.join(cmd[:6])}"
@@ -660,11 +908,12 @@ class BareGitRepoToolkit:
             line_str = line_str.removeprefix(prefix_to_strip)
 
             # Split path:line_num:match
-            rel_file = line_str.split(":", 1)[0]
+            raw_file, _, rest = line_str.partition(":")
+            rel_file = _unquote_git_path(raw_file)
             if is_secret_repo_path(rel_file):
                 continue
 
-            filtered_lines.append(line_str)
+            filtered_lines.append(f"{rel_file}:{rest}" if rest else line_str)
 
         if not filtered_lines:
             return _cap_and_scrub(
@@ -686,7 +935,8 @@ class BareGitRepoToolkit:
         cmd_args = [
             "log",
             f"-n{commits_limit}",
-            "--format=%H%x09%ad%x09%an%x09%s%x09%G?%x09%GS%x09%GK",
+            f"--format={_LOG_RECORD_MARKER}%H%x09%ad%x09%an%x09%s%x09%G?%x09%GS%x09%GK",
+            "--name-only",
             "--date=iso-strict",
             "--end-of-options",
             self.head_commit,
@@ -701,7 +951,8 @@ class BareGitRepoToolkit:
             msg = f"repo_git_log failed (exit {rc}): {err_msg}"
             raise RepoToolPolicyError(CODE_REPO_EXEC_FAILED, msg)
 
-        return _cap_and_scrub(stdout)
+        filtered = _filter_log_records(stdout.decode("utf-8", errors="replace"))
+        return _cap_and_scrub(filtered.encode("utf-8"))
 
     async def repo_git_diff(self, base_ref: str, path: str = "") -> str:
         """Generate unified diff between base_ref and head_commit excluding secret files."""

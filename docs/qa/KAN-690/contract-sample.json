@@ -1,0 +1,40 @@
+{
+  "ticket": "KAN-690",
+  "finding": "SEC-AUTH-006",
+  "cwe": "CWE-287",
+  "authorized_non_admin_no_mfa": {
+    "provider_kind": "OIDC",
+    "resolved_login": {
+      "aal_level": 1,
+      "mfa_pending": false
+    },
+    "issued_session": {
+      "aal_level": 1,
+      "mfa_pending": false,
+      "aal2_verified_at": null
+    }
+  },
+  "hardened_admin_or_mfa_enrolled_oidc_login": {
+    "provider_kind": "OIDC",
+    "has_enrolled_mfa_or_admin_role": true,
+    "resolved_login": {
+      "aal_level": 1,
+      "mfa_pending": true
+    },
+    "issued_session": {
+      "aal_level": 1,
+      "mfa_pending": true,
+      "aal2_verified_at": null,
+      "preexisting_cookie_revoked": true
+    }
+  },
+  "hardened_ldap_login_fixation_defense": {
+    "provider_kind": "LDAP",
+    "existing_cookie_extracted": true,
+    "preexisting_cookie_revoked": true,
+    "issued_session": {
+      "aal_level": 1,
+      "mfa_pending": true
+    }
+  }
+}

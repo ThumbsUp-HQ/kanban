@@ -1,0 +1,8 @@
+1fdd797abb9a9fbeebb8bff8e0c91c61f539081ef18f028fb43b913cd2cebf98  kanban/importer/plane_db_exporter.py
+4a4712a61bf01fa8affea778abc8aa749c6009c7f261ab273f95b8fce3c59717  kanban/tests/ops/test_sec_opsio_001.py
+0da88a67d99f3b2cc5f8dbd0490d3d86b1ea4320ac73298fa16dc05fdc0f4d76  docs/qa/KAN-647/unit-test-results.txt
+922e8a667093281cd6890d5972269ed6cf584aeaa6e1c38c7187457d8799fcc5  docs/qa/KAN-647/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-647/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-647/api-specialist-review.md
+9cf632225ad2140a5962dbf8d3343ae6c931f84973b9fac40cb56e03f7cfab4e  docs/qa/KAN-647/message-to-reality-checker.md
+656bf22b0e96ea544efd564f6dd591c06637c4096baf4d14d67f149ad50779a0  docs/qa/KAN-647/git-diff.patch

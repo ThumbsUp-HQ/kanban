@@ -1,0 +1,8 @@
+54ad18ace34b621ff3b7f8122a7c6577217881b182db7490979cc173a2073206  kanban/content/svg_sanitizer.py
+d4b7b2ab1a92a965eee98c5487ed2df435411908ddecea650701a9d4227512b9  kanban/tests/content/test_sec_cntweb_013.py
+a47b2135793534f63fa048c2336ca9dcfb47e5a1fe498a48c2b86e8d564f7dac  docs/qa/KAN-687/git-diff.patch
+adcfc682da031e66ec9efcd8b11490c3a4f89292edc5a5f375bb66bf43ab5206  docs/qa/KAN-687/unit-test-results.txt
+4a42f3254743bdadca9639699995b10e7aad5dff578b67dc795421cb6d504e51  docs/qa/KAN-687/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-687/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-687/api-specialist-review.md
+8cb795554033366c86f2a9c0f0bbb2341de791d90b4c4d0777f54c6839905241  docs/qa/KAN-687/message-to-reality-checker.md

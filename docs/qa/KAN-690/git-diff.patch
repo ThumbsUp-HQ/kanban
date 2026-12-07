@@ -1,0 +1,119 @@
+diff --git a/kanban/auth/identity_service.py b/kanban/auth/identity_service.py
+index 4883096e..b9ac6f0c 100644
+--- a/kanban/auth/identity_service.py
++++ b/kanban/auth/identity_service.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import logging
+ import uuid
++from collections.abc import Mapping
+ from contextlib import asynccontextmanager
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -22,7 +23,7 @@ from kanban.security.keys import KeyMaterialError
+ from kanban.services.activity import ActivityEventType, record_activity
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import AsyncIterator, Mapping
++    from collections.abc import AsyncIterator
+ 
+     from sqlalchemy.ext.asyncio import AsyncSession
+     from starlette.requests import Request
+@@ -484,6 +485,21 @@ class DatabaseIdentityResolver:
+         )
+         is_admin = admin_res.scalar() is not None
+ 
++        # Non-admin principals with enrolled local TOTP or WebAuthn factors must also step up.
++        has_enrolled_mfa = False
++        if not is_admin:
++            mfa_res = await db_session.execute(
++                text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
++                {"p_id": identity_row["principal_id"]},
++            )
++            mfa_row = mfa_res.mappings().first()
++            if isinstance(mfa_row, Mapping):
++                has_active_totp = bool(mfa_row.get("has_active_totp", False))
++                has_webauthn = int(mfa_row.get("webauthn_credential_count") or 0) > 0
++                has_enrolled_mfa = has_active_totp or has_webauthn
++
++        require_mfa = is_admin or has_enrolled_mfa
++
+         try:
+             await record_activity(
+                 db_session,
+@@ -511,7 +527,7 @@ class DatabaseIdentityResolver:
+             principal_id=identity_row["principal_id"],
+             workspace_id=identity_row["workspace_id"],
+             aal_level=1,
+-            mfa_pending=is_admin,
++            mfa_pending=require_mfa,
+         )
+ 
+     @staticmethod
+diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
+index 78eb25d3..3ba51bef 100644
+--- a/kanban/auth/ldap/router.py
++++ b/kanban/auth/ldap/router.py
+@@ -35,6 +35,7 @@ from kanban.auth.ldap.service import LdapAuthService
+ from kanban.auth.mfa.policy import require_server_admin_aal2
+ from kanban.auth.sessions.cookies import (
+     attach_session_and_csrf_cookies,
++    extract_session_cookie,
+ )
+ from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
+ from kanban.security.keys import load_key_material
+@@ -212,6 +213,7 @@ async def _handle_ldap_login(
+             response_data["aal_level"] = resolved.aal_level
+ 
+             if session_service is not None:
++                existing_cookie = extract_session_cookie(request.headers.get("cookie"))
+                 issued_session = await session_service.create_after_login(
+                     session,
+                     principal_id=resolved.principal_id,
+@@ -219,6 +221,7 @@ async def _handle_ldap_login(
+                     auth_card_id=card.id,
+                     aal_level=resolved.aal_level,
+                     mfa_pending=resolved.mfa_pending,
++                    existing_cookie=existing_cookie,
+                     remember_me=payload.remember_me,
+                 )
+                 await session.commit()
+diff --git a/kanban/auth/oidc/flow.py b/kanban/auth/oidc/flow.py
+index 04211d13..bc72d4c1 100644
+--- a/kanban/auth/oidc/flow.py
++++ b/kanban/auth/oidc/flow.py
+@@ -40,6 +40,7 @@ from kanban.auth.oidc.discovery import (
+ from kanban.auth.oidc.tokens import build_private_key_jwt, validate_id_token
+ from kanban.auth.sessions.cookies import (
+     attach_session_and_csrf_cookies,
++    extract_session_cookie,
+ )
+ from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
+ from kanban.security.keys import derive_subkey
+@@ -848,17 +849,23 @@ class OidcFlow:
+                     build_clear_fallback_browser_binding_cookie(),
+                 )
+ 
+-        # If SessionService is configured, issue session & CSRF cookies
++        # If SessionService is configured, issue session & CSRF cookies honoring resolved AAL/MFA
+         if self._session_service is not None:
+             if hasattr(session, "info") and isinstance(session.info, dict):
+                 session.info["rls_bound"] = True
++            existing_cookie = (
++                extract_session_cookie(request.headers.get("cookie"))
++                if request is not None
++                else None
++            )
+             issued_session = await self._session_service.create_after_login(
+                 session,
+                 principal_id=resolved_login.principal_id,
+                 workspace_id=resolved_login.workspace_id,
+                 auth_card_id=card.id,
+-                aal_level=2,
+-                mfa_pending=False,
++                aal_level=resolved_login.aal_level,
++                mfa_pending=resolved_login.mfa_pending,
++                existing_cookie=existing_cookie,
+                 remember_me=remember_me,
+             )
+             await session.commit()

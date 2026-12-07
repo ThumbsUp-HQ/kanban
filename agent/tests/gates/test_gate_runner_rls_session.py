@@ -32,6 +32,7 @@ from agent.providers.base import (
 )
 from agent.tools.repo_path_guard import RepoToolPolicyError
 from database.session import RLSSessionFactory
+from kanban.workflows.manifest import compute_hook_manifest_sha256
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -196,7 +197,6 @@ async def setup_gate_environment(
     exec_id = uuid.uuid4()
     inv_id = uuid.uuid4()
     d_start, _ = get_current_period_dates()
-    manifest_sha = hashlib.sha256(b"manifest_test").digest()
 
     async with pg_worker_db.begin() as conn:
         # 1. Workspace
@@ -393,6 +393,13 @@ async def setup_gate_environment(
         )
 
         # 10. Workflow Transition Hook
+        manifest_sha = compute_hook_manifest_sha256(
+            hook_kind="agent_interceptor",
+            agent_definition_id=agent_def_id,
+            failure_policy="fail_closed",
+            from_state_id=in_prog_id,
+            to_state_id=done_id,
+        )
         await conn.execute(
             text(
                 "INSERT INTO workflow_transition_hooks ("

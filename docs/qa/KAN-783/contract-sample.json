@@ -1,0 +1,55 @@
+{
+  "ticket": "KAN-783",
+  "finding": "SEC-PUBSHR-002",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "happy_path": {
+    "manifest_request": "GET /api/v1/public/shares/<redacted_token>",
+    "status": 200,
+    "issues_request": "GET /api/v1/public/shares/<redacted_token>/issues",
+    "live_issue": {
+      "key": "ARC1-2",
+      "parent_issue_key": null,
+      "cycle_name": "Live Cycle",
+      "module_names": [
+        "Live Module"
+      ]
+    },
+    "cycles_group_by_count_excluding_archived": {
+      "name": "Live Cycle",
+      "issue_count": 1,
+      "completed_count": 0
+    }
+  },
+  "rejected_hostile_inputs": {
+    "archived_issue_direct_lookup": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/issues/ARC1-1",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "headers": {
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store, max-age=0",
+        "X-Robots-Tag": "noindex, nofollow, noarchive"
+      }
+    },
+    "archived_issue_comments_and_history": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/issues/ARC1-1/comments",
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    "archived_doc_or_parent_doc_page_attachment": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/attachments/<archived_attachment_uuid>",
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    "archived_project_all_endpoints": {
+      "request": "GET /api/v1/public/shares/<redacted_token>/analytics?trials=20&seed=11",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "headers": {
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store, max-age=0",
+        "X-Robots-Tag": "noindex, nofollow, noarchive"
+      }
+    }
+  }
+}

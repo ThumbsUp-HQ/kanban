@@ -14,16 +14,22 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+    environment:
+      # CASCADING CONTRACT [STOR-08]: Persistent mTLS client keypair & runner.toml state root.
+      KB_RUNNER_STATE_DIR: /var/lib/kanban-runner
+    # CASCADING CONTRACT [STOR-07]: Ephemeral runtime repo snapshots & scratch tmpfs.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=64m
     volumes:
-      # Certificates and configuration generated via `kanban-agent-runner enroll`
-      - /etc/kanban-runner:/etc/kanban-runner:ro
+      # CASCADING CONTRACT [STOR-08]: Certificates and runner.toml from `kanban-agent-runner enroll`.
+      - runner_state_data:/var/lib/kanban-runner
       # Read-only source code repository mounts for transition gate verification
       - /srv/kanban/repos:/workspace/repos:ro
-      # Ephemeral tmpfs for scratch operations
-      - type: tmpfs
-        target: /tmp
-        tmpfs:
-          size: 64M
-          mode: 1777
-    command: ["run", "--config", "/etc/kanban-runner/config.yaml"]
+    command: ["run", "--config", "/var/lib/kanban-runner/runner.toml"]
     # Zero ports exposed (outbound WSS only)
+
+volumes:
+  runner_state_data:

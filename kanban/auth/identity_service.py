@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -16,12 +17,13 @@ from kanban.api.problems import ProblemException
 from kanban.api.v1.auth_oidc import get_oidc_flow
 from kanban.auth.cards.repository import get_for_login
 from kanban.auth.identity import ExternalIdentityAssertion, ResolvedLogin
+from kanban.auth.ldap.escape import normalize_dn
 from kanban.auth.ldap.router import get_ldap_service
 from kanban.security.keys import KeyMaterialError
 from kanban.services.activity import ActivityEventType, record_activity
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator
 
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.requests import Request
@@ -38,7 +40,116 @@ __all__ = [
 ]
 
 
-def _evaluate_card_access(  # noqa: C901, PLR0911
+_TUPLE_PAIR_LEN = 2
+
+
+def _matches_subject_entry(entry: str, subj: str, card_issuer: str) -> bool:
+    """Match an immutable subject or (issuer, subject) entry against assertion subject."""
+    if not subj:
+        return False
+
+    lowered = entry.lower()
+    if lowered.startswith(("http://", "https://")):
+        for sep in ("|", "#"):
+            if sep in entry:
+                iss_part, _, sub_part = entry.partition(sep)
+                return bool(
+                    card_issuer
+                    and iss_part.strip().rstrip("/").lower() == card_issuer
+                    and sub_part.strip() == subj
+                )
+
+    if lowered.startswith("sub:"):
+        return entry[4:].strip() == subj
+
+    if "@" not in entry and "@" not in subj:
+        return entry == subj
+
+    return False
+
+
+def _matches_allowlist_entry(
+    raw_entry: object,
+    assertion: ExternalIdentityAssertion,
+    card_issuer: str,
+) -> bool:
+    """Match an allowlist entry strictly against verified full email or immutable subject ID.
+
+    SECURITY (SEC-AUTH-005): Never matches mutable display_name, unverified email addresses,
+    domain-stripped email local-parts, or crafted subject strings containing '@' against raw
+    email entries.
+    """
+    if isinstance(raw_entry, (tuple, list)) and len(raw_entry) == _TUPLE_PAIR_LEN:
+        entry_iss = str(raw_entry[0]).strip().rstrip("/").lower()
+        entry_sub = str(raw_entry[1]).strip()
+        return bool(
+            card_issuer
+            and entry_iss
+            and entry_sub
+            and entry_iss == card_issuer
+            and assertion.subject.strip() == entry_sub
+        )
+
+    if not isinstance(raw_entry, str):
+        return False
+    entry = raw_entry.strip()
+    if not entry:
+        return False
+
+    if (
+        assertion.email
+        and assertion.email_verified is True
+        and "@" in assertion.email
+        and entry.lower() == assertion.email.strip().lower()
+    ):
+        return True
+
+    return _matches_subject_entry(entry, (assertion.subject or "").strip(), card_issuer)
+
+
+def _evaluate_ldap_group_access(
+    pub_cfg: Mapping[str, Any],
+    assertion: ExternalIdentityAssertion,
+    provider_kind: str,
+) -> tuple[bool, bool] | None:
+    """Evaluate LDAP group access rules when applicable, or return None to defer to allowlists."""
+    access_mode = pub_cfg.get("access_mode", "any_user")
+    admin_groups: list[object] = pub_cfg.get("admin_groups") or []
+    user_groups: list[object] = pub_cfg.get("user_groups") or []
+
+    if provider_kind not in ("LDAP", "") or not (admin_groups or user_groups):
+        return None
+
+    matched_groups_lower = {
+        g.strip().lower()
+        for g in assertion.groups
+        if g.strip() and g.strip().upper() != "SERVER_ADMIN"
+    }
+    in_ldap_admin = any(
+        isinstance(ag, str)
+        and ag.strip()
+        and (ag.strip().lower() in matched_groups_lower or normalize_dn(ag) in matched_groups_lower)
+        for ag in admin_groups
+    )
+    in_ldap_user = any(
+        isinstance(ug, str)
+        and ug.strip()
+        and (ug.strip().lower() in matched_groups_lower or normalize_dn(ug) in matched_groups_lower)
+        for ug in user_groups
+    )
+
+    if in_ldap_admin or (
+        provider_kind == "LDAP" and bool(admin_groups) and "SERVER_ADMIN" in assertion.groups
+    ):
+        return True, True
+    if in_ldap_user:
+        return True, False
+    if access_mode == "group_restricted":
+        return False, False
+    return None
+
+
+def _evaluate_card_access(
     card_row: RowMapping | Mapping[str, Any] | None,
     assertion: ExternalIdentityAssertion,
 ) -> tuple[bool, bool]:
@@ -50,45 +161,30 @@ def _evaluate_card_access(  # noqa: C901, PLR0911
     if not isinstance(pub_cfg, dict):
         pub_cfg = {}
 
-    # LDAP Group policy
-    access_mode = pub_cfg.get("access_mode", "any_user")
-    admin_groups: list[str] = pub_cfg.get("admin_groups") or []
-    user_groups: list[str] = pub_cfg.get("user_groups") or []
+    provider_kind = (
+        str(card_row.get("provider_kind") or "").strip().upper() if hasattr(card_row, "get") else ""
+    )
 
-    assertion_groups_lower = {g.strip().lower() for g in assertion.groups}
-    in_ldap_admin = any(ag.strip().lower() in assertion_groups_lower for ag in admin_groups)
-    in_ldap_user = any(ug.strip().lower() in assertion_groups_lower for ug in user_groups)
-
-    if in_ldap_admin:
-        return True, True
-    if in_ldap_user:
-        return True, False
-    if access_mode == "group_restricted" and (admin_groups or user_groups):
-        return False, False
+    ldap_decision = _evaluate_ldap_group_access(pub_cfg, assertion, provider_kind)
+    if ldap_decision is not None:
+        return ldap_decision
 
     # OIDC/OAuth allowlist policy
-    admin_allowlist: list[str] = pub_cfg.get("admin_allowlist") or []
-    user_allowlist: list[str] = pub_cfg.get("user_allowlist") or []
+    admin_allowlist: list[Any] = pub_cfg.get("admin_allowlist") or []
+    user_allowlist: list[Any] = pub_cfg.get("user_allowlist") or []
 
-    is_admin = "SERVER_ADMIN" in assertion.groups
+    # Never trust raw 'SERVER_ADMIN' group claims from external OIDC/OAuth IdPs.
+    admin_groups = pub_cfg.get("admin_groups") or []
+    is_ldap_admin = (
+        provider_kind == "LDAP" and bool(admin_groups) and "SERVER_ADMIN" in assertion.groups
+    )
     if not admin_allowlist and not user_allowlist:
-        return True, is_admin
+        return True, is_ldap_admin
 
-    user_candidates: set[str] = set()
-    if assertion.email:
-        user_candidates.add(assertion.email.lower())
-        user_candidates.add(assertion.email.split("@")[0].lower())
-    if assertion.subject:
-        user_candidates.add(assertion.subject.lower())
-    if assertion.display_name:
-        user_candidates.add(assertion.display_name.lower())
-
-    in_admin = any(ag.strip().lower() in user_candidates for ag in admin_allowlist)
-    in_user = any(ug.strip().lower() in user_candidates for ug in user_allowlist)
-
-    if in_admin:
+    card_issuer = str(pub_cfg.get("issuer") or "").strip().rstrip("/").lower()
+    if any(_matches_allowlist_entry(ag, assertion, card_issuer) for ag in admin_allowlist):
         return True, True
-    if in_user:
+    if any(_matches_allowlist_entry(ug, assertion, card_issuer) for ug in user_allowlist):
         return True, False
 
     return False, False
@@ -389,6 +485,21 @@ class DatabaseIdentityResolver:
         )
         is_admin = admin_res.scalar() is not None
 
+        # Non-admin principals with enrolled local TOTP or WebAuthn factors must also step up.
+        has_enrolled_mfa = False
+        if not is_admin:
+            mfa_res = await db_session.execute(
+                text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+                {"p_id": identity_row["principal_id"]},
+            )
+            mfa_row = mfa_res.mappings().first()
+            if isinstance(mfa_row, Mapping):
+                has_active_totp = bool(mfa_row.get("has_active_totp", False))
+                has_webauthn = int(mfa_row.get("webauthn_credential_count") or 0) > 0
+                has_enrolled_mfa = has_active_totp or has_webauthn
+
+        require_mfa = is_admin or has_enrolled_mfa
+
         try:
             await record_activity(
                 db_session,
@@ -416,15 +527,15 @@ class DatabaseIdentityResolver:
             principal_id=identity_row["principal_id"],
             workspace_id=identity_row["workspace_id"],
             aal_level=1,
-            mfa_pending=is_admin,
+            mfa_pending=require_mfa,
         )
 
     @staticmethod
     def _validate_assertion_email(
         card_row: RowMapping | Mapping[str, Any], assertion: ExternalIdentityAssertion
     ) -> None:
-        """Validate assertion email is present, verified, and in allowed domains."""
-        if not assertion.email or not assertion.email_verified:
+        """Validate assertion email is present, strictly verified True, and in allowed domains."""
+        if not assertion.email or assertion.email_verified is not True:
             raise ProblemException(
                 code="EMAIL_NOT_VERIFIED",
                 status=403,

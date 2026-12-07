@@ -1,0 +1,30 @@
+=== Standalone KAN-722 Suite ===
+..........................                                               [100%]
+26 passed in 1.31s
+
+=== Local CLI Validation Smoke Check ===
+usage: kanban-agent validate-tool-call [-h]
+                                       [--provider {fixture,ollama,gemini,openai,router,cli_pipe}]
+                                       [--route ROUTE] [--air-gap]
+                                       [--model MODEL] [--cassette CASSETTE]
+                                       [--http-cassette HTTP_CASSETTE]
+
+=== Full Regression & Statement+Branch Coverage Suite ===
+........................................................................ [ 30%]
+........................................................................ [ 61%]
+........................................................................ [ 91%]
+...................                                                      [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+agent/harnesses/remote_runner.py           114      0     44      2    99%   190->192, 207->224
+agent/tests/test_sec_agent_008.py          102      0      4      0   100%
+kanban/agents/cli_policy.py                 97      2     38      2    97%   239, 245
+kanban/agents/schemas.py                   149      4     40      0    98%   178-179, 258-259
+kanban/agents/service.py                   143      2     30      2    98%   225, 376
+kanban/tests/api/test_sec_agent_008.py      65      0      2      0   100%
+------------------------------------------------------------------------------------
+TOTAL                                      670      8    158      6    98%
+235 passed in 39.83s

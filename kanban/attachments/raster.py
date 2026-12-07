@@ -7,8 +7,12 @@ import hashlib
 import io
 import re
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 import anyio.to_thread
 import defusedxml.ElementTree as DefusedET
@@ -35,8 +39,10 @@ ALLOWED_AVATAR_PIL_FORMATS: Final[dict[str, str]] = {
     "image/webp": "WEBP",
 }
 
-# Set Pillow library cap
+# Set Pillow library cap and enforce DecompressionBombWarning as exception at import time
+# (never mutate global warnings.filters inside thread pool workers; SEC-CNTWEB-009).
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 _RASTER_SEMAPHORE = asyncio.Semaphore(4)
 
@@ -284,6 +290,56 @@ def _process_static(
     )
 
 
+@contextmanager
+def _pillow_error_guard() -> Iterator[None]:
+    """Translate Pillow bomb and lazy-decode failures into 422/415 ProblemException."""
+    try:
+        yield
+    except ProblemException:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ProblemException(
+            code="IMAGE_DIMENSIONS_EXCEEDED",
+            status=422,
+            title="Image Dimensions Exceeded",
+            detail="Decompression bomb detected in image payload",
+        ) from exc
+    except (
+        OSError,
+        SyntaxError,
+        ValueError,
+        TypeError,
+        EOFError,
+        LookupError,
+        ArithmeticError,
+    ) as exc:
+        raise ProblemException(
+            code="MIME_MISMATCH_OR_UNSUPPORTED",
+            status=415,
+            title="Unsupported Media Type",
+            detail=f"Corrupt or invalid image payload: {exc}",
+        ) from exc
+
+
+def _open_image_verified(raw_bytes: bytes, pil_format: str) -> Image.Image:
+    """Open raw_bytes restricting decoder to pil_format and enforcing im.format parity."""
+    bio = io.BytesIO(raw_bytes)
+    im = Image.open(bio, formats=[pil_format])
+    actual_format = (im.format or "").upper()
+    if actual_format != pil_format.upper():
+        im.close()
+        raise ProblemException(
+            code="MIME_MISMATCH_OR_UNSUPPORTED",
+            status=415,
+            title="Unsupported Media Type",
+            detail=(
+                f"Image format mismatch: expected {pil_format}, "
+                f"decoded {actual_format or 'unknown'}"
+            ),
+        )
+    return im
+
+
 def sanitize_and_reencode_raster_sync(
     raw_bytes: bytes,
     content_type: str,
@@ -301,26 +357,7 @@ def sanitize_and_reencode_raster_sync(
             detail=f"Unsupported raster media type: {content_type}",
         )
 
-    bio = io.BytesIO(raw_bytes)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
-        try:
-            im = Image.open(bio)
-        except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-            raise ProblemException(
-                code="IMAGE_DIMENSIONS_EXCEEDED",
-                status=422,
-                title="Image Dimensions Exceeded",
-                detail="Decompression bomb detected in image header",
-            ) from exc
-        except Exception as exc:
-            raise ProblemException(
-                code="MIME_MISMATCH_OR_UNSUPPORTED",
-                status=415,
-                title="Unsupported Media Type",
-                detail=f"Corrupt or invalid image payload: {exc}",
-            ) from exc
-
+    with _pillow_error_guard(), _open_image_verified(raw_bytes, pil_format) as im:
         _validate_image_dimensions(im)
 
         is_animated = bool(getattr(im, "is_animated", False))
@@ -353,26 +390,8 @@ def _open_verified_static_image(
     animated_error_title: str,
 ) -> Image.Image:
     """Open raster image, enforce decompression-bomb/dimension bounds, and reject animation."""
-    bio = io.BytesIO(raw_bytes)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
-        try:
-            im = Image.open(bio)
-        except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-            raise ProblemException(
-                code="IMAGE_DIMENSIONS_EXCEEDED",
-                status=422,
-                title="Image Dimensions Exceeded",
-                detail="Decompression bomb detected in image header.",
-            ) from exc
-        except Exception as exc:
-            raise ProblemException(
-                code="MIME_MISMATCH_OR_UNSUPPORTED",
-                status=415,
-                title="Unsupported Media Type",
-                detail=f"Corrupt or invalid image payload: {exc}",
-            ) from exc
-
+    with _pillow_error_guard():
+        im = _open_image_verified(raw_bytes, pil_format)
         width, height = im.size
         total_pixels = width * height
         if (
@@ -382,6 +401,7 @@ def _open_verified_static_image(
             or width <= 0
             or height <= 0
         ):
+            im.close()
             raise ProblemException(
                 code="IMAGE_DIMENSIONS_EXCEEDED",
                 status=422,
@@ -396,6 +416,7 @@ def _open_verified_static_image(
         is_animated = bool(getattr(im, "is_animated", False))
         n_frames = int(getattr(im, "n_frames", 1))
         if is_animated or n_frames > 1:
+            im.close()
             raise ProblemException(
                 code=animated_error_code,
                 status=422,
@@ -406,7 +427,6 @@ def _open_verified_static_image(
                 ),
             )
         im.load()
-        _ = pil_format
         return im
 
 
@@ -433,61 +453,66 @@ def _sanitize_single_frame_raster_sync(  # noqa: PLR0913
             ),
         )
 
-    im = _open_verified_static_image(
-        raw_bytes,
-        pil_format,
-        entity_label,
-        animated_error_code,
-        animated_error_title,
-    )
-    width, height = im.size
-    working_im: Image.Image = im
-    if width > max_downscale_dim or height > max_downscale_dim:
-        working_im = im.copy()
-        working_im.thumbnail(
-            (max_downscale_dim, max_downscale_dim),
-            Image.Resampling.LANCZOS,
+    with (
+        _pillow_error_guard(),
+        _open_verified_static_image(
+            raw_bytes,
+            pil_format,
+            entity_label,
+            animated_error_code,
+            animated_error_title,
+        ) as im,
+    ):
+        width, height = im.size
+        working_im: Image.Image = im
+        if width > max_downscale_dim or height > max_downscale_dim:
+            working_im = im.copy()
+            working_im.thumbnail(
+                (max_downscale_dim, max_downscale_dim),
+                Image.Resampling.LANCZOS,
+            )
+
+        clean_mode = working_im.mode
+        if pil_format == "JPEG" and clean_mode not in ("RGB", "L"):
+            clean_mode = "RGB"
+
+        clean_im = Image.new(clean_mode, working_im.size)
+        palette = working_im.getpalette()
+        if clean_mode == "P" and palette is not None:
+            clean_im.putpalette(palette)
+
+        clean_im.paste(working_im)
+
+        out_bio = io.BytesIO()
+        if pil_format == "JPEG":
+            clean_im.save(out_bio, format="JPEG", quality=95, optimize=True)
+        elif pil_format == "PNG":
+            clean_im.save(out_bio, format="PNG", optimize=True)
+        elif pil_format == "WEBP":
+            clean_im.save(out_bio, format="WEBP", quality=95)
+        else:
+            clean_im.save(out_bio, format=pil_format)
+
+        clean_bytes = out_bio.getvalue()
+        if max_output_bytes is not None and len(clean_bytes) > max_output_bytes:
+            limit_msg = (
+                f"Re-encoded {entity_label.lower()} exceeds maximum {max_output_bytes} bytes."
+            )
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=limit_msg,
+            )
+
+        return ProcessedAttachment(
+            clean_bytes=clean_bytes,
+            byte_size=len(clean_bytes),
+            pixel_width=clean_im.width,
+            pixel_height=clean_im.height,
+            content_type=content_type,
+            blob_sha256=hashlib.sha256(clean_bytes).digest(),
         )
-
-    clean_mode = working_im.mode
-    if pil_format == "JPEG" and clean_mode not in ("RGB", "L"):
-        clean_mode = "RGB"
-
-    clean_im = Image.new(clean_mode, working_im.size)
-    palette = working_im.getpalette()
-    if clean_mode == "P" and palette is not None:
-        clean_im.putpalette(palette)
-
-    clean_im.paste(working_im)
-
-    out_bio = io.BytesIO()
-    if pil_format == "JPEG":
-        clean_im.save(out_bio, format="JPEG", quality=95, optimize=True)
-    elif pil_format == "PNG":
-        clean_im.save(out_bio, format="PNG", optimize=True)
-    elif pil_format == "WEBP":
-        clean_im.save(out_bio, format="WEBP", quality=95)
-    else:
-        clean_im.save(out_bio, format=pil_format)
-
-    clean_bytes = out_bio.getvalue()
-    if max_output_bytes is not None and len(clean_bytes) > max_output_bytes:
-        limit_msg = f"Re-encoded {entity_label.lower()} exceeds maximum {max_output_bytes} bytes."
-        raise ProblemException(
-            code="PAYLOAD_TOO_LARGE",
-            status=413,
-            title="Payload Too Large",
-            detail=limit_msg,
-        )
-
-    return ProcessedAttachment(
-        clean_bytes=clean_bytes,
-        byte_size=len(clean_bytes),
-        pixel_width=clean_im.width,
-        pixel_height=clean_im.height,
-        content_type=content_type,
-        blob_sha256=hashlib.sha256(clean_bytes).digest(),
-    )
 
 
 def sanitize_and_reencode_avatar_sync(

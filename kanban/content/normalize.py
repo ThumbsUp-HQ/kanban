@@ -18,6 +18,7 @@ import nh3
 
 from kanban.content.hidden_dom import prune_hidden_dom
 from kanban.content.html_to_gfm import (
+    compute_backtick_fence,
     disarm_dangerous_markdown_links,
     nh3_clean_html,
     nh3_sanitize_and_serialize_gfm,
@@ -217,7 +218,8 @@ def _detect_and_bypass_ide_wrapper(pruned_html: str) -> tuple[bool, str]:
         lines.pop()
 
     code_text = "\n".join(lines)
-    return True, f"```\n{code_text}\n```"
+    fence = compute_backtick_fence(code_text, min_len=3)
+    return True, f"{fence}\n{code_text}\n{fence}"
 
 
 def _strip_inline_spans(line: str) -> str:
@@ -291,17 +293,20 @@ def _classify_input(text: str) -> Literal["html", "markdown"]:
 
 
 def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, int, list[str], int]:
-    """Normalize input to single-line plain text."""
+    """Normalize input to single-line plain text after pruning hidden DOM subtrees."""
     clean_str, zw_count, ctrl_count = strip_invisible_and_control_chars(
         text, max_input_bytes=max_input_bytes
     )
-    stripped_tags = nh3.clean(clean_str, tags=set())
+    pruned_str, pruned_records = prune_hidden_dom(clean_str)
+    hidden_count = len(pruned_records)
+    reasons = [r["reason"] for r in pruned_records]
+    stripped_tags = nh3.clean(pruned_str, tags=set())
     unescaped = html.unescape(stripped_tags)
     clean_again, zw2, ctrl2 = strip_invisible_and_control_chars(
         unescaped, max_input_bytes=max_input_bytes
     )
     single_line = re.sub(r"\s+", " ", clean_again).strip()
-    return single_line, zw_count + zw2, ctrl_count + ctrl2, 0, [], 0
+    return single_line, zw_count + zw2, ctrl_count + ctrl2, hidden_count, reasons, 0
 
 
 def _normalize_html_content(
@@ -314,7 +319,8 @@ def _normalize_html_content(
 
     is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
     if is_ide:
-        return fenced_code, hidden_count, reasons, 0
+        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(fenced_code)
+        return disarmed_ide, hidden_count, reasons, ide_disarmed
 
     gfm = nh3_sanitize_and_serialize_gfm(pruned_html)
     disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(gfm)
@@ -391,21 +397,13 @@ def _process_markdown_segment(
     return disarmed_text, hidden_count, reasons, disarmed_count
 
 
-def _process_markdown_line_spans(
-    line: str,
-) -> tuple[str, int, list[str], int]:
-    """Process a single markdown line outside code fence, preserving inline code spans."""
-    bq_match = re.match(r"^(\s*(?:>\s*)+)(.*)$", line)
-    bq_prefix = bq_match.group(1) if bq_match else ""
-    body = bq_match.group(2) if bq_match else line
-
-    tokens = re.split(r"(`+)", body)
-    new_tokens: list[str] = []
+def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str:
+    """Replace matched backtick code spans on a single line with deterministic sentinels."""
+    tokens = re.split(r"(`+)", line)
+    out: list[str] = []
     in_span = False
     span_delim = ""
-    line_hidden = 0
-    line_reasons: list[str] = []
-    line_disarmed = 0
+    buf: list[str] = []
 
     for token in tokens:
         if not token:
@@ -414,22 +412,45 @@ def _process_markdown_line_spans(
             if not in_span:
                 in_span = True
                 span_delim = token
+                buf = [token]
             elif token == span_delim:
+                buf.append(token)
+                idx = len(spans)
+                spans.append("".join(buf))
+                out.append(f"{code_prefix}{idx}X")
                 in_span = False
-            new_tokens.append(token)
+                span_delim = ""
+                buf = []
+            else:
+                buf.append(token)
             continue
 
         if in_span:
-            new_tokens.append(token)
-            continue
+            buf.append(token)
+        else:
+            out.append(token)
 
-        seg_out, h_cnt, seg_reasons, d_cnt = _process_markdown_segment(token)
-        line_hidden += h_cnt
-        line_reasons.extend(seg_reasons)
-        line_disarmed += d_cnt
-        new_tokens.append(seg_out)
+    if in_span:
+        out.extend(buf)
+    return "".join(out)
 
-    return bq_prefix + "".join(new_tokens), line_hidden, line_reasons, line_disarmed
+
+def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, list[str], int]:
+    """Sanitize a multi-line non-code Markdown block preserving per-line inline code spans."""
+    if not block_lines:
+        return [], 0, [], 0
+
+    block_text = "\n".join(block_lines)
+    code_prefix = _make_unique_sentinel(block_text, "KBCODESPAN")
+    spans: list[str] = []
+    masked_lines = [_mask_inline_code_line(line, code_prefix, spans) for line in block_lines]
+    masked_block = "\n".join(masked_lines)
+
+    seg_out, h_cnt, seg_reasons, d_cnt = _process_markdown_segment(masked_block)
+    for idx, raw_span in enumerate(spans):
+        seg_out = seg_out.replace(f"{code_prefix}{idx}X", raw_span)
+
+    return seg_out.split("\n"), h_cnt, seg_reasons, d_cnt
 
 
 def _sanitize_details_open_tag(raw_tag: str) -> str:
@@ -535,7 +556,10 @@ def _try_handle_details_line(
         return True
 
     if state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped):
-        cleaned_summary = nh3_clean_html(stripped)
+        pruned_summary, sum_records = prune_hidden_dom(stripped)
+        state.total_hidden += len(sum_records)
+        total_reasons.extend(r["reason"] for r in sum_records)
+        cleaned_summary = nh3_clean_html(pruned_summary)
         if cleaned_summary:
             out_lines.append(cleaned_summary)
         return True
@@ -543,11 +567,29 @@ def _try_handle_details_line(
     return False
 
 
+def _flush_markdown_block(
+    block_lines: list[str],
+    state: _MdNormState,
+    out_lines: list[str],
+    total_reasons: list[str],
+) -> None:
+    """Process and flush buffered non-code multi-line markdown lines."""
+    if not block_lines:
+        return
+    processed_lines, h_cnt, reasons, d_cnt = _process_markdown_block(block_lines)
+    state.total_hidden += h_cnt
+    total_reasons.extend(reasons)
+    state.total_disarmed += d_cnt
+    out_lines.extend(processed_lines)
+    block_lines.clear()
+
+
 def _normalize_markdown_content(
     clean_text: str,
 ) -> tuple[str, int, list[str], int]:
-    """Process markdown input preserving code fences/spans while sanitizing embedded markup."""
+    """Process markdown input preserving code fences/spans across multi-line HTML blocks."""
     out_lines: list[str] = []
+    block_lines: list[str] = []
     state = _MdNormState()
     total_reasons: list[str] = []
 
@@ -560,19 +602,24 @@ def _normalize_markdown_content(
             fence_len=state.fence_len,
         )
         if is_fence or state.in_code_block:
+            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
             if state.pruned_details_depth == 0:
                 out_lines.append(line)
             continue
 
-        if _try_handle_details_line(stripped, state, out_lines, total_reasons):
+        if (
+            state.pruned_details_depth > 0
+            or (DETAILS_OPEN_LINE_RE.match(stripped) and "</details>" not in stripped.lower())
+            or (state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped))
+            or (state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped))
+        ):
+            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
+            _try_handle_details_line(stripped, state, out_lines, total_reasons)
             continue
 
-        line_out, h_cnt, reasons, d_cnt = _process_markdown_line_spans(line)
-        state.total_hidden += h_cnt
-        total_reasons.extend(reasons)
-        state.total_disarmed += d_cnt
-        out_lines.append(line_out)
+        block_lines.append(line)
 
+    _flush_markdown_block(block_lines, state, out_lines, total_reasons)
     assembled = "\n".join(out_lines)
     normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
     return normalized, state.total_hidden, total_reasons, state.total_disarmed

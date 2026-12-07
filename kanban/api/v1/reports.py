@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
+from jinja2.exceptions import SecurityError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,7 +38,7 @@ from kanban.reports.sandbox import (
     ReportContext,
     ReportIssueRow,
     build_report_stats,
-    render_sandboxed_template,
+    render_sandboxed_template_async,
 )
 from kanban.reports.zip_packaging import create_aes256_zip
 from kanban.services.activity import ActivityEventType, record_activity
@@ -54,6 +55,33 @@ _MAX_TEMPLATE_BYTES = 131072
 _MAX_EXPORT_ISSUES = 5000
 _DEFAULT_FORMATS = ["PDF", "XLSX", "CSV", "DOCX", "ODT", "HTML", "MD"]
 _PREVIEW_ISSUE_LIMIT = 5
+
+
+async def _render_report_markdown(template_md: str, context: ReportContext) -> str:
+    """Render report template in killable subprocess and map errors to RFC 7807 ProblemException."""
+    try:
+        return await render_sandboxed_template_async(template_md, context)
+    except TimeoutError as exc:
+        raise ProblemException(
+            code="REPORT_RENDER_TIMEOUT",
+            status=422,
+            title="Report Render Timeout",
+            detail=str(exc),
+        ) from exc
+    except SecurityError as exc:
+        raise ProblemException(
+            code="UNSAFE_REPORT_TEMPLATE",
+            status=422,
+            title="Unsafe Report Template",
+            detail=f"Template violated security sandbox policy: {exc}",
+        ) from exc
+    except ValueError as exc:
+        raise ProblemException(
+            code="REPORT_LIMIT_EXCEEDED",
+            status=422,
+            title="Report Limit Exceeded",
+            detail=str(exc),
+        ) from exc
 
 
 async def _resolve_workspace_id(
@@ -376,6 +404,9 @@ async def create_report_template(
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
         await _require_template_admin(session, caller)
 
+        if body.project_id is not None:
+            await _resolve_project_id(session, ws_id, str(body.project_id))
+
         # Validate template syntax with AST sandbox
         env = HardenedSandboxedEnvironment()
         try:
@@ -615,7 +646,7 @@ async def preview_report(
             stats=build_report_stats(issues),
             parameters=body.parameters,
         )
-        rendered_md = render_sandboxed_template(template_md, context)
+        rendered_md = await _render_report_markdown(template_md, context)
         if body.format.upper() == "HTML":
             preview_str = render_html(rendered_md, context).decode("utf-8")
         else:
@@ -675,7 +706,7 @@ async def generate_workspace_report(
             stats=build_report_stats(issues),
             parameters=body.parameters,
         )
-        rendered_md = render_sandboxed_template(tpl.template_markdown, context)
+        rendered_md = await _render_report_markdown(tpl.template_markdown, context)
         file_bytes, content_type, ext = render_report_bundle(
             format_type=format_norm.lower(),  # type: ignore[arg-type]
             rendered_markdown=rendered_md,
@@ -763,7 +794,7 @@ async def generate_project_report(
             stats=build_report_stats(issues),
             parameters=body.parameters,
         )
-        rendered_md = render_sandboxed_template(tpl.template_markdown, context)
+        rendered_md = await _render_report_markdown(tpl.template_markdown, context)
         file_bytes, content_type, ext = render_report_bundle(
             format_type=format_norm.lower(),  # type: ignore[arg-type]
             rendered_markdown=rendered_md,

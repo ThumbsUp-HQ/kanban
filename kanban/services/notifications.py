@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import insert, select, tuple_, update
+from sqlalchemy import insert, select, text, tuple_, update
 
 from database.models import (
     ActivityRecord,
@@ -51,6 +51,53 @@ logger = logging.getLogger(__name__)
 
 MAX_NOTIFICATION_RECIPIENTS: Final[int] = 500
 MAX_PAGE_LIMIT: Final[int] = 100
+ALLOWED_MUTATION_SCOPES: Final[frozenset[str]] = frozenset(
+    {"session", "write", "agent:write", "admin:write", "admin:destructive"}
+)
+
+
+def ensure_write_scope(caller: PrincipalContext) -> PrincipalContext:
+    """Reject read-only, ephemeral, or unpermitted token scopes for notification/sub writes."""
+    if caller.read_only or caller.ephemeral_project_id is not None:
+        raise ProblemException(
+            code="INSUFFICIENT_SCOPE",
+            status=403,
+            title="Insufficient Scope",
+            detail=(
+                "Read-only or ephemeral credentials cannot mutate notifications or subscriptions."
+            ),
+        )
+    if not (set(caller.token_scopes) & ALLOWED_MUTATION_SCOPES):
+        raise ProblemException(
+            code="INSUFFICIENT_SCOPE",
+            status=403,
+            title="Insufficient Scope",
+            detail="Caller token_scopes do not permit write mutations on this endpoint.",
+        )
+    return caller
+
+
+async def _resolve_active_workspace_id(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> uuid.UUID:
+    """Return active RLS workspace_id, honoring x-kb-scope-workspace overrides."""
+    rls_ctx = session.info.get("rls_context")
+    rls_ws = getattr(rls_ctx, "workspace_id", None) if rls_ctx is not None else None
+    if isinstance(rls_ws, uuid.UUID) and rls_ws != uuid.UUID(int=0):
+        return rls_ws
+
+    raw_guc = await session.scalar(
+        text("SELECT NULLIF(current_setting('app.workspace_id', true), '')")
+    )
+    if raw_guc:
+        try:
+            parsed = uuid.UUID(str(raw_guc))
+        except ValueError:
+            return caller.workspace_id
+        if parsed != uuid.UUID(int=0):
+            return parsed
+    return caller.workspace_id
 
 
 def encode_cursor(created_at: datetime, notif_id: uuid.UUID) -> str:
@@ -167,6 +214,7 @@ async def mark_notification_read(
     session: AsyncSession, caller: PrincipalContext, notification_id: uuid.UUID
 ) -> None:
     """Mark a single notification as read if owned by the caller."""
+    ensure_write_scope(caller)
     stmt = select(Notification).where(Notification.id == notification_id)
     notif = (await session.execute(stmt)).scalars().first()
 
@@ -200,10 +248,13 @@ async def mark_notification_read(
 
 async def mark_all_read(session: AsyncSession, caller: PrincipalContext) -> int:
     """Mark all unread notifications for the caller as read and return marked count."""
+    ensure_write_scope(caller)
+    active_ws_id = await _resolve_active_workspace_id(session, caller)
     now = datetime.now(UTC)
     stmt = (
         update(Notification)
         .where(
+            Notification.workspace_id == active_ws_id,
             Notification.recipient_principal_id == caller.principal_id,
             Notification.read_at.is_(None),
         )
@@ -216,7 +267,7 @@ async def mark_all_read(session: AsyncSession, caller: PrincipalContext) -> int:
             insert(OutboxEvent)
             .inline()
             .values(
-                workspace_id=caller.workspace_id,
+                workspace_id=active_ws_id,
                 project_id=None,
                 object_id=None,
                 topic="notification.read_all",

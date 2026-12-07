@@ -37,6 +37,7 @@ DNS_RESOLVE_TIMEOUT_SECONDS: Final[float] = 2.0
 
 _MAX_URL_LENGTH: Final[int] = 2048
 _MAX_CREDENTIAL_LENGTH: Final[int] = 16384
+_MAX_PORT: Final[int] = 65535
 _IPV6_VERSION: Final[int] = 6
 _IPV4_VERSION: Final[int] = 4
 _ASCII_SPACE: Final[int] = 32
@@ -58,8 +59,14 @@ _DISALLOWED_SCHEME_PREFIXES: Final[tuple[str, ...]] = (
     "ftps://",
 )
 
+_MAX_HOSTNAME_LENGTH: Final[int] = 253
 _SCP_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^([a-zA-Z0-9._-]+)@([a-zA-Z0-9.-]+):([a-zA-Z0-9._/~-]+)$"
+    r"^([a-zA-Z0-9][a-zA-Z0-9._-]*)@([a-zA-Z0-9][a-zA-Z0-9.-]*):([a-zA-Z0-9._/~-]+)$"
+)
+_SCP_OPTION_HOST_RE: Final[re.Pattern[str]] = re.compile(r"^[^/:@]+@-")
+_SAFE_SSH_USER_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+_SAFE_HOST_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
 )
 
 
@@ -252,6 +259,44 @@ def _validate_url_prefix_and_chars(url: str) -> None:
         _reject("URL_TOO_LONG", f"URL exceeds {_MAX_URL_LENGTH} characters")
 
 
+def _validate_parsed_authority(parsed: urllib.parse.SplitResult, scheme: str) -> tuple[str, int]:
+    """Validate username, hostname, and port bounds to prevent SSH/URI option injection."""
+    if parsed.username is not None:
+        if parsed.username.startswith("-"):
+            _reject("OPTION_INJECTION", "Leading option characters in username are rejected")
+        if not _SAFE_SSH_USER_RE.match(parsed.username):
+            _reject(
+                "INVALID_USERNAME",
+                "Repository URL username contains disallowed characters",
+            )
+
+    host = parsed.hostname
+    if not host:
+        _reject("MISSING_HOST", "Missing host in repository URL")
+    if host.startswith("-"):
+        _reject("OPTION_INJECTION", "Leading option characters in hostname are rejected")
+
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        is_valid_fqdn = len(host) <= _MAX_HOSTNAME_LENGTH and all(
+            _SAFE_HOST_LABEL_RE.match(label) for label in host.split(".")
+        )
+        if not is_valid_fqdn:
+            _reject("INVALID_HOSTNAME", "Repository URL hostname contains invalid syntax")
+
+    try:
+        parsed_port = parsed.port
+    except ValueError:
+        _reject("INVALID_PORT", "Repository URL contains an invalid port")
+
+    if parsed_port is not None and (parsed_port < 1 or parsed_port > _MAX_PORT):
+        _reject("INVALID_PORT", f"Repository URL port {parsed_port} out of range 1..{_MAX_PORT}")
+
+    port = parsed_port if parsed_port is not None else (443 if scheme == "https" else 22)
+    return host, port
+
+
 def _parse_remote_url(url: str) -> tuple[str, str, str, int, str]:
     """Validate URL syntax, scheme, length, and credentials; return normalized parts."""
     _validate_url_prefix_and_chars(url)
@@ -262,6 +307,8 @@ def _parse_remote_url(url: str) -> tuple[str, str, str, int, str]:
         user, scp_host, path = scp_match.groups()
         normalized_url = f"ssh://{user}@{scp_host}/{path}"
     else:
+        if _SCP_OPTION_HOST_RE.match(url) and ":" in url.split("@", 1)[1]:
+            _reject("OPTION_INJECTION", "Leading option characters in SCP hostname are rejected")
         normalized_url = url
 
     parsed = urllib.parse.urlsplit(normalized_url)
@@ -275,11 +322,7 @@ def _parse_remote_url(url: str) -> tuple[str, str, str, int, str]:
     if scheme == "ssh" and parsed.password:
         _reject("EMBEDDED_CREDENTIALS", "Embedded passwords in SSH URLs are forbidden")
 
-    host = parsed.hostname
-    if not host:
-        _reject("MISSING_HOST", "Missing host in repository URL")
-
-    port = parsed.port or (443 if scheme == "https" else 22)
+    host, port = _validate_parsed_authority(parsed, scheme)
     return normalized_url, scheme, host, port, parsed.path
 
 

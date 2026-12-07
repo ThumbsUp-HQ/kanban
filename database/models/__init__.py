@@ -9,7 +9,7 @@ from database.models.activity import ActivityChainHead, ActivityRecord
 from database.models.activity_key import ActivityRecordKey
 from database.models.agent_definition import AgentDefinition
 from database.models.ai import AIProviderConfig, AITokenLedger
-from database.models.attachments import Attachment
+from database.models.attachments import Attachment, AttachmentReference
 from database.models.auth import (
     AuthProviderCard,
     IdentityLinkIntent,
@@ -134,6 +134,7 @@ __all__ = [
     "AgentDefinition",
     "ApprovedWasmModule",
     "Attachment",
+    "AttachmentReference",
     "AuthProviderCard",
     "Base",
     "CommentReaction",

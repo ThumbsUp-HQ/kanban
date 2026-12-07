@@ -1,0 +1,718 @@
+diff --git a/kanban/api/v1/schemas/public_share.py b/kanban/api/v1/schemas/public_share.py
+index 9bb64457..a5537474 100644
+--- a/kanban/api/v1/schemas/public_share.py
++++ b/kanban/api/v1/schemas/public_share.py
+@@ -579,8 +579,66 @@ class PublicShareStickyListResponse(BaseModel):
+     items: list[PublicShareSticky]
+ 
+ 
++PublicShareStateGroup = Literal["backlog", "unstarted", "started", "completed", "cancelled"]
++PublicShareSavedViewColumn = Literal[
++    "key",
++    "summary",
++    "state",
++    "priority",
++    "labels",
++    "start_date",
++    "due_date",
++    "created_at",
++    "updated_at",
++    "cycle",
++    "modules",
++    "assignees",
++]
++
++
++class PublicShareSavedViewFilters(BaseModel):
++    """Strict positive-allowlist saved-view filters (zero principal UUIDs)."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    state_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
++    state_groups: list[PublicShareStateGroup] = Field(default_factory=list, max_length=50)
++    priority_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
++    label_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
++    label_match: Literal["any", "all"] | None = None
++    cycle_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
++    module_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
++    start_date: str | None = Field(default=None, max_length=64)
++    due_date: str | None = Field(default=None, max_length=64)
++    start_date_from: str | None = Field(default=None, max_length=64)
++    start_date_to: str | None = Field(default=None, max_length=64)
++    due_date_from: str | None = Field(default=None, max_length=64)
++    due_date_to: str | None = Field(default=None, max_length=64)
++    overdue_only: bool | None = None
++    blocked: bool | None = None
++    search_query: str | None = Field(default=None, max_length=200)
++
++
++class PublicShareSavedViewDisplayProps(BaseModel):
++    """Strict positive-allowlist saved-view UI display properties."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    show_empty_groups: bool | None = None
++    compact_mode: bool | None = None
++    show_labels: bool | None = None
++    show_priority: bool | None = None
++    show_due_date: bool | None = None
++    show_start_date: bool | None = None
++    show_cycle: bool | None = None
++    show_module: bool | None = None
++    show_assignees: bool | None = None
++    show_sub_issues: bool | None = None
++    visible_columns: list[PublicShareSavedViewColumn] | None = Field(default=None, max_length=32)
++
++
+ class PublicShareSavedView(BaseModel):
+-    """Allowlisted non-private saved view definition."""
++    """Allowlisted project-scoped saved view definition."""
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+@@ -590,8 +648,10 @@ class PublicShareSavedView(BaseModel):
+     layout: str
+     group_by: str | None = None
+     sub_group_by: str | None = None
+-    filters: dict[str, Any] = Field(default_factory=dict)
+-    display_props: dict[str, Any] = Field(default_factory=dict)
++    filters: PublicShareSavedViewFilters = Field(default_factory=PublicShareSavedViewFilters)
++    display_props: PublicShareSavedViewDisplayProps = Field(
++        default_factory=PublicShareSavedViewDisplayProps
++    )
+     sort_rank: str
+ 
+ 
+diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
+index 1b1217a4..3b31193b 100644
+--- a/kanban/services/public_share_service.py
++++ b/kanban/services/public_share_service.py
+@@ -27,7 +27,7 @@ from collections import OrderedDict
+ from contextlib import asynccontextmanager
+ from dataclasses import dataclass
+ from datetime import UTC, datetime
+-from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
++from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
+ 
+ from sqlalchemy import func, select, text
+ from sqlalchemy.exc import IntegrityError
+@@ -97,7 +97,11 @@ from kanban.api.v1.schemas.public_share import (
+     PublicShareReactionCount,
+     PublicShareRevokeAllResponse,
+     PublicShareSavedView,
++    PublicShareSavedViewColumn,
++    PublicShareSavedViewDisplayProps,
++    PublicShareSavedViewFilters,
+     PublicShareSavedViewListResponse,
++    PublicShareStateGroup,
+     PublicShareSticky,
+     PublicShareStickyListResponse,
+     PublicShareUpdateRequest,
+@@ -2041,13 +2045,178 @@ async def list_public_stickies(
+     )
+ 
+ 
++_ALLOWED_PUBLIC_VIEW_VISIBILITIES: Final[tuple[str, ...]] = ("project",)
++_ALLOWED_PUBLIC_STATE_GROUPS: Final[frozenset[PublicShareStateGroup]] = frozenset(
++    {"backlog", "unstarted", "started", "completed", "cancelled"}
++)
++_BASE_PUBLIC_GROUP_AXES: Final[frozenset[str]] = frozenset(
++    {"none", "state", "priority", "label", "project"}
++)
++_BASE_PUBLIC_DISPLAY_COLUMNS: Final[frozenset[PublicShareSavedViewColumn]] = frozenset(
++    {
++        "key",
++        "summary",
++        "state",
++        "priority",
++        "labels",
++        "start_date",
++        "due_date",
++        "created_at",
++        "updated_at",
++    }
++)
++
++
++def _coerce_uuid_list(raw: object, *, max_items: int = 50) -> list[uuid.UUID]:
++    """Safely extract valid UUID values from untrusted filter array payloads."""
++    if not isinstance(raw, list):
++        return []
++    out: list[uuid.UUID] = []
++    for item in raw[:max_items]:
++        try:
++            out.append(uuid.UUID(str(item)))
++        except (ValueError, TypeError):
++            continue
++    return out
++
++
++def _coerce_str_bound(raw: object, *, max_len: int) -> str | None:
++    """Safely extract a bounded string value or return None."""
++    if not isinstance(raw, str):
++        return None
++    stripped = raw[:max_len]
++    return stripped or None
++
++
++def _sanitize_public_group_axis(
++    axis: str | None,
++    *,
++    policy: PublicShareMetadataPolicy,
++    effective_views: tuple[PublicShareViewKey, ...],
++) -> str | None:
++    """Allowlist grouping axes according to share metadata policy and enabled views."""
++    if not isinstance(axis, str):
++        return None
++    allowed = set(_BASE_PUBLIC_GROUP_AXES)
++    if policy.show_assignees:
++        allowed.add("assignee")
++    if "cycles" in effective_views:
++        allowed.add("cycle")
++    if "modules" in effective_views:
++        allowed.add("module")
++    return axis if axis in allowed else None
++
++
++def _sanitize_public_view_filters(
++    raw_filters: object,
++    raw_display: object,
++    *,
++    effective_views: tuple[PublicShareViewKey, ...],
++) -> PublicShareSavedViewFilters:
++    """Scrub saved-view filters against strict positive allowlist (zero principal UUIDs)."""
++    merged: dict[str, Any] = {}
++    if isinstance(raw_display, dict) and isinstance(raw_display.get("full_filters"), dict):
++        merged.update(raw_display["full_filters"])
++    if isinstance(raw_filters, dict):
++        merged.update(raw_filters)
++
++    raw_groups = merged.get("state_groups")
++    state_groups: list[PublicShareStateGroup] = (
++        [
++            cast("PublicShareStateGroup", g)
++            for g in raw_groups[:50]
++            if isinstance(g, str) and g in _ALLOWED_PUBLIC_STATE_GROUPS
++        ]
++        if isinstance(raw_groups, list)
++        else []
++    )
++
++    raw_label_match = merged.get("label_match")
++    label_match: Literal["any", "all"] | None = (
++        cast("Literal['any', 'all']", raw_label_match)
++        if raw_label_match in ("any", "all")
++        else None
++    )
++    overdue_val = merged.get("overdue_only")
++    blocked_val = merged.get("blocked")
++
++    return PublicShareSavedViewFilters(
++        state_ids=_coerce_uuid_list(merged.get("state_ids")),
++        state_groups=state_groups,
++        priority_ids=_coerce_uuid_list(merged.get("priority_ids")),
++        label_ids=_coerce_uuid_list(merged.get("label_ids")),
++        label_match=label_match,
++        cycle_ids=(
++            _coerce_uuid_list(merged.get("cycle_ids")) if "cycles" in effective_views else []
++        ),
++        module_ids=(
++            _coerce_uuid_list(merged.get("module_ids")) if "modules" in effective_views else []
++        ),
++        start_date=_coerce_str_bound(merged.get("start_date"), max_len=64),
++        due_date=_coerce_str_bound(merged.get("due_date"), max_len=64),
++        start_date_from=_coerce_str_bound(merged.get("start_date_from"), max_len=64),
++        start_date_to=_coerce_str_bound(merged.get("start_date_to"), max_len=64),
++        due_date_from=_coerce_str_bound(merged.get("due_date_from"), max_len=64),
++        due_date_to=_coerce_str_bound(merged.get("due_date_to"), max_len=64),
++        overdue_only=overdue_val if isinstance(overdue_val, bool) else None,
++        blocked=blocked_val if isinstance(blocked_val, bool) else None,
++        search_query=_coerce_str_bound(merged.get("search_query"), max_len=200),
++    )
++
++
++def _sanitize_public_view_display_props(
++    raw_display: object,
++    *,
++    policy: PublicShareMetadataPolicy,
++    effective_views: tuple[PublicShareViewKey, ...],
++) -> PublicShareSavedViewDisplayProps:
++    """Scrub saved-view display properties against strict positive UI allowlist."""
++    if not isinstance(raw_display, dict):
++        return PublicShareSavedViewDisplayProps()
++
++    def _opt_bool(key: str) -> bool | None:
++        val = raw_display.get(key)
++        return val if isinstance(val, bool) else None
++
++    allowed_cols: set[PublicShareSavedViewColumn] = set(_BASE_PUBLIC_DISPLAY_COLUMNS)
++    if "cycles" in effective_views:
++        allowed_cols.add("cycle")
++    if "modules" in effective_views:
++        allowed_cols.add("modules")
++    if policy.show_assignees:
++        allowed_cols.add("assignees")
++
++    visible_cols: list[PublicShareSavedViewColumn] | None = None
++    raw_cols = raw_display.get("visible_columns")
++    if isinstance(raw_cols, list):
++        visible_cols = [
++            cast("PublicShareSavedViewColumn", col)
++            for col in raw_cols[:32]
++            if isinstance(col, str) and col in allowed_cols
++        ]
++
++    return PublicShareSavedViewDisplayProps(
++        show_empty_groups=_opt_bool("show_empty_groups"),
++        compact_mode=_opt_bool("compact_mode"),
++        show_labels=_opt_bool("show_labels"),
++        show_priority=_opt_bool("show_priority"),
++        show_due_date=_opt_bool("show_due_date"),
++        show_start_date=_opt_bool("show_start_date"),
++        show_cycle=_opt_bool("show_cycle") if "cycles" in effective_views else None,
++        show_module=_opt_bool("show_module") if "modules" in effective_views else None,
++        show_assignees=_opt_bool("show_assignees") if policy.show_assignees else None,
++        show_sub_issues=_opt_bool("show_sub_issues"),
++        visible_columns=visible_cols,
++    )
++
++
+ async def list_public_views(
+     bundle: PublicShareSessionBundle,
+     *,
+     limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+     offset: int = 0,
+ ) -> PublicShareSavedViewListResponse:
+-    """List RLS-visible, non-deleted, non-private project saved views."""
++    """List RLS-visible, non-deleted, non-archived project-scoped saved views."""
+     _require_view_enabled(bundle, "saved_views")
+     limit, offset = _validate_list_pagination(limit, offset)
+     policy = bundle.share.metadata_policy
+@@ -2059,7 +2228,7 @@ async def list_public_views(
+                 .join(ObjectRecord, ObjectRecord.id == View.id)
+                 .where(
+                     View.project_id == bundle.project.id,
+-                    View.visibility != "private",
++                    View.visibility.in_(_ALLOWED_PUBLIC_VIEW_VISIBILITIES),
+                     ObjectRecord.deleted_at.is_(None),
+                     ObjectRecord.archived_at.is_(None),
+                 )
+@@ -2074,9 +2243,6 @@ async def list_public_views(
+ 
+     items: list[PublicShareSavedView] = []
+     for vw in view_rows:
+-        filters = dict(vw.filters_json) if vw.filters_json else {}
+-        if not policy.show_assignees:
+-            filters.pop("assignee_ids", None)
+         summary_md: str | None = None
+         if policy.show_descriptions and vw.summary_markdown:
+             summary_md = _format_public_markdown(vw.summary_markdown, policy)
+@@ -2086,10 +2252,22 @@ async def list_public_views(
+                 name=vw.name,
+                 summary_markdown=summary_md,
+                 layout=str(vw.layout.value if hasattr(vw.layout, "value") else vw.layout),
+-                group_by=vw.group_by,
+-                sub_group_by=vw.sub_group_by,
+-                filters=filters,
+-                display_props=(dict(vw.display_props_json) if vw.display_props_json else {}),
++                group_by=_sanitize_public_group_axis(
++                    vw.group_by, policy=policy, effective_views=bundle.effective_views
++                ),
++                sub_group_by=_sanitize_public_group_axis(
++                    vw.sub_group_by, policy=policy, effective_views=bundle.effective_views
++                ),
++                filters=_sanitize_public_view_filters(
++                    vw.filters_json,
++                    vw.display_props_json,
++                    effective_views=bundle.effective_views,
++                ),
++                display_props=_sanitize_public_view_display_props(
++                    vw.display_props_json,
++                    policy=policy,
++                    effective_views=bundle.effective_views,
++                ),
+                 sort_rank=vw.sort_rank,
+             )
+         )
+diff --git a/kanban/tests/api/test_sec_pubshr_003.py b/kanban/tests/api/test_sec_pubshr_003.py
+new file mode 100644
+index 00000000..117d38f1
+--- /dev/null
++++ b/kanban/tests/api/test_sec_pubshr_003.py
+@@ -0,0 +1,376 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and boundary tests for SEC-PUBSHR-003 (KAN-816).
++
++Verifies:
++1. Authorized Happy-Path Non-Regression (Positive): project-scoped saved views with allowlisted
++   filter and UI display properties serialize cleanly through strict positive-allowlist DTOs.
++2. Exploit / Bypass Closure (SEC-PUBSHR-003 Negative Security Invariant): internal principal UUIDs
++   (assignee_ids, created_by_ids, reporter_ids, full_filters) NEVER leak even when
++   show_assignees=True; disabled cycle_ids/module_ids/group_by are stripped; private and
++   workspace views are excluded via View.visibility == 'project'; extra="forbid" rejects extras.
++3. Environment & Mode Compatibility Parity: views created via REST POST /views (storing
++   display_props_json["full_filters"]) strip forbidden fields while preserving safe date/text
++   filters; malformed/corrupted filter/display payloads never raise HTTP 500.
++4. Resource, Concurrency & Boundary Limits: array/string bounds (max 50 UUIDs, max 32 columns,
++   max 200-char search_query), schema extra="forbid" validation, and FORCE RLS isolation.
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from pydantic import ValidationError
++from sqlalchemy import text
++
++from database.models import View, ViewLayout
++from kanban.api.v1.schemas.public_share import (
++    PublicShareSavedView,
++    PublicShareSavedViewDisplayProps,
++    PublicShareSavedViewFilters,
++)
++from kanban.tests.security.helpers import create_registered_object, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _enroll_totp(api_env: ApiEnv, user: SeededUser) -> None:
++    """Enroll confirmed TOTP factor for AAL2 admin share governance calls."""
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": user.id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await api_env.seed.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": user.id},
++    )
++    row = res.mappings().first()
++    if row:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": row["id"]},
++        )
++    await api_env.seed.commit()
++
++
++def _extract_token(share_resp: dict[str, Any]) -> str:
++    share_path = str(share_resp["share_path"])
++    assert share_path.startswith("/share/shr_")
++    return share_path.removeprefix("/share/")
++
++
++async def _create_share(
++    client: httpx.AsyncClient,
++    project_key: str,
++    *,
++    name: str,
++    shared_views: list[str],
++    show_assignees: bool = True,
++) -> str:
++    resp = await client.post(
++        f"/api/v1/projects/{project_key}/public-shares",
++        json={
++            "name": name,
++            "shared_views": shared_views,
++            "default_view": "list",
++            "metadata_policy": {
++                "show_descriptions": True,
++                "show_fields": True,
++                "show_assignees": show_assignees,
++                "show_comments": False,
++                "show_reactions": False,
++                "show_history": False,
++                "show_attachments": False,
++            },
++            "acknowledged_public_exposure": True,
++        },
++    )
++    assert resp.status_code == 201
++    return _extract_token(resp.json())
++
++
++@pytest.mark.asyncio
++async def test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visibility(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Cases 1 & 2: Safe filters/display work; UUIDs, disabled axes, & private/ws views blocked."""
++    admin = await make_user("pubshr3_admin", workspace_role="WORKSPACE_ADMIN")
++    dev_user = await make_user("pubshr3_dev")
++    await _enroll_totp(api_env, admin)
++    proj_id = await make_project(
++        "VW01", created_by=admin, roles={dev_user: "MEMBER"}, modules_enabled=True
++    )
++
++    state_id, priority_id, label_id, cycle_id, module_id = (uuid.uuid4() for _ in range(5))
++
++    # 1. Legitimate project-scoped view containing mixed safe + sensitive/internal fields
++    v_proj_id = await create_registered_object(
++        api_env.seed,
++        api_env.workspace_id,
++        kind="view",
++        key="VW01/views/roadmap",
++        title="Public Roadmap",
++        project_id=proj_id,
++        created_by_id=admin.id,
++    )
++    api_env.seed.add(
++        View(
++            id=v_proj_id,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            owner_principal_id=admin.id,
++            visibility="project",
++            name="Public Roadmap",
++            summary_markdown="Safe roadmap view",
++            layout=ViewLayout.BOARD,
++            group_by="cycle",
++            sub_group_by="assignee",
++            filters_json={
++                "state_ids": [str(state_id)],
++                "state_groups": ["started", "completed"],
++                "priority_ids": [str(priority_id)],
++                "assignee_ids": [str(dev_user.id)],
++                "label_ids": [str(label_id)],
++                "cycle_ids": [str(cycle_id)],
++                "module_ids": [str(module_id)],
++                "gate_status": "rejected",
++                "search_query": "release-v1",
++            },
++            display_props_json={
++                "show_empty_groups": False,
++                "compact_mode": True,
++                "show_cycle": True,
++                "show_module": True,
++                "show_assignees": True,
++                "visible_columns": [
++                    "key",
++                    "summary",
++                    "cycle",
++                    "modules",
++                    "assignees",
++                    "secret_col",
++                ],
++                "full_filters": {
++                    "assignee_ids": [str(dev_user.id)],
++                    "created_by_ids": [str(admin.id)],
++                    "due_date_from": "2026-01-01",
++                    "include_archived": True,
++                },
++                "internal_admin_note": "MUST NOT LEAK",
++            },
++            sort_rank="0|h00001:",
++        )
++    )
++
++    # 2. Private view and Workspace-scoped view MUST both be excluded
++    for vis, slug, title in (
++        ("private", "priv-view", "Private Triage"),
++        ("workspace", "ws-view", "Workspace Wide Internal"),
++    ):
++        vid = await create_registered_object(
++            api_env.seed,
++            api_env.workspace_id,
++            kind="view",
++            key=f"VW01/views/{slug}",
++            title=title,
++            project_id=proj_id,
++            created_by_id=admin.id,
++        )
++        api_env.seed.add(
++            View(
++                id=vid,
++                workspace_id=api_env.workspace_id,
++                project_id=proj_id,
++                owner_principal_id=admin.id,
++                visibility=vis,
++                name=title,
++                layout=ViewLayout.LIST,
++            )
++        )
++
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # Share A: show_assignees=True + cycles & modules enabled
++    tok_enabled = await _create_share(
++        as_principal(admin, aal_level=2),
++        "VW01",
++        name="Views Full",
++        shared_views=["list", "cycles", "modules", "saved_views"],
++        show_assignees=True,
++    )
++    # Share B: show_assignees=False + cycles & modules disabled
++    tok_restricted = await _create_share(
++        as_principal(admin, aal_level=2),
++        "VW01",
++        name="Views Restricted",
++        shared_views=["list", "saved_views"],
++        show_assignees=False,
++    )
++    api_env.resolver.principal = None
++
++    # Validate strict scrubbing on Share A (even with show_assignees=True, ZERO principal UUIDs!)
++    r_full = await api_env.client.get(f"/api/v1/public/shares/{tok_enabled}/views")
++    assert r_full.status_code == 200
++    assert [v["name"] for v in r_full.json()["items"]] == ["Public Roadmap"]
++    assert str(dev_user.id) not in r_full.text
++    assert str(admin.id) not in r_full.text
++    assert "MUST NOT LEAK" not in r_full.text
++    assert "full_filters" not in r_full.text
++    assert "gate_status" not in r_full.text
++    assert "include_archived" not in r_full.text
++    assert "Private Triage" not in r_full.text
++    assert "Workspace Wide Internal" not in r_full.text
++
++    view_a = r_full.json()["items"][0]
++    assert "assignee_ids" not in view_a["filters"]
++    assert "created_by_ids" not in view_a["filters"]
++    assert view_a["filters"]["state_ids"] == [str(state_id)]
++    assert view_a["filters"]["cycle_ids"] == [str(cycle_id)]
++    assert view_a["filters"]["module_ids"] == [str(module_id)]
++    assert view_a["filters"]["due_date_from"] == "2026-01-01"
++    assert view_a["filters"]["search_query"] == "release-v1"
++    assert view_a["display_props"]["compact_mode"] is True
++    assert view_a["display_props"]["visible_columns"] == [
++        "key",
++        "summary",
++        "cycle",
++        "modules",
++        "assignees",
++    ]
++    assert view_a["group_by"] == "cycle"
++    assert view_a["sub_group_by"] == "assignee"
++
++    # Validate strict stripping on Share B when cycles, modules, and assignees are disabled
++    r_rest = await api_env.client.get(f"/api/v1/public/shares/{tok_restricted}/views")
++    assert r_rest.status_code == 200
++    view_b = r_rest.json()["items"][0]
++    assert view_b["filters"]["cycle_ids"] == []
++    assert view_b["filters"]["module_ids"] == []
++    assert view_b["display_props"]["show_cycle"] is None
++    assert view_b["display_props"]["show_module"] is None
++    assert view_b["display_props"]["show_assignees"] is None
++    assert view_b["display_props"]["visible_columns"] == ["key", "summary"]
++    assert view_b["group_by"] is None
++    assert view_b["sub_group_by"] is None
++
++
++@pytest.mark.asyncio
++async def test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_forbid(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Cases 3 & 4: POST /views roundtrip scrubs full_filters; bad JSON safe; extras blocked."""
++    admin = await make_user("pubshr3_rest_admin", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env, admin)
++    proj_id = await make_project("VW02", created_by=admin)
++
++    # Create a real saved view via authenticated POST /api/v1/projects/VW02/views
++    r_create = await as_principal(admin, aal_level=1).post(
++        "/api/v1/projects/VW02/views",
++        json={
++            "name": "Engineering Triage",
++            "layout": "list",
++            "visibility": "project",
++            "filters": {
++                "state_groups": ["started"],
++                "assignee_ids": [str(admin.id)],
++                "overdue_only": True,
++                "gate_status": "pending",
++                "search_query": "urgent",
++            },
++        },
++    )
++    assert r_create.status_code == 201
++
++    # Inject malformed values inside display_props_json directly in DB to test fail-safe coercion
++    bad_vid = await create_registered_object(
++        api_env.seed,
++        api_env.workspace_id,
++        kind="view",
++        key="VW02/views/malformed",
++        title="Malformed JSON View",
++        project_id=proj_id,
++        created_by_id=admin.id,
++    )
++    api_env.seed.add(
++        View(
++            id=bad_vid,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            owner_principal_id=admin.id,
++            visibility="project",
++            name="Malformed JSON View",
++            layout=ViewLayout.LIST,
++            filters_json={"state_groups": ["started", "invalid_group"], "search_query": "x" * 500},
++            display_props_json={
++                "full_filters": {"state_ids": ["not-a-uuid", str(uuid.uuid4())]},
++                "compact_mode": "not-a-bool",
++                "visible_columns": ["key", "evil_col"],
++            },
++        )
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    tok = await _create_share(
++        as_principal(admin, aal_level=2),
++        "VW02",
++        name="REST Views Share",
++        shared_views=["list", "saved_views"],
++        show_assignees=True,
++    )
++    api_env.resolver.principal = None
++
++    r_views = await api_env.client.get(f"/api/v1/public/shares/{tok}/views")
++    assert r_views.status_code == 200
++    assert str(admin.id) not in r_views.text
++    assert "full_filters" not in r_views.text
++    assert "gate_status" not in r_views.text
++    items_by_name = {v["name"]: v for v in r_views.json()["items"]}
++
++    eng = items_by_name["Engineering Triage"]
++    assert eng["filters"]["state_groups"] == ["started"]
++    assert eng["filters"]["overdue_only"] is True
++    assert eng["filters"]["search_query"] == "urgent"
++
++    mal = items_by_name["Malformed JSON View"]
++    assert mal["filters"]["state_groups"] == ["started"]
++    assert len(mal["filters"]["state_ids"]) == 1
++    assert len(mal["filters"]["search_query"]) == 200
++    assert mal["display_props"]["compact_mode"] is None
++    assert mal["display_props"]["visible_columns"] == ["key"]
++
++    # Verify strict extra="forbid" Pydantic schema guards
++    with pytest.raises(ValidationError):
++        PublicShareSavedViewFilters.model_validate({"assignee_ids": [str(admin.id)]})
++    with pytest.raises(ValidationError):
++        PublicShareSavedViewDisplayProps.model_validate({"full_filters": {}})
++    with pytest.raises(ValidationError):
++        PublicShareSavedView.model_validate(
++            {
++                "id": str(uuid.uuid4()),
++                "name": "Bad",
++                "layout": "list",
++                "sort_rank": "a0",
++                "filters": {"reporter_ids": []},
++            }
++        )

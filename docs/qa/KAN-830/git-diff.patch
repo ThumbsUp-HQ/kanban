@@ -1,0 +1,1093 @@
+diff --git a/kanban/api/v1/webhooks_scm.py b/kanban/api/v1/webhooks_scm.py
+index cb6f3b0c..913f6e49 100644
+--- a/kanban/api/v1/webhooks_scm.py
++++ b/kanban/api/v1/webhooks_scm.py
+@@ -12,7 +12,7 @@ import re
+ import urllib.parse
+ import uuid
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Any, Final
++from typing import TYPE_CHECKING, Any, Final, NoReturn
+ 
+ from fastapi import APIRouter, Depends, Request, status
+ from sqlalchemy import text
+@@ -122,72 +122,118 @@ def _extract_event_type(provider: str, request: Request) -> str:
+     return "unknown"
+ 
+ 
++_HOST_PROVIDER_HINTS: Final[tuple[tuple[str, str], ...]] = (
++    ("github", "github"),
++    ("gitlab", "gitlab"),
++    ("forgejo", "forgejo"),
++    ("gitea", "forgejo"),
++    ("codeberg.org", "forgejo"),
++)
++
++
++def _raise_invalid_signature() -> NoReturn:
++    """Raise uniform HTTP 401 INVALID_SIGNATURE to prevent binding/secret enumeration."""
++    msg = "Webhook authentication failed"
++    raise ProblemException(
++        code="INVALID_SIGNATURE",
++        status=401,
++        title="Invalid Signature",
++        detail=msg,
++    )
++
++
++def _extract_remote_host(remote_url: str) -> str:
++    """Extract lowercase hostname from HTTPS, SSH, or SCP-style repository remote URLs."""
++    trimmed = remote_url.strip()
++    if not trimmed:
++        return ""
++    if "://" in trimmed:
++        return (urllib.parse.urlsplit(trimmed).hostname or "").lower()
++    if ":" in trimmed:
++        user_host = trimmed.split(":", 1)[0]
++        if "@" in user_host:
++            return user_host.split("@", 1)[1].lower()
++    return ""
++
++
++def _resolve_binding_provider(binding_row: dict[str, Any]) -> str | None:
++    """Infer canonical SCM forge provider configured for a repository binding."""
++    explicit = binding_row.get("provider")
++    if isinstance(explicit, str) and explicit.strip():
++        norm = explicit.strip().lower()
++        return "forgejo" if norm == "gitea" else norm
++
++    remote_url = binding_row.get("remote_url")
++    if isinstance(remote_url, str):
++        host = _extract_remote_host(remote_url)
++        for needle, provider_name in _HOST_PROVIDER_HINTS:
++            if needle in host:
++                return provider_name
++
++    slug = binding_row.get("slug")
++    if isinstance(slug, str):
++        slug_lower = slug.lower()
++        for needle, provider_name in _HOST_PROVIDER_HINTS:
++            if needle in slug_lower:
++                return provider_name
++
++    return None
++
++
++def _verify_binding_provider(canonical_provider: str, binding_row: dict[str, Any]) -> None:
++    """Reject cross-provider webhook calls against a binding for a different forge."""
++    configured_provider = _resolve_binding_provider(binding_row)
++    if configured_provider is not None and canonical_provider != configured_provider:
++        _raise_invalid_signature()
++
++
++def _verify_hmac_sha256(
++    secret_bytes: bytes,
++    raw_body: bytes,
++    header_sig: str | None,
++    *,
++    require_sha256_prefix: bool,
++) -> None:
++    """Verify HMAC-SHA256 webhook signature in constant time, failing closed 401."""
++    if not header_sig:
++        _raise_invalid_signature()
++    computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
++    expected = f"sha256={computed}" if require_sha256_prefix else computed
++    candidate = header_sig if require_sha256_prefix else header_sig.removeprefix("sha256=")
++    if not hmac.compare_digest(expected, candidate):
++        _raise_invalid_signature()
++
++
+ def _verify_signature(
+     provider: str,
+     request: Request,
+     raw_body: bytes,
+     secret_bytes: bytes,
+ ) -> None:
+-    """Verify cryptographic HMAC signature from Git forge provider."""
++    """Verify cryptographic HMAC signature or exact token from Git forge provider."""
++    if not secret_bytes or not secret_bytes.strip():
++        _raise_invalid_signature()
++
+     headers = request.headers
+     if provider == "github":
+-        header_sig = headers.get("x-hub-signature-256")
+-        if not header_sig:
+-            msg = "Missing X-Hub-Signature-256 header"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
+-        computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
+-        if not hmac.compare_digest(f"sha256={computed}", header_sig):
+-            msg = "X-Hub-Signature-256 verification failed"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
++        _verify_hmac_sha256(
++            secret_bytes,
++            raw_body,
++            headers.get("x-hub-signature-256"),
++            require_sha256_prefix=True,
++        )
+     elif provider in ("forgejo", "gitea"):
+         header_sig = headers.get("x-forgejo-signature") or headers.get("x-gitea-signature")
+-        if not header_sig:
+-            msg = "Missing X-Forgejo-Signature or X-Gitea-Signature header"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
+-        computed = hmac.new(secret_bytes, raw_body, hashlib.sha256).hexdigest()
+-        clean_sig = header_sig.removeprefix("sha256=")
+-        if not hmac.compare_digest(computed, clean_sig):
+-            msg = "Forgejo signature verification failed"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
++        _verify_hmac_sha256(secret_bytes, raw_body, header_sig, require_sha256_prefix=False)
+     elif provider == "gitlab":
+         header_token = headers.get("x-gitlab-token")
+-        if not header_token:
+-            msg = "Missing X-Gitlab-Token header"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
+-        secret_str = secret_bytes.decode("utf-8", errors="replace").strip()
+-        if not hmac.compare_digest(secret_str, header_token.strip()):
+-            msg = "X-Gitlab-Token verification failed"
+-            raise ProblemException(
+-                code="INVALID_SIGNATURE",
+-                status=401,
+-                title="Invalid Signature",
+-                detail=msg,
+-            )
++        if not header_token or not header_token.strip():
++            _raise_invalid_signature()
++        secret_str = secret_bytes.decode("utf-8", errors="replace")
++        if not hmac.compare_digest(secret_str, header_token):
++            _raise_invalid_signature()
++    else:
++        _raise_invalid_signature()
+ 
+ 
+ def _extract_repo_patterns(request: Request, payload: dict[str, Any]) -> list[str]:
+@@ -246,50 +292,66 @@ async def _lookup_repo_binding(
+                     break
+ 
+     if binding_row is None:
+-        msg = "No repository binding found for webhook"
+-        raise ProblemException(
+-            code="REPO_BINDING_NOT_FOUND",
+-            status=404,
+-            title="Repo Binding Not Found",
+-            detail=msg,
+-        )
++        _raise_invalid_signature()
+     return dict(binding_row)
+ 
+ 
+ def _unseal_webhook_secret(binding_row: dict[str, Any], request: Request) -> bytes:
+-    """Unseal envelope-encrypted webhook secret for repository binding."""
++    """Unseal envelope-encrypted webhook secret for repository binding fail-closed."""
+     wrapped_secret = binding_row.get("wrapped_webhook_secret")
+     secret_dek_kid = binding_row.get("webhook_secret_dek_kid")
+     if wrapped_secret is None or secret_dek_kid is None:
+-        msg = "Repository binding does not have a webhook secret configured"
+-        raise ProblemException(
+-            code="WEBHOOK_SECRET_NOT_CONFIGURED",
+-            status=400,
+-            title="Webhook Secret Not Configured",
+-            detail=msg,
+-        )
++        _raise_invalid_signature()
+ 
+     kek = _get_kek(request)
+     binding_id = binding_row["id"]
+     project_id = binding_row["project_id"]
+     aad = f"kanban/repo-binding/v1|{binding_id}|{project_id}".encode()
+     raw_s = bytes(wrapped_secret)
+-    if len(raw_s) > ENVELOPE_HEADER_SIZE:
+-        w_len = int.from_bytes(raw_s[:ENVELOPE_HEADER_SIZE], "big")
+-        w_dek = raw_s[ENVELOPE_HEADER_SIZE : ENVELOPE_HEADER_SIZE + w_len]
+-        s_blob = raw_s[ENVELOPE_HEADER_SIZE + w_len :]
+-        sealed = SealedSecret(
+-            encrypted_secret_blob=s_blob,
+-            wrapped_dek=w_dek,
+-            dek_kid=str(secret_dek_kid),
++    if len(raw_s) <= ENVELOPE_HEADER_SIZE:
++        logger.error("Malformed webhook secret envelope header for binding %s", binding_id)
++        err_msg = "Unable to unseal webhook verification secret"
++        raise ProblemException(
++            code="WEBHOOK_SECRET_UNSEAL_FAILED",
++            status=500,
++            title="Webhook Secret Error",
++            detail=err_msg,
+         )
+-        try:
+-            ba = open_bound(sealed, aad, kek)
+-            return bytes(ba)
+-        except Exception as exc:  # noqa: BLE001
+-            logger.warning("Failed to open webhook secret: %s", exc)
+-            return raw_s
+-    return raw_s
++
++    w_len = int.from_bytes(raw_s[:ENVELOPE_HEADER_SIZE], "big")
++    if w_len <= 0 or ENVELOPE_HEADER_SIZE + w_len >= len(raw_s):
++        logger.error("Corrupted webhook secret envelope length for binding %s", binding_id)
++        err_msg = "Unable to unseal webhook verification secret"
++        raise ProblemException(
++            code="WEBHOOK_SECRET_UNSEAL_FAILED",
++            status=500,
++            title="Webhook Secret Error",
++            detail=err_msg,
++        )
++
++    w_dek = raw_s[ENVELOPE_HEADER_SIZE : ENVELOPE_HEADER_SIZE + w_len]
++    s_blob = raw_s[ENVELOPE_HEADER_SIZE + w_len :]
++    sealed = SealedSecret(
++        encrypted_secret_blob=s_blob,
++        wrapped_dek=w_dek,
++        dek_kid=str(secret_dek_kid),
++    )
++    try:
++        ba = open_bound(sealed, aad, kek)
++        secret_bytes = bytes(ba)
++    except Exception as exc:
++        logger.exception("Failed to open webhook secret for binding %s", binding_id)
++        err_msg = "Unable to unseal webhook verification secret"
++        raise ProblemException(
++            code="WEBHOOK_SECRET_UNSEAL_FAILED",
++            status=500,
++            title="Webhook Secret Error",
++            detail=err_msg,
++        ) from exc
++
++    if not secret_bytes or not secret_bytes.strip():
++        _raise_invalid_signature()
++    return secret_bytes
+ 
+ 
+ def _extract_issue_keys(*texts: str, limit: int = MAX_KEYS_PER_ARTIFACT) -> list[str]:
+@@ -851,48 +913,54 @@ async def receive_scm_webhook(
+             err_msg = "RLSSessionFactory not configured on app.state"
+             raise RuntimeError(err_msg)
+ 
+-        # 1. Lookup binding & unseal secret
++        # 1. Lookup binding, verify provider, unseal secret, & verify signature
+         binding_row = await _lookup_repo_binding(request, payload, session_factory)
+         binding_id = uuid.UUID(str(binding_row["id"]))
+         workspace_id = uuid.UUID(str(binding_row["workspace_id"]))
+         project_id = uuid.UUID(str(binding_row["project_id"]))
+         creator_id = uuid.UUID(str(binding_row["created_by"]))
+ 
++        _verify_binding_provider(canonical_provider, binding_row)
+         secret_bytes = _unseal_webhook_secret(binding_row, request)
+         _verify_signature(canonical_provider, request, raw_body, secret_bytes)
+ 
+-        # 2. Replay deduplication
++        # 2. Extract artifacts & perform atomic deduplication + DB mutation in a single transaction
++        artifacts = _extract_artifacts(payload)
++        sha256_hash = hashlib.sha256(raw_body).hexdigest()
+         proc_ctx = RLSContext(
+             principal_id=creator_id,
+             workspace_id=workspace_id,
+             token_scopes=("system", "webhook"),
+         )
+-        async with session_factory.session(proc_ctx) as dedup_session:
+-            res_dedup = await dedup_session.execute(
++
++        async with session_factory.session(proc_ctx) as proc_session:
++            await proc_session.execute(
++                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
++                {"lock_key": f"scm-webhook:{binding_id}"},
++            )
++            dup_hash_res = await proc_session.execute(
+                 text(
+                     "SELECT 1 FROM scm_webhook_deliveries "
+-                    "WHERE repo_binding_id = :repo_id AND delivery_id = :del_id"
++                    "WHERE repo_binding_id = :repo_id AND payload_sha256 = :sha "
++                    "LIMIT 1"
+                 ),
+-                {"repo_id": binding_id, "del_id": delivery_id},
++                {"repo_id": binding_id, "sha": sha256_hash},
+             )
+-            if res_dedup.scalar_one_or_none() is not None:
++            if dup_hash_res.scalar_one_or_none() is not None:
+                 return {
+                     "status": "duplicate_ignored",
+                     "delivery_id": delivery_id,
+                     "message": "Delivery already processed",
+                 }
+ 
+-        # 3. Extract artifacts & apply DB changes
+-        artifacts = _extract_artifacts(payload)
+-        sha256_hash = hashlib.sha256(raw_body).hexdigest()
+-
+-        async with session_factory.session(proc_ctx) as proc_session:
+-            await proc_session.execute(
++            ins_res = await proc_session.execute(
+                 text(
+                     "INSERT INTO scm_webhook_deliveries ("
+                     "  id, workspace_id, repo_binding_id, provider, "
+                     "  delivery_id, event_type, payload_sha256"
+-                    ") VALUES (:id, :ws, :repo, :prov, :del_id, :event, :sha)"
++                    ") VALUES (:id, :ws, :repo, :prov, :del_id, :event, :sha) "
++                    "ON CONFLICT (repo_binding_id, delivery_id) DO NOTHING "
++                    "RETURNING id"
+                 ),
+                 {
+                     "id": uuid.uuid4(),
+@@ -904,6 +972,12 @@ async def receive_scm_webhook(
+                     "sha": sha256_hash,
+                 },
+             )
++            if ins_res.scalar_one_or_none() is None:
++                return {
++                    "status": "duplicate_ignored",
++                    "delivery_id": delivery_id,
++                    "message": "Delivery already processed",
++                }
+ 
+             proc_ctx_obj = _WebhookProcessingContext(
+                 workspace_id=workspace_id,
+diff --git a/kanban/tests/api/test_sec_cntweb_001.py b/kanban/tests/api/test_sec_cntweb_001.py
+index 7c98913d..52738fd5 100644
+--- a/kanban/tests/api/test_sec_cntweb_001.py
++++ b/kanban/tests/api/test_sec_cntweb_001.py
+@@ -682,15 +682,17 @@ async def test_3_mode_compatibility_parity_gitea_valkey_and_key_material(
+     kek = _get_kek(fake_req)  # type: ignore[arg-type]
+     assert isinstance(kek, StaticKekProvider)
+ 
+-    # Unsealing invalid ciphertext falls back gracefully without crashing
++    # Unsealing invalid/truncated ciphertext fails closed (HTTP 500, never raw ciphertext)
+     bad_binding = {
+         "id": binding_id,
+         "project_id": project_id,
+         "wrapped_webhook_secret": b"\x00\x04ABCDbroken",
+         "webhook_secret_dek_kid": "km-v1",
+     }
+-    raw_fallback = _unseal_webhook_secret(bad_binding, fake_req)  # type: ignore[arg-type]
+-    assert raw_fallback == b"\x00\x04ABCDbroken"
++    with pytest.raises(ProblemException) as bad_unseal_exc:
++        _unseal_webhook_secret(bad_binding, fake_req)  # type: ignore[arg-type]
++    assert bad_unseal_exc.value.status == 500
++    assert bad_unseal_exc.value.code == "WEBHOOK_SECRET_UNSEAL_FAILED"
+ 
+     short_binding = {
+         "id": binding_id,
+@@ -698,7 +700,10 @@ async def test_3_mode_compatibility_parity_gitea_valkey_and_key_material(
+         "wrapped_webhook_secret": b"ab",
+         "webhook_secret_dek_kid": "km-v1",
+     }
+-    assert _unseal_webhook_secret(short_binding, fake_req) == b"ab"  # type: ignore[arg-type]
++    with pytest.raises(ProblemException) as short_unseal_exc:
++        _unseal_webhook_secret(short_binding, fake_req)  # type: ignore[arg-type]
++    assert short_unseal_exc.value.status == 500
++    assert short_unseal_exc.value.code == "WEBHOOK_SECRET_UNSEAL_FAILED"
+ 
+ 
+ # ---------------------------------------------------------------------------
+diff --git a/kanban/tests/api/test_sec_cntweb_004.py b/kanban/tests/api/test_sec_cntweb_004.py
+new file mode 100644
+index 00000000..4e91d984
+--- /dev/null
++++ b/kanban/tests/api/test_sec_cntweb_004.py
+@@ -0,0 +1,625 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-CNTWEB-004 (KAN-830).
++
++Covers:
++1. Authorized happy-path non-regression across GitHub, GitLab, and Forgejo.
++2. Exploit / bypass closure:
++   - Fail-closed HTTP 500 WEBHOOK_SECRET_UNSEAL_FAILED when open_bound() or envelope parsing fails.
++   - Uniform HTTP 401 INVALID_SIGNATURE across missing binding, no secret, wrong provider, bad sig.
++   - Cross-provider confusion rejection (/webhooks/git/gitlab on GitHub binding, etc.).
++   - Rejection of whitespace-only X-Gitlab-Token and empty/whitespace sealed secrets.
++   - Header-mutated replay protection (payload_sha256) and single-tx atomic deduplication.
++3. Environment & mode compatibility parity (SCP SSH remote_url, gitea alias, custom domain).
++4. Resource, concurrency & boundary limits (concurrent asyncio.gather race, envelope boundaries).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import hmac
++import json
++import uuid
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import func, select
++
++from database.models.repo_binding import ProjectRepoBinding
++from database.models.webhooks import ScmWebhookDelivery
++from database.session import RLSContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.webhooks_scm import (
++    _extract_remote_host,
++    _resolve_binding_provider,
++    _unseal_webhook_secret,
++    _verify_signature,
++)
++from kanban.security.envelope import StaticKekProvider, seal_bound
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++UNIFORM_ERROR_STATUS = 401
++UNSEAL_ERROR_STATUS = 500
++CONCURRENT_REPLAY_COUNT = 5
++
++
++def _make_kek() -> StaticKekProvider:
++    return StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
++
++
++async def _create_issue(client: httpx.AsyncClient, project_key: str, summary: str) -> str:
++    resp = await client.post(
++        f"/api/v1/projects/{project_key}/issues",
++        json={"summary": summary, "description_markdown": f"Body for {summary}"},
++    )
++    assert resp.status_code == 201, resp.text
++    key = resp.json()["key"]
++    assert isinstance(key, str)
++    return key
++
++
++async def _create_binding(  # noqa: PLR0913
++    api_env: ApiEnv,
++    admin: SeededUser,
++    project_id: uuid.UUID,
++    *,
++    slug: str,
++    remote_url: str,
++    secret_str: str | None,
++) -> uuid.UUID:
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    binding_id = uuid.uuid4()
++    wrapped_secret: bytes | None = None
++    dek_kid: str | None = None
++    if secret_str is not None:
++        kek = _make_kek()
++        aad = f"kanban/repo-binding/v1|{binding_id}|{project_id}".encode()
++        sealed = seal_bound(secret_str.encode("utf-8"), aad, kek)
++        wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")
++        wrapped_secret = wrapped_len + sealed.wrapped_dek + sealed.encrypted_secret_blob
++        dek_kid = sealed.dek_kid
++
++    binding = ProjectRepoBinding(
++        id=binding_id,
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        slug=slug,
++        remote_url=remote_url,
++        default_ref="main",
++        access_mode="bare_git_tools",
++        wrapped_webhook_secret=wrapped_secret,
++        webhook_secret_dek_kid=dek_kid,
++        created_by=admin.id,
++    )
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        session.add(binding)
++        await session.flush()
++    return binding_id
++
++
++def _sign_hmac(secret: str, raw_body: bytes, *, prefix: str = "") -> str:
++    digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
++    return f"{prefix}{digest}"
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++async def test_1_authorized_happy_path_per_provider(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Authorized GitHub, GitLab, and Forgejo webhooks succeed against matching bindings."""
++    admin = await make_user("cnt04_admin", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("CNTF", created_by=admin)
++    client = as_principal(admin, aal_level=2)
++    issue_key = await _create_issue(client, "CNTF", "Happy webhook verification")
++
++    gh_sec = "valid-gh-secret-04"
++    gl_sec = "valid-gl-secret-04"
++    fj_sec = "valid-fj-secret-04"
++
++    gh_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="gh-happy",
++        remote_url="https://github.com/org/gh-happy.git",
++        secret_str=gh_sec,
++    )
++    gl_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="gl-happy",
++        remote_url="https://gitlab.com/org/gl-happy.git",
++        secret_str=gl_sec,
++    )
++    fj_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="fj-happy",
++        remote_url="https://forgejo.org/org/fj-happy.git",
++        secret_str=fj_sec,
++    )
++
++    gh_body = json.dumps({"commits": [{"id": "aa1100", "message": f"Fix {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    r_gh = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={gh_id}",
++        content=gh_body,
++        headers={
++            "Content-Type": "application/json",
++            "X-GitHub-Delivery": "happy-gh-1",
++            "X-Hub-Signature-256": _sign_hmac(gh_sec, gh_body, prefix="sha256="),
++        },
++    )
++    assert r_gh.status_code == 200, r_gh.text
++    assert r_gh.json()["status"] == "ok"
++
++    gl_body = json.dumps({"commits": [{"id": "bb2200", "message": f"Part 2 {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    r_gl = await api_env.client.post(
++        f"/api/v1/webhooks/git/gitlab?binding_id={gl_id}",
++        content=gl_body,
++        headers={
++            "Content-Type": "application/json",
++            "X-Gitlab-Event-UUID": "happy-gl-1",
++            "X-Gitlab-Token": gl_sec,
++        },
++    )
++    assert r_gl.status_code == 200, r_gl.text
++    assert r_gl.json()["status"] == "ok"
++
++    fj_body = json.dumps({"commits": [{"id": "cc3300", "message": f"Part 3 {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    r_fj = await api_env.client.post(
++        f"/api/v1/webhooks/git/forgejo?binding_id={fj_id}",
++        content=fj_body,
++        headers={
++            "Content-Type": "application/json",
++            "X-Forgejo-Delivery": "happy-fj-1",
++            "X-Forgejo-Signature": _sign_hmac(fj_sec, fj_body),
++        },
++    )
++    assert r_fj.status_code == 200, r_fj.text
++    assert r_fj.json()["status"] == "ok"
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-CNTWEB-004 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++async def test_2a_fail_closed_unseal_never_accepts_raw_ciphertext(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """KEK mismatch or corrupted envelope fails closed 500 even if signed with raw ciphertext."""
++    admin = await make_user("cnt04_unseal", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("UNSL", created_by=admin)
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++
++    bad_ciphertext = b"\x00\x04ABCD" + b"corrupted-envelope-bytes"
++    binding_id = uuid.uuid4()
++    dek_kid = "kek-v1"
++    bad_binding = ProjectRepoBinding(
++        id=binding_id,
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        slug="corrupt-env",
++        remote_url="https://github.com/org/corrupt.git",
++        default_ref="main",
++        access_mode="bare_git_tools",
++        wrapped_webhook_secret=bad_ciphertext,
++        webhook_secret_dek_kid=dek_kid,
++        created_by=admin.id,
++    )
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        session.add(bad_binding)
++        await session.flush()
++
++    body = json.dumps({"action": "ping"}).encode("utf-8")
++    # Attacker tries signing with the raw ciphertext bytes themselves
++    forged_sig = "sha256=" + hmac.new(bad_ciphertext, body, hashlib.sha256).hexdigest()
++    resp = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={binding_id}",
++        content=body,
++        headers={
++            "Content-Type": "application/json",
++            "X-GitHub-Delivery": "unseal-fail-1",
++            "X-Hub-Signature-256": forged_sig,
++        },
++    )
++    assert resp.status_code == UNSEAL_ERROR_STATUS
++    assert resp.json()["code"] == "WEBHOOK_SECRET_UNSEAL_FAILED"
++
++    # Malformed zero-length or truncated envelope headers also fail closed
++    req_stub = type("Req", (), {"app": app})()
++    for bad_blob in (b"x", b"\x00\x00rest", b"\x00\x20short"):
++        with pytest.raises(ProblemException) as exc_info:
++            _unseal_webhook_secret(
++                {
++                    "id": binding_id,
++                    "project_id": project_id,
++                    "wrapped_webhook_secret": bad_blob,
++                    "webhook_secret_dek_kid": "kek-v1",
++                },
++                req_stub,
++            )
++        assert exc_info.value.status == UNSEAL_ERROR_STATUS
++        assert exc_info.value.code == "WEBHOOK_SECRET_UNSEAL_FAILED"
++
++
++async def test_2b_uniform_401_prevents_binding_and_secret_enumeration(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Missing bindings, unconfigured secrets, and bad signatures return identical 401."""
++    admin = await make_user("cnt04_enum", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("ENUM", created_by=admin)
++
++    no_sec_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="enum-no-sec",
++        remote_url="https://github.com/org/enum-nosec.git",
++        secret_str=None,
++    )
++    enum_secret = "real-secret-enum"
++    with_sec_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="enum-with-sec",
++        remote_url="https://github.com/org/enum-sec.git",
++        secret_str=enum_secret,
++    )
++
++    body = json.dumps({"action": "ping"}).encode("utf-8")
++    headers = {
++        "Content-Type": "application/json",
++        "X-Hub-Signature-256": "sha256=" + ("0" * 64),
++    }
++
++    r_missing = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={uuid.uuid4()}",
++        content=body,
++        headers=headers,
++    )
++    r_bad_uuid = await api_env.client.post(
++        "/api/v1/webhooks/git/github?binding_id=not-a-uuid",
++        content=body,
++        headers=headers,
++    )
++    r_no_sec = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={no_sec_id}",
++        content=body,
++        headers=headers,
++    )
++    r_bad_sig = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={with_sec_id}",
++        content=body,
++        headers=headers,
++    )
++
++    expected_tuple: set[tuple[int, str, str, str]] = set()
++    for resp in (r_missing, r_bad_uuid, r_no_sec, r_bad_sig):
++        assert resp.status_code == UNIFORM_ERROR_STATUS
++        data = resp.json()
++        expected_tuple.add((resp.status_code, data["code"], data["title"], data["detail"]))
++    assert expected_tuple == {
++        (401, "INVALID_SIGNATURE", "Invalid Signature", "Webhook authentication failed")
++    }
++
++
++async def test_2c_cross_provider_confusion_and_whitespace_secret_rejected(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Cross-provider endpoints, whitespace tokens, and whitespace secrets are rejected 401."""
++    admin = await make_user("cnt04_prov", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("PROV", created_by=admin)
++
++    secret = "shared-cross-secret"
++    gh_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="prov-gh",
++        remote_url="https://github.com/org/prov-gh.git",
++        secret_str=secret,
++    )
++    gl_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="prov-gl",
++        remote_url="https://gitlab.com/org/prov-gl.git",
++        secret_str=secret,
++    )
++    whitespace_secret = "   "
++    ws_sec_gl_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="prov-ws-gl",
++        remote_url="https://gitlab.com/org/prov-ws-gl.git",
++        secret_str=whitespace_secret,
++    )
++
++    body = json.dumps({"action": "ping"}).encode("utf-8")
++
++    # 1. GitHub binding attacked via /webhooks/git/gitlab with valid secret as X-Gitlab-Token
++    r_gh_as_gl = await api_env.client.post(
++        f"/api/v1/webhooks/git/gitlab?binding_id={gh_id}",
++        content=body,
++        headers={"Content-Type": "application/json", "X-Gitlab-Token": secret},
++    )
++    assert r_gh_as_gl.status_code == UNIFORM_ERROR_STATUS
++    assert r_gh_as_gl.json()["code"] == "INVALID_SIGNATURE"
++
++    # 2. GitHub binding attacked via /webhooks/git/forgejo with Forgejo HMAC
++    r_gh_as_fj = await api_env.client.post(
++        f"/api/v1/webhooks/git/forgejo?binding_id={gh_id}",
++        content=body,
++        headers={
++            "Content-Type": "application/json",
++            "X-Forgejo-Signature": _sign_hmac(secret, body),
++        },
++    )
++    assert r_gh_as_fj.status_code == UNIFORM_ERROR_STATUS
++
++    # 3. GitLab binding attacked via /webhooks/git/github
++    r_gl_as_gh = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={gl_id}",
++        content=body,
++        headers={
++            "Content-Type": "application/json",
++            "X-Hub-Signature-256": _sign_hmac(secret, body, prefix="sha256="),
++        },
++    )
++    assert r_gl_as_gh.status_code == UNIFORM_ERROR_STATUS
++
++    # 4. Whitespace-padded and whitespace-only X-Gitlab-Token rejected
++    for tok in ("   ", f" {secret} "):
++        r_ws = await api_env.client.post(
++            f"/api/v1/webhooks/git/gitlab?binding_id={gl_id}",
++            content=body,
++            headers={"Content-Type": "application/json", "X-Gitlab-Token": tok},
++        )
++        assert r_ws.status_code == UNIFORM_ERROR_STATUS
++
++    # 5. Binding with whitespace-only unsealed secret rejected
++    r_empty_sec = await api_env.client.post(
++        f"/api/v1/webhooks/git/gitlab?binding_id={ws_sec_gl_id}",
++        content=body,
++        headers={"Content-Type": "application/json", "X-Gitlab-Token": "   "},
++    )
++    assert r_empty_sec.status_code == UNIFORM_ERROR_STATUS
++
++
++async def test_2d_header_mutated_replay_and_single_tx_deduplication(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Replaying signed body with mutated X-GitHub-Delivery is deduplicated by payload hash."""
++    admin = await make_user("cnt04_rep", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("REPY", created_by=admin)
++    client = as_principal(admin, aal_level=2)
++    issue_key = await _create_issue(client, "REPY", "Replay guard issue")
++
++    secret = "replay-secret-04"
++    binding_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="repy-repo",
++        remote_url="https://github.com/org/repy-repo.git",
++        secret_str=secret,
++    )
++
++    body = json.dumps({"commits": [{"id": "dead1234", "message": f"Fix {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    sig = _sign_hmac(secret, body, prefix="sha256=")
++
++    r1 = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={binding_id}",
++        content=body,
++        headers={
++            "Content-Type": "application/json",
++            "X-GitHub-Delivery": "orig-delivery-1",
++            "X-Hub-Signature-256": sig,
++        },
++    )
++    assert r1.status_code == 200, r1.text
++    assert r1.json()["status"] == "ok"
++    assert r1.json()["links_created"] == 1
++
++    # Attacker mutates unsigned X-GitHub-Delivery header on the exact signed payload
++    r2 = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={binding_id}",
++        content=body,
++        headers={
++            "Content-Type": "application/json",
++            "X-GitHub-Delivery": "mutated-delivery-999",
++            "X-Hub-Signature-256": sig,
++        },
++    )
++    assert r2.status_code == 200, r2.text
++    assert r2.json()["status"] == "duplicate_ignored"
++
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        deliv_count = await session.scalar(
++            select(func.count())
++            .select_from(ScmWebhookDelivery)
++            .where(ScmWebhookDelivery.repo_binding_id == binding_id)
++        )
++        assert deliv_count == 1
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++async def test_3_mode_compatibility_ssh_scp_and_custom_self_hosted_hosts(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """SCP SSH URLs, slug provider hints, and custom self-hosted domains preserve parity."""
++    admin = await make_user("cnt04_par", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("PRTY", created_by=admin)
++    client = as_principal(admin, aal_level=2)
++    issue_key = await _create_issue(client, "PRTY", "SSH and custom host parity")
++
++    secret = "parity-ssh-secret"
++    scp_gh_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="ssh-repo",
++        remote_url="git@github.com:org/ssh-repo.git",
++        secret_str=secret,
++    )
++    custom_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="custom-git",
++        remote_url="https://git.corp.internal/team/custom.git",
++        secret_str=secret,
++    )
++
++    body1 = json.dumps({"commits": [{"id": "scp111", "message": f"Refs {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    r_ssh_ok = await api_env.client.post(
++        f"/api/v1/webhooks/git/github?binding_id={scp_gh_id}",
++        content=body1,
++        headers={
++            "Content-Type": "application/json",
++            "X-GitHub-Delivery": "scp-1",
++            "X-Hub-Signature-256": _sign_hmac(secret, body1, prefix="sha256="),
++        },
++    )
++    assert r_ssh_ok.status_code == 200
++    assert r_ssh_ok.json()["status"] == "ok"
++
++    # SCP git@github.com rejects gitlab caller
++    r_ssh_wrong = await api_env.client.post(
++        f"/api/v1/webhooks/git/gitlab?binding_id={scp_gh_id}",
++        content=body1,
++        headers={"Content-Type": "application/json", "X-Gitlab-Token": secret},
++    )
++    assert r_ssh_wrong.status_code == UNIFORM_ERROR_STATUS
++
++    # Custom domain with no forge hint works under valid Gitea/Forgejo signature
++    body2 = json.dumps({"commits": [{"id": "cust222", "message": f"Custom {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    r_custom = await api_env.client.post(
++        f"/api/v1/webhooks/git/gitea?binding_id={custom_id}",
++        content=body2,
++        headers={
++            "Content-Type": "application/json",
++            "X-Gitea-Delivery": "custom-1",
++            "X-Gitea-Signature": _sign_hmac(secret, body2),
++        },
++    )
++    assert r_custom.status_code == 200
++    assert r_custom.json()["provider"] == "forgejo"
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++async def test_4_concurrent_atomic_dedup_and_helper_boundaries(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Concurrent identical webhook races yield strictly 1 ok and N-1 duplicate_ignored."""
++    admin = await make_user("cnt04_race", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("RACE", created_by=admin)
++    client = as_principal(admin, aal_level=2)
++    issue_key = await _create_issue(client, "RACE", "Concurrent webhook race")
++
++    secret = "race-secret-04"
++    binding_id = await _create_binding(
++        api_env,
++        admin,
++        project_id,
++        slug="race-repo",
++        remote_url="https://github.com/org/race-repo.git",
++        secret_str=secret,
++    )
++
++    body = json.dumps({"commits": [{"id": "race999", "message": f"Race {issue_key}"}]}).encode(
++        "utf-8"
++    )
++    sig = _sign_hmac(secret, body, prefix="sha256=")
++
++    async def _send_one(idx: int) -> dict[str, object]:
++        resp = await api_env.client.post(
++            f"/api/v1/webhooks/git/github?binding_id={binding_id}",
++            content=body,
++            headers={
++                "Content-Type": "application/json",
++                "X-GitHub-Delivery": f"race-deliv-{idx % 2}",
++                "X-Hub-Signature-256": sig,
++            },
++        )
++        assert resp.status_code == 200, resp.text
++        return dict(resp.json())
++
++    results = await asyncio.gather(*(_send_one(i) for i in range(CONCURRENT_REPLAY_COUNT)))
++    statuses = [r["status"] for r in results]
++    assert statuses.count("ok") == 1
++    assert statuses.count("duplicate_ignored") == CONCURRENT_REPLAY_COUNT - 1
++
++    # Direct helper coverage for host extraction, provider resolution, and unknown provider guard
++    assert _extract_remote_host("") == ""
++    assert _extract_remote_host("invalid-path-without-host") == ""
++    assert _extract_remote_host("git@github.com:org/repo.git") == "github.com"
++    assert _resolve_binding_provider({"provider": "gitea"}) == "forgejo"
++    assert _resolve_binding_provider({"slug": "gitlab-mirror", "remote_url": "bare"}) == "gitlab"
++    assert _resolve_binding_provider({"slug": "plain", "remote_url": "bare"}) is None
++
++    req_headers = type("ReqStub", (), {"headers": {}})()
++    with pytest.raises(ProblemException) as unk_exc:
++        _verify_signature("bitbucket", req_headers, b"{}", b"secret")
++    assert unk_exc.value.status == UNIFORM_ERROR_STATUS
+diff --git a/kanban/tests/webhooks/test_inbound_scm_webhooks.py b/kanban/tests/webhooks/test_inbound_scm_webhooks.py
+index 919da1ba..8b311efe 100644
+--- a/kanban/tests/webhooks/test_inbound_scm_webhooks.py
++++ b/kanban/tests/webhooks/test_inbound_scm_webhooks.py
+@@ -318,14 +318,15 @@ async def test_webhook_security_rejections(
+     )
+     assert resp_no_sig.status_code == 401
+ 
+-    # 3. Unknown repo binding (404)
++    # 3. Unknown repo binding returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
+     fake_id = uuid.uuid4()
+-    resp_404 = await anon_client.post(
++    resp_unknown = await anon_client.post(
+         f"/api/v1/webhooks/git/github?binding_id={fake_id}",
+         content=payload,
+         headers=bad_headers,
+     )
+-    assert resp_404.status_code == 404
++    assert resp_unknown.status_code == 401
++    assert resp_unknown.json()["code"] == "INVALID_SIGNATURE"
+ 
+     # 4. Oversized payload > 1 MiB (413)
+     oversized = json.dumps({"action": "ping", "data": "x" * (1_048_576 + 10)}).encode("utf-8")
+@@ -524,7 +525,7 @@ async def test_forgejo_inbound_webhooks(
+     )
+     assert resp_fj_pr.status_code == 200, resp_fj_pr.text
+ 
+-    # 3. Unconfigured webhook secret returns 400
++    # 3. Unconfigured webhook secret returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
+     no_sec_binding = ProjectRepoBinding(
+         id=uuid.uuid4(),
+         workspace_id=admin.workspace_id,
+@@ -546,8 +547,8 @@ async def test_forgejo_inbound_webhooks(
+         content=json.dumps({"action": "ping"}).encode("utf-8"),
+         headers={"Content-Type": "application/json"},
+     )
+-    assert resp_no_sec.status_code == 400
+-    assert resp_no_sec.json()["code"] == "WEBHOOK_SECRET_NOT_CONFIGURED"
++    assert resp_no_sec.status_code == 401
++    assert resp_no_sec.json()["code"] == "INVALID_SIGNATURE"
+ 
+     # 4. Signature errors
+     resp_fj_no_sig = await anon_client.post(
+@@ -592,13 +593,14 @@ async def test_forgejo_inbound_webhooks(
+     assert resp_gitea.status_code == 200
+     assert resp_gitea.json()["delivery_id"]
+ 
+-    # 7. Non-UUID binding_id falls back to 404
++    # 7. Non-UUID binding_id returns uniform 401 INVALID_SIGNATURE (anti-enumeration)
+     resp_bad_uuid = await anon_client.post(
+         "/api/v1/webhooks/git/github?binding_id=invalid-uuid",
+         content=json.dumps({"action": "ping"}).encode("utf-8"),
+         headers={"Content-Type": "application/json"},
+     )
+-    assert resp_bad_uuid.status_code == 404
++    assert resp_bad_uuid.status_code == 401
++    assert resp_bad_uuid.json()["code"] == "INVALID_SIGNATURE"
+ 
+     # 8. Subsequent webhook updates existing PR artifact
+     fj_pr_update = json.dumps(

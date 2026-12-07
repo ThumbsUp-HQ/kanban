@@ -1,0 +1,1514 @@
+diff --git a/kanban/app.py b/kanban/app.py
+index 90959aea..a0271c13 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -359,6 +359,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     app.state.job_registry = jobs_registry
+ 
+     owned_engine = _bootstrap_runtime_state(app)
++    owned_rate_limiter: object | None = None
++    if getattr(app.state, "rate_limiter", None) is None:
++        from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
++
++        sf = getattr(app.state, "session_factory", None)
++        sf_engine = (
++            getattr(sf, "engine", None) or getattr(sf, "_engine", None) if sf is not None else None
++        )
++        shared_engine = getattr(app.state, "engine", None) or sf_engine
++        owned_rate_limiter = build_rate_limiter(
++            getattr(app.state, "settings", None),
++            engine=shared_engine,
++        )
++        app.state.rate_limiter = owned_rate_limiter
+     run_startup_storage_audit(app)
+     session_target = getattr(app.state, "session_factory", None)
+     should_run = getattr(app.state, "enable_background_jobs", False)
+@@ -392,6 +406,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+         hub = getattr(app.state, "realtime_hub", None)
+         if hub is not None:
+             await hub.drain(timeout_seconds=3.0)
++        close_rl = getattr(owned_rate_limiter, "close", None)
++        if callable(close_rl):
++            with contextlib.suppress(Exception):
++                await close_rl()
+         if owned_engine is not None:
+             await owned_engine.dispose()
+ 
+diff --git a/kanban/security/ratelimit/decorator.py b/kanban/security/ratelimit/decorator.py
+index b72e2481..7d1ac4d3 100644
+--- a/kanban/security/ratelimit/decorator.py
++++ b/kanban/security/ratelimit/decorator.py
+@@ -54,29 +54,53 @@ def build_rate_limiter(
+         )
+ 
+     if valkey_url is None:
+-        valkey_url = os.environ.get("KANBAN_VALKEY_URL") or os.environ.get("KB_VALKEY_URL")
+-
+-    is_standalone = deployment_mode == "standalone" or (not valkey_url and valkey_client is None)
++        valkey_url = (
++            os.environ.get("KANBAN_VALKEY_URL")
++            or os.environ.get("KB_VALKEY_URL")
++            or os.environ.get("VALKEY_URL")
++        )
++    if isinstance(valkey_url, str):
++        valkey_url = valkey_url.strip() or None
+ 
+-    if is_standalone:
+-        from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
++    if deployment_mode != "standalone":
++        from kanban.security.ratelimit.valkey import (  # noqa: PLC0415
++            ValkeyRateLimiter,
++            build_valkey_client,
++        )
+ 
+-        return PgRateLimiter(engine=engine)
++        if valkey_client is not None:
++            return ValkeyRateLimiter(valkey_client)
++        if valkey_url is not None:
++            return ValkeyRateLimiter(build_valkey_client(valkey_url))
+ 
+-    from kanban.security.ratelimit.valkey import ValkeyRateLimiter  # noqa: PLC0415
++    from kanban.security.ratelimit.pg import PgRateLimiter  # noqa: PLC0415
+ 
+-    if valkey_client is not None:
+-        return ValkeyRateLimiter(valkey_client)
++    return PgRateLimiter(engine=engine)
+ 
+-    class _DeferredValkeyClient:
+-        async def eval(self, _script: str, _numkeys: int, *_args: object) -> list[int]:
+-            msg = (
+-                "Concrete Valkey client connection is deferred to the production "
+-                "connection wiring ticket"
+-            )
+-            raise RuntimeError(msg)
+ 
+-    return ValkeyRateLimiter(_DeferredValkeyClient())
++def _resolve_request_limiter(
++    request: Request,
++    explicit_limiter: RateLimiter | None,
++) -> RateLimiter:
++    """Return explicit or app-scoped singleton limiter, lazily caching on first use."""
++    if explicit_limiter is not None:
++        return explicit_limiter
++    cached = getattr(request.app.state, "rate_limiter", None)
++    if cached is not None:
++        return cached  # type: ignore[no-any-return]
++
++    engine = getattr(request.app.state, "engine", None)
++    if engine is None:
++        sf = getattr(request.app.state, "session_factory", None)
++        if sf is not None:
++            engine = getattr(sf, "engine", None) or getattr(sf, "_engine", None)
++
++    resolved = build_rate_limiter(
++        getattr(request.app.state, "settings", None),
++        engine=engine,
++    )
++    request.app.state.rate_limiter = resolved
++    return resolved
+ 
+ 
+ def rate_limited(
+@@ -96,14 +120,7 @@ def rate_limited(
+     """
+ 
+     async def dependency(request: Request) -> RateLimitDecision:
+-        active_limiter = limiter or getattr(request.app.state, "rate_limiter", None)
+-        if active_limiter is None:
+-            sf = getattr(request.app.state, "session_factory", None)
+-            engine = (getattr(sf, "engine", None) or getattr(sf, "_engine", None)) if sf else None
+-            active_limiter = build_rate_limiter(
+-                getattr(request.app.state, "settings", None),
+-                engine=engine,
+-            )
++        active_limiter = _resolve_request_limiter(request, limiter)
+ 
+         raw_parts = key_func(request)
+         if inspect.isawaitable(raw_parts):
+diff --git a/kanban/security/ratelimit/pg.py b/kanban/security/ratelimit/pg.py
+index 9584a634..5cad47ae 100644
+--- a/kanban/security/ratelimit/pg.py
++++ b/kanban/security/ratelimit/pg.py
+@@ -35,6 +35,7 @@ class PgRateLimiter:
+         """Initialize PostgreSQL rate limiter with engine, session, or connection string."""
+         self._engine: AsyncEngine | AsyncConnection | None = None
+         self._session: AsyncSession | None = None
++        self._owns_engine: bool = False
+ 
+         if isinstance(engine_or_session, (AsyncEngine, AsyncConnection)):
+             self._engine = engine_or_session
+@@ -42,9 +43,11 @@ class PgRateLimiter:
+             self._session = engine_or_session
+         elif isinstance(engine_or_session, str):
+             self._engine = create_async_engine(engine_or_session)
++            self._owns_engine = True
+ 
+         if engine is not None:
+             self._engine = engine
++            self._owns_engine = False
+         if session is not None:
+             self._session = session
+ 
+@@ -53,18 +56,46 @@ class PgRateLimiter:
+         if isinstance(self._engine, AsyncEngine):
+             return self._engine
+ 
+-        dsn = os.environ.get("KANBAN_DATABASE_URL") or os.environ.get("DATABASE_URL")
++        dsn = (
++            os.environ.get("KANBAN_DATABASE_URL")
++            or os.environ.get("KB_DATABASE_URL")
++            or os.environ.get("DATABASE_URL")
++        )
+         if dsn:
+             new_eng = create_async_engine(dsn)
+             self._engine = new_eng
++            self._owns_engine = True
++            return new_eng
++
++        raw_mode = (
++            os.environ.get("KANBAN_DEPLOYMENT_MODE")
++            or os.environ.get("KB_DEPLOYMENT_MODE")
++            or "production"
++        )
++        deployment_mode = raw_mode.strip().lower()
++        test_socket_dir = os.environ.get("KB_TEST_PGHOST", "").strip()
++        if deployment_mode != "production" and test_socket_dir:
++            user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++            default_dsn = f"postgresql+asyncpg://{user}@/postgres?host={test_socket_dir}"
++            new_eng = create_async_engine(default_dsn)
++            self._engine = new_eng
++            self._owns_engine = True
+             return new_eng
+ 
+-        socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")  # noqa: S108
+-        user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
+-        default_dsn = f"postgresql+asyncpg://{user}@/postgres?host={socket_dir}"
+-        new_eng = create_async_engine(default_dsn)
+-        self._engine = new_eng
+-        return new_eng
++        msg = (
++            "PgRateLimiter requires a shared AsyncEngine, AsyncSession, or database URL "
++            "(KANBAN_DATABASE_URL, KB_DATABASE_URL, or DATABASE_URL); "
++            "implicit /tmp/kb-pgsock fallback is disabled"
++        )
++        raise RuntimeError(msg)
++
++    async def close(self) -> None:
++        """Dispose lazily created AsyncEngine if owned by this limiter."""
++        if getattr(self, "_owns_engine", False) and isinstance(self._engine, AsyncEngine):
++            engine = self._engine
++            self._engine = None
++            self._owns_engine = False
++            await engine.dispose()
+ 
+     async def hit(
+         self,
+diff --git a/kanban/security/ratelimit/valkey.py b/kanban/security/ratelimit/valkey.py
+index b4eaf064..5cf4da3d 100644
+--- a/kanban/security/ratelimit/valkey.py
++++ b/kanban/security/ratelimit/valkey.py
+@@ -2,8 +2,15 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import binascii
++import contextlib
+ import datetime as dt
+-from typing import TYPE_CHECKING, Any, Protocol
++import math
++import ssl
++import time
++from typing import TYPE_CHECKING, Any, Final, Protocol
++from urllib.parse import unquote, urlparse
+ 
+ from kanban.security.ratelimit.base import RateLimitDecision
+ 
+@@ -12,10 +19,21 @@ if TYPE_CHECKING:
+ 
+     from kanban.security.ratelimit.base import RateLimitPolicy
+ 
+-_KEY_LENGTH = 32
++_KEY_LENGTH: Final[int] = 32
++_VALKEY_HASH_SLOTS: Final[int] = 16384
++_MAX_TCP_PORT: Final[int] = 65535
++_EVAL_RESULT_MIN_LEN: Final[int] = 3
++_MAX_RESP_BULK_BYTES: Final[int] = 16 * 1024 * 1024
++_MAX_RESP_ARRAY_LEN: Final[int] = 1024
++_MAX_RESP_DEPTH: Final[int] = 8
++_SUPPORTED_VALKEY_SCHEMES: Final[frozenset[str]] = frozenset(
++    {"redis", "rediss", "valkey", "valkeys"}
++)
++_TLS_VALKEY_SCHEMES: Final[frozenset[str]] = frozenset({"rediss", "valkeys"})
+ 
+ SLIDING_WINDOW_LUA = """
+-local prefix = KEYS[1]
++local curr_key = KEYS[1]
++local prev_key = KEYS[2]
+ local limit = tonumber(ARGV[1])
+ local window = tonumber(ARGV[2])
+ 
+@@ -30,10 +48,6 @@ else
+     now_usec = tonumber(redis_time[2])
+ end
+ 
+-local window_idx = math.floor(now_sec / window)
+-local curr_key = prefix .. ":" .. window_idx
+-local prev_key = prefix .. ":" .. (window_idx - 1)
+-
+ local curr_count = tonumber(redis.call('GET', curr_key) or "0")
+ local prev_count = tonumber(redis.call('GET', prev_key) or "0")
+ 
+@@ -71,26 +85,288 @@ return {1, remaining, 0}
+ """
+ 
+ _RESET_LUA = """
+-local prefix = KEYS[1]
+-local window = tonumber(ARGV[1])
++redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
++return {1, 0, 0}
++"""
+ 
+-local now_sec
+-if #ARGV >= 2 and ARGV[2] ~= nil and ARGV[2] ~= "" then
+-    local ts = tonumber(ARGV[2])
+-    now_sec = math.floor(ts)
+-else
+-    local redis_time = redis.call('TIME')
+-    now_sec = tonumber(redis_time[1])
+-end
+ 
+-local window_idx = math.floor(now_sec / window)
+-local curr_key = prefix .. ":" .. window_idx
+-local prev_key = prefix .. ":" .. (window_idx - 1)
+-local next_key = prefix .. ":" .. (window_idx + 1)
++class ValkeyClientError(RuntimeError):
++    """Base error for async Valkey RESP2 transport or protocol failures."""
+ 
+-redis.call('DEL', curr_key, prev_key, next_key)
+-return {1, 0, 0}
+-"""
++
++class ValkeyResponseError(ValkeyClientError):
++    """Raised when Valkey responds with a RESP error frame (for example CROSSSLOT)."""
++
++
++def valkey_hash_slot(key: str) -> int:
++    """Compute the 14-bit Valkey Cluster hash slot (CRC16-CCITT mod 16384)."""
++    start = key.find("{")
++    if start != -1:
++        end = key.find("}", start + 1)
++        if end != -1 and end != start + 1:
++            key = key[start + 1 : end]
++    return binascii.crc_hqx(key.encode("utf-8"), 0) % _VALKEY_HASH_SLOTS
++
++
++class AsyncRespValkeyClient:
++    """Zero-dependency async RESP2 Valkey/Redis client supporting EVAL, AUTH, SELECT, and TLS."""
++
++    def __init__(
++        self,
++        valkey_url: str,
++        *,
++        connect_timeout: float = 2.0,
++        socket_timeout: float = 2.0,
++        ssl_context: ssl.SSLContext | None = None,
++    ) -> None:
++        """Parse and validate Valkey connection parameters without logging secrets."""
++        parsed = urlparse(valkey_url.strip())
++        scheme = parsed.scheme.lower()
++        if scheme not in _SUPPORTED_VALKEY_SCHEMES:
++            msg = f"Unsupported Valkey URL scheme: {scheme!r}"
++            raise ValueError(msg)
++
++        host = parsed.hostname
++        if not host:
++            msg = "Valkey URL must include a hostname"
++            raise ValueError(msg)
++
++        port = parsed.port if parsed.port is not None else 6379
++        if not (1 <= port <= _MAX_TCP_PORT):
++            msg = f"Valkey URL port out of range: {port}"
++            raise ValueError(msg)
++
++        db_index = 0
++        raw_path = parsed.path.lstrip("/")
++        if raw_path:
++            if not raw_path.isdigit():
++                msg = f"Invalid Valkey database index in URL path: {parsed.path!r}"
++                raise ValueError(msg)
++            db_index = int(raw_path)
++
++        self._host = host
++        self._port = port
++        self._use_tls = scheme in _TLS_VALKEY_SCHEMES
++        self._username = unquote(parsed.username) if parsed.username else None
++        self._password = unquote(parsed.password) if parsed.password else None
++        self._db_index = db_index
++        self._connect_timeout = connect_timeout
++        self._socket_timeout = socket_timeout
++        self._ssl_context = (
++            ssl_context
++            if ssl_context is not None
++            else (ssl.create_default_context() if self._use_tls else None)
++        )
++        self._reader: asyncio.StreamReader | None = None
++        self._writer: asyncio.StreamWriter | None = None
++        self._lock = asyncio.Lock()
++
++    def __repr__(self) -> str:
++        """Return safe representation with credentials redacted."""
++        proto = "valkeys" if self._use_tls else "valkey"
++        return f"AsyncRespValkeyClient({proto}://{self._host}:{self._port}/{self._db_index})"
++
++    @staticmethod
++    def _encode_command(*args: object) -> bytes:
++        """Serialize a command into a RESP2 array of bulk strings."""
++        chunks: list[bytes] = [f"*{len(args)}\r\n".encode("ascii")]
++        for item in args:
++            raw = str(item).encode("utf-8", errors="strict")
++            chunks.append(f"${len(raw)}\r\n".encode("ascii"))
++            chunks.append(raw)
++            chunks.append(b"\r\n")
++        return b"".join(chunks)
++
++    @classmethod
++    async def _read_line(cls, reader: asyncio.StreamReader) -> bytes:
++        """Read a CRLF-terminated RESP line safely."""
++        line = await reader.readline()
++        if not line or not line.endswith(b"\r\n"):
++            msg = "Valkey connection closed unexpectedly while reading RESP line"
++            raise ValkeyClientError(msg)
++        return line[:-2]
++
++    @classmethod
++    async def _read_resp_bulk(cls, reader: asyncio.StreamReader, body: bytes) -> str | None:
++        """Read a RESP2 bulk string frame after its length header."""
++        length = int(body.decode("ascii"))
++        if length == -1:
++            return None
++        if length < 0 or length > _MAX_RESP_BULK_BYTES:
++            msg = f"Invalid RESP bulk string length: {length}"
++            raise ValkeyClientError(msg)
++        payload = await reader.readexactly(length)
++        trailer = await reader.readexactly(2)
++        if trailer != b"\r\n":
++            msg = "Malformed RESP bulk string terminator"
++            raise ValkeyClientError(msg)
++        return payload.decode("utf-8", errors="replace")
++
++    @classmethod
++    async def _read_resp_array(
++        cls,
++        reader: asyncio.StreamReader,
++        body: bytes,
++        depth: int,
++    ) -> list[object] | None:
++        """Read a RESP2 array frame after its element-count header."""
++        count = int(body.decode("ascii"))
++        if count == -1:
++            return None
++        if count < 0 or count > _MAX_RESP_ARRAY_LEN:
++            msg = f"Invalid RESP array length: {count}"
++            raise ValkeyClientError(msg)
++        return [await cls._read_resp(reader, depth + 1) for _ in range(count)]
++
++    @classmethod
++    async def _read_resp(cls, reader: asyncio.StreamReader, depth: int = 0) -> object:
++        """Decode a single RESP2 frame with bounded size and recursion depth."""
++        if depth > _MAX_RESP_DEPTH:
++            msg = "Exceeded maximum RESP nesting depth"
++            raise ValkeyClientError(msg)
++
++        prefix_line = await cls._read_line(reader)
++        if not prefix_line:
++            msg = "Empty RESP frame received from Valkey"
++            raise ValkeyClientError(msg)
++
++        frame_type = chr(prefix_line[0])
++        body = prefix_line[1:]
++
++        if frame_type == "+":
++            return body.decode("utf-8", errors="replace")
++        if frame_type == "-":
++            raise ValkeyResponseError(body.decode("utf-8", errors="replace"))
++        if frame_type == ":":
++            return int(body.decode("ascii"))
++        if frame_type == "$":
++            return await cls._read_resp_bulk(reader, body)
++        if frame_type == "*":
++            return await cls._read_resp_array(reader, body, depth)
++
++        msg = f"Unsupported RESP frame prefix: {frame_type!r}"
++        raise ValkeyClientError(msg)
++
++    async def _reset_connection_unlocked(self) -> None:
++        """Close active stream writer if open without holding callers up."""
++        writer = self._writer
++        self._reader = None
++        self._writer = None
++        if writer is not None:
++            writer.close()
++            with contextlib.suppress(Exception):
++                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
++
++    async def _send_unlocked(self, *args: object) -> object:
++        """Transmit encoded command and read single RESP response under lock."""
++        if self._reader is None or self._writer is None:
++            msg = "Valkey transport stream is not connected"
++            raise ValkeyClientError(msg)
++
++        payload = self._encode_command(*args)
++        self._writer.write(payload)
++        await asyncio.wait_for(self._writer.drain(), timeout=self._socket_timeout)
++        return await asyncio.wait_for(
++            self._read_resp(self._reader),
++            timeout=self._socket_timeout,
++        )
++
++    async def _ensure_connected_unlocked(self) -> None:
++        """Open connection and perform optional AUTH and SELECT handshake."""
++        if self._reader is not None and self._writer is not None and not self._writer.is_closing():
++            return
++
++        await self._reset_connection_unlocked()
++        try:
++            reader, writer = await asyncio.wait_for(
++                asyncio.open_connection(
++                    host=self._host,
++                    port=self._port,
++                    ssl=self._ssl_context,
++                ),
++                timeout=self._connect_timeout,
++            )
++            self._reader = reader
++            self._writer = writer
++
++            if self._password is not None:
++                if self._username is not None:
++                    await self._send_unlocked("AUTH", self._username, self._password)
++                else:
++                    await self._send_unlocked("AUTH", self._password)
++
++            if self._db_index > 0:
++                await self._send_unlocked("SELECT", self._db_index)
++        except Exception as exc:
++            await self._reset_connection_unlocked()
++            if isinstance(exc, ValkeyClientError):
++                raise
++            msg = f"Valkey handshake failed for {self._host}:{self._port}: {type(exc).__name__}"
++            raise ValkeyClientError(msg) from exc
++
++    async def execute(self, *args: object) -> object:
++        """Execute an arbitrary Valkey command safely with bounded retry on stale EOF."""
++        async with self._lock:
++            last_exc: Exception | None = None
++            for attempt in range(2):
++                try:
++                    await self._ensure_connected_unlocked()
++                    return await self._send_unlocked(*args)
++                except ValkeyResponseError:
++                    raise
++                except (
++                    ValkeyClientError,
++                    OSError,
++                    TimeoutError,
++                    asyncio.IncompleteReadError,
++                    ValueError,
++                ) as exc:
++                    await self._reset_connection_unlocked()
++                    last_exc = exc
++                    if attempt == 0:
++                        continue
++            if isinstance(last_exc, ValkeyClientError):
++                raise last_exc
++            msg = f"Valkey command failed: {type(last_exc).__name__}"
++            raise ValkeyClientError(msg) from last_exc
++
++    async def ping(self) -> str:
++        """Send PING health-check command to Valkey."""
++        result = await self.execute("PING")
++        return str(result)
++
++    async def eval(self, script: str, numkeys: int, *args: object) -> list[int]:
++        """Execute a Lua script via EVAL and normalize integer result array."""
++        result = await self.execute("EVAL", script, numkeys, *args)
++        if not isinstance(result, list) or len(result) < _EVAL_RESULT_MIN_LEN:
++            msg = f"Unexpected EVAL response from Valkey: {type(result).__name__}"
++            raise ValkeyClientError(msg)
++        return [int(str(item)) for item in result]
++
++    async def close(self) -> None:
++        """Close the active Valkey connection cleanly."""
++        async with self._lock:
++            await self._reset_connection_unlocked()
++
++    async def aclose(self) -> None:
++        """Alias for close() matching httpx/async resource conventions."""
++        await self.close()
++
++
++def build_valkey_client(
++    valkey_url: str,
++    *,
++    connect_timeout: float = 2.0,
++    socket_timeout: float = 2.0,
++    ssl_context: ssl.SSLContext | None = None,
++) -> AsyncRespValkeyClient:
++    """Construct a concrete async Valkey client from a Valkey/Redis URL."""
++    return AsyncRespValkeyClient(
++        valkey_url,
++        connect_timeout=connect_timeout,
++        socket_timeout=socket_timeout,
++        ssl_context=ssl_context,
++    )
+ 
+ 
+ class ValkeyCommands(Protocol):
+@@ -104,29 +380,53 @@ class ValkeyCommands(Protocol):
+ class ValkeyRateLimiter:
+     """Valkey-backed sliding-window rate limiter using atomic Lua script."""
+ 
+-    def __init__(self, client: ValkeyCommands) -> None:
+-        """Initialize Valkey rate limiter with client instance."""
++    def __init__(self, client: ValkeyCommands, *, key_prefix: str = "kb:rl") -> None:
++        """Initialize Valkey rate limiter with client instance and key prefix."""
+         self._client = client
++        self._key_prefix = key_prefix.rstrip(":")
+ 
+-    async def hit(
++    def _resolve_now_sec(self, now: float | dt.datetime | None) -> float:
++        """Resolve effective UNIX timestamp, honoring test-double clocks when provided."""
++        if now is not None:
++            return now.timestamp() if isinstance(now, dt.datetime) else float(now)
++        get_time_fn = getattr(self._client, "get_time", None)
++        if callable(get_time_fn):
++            return float(get_time_fn())
++        return time.time()
++
++    def build_window_keys(
+         self,
+         policy: RateLimitPolicy,
+         key: bytes,
+-        now: float | dt.datetime | None = None,
+-    ) -> RateLimitDecision:
+-        """Record hit against Valkey sliding-window bucket and return decision."""
++        window_idx: int,
++    ) -> tuple[str, str, str]:
++        """Build hash-tagged Cluster-safe curr/prev/next window keys."""
+         if len(key) != _KEY_LENGTH:
+             msg = f"Rate limit key must be exactly {_KEY_LENGTH} bytes (got {len(key)})"
+             raise ValueError(msg)
++        hash_tag = f"{{{policy.name}:{key.hex()}}}"
++        prefix = f"{self._key_prefix}:{hash_tag}"
++        return (
++            f"{prefix}:{window_idx}",
++            f"{prefix}:{window_idx - 1}",
++            f"{prefix}:{window_idx + 1}",
++        )
+ 
+-        prefix = f"kb:rl:{policy.name}:{key.hex()}"
+-        args: list[Any] = [str(policy.limit), str(policy.window_seconds)]
+-
+-        if now is not None:
+-            now_sec = now.timestamp() if isinstance(now, dt.datetime) else float(now)
+-            args.append(f"{now_sec:.6f}")
++    async def hit(
++        self,
++        policy: RateLimitPolicy,
++        key: bytes,
++        now: float | dt.datetime | None = None,
++    ) -> RateLimitDecision:
++        """Record hit against Valkey sliding-window bucket and return decision."""
++        now_sec = self._resolve_now_sec(now)
++        window_idx = math.floor(now_sec / policy.window_seconds)
++        curr_key, prev_key, _next_key = self.build_window_keys(policy, key, window_idx)
+ 
+-        res: Sequence[int] = await self._client.eval(SLIDING_WINDOW_LUA, 1, prefix, *args)
++        args: list[Any] = [str(policy.limit), str(policy.window_seconds), f"{now_sec:.6f}"]
++        res: Sequence[int] = await self._client.eval(
++            SLIDING_WINDOW_LUA, 2, curr_key, prev_key, *args
++        )
+         return RateLimitDecision(
+             allowed=bool(res[0]),
+             remaining=int(res[1]),
+@@ -140,14 +440,15 @@ class ValkeyRateLimiter:
+         now: float | dt.datetime | None = None,
+     ) -> None:
+         """Clear rate limit keys for the specified policy and key."""
+-        if len(key) != _KEY_LENGTH:
+-            msg = f"Rate limit key must be exactly {_KEY_LENGTH} bytes (got {len(key)})"
+-            raise ValueError(msg)
+-
+-        prefix = f"kb:rl:{policy.name}:{key.hex()}"
+-        args: list[Any] = [str(policy.window_seconds)]
+-        if now is not None:
+-            now_sec = now.timestamp() if isinstance(now, dt.datetime) else float(now)
+-            args.append(f"{now_sec:.6f}")
+-
+-        await self._client.eval(_RESET_LUA, 1, prefix, *args)
++        now_sec = self._resolve_now_sec(now)
++        window_idx = math.floor(now_sec / policy.window_seconds)
++        curr_key, prev_key, next_key = self.build_window_keys(policy, key, window_idx)
++
++        args: list[Any] = [str(policy.window_seconds), f"{now_sec:.6f}"]
++        await self._client.eval(_RESET_LUA, 3, curr_key, prev_key, next_key, *args)
++
++    async def close(self) -> None:
++        """Close the underlying Valkey client connection if supported."""
++        close_fn = getattr(self._client, "close", None)
++        if callable(close_fn):
++            await close_fn()
+diff --git a/kanban/settings.py b/kanban/settings.py
+index 6072a9fa..d1d154b5 100644
+--- a/kanban/settings.py
++++ b/kanban/settings.py
+@@ -109,6 +109,15 @@ class Settings(BaseSettings):
+             "DATABASE_URL",
+         ),
+     )
++    valkey_url: str | None = Field(
++        default=None,
++        validation_alias=AliasChoices(
++            "VALKEY_URL",
++            "KANBAN_VALKEY_URL",
++            "KB_VALKEY_URL",
++            "valkey_url",
++        ),
++    )
+     trash_retention_days: int = Field(
+         default=30,
+         validation_alias=AliasChoices(
+diff --git a/kanban/tests/security/fakes.py b/kanban/tests/security/fakes.py
+index bf543b5f..0faf3210 100644
+--- a/kanban/tests/security/fakes.py
++++ b/kanban/tests/security/fakes.py
+@@ -32,8 +32,20 @@ class FakeValkey:
+                 self._data.pop(key, None)
+                 self._expires.pop(key, None)
+ 
+-    def _handle_reset(self, prefix: str, script_args: list[object]) -> list[int]:
++    def _handle_reset(self, keys: list[str], script_args: list[object]) -> list[int]:
+         """Emulate Lua reset script clearing sliding-window bucket keys."""
++        if len(keys) >= 3:
++            for explicit_key in keys[:3]:
++                self._data.pop(explicit_key, None)
++                self._expires.pop(explicit_key, None)
++            prefix = keys[0].rsplit(":", 1)[0]
++            for k in list(self._data.keys()):
++                if k.startswith(f"{prefix}:"):
++                    self._data.pop(k, None)
++                    self._expires.pop(k, None)
++            return [1, 0, 0]
++
++        prefix = keys[0] if keys else str(script_args[0])
+         window_s = int(str(script_args[0])) if script_args else 60
+         now_sec = self.get_time()
+         if len(script_args) > 1 and script_args[1]:
+@@ -51,7 +63,7 @@ class FakeValkey:
+                 self._expires.pop(k, None)
+         return [1, 0, 0]
+ 
+-    def _handle_hit(self, prefix: str, script_args: list[object]) -> list[int]:
++    def _handle_hit(self, keys: list[str], script_args: list[object]) -> list[int]:
+         """Emulate Lua sliding-window hit script incrementing bucket and testing threshold."""
+         limit = int(str(script_args[0]))
+         window_s = int(str(script_args[1]))
+@@ -64,8 +76,13 @@ class FakeValkey:
+         self._purge_expired(now_sec)
+ 
+         window_idx = math.floor(now_sec / window_s)
+-        curr_key = f"{prefix}:{window_idx}"
+-        prev_key = f"{prefix}:{window_idx - 1}"
++        if len(keys) >= 2:
++            curr_key = keys[0]
++            prev_key = keys[1]
++        else:
++            prefix = keys[0] if keys else str(script_args[0])
++            curr_key = f"{prefix}:{window_idx}"
++            prev_key = f"{prefix}:{window_idx - 1}"
+ 
+         curr_count = self._data.get(curr_key, 0) + 1
+         self._data[curr_key] = curr_count
+@@ -73,7 +90,7 @@ class FakeValkey:
+             self._expires[curr_key] = now_sec + (window_s * 2)
+ 
+         prev_count = self._data.get(prev_key, 0)
+-        elapsed = now_sec - (window_idx * window_s)
++        elapsed = max(0.0, min(float(window_s), now_sec - (window_idx * window_s)))
+         weight = max(0.0, min(1.0, (window_s - elapsed) / window_s))
+         total = math.floor(prev_count * weight) + curr_count
+ 
+@@ -88,9 +105,7 @@ class FakeValkey:
+         keys: list[str] = [str(args[i]) for i in range(numkeys)]
+         script_args: list[object] = list(args[numkeys:])
+ 
+-        prefix = keys[0] if keys else str(script_args[0])
+-
+         if "DEL" in script and "INCR" not in script:
+-            return self._handle_reset(prefix, script_args)
++            return self._handle_reset(keys, script_args)
+ 
+-        return self._handle_hit(prefix, script_args)
++        return self._handle_hit(keys, script_args)
+diff --git a/kanban/tests/security/test_ratelimit_decorator.py b/kanban/tests/security/test_ratelimit_decorator.py
+index 25850023..d8b713df 100644
+--- a/kanban/tests/security/test_ratelimit_decorator.py
++++ b/kanban/tests/security/test_ratelimit_decorator.py
+@@ -287,16 +287,16 @@ async def test_decorator_default_factory_construction(monkeypatch: pytest.Monkey
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_deferred_valkey_client_eval_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+-    """Verify deferred Valkey placeholder client raises RuntimeError upon eval execution."""
++async def test_concrete_valkey_client_wired_from_url(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify production build_rate_limiter wires concrete AsyncRespValkeyClient from URL."""
+     monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
+-    monkeypatch.setenv("KANBAN_VALKEY_URL", "redis://localhost:6379")
++    monkeypatch.setenv("KANBAN_VALKEY_URL", "redis://user:secret@127.0.0.1:6379/1")
+     limiter = build_rate_limiter()
+     assert isinstance(limiter, ValkeyRateLimiter)
+-
+-    policy = RateLimitPolicy(name="deferred_test", limit=5, window_seconds=60)
+-    with pytest.raises(RuntimeError, match="Concrete Valkey client connection is deferred"):
+-        await limiter.hit(policy, b"0" * 32)
++    assert "secret" not in repr(limiter._client)  # noqa: SLF001
++    assert "user" not in repr(limiter._client)  # noqa: SLF001
++    assert "AsyncRespValkeyClient" in repr(limiter._client)  # noqa: SLF001
++    await limiter.close()
+ 
+ 
+ def test_make_key_resolution_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+diff --git a/kanban/tests/security/test_ratelimit_pg.py b/kanban/tests/security/test_ratelimit_pg.py
+index c7634845..67fd8d79 100644
+--- a/kanban/tests/security/test_ratelimit_pg.py
++++ b/kanban/tests/security/test_ratelimit_pg.py
+@@ -231,23 +231,37 @@ async def test_pg_constructor_and_engine_paths(db_session: AsyncSession) -> None
+     dsn = f"postgresql+asyncpg://{user}@/{db_name}?host={socket_dir}"
+     lim3 = PgRateLimiter(dsn)
+     key3 = make_key(policy, "ctor_user_3", session_hmac_key=b"3" * 32)
+-    dec3 = await lim3.hit(policy, key3)
+-    assert dec3.allowed is True
+-    await lim3.reset(policy, key3)
++    try:
++        dec3 = await lim3.hit(policy, key3)
++        assert dec3.allowed is True
++        await lim3.reset(policy, key3)
++    finally:
++        await lim3.close()
+ 
+ 
+ def test_pg_rate_limiter_get_engine_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+-    """Verify _get_engine resolution with and without DATABASE_URL."""
++    """Verify _get_engine resolution for KANBAN_DATABASE_URL, KB_DATABASE_URL, and fail-closed."""
+     # 1. With KANBAN_DATABASE_URL
+     dsn = "postgresql+asyncpg://kanban_test@/postgres?host=/tmp"
+     monkeypatch.setenv("KANBAN_DATABASE_URL", dsn)
++    monkeypatch.delenv("KB_DATABASE_URL", raising=False)
++    monkeypatch.delenv("DATABASE_URL", raising=False)
+     lim1 = PgRateLimiter()
+     eng1 = lim1._get_engine()  # noqa: SLF001
+     assert eng1 is not None
+ 
+-    # 2. Without env var (defaults to socket_dir)
++    # 2. With KB_DATABASE_URL only
++    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
++    monkeypatch.setenv("KB_DATABASE_URL", dsn)
++    lim_kb = PgRateLimiter()
++    eng_kb = lim_kb._get_engine()  # noqa: SLF001
++    assert eng_kb is not None
++
++    # 3. Without any database URL in production -> fail closed (no /tmp/kb-pgsock fallback)
+     monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
++    monkeypatch.delenv("KB_DATABASE_URL", raising=False)
+     monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
+     lim2 = PgRateLimiter()
+-    eng2 = lim2._get_engine()  # noqa: SLF001
+-    assert eng2 is not None
++    with pytest.raises(RuntimeError, match="implicit /tmp/kb-pgsock fallback is disabled"):
++        lim2._get_engine()  # noqa: SLF001
+diff --git a/kanban/tests/security/test_sec_perim_002.py b/kanban/tests/security/test_sec_perim_002.py
+new file mode 100644
+index 00000000..df223cb1
+--- /dev/null
++++ b/kanban/tests/security/test_sec_perim_002.py
+@@ -0,0 +1,678 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & security boundary tests for KAN-725 / SEC-PERIM-002 (CWE-400)."""
++
++from __future__ import annotations
++
++import asyncio
++import binascii
++import contextlib
++import datetime as dt
++import ipaddress
++import math
++import ssl
++from pathlib import Path
++from typing import TYPE_CHECKING
++from unittest.mock import MagicMock, patch
++
++import pytest
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import rsa
++from cryptography.x509.oid import NameOID
++from fastapi import Depends, FastAPI
++from httpx import ASGITransport, AsyncClient
++from sqlalchemy.ext.asyncio import create_async_engine
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++from kanban.api.problems import ProblemException, problem_exception_handler
++from kanban.app import lifespan
++from kanban.security.ratelimit.base import RateLimitPolicy, make_key
++from kanban.security.ratelimit.decorator import build_rate_limiter, rate_limited
++from kanban.security.ratelimit.pg import PgRateLimiter
++from kanban.security.ratelimit.valkey import (
++    AsyncRespValkeyClient,
++    ValkeyClientError,
++    ValkeyRateLimiter,
++    ValkeyResponseError,
++    build_valkey_client,
++    valkey_hash_slot,
++)
++from kanban.settings import Settings
++from kanban.tests.security.fakes import FakeValkey
++
++
++def _compute_redis_crc16(key: str) -> int:
++    """Compute reference Redis/Valkey CRC16-CCITT cluster hash slot."""
++    s = key.find("{")
++    if s != -1:
++        e = key.find("}", s + 1)
++        if e != -1 and e != s + 1:
++            key = key[s + 1 : e]
++    return binascii.crc_hqx(key.encode("utf-8"), 0) % 16384
++
++
++def _write_self_signed_cert(cert_dir: Path) -> tuple[Path, Path]:
++    """Generate a throwaway localhost TLS cert/key pair inside tmp_path for testing."""
++    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
++    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
++    now = dt.datetime.now(dt.UTC)
++    cert = (
++        x509.CertificateBuilder()
++        .subject_name(subject)
++        .issuer_name(issuer)
++        .public_key(private_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(minutes=5))
++        .not_valid_after(now + dt.timedelta(hours=1))
++        .add_extension(
++            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
++            critical=False,
++        )
++        .sign(private_key, hashes.SHA256())
++    )
++    cert_path = cert_dir / "valkey.crt"
++    key_path = cert_dir / "valkey.key"
++    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
++    key_path.write_bytes(
++        private_key.private_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PrivateFormat.TraditionalOpenSSL,
++            encryption_algorithm=serialization.NoEncryption(),
++        )
++    )
++    return cert_path, key_path
++
++
++class _MiniRespValkeyServer:
++    """In-process async RESP2 server enforcing Cluster hash slots, AUTH, SELECT, and EVAL."""
++
++    def __init__(
++        self,
++        *,
++        expected_auth: tuple[str, ...] | None = None,
++        ssl_context: ssl.SSLContext | None = None,
++    ) -> None:
++        self.expected_auth = expected_auth
++        self.ssl_context = ssl_context
++        self.server: asyncio.AbstractServer | None = None
++        self.port: int = 0
++        self.eval_calls: list[tuple[str, list[str], list[str]]] = []
++        self.auth_calls: list[tuple[str, ...]] = []
++        self.selected_dbs: list[int] = []
++        self.counts: dict[int, dict[str, int]] = {}
++        self.drop_next_eval = False
++        self.raw_override: bytes | None = None
++
++    async def start(self) -> int:
++        self.server = await asyncio.start_server(
++            self._handle_client,
++            host="127.0.0.1",
++            port=0,
++            ssl=self.ssl_context,
++        )
++        sockets = self.server.sockets
++        assert sockets
++        self.port = int(sockets[0].getsockname()[1])
++        return self.port
++
++    async def stop(self) -> None:
++        if self.server is not None:
++            self.server.close()
++            await self.server.wait_closed()
++            self.server = None
++
++    @staticmethod
++    async def _read_command(reader: asyncio.StreamReader) -> list[str] | None:
++        header = await reader.readline()
++        if not header:
++            return None
++        assert header.startswith(b"*")
++        argc = int(header[1:-2].decode("ascii"))
++        args: list[str] = []
++        for _ in range(argc):
++            bulk_hdr = await reader.readline()
++            assert bulk_hdr.startswith(b"$")
++            length = int(bulk_hdr[1:-2].decode("ascii"))
++            data = await reader.readexactly(length)
++            crlf = await reader.readexactly(2)
++            assert crlf == b"\r\n"
++            args.append(data.decode("utf-8"))
++        return args
++
++    def _execute_eval(self, cmd: list[str], current_db: int) -> bytes | None:
++        if self.drop_next_eval:
++            self.drop_next_eval = False
++            return None
++
++        script = cmd[1]
++        numkeys = int(cmd[2])
++        keys = cmd[3 : 3 + numkeys]
++        argv = cmd[3 + numkeys :]
++        self.eval_calls.append((script, keys, argv))
++
++        slots = {_compute_redis_crc16(k) for k in keys}
++        if len(slots) > 1:
++            return b"-CROSSSLOT Keys in request don't hash to the same slot\r\n"
++
++        db_map = self.counts.setdefault(current_db, {})
++        if "DEL" in script and "INCR" not in script:
++            for k in keys:
++                db_map.pop(k, None)
++            return b"*3\r\n:1\r\n:0\r\n:0\r\n"
++
++        curr_key, prev_key = keys[0], keys[1]
++        limit = int(argv[0])
++        window_s = int(argv[1])
++        now_sec = float(argv[2])
++        window_idx = math.floor(now_sec / window_s)
++        elapsed = now_sec - (window_idx * window_s)
++        weight = max(0.0, min(1.0, (window_s - elapsed) / window_s))
++
++        curr_count = db_map.get(curr_key, 0)
++        prev_count = db_map.get(prev_key, 0)
++        if math.floor((prev_count * weight) + curr_count) >= limit:
++            retry_after = max(1, math.ceil(window_s - elapsed))
++            return f"*3\r\n:0\r\n:0\r\n:{retry_after}\r\n".encode("ascii")
++
++        curr_count += 1
++        db_map[curr_key] = curr_count
++        new_est = math.floor((prev_count * weight) + curr_count)
++        rem = max(0, limit - new_est)
++        return f"*3\r\n:1\r\n:{rem}\r\n:0\r\n".encode("ascii")
++
++    def _dispatch_command(self, cmd: list[str], current_db: int) -> tuple[bytes | None, int]:
++        if self.raw_override is not None:
++            raw = self.raw_override
++            self.raw_override = None
++            return raw, current_db
++
++        op = cmd[0].upper()
++        reply: bytes | None
++        if op == "PING":
++            reply = b"+PONG\r\n"
++        elif op == "AUTH":
++            creds = tuple(cmd[1:])
++            self.auth_calls.append(creds)
++            bad_auth = self.expected_auth is not None and creds != self.expected_auth
++            reply = b"-WRONGPASS invalid username-password pair\r\n" if bad_auth else b"+OK\r\n"
++        elif op == "SELECT":
++            current_db = int(cmd[1])
++            self.selected_dbs.append(current_db)
++            reply = b"+OK\r\n"
++        elif op == "EVAL":
++            reply = self._execute_eval(cmd, current_db)
++        else:
++            reply = f"-ERR unsupported command {op}\r\n".encode("ascii")
++        return reply, current_db
++
++    async def _handle_client(
++        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
++    ) -> None:
++        current_db = 0
++        try:
++            with contextlib.suppress(OSError, asyncio.IncompleteReadError, AssertionError):
++                while True:
++                    cmd = await self._read_command(reader)
++                    if cmd is None:
++                        break
++                    resp, current_db = self._dispatch_command(cmd, current_db)
++                    if resp is None:
++                        writer.close()
++                        break
++                    writer.write(resp)
++                    await writer.drain()
++        finally:
++            writer.close()
++            with contextlib.suppress(Exception):
++                await writer.wait_closed()
++
++
++# ---------------------------------------------------------------------------
++# Test 1: Authorized Happy-Path Non-Regression (Live RESP2 + Lifespan Singleton)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_perim_002_happy_path_live_valkey_and_lifespan_singleton(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Authorized requests work end-to-end with concrete Valkey client and lifespan singleton."""
++    server = _MiniRespValkeyServer(expected_auth=("ratelimit-user", "p@ss#123"))
++    port = await server.start()
++    try:
++        monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
++        monkeypatch.delenv("KANBAN_VALKEY_URL", raising=False)
++        monkeypatch.delenv("KB_VALKEY_URL", raising=False)
++        monkeypatch.setenv(
++            "VALKEY_URL",
++            f"valkey://ratelimit-user:p%40ss%23123@127.0.0.1:{port}/2",
++        )
++
++        app = FastAPI(lifespan=lifespan)
++        app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
++        app.state.settings = Settings(
++            deployment_mode="production",
++            database_url="",
++            valkey_url=f"valkey://ratelimit-user:p%40ss%23123@127.0.0.1:{port}/2",
++        )
++
++        policy = RateLimitPolicy(name="sec_perim_happy", limit=3, window_seconds=60)
++        dep = rate_limited(
++            policy=policy,
++            key_func=lambda _req: ["happy_principal"],
++            session_hmac_key=b"h" * 32,
++        )
++
++        @app.get("/api/v1/happy-rl", dependencies=[Depends(dep)])
++        async def happy_route() -> dict[str, str]:
++            return {"ok": "yes"}
++
++        async with lifespan(app):
++            rl = app.state.rate_limiter
++            assert isinstance(rl, ValkeyRateLimiter)
++            assert isinstance(rl._client, AsyncRespValkeyClient)  # noqa: SLF001
++
++            async with AsyncClient(
++                transport=ASGITransport(app=app),
++                base_url="https://kanban.example",
++            ) as client:
++                for _ in range(3):
++                    resp = await client.get("/api/v1/happy-rl")
++                    assert resp.status_code == 200
++                denied = await client.get("/api/v1/happy-rl")
++                assert denied.status_code == 429
++                assert int(denied.headers["Retry-After"]) >= 1
++
++            # Verify AUTH and DB 2 SELECT happened over the wire
++            assert server.auth_calls == [("ratelimit-user", "p@ss#123")]
++            assert server.selected_dbs == [2]
++
++            # Reset clears buckets cleanly
++            key = make_key(policy, "happy_principal", session_hmac_key=b"h" * 32)
++            await rl.reset(policy, key)
++            after_reset = await rl.hit(policy, key)
++            assert after_reset.allowed is True
++            assert after_reset.remaining == 2
++    finally:
++        await server.stop()
++
++
++@pytest.mark.asyncio
++async def test_sec_perim_002_lifespan_reuses_shared_pg_engine(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Standalone lifespan wires PgRateLimiter reusing pre-existing app.state.engine."""
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.delenv("VALKEY_URL", raising=False)
++    monkeypatch.delenv("KANBAN_VALKEY_URL", raising=False)
++    monkeypatch.delenv("KB_VALKEY_URL", raising=False)
++
++    shared_engine = create_async_engine("postgresql+asyncpg://kanban_test@/postgres?host=/tmp")
++    app = FastAPI(lifespan=lifespan)
++    app.state.settings = Settings(deployment_mode="standalone", database_url="")
++    app.state.engine = shared_engine
++
++    try:
++        async with lifespan(app):
++            rl = app.state.rate_limiter
++            assert isinstance(rl, PgRateLimiter)
++            assert rl._engine is shared_engine  # noqa: SLF001
++            assert rl._owns_engine is False  # noqa: SLF001
++    finally:
++        await shared_engine.dispose()
++
++
++# ---------------------------------------------------------------------------
++# Test 2: Exploit / Security Boundary Validation (CROSSSLOT, DoS, /tmp/kb-pgsock)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_perim_002_cluster_hash_tags_and_no_503_deferred_dos(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify hash-tagged KEYS eliminate Cluster CROSSSLOT and production URL never 503-stub."""
++    server = _MiniRespValkeyServer()
++    port = await server.start()
++    try:
++        monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
++        monkeypatch.setenv("VALKEY_URL", f"redis://127.0.0.1:{port}/0")
++
++        limiter = build_rate_limiter()
++        assert isinstance(limiter, ValkeyRateLimiter)
++        policy = RateLimitPolicy(name="cluster_slot_pol", limit=5, window_seconds=60)
++        key = make_key(policy, "cluster_subject", session_hmac_key=b"x" * 32)
++
++        # Cross window boundary explicitly: window N and window N+1
++        t_w1 = 1794480010.0
++        t_w2 = 1794480070.0
++        dec1 = await limiter.hit(policy, key, now=t_w1)
++        dec2 = await limiter.hit(policy, key, now=t_w2)
++        assert dec1.allowed is True
++        assert dec2.allowed is True
++
++        assert len(server.eval_calls) == 2
++        for _script, keys, _argv in server.eval_calls:
++            assert len(keys) == 2
++            curr_k, prev_k = keys
++            assert f"{{{policy.name}:{key.hex()}}}" in curr_k
++            assert f"{{{policy.name}:{key.hex()}}}" in prev_k
++            assert valkey_hash_slot(curr_k) == valkey_hash_slot(prev_k)
++
++        await limiter.reset(policy, key, now=t_w2)
++        reset_script, reset_keys, _ = server.eval_calls[-1]
++        assert "DEL" in reset_script
++        assert len(reset_keys) == 3
++        assert len({valkey_hash_slot(k) for k in reset_keys}) == 1
++        assert valkey_hash_slot("kb:rl:{}:{empty}") == _compute_redis_crc16("kb:rl:{}:{empty}")
++        assert valkey_hash_slot("kb:rl:no_tag:123") == _compute_redis_crc16("kb:rl:no_tag:123")
++
++        await limiter.close()
++    finally:
++        await server.stop()
++
++
++def test_sec_perim_002_pg_kb_database_url_and_no_tmp_pgsock_in_production(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify KB_DATABASE_URL resolution and zero /tmp/kb-pgsock fallback in production."""
++    pg_source = Path(
++        "kanban/security/ratelimit/pg.py",
++    ).read_text(encoding="utf-8")
++    assert "/tmp/kb-pgsock" not in pg_source.replace(
++        "implicit /tmp/kb-pgsock fallback is disabled", ""
++    )
++
++    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.setenv("KB_DATABASE_URL", "postgresql+asyncpg://kb_user:pw@localhost/kb_db")
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "production")
++
++    limiter = PgRateLimiter()
++    engine = limiter._get_engine()  # noqa: SLF001
++    assert engine.url.database == "kb_db"
++    assert engine.url.username == "kb_user"
++
++    # Production without DB URL MUST fail closed even if KB_TEST_PGHOST is set
++    monkeypatch.delenv("KB_DATABASE_URL", raising=False)
++    monkeypatch.setenv("KB_TEST_PGHOST", "/tmp/custom-pg-sock")
++    prod_limiter = PgRateLimiter()
++    with pytest.raises(RuntimeError, match="implicit /tmp/kb-pgsock fallback is disabled"):
++        prod_limiter._get_engine()  # noqa: SLF001
++
++    # Standalone without KB_TEST_PGHOST also fails closed cleanly (no /tmp/kb-pgsock invention)
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
++    standalone_no_env = PgRateLimiter()
++    with pytest.raises(RuntimeError, match="implicit /tmp/kb-pgsock fallback is disabled"):
++        standalone_no_env._get_engine()  # noqa: SLF001
++
++    # Standalone WITH explicit KB_TEST_PGHOST uses that explicit socket dir
++    monkeypatch.setenv("KB_TEST_PGHOST", "/run/kanban-test-pg")
++    standalone_with_sock = PgRateLimiter()
++    sock_engine = standalone_with_sock._get_engine()  # noqa: SLF001
++    assert sock_engine.url.query.get("host") == "/run/kanban-test-pg"
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_perim_002_unreachable_valkey_fail_closed_and_open() -> None:
++    """Unreachable Valkey endpoint fails closed (503) or open (200) according to policy."""
++    # Bind and close an ephemeral port so connection refuses immediately
++    srv = await asyncio.start_server(lambda _r, _w: None, host="127.0.0.1", port=0)
++    dead_port = int(srv.sockets[0].getsockname()[1])
++    srv.close()
++    await srv.wait_closed()
++
++    closed_policy = RateLimitPolicy(
++        name="vk_closed", limit=5, window_seconds=60, fail_mode="closed"
++    )
++    open_policy = RateLimitPolicy(name="vk_open", limit=5, window_seconds=60, fail_mode="open")
++    limiter = ValkeyRateLimiter(
++        build_valkey_client(f"valkey://127.0.0.1:{dead_port}", connect_timeout=0.3)
++    )
++
++    app = FastAPI()
++    app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
++    app.state.rate_limiter = limiter
++
++    dep_closed = rate_limited(closed_policy, lambda _r: ["sub"], session_hmac_key=b"f" * 32)
++    dep_open = rate_limited(open_policy, lambda _r: ["sub"], session_hmac_key=b"f" * 32)
++
++    @app.get("/closed", dependencies=[Depends(dep_closed)])
++    async def closed_ep() -> dict[str, str]:
++        return {"ok": "closed"}
++
++    @app.get("/open", dependencies=[Depends(dep_open)])
++    async def open_ep() -> dict[str, str]:
++        return {"ok": "open"}
++
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        r_closed = await client.get("/closed")
++        assert r_closed.status_code == 503
++        r_open = await client.get("/open")
++        assert r_open.status_code == 200
++
++
++# ---------------------------------------------------------------------------
++# Test 3: Environment, Mode Parity, TLS (valkeys://), and RESP Error Handling
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_perim_002_tls_and_resp_protocol_validation(tmp_path: Path) -> None:
++    """Verify valkeys:// TLS round-trip, URL validation errors, and RESP parser guards."""
++    cert_path, key_path = _write_self_signed_cert(tmp_path)
++    srv_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
++    srv_ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
++
++    cli_ctx = ssl.create_default_context(cafile=str(cert_path))
++
++    server = _MiniRespValkeyServer(expected_auth=("tls_pw",), ssl_context=srv_ctx)
++    port = await server.start()
++    try:
++        client = build_valkey_client(
++            f"valkeys://:tls_pw@127.0.0.1:{port}",
++            ssl_context=cli_ctx,
++        )
++        assert await client.ping() == "PONG"
++        assert "tls_pw" not in repr(client)
++        assert "valkeys://" in repr(client)
++
++        limiter = ValkeyRateLimiter(client)
++        policy = RateLimitPolicy(name="tls_pol", limit=2, window_seconds=60)
++        key = make_key(policy, "tls_user", session_hmac_key=b"t" * 32)
++        dec = await limiter.hit(policy, key)
++        assert dec.allowed is True
++        assert dec.remaining == 1
++
++        # Simulate server returning non-list RESP or protocol error
++        server.raw_override = b"+UNEXPECTED_STR\r\n"
++        with pytest.raises(ValkeyClientError, match="Unexpected EVAL response"):
++            await client.eval("return {}", 0)
++
++        server.raw_override = b"-ERR simulated failure\r\n"
++        with pytest.raises(ValkeyResponseError, match="simulated failure"):
++            await client.ping()
++
++        await client.aclose()
++    finally:
++        await server.stop()
++
++    # URL validation checks
++    with pytest.raises(ValueError, match="Unsupported Valkey URL scheme"):
++        build_valkey_client("http://127.0.0.1:6379")
++    with pytest.raises(ValueError, match="hostname"):
++        build_valkey_client("valkey://")
++    with pytest.raises(ValueError, match="port out of range"):
++        build_valkey_client("valkey://127.0.0.1:0")
++    with pytest.raises(ValueError, match="database index"):
++        build_valkey_client("valkey://127.0.0.1:6379/notanumber")
++
++    # Default TLS context creation when ssl_context not explicitly provided
++    tls_default_client = build_valkey_client("rediss://cache.example.internal:6380/0")
++    assert tls_default_client._ssl_context is not None  # noqa: SLF001
++
++    # Stale key validation on ValkeyRateLimiter
++    vk_fake = ValkeyRateLimiter(FakeValkey())
++    with pytest.raises(ValueError, match="must be exactly 32 bytes"):
++        vk_fake.build_window_keys(RateLimitPolicy(name="badk", limit=1, window_seconds=60), b"1", 0)
++    await vk_fake.close()  # safe no-op on client without close()
++
++
++@pytest.mark.asyncio
++async def test_sec_perim_002_resp_reader_edge_cases() -> None:
++    """Exercise RESP2 parser scalar, array, null, and malformed-frame rejection paths."""
++
++    async def _parse_bytes(raw: bytes) -> object:
++        reader = asyncio.StreamReader()
++        reader.feed_data(raw)
++        reader.feed_eof()
++        return await AsyncRespValkeyClient._read_resp(reader)  # noqa: SLF001
++
++    assert await _parse_bytes(b"$5\r\nhello\r\n") == "hello"
++    assert await _parse_bytes(b"$-1\r\n") is None
++    assert await _parse_bytes(b"*-1\r\n") is None
++    assert await _parse_bytes(b":42\r\n") == 42
++
++    with pytest.raises(ValkeyClientError, match="closed unexpectedly"):
++        await _parse_bytes(b"+TRUNCATED")
++    with pytest.raises(ValkeyClientError, match="Empty RESP frame"):
++        await _parse_bytes(b"\r\n")
++    with pytest.raises(ValkeyClientError, match="Invalid RESP bulk string length"):
++        await _parse_bytes(b"$-5\r\n")
++    with pytest.raises(ValkeyClientError, match="Malformed RESP bulk string terminator"):
++        await _parse_bytes(b"$2\r\nok!!")
++    with pytest.raises(ValkeyClientError, match="Invalid RESP array length"):
++        await _parse_bytes(b"*-5\r\n")
++    with pytest.raises(ValkeyClientError, match="Unsupported RESP frame prefix"):
++        await _parse_bytes(b"%1\r\n")
++    with pytest.raises(ValkeyClientError, match="Exceeded maximum RESP nesting depth"):
++        await _parse_bytes(b"*1\r\n" * 10 + b":1\r\n")
++
++
++def test_sec_perim_002_settings_and_env_parity(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify Settings.valkey_url and build_rate_limiter mode selection parity."""
++    monkeypatch.setenv("VALKEY_URL", "valkey://env-valkey:6379/1")
++    settings = Settings(deployment_mode="production")
++    assert settings.valkey_url == "valkey://env-valkey:6379/1"
++
++    lim_prod = build_rate_limiter(settings)
++    assert isinstance(lim_prod, ValkeyRateLimiter)
++
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "standalone")
++    lim_standalone = build_rate_limiter("standalone")
++    assert isinstance(lim_standalone, PgRateLimiter)
++
++
++# ---------------------------------------------------------------------------
++# Test 4: Concurrency, Singleton Caching, Stale-EOF Retry, and Resource Disposal
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_perim_002_decorator_singleton_caching(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify rate_limited caches singleton rate limiter per app with zero engine leaks."""
++    monkeypatch.setenv("KANBAN_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_DATABASE_URL", "postgresql+asyncpg://kb@/kb?host=/tmp")
++    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.delenv("VALKEY_URL", raising=False)
++    monkeypatch.delenv("KANBAN_VALKEY_URL", raising=False)
++    monkeypatch.delenv("KB_VALKEY_URL", raising=False)
++
++    created_engines: list[AsyncEngine] = []
++    real_create_engine = create_async_engine
++
++    def _tracking_create_engine(*args: object, **kwargs: object) -> AsyncEngine:
++        eng = real_create_engine(*args, **kwargs)  # type: ignore[arg-type]
++        created_engines.append(eng)
++        return eng
++
++    app = FastAPI()
++    policy = RateLimitPolicy(name="singleton_cache", limit=100, window_seconds=60, fail_mode="open")
++    dep = rate_limited(policy, lambda _req: ["same"], session_hmac_key=b"c" * 32)
++
++    @app.get("/cached-rl", dependencies=[Depends(dep)])
++    async def cached_route() -> dict[str, str]:
++        return {"ok": "cached"}
++
++    try:
++        with patch(
++            "kanban.security.ratelimit.pg.create_async_engine",
++            side_effect=_tracking_create_engine,
++        ):
++            async with AsyncClient(
++                transport=ASGITransport(app=app),
++                base_url="http://testserver",
++            ) as client:
++                responses = await asyncio.gather(*(client.get("/cached-rl") for _ in range(25)))
++                assert all(r.status_code == 200 for r in responses)
++                assert app.state.rate_limiter is not None
++                assert len(created_engines) <= 1
++    finally:
++        rl = getattr(app.state, "rate_limiter", None)
++        if isinstance(rl, PgRateLimiter):
++            await rl.close()
++
++    # Verify singleton reuse when session_factory is pre-set and session_hmac_key is absent
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KB_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    sf_engine = create_async_engine("postgresql+asyncpg://kb@/kb?host=/tmp")
++    sf_app = FastAPI()
++    sf_app.state.settings = Settings(deployment_mode="standalone", database_url="")
++    sf_app.state.session_factory = MagicMock(engine=sf_engine)
++    sf_dep = rate_limited(
++        RateLimitPolicy(name="sf_cache", limit=10, window_seconds=60, fail_mode="open"),
++        lambda _req: ["sf_sub"],
++    )
++
++    @sf_app.get("/sf-cached", dependencies=[Depends(sf_dep)])
++    async def sf_route() -> dict[str, str]:
++        return {"ok": "sf"}
++
++    try:
++        async with AsyncClient(transport=ASGITransport(app=sf_app), base_url="http://t") as client:
++            r = await client.get("/sf-cached")
++            assert r.status_code == 200
++            assert isinstance(sf_app.state.rate_limiter, PgRateLimiter)
++            assert sf_app.state.rate_limiter._engine is sf_engine  # noqa: SLF001
++    finally:
++        await sf_engine.dispose()
++
++
++@pytest.mark.enable_socket
++@pytest.mark.asyncio
++async def test_sec_perim_002_valkey_concurrency_and_reconnect() -> None:
++    """Verify concurrent RESP2 lock serialization and stale-EOF reconnect recovery."""
++    server = _MiniRespValkeyServer()
++    port = await server.start()
++    try:
++        vk_client = build_valkey_client(f"valkey://127.0.0.1:{port}")
++        vk_limiter = ValkeyRateLimiter(vk_client)
++        burst_policy = RateLimitPolicy(name="burst_resp", limit=5, window_seconds=60)
++        key = make_key(burst_policy, "burst_user", session_hmac_key=b"b" * 32)
++        fixed_ts = 1794480015.0
++
++        decisions = await asyncio.gather(
++            *(vk_limiter.hit(burst_policy, key, now=fixed_ts) for _ in range(20))
++        )
++        assert sum(1 for d in decisions if d.allowed) == 5
++        assert sum(1 for d in decisions if not d.allowed) == 15
++
++        server.drop_next_eval = True
++        dec_after_eof = await vk_limiter.hit(burst_policy, key, now=fixed_ts + 120.0)
++        assert dec_after_eof.allowed is True
++        await vk_limiter.close()
++    finally:
++        await server.stop()

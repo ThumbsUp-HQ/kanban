@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import time
+import uuid
 from collections import defaultdict
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -13,6 +14,7 @@ from database.outbox.broker import OutboxEnvelope, RealtimeBroker, topic_matches
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
+    from uuid import UUID
 
 logger = logging.getLogger("database.outbox.valkey_broker")
 
@@ -59,32 +61,26 @@ class ValkeyBroker(RealtimeBroker):
         *,
         stream_name: str = DEFAULT_STREAM,
         pubsub_prefix: str = DEFAULT_PUBSUB_PREFIX,
+        stream_poll_block_ms: int = 50,
     ) -> None:
         """Initialize broker with stream client, target stream, and pubsub prefix."""
         self._client = client
         self._stream_name = stream_name
         self._pubsub_prefix = pubsub_prefix
+        self._stream_poll_block_ms = stream_poll_block_ms
+        self._instance_id = uuid.uuid4().hex
         self._subscribers: dict[asyncio.Queue[OutboxEnvelope | None], str] = {}
+        self._subscriber_workspaces: dict[asyncio.Queue[OutboxEnvelope | None], UUID | None] = {}
+        self._stream_reader_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._closed = False
 
-    async def publish(self, event: OutboxEnvelope) -> None:
-        """Publish an OutboxEnvelope to Valkey Stream and PubSub channel."""
-        if self._closed:
-            msg = "Broker is closed"
-            raise RuntimeError(msg)
-
-        wire_json = event.to_wire_json()
-        await self._client.xadd(
-            self._stream_name,
-            {"event": wire_json, "topic": event.topic},
-            maxlen=100_000,
-        )
-        channel = f"{self._pubsub_prefix}{event.topic}"
-        await self._client.publish(channel, wire_json)
-
-        # Dispatch to active local subscribers
+    def _dispatch_local(self, event: OutboxEnvelope) -> None:
+        """Dispatch an envelope to matching in-process subscribers respecting workspace_id."""
         for queue, pattern in list(self._subscribers.items()):
+            target_ws = self._subscriber_workspaces.get(queue)
+            if target_ws is not None and event.workspace_id != target_ws:
+                continue
             if topic_matches(pattern, event.topic):
                 if queue.full():
                     with contextlib.suppress(asyncio.QueueEmpty):
@@ -96,15 +92,83 @@ class ValkeyBroker(RealtimeBroker):
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(event)
 
-    async def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
-        """Subscribe to envelopes matching the topic pattern."""
+    async def _stream_reader_loop(self) -> None:
+        """Poll Valkey Stream for envelopes published by peer replicas."""
+        last_id = "0"
+        while not self._closed:
+            try:
+                streams = await self._client.xread(
+                    {self._stream_name: last_id},
+                    count=100,
+                    block_ms=self._stream_poll_block_ms,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Valkey stream xread error: %s", exc, exc_info=True)
+                await asyncio.sleep(0.05)
+                continue
+
+            for _stream_name, entries in streams:
+                for entry_id, fields in entries:
+                    last_id = entry_id
+                    if fields.get("broker_id") == self._instance_id:
+                        continue
+                    raw_event = fields.get("event")
+                    if not raw_event:
+                        continue
+                    try:
+                        envelope = OutboxEnvelope.from_wire_json(raw_event)
+                    except Exception:
+                        logger.warning(
+                            "Failed to deserialize Valkey stream envelope %s",
+                            entry_id,
+                            exc_info=True,
+                        )
+                        continue
+                    self._dispatch_local(envelope)
+
+    def _ensure_stream_reader_locked(self) -> None:
+        """Start background Valkey Stream reader task if not running (caller holds self._lock)."""
+        if self._stream_reader_task is None or self._stream_reader_task.done():
+            self._stream_reader_task = asyncio.create_task(self._stream_reader_loop())
+
+    async def publish(self, event: OutboxEnvelope) -> None:
+        """Publish an OutboxEnvelope to Valkey Stream and PubSub channel."""
         if self._closed:
             msg = "Broker is closed"
             raise RuntimeError(msg)
 
+        wire_json = event.to_wire_json()
+        await self._client.xadd(
+            self._stream_name,
+            {
+                "broker_id": self._instance_id,
+                "event": wire_json,
+                "topic": event.topic,
+                "workspace_id": str(event.workspace_id),
+            },
+            maxlen=100_000,
+        )
+        channel = f"{self._pubsub_prefix}{event.topic}"
+        await self._client.publish(channel, wire_json)
+
+        self._dispatch_local(event)
+
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
+        """Subscribe to envelopes matching topic_pattern and optional workspace_id."""
         queue: asyncio.Queue[OutboxEnvelope | None] = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
         async with self._lock:
+            if self._closed:
+                msg = "Broker is closed"
+                raise RuntimeError(msg)
             self._subscribers[queue] = topic_pattern
+            self._subscriber_workspaces[queue] = workspace_id
+            self._ensure_stream_reader_locked()
 
         try:
             while not self._closed:
@@ -115,18 +179,28 @@ class ValkeyBroker(RealtimeBroker):
         finally:
             async with self._lock:
                 self._subscribers.pop(queue, None)
+                self._subscriber_workspaces.pop(queue, None)
 
     async def close(self) -> None:
-        """Close broker and wake pending subscriber loops."""
+        """Close broker, stop stream reader task, and wake pending subscriber loops."""
+        reader_task: asyncio.Task[None] | None = None
         async with self._lock:
             if self._closed:
                 return
             self._closed = True
+            reader_task = self._stream_reader_task
+            self._stream_reader_task = None
 
             for queue in list(self._subscribers.keys()):
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(None)
             self._subscribers.clear()
+            self._subscriber_workspaces.clear()
+
+        if reader_task is not None and not reader_task.done():
+            reader_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader_task
 
 
 class FakeValkeyStreamClient:
