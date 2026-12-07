@@ -315,14 +315,25 @@ async def _resolve_target_entity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         canonical_key = entity.name
 
     elif target_kind == "module":
+        # Resolve via objects spine first; allow_project_delete is set only after DELETE auth
+        mod_obj_stmt = select(ObjectRecord).where(
+            ObjectRecord.object_type == "module",
+            ObjectRecord.workspace_id == caller.workspace_id,
+        )
         if parsed_uuid is not None:
-            stmt_mod = select(Module).where(
-                Module.id == parsed_uuid, Module.workspace_id == caller.workspace_id
-            )
+            mod_obj_stmt = mod_obj_stmt.where(ObjectRecord.id == parsed_uuid)
         else:
-            stmt_mod = select(Module).where(
-                Module.name == ref, Module.workspace_id == caller.workspace_id
+            mod_obj_stmt = mod_obj_stmt.where(
+                (ObjectRecord.display_title == ref) | (ObjectRecord.canonical_key == ref)
             )
+        mod_obj = (await session.execute(mod_obj_stmt)).scalar_one_or_none()
+        if mod_obj is None:
+            not_found()
+        await require_capability(session, caller, mod_obj.id, Capability.DELETE)
+        await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+        stmt_mod = select(Module).where(
+            Module.id == mod_obj.id, Module.workspace_id == caller.workspace_id
+        )
         if for_update:
             stmt_mod = stmt_mod.with_for_update()
         entity = (await session.execute(stmt_mod)).scalar_one_or_none()
@@ -365,6 +376,48 @@ async def _resolve_target_entity(  # noqa: C901, PLR0912, PLR0913, PLR0915
     return entity, obj, canonical_key
 
 
+async def _collect_project_descendant_ids(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+) -> tuple[
+    list[uuid.UUID],
+    list[uuid.UUID],
+    list[uuid.UUID],
+    list[uuid.UUID],
+    list[uuid.UUID],
+    list[uuid.UUID],
+    list[uuid.UUID],
+]:
+    """Collect all descendant object IDs belonging to a project by child type."""
+    issues_res = await session.execute(select(Issue.id).where(Issue.project_id == project_id))
+    project_issue_ids = list(issues_res.scalars().all())
+    docs_res = await session.execute(select(Doc.id).where(Doc.project_id == project_id))
+    project_doc_ids = list(docs_res.scalars().all())
+    pages_res = await session.execute(
+        select(Page.id).where(Page.doc_id.in_(project_doc_ids))
+        if project_doc_ids
+        else select(Page.id).where(text("false"))
+    )
+    project_page_ids = list(pages_res.scalars().all())
+    stickies_res = await session.execute(select(Sticky.id).where(Sticky.project_id == project_id))
+    project_sticky_ids = list(stickies_res.scalars().all())
+    cycles_res = await session.execute(select(Cycle.id).where(Cycle.project_id == project_id))
+    project_cycle_ids = list(cycles_res.scalars().all())
+    modules_res = await session.execute(select(Module.id).where(Module.project_id == project_id))
+    project_module_ids = list(modules_res.scalars().all())
+    views_res = await session.execute(select(View.id).where(View.project_id == project_id))
+    project_view_ids = list(views_res.scalars().all())
+    return (
+        project_issue_ids,
+        project_doc_ids,
+        project_page_ids,
+        project_sticky_ids,
+        project_cycle_ids,
+        project_module_ids,
+        project_view_ids,
+    )
+
+
 async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
@@ -397,7 +450,6 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
             detail=f"target_kind '{target_kind}' must be one of {sorted(ALLOWED_TARGET_KINDS)}",
         )
 
-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode in ("permanent_purge", "restore")
     entity, obj, canonical_key = await _resolve_target_entity(
         session,
@@ -407,6 +459,8 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
         for_update=for_update,
         include_deleted=include_deleted,
     )
+    await require_capability(session, caller, obj.id, Capability.DELETE)
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
 
     # Inbound and outbound links
     inbound_res = await session.execute(
@@ -469,24 +523,15 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
         )
 
     elif target_kind == "project":
-        issues_res = await session.execute(select(Issue.id).where(Issue.project_id == obj.id))
-        project_issue_ids = list(issues_res.scalars().all())
-        docs_res = await session.execute(select(Doc.id).where(Doc.project_id == obj.id))
-        project_doc_ids = list(docs_res.scalars().all())
-        pages_res = await session.execute(
-            select(Page.id).where(Page.doc_id.in_(project_doc_ids))
-            if project_doc_ids
-            else select(Page.id).where(text("false"))
-        )
-        project_page_ids = list(pages_res.scalars().all())
-        stickies_res = await session.execute(select(Sticky.id).where(Sticky.project_id == obj.id))
-        project_sticky_ids = list(stickies_res.scalars().all())
-        cycles_res = await session.execute(select(Cycle.id).where(Cycle.project_id == obj.id))
-        project_cycle_ids = list(cycles_res.scalars().all())
-        modules_res = await session.execute(select(Module.id).where(Module.project_id == obj.id))
-        project_module_ids = list(modules_res.scalars().all())
-        views_res = await session.execute(select(View.id).where(View.project_id == obj.id))
-        project_view_ids = list(views_res.scalars().all())
+        (
+            project_issue_ids,
+            project_doc_ids,
+            project_page_ids,
+            project_sticky_ids,
+            project_cycle_ids,
+            project_module_ids,
+            project_view_ids,
+        ) = await _collect_project_descendant_ids(session, obj.id)
 
         descendant_ids = (
             project_issue_ids
@@ -655,26 +700,26 @@ async def request_delete(
             detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
         )
 
-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode == "permanent_purge"
     _entity, obj, _ = await _resolve_target_entity(
         session, caller, target_kind, target_ref, include_deleted=include_deleted
     )
 
-    if mode == "permanent_purge":
-        if target_kind in ("issue", "project", "doc", "page", "sticky") and obj.deleted_at is None:
-            raise ProblemException(
-                code="SOFT_TRASH_REQUIRED_FIRST",
-                status=409,
-                title="Soft Trash Required First",
-                detail=(
-                    f"Target {target_kind} must be moved to soft-trash before permanent purge."
-                ),
-            )
-    else:
-        # In soft-trash mode
-        await require_capability(session, caller, obj.id, Capability.DELETE)
+    await require_capability(session, caller, obj.id, Capability.DELETE)
 
+    if (
+        mode == "permanent_purge"
+        and target_kind in ("issue", "project", "doc", "page", "sticky")
+        and obj.deleted_at is None
+    ):
+        raise ProblemException(
+            code="SOFT_TRASH_REQUIRED_FIRST",
+            status=409,
+            title="Soft Trash Required First",
+            detail=f"Target {target_kind} must be moved to soft-trash before permanent purge.",
+        )
+
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     blast = await compute_object_blast_radius(session, caller, target_kind, target_ref, mode=mode)
 
     raw_token = f"kb_del_{secrets.token_urlsafe(32)}"
@@ -771,7 +816,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Confirmation token was issued to a different principal",
         )
 
-    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
     include_deleted = mode == "permanent_purge"
     try:
         _, target_obj, _ = await _resolve_target_entity(
@@ -802,6 +846,23 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             title="Confirm Phrase Mismatch",
             detail=f"Required confirm phrase: '{claimed_row['confirm_phrase']}'",
         )
+
+    # Re-verify live authorization (TOCTOU protection across 300s token window)
+    if mode == "permanent_purge" and not await _is_server_admin(session):
+        await session.commit()
+        raise ProblemException(
+            code="SERVER_ADMIN_REQUIRED",
+            status=403,
+            title="Server Admin Required",
+            detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
+        )
+    try:
+        await require_capability(session, caller, target_obj.id, Capability.DELETE)
+    except Exception:
+        await session.commit()
+        raise
+
+    await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
 
     # Step 3: Target lock and live blast radius verification
     live_blast = await compute_object_blast_radius(
@@ -861,15 +922,14 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                     ),
                     {"now": now_ts, "page_ids": list(live_blast.descendant_ids)},
                 )
-        elif target_kind == "project":
-            # Soft-delete all project items
+        elif target_kind == "project" and live_blast.descendant_ids:
+            # Soft-delete all project descendant objects in live_blast
             await session.execute(
                 text(
                     "UPDATE objects SET deleted_at = :now "
-                    "WHERE id IN (SELECT id FROM issues WHERE project_id = :proj_id) "
-                    "  AND deleted_at IS NULL"
+                    "WHERE id = ANY(:descendant_ids) AND deleted_at IS NULL"
                 ),
-                {"now": now_ts, "proj_id": target_obj.id},
+                {"now": now_ts, "descendant_ids": list(live_blast.descendant_ids)},
             )
 
         await record_activity(
@@ -888,15 +948,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         )
 
     else:
-        # In permanent_purge mode
-        if not await _is_server_admin(session):
-            raise ProblemException(
-                code="SERVER_ADMIN_REQUIRED",
-                status=403,
-                title="Server Admin Required",
-                detail="Permanent purge is restricted strictly to SERVER_ADMIN.",
-            )
-
+        # In permanent_purge mode (authorization already verified above)
         # 4a: Run link auditor and link purger for zero silent cascade drops (S12.3)
         all_target_ids = [target_obj.id, *live_blast.descendant_ids]
         links_res = await session.execute(
@@ -1253,14 +1305,17 @@ async def restore_object(
                 {"ids": desc_ids, "del_ts": deleted_timestamp},
             )
     elif target_kind == "project":
-        await session.execute(
-            text(
-                "UPDATE objects SET deleted_at = NULL "
-                "WHERE id IN (SELECT id FROM issues WHERE project_id = :proj_id) "
-                "  AND deleted_at = :del_ts"
-            ),
-            {"proj_id": obj.id, "del_ts": deleted_timestamp},
-        )
+        await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
+        p_desc = await _collect_project_descendant_ids(session, obj.id)
+        all_descendants = [uid for group in p_desc for uid in group]
+        if all_descendants:
+            await session.execute(
+                text(
+                    "UPDATE objects SET deleted_at = NULL "
+                    "WHERE id = ANY(:descendant_ids) AND deleted_at = :del_ts"
+                ),
+                {"descendant_ids": all_descendants, "del_ts": deleted_timestamp},
+            )
 
     await record_activity(
         session=session,

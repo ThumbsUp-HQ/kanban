@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from database.models import PrincipalGroupClosure, RoleBinding
 from database.models.base import ObjectKind
 from database.models.spine import ObjectRecord, Workspace
 from kanban.api.deps import PrincipalContext, get_rls_session
@@ -270,16 +271,23 @@ async def api_admin_list_trash(  # noqa: C901, PLR0912, PLR0913, PLR0917
 
     admin_project_ids: set[uuid.UUID] = set()
     if not is_server_admin and not is_workspace_admin:
-        # Caller is a PROJECT_ADMIN only
-        proj_res = await session.execute(
-            text(
-                "SELECT project_id FROM role_bindings "
-                "WHERE principal_id = :p_id AND role = 'PROJECT_ADMIN' AND scope_type = 'project' "
-                "  AND workspace_id = :ws_id AND project_id IS NOT NULL"
-            ),
-            {"p_id": caller.principal_id, "ws_id": caller.workspace_id},
+        # Caller is a PROJECT_ADMIN only (direct or group-inherited via PrincipalGroupClosure)
+        ancestor_subq = select(PrincipalGroupClosure.ancestor_group_id).where(
+            PrincipalGroupClosure.member_id == caller.principal_id
         )
-        admin_project_ids = set(proj_res.scalars().all())
+        proj_res = await session.execute(
+            select(RoleBinding.project_id)
+            .where(
+                RoleBinding.workspace_id == caller.workspace_id,
+                RoleBinding.role == "PROJECT_ADMIN",
+                RoleBinding.scope_type == "project",
+                RoleBinding.project_id.is_not(None),
+                (RoleBinding.principal_id == caller.principal_id)
+                | RoleBinding.principal_id.in_(ancestor_subq),
+            )
+            .distinct()
+        )
+        admin_project_ids = {pid for pid in proj_res.scalars().all() if pid is not None}
         if not admin_project_ids:
             return TrashedObjectList(items=[], retention_days=30, total=0)
 
