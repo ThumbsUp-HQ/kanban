@@ -1,0 +1,14 @@
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-cntweb KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-cntweb uv run coverage run --branch -m pytest -q -W error kanban/tests/api/test_sec_cntweb_014.py kanban/tests/security/test_push_protection.py kanban/tests/security/test_secret_push_protection.py kanban/tests/content/
+........................................................................ [ 26%]
+........................................................................ [ 53%]
+........................................................................ [ 80%]
+...................................................                      [100%]
+267 passed in 13.82s
+
+$ uv run coverage report --include='kanban/security/push_protection.py,kanban/tests/api/test_sec_cntweb_014.py' --show-missing
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/security/push_protection.py          251      1    134      2    99%   158, 263->260
+kanban/tests/api/test_sec_cntweb_014.py      87      0      2      0   100%
+-------------------------------------------------------------------------------------
+TOTAL                                       338      1    136      2    99%
