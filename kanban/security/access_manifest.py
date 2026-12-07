@@ -21,7 +21,6 @@ from database.models import (
     Project,
     ResourceAclEntry,
     RoleBinding,
-    User,
     View,
     Workspace,
 )
@@ -52,6 +51,8 @@ class _ManifestContext:
     direct_allow: set[uuid.UUID]
     project_roles: dict[uuid.UUID, str]
     workspace_roles: dict[uuid.UUID, str]
+    caller_id: uuid.UUID | None = None
+    caller_is_guest: bool = False
 
 
 class InheritedScope(BaseModel):
@@ -187,6 +188,10 @@ def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
         return True
     if principal.principal_type == "SCRIPT_EPHEMERAL":
         return True
+    if ctx.caller_id is not None and principal.id == ctx.caller_id:
+        return False
+    if ctx.caller_is_guest:
+        return True
     ws_role = ctx.workspace_roles.get(principal.id)
     pr_role = ctx.project_roles.get(principal.id)
     return ws_role == "WORKSPACE_GUEST" or pr_role == "WORKSPACE_GUEST"
@@ -240,11 +245,7 @@ async def _create_manifest_user(
     if user_obj and user_obj.canonical_key:
         handle = f"@{user_obj.canonical_key.lstrip('@')}"
     else:
-        user_row = await session.get(User, principal.id)
-        if user_row and user_row.email:
-            handle = f"@{user_row.email.split('@')[0]}"
-        else:
-            handle = f"@{principal.id.hex[:8]}"
+        handle = f"@{principal.id.hex[:8]}"
 
     if principal.id == ctx.project_owner_id:
         grant_src: GrantSourceType = "project_owner"
@@ -430,7 +431,7 @@ async def _collect_deny_overrides(
                     principal_type="UNKNOWN",
                     display_name="1 Restricted Principal",
                     redacted=True,
-                    denied_capabilities=denied_names,
+                    denied_capabilities=[],
                 )
             )
         else:
@@ -471,26 +472,10 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
     elif object_rec.object_type == ObjectKind.PROJECT:
         project_rec = await session.get(Project, object_rec.id)
 
-    # 4. Resolve inherited scope and pill label
+    # 4. Resolve inherited scope
     inherited_scope = await _resolve_inherited_scope(
         session, object_rec, project_rec, workspace_name
     )
-
-    acl_count_stmt = select(func.count(distinct(ResourceAclEntry.principal_id))).where(
-        ResourceAclEntry.object_id == object_id,
-        ResourceAclEntry.effect == "ALLOW",
-    )
-    explicit_grant_count: int = (await session.execute(acl_count_stmt)).scalar_one() or 0
-
-    base_label = (
-        "Project"
-        if inherited_scope.kind == "project"
-        else ("Private" if inherited_scope.kind == "private" else "Workspace")
-    )
-    if explicit_grant_count > 0:
-        pill_label = f"{base_label} + {explicit_grant_count}"
-    else:
-        pill_label = base_label
 
     # 5. Project owner identification
     project_owner_id: uuid.UUID | None = None
@@ -505,28 +490,42 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
     direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
     direct_deny_acls = [acl for acl in direct_acls if acl.effect == "DENY"]
 
+    guest_pids: set[uuid.UUID] = set()
     project_roles: dict[uuid.UUID, str] = {}
     if project_rec:
         pr_stmt = select(RoleBinding).where(RoleBinding.project_id == project_rec.id)
         for rb in (await session.execute(pr_stmt)).scalars().all():
             r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
+            if r_val == "WORKSPACE_GUEST":
+                guest_pids.add(rb.principal_id)
             project_roles[rb.principal_id] = r_val
             m_stmt = select(PrincipalGroupClosure.member_id).where(
                 PrincipalGroupClosure.ancestor_group_id == rb.principal_id
             )
             for mid in (await session.execute(m_stmt)).scalars().all():
+                if r_val == "WORKSPACE_GUEST":
+                    guest_pids.add(mid)
                 if mid not in project_roles:
                     project_roles[mid] = r_val
 
     workspace_roles: dict[uuid.UUID, str] = {}
     ws_stmt = select(RoleBinding).where(
         RoleBinding.workspace_id == object_rec.workspace_id,
-        RoleBinding.scope_type == "workspace",
+        RoleBinding.scope_type.in_(("workspace", "server")),
     )
     for rb in (await session.execute(ws_stmt)).scalars().all():
-        workspace_roles[rb.principal_id] = str(
-            rb.role.value if hasattr(rb.role, "value") else rb.role
+        ws_r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
+        if ws_r_val == "WORKSPACE_GUEST":
+            guest_pids.add(rb.principal_id)
+        workspace_roles[rb.principal_id] = ws_r_val
+        m_stmt = select(PrincipalGroupClosure.member_id).where(
+            PrincipalGroupClosure.ancestor_group_id == rb.principal_id
         )
+        for mid in (await session.execute(m_stmt)).scalars().all():
+            if ws_r_val == "WORKSPACE_GUEST":
+                guest_pids.add(mid)
+            if mid not in workspace_roles:
+                workspace_roles[mid] = ws_r_val
 
     ctx = _ManifestContext(
         caller_ws_id=caller.workspace_id,
@@ -534,7 +533,25 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
         direct_allow=direct_allow,
         project_roles=project_roles,
         workspace_roles=workspace_roles,
+        caller_id=caller.principal_id,
+        caller_is_guest=caller.principal_id in guest_pids,
     )
+
+    explicit_grant_count = 0
+    for grant_pid in direct_allow:
+        grant_princ = await session.get(Principal, grant_pid)
+        if grant_princ is not None and not _is_out_of_boundary(grant_princ, ctx):
+            explicit_grant_count += 1
+
+    base_label = (
+        "Project"
+        if inherited_scope.kind == "project"
+        else ("Private" if inherited_scope.kind == "private" else "Workspace")
+    )
+    if explicit_grant_count > 0:
+        pill_label = f"{base_label} + {explicit_grant_count}"
+    else:
+        pill_label = base_label
 
     # 7. Query effective resource access
     era_stmt = (

@@ -1,0 +1,64 @@
+{
+  "ticket": "KAN-781",
+  "finding_id": "SEC-RBAC-013",
+  "cwe": "CWE-200",
+  "owasp": "A01:2021",
+  "modules": [
+    "kanban/api/v1/objects_access.py",
+    "kanban/admin/principal_service.py",
+    "kanban/security/access_manifest.py"
+  ],
+  "authorized_happy_path": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/objects/{object_id}/access/principals?q=AlphaReviewers&type=GROUP",
+      "caller_role": "WORKSPACE_MEMBER",
+      "object_capabilities": ["VIEW", "SHARE"]
+    },
+    "response": {
+      "status": 200,
+      "body": [
+        {
+          "id": "<uuid>",
+          "principal": "AlphaReviewers",
+          "handle": "@alphareviewers",
+          "display_name": "AlphaReviewers",
+          "name": "AlphaReviewers",
+          "type": "GROUP",
+          "principal_type": "GROUP"
+        }
+      ],
+      "omitted_fields": ["email", "role", "provider", "status"]
+    }
+  },
+  "rejected_and_redacted_exploits": [
+    {
+      "scenario": "WORKSPACE_GUEST holding Capability.SHARE calls GET /objects/{id}/access/principals",
+      "response": {
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY"
+      }
+    },
+    {
+      "scenario": "WORKSPACE_GUEST holding Capability.VIEW calls GET /objects/{id}/access",
+      "response": {
+        "status": 200,
+        "users": ["<self_only>"],
+        "groups": [],
+        "agents": [],
+        "explicit_grant_count": 1,
+        "pill_label": "Project + 1",
+        "deny_overrides": [
+          {
+            "principal_id": null,
+            "principal_type": "UNKNOWN",
+            "display_name": "1 Restricted Principal",
+            "redacted": true,
+            "denied_capabilities": []
+          }
+        ],
+        "redacted_count": 3
+      }
+    }
+  ]
+}
