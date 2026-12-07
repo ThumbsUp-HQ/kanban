@@ -1,0 +1,1799 @@
+diff --git a/database/migrations/sql/p6_44_harden_phase56_rls_policies.down.sql b/database/migrations/sql/p6_44_harden_phase56_rls_policies.down.sql
+new file mode 100644
+index 00000000..af02e0d2
+--- /dev/null
++++ b/database/migrations/sql/p6_44_harden_phase56_rls_policies.down.sql
+@@ -0,0 +1,124 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Revert KAN-787 (SEC-DBRLS-007) back to pre-p6_44 policy definitions.
++
++-- 1. approved_wasm_modules_update_rls (p5_13)
++DROP POLICY IF EXISTS approved_wasm_modules_update_rls ON approved_wasm_modules;
++CREATE POLICY approved_wasm_modules_update_rls ON approved_wasm_modules
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND (
++            (project_id IS NULL AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']))
++            OR (project_id IS NOT NULL AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']))
++        )
++        AND app_current_aal_level() >= 2
++    );
++
++-- 2. workflow_transition_executions (p5_17a)
++DROP POLICY IF EXISTS workflow_transition_executions_insert_rls ON workflow_transition_executions;
++CREATE POLICY workflow_transition_executions_insert_rls ON workflow_transition_executions
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    );
++
++DROP POLICY IF EXISTS workflow_transition_executions_update_rls ON workflow_transition_executions;
++CREATE POLICY workflow_transition_executions_update_rls ON workflow_transition_executions
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    );
++
++-- 3. workflow_hook_invocations (p5_17a)
++DROP POLICY IF EXISTS workflow_hook_invocations_insert_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_insert_rls ON workflow_hook_invocations
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND app_has_object_capability(e.issue_id, 1)
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_hook_invocations_update_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_update_rls ON workflow_hook_invocations
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND app_has_object_capability(e.issue_id, 1)
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND app_has_object_capability(e.issue_id, 1)
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_hook_invocations_delete_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_delete_rls ON workflow_hook_invocations
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++    );
++
++-- 4. workflow_gate_transcripts (p6_27)
++DROP POLICY IF EXISTS workflow_gate_transcripts_insert_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_insert_rls ON workflow_gate_transcripts
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    );
++
++DROP POLICY IF EXISTS workflow_gate_transcripts_update_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_update_rls ON workflow_gate_transcripts
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    );
++
++DROP POLICY IF EXISTS workflow_gate_transcripts_delete_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_delete_rls ON workflow_gate_transcripts
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_has_object_capability(issue_id, 1)
++    );
++
++-- 5. commit_attestations (p6_11)
++DROP POLICY IF EXISTS commit_attestations_select_rls ON commit_attestations;
++CREATE POLICY commit_attestations_select_rls ON commit_attestations
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++    );
++
++DROP POLICY IF EXISTS commit_attestations_insert_rls ON commit_attestations;
++CREATE POLICY commit_attestations_insert_rls ON commit_attestations
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++    );
++
++DROP POLICY IF EXISTS commit_attestations_update_rls ON commit_attestations;
++CREATE POLICY commit_attestations_update_rls ON commit_attestations
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++    );
++
++DROP POLICY IF EXISTS commit_attestations_delete_rls ON commit_attestations;
++CREATE POLICY commit_attestations_delete_rls ON commit_attestations
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++    );
+diff --git a/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql b/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql
+new file mode 100644
+index 00000000..c76f56b3
+--- /dev/null
++++ b/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql
+@@ -0,0 +1,286 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- KAN-787 (SEC-DBRLS-007): Harden Phase 5-6 RLS policies on:
++--   1. approved_wasm_modules (mirror admin role + AAL2 predicate into UPDATE USING)
++--   2. workflow_transition_executions & workflow_hook_invocations (require EDIT/TRANSITION or admin,
++--      enforce issue/project consistency, and restrict hook invocation DELETE to admins)
++--   3. workflow_gate_transcripts (require EDIT/TRANSITION or admin on INSERT/UPDATE,
++--      enforce issue/project consistency, and restrict DELETE to admins)
++--   4. commit_attestations (scope SELECT by VIEW on repo binding project, restrict INSERT/UPDATE/DELETE
++--      strictly to SERVER_ADMIN/WORKSPACE_ADMIN/PROJECT_ADMIN or project ADMIN capability 64)
++
++-- =============================================================================
++-- 1. approved_wasm_modules: enforce admin role + AAL >= 2 on UPDATE USING
++-- =============================================================================
++DROP POLICY IF EXISTS approved_wasm_modules_update_rls ON approved_wasm_modules;
++CREATE POLICY approved_wasm_modules_update_rls ON approved_wasm_modules
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND (
++            (project_id IS NULL AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']))
++            OR (project_id IS NOT NULL AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']))
++        )
++        AND app_current_aal_level() >= 2
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND (
++            (project_id IS NULL AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']))
++            OR (project_id IS NOT NULL AND app_principal_has_role(project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']))
++        )
++        AND app_current_aal_level() >= 2
++    );
++
++-- =============================================================================
++-- 2. workflow_transition_executions: require EDIT (4), TRANSITION (8), or admin
++-- =============================================================================
++DROP POLICY IF EXISTS workflow_transition_executions_insert_rls ON workflow_transition_executions;
++CREATE POLICY workflow_transition_executions_insert_rls ON workflow_transition_executions
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_transition_executions.issue_id
++              AND i.workspace_id = workflow_transition_executions.workspace_id
++              AND i.project_id = workflow_transition_executions.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_transition_executions_update_rls ON workflow_transition_executions;
++CREATE POLICY workflow_transition_executions_update_rls ON workflow_transition_executions
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_transition_executions.issue_id
++              AND i.workspace_id = workflow_transition_executions.workspace_id
++              AND i.project_id = workflow_transition_executions.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_transition_executions.issue_id
++              AND i.workspace_id = workflow_transition_executions.workspace_id
++              AND i.project_id = workflow_transition_executions.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    );
++
++-- =============================================================================
++-- 3. workflow_hook_invocations: require EDIT/TRANSITION or admin; DELETE admin-only
++-- =============================================================================
++DROP POLICY IF EXISTS workflow_hook_invocations_insert_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_insert_rls ON workflow_hook_invocations
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND e.workspace_id = workflow_hook_invocations.workspace_id
++              AND (
++                  app_has_object_capability(e.issue_id, 4)
++                  OR app_has_object_capability(e.issue_id, 8)
++                  OR app_principal_has_role(e.project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++              )
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_hook_invocations_update_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_update_rls ON workflow_hook_invocations
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND e.workspace_id = workflow_hook_invocations.workspace_id
++              AND (
++                  app_has_object_capability(e.issue_id, 4)
++                  OR app_has_object_capability(e.issue_id, 8)
++                  OR app_principal_has_role(e.project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++              )
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND e.workspace_id = workflow_hook_invocations.workspace_id
++              AND (
++                  app_has_object_capability(e.issue_id, 4)
++                  OR app_has_object_capability(e.issue_id, 8)
++                  OR app_principal_has_role(e.project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++              )
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_hook_invocations_delete_rls ON workflow_hook_invocations;
++CREATE POLICY workflow_hook_invocations_delete_rls ON workflow_hook_invocations
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM workflow_transition_executions e
++            WHERE e.id = workflow_hook_invocations.execution_id
++              AND e.workspace_id = workflow_hook_invocations.workspace_id
++              AND app_principal_has_role(e.project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    );
++
++-- =============================================================================
++-- 4. workflow_gate_transcripts: EDIT/TRANSITION or admin writes; admin-only DELETE
++-- =============================================================================
++DROP POLICY IF EXISTS workflow_gate_transcripts_insert_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_insert_rls ON workflow_gate_transcripts
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_gate_transcripts.issue_id
++              AND i.workspace_id = workflow_gate_transcripts.workspace_id
++              AND i.project_id = workflow_gate_transcripts.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_gate_transcripts_update_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_update_rls ON workflow_gate_transcripts
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_gate_transcripts.issue_id
++              AND i.workspace_id = workflow_gate_transcripts.workspace_id
++              AND i.project_id = workflow_gate_transcripts.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND EXISTS (
++            SELECT 1 FROM issues i
++            WHERE i.id = workflow_gate_transcripts.issue_id
++              AND i.workspace_id = workflow_gate_transcripts.workspace_id
++              AND i.project_id = workflow_gate_transcripts.project_id
++        )
++        AND (
++            app_has_object_capability(issue_id, 4)
++            OR app_has_object_capability(issue_id, 8)
++            OR app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++        )
++    );
++
++DROP POLICY IF EXISTS workflow_gate_transcripts_delete_rls ON workflow_gate_transcripts;
++CREATE POLICY workflow_gate_transcripts_delete_rls ON workflow_gate_transcripts
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(project_id, ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])
++    );
++
++-- =============================================================================
++-- 5. commit_attestations: scope SELECT by repo binding VIEW; restrict writes to admins
++-- =============================================================================
++DROP POLICY IF EXISTS commit_attestations_select_rls ON commit_attestations;
++CREATE POLICY commit_attestations_select_rls ON commit_attestations
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND cardinality(app_effective_principal_set()) > 0
++        AND EXISTS (
++            SELECT 1 FROM project_repo_bindings prb
++            WHERE prb.id = commit_attestations.repo_binding_id
++              AND prb.workspace_id = commit_attestations.workspace_id
++              AND app_has_object_capability(prb.project_id, 1)
++        )
++    );
++
++DROP POLICY IF EXISTS commit_attestations_insert_rls ON commit_attestations;
++CREATE POLICY commit_attestations_insert_rls ON commit_attestations
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL
++        AND EXISTS (
++            SELECT 1 FROM project_repo_bindings prb
++            WHERE prb.id = commit_attestations.repo_binding_id
++              AND prb.workspace_id = commit_attestations.workspace_id
++              AND (
++                  app_principal_has_role(
++                      prb.project_id,
++                      ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++                  OR app_has_object_capability(prb.project_id, 64)
++              )
++        )
++    );
++
++DROP POLICY IF EXISTS commit_attestations_update_rls ON commit_attestations;
++CREATE POLICY commit_attestations_update_rls ON commit_attestations
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL
++        AND EXISTS (
++            SELECT 1 FROM project_repo_bindings prb
++            WHERE prb.id = commit_attestations.repo_binding_id
++              AND prb.workspace_id = commit_attestations.workspace_id
++              AND (
++                  app_principal_has_role(
++                      prb.project_id,
++                      ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++                  OR app_has_object_capability(prb.project_id, 64)
++              )
++        )
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL
++        AND EXISTS (
++            SELECT 1 FROM project_repo_bindings prb
++            WHERE prb.id = commit_attestations.repo_binding_id
++              AND prb.workspace_id = commit_attestations.workspace_id
++              AND (
++                  app_principal_has_role(
++                      prb.project_id,
++                      ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++                  OR app_has_object_capability(prb.project_id, 64)
++              )
++        )
++    );
++
++DROP POLICY IF EXISTS commit_attestations_delete_rls ON commit_attestations;
++CREATE POLICY commit_attestations_delete_rls ON commit_attestations
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL
++        AND EXISTS (
++            SELECT 1 FROM project_repo_bindings prb
++            WHERE prb.id = commit_attestations.repo_binding_id
++              AND prb.workspace_id = commit_attestations.workspace_id
++              AND (
++                  app_principal_has_role(
++                      prb.project_id,
++                      ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++                  OR app_has_object_capability(prb.project_id, 64)
++              )
++        )
++    );
+diff --git a/database/migrations/versions/p6_44_harden_phase56_rls_policies.py b/database/migrations/versions/p6_44_harden_phase56_rls_policies.py
+new file mode 100644
+index 00000000..32dc3c93
+--- /dev/null
++++ b/database/migrations/versions/p6_44_harden_phase56_rls_policies.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
++
++Revision ID: p6_44_harden_phase56_rls_policies
++Revises: p6_43_harden_ai_provider_secret_rls
++Create Date: 2026-12-07 20:09:28.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_44_harden_phase56_rls_policies"
++down_revision: str | None = "p6_43_harden_ai_provider_secret_rls"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_44_harden_phase56_rls_policies migration."""
++    execute_sql_file("p6_44_harden_phase56_rls_policies.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_44_harden_phase56_rls_policies migration."""
++    execute_sql_file("p6_44_harden_phase56_rls_policies.down.sql")
+diff --git a/database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py b/database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py
+new file mode 100644
+index 00000000..b7b97541
+--- /dev/null
++++ b/database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py
+@@ -0,0 +1,93 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_44_harden_phase56_rls_policies."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_44_harden_phase56_rls_policies_migration_lifecycle() -> None:
++    """Verify p6_44_harden_phase56_rls_policies upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_44_harden_phase56_rls_policies")
++        assert prev_rev == "p6_43_harden_ai_provider_secret_rls"
++
++        async def _assert_hardened_policies() -> None:
++            wasm_rows = await harness.fetch(
++                "SELECT qual, with_check FROM pg_policies "
++                "WHERE schemaname = 'public' "
++                "  AND tablename = 'approved_wasm_modules' "
++                "  AND policyname = 'approved_wasm_modules_update_rls'"
++            )
++            assert len(wasm_rows) == 1
++            assert "app_principal_has_role" in wasm_rows[0]["qual"]
++            assert "app_current_aal_level" in wasm_rows[0]["qual"]
++
++            exec_rows = await harness.fetch(
++                "SELECT with_check FROM pg_policies "
++                "WHERE schemaname = 'public' "
++                "  AND tablename = 'workflow_transition_executions' "
++                "  AND policyname = 'workflow_transition_executions_insert_rls'"
++            )
++            assert len(exec_rows) == 1
++            assert "app_has_object_capability(issue_id, 4)" in exec_rows[0]["with_check"]
++            assert "app_has_object_capability(issue_id, 8)" in exec_rows[0]["with_check"]
++
++            inv_del_rows = await harness.fetch(
++                "SELECT qual FROM pg_policies "
++                "WHERE schemaname = 'public' "
++                "  AND tablename = 'workflow_hook_invocations' "
++                "  AND policyname = 'workflow_hook_invocations_delete_rls'"
++            )
++            assert len(inv_del_rows) == 1
++            assert "app_principal_has_role" in inv_del_rows[0]["qual"]
++
++            tr_del_rows = await harness.fetch(
++                "SELECT qual FROM pg_policies "
++                "WHERE schemaname = 'public' "
++                "  AND tablename = 'workflow_gate_transcripts' "
++                "  AND policyname = 'workflow_gate_transcripts_delete_rls'"
++            )
++            assert len(tr_del_rows) == 1
++            assert "app_principal_has_role" in tr_del_rows[0]["qual"]
++
++            att_rows = await harness.fetch(
++                "SELECT policyname, qual, with_check FROM pg_policies "
++                "WHERE schemaname = 'public' "
++                "  AND tablename = 'commit_attestations' "
++                "ORDER BY policyname"
++            )
++            assert len(att_rows) == 4
++            for row in att_rows:
++                combined = (row["qual"] or "") + " " + (row["with_check"] or "")
++                assert "project_repo_bindings" in combined
++
++        # 1. Upgrade to p6_44_harden_phase56_rls_policies
++        await harness.upgrade("p6_44_harden_phase56_rls_policies")
++        await _assert_hardened_policies()
++
++        # 2. Downgrade to previous revision and verify pre-p6_44 state restores cleanly
++        await harness.downgrade(prev_rev)
++        reverted_att = await harness.fetch(
++            "SELECT qual FROM pg_policies "
++            "WHERE schemaname = 'public' "
++            "  AND tablename = 'commit_attestations' "
++            "  AND policyname = 'commit_attestations_delete_rls'"
++        )
++        assert len(reverted_att) == 1
++        assert "project_repo_bindings" not in (reverted_att[0]["qual"] or "")
++
++        reverted_wasm = await harness.fetch(
++            "SELECT qual FROM pg_policies "
++            "WHERE schemaname = 'public' "
++            "  AND tablename = 'approved_wasm_modules' "
++            "  AND policyname = 'approved_wasm_modules_update_rls'"
++        )
++        assert len(reverted_wasm) == 1
++        assert "app_principal_has_role" not in (reverted_wasm[0]["qual"] or "")
++
++        # 3. Upgrade back to head and verify re-apply parity
++        await harness.upgrade("p6_44_harden_phase56_rls_policies")
++        await _assert_hardened_policies()
+diff --git a/database/tests/test_sec_dbrls_007.py b/database/tests/test_sec_dbrls_007.py
+new file mode 100644
+index 00000000..cac27325
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_007.py
+@@ -0,0 +1,1101 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-787 (SEC-DBRLS-007, CWE-269).
++
++Covers all 4 mandatory test categories:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit / Bypass Closure (SEC-DBRLS-007 Negative Security Invariant)
++3. Environment & Mode Compatibility Parity (CredentialBoundary GUCs, AAL2, ACL isolation)
++4. Resource, Concurrency & Boundary Limits (NULL/unbound GUCs, SAVEPOINT rollback)
++"""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++from typing import TYPE_CHECKING, Any, Literal, cast
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
++
++from database.rls.context import RLSContext, bind_rls_context
++from database.tests.test_p1_14_rls_policies import (
++    _create_project,
++    _create_user,
++    _create_workspace,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.engine import CursorResult, Result
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++def _rc(result: Result[Any]) -> int:
++    """Return integer rowcount from a DML SQLAlchemy Result."""
++    return int(cast("CursorResult[Any]", result).rowcount or 0)
++
++
++async def _bind_gucs(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    principal_id: uuid.UUID | None,
++    workspace_id: uuid.UUID | None,
++    aal_level: int = 1,
++    credential_workspaces: str = "",
++    credential_projects: str = "",
++    ephemeral_project_id: str = "",
++    credential_capability_mask: str = "",
++) -> None:
++    """Bind transaction-local RLS GUCs on the active session."""
++    if principal_id is not None and workspace_id is not None:
++        aal_val: Literal[1, 2] = 2 if aal_level == 2 else 1
++        await bind_rls_context(
++            session,
++            RLSContext(
++                principal_id=principal_id,
++                workspace_id=workspace_id,
++                aal_level=aal_val,
++            ),
++        )
++    else:
++        await session.execute(
++            text(
++                "SELECT set_config('app.principal_id', :pid, true), "
++                "set_config('app.workspace_id', :ws, true), "
++                "set_config('app.aal_level', '1', true)"
++            ),
++            {
++                "pid": str(principal_id) if principal_id is not None else "",
++                "ws": str(workspace_id) if workspace_id is not None else "",
++            },
++        )
++
++    await session.execute(
++        text(
++            "SELECT set_config('app.credential_workspaces', :cw, true), "
++            "set_config('app.credential_projects', :cp, true), "
++            "set_config('app.ephemeral_project_id', :eph, true), "
++            "set_config('app.credential_capability_mask', :cmask, true)"
++        ),
++        {
++            "cw": credential_workspaces,
++            "cp": credential_projects,
++            "eph": ephemeral_project_id,
++            "cmask": credential_capability_mask,
++        },
++    )
++
++
++async def _seed_project_issue_and_hooks(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    proj_id: uuid.UUID,
++    admin_id: uuid.UUID,
++    wasm_sha: bytes,
++    repo_slug: str,
++) -> dict[str, uuid.UUID]:
++    """Seed issue, repo binding, hook, execution, invocation, transcript, and attestation."""
++    state_todo = await session.scalar(
++        text("SELECT id FROM workflow_states WHERE project_id = :proj LIMIT 1"),
++        {"proj": proj_id},
++    )
++    assert isinstance(state_todo, uuid.UUID)
++    state_done = await session.scalar(
++        text("SELECT id FROM workflow_states WHERE project_id = :proj AND id <> :todo LIMIT 1"),
++        {"proj": proj_id, "todo": state_todo},
++    )
++    if state_done is None:
++        state_done = state_todo
++    assert isinstance(state_done, uuid.UUID)
++
++    prio_id = await session.scalar(
++        text("SELECT id FROM project_priorities WHERE project_id = :proj LIMIT 1"),
++        {"proj": proj_id},
++    )
++    assert isinstance(prio_id, uuid.UUID)
++
++    seq = await session.scalar(text("SELECT allocate_issue_sequence(:proj)"), {"proj": proj_id})
++    ident = await session.scalar(
++        text("SELECT identifier FROM projects WHERE id = :proj"), {"proj": proj_id}
++    )
++    issue_id = await session.scalar(
++        text(
++            "SELECT register_object('issue'::object_kind, :ws, :proj, :ckey, 'KAN787 Issue', :uid)"
++        ),
++        {"ws": ws_id, "proj": proj_id, "ckey": f"{ident}-{seq}", "uid": admin_id},
++    )
++    assert isinstance(issue_id, uuid.UUID)
++    await session.execute(
++        text(
++            "INSERT INTO issues ("
++            "  id, workspace_id, project_id, sequence_id, summary, "
++            "  description_markdown, state_id, priority_id, "
++            "  created_by_id, original_created_by_id, board_rank"
++            ") VALUES ("
++            "  :id, :ws, :proj, :seq, 'KAN787 Issue', "
++            "  'Body', :st, :pr, :uid, :uid, '0|i00000:'"
++            ")"
++        ),
++        {
++            "id": issue_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "seq": seq,
++            "st": state_todo,
++            "pr": prio_id,
++            "uid": admin_id,
++        },
++    )
++
++    hook_id = uuid.uuid4()
++    manifest = hashlib.sha256(f"manifest-{proj_id}".encode()).digest()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_transition_hooks ("
++            "  id, workspace_id, project_id, name, from_state_id, to_state_id,"
++            "  hook_kind, sort_rank, is_enabled, wasm_module_sha256, manifest_sha256"
++            ") VALUES ("
++            "  :id, :ws, :proj, :name, :from_st, :to_st,"
++            "  'sync_validator', '0|i00001:', true, :wasm_sha, :manifest"
++            ")"
++        ),
++        {
++            "id": hook_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "name": f"hook-{repo_slug}",
++            "from_st": state_todo,
++            "to_st": state_done,
++            "wasm_sha": wasm_sha,
++            "manifest": manifest,
++        },
++    )
++
++    exec_id = uuid.uuid4()
++    snap = hashlib.sha256(b"body").digest()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_transition_executions ("
++            "  id, workspace_id, project_id, issue_id, invoking_principal_id,"
++            "  from_state_id, to_state_id, status, hop_depth, issue_body_sha256_snapshot"
++            ") VALUES ("
++            "  :id, :ws, :proj, :issue_id, :uid,"
++            "  :from_st, :to_st, 'approved', 0, :snap"
++            ")"
++        ),
++        {
++            "id": exec_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "issue_id": issue_id,
++            "uid": admin_id,
++            "from_st": state_todo,
++            "to_st": state_done,
++            "snap": snap,
++        },
++    )
++
++    inv_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_hook_invocations ("
++            "  id, workspace_id, execution_id, hook_id, hook_kind, status, duration_us"
++            ") VALUES ("
++            "  :id, :ws, :exec_id, :hook_id, 'sync_validator', 'allowed', 100"
++            ")"
++        ),
++        {"id": inv_id, "ws": ws_id, "exec_id": exec_id, "hook_id": hook_id},
++    )
++
++    tr_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_gate_transcripts ("
++            "  id, workspace_id, project_id, issue_id, execution_id, invocation_id,"
++            "  hook_id, hook_name, hook_kind, outcome_status"
++            ") VALUES ("
++            "  :id, :ws, :proj, :issue_id, :exec_id, :inv_id,"
++            "  :hook_id, :hname, 'sync_validator', 'approved'"
++            ")"
++        ),
++        {
++            "id": tr_id,
++            "ws": ws_id,
++            "proj": proj_id,
++            "issue_id": issue_id,
++            "exec_id": exec_id,
++            "inv_id": inv_id,
++            "hook_id": hook_id,
++            "hname": f"hook-{repo_slug}",
++        },
++    )
++
++    repo_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO project_repo_bindings ("
++            "  id, workspace_id, project_id, slug, remote_url, access_mode, created_by"
++            ") VALUES ("
++            "  :id, :ws, :proj, :slug, 'https://github.com/example/repo.git',"
++            "  'bare_git_tools', :uid"
++            ")"
++        ),
++        {"id": repo_id, "ws": ws_id, "proj": proj_id, "slug": repo_slug, "uid": admin_id},
++    )
++
++    att_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO commit_attestations ("
++            "  id, workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++            "  signer_identity, key_fingerprint, verified"
++            ") VALUES ("
++            "  :id, :ws, :repo_id, :sha, 'ssh', 'admin@example.com', 'SHA256:abc', true"
++            ")"
++        ),
++        {"id": att_id, "ws": ws_id, "repo_id": repo_id, "sha": "a" * 40},
++    )
++
++    return {
++        "state_todo": state_todo,
++        "state_done": state_done,
++        "issue_id": issue_id,
++        "hook_id": hook_id,
++        "exec_id": exec_id,
++        "inv_id": inv_id,
++        "tr_id": tr_id,
++        "repo_id": repo_id,
++        "att_id": att_id,
++    }
++
++
++async def _seed_phase56_fixture(session: AsyncSession) -> dict[str, Any]:
++    """Seed isolated two-project workspace with admin, member, viewer, and cross-ws principals."""
++    ws_id = await _create_workspace(session, "p56-ws1")
++    ws2_id = await _create_workspace(session, "p56-ws2")
++
++    _, ws_admin = await _create_user(session, ws_id, "ws_admin")
++    _, proj_a_admin = await _create_user(session, ws_id, "proj_a_admin")
++    _, proj_a_member = await _create_user(session, ws_id, "proj_a_member")
++    _, proj_a_viewer = await _create_user(session, ws_id, "proj_a_viewer")
++    _, ws_member = await _create_user(session, ws_id, "ws_member")
++
++    proj_a, _, _ = await _create_project(session, ws_id, ws_admin, "P7A")
++    proj_b, _, _ = await _create_project(session, ws_id, ws_admin, "P7B")
++
++    # Clear implicit creator ACL if any and bind explicit per-project roles:
++    # - ws_admin: WORKSPACE_ADMIN (ws scope)
++    # - ws_member: WORKSPACE_MEMBER (ws scope -> VIEW/EDIT/TRANSITION across projects, NOT admin)
++    # - proj_a_admin: PROJECT_ADMIN on proj_a ONLY
++    # - proj_a_member: MEMBER on proj_a ONLY (no access to proj_b)
++    # - proj_a_viewer: VIEWER on proj_a ONLY (VIEW=1, COMMENT=2; NO EDIT=4, NO TRANSITION=8)
++    for pid, role, scope, prj in [
++        (ws_admin, "WORKSPACE_ADMIN", "workspace", None),
++        (ws_member, "WORKSPACE_MEMBER", "workspace", None),
++        (proj_a_admin, "PROJECT_ADMIN", "project", proj_a),
++        (proj_a_member, "MEMBER", "project", proj_a),
++        (proj_a_viewer, "VIEWER", "project", proj_a),
++    ]:
++        await session.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, CAST(:role AS rbac_role), :scope, :prj) "
++                "ON CONFLICT DO NOTHING"
++            ),
++            {"ws": ws_id, "pid": pid, "role": role, "scope": scope, "prj": prj},
++        )
++
++    # Wasm modules: workspace-wide (project_id IS NULL), proj_a scoped, proj_b scoped
++    wasm_ws_sha = hashlib.sha256(b"\x00asm\x01\x00\x00\x00ws").digest()
++    wasm_a_sha = hashlib.sha256(b"\x00asm\x01\x00\x00\x00pa").digest()
++    wasm_b_sha = hashlib.sha256(b"\x00asm\x01\x00\x00\x00pb").digest()
++    wasm_ws_id = uuid.uuid4()
++    wasm_a_id = uuid.uuid4()
++    wasm_b_id = uuid.uuid4()
++
++    for wid, prj, wname, wsha in [
++        (wasm_ws_id, None, "ws-builtin-wasm", wasm_ws_sha),
++        (wasm_a_id, proj_a, "proj-a-wasm", wasm_a_sha),
++        (wasm_b_id, proj_b, "proj-b-wasm", wasm_b_sha),
++    ]:
++        await session.execute(
++            text(
++                "INSERT INTO approved_wasm_modules ("
++                "  id, workspace_id, project_id, sha256, name, wasm_bytes, approved_by_id"
++                ") VALUES ("
++                "  :id, :ws, :prj, :sha, :name, :bytes, :app_by"
++                ")"
++            ),
++            {
++                "id": wid,
++                "ws": ws_id,
++                "prj": prj,
++                "sha": wsha,
++                "name": wname,
++                "bytes": b"\x00asm\x01\x00\x00\x00",
++                "app_by": ws_admin,
++            },
++        )
++
++    a_objs = await _seed_project_issue_and_hooks(
++        session,
++        ws_id=ws_id,
++        proj_id=proj_a,
++        admin_id=ws_admin,
++        wasm_sha=wasm_a_sha,
++        repo_slug="repo-proj-a",
++    )
++    b_objs = await _seed_project_issue_and_hooks(
++        session,
++        ws_id=ws_id,
++        proj_id=proj_b,
++        admin_id=ws_admin,
++        wasm_sha=wasm_b_sha,
++        repo_slug="repo-proj-b",
++    )
++
++    await session.execute(text("SELECT rebuild_effective_access_for_workspace(:ws)"), {"ws": ws_id})
++    await session.execute(
++        text("SELECT rebuild_effective_access_for_workspace(:ws)"), {"ws": ws2_id}
++    )
++
++    return {
++        "ws_id": ws_id,
++        "ws2_id": ws2_id,
++        "ws_admin": ws_admin,
++        "ws_member": ws_member,
++        "proj_a_admin": proj_a_admin,
++        "proj_a_member": proj_a_member,
++        "proj_a_viewer": proj_a_viewer,
++        "proj_a": proj_a,
++        "proj_b": proj_b,
++        "wasm_ws_id": wasm_ws_id,
++        "wasm_a_id": wasm_a_id,
++        "wasm_b_id": wasm_b_id,
++        "a": a_objs,
++        "b": b_objs,
++    }
++
++
++async def _assert_force_rls_on_targets(session: AsyncSession) -> None:
++    """Assert ENABLE + FORCE ROW LEVEL SECURITY on all 5 target tables."""
++    for tbl in (
++        "approved_wasm_modules",
++        "workflow_transition_executions",
++        "workflow_hook_invocations",
++        "workflow_gate_transcripts",
++        "commit_attestations",
++    ):
++        row = (
++            (
++                await session.execute(
++                    text(
++                        "SELECT c.relrowsecurity, c.relforcerowsecurity "
++                        "FROM pg_class c "
++                        "JOIN pg_namespace n ON n.oid = c.relnamespace "
++                        "WHERE n.nspname = 'public' AND c.relname = :tbl"
++                    ),
++                    {"tbl": tbl},
++                )
++            )
++            .mappings()
++            .one()
++        )
++        assert row["relrowsecurity"] is True
++        assert row["relforcerowsecurity"] is True
++
++
++# =============================================================================
++# Category 1: Authorized Happy-Path Non-Regression
++# =============================================================================
++
++
++async def test_authorized_phase56_operations_succeed(db_session: AsyncSession) -> None:
++    """Authorized admins and EDIT/TRANSITION members succeed under FORCE RLS."""
++    await _assert_force_rls_on_targets(db_session)
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    # 1. WORKSPACE_ADMIN @ AAL2 updates workspace-wide approved_wasm_modules
++    await _bind_gucs(db_session, principal_id=env["ws_admin"], workspace_id=ws_id, aal_level=2)
++    res_wasm_ws = await db_session.execute(
++        text("UPDATE approved_wasm_modules SET name = 'ws-builtin-v2' WHERE id = :wid"),
++        {"wid": env["wasm_ws_id"]},
++    )
++    assert _rc(res_wasm_ws) == 1
++
++    # 2. PROJECT_ADMIN @ AAL2 updates own project's approved_wasm_modules
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    res_wasm_a = await db_session.execute(
++        text("UPDATE approved_wasm_modules SET name = 'proj-a-v2' WHERE id = :wid"),
++        {"wid": env["wasm_a_id"]},
++    )
++    assert _rc(res_wasm_a) == 1
++
++    # 3. Project MEMBER (EDIT=4, TRANSITION=8) writes execution, invocation, and transcript
++    await _bind_gucs(db_session, principal_id=env["proj_a_member"], workspace_id=ws_id, aal_level=1)
++    new_exec = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workflow_transition_executions ("
++            "  id, workspace_id, project_id, issue_id, invoking_principal_id,"
++            "  from_state_id, to_state_id, status, hop_depth, issue_body_sha256_snapshot"
++            ") VALUES ("
++            "  :id, :ws, :proj, :issue_id, :uid,"
++            "  :from_st, :to_st, 'approved', 0, :snap"
++            ")"
++        ),
++        {
++            "id": new_exec,
++            "ws": ws_id,
++            "proj": env["proj_a"],
++            "issue_id": a["issue_id"],
++            "uid": env["proj_a_member"],
++            "from_st": a["state_todo"],
++            "to_st": a["state_done"],
++            "snap": hashlib.sha256(b"body2").digest(),
++        },
++    )
++    res_upd_exec = await db_session.execute(
++        text(
++            "UPDATE workflow_transition_executions "
++            'SET verdict_json = \'{"decision":"allow"}\'::jsonb WHERE id = :id'
++        ),
++        {"id": new_exec},
++    )
++    assert _rc(res_upd_exec) == 1
++
++    new_inv = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workflow_hook_invocations ("
++            "  id, workspace_id, execution_id, hook_id, hook_kind, status, duration_us"
++            ") VALUES ("
++            "  :id, :ws, :exec_id, :hook_id, 'sync_validator', 'allowed', 42"
++            ")"
++        ),
++        {"id": new_inv, "ws": ws_id, "exec_id": new_exec, "hook_id": a["hook_id"]},
++    )
++    res_upd_inv = await db_session.execute(
++        text("UPDATE workflow_hook_invocations SET duration_us = 55 WHERE id = :id"),
++        {"id": new_inv},
++    )
++    assert _rc(res_upd_inv) == 1
++
++    new_tr = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO workflow_gate_transcripts ("
++            "  id, workspace_id, project_id, issue_id, execution_id, invocation_id,"
++            "  hook_id, hook_name, hook_kind, outcome_status"
++            ") VALUES ("
++            "  :id, :ws, :proj, :issue_id, :exec_id, :inv_id,"
++            "  :hook_id, 'hook-a', 'sync_validator', 'approved'"
++            ")"
++        ),
++        {
++            "id": new_tr,
++            "ws": ws_id,
++            "proj": env["proj_a"],
++            "issue_id": a["issue_id"],
++            "exec_id": new_exec,
++            "inv_id": new_inv,
++            "hook_id": a["hook_id"],
++        },
++    )
++    res_upd_tr = await db_session.execute(
++        text("UPDATE workflow_gate_transcripts SET turn_count = 1 WHERE id = :id"),
++        {"id": new_tr},
++    )
++    assert _rc(res_upd_tr) == 1
++
++    # 4. PROJECT_ADMIN manages commit_attestations and deletes transcripts/invocations in proj_a
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    visible_atts = (
++        (
++            await db_session.execute(
++                text("SELECT id FROM commit_attestations WHERE repo_binding_id = :rid"),
++                {"rid": a["repo_id"]},
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert a["att_id"] in visible_atts
++
++    new_att = uuid.uuid4()
++    await db_session.execute(
++        text(
++            "INSERT INTO commit_attestations ("
++            "  id, workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++            "  signer_identity, key_fingerprint, verified"
++            ") VALUES ("
++            "  :id, :ws, :rid, :sha, 'gpg', 'rel@example.com', 'FPR1', true"
++            ")"
++        ),
++        {"id": new_att, "ws": ws_id, "rid": a["repo_id"], "sha": "b" * 40},
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text(
++                    "UPDATE commit_attestations SET signer_identity = 'rel2@example.com' "
++                    "WHERE id = :id"
++                ),
++                {"id": new_att},
++            )
++        )
++        == 1
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM commit_attestations WHERE id = :id"),
++                {"id": new_att},
++            )
++        )
++        == 1
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_gate_transcripts WHERE id = :id"),
++                {"id": new_tr},
++            )
++        )
++        == 1
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_hook_invocations WHERE id = :id"),
++                {"id": new_inv},
++            )
++        )
++        == 1
++    )
++
++
++# =============================================================================
++# Category 2: Exploit / Bypass Closure (SEC-DBRLS-007)
++# =============================================================================
++
++
++async def test_exploit_wasm_update_using_bypass_blocked(db_session: AsyncSession) -> None:
++    """Project A admin and non-admins cannot hijack workspace or Project B WASM modules."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    # Project A admin @ AAL2 cannot touch workspace-wide (NULL project_id) or Project B rows
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    hijack_ws = await db_session.execute(
++        text(
++            "UPDATE approved_wasm_modules "
++            "SET project_id = :pa, name = 'hijacked-ws' WHERE id = :wid"
++        ),
++        {"pa": env["proj_a"], "wid": env["wasm_ws_id"]},
++    )
++    assert _rc(hijack_ws) == 0
++
++    hijack_b = await db_session.execute(
++        text(
++            "UPDATE approved_wasm_modules SET project_id = :pa, name = 'hijacked-b' WHERE id = :wid"
++        ),
++        {"pa": env["proj_a"], "wid": env["wasm_b_id"]},
++    )
++    assert _rc(hijack_b) == 0
++
++    # Project A admin @ AAL1 cannot UPDATE even own project's WASM module
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=1)
++    aal1_upd = await db_session.execute(
++        text("UPDATE approved_wasm_modules SET name = 'aal1-upd' WHERE id = :wid"),
++        {"wid": env["wasm_a_id"]},
++    )
++    assert _rc(aal1_upd) == 0
++
++    # Plain WORKSPACE_MEMBER @ AAL2 cannot UPDATE any WASM module
++    await _bind_gucs(db_session, principal_id=env["ws_member"], workspace_id=ws_id, aal_level=2)
++    mem_upd = await db_session.execute(
++        text("UPDATE approved_wasm_modules SET name = 'member-upd' WHERE id = :wid"),
++        {"wid": env["wasm_a_id"]},
++    )
++    assert _rc(mem_upd) == 0
++
++
++async def test_exploit_viewer_cannot_forge_executions_invocations_or_transcripts(
++    db_session: AsyncSession,
++) -> None:
++    """VIEWER (cap 1|2 only) can SELECT but cannot INSERT/UPDATE phase 5-6 workflow tables."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++    await _bind_gucs(db_session, principal_id=env["proj_a_viewer"], workspace_id=ws_id, aal_level=2)
++
++    # Read still works
++    assert (
++        await db_session.scalar(
++            text("SELECT count(*) FROM workflow_transition_executions WHERE id = :id"),
++            {"id": a["exec_id"]},
++        )
++    ) == 1
++    assert (
++        await db_session.scalar(
++            text("SELECT count(*) FROM workflow_gate_transcripts WHERE id = :id"),
++            {"id": a["tr_id"]},
++        )
++    ) == 1
++
++    # INSERT execution -> denied
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_transition_executions ("
++                    "  workspace_id, project_id, issue_id, invoking_principal_id,"
++                    "  from_state_id, to_state_id, status, hop_depth, issue_body_sha256_snapshot"
++                    ") VALUES ("
++                    "  :ws, :proj, :issue_id, :uid, :from_st, :to_st, 'approved', 0, :snap"
++                    ")"
++                ),
++                {
++                    "ws": ws_id,
++                    "proj": env["proj_a"],
++                    "issue_id": a["issue_id"],
++                    "uid": env["proj_a_viewer"],
++                    "from_st": a["state_todo"],
++                    "to_st": a["state_done"],
++                    "snap": hashlib.sha256(b"x").digest(),
++                },
++            )
++
++    # UPDATE execution -> 0 rows
++    assert (
++        _rc(
++            await db_session.execute(
++                text(
++                    "UPDATE workflow_transition_executions SET status = 'rejected' WHERE id = :id"
++                ),
++                {"id": a["exec_id"]},
++            )
++        )
++        == 0
++    )
++
++    # INSERT / UPDATE invocation -> denied / 0 rows
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_hook_invocations ("
++                    "  workspace_id, execution_id, hook_id, hook_kind, status, duration_us"
++                    ") VALUES (:ws, :exec_id, :hook_id, 'sync_validator', 'allowed', 1)"
++                ),
++                {"ws": ws_id, "exec_id": a["exec_id"], "hook_id": a["hook_id"]},
++            )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("UPDATE workflow_hook_invocations SET status = 'error' WHERE id = :id"),
++                {"id": a["inv_id"]},
++            )
++        )
++        == 0
++    )
++
++    # INSERT / UPDATE transcript -> denied / 0 rows
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_gate_transcripts ("
++                    "  workspace_id, project_id, issue_id, execution_id,"
++                    "  hook_id, hook_name, hook_kind, outcome_status"
++                    ") VALUES ("
++                    "  :ws, :proj, :issue_id, :exec_id, :hook_id, 'h', 'sync_validator', 'approved'"
++                    ")"
++                ),
++                {
++                    "ws": ws_id,
++                    "proj": env["proj_a"],
++                    "issue_id": a["issue_id"],
++                    "exec_id": a["exec_id"],
++                    "hook_id": a["hook_id"],
++                },
++            )
++    assert (
++        _rc(
++            await db_session.execute(
++                text(
++                    "UPDATE workflow_gate_transcripts SET outcome_status = 'rejected' "
++                    "WHERE id = :id"
++                ),
++                {"id": a["tr_id"]},
++            )
++        )
++        == 0
++    )
++
++
++async def test_exploit_non_admin_delete_and_project_id_forgery_blocked(
++    db_session: AsyncSession,
++) -> None:
++    """Non-admins cannot DELETE hook invocations or transcripts; forged project_id fails closed."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++    b = env["b"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    # proj_a_member (EDIT/TRANSITION) cannot DELETE own project's invocation or transcript
++    await _bind_gucs(db_session, principal_id=env["proj_a_member"], workspace_id=ws_id, aal_level=2)
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_hook_invocations WHERE id = :id"),
++                {"id": a["inv_id"]},
++            )
++        )
++        == 0
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_gate_transcripts WHERE id = :id"),
++                {"id": a["tr_id"]},
++            )
++        )
++        == 0
++    )
++
++    # ws_member cannot DELETE Project B's invocation across projects
++    await _bind_gucs(db_session, principal_id=env["ws_member"], workspace_id=ws_id, aal_level=2)
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_hook_invocations WHERE id = :id"),
++                {"id": b["inv_id"]},
++            )
++        )
++        == 0
++    )
++
++    # proj_a_admin cannot forge project_id=proj_a against issue_b (in proj_b)
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_transition_executions ("
++                    "  workspace_id, project_id, issue_id, invoking_principal_id,"
++                    "  from_state_id, to_state_id, status, hop_depth, issue_body_sha256_snapshot"
++                    ") VALUES ("
++                    "  :ws, :proj_a, :issue_b, :uid, :from_st, :to_st, 'approved', 0, :snap"
++                    ")"
++                ),
++                {
++                    "ws": ws_id,
++                    "proj_a": env["proj_a"],
++                    "issue_b": b["issue_id"],
++                    "uid": env["proj_a_admin"],
++                    "from_st": b["state_todo"],
++                    "to_st": b["state_done"],
++                    "snap": hashlib.sha256(b"forged").digest(),
++                },
++            )
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_gate_transcripts ("
++                    "  workspace_id, project_id, issue_id, execution_id,"
++                    "  hook_id, hook_name, hook_kind, outcome_status"
++                    ") VALUES ("
++                    "  :ws, :proj_a, :issue_b, :exec_b, :hook_b, 'h', 'sync_validator', 'approved'"
++                    ")"
++                ),
++                {
++                    "ws": ws_id,
++                    "proj_a": env["proj_a"],
++                    "issue_b": b["issue_id"],
++                    "exec_b": b["exec_id"],
++                    "hook_b": b["hook_id"],
++                },
++            )
++
++
++async def test_exploit_member_cannot_forge_or_read_cross_project_commit_attestations(
++    db_session: AsyncSession,
++) -> None:
++    """WORKSPACE_MEMBER, project MEMBER, and cross-project admin cannot forge attestations."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++    b = env["b"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    for non_admin in (env["ws_member"], env["proj_a_member"], env["proj_a_viewer"]):
++        await _bind_gucs(db_session, principal_id=non_admin, workspace_id=ws_id, aal_level=2)
++        with pytest.raises(DBAPIError):
++            async with db_session.begin_nested():
++                await db_session.execute(
++                    text(
++                        "INSERT INTO commit_attestations ("
++                        "  workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++                        "  signer_identity, key_fingerprint, verified"
++                        ") VALUES (:ws, :rid, :sha, 'ssh', 'attacker@evil.com', 'FAKE', true)"
++                    ),
++                    {"ws": ws_id, "rid": a["repo_id"], "sha": "f" * 40},
++                )
++        assert (
++            _rc(
++                await db_session.execute(
++                    text(
++                        "UPDATE commit_attestations SET signer_identity = 'forged' WHERE id = :id"
++                    ),
++                    {"id": a["att_id"]},
++                )
++            )
++            == 0
++        )
++        assert (
++            _rc(
++                await db_session.execute(
++                    text("DELETE FROM commit_attestations WHERE id = :id"),
++                    {"id": a["att_id"]},
++                )
++            )
++            == 0
++        )
++
++    # proj_a_member cannot SELECT Project B commit_attestations
++    await _bind_gucs(db_session, principal_id=env["proj_a_member"], workspace_id=ws_id, aal_level=2)
++    b_rows = (
++        (
++            await db_session.execute(
++                text("SELECT id FROM commit_attestations WHERE id = :id"),
++                {"id": b["att_id"]},
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert len(b_rows) == 0
++
++    # proj_a_admin cannot INSERT/UPDATE/DELETE Project B commit_attestations
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO commit_attestations ("
++                    "  workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++                    "  signer_identity, key_fingerprint, verified"
++                    ") VALUES (:ws, :rid, :sha, 'ssh', 'x@y.com', 'K1', true)"
++                ),
++                {"ws": ws_id, "rid": b["repo_id"], "sha": "e" * 40},
++            )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("UPDATE commit_attestations SET verified = false WHERE id = :id"),
++                {"id": b["att_id"]},
++            )
++        )
++        == 0
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM commit_attestations WHERE id = :id"),
++                {"id": b["att_id"]},
++            )
++        )
++        == 0
++    )
++
++
++# =============================================================================
++# Category 3: Environment & Mode Compatibility Parity (CredentialBoundary GUCs)
++# =============================================================================
++
++
++async def test_credential_boundary_guc_parity_phase56(db_session: AsyncSession) -> None:
++    """Ephemeral project tokens, capability masks, and project/workspace lists confine writes."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    # 1. Ephemeral project token on WORKSPACE_ADMIN @ AAL2 blocks WASM update and attestation writes
++    await _bind_gucs(
++        db_session,
++        principal_id=env["ws_admin"],
++        workspace_id=ws_id,
++        aal_level=2,
++        ephemeral_project_id=str(env["proj_a"]),
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("UPDATE approved_wasm_modules SET name = 'eph' WHERE id = :wid"),
++                {"wid": env["wasm_a_id"]},
++            )
++        )
++        == 0
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM commit_attestations WHERE id = :id"),
++                {"id": a["att_id"]},
++            )
++        )
++        == 0
++    )
++
++    # 2. Read-only API token (app.credential_capability_mask = '1') on WORKSPACE_ADMIN @ AAL2
++    await _bind_gucs(
++        db_session,
++        principal_id=env["ws_admin"],
++        workspace_id=ws_id,
++        aal_level=2,
++        credential_capability_mask="1",
++    )
++    # Reads permitted
++    assert (
++        await db_session.scalar(
++            text("SELECT count(*) FROM commit_attestations WHERE id = :id"),
++            {"id": a["att_id"]},
++        )
++    ) == 1
++    # Writes stripped (EDIT=4, TRANSITION=8, ADMIN=64 all absent)
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO workflow_transition_executions ("
++                    "  workspace_id, project_id, issue_id, invoking_principal_id,"
++                    "  from_state_id, to_state_id, status, hop_depth, issue_body_sha256_snapshot"
++                    ") VALUES (:ws, :proj, :issue_id, :uid, :from_st, :to_st, 'approved', 0, :snap)"
++                ),
++                {
++                    "ws": ws_id,
++                    "proj": env["proj_a"],
++                    "issue_id": a["issue_id"],
++                    "uid": env["ws_admin"],
++                    "from_st": a["state_todo"],
++                    "to_st": a["state_done"],
++                    "snap": hashlib.sha256(b"ro").digest(),
++                },
++            )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_gate_transcripts WHERE id = :id"),
++                {"id": a["tr_id"]},
++            )
++        )
++        == 0
++    )
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM commit_attestations WHERE id = :id"),
++                {"id": a["att_id"]},
++            )
++        )
++        == 0
++    )
++
++    # 3. app.credential_projects = proj_b blocks writes on proj_a for WORKSPACE_ADMIN
++    await _bind_gucs(
++        db_session,
++        principal_id=env["ws_admin"],
++        workspace_id=ws_id,
++        aal_level=2,
++        credential_projects=str(env["proj_b"]),
++    )
++    assert (
++        await db_session.scalar(
++            text("SELECT count(*) FROM commit_attestations WHERE id = :id"),
++            {"id": a["att_id"]},
++        )
++    ) == 0
++    assert (
++        _rc(
++            await db_session.execute(
++                text("DELETE FROM workflow_hook_invocations WHERE id = :id"),
++                {"id": a["inv_id"]},
++            )
++        )
++        == 0
++    )
++
++    # 4. Mismatched app.credential_workspaces hides all ws_id rows
++    await _bind_gucs(
++        db_session,
++        principal_id=env["ws_admin"],
++        workspace_id=ws_id,
++        aal_level=2,
++        credential_workspaces=str(env["ws2_id"]),
++    )
++    assert (await db_session.scalar(text("SELECT count(*) FROM commit_attestations"))) == 0
++    assert (await db_session.scalar(text("SELECT count(*) FROM approved_wasm_modules"))) == 0
++
++
++# =============================================================================
++# Category 4: Boundary Limits & SAVEPOINT Isolation
++# =============================================================================
++
++
++async def test_boundary_null_gucs_and_savepoint_rollback(db_session: AsyncSession) -> None:
++    """Unbound session GUCs fail closed across all 5 tables and SAVEPOINT rollback stays clean."""
++    env = await _seed_phase56_fixture(db_session)
++    ws_id = env["ws_id"]
++    a = env["a"]
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++
++    # 1. Completely unbound session fails closed
++    await _bind_gucs(db_session, principal_id=None, workspace_id=None)
++    assert (await db_session.scalar(text("SELECT count(*) FROM commit_attestations"))) == 0
++    assert (await db_session.scalar(text("SELECT count(*) FROM workflow_gate_transcripts"))) == 0
++    with pytest.raises(DBAPIError):
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "INSERT INTO commit_attestations ("
++                    "  workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++                    "  signer_identity, key_fingerprint, verified"
++                    ") VALUES (:ws, :rid, :sha, 'ssh', 'nobody', 'K0', true)"
++                ),
++                {"ws": ws_id, "rid": a["repo_id"], "sha": "0" * 40},
++            )
++
++    # 2. Explicit SAVEPOINT rollback leaves commit_attestations unchanged
++    await _bind_gucs(db_session, principal_id=env["proj_a_admin"], workspace_id=ws_id, aal_level=2)
++    rolled_back_id = uuid.uuid4()
++    sp = await db_session.begin_nested()
++    await db_session.execute(
++        text(
++            "INSERT INTO commit_attestations ("
++            "  id, workspace_id, repo_binding_id, commit_sha, sig_scheme,"
++            "  signer_identity, key_fingerprint, verified"
++            ") VALUES (:id, :ws, :rid, :sha, 'ssh', 'sp@example.com', 'SP1', true)"
++        ),
++        {"id": rolled_back_id, "ws": ws_id, "rid": a["repo_id"], "sha": "c" * 40},
++    )
++    await sp.rollback()
++    assert (
++        await db_session.scalar(
++            text("SELECT count(*) FROM commit_attestations WHERE id = :id"),
++            {"id": rolled_back_id},
++        )
++    ) == 0
+diff --git a/docs/qa/KAN-787/api-specialist-review.md b/docs/qa/KAN-787/api-specialist-review.md
+new file mode 100644
+index 00000000..cb6c8fb1
+--- /dev/null
++++ b/docs/qa/KAN-787/api-specialist-review.md
+@@ -0,0 +1,19 @@
++# API Specialist Review - KAN-787 (SEC-DBRLS-007)
++
++- **Reviewer Scope:** API & Database RLS Contract Verification
++- **Ticket:** KAN-787 (`[SEC-DBRLS-007][HIGH] Privilege Escalation in approved_wasm_modules, workflow_transition_executions, workflow_gate_transcripts & commit_attestations RLS`)
++- **Result:** APPROVED (Zero Breaking API Changes; Fail-Closed RLS Enforced)
++
++## Endpoint & Caller Compatibility Audit
++1. **`approved_wasm_modules_update_rls` (`p5_13` -> `p6_44`):**
++   - Verified `kanban/api/v1/workflow_hooks.py:187-206` (`list_approved_wasm_modules`) gates admin role and only sets `allow_seed = caller.aal_level >= AAL2_MIN_LEVEL`, and `kanban/workflows/builtins.py:184-191` wraps built-in updates in an explicit `begin_nested()` `SAVEPOINT` catching `DBAPIError`.
++   - Mirroring the `WITH CHECK` role (`SERVER_ADMIN`/`WORKSPACE_ADMIN` for `project_id IS NULL`; `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` for `project_id IS NOT NULL`) + `app_current_aal_level() >= 2` predicate into `USING` blocks Project A Admin from hijacking workspace-wide or Project B WASM module rows via `UPDATE`.
++2. **`workflow_transition_executions` & `workflow_hook_invocations` (`p5_17a` -> `p6_44`):**
++   - Verified `TransitionEngine` (`kanban/workflows/engine.py`), `GateCoordinator` (`kanban/workflows/async_gate.py`), `GateTimeoutSweeper` (`kanban/workflows/gate_sweeper.py`), `gate_worker.py` (`admin_ctx`), and `project_config.py` (`delete_state`) run under principals with `EDIT (4)` / `TRANSITION (8)` or `PROJECT_ADMIN` / `WORKSPACE_ADMIN` / `SERVER_ADMIN`.
++   - Raising `INSERT`/`UPDATE` capability threshold from `VIEW (1)` to `4` (`EDIT`), `8` (`TRANSITION`), or project/workspace/server admin (with `issues.project_id` match check) plus restricting `workflow_hook_invocations_delete_rls` to admins blocks `VIEWER` forgery and arbitrary member deletes without disrupting any authorized API caller.
++3. **`workflow_gate_transcripts` (`p6_27` -> `p6_44`):**
++   - Verified `upsert_gate_transcript` and `persist_sync_hook_transcript` (`kanban/workflows/transcripts.py`) run in authorized transition/agent/admin contexts (`EDIT`/`TRANSITION` or admin). `SELECT` stays on `VIEW (1)`; `INSERT`/`UPDATE` requires `4|8` or admin + issue/project match; `DELETE` requires `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN`.
++4. **`commit_attestations` (`p6_11` -> `p6_44`):**
++   - Verified `project_repo_bindings` (`p5_19b`) already restricts binding mutations to `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN` or project `ADMIN (64)` and reads to `VIEW (1)`.
++   - Scoped `commit_attestations_select_rls` via `project_repo_bindings` + `app_has_object_capability(prb.project_id, 1)` + `cardinality(app_effective_principal_set()) > 0`.
++   - Restricted `INSERT`/`UPDATE`/`DELETE` to non-ephemeral (`app.ephemeral_project_id` unset) `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` or project `ADMIN (64)` via `project_repo_bindings`, blocking plain `WORKSPACE_MEMBER`, `VIEWER`, ephemeral tokens, and cross-project principals from forging or tampering `verified = TRUE` attestations.
+diff --git a/docs/qa/KAN-787/build-check.txt b/docs/qa/KAN-787/build-check.txt
+new file mode 100644
+index 00000000..48626822
+--- /dev/null
++++ b/docs/qa/KAN-787/build-check.txt
+@@ -0,0 +1,33 @@
++=== ruff check . ===
++All checks passed!
++=== ruff format --check . ===
++3804 files already formatted
++=== mypy (database + workflow touched/target files) ===
++Success: no issues found in 3 source files
++=== lint-imports ===
++
++╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
++╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
++ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
++ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
++╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
++╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
++  └──▶║║                    ▲ 
++      ╚╝────────────────────┘
++
++
++---------
++Contracts
++---------
++
++Analyzed 1402 files, 5680 dependencies.
++---------------------------------------
++
++Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
++mcp forbidden from importing database KEPT (73 ignored imports)
++
++Contracts: 2 kept, 0 broken.
++=== python -m scripts.check_no_dashes --all ===
++Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
++=== kanban-ctl db check-migrations --static-only ===
++OK: All 109 migrations valid. Single head: p6_44_harden_phase56_rls_policies
+diff --git a/docs/qa/KAN-787/message-to-reality-checker.md b/docs/qa/KAN-787/message-to-reality-checker.md
+new file mode 100644
+index 00000000..0e4d1422
+--- /dev/null
++++ b/docs/qa/KAN-787/message-to-reality-checker.md
+@@ -0,0 +1,24 @@
++# Message to Reality Checker - KAN-787 (SEC-DBRLS-007)
++
++## Summary of Fix
++Implemented Alembic migration `p6_44_harden_phase56_rls_policies` (revising `p6_43_harden_ai_provider_secret_rls`, single linear head at 109 migrations) to close CWE-269 privilege escalation vulnerabilities across four Phase 5-6 PostgreSQL RLS policy sets without breaking any legitimate workflow callers:
++
++1. **`approved_wasm_modules_update_rls`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L14-L33)):
++   - Mirrored the admin role (`SERVER_ADMIN`/`WORKSPACE_ADMIN` for `project_id IS NULL`; `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` for `project_id IS NOT NULL`) and `app_current_aal_level() >= 2` predicate from `WITH CHECK` into `USING`, preventing Project A admins or non-admins from hijacking workspace-wide or Project B WASM rows via `UPDATE`.
++2. **`workflow_transition_executions` & `workflow_hook_invocations`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L35-L129)):
++   - Replaced read-only `VIEW (1)` capability check on `INSERT` and `UPDATE` with `EDIT (4)` / `TRANSITION (8)` capability or project/workspace/server admin role, enforced matching `issues.workspace_id` / `issues.project_id` on `workflow_transition_executions`, and restricted `workflow_hook_invocations_delete_rls` strictly to `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN` scoped to the execution's `project_id`.
++3. **`workflow_gate_transcripts`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L131-L184)):
++   - Replaced read-only `VIEW (1)` capability check on `INSERT` and `UPDATE` with `EDIT (4)` / `TRANSITION (8)` capability or project/workspace/server admin role plus `issues.workspace_id` / `issues.project_id` match, and restricted `workflow_gate_transcripts_delete_rls` strictly to `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN`.
++4. **`commit_attestations`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L186-L259)):
++   - Scoped `commit_attestations_select_rls` via `project_repo_bindings` + `app_has_object_capability(prb.project_id, 1)` + `cardinality(app_effective_principal_set()) > 0`.
++   - Restricted `INSERT`, `UPDATE`, and `DELETE` via `project_repo_bindings` strictly to non-ephemeral (`NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL`) `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` or project `ADMIN (64)` capability, blocking plain `WORKSPACE_MEMBER`, `VIEWER`, ephemeral tokens, and cross-project principals from forging or tampering `verified = TRUE` attestations.
++
++## Requirement-to-Proof Mapping
++- **Authorized non-regression:** `database/tests/test_sec_dbrls_007.py::test_authorized_phase56_operations_succeed` plus 74 regression tests across `test_p1_14_rls_catalog.py`, `test_p1_17_models.py`, `test_workflow_hooks_ddl.py`, `test_sec_dbrls_003.py`..`006.py`, `kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py`, `kanban/tests/workflows/test_workflow_hooks_api.py`, and `kanban/tests/workflows/test_gate_transcripts.py` (`docs/qa/KAN-787/unit-test-results.txt`).
++- **Exploit closure:** `test_exploit_wasm_update_using_bypass_blocked`, `test_exploit_viewer_cannot_forge_executions_invocations_or_transcripts`, `test_exploit_non_admin_delete_and_project_id_forgery_blocked`, and `test_exploit_member_cannot_forge_or_read_cross_project_commit_attestations` in `database/tests/test_sec_dbrls_007.py`.
++- **Credential boundary & AAL2 parity:** `test_credential_boundary_guc_parity_phase56` (`app.ephemeral_project_id`, `app.credential_capability_mask`, `app.credential_projects`, `app.credential_workspaces`) and `test_boundary_null_gucs_and_savepoint_rollback`.
++- **Migration reversibility:** `database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py` verifies `upgrade -> pg_policies assert -> downgrade to p6_43 -> pg_policies assert -> re-upgrade to p6_44` cleanly (`2/2` with `test_p6_27_workflow_gate_transcripts_migration.py` under `-q -W error`).
++- **Static checks & Coverage:** All 6 static gates (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `scripts.check_no_dashes --all`, `kanban-ctl db check-migrations --static-only`) passed (`docs/qa/KAN-787/build-check.txt`); `database/tests/test_sec_dbrls_007.py` achieved `99%` branch+statement coverage (`>=95%`), `8/8` new tests passed under `-q -W error`.
++
++## Observation for Merge/CI Ordering
++- Running `database/tests/migrations/test_p6_27_workflow_gate_transcripts_migration.py` calls cluster-global `bootstrap_cluster()` and stops at revision `p6_27` before `p6_43`, which re-grants `"agent-runtime"` to `kanban_app` globally on the shared PG instance if executed right before `test_sec_dbrls_006.py` without an intervening `p6_43+` migration test. Documented for `@merge-ci` awareness; `p6_44` does not alter `p6_43` or `bootstrap.py`.
+diff --git a/docs/qa/KAN-787/ui-specialist-review.md b/docs/qa/KAN-787/ui-specialist-review.md
+new file mode 100644
+index 00000000..413391a3
+--- /dev/null
++++ b/docs/qa/KAN-787/ui-specialist-review.md
+@@ -0,0 +1,12 @@
++# UI Specialist Review - KAN-787 (SEC-DBRLS-007)
++
++- **Reviewer Scope:** UI / Frontend Surface Verification
++- **Ticket:** KAN-787 (`[SEC-DBRLS-007][HIGH] Privilege Escalation in approved_wasm_modules, workflow_transition_executions, workflow_gate_transcripts & commit_attestations RLS`)
++- **Result:** N/A - Approved (Zero UI Changes)
++
++## Verification Summary
++- This change is strictly confined to PostgreSQL Row-Level Security (RLS) policy hardening via Alembic migration `p6_44_harden_phase56_rls_policies` (`database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql` and `.down.sql`) plus database unit and migration tests.
++- Zero files under `kanban/web/`, templates, CSS, TypeScript, or client-side components were modified.
++- UI workflows displaying approved WASM modules, workflow gate executions, gate transcripts, and commit attestations continue using the same API shapes:
++  - Read-only `VIEWER` principals still retain `SELECT` visibility (`app_has_object_capability(..., 1)`), preserving read-only UI inspection views.
++  - Administrative WASM module updates already require Project/Workspace/Server Admin + AAL2 (`kanban/api/v1/workflow_hooks.py`), matching the hardened `approved_wasm_modules_update_rls` `USING` clause.
+diff --git a/docs/qa/KAN-787/unit-test-results.txt b/docs/qa/KAN-787/unit-test-results.txt
+new file mode 100644
+index 00000000..0fb26889
+--- /dev/null
++++ b/docs/qa/KAN-787/unit-test-results.txt
+@@ -0,0 +1,19 @@
++=== New KAN-787 Tests (-q -W error) ===
++........                                                                 [100%]
++8 passed in 1.86s
++
++=== Regression Tests (-q) ===
++........................................................................ [ 97%]
++..                                                                       [100%]
++74 passed in 22.75s
++
++=== Migration Regression (p6_27 followed by p6_44 restore) ===
++..                                                                       [100%]
++2 passed in 1.52s
++
++=== Coverage Report (Touched Python File) ===
++Name                                   Stmts   Miss Branch BrPart  Cover   Missing
++----------------------------------------------------------------------------------
++database/tests/test_sec_dbrls_007.py     223      1     12      1    99%   110
++----------------------------------------------------------------------------------
++TOTAL                                    223      1     12      1    99%

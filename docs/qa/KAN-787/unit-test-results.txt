@@ -1,0 +1,19 @@
+=== New KAN-787 Tests (-q -W error) ===
+........                                                                 [100%]
+8 passed in 1.86s
+
+=== Regression Tests (-q) ===
+........................................................................ [ 97%]
+..                                                                       [100%]
+74 passed in 22.75s
+
+=== Migration Regression (p6_27 followed by p6_44 restore) ===
+..                                                                       [100%]
+2 passed in 1.52s
+
+=== Coverage Report (Touched Python File) ===
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/tests/test_sec_dbrls_007.py     223      1     12      1    99%   110
+----------------------------------------------------------------------------------
+TOTAL                                    223      1     12      1    99%
