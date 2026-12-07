@@ -773,7 +773,11 @@ class MirrorManager:
                                 "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {clean_cred}",
                             }
 
-                    if is_ssh and validated is not None and effective_pinned_ip:
+                    if is_ssh:
+                        if validated is None or not effective_pinned_ip:
+                            reason_ssh = "SSH_HARDENING_REQUIRED"
+                            detail_ssh = "SSH repository requires validated host and pinned IP"
+                            raise RepoUrlRejectedError(reason_ssh, detail_ssh)
                         known_hosts_file = Path(tmp_dir) / "known_hosts"
                         known_hosts_file.touch(mode=0o600)
                         admin_known_hosts = getattr(binding, "ssh_known_hosts", None)
