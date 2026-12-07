@@ -1,0 +1,8 @@
+8c28fe1814652ddfa9e35db1ecea7907c7f9ebdff16ced2b507d51e65c4682f3  kanban/security/push_protection.py
+6a84300a175e42122199c03f7746e4f109bf8b886c11b7659360d950c9f4afad  kanban/tests/api/test_sec_cntweb_014.py
+d154b4fbb2989dc46a8af8de6aea6e50c53c6ff84e11c90c5a43c34ec53af795  docs/qa/KAN-688/git-diff.patch
+04b8c4dd0877ff9b8d0aeb72317a0899a251083a9567f3f61d16cdf5f6269855  docs/qa/KAN-688/unit-test-results.txt
+4a42f3254743bdadca9639699995b10e7aad5dff578b67dc795421cb6d504e51  docs/qa/KAN-688/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-688/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-688/api-specialist-review.md
+8bc35c51e513740b9ed5b84c46ed251d48f5db3f46765b2a43d5287502082a9b  docs/qa/KAN-688/message-to-reality-checker.md
