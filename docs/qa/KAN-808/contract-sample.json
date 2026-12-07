@@ -1,0 +1,68 @@
+{
+  "ticket": "KAN-808",
+  "finding_id": "SEC-MCP-001",
+  "title": "Internal API Path Traversal and Query/Fragment Injection via Unencoded Tool Parameters",
+  "authorized_happy_path": {
+    "tool": "create_ticket",
+    "arguments": {
+      "project": "KAN",
+      "summary": "Legit ticket"
+    },
+    "upstream_request": {
+      "method": "POST",
+      "raw_path": "/api/v1/projects/KAN/issue-trees",
+      "url_path": "/api/v1/projects/KAN/issue-trees",
+      "query": "",
+      "fragment": ""
+    },
+    "response": {
+      "created": 1,
+      "root": {
+        "key": "KAN-42",
+        "issue_key": "KAN-42",
+        "sequence_number": 42,
+        "summary": "Legit ticket",
+        "state": "Backlog",
+        "priority": "medium"
+      },
+      "children": []
+    }
+  },
+  "encoded_special_characters": {
+    "tool": "manage_access_policies",
+    "arguments": {
+      "action": "inspect",
+      "object": "docs/arch/auth?x=1#y"
+    },
+    "upstream_request": {
+      "method": "GET",
+      "raw_path": "/api/v1/admin/acl-entries/docs%2Farch%2Fauth%3Fx%3D1%23y/manifest",
+      "query": "",
+      "fragment": ""
+    }
+  },
+  "rejected_hostile_traversal": {
+    "tool": "create_ticket",
+    "arguments": {
+      "project": "../../internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke#",
+      "summary": "Exploit"
+    },
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "project",
+      "message": "Invalid project: path traversal or control characters are forbidden"
+    }
+  },
+  "rejected_internal_gateway_revoke": {
+    "endpoint": "POST /internal/v1/mcp/ephemeral-tokens/by-execution/{execution_id}/revoke",
+    "service_principal": "mcp-gateway",
+    "status": 403,
+    "problem": {
+      "code": "FORBIDDEN",
+      "status": 403,
+      "title": "Forbidden"
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

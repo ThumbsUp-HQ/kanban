@@ -296,10 +296,24 @@ async def test_case_1_positive_verified_service_auth_and_bound_execution(
         assert res_intro.json()["active"] is True
         assert res_intro.json()["execution_id"] == str(exec_id)
 
-        # 3. Valid mcp-gateway signature revokes token by execution_id (200)
+        # 3. mcp-gateway signature calling revoke endpoint is rejected (403 FORBIDDEN)
         revoke_path = f"/internal/v1/mcp/ephemeral-tokens/by-execution/{exec_id}/revoke"
-        revoke_auth = create_internal_service_auth_header(
+        gw_revoke_auth = create_internal_service_auth_header(
             principal="mcp-gateway",
+            method="POST",
+            path=revoke_path,
+            body_bytes=b"",
+        )
+        res_gw_revoke = await client.post(
+            revoke_path,
+            headers={"X-KB-Internal-Auth": gw_revoke_auth},
+        )
+        assert res_gw_revoke.status_code == 403
+        assert res_gw_revoke.json()["code"] == "FORBIDDEN"
+
+        # 4. Valid agent-runtime signature revokes token by execution_id (200)
+        revoke_auth = create_internal_service_auth_header(
+            principal="agent-runtime",
             method="POST",
             path=revoke_path,
             body_bytes=b"",

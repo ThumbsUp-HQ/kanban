@@ -897,9 +897,22 @@ async def test_case_7_edge_cases_and_branch_coverage(db_session: AsyncSession) -
         )
         assert res_rev_cert.status_code == 401
 
-        # Revoke with role-bound internal HMAC auth header
-        hmac_header = create_internal_service_auth_header(
+        # Revoke with mcp-gateway HMAC signature is rejected (403 FORBIDDEN)
+        gw_revoke_hmac = create_internal_service_auth_header(
             principal="mcp-gateway",
+            method="POST",
+            path=revoke_path,
+            body_bytes=b"",
+        )
+        res_rev_gw = await client.post(
+            revoke_path,
+            headers={"X-KB-Internal-Auth": gw_revoke_hmac},
+        )
+        assert res_rev_gw.status_code == 403
+
+        # Revoke with role-bound agent-runtime HMAC signature succeeds (200)
+        hmac_header = create_internal_service_auth_header(
+            principal="agent-runtime",
             method="POST",
             path=revoke_path,
             body_bytes=b"",

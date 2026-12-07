@@ -10,6 +10,7 @@ from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 
 __all__ = [
     "ADD_COMMENT_SCHEMA",
@@ -130,7 +131,7 @@ async def add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
 
     _validate_add_comment_arguments(arguments)
 
-    identifier = str(arguments["identifier"]).strip()
+    identifier = encode_path_segment(arguments["identifier"], field_name="identifier")
     body_markdown = str(arguments["body_markdown"])
     reply_to = arguments.get("reply_to")
     ack_mentions = bool(arguments.get("ack_mentions", False))

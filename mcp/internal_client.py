@@ -24,7 +24,49 @@ if TYPE_CHECKING:
 
 __all__ = [
     "KanbanApiClient",
+    "encode_hierarchical_path",
+    "encode_path_segment",
 ]
+
+_ALLOWED_INTERNAL_PATHS: Final[frozenset[str]] = frozenset({"/internal/v1/mcp/introspect"})
+_ASCII_SPACE: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+
+
+def _has_control_chars(value: str) -> bool:
+    """Return True if string contains ASCII control characters or DEL."""
+    return any(ord(ch) < _ASCII_SPACE or ord(ch) == _ASCII_DEL for ch in value)
+
+
+def encode_path_segment(value: object, *, field_name: str = "identifier") -> str:
+    """Validate and percent-encode a single dynamic URL path segment using safe=''."""
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        msg = f"{field_name} must be a non-empty string"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    if _has_control_chars(raw) or raw in (".", "..") or ".." in raw:
+        msg = f"Invalid {field_name}: path traversal or control characters are forbidden"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    return urllib.parse.quote(raw, safe="")
+
+
+def encode_hierarchical_path(value: object, *, field_name: str = "identifier") -> str:
+    """Validate and percent-encode a slash-delimited resource path segment by segment."""
+    raw = str(value).strip().lstrip("/") if value is not None else ""
+    if not raw:
+        msg = f"{field_name} must be a non-empty string"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    if _has_control_chars(raw) or "//" in raw or "?" in raw or "#" in raw or "\\" in raw:
+        msg = f"Invalid {field_name}: unsafe path characters are forbidden"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    encoded_segments: list[str] = []
+    for seg in raw.split("/"):
+        if not seg or seg in (".", "..") or ".." in seg:
+            msg = f"Invalid {field_name}: empty or traversal path segment is forbidden"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+        encoded_segments.append(urllib.parse.quote(seg, safe=""))
+    return "/".join(encoded_segments)
+
 
 _CONNECT_TIMEOUT_S: Final[float] = 2.0
 _READ_TIMEOUT_S: Final[float] = 10.0
@@ -250,7 +292,92 @@ class KanbanApiClient:
         if self._csrf_token:
             req_headers["X-CSRF-Token"] = self._csrf_token
 
-    async def request(  # noqa: C901, PLR0912, PLR0913
+    @staticmethod
+    def _validate_request_path(path: str, *, allow_internal: bool) -> None:
+        """Reject traversal, query/fragment smuggling, control chars, and internal paths."""
+        if not path or not path.startswith("/"):
+            msg = "Request path must be a non-empty path starting with '/'"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+        if (
+            _has_control_chars(path)
+            or ".." in path
+            or "//" in path
+            or "?" in path
+            or "#" in path
+            or "\\" in path
+        ):
+            msg = (
+                "Request path contains forbidden traversal, query, fragment, or control characters"
+            )
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+        for seg in path.split("/")[1:]:
+            decoded_seg = urllib.parse.unquote(seg)
+            if (
+                decoded_seg in (".", "..")
+                or ".." in decoded_seg
+                or _has_control_chars(decoded_seg)
+                or "\\" in decoded_seg
+            ):
+                msg = "Request path segment contains forbidden traversal or control characters"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+        decoded_path = urllib.parse.unquote(path)
+        if allow_internal:
+            if path not in _ALLOWED_INTERNAL_PATHS:
+                msg = f"Internal service path '{path}' is not allowlisted"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+        elif (
+            path == "/internal"
+            or path.startswith("/internal/")
+            or decoded_path == "/internal"
+            or decoded_path.startswith("/internal/")
+        ):
+            msg = "Internal service endpoints cannot be invoked via public API request()"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+    def _verify_built_request(
+        self,
+        req: httpx.Request,
+        intended_path: str,
+        *,
+        allow_internal: bool,
+    ) -> None:
+        """Verify httpx did not normalize, split, or redirect the built request URL path."""
+        base_url = self._client.base_url
+        if (req.url.scheme, req.url.host, req.url.port) != (
+            base_url.scheme,
+            base_url.host,
+            base_url.port,
+        ):
+            msg = "Constructed request origin does not match configured base URL"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+        base_path = base_url.path.rstrip("/")
+        raw_path_bytes = req.url.raw_path.split(b"?", 1)[0]
+        try:
+            actual_raw_path = raw_path_bytes.decode("ascii", errors="strict")
+        except UnicodeDecodeError as exc:
+            msg = "Constructed request raw path contains non-ASCII bytes"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path") from exc
+
+        expected_url_path = f"{base_path}{urllib.parse.unquote(intended_path)}"
+        if (
+            urllib.parse.unquote(actual_raw_path) != req.url.path
+            or req.url.path != expected_url_path
+            or req.url.fragment
+        ):
+            msg = "Constructed request URL path does not match intended path"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+        if not allow_internal and (
+            req.url.path == f"{base_path}/internal"
+            or req.url.path.startswith(f"{base_path}/internal/")
+        ):
+            msg = "Internal service path is forbidden on public API request()"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+
+    async def request(  # noqa: PLR0913
         self,
         method: str,
         path: str,
@@ -262,7 +389,76 @@ class KanbanApiClient:
         headers: dict[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> object:
-        """Send authenticated internal request with identity forwarding and error mapping."""
+        """Send authenticated request to /api/v1/* endpoints (never /internal/*)."""
+        return await self._execute_request(
+            method,
+            path,
+            allow_internal=False,
+            subject_token=subject_token,
+            mcp_session_id=mcp_session_id,
+            json_data=json_data,
+            params=params,
+            headers=headers,
+            timeout_s=timeout_s,
+        )
+
+    async def internal_request(  # noqa: PLR0913
+        self,
+        method: str,
+        path: str,
+        *,
+        subject_token: str | None = None,
+        mcp_session_id: str | None = None,
+        json_data: object = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout_s: float | None = None,
+    ) -> object:
+        """Send authenticated request strictly to allowlisted /internal/v1/* endpoints."""
+        return await self._execute_request(
+            method,
+            path,
+            allow_internal=True,
+            subject_token=subject_token,
+            mcp_session_id=mcp_session_id,
+            json_data=json_data,
+            params=params,
+            headers=headers,
+            timeout_s=timeout_s,
+        )
+
+    @staticmethod
+    def _apply_context_scope_headers(req_headers: dict[str, str]) -> None:
+        """Forward active MCP session and connection scope headers if present."""
+        from mcp.context import get_current_mcp_context  # noqa: PLC0415
+
+        ctx = get_current_mcp_context()
+        if ctx is None:
+            return
+        if ctx.session_id and "X-KB-MCP-Session" not in req_headers:
+            req_headers["X-KB-MCP-Session"] = ctx.session_id
+        scope = ctx.connection_scope
+        if scope is None:
+            return
+        if scope.workspace_slug or scope.workspace_id:
+            req_headers.setdefault(
+                "X-KB-Scope-Workspace", str(scope.workspace_slug or scope.workspace_id)
+            )
+        if scope.project_key or scope.project_id:
+            req_headers.setdefault("X-KB-Scope-Project", str(scope.project_key or scope.project_id))
+        if scope.is_global:
+            req_headers.setdefault("X-KB-Scope-Global", "true")
+
+    async def _build_request_headers(
+        self,
+        method: str,
+        path: str,
+        *,
+        subject_token: str | None,
+        mcp_session_id: str | None,
+        headers: dict[str, str] | None,
+    ) -> dict[str, str]:
+        """Assemble identity, CSRF, session, and scope headers for upstream requests."""
         req_headers = dict(headers or {})
         if subject_token:
             req_headers["X-KB-Subject-Token"] = subject_token
@@ -280,26 +476,31 @@ class KanbanApiClient:
             req_headers["X-KB-MCP-Session"] = mcp_session_id
 
         await self._ensure_csrf_token(req_headers, method, path)
+        self._apply_context_scope_headers(req_headers)
+        return req_headers
 
-        # Forward resolved connection scope headers
-        from mcp.context import get_current_mcp_context  # noqa: PLC0415
-
-        ctx = get_current_mcp_context()
-        if ctx is not None:
-            if ctx.session_id and "X-KB-MCP-Session" not in req_headers:
-                req_headers["X-KB-MCP-Session"] = ctx.session_id
-            if ctx.connection_scope is not None:
-                scope = ctx.connection_scope
-                if scope.workspace_slug or scope.workspace_id:
-                    req_headers.setdefault(
-                        "X-KB-Scope-Workspace", str(scope.workspace_slug or scope.workspace_id)
-                    )
-                if scope.project_key or scope.project_id:
-                    req_headers.setdefault(
-                        "X-KB-Scope-Project", str(scope.project_key or scope.project_id)
-                    )
-                if scope.is_global:
-                    req_headers.setdefault("X-KB-Scope-Global", "true")
+    async def _execute_request(  # noqa: PLR0913
+        self,
+        method: str,
+        path: str,
+        *,
+        allow_internal: bool,
+        subject_token: str | None = None,
+        mcp_session_id: str | None = None,
+        json_data: object = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout_s: float | None = None,
+    ) -> object:
+        """Send authenticated internal request with path validation and error mapping."""
+        self._validate_request_path(path, allow_internal=allow_internal)
+        req_headers = await self._build_request_headers(
+            method,
+            path,
+            subject_token=subject_token,
+            mcp_session_id=mcp_session_id,
+            headers=headers,
+        )
 
         try:
             req = self._client.build_request(
@@ -319,6 +520,7 @@ class KanbanApiClient:
                     else httpx.USE_CLIENT_DEFAULT
                 ),
             )
+            self._verify_built_request(req, path, allow_internal=allow_internal)
             if self.mode == "standalone_inprocess" and "x-kb-internal-auth" not in req.headers:
                 req.headers["X-KB-Internal-Auth"] = create_internal_service_auth_header(
                     principal="mcp-gateway",
