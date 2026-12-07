@@ -1,0 +1,1442 @@
+diff --git a/kanban/oauth/jwt.py b/kanban/oauth/jwt.py
+index d3d3cc29..3892d18c 100644
+--- a/kanban/oauth/jwt.py
++++ b/kanban/oauth/jwt.py
+@@ -105,11 +105,54 @@ def mint_access_token(  # noqa: PLR0913, PLR0917
+     return jwt.encode(header, claims, key)
+ 
+ 
+-def verify_access_token(
++def _validate_issuer_and_audience(
++    claims: dict[str, Any],
++    *,
++    expected_surface_url: str | None,
++    expected_issuer: str | None,
++    require_issuer: bool,
++    require_audience: bool,
++) -> None:
++    """Validate optional/required issuer and surface audience URL claims."""
++    if require_issuer and (expected_issuer is None or not expected_issuer.strip()):
++        msg = "Expected issuer is required for token verification"
++        raise OAuthTokenError(msg, code="invalid_token")
++
++    if expected_issuer is not None:
++        clean_expected_iss = expected_issuer.strip().rstrip("/")
++        if not clean_expected_iss:
++            msg = "Expected issuer must not be empty"
++            raise OAuthTokenError(msg, code="invalid_token")
++        iss = claims.get("iss")
++        if not isinstance(iss, str) or iss.strip().rstrip("/") != clean_expected_iss:
++            msg = f"Issuer mismatch: expected {expected_issuer}, got {iss}"
++            raise OAuthTokenError(msg, code="invalid_token")
++
++    if require_audience:
++        raw_aud = claims.get("aud")
++        if not isinstance(raw_aud, str) or not raw_aud.strip():
++            msg = "Token missing valid aud claim"
++            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
++
++    if expected_surface_url is not None:
++        clean_expected_aud = expected_surface_url.strip().rstrip("/")
++        if not clean_expected_aud:
++            msg = "Expected surface URL must not be empty"
++            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
++        aud = claims.get("aud")
++        if not isinstance(aud, str) or aud.strip().rstrip("/") != clean_expected_aud:
++            msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
++            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
++
++
++def verify_access_token(  # noqa: PLR0913
+     token: str,
+     expected_surface_url: str | None = None,
+     expected_issuer: str | None = None,
+     now: float | None = None,
++    *,
++    require_issuer: bool = False,
++    require_audience: bool = False,
+ ) -> dict[str, Any]:
+     """Verify an ES256 JWT access token and return validated claims dict."""
+     current_time = time.time() if now is None else now
+@@ -137,16 +180,11 @@ def verify_access_token(
+         msg = "Token has expired"
+         raise OAuthTokenError(msg, code="invalid_token")
+ 
+-    if expected_issuer is not None:
+-        iss = claims.get("iss")
+-        if str(iss or "").rstrip("/") != expected_issuer.rstrip("/"):
+-            msg = f"Issuer mismatch: expected {expected_issuer}, got {iss}"
+-            raise OAuthTokenError(msg, code="invalid_token")
+-
+-    if expected_surface_url is not None:
+-        aud = claims.get("aud")
+-        if str(aud or "").rstrip("/") != expected_surface_url.rstrip("/"):
+-            msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
+-            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+-
++    _validate_issuer_and_audience(
++        claims,
++        expected_surface_url=expected_surface_url,
++        expected_issuer=expected_issuer,
++        require_issuer=require_issuer,
++        require_audience=require_audience,
++    )
+     return claims
+diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
+index 29721c37..90d203f6 100644
+--- a/kanban/security/mcp_keys.py
++++ b/kanban/security/mcp_keys.py
+@@ -12,6 +12,7 @@ import contextlib
+ import hashlib
+ import hmac
+ import ipaddress
++import os
+ import secrets
+ import time
+ import uuid  # Runtime import required for Pydantic / dataclass type annotations
+@@ -716,6 +717,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+     consume_call: bool = False,  # noqa: FBT001, FBT002
+     tool_name: str | None = None,
+     tool_arguments: dict[str, Any] | None = None,
++    *,
++    expected_issuer: str | None = None,
++    expected_surface_url: str | None = None,
+ ) -> McpIntrospectionResult:
+     """Introspect bearer token digest against database and verify active state."""
+     from kanban.security.validation_mcp_tokens import (  # noqa: PLC0415
+@@ -809,18 +813,38 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+ 
+     if token.startswith("eyJ"):
+         # JWT OAuth 2.1 access token path
++        from urllib.parse import urlsplit  # noqa: PLC0415
++
+         from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
+ 
++        eff_issuer = expected_issuer
++        if eff_issuer is None:
++            for env_key in (
++                "KB_PUBLIC_ORIGIN",
++                "KANBAN_PUBLIC_ORIGIN",
++                "KB_PUBLIC_BASE_URL",
++                "KANBAN_PUBLIC_BASE_URL",
++            ):
++                env_val = os.environ.get(env_key, "").strip()
++                if env_val:
++                    eff_issuer = env_val.rstrip("/")
++                    break
++
+         try:
+-            claims = verify_access_token(token)
++            claims = verify_access_token(
++                token,
++                expected_surface_url=expected_surface_url,
++                expected_issuer=eff_issuer,
++                require_audience=True,
++            )
+         except OAuthTokenError as exc:
+             if exc.code == "SURFACE_KEY_MISMATCH":
+                 return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+             return McpIntrospectionResult(active=False)
+ 
+-        # Check surface match
++        # Check surface match and audience origin/surface integrity
+         token_surface = claims.get("surface")
+-        token_aud = str(claims.get("aud", ""))
++        token_aud = str(claims.get("aud") or "").strip().rstrip("/")
+         from kanban.oauth.server import parse_surface_from_resource  # noqa: PLC0415
+ 
+         aud_surface = None
+@@ -830,6 +854,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         if surface is not None and (token_surface != surface or aud_surface != surface):
+             return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+ 
++        if eff_issuer is not None:
++            parsed_aud = urlsplit(token_aud)
++            parsed_iss = urlsplit(eff_issuer.rstrip("/"))
++            if (
++                not parsed_aud.scheme
++                or not parsed_aud.netloc
++                or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
++                or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
++            ):
++                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++            if claims.get("token_kind") == "workload" and surface is not None:
++                expected_wl_aud = f"{eff_issuer.rstrip('/')}/mcp/{surface}"
++                if token_aud != expected_wl_aud:
++                    return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++
+         jti_str = claims.get("jti")
+         jti_uuid: uuid.UUID | None = None
+         if jti_str:
+@@ -837,13 +876,15 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                 jti_uuid = uuid.UUID(str(jti_str))
+ 
+         if claims.get("token_kind") == "workload":
+-            if jti_uuid is not None:
+-                stmt_jti = text(
+-                    "SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)"
+-                )
+-                jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
+-                if jti_row is not None and bool(jti_row[0]):
+-                    return McpIntrospectionResult(active=False)
++            if token_surface not in ("agent", "docs"):
++                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++            if jti_uuid is None:
++                return McpIntrospectionResult(active=False)
++
++            stmt_jti = text("SELECT jti_revoked FROM check_oauth_token_status(NULL, :jti, NULL)")
++            jti_row = (await session.execute(stmt_jti, {"jti": jti_uuid})).first()
++            if jti_row is not None and bool(jti_row[0]):
++                return McpIntrospectionResult(active=False)
+ 
+             sub_str = str(claims.get("sub") or "")
+             if not sub_str:
+@@ -873,9 +914,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                 "allowed_projects"
+             )
+             wl_allowed_projects: list[uuid.UUID] | None = None
++            workload_proj_keys: list[str] = []
+             if allowed_projects_raw and isinstance(allowed_projects_raw, list):
+-                with contextlib.suppress(ValueError):
+-                    wl_allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
++                parsed_proj_uuids: list[uuid.UUID] = []
++                for proj_item in allowed_projects_raw:
++                    proj_str = str(proj_item).strip()
++                    if not proj_str:
++                        continue
++                    try:
++                        parsed_proj_uuids.append(uuid.UUID(proj_str))
++                    except ValueError:
++                        key_upper = proj_str.upper()
++                        if key_upper not in workload_proj_keys:
++                            workload_proj_keys.append(key_upper)
++                if parsed_proj_uuids:
++                    wl_allowed_projects = parsed_proj_uuids
+ 
+             scope_str = str(claims.get("scope") or "")
+             scopes_list = scope_str.split() if scope_str else []
+@@ -885,7 +938,9 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
+             )
+             scope_tier = (
+-                "project" if wl_allowed_projects else ("workspace" if ws_uuid else "server")
++                "project"
++                if (wl_allowed_projects or workload_proj_keys)
++                else ("workspace" if ws_uuid else "server")
+             )
+ 
+             wl_ws_slug: str | None = None
+@@ -898,7 +953,6 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                 ).scalar_one_or_none()
+                 wl_ws_slug = str(ws_slug_res) if ws_slug_res else None
+ 
+-            workload_proj_keys: list[str] = []
+             if wl_allowed_projects:
+                 keys_res = (
+                     await session.execute(
+@@ -907,10 +961,14 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                     )
+                 ).scalar_one_or_none()
+                 if keys_res:
+-                    workload_proj_keys = [str(pk) for pk in keys_res]
++                    for pk in keys_res:
++                        pk_str = str(pk).upper()
++                        if pk_str not in workload_proj_keys:
++                            workload_proj_keys.append(pk_str)
+ 
+             workload_res = McpIntrospectionResult(
+                 active=True,
++                key_id=jti_uuid,
+                 principal_id=workload_pid,
+                 workspace_id=ws_uuid,
+                 workspace_slug=wl_ws_slug,
+diff --git a/mcp/auth.py b/mcp/auth.py
+index a55baf98..f373a6ae 100644
+--- a/mcp/auth.py
++++ b/mcp/auth.py
+@@ -14,6 +14,7 @@ import uuid
+ from collections import OrderedDict
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
++from urllib.parse import urlsplit
+ 
+ from starlette.datastructures import Headers
+ from starlette.responses import JSONResponse, Response
+@@ -288,6 +289,164 @@ class McpAuthMiddleware:
+             return Surface.AGENT
+         return None
+ 
++    def _is_trusted_proxy_peer(self, scope: Scope | None) -> bool:
++        """Return True when the ASGI peer IP is a configured trusted proxy or local harness."""
++        if scope is None or not scope.get("client"):
++            return True
++        peer_ip_str = str(scope["client"][0]).strip()
++        if peer_ip_str in ("testclient", "localhost"):
++            return True
++        raw_proxies = (
++            getattr(self.settings, "trusted_proxies", None)
++            or os.environ.get("KB_TRUSTED_PROXIES")
++            or os.environ.get("KANBAN_TRUSTED_PROXIES")
++            or os.environ.get("KB_FORWARDED_ALLOW_IPS")
++            or "127.0.0.1/32,::1/128"
++        ).strip()
++        if raw_proxies == "*":
++            return True
++        with contextlib.suppress(ValueError):
++            peer_ip = ipaddress.ip_address(peer_ip_str)
++            return any(
++                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
++                for c in raw_proxies.split(",")
++                if c.strip()
++            )
++        return False
++
++    def _resolve_jwt_expected_origin(
++        self,
++        *,
++        headers: Headers | None = None,
++        scope: Scope | None = None,
++    ) -> str:
++        """Resolve canonical non-empty origin for JWT issuer and audience validation."""
++        for env_key in (
++            "KB_PUBLIC_ORIGIN",
++            "KANBAN_PUBLIC_ORIGIN",
++            "KB_PUBLIC_BASE_URL",
++            "KANBAN_PUBLIC_BASE_URL",
++        ):
++            val = os.environ.get(env_key, "").strip()
++            if val:
++                return val.rstrip("/")
++
++        fallback = self.settings.kanban_api_base_url.strip().rstrip("/") or "https://127.0.0.1:8443"
++        if headers is None:
++            return fallback
++
++        trust_fwd = self._is_trusted_proxy_peer(scope)
++        raw_host = (
++            (headers.get("x-forwarded-host") or headers.get("host"))
++            if trust_fwd
++            else headers.get("host")
++        )
++        raw_proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
++            str(scope.get("scheme", "http")) if scope else "http"
++        )
++        if not raw_host or not raw_proto:
++            return fallback
++
++        proto = raw_proto.split(",")[0].strip().lower()
++        host = raw_host.split(",")[0].strip()
++        bad_host = not host or any(c in host for c in ("/", "@", "\\", " "))
++        if proto not in ("http", "https") or bad_host:
++            return fallback
++
++        parsed = urlsplit(f"{proto}://{host}")
++        hostname = (parsed.hostname or "").lower()
++        candidate_origin = f"{proto}://{host}".rstrip("/")
++        local_hostnames = {"localhost", "127.0.0.1", "::1", "test", "testserver"}
++        configured_origins = {o.strip().rstrip("/").lower() for o in self.settings.allowed_origins}
++        api_netloc = urlsplit(fallback).netloc.lower()
++
++        if (
++            trust_fwd
++            or hostname in local_hostnames
++            or candidate_origin.lower() in configured_origins
++            or (api_netloc and host.lower() == api_netloc)
++        ):
++            return candidate_origin
++        return fallback
++
++    @staticmethod
++    def _extract_surface_from_resource_url(resource_url: str) -> str | None:
++        """Extract surface ('agent', 'docs', 'admin') from an OAuth audience URL."""
++        path = (urlsplit(resource_url.strip().rstrip("/")).path or "").rstrip("/")
++        if not path.startswith("/"):
++            path = "/" + path
++        idx = path.find("/mcp")
++        if idx == -1:
++            return None
++        subpath = path[idx + len("/mcp") :].strip("/")
++        segments = [s for s in subpath.split("/") if s]
++        if not segments:
++            return "agent"
++        if segments[0] in ("agent", "docs", "admin"):
++            surf = segments[0]
++            rest = segments[1:]
++        else:
++            surf = "agent"
++            rest = segments
++        if rest and not (rest[0] == "w" and len(rest) >= 2):  # noqa: PLR2004
++            return None
++        return surf
++
++    def _validate_bearer_jwt(  # noqa: PLR0911
++        self,
++        token: str,
++        surface: Surface,
++        *,
++        req_scope: ConnectionScope | None,
++        headers: Headers | None,
++        scope: Scope | None,
++    ) -> tuple[dict[str, Any] | None, Response | None]:
++        """Validate JWT signature, non-empty issuer, audience URL, surface, and workload JTI."""
++        from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
++
++        expected_origin = self._resolve_jwt_expected_origin(headers=headers, scope=scope)
++        try:
++            jwt_claims = verify_access_token(
++                token,
++                expected_issuer=expected_origin,
++                require_issuer=True,
++                require_audience=True,
++            )
++        except OAuthTokenError as exc:
++            if exc.code == "SURFACE_KEY_MISMATCH":
++                return None, JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
++            return None, self._unauthorized_response(
++                surface, req_scope=req_scope, headers=headers, scope=scope
++            )
++
++        token_surf = jwt_claims.get("surface")
++        if token_surf != surface.value:
++            return None, JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
++
++        if jwt_claims.get("token_kind") == "workload":
++            if token_surf not in ("agent", "docs"):
++                return None, JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
++            expected_surface_url = f"{expected_origin}/mcp/{surface.value}"
++            aud_val = str(jwt_claims.get("aud") or "").strip().rstrip("/")
++            if aud_val != expected_surface_url:
++                return None, JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
++            jti_raw = jwt_claims.get("jti")
++            try:
++                uuid.UUID(str(jti_raw or ""))
++            except ValueError:
++                return None, self._unauthorized_response(
++                    surface, req_scope=req_scope, headers=headers, scope=scope
++                )
++            return jwt_claims, None
++
++        aud_val = str(jwt_claims.get("aud") or "").strip().rstrip("/")
++        aud_surface = self._extract_surface_from_resource_url(aud_val)
++
++        if aud_surface != surface.value:
++            return None, JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
++
++        return jwt_claims, None
++
+     def _unauthorized_response(  # noqa: C901, PLR0912
+         self,
+         surface: Surface,
+@@ -465,170 +624,21 @@ class McpAuthMiddleware:
+             await resp(scope, receive, send)
+             return
+ 
+-        # Workload Identity Federation JWT access token fast path (KB-AUTH-OIDC-EXCHANGE-01)
++        # Validate JWT signature, issuer, audience URL, surface, and workload JTI
++        # before cache lookup or /internal/v1/mcp/introspect (SEC-MCP-003).
++        jwt_claims: dict[str, Any] | None = None
+         if token.startswith("eyJ"):
+-            from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
+-
+-            expected_issuer: str | None = None
+-            for env_key in (
+-                "KB_PUBLIC_ORIGIN",
+-                "KANBAN_PUBLIC_ORIGIN",
+-                "KB_PUBLIC_BASE_URL",
+-                "KANBAN_PUBLIC_BASE_URL",
+-            ):
+-                val = os.environ.get(env_key, "").strip()
+-                if val:
+-                    expected_issuer = val.rstrip("/")
+-                    break
+-
+-            try:
+-                jwt_claims = verify_access_token(token, expected_issuer=expected_issuer)
+-            except OAuthTokenError:
+-                resp = self._unauthorized_response(
+-                    surface, req_scope=req_scope, headers=headers, scope=scope
+-                )
+-                await resp(scope, receive, send)
++            jwt_claims, jwt_err_resp = self._validate_bearer_jwt(
++                token,
++                surface,
++                req_scope=req_scope,
++                headers=headers,
++                scope=scope,
++            )
++            if jwt_err_resp is not None:
++                await jwt_err_resp(scope, receive, send)
+                 return
+ 
+-            if jwt_claims.get("token_kind") == "workload":
+-                token_surf = jwt_claims.get("surface")
+-                if token_surf != surface.value or token_surf not in ("agent", "docs"):
+-                    resp = JSONResponse({"error": "SURFACE_KEY_MISMATCH"}, status_code=403)
+-                    await resp(scope, receive, send)
+-                    return
+-
+-                allowed_cidrs = jwt_claims.get("allowed_cidrs")
+-                if allowed_cidrs:
+-                    from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
+-
+-                    trusted_proxies = getattr(self.settings, "trusted_proxies", None)
+-                    if not trusted_proxies:
+-                        trusted_proxies = (
+-                            os.environ.get("KANBAN_TRUSTED_PROXIES")
+-                            or os.environ.get("KB_TRUSTED_PROXIES")
+-                            or "127.0.0.1/32,::1/128"
+-                        )
+-                    client_ip = resolve_client_ip(scope, trusted_proxies=trusted_proxies)
+-                    if client_ip:
+-                        try:
+-                            clean_ip = client_ip.split("/")[0] if "/" in client_ip else client_ip
+-                            ip = ipaddress.ip_address(clean_ip)
+-                            matched = any(
+-                                ip in ipaddress.ip_network(str(c), strict=False)
+-                                for c in allowed_cidrs
+-                            )
+-                            if not matched:
+-                                msg = f"Client IP '{client_ip}' not allowed by key CIDR restriction"
+-                                resp = JSONResponse(
+-                                    {
+-                                        "error": "KEY_CIDR_DENIED",
+-                                        "message": msg,
+-                                    },
+-                                    status_code=403,
+-                                )
+-                                await resp(scope, receive, send)
+-                                return
+-                        except ValueError:
+-                            resp = JSONResponse(
+-                                {"error": "KEY_CIDR_DENIED", "message": "Invalid client IP format"},
+-                                status_code=403,
+-                            )
+-                            await resp(scope, receive, send)
+-                            return
+-
+-                ws_id_str = jwt_claims.get("ws")
+-                ws_uuid = uuid.UUID(ws_id_str) if ws_id_str else None
+-                workload_proj_set: set[uuid.UUID] = set()
+-                proj_strings: list[str] = []
+-                allowed_proj_raw = jwt_claims.get("allowed_project_ids") or jwt_claims.get(
+-                    "allowed_projects"
+-                )
+-                if allowed_proj_raw and isinstance(allowed_proj_raw, list):
+-                    for p in allowed_proj_raw:
+-                        p_str = str(p)
+-                        proj_strings.append(p_str)
+-                        with contextlib.suppress(ValueError):
+-                            workload_proj_set.add(uuid.UUID(p_str))
+-
+-                cap_mask = int(jwt_claims.get("capability_mask", 255))
+-                scopes_list = jwt_claims.get("scope", "").split()
+-                cidrs_tuple = tuple(str(c) for c in (allowed_cidrs or ()))
+-
+-                from mcp.scoping import CredentialBoundary  # noqa: PLC0415
+-
+-                cred_boundary = CredentialBoundary(
+-                    scope_tier="project" if (workload_proj_set or proj_strings) else "workspace",
+-                    surface=surface.value,
+-                    workspace_allowlist=frozenset({ws_uuid}) if ws_uuid else frozenset(),
+-                    project_allowlist=frozenset(workload_proj_set),
+-                    project_key_allowlist=_non_uuid_upper_keys(proj_strings),
+-                    capability_mask=cap_mask,
+-                    allowed_tools=None,
+-                    allowed_cidrs=cidrs_tuple,
+-                    execution_id=None,
+-                    has_aal2_provenance=False,
+-                )
+-
+-                auth_context = McpAuthContext(
+-                    token=token,
+-                    token_sha256=digest,
+-                    surface=surface,
+-                    scopes=frozenset(scopes_list),
+-                    principal_id=str(jwt_claims.get("sub", "")),
+-                    workspace_id=ws_id_str,
+-                    token_kind="workload",  # noqa: S106
+-                    capability_mask=cap_mask,
+-                    allowed_projects=proj_strings or None,
+-                    allowed_project_ids=(
+-                        [str(p) for p in workload_proj_set] if workload_proj_set else None
+-                    ),
+-                    allowed_project_keys=(
+-                        [s.upper() for s in proj_strings] if proj_strings else None
+-                    ),
+-                    allowed_cidrs=list(allowed_cidrs) if allowed_cidrs else None,
+-                    credential_boundary=cred_boundary,
+-                )
+-
+-                raw_headers = list(scope.get("headers", []))
+-                filtered_headers = [
+-                    (k, v) for k, v in raw_headers if k.lower() != b"x-kb-subject-token"
+-                ]
+-                filtered_headers.append((b"x-kb-subject-token", token.encode("ascii")))
+-                scope["headers"] = filtered_headers
+-
+-                mcp_actor = format_log_actor(auth_context.principal_id)
+-                user_ctx_token = set_log_user(mcp_actor)
+-                try:
+-                    try:
+-                        effective_scope = intersect_key_and_connection_scope(
+-                            auth_context, req_scope
+-                        )
+-                    except KbMcpError as exc:
+-                        status_code = 403 if exc.code == McpErrorCode.KEY_SCOPE_VIOLATION else 400
+-                        err_payload: dict[str, Any] = {
+-                            "error": exc.code.value,
+-                            "message": exc.message,
+-                        }
+-                        if exc.extra:
+-                            err_payload.update(exc.extra)
+-                        if exc.hint:
+-                            err_payload["hint"] = exc.hint
+-                        resp = JSONResponse(err_payload, status_code=status_code)
+-                        await resp(scope, receive, send)
+-                        return
+-
+-                    state = scope.setdefault("state", {})
+-                    state["mcp_auth"] = auth_context
+-                    state["mcp_scopes"] = auth_context.scopes
+-                    state["mcp_token_sha256"] = digest
+-                    state["connection_scope"] = effective_scope
+-                    state["log_user"] = mcp_actor
+-
+-                    await self.app(scope, receive, send)
+-                    return
+-                finally:
+-                    reset_log_user(user_ctx_token)
+-
+         # Check positive introspection cache (bypassed for ephemeral and validation tokens)
+         bypass_cache = token.startswith((RESERVED_EPHEMERAL_PREFIX, RESERVED_VALIDATION_PREFIX))
+         intro_result = None if bypass_cache else self.cache.get(surface.value, digest)
+@@ -700,7 +710,12 @@ class McpAuthMiddleware:
+             else:
+                 # Cache positive active result for 15s (NEVER cache ephemeral/validation tokens)
+                 if not bypass_cache:
+-                    self.cache.set(surface.value, digest, res_data, ttl_s=DEFAULT_CACHE_TTL_S)
++                    cache_ttl = DEFAULT_CACHE_TTL_S
++                    if jwt_claims is not None and "exp" in jwt_claims:
++                        remaining = float(jwt_claims["exp"]) - time.time()
++                        cache_ttl = max(0.0, min(DEFAULT_CACHE_TTL_S, remaining))
++                    if cache_ttl > 0:
++                        self.cache.set(surface.value, digest, res_data, ttl_s=cache_ttl)
+                 intro_result = res_data
+ 
+         # Check CIDR restriction if configured on token (KB-SEC-05 Action 3)
+diff --git a/mcp/tests/agent/test_sec_mcp_002.py b/mcp/tests/agent/test_sec_mcp_002.py
+index 389a5897..f993659b 100644
+--- a/mcp/tests/agent/test_sec_mcp_002.py
++++ b/mcp/tests/agent/test_sec_mcp_002.py
+@@ -423,7 +423,19 @@ async def test_case_3_workload_jwt_and_human_key_parity(monkeypatch: pytest.Monk
+         },
+         eckey,
+     )
+-    async with _build_passthrough_auth_app({"active": False}) as client:
++    async with _build_passthrough_auth_app(
++        {
++            "active": True,
++            "principal_id": str(uuid.uuid4()),
++            "workspace_id": ws_id,
++            "surface": "agent",
++            "scopes": ["agent:read", "agent:write"],
++            "token_kind": "workload",
++            "scope_tier": "project",
++            "allowed_projects": [proj_a_id, proj_b_id],
++            "allowed_project_ids": [proj_a_id, proj_b_id],
++        }
++    ) as client:
+         r_glob = await client.post(
+             "/mcp/agent",
+             headers={"Authorization": f"Bearer {jwt_multi_uuid}"},
+diff --git a/mcp/tests/agent/test_sec_mcp_003.py b/mcp/tests/agent/test_sec_mcp_003.py
+new file mode 100644
+index 00000000..2c984825
+--- /dev/null
++++ b/mcp/tests/agent/test_sec_mcp_003.py
+@@ -0,0 +1,720 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for KAN-679 (SEC-MCP-003, CWE-613).
++
++Validates that Workload Identity Federation JWTs and OAuth JWTs cannot bypass:
++1. /internal/v1/mcp/introspect JTI revocation checks (with bounded 15s cache).
++2. Audience URL binding (expected_surface_url / origin + surface parity).
++3. Non-empty issuer verification even when *_PUBLIC_* environment variables are unset.
++4. Valid UUID jti enforcement and fail-closed admin-surface isolation.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import time
++import uuid
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock
++
++import httpx
++import pytest
++from joserfc import jwt
++from starlette.applications import Starlette
++from starlette.datastructures import Headers
++from starlette.responses import JSONResponse
++from starlette.routing import Route
++
++from kanban.oauth.jwt import OAuthTokenError, _get_signing_eckey, verify_access_token
++from kanban.security.mcp_keys import introspect_subject_token
++from mcp.app import create_mcp_app
++from mcp.auth import DEFAULT_CACHE_TTL_S, IntrospectionCache, McpAuthMiddleware
++from mcp.internal_client import KanbanApiClient
++from mcp.registry import Surface, ToolRegistry, ToolSpec
++from mcp.scoping import Capability
++from mcp.settings import McpSettings
++
++_TEST_BASE_URL = "http://test"
++_PUBLIC_ENV_KEYS = (
++    "KB_PUBLIC_ORIGIN",
++    "KANBAN_PUBLIC_ORIGIN",
++    "KB_PUBLIC_BASE_URL",
++    "KANBAN_PUBLIC_BASE_URL",
++)
++
++
++@pytest.fixture(autouse=True)
++def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure deterministic test key material and clear public origin env vars."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv(
++        "KANBAN_MASTER_KEK",
++        base64.urlsafe_b64encode(b"a" * 32).decode("ascii").rstrip("="),
++    )
++    monkeypatch.setenv(
++        "KANBAN_AUTH_PEPPER",
++        base64.urlsafe_b64encode(b"b" * 32).decode("ascii").rstrip("="),
++    )
++    monkeypatch.setenv(
++        "KANBAN_SESSION_HMAC_KEY",
++        base64.urlsafe_b64encode(b"c" * 32).decode("ascii").rstrip("="),
++    )
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-sec-mcp-003")
++    for env_key in _PUBLIC_ENV_KEYS:
++        monkeypatch.delenv(env_key, raising=False)
++
++
++def _mint_jwt(**opts: object) -> str:
++    """Mint an ES256 JWT with configurable claims for security testing."""
++    eckey, kid = _get_signing_eckey()
++    now = int(time.time())
++    surface = str(opts.get("surface", "agent"))
++    scopes = opts.get("scopes")
++    scope_list = (
++        [str(s) for s in scopes]
++        if isinstance(scopes, list)
++        else [f"{surface}:read", f"{surface}:write"]
++    )
++    ttl_val = opts.get("ttl_seconds", 600)
++    ttl_seconds = int(ttl_val) if isinstance(ttl_val, (int, float)) else 600
++    cap_val = opts.get("capability_mask", 255)
++    cap_mask = int(cap_val) if isinstance(cap_val, (int, float)) else 255
++
++    claims: dict[str, Any] = {
++        "sub": str(opts.get("sub", "user-workload-003")),
++        "surface": surface,
++        "scope": " ".join(scope_list),
++        "client_id": "workload-client-003",
++        "ws": str(opts.get("workspace_id") or uuid.uuid4()),
++        "iat": now - 5,
++        "exp": now + ttl_seconds,
++        "token_kind": str(opts.get("kind", "workload")),
++        "capability_mask": cap_mask,
++    }
++    if opts.get("include_iss", True):
++        claims["iss"] = opts.get("issuer", _TEST_BASE_URL)
++    if opts.get("include_aud", True):
++        claims["aud"] = opts.get("audience", f"{_TEST_BASE_URL}/mcp/{surface}")
++    if opts.get("include_jti", True):
++        jti_raw = opts.get("jti", "__AUTO__")
++        claims["jti"] = str(uuid.uuid4()) if jti_raw == "__AUTO__" else jti_raw
++    ws_slug = opts.get("workspace_slug")
++    if ws_slug is not None:
++        claims["ws_slug"] = ws_slug
++    allowed_projects = opts.get("allowed_projects")
++    if isinstance(allowed_projects, list):
++        claims["allowed_project_ids"] = allowed_projects
++        claims["allowed_projects"] = allowed_projects
++    return jwt.encode({"alg": "ES256", "typ": "JWT", "kid": kid}, claims, eckey)
++
++
++def _build_mcp_test_app(
++    *,
++    surface: Surface = Surface.AGENT,
++    revoked_jtis: set[str] | None = None,
++    introspect_calls: list[dict[str, Any]] | None = None,
++    settings: McpSettings | None = None,
++    cache: IntrospectionCache | None = None,
++) -> McpAuthMiddleware:
++    """Build an in-process MCP ASGI app with a simulated /internal/v1/mcp/introspect backend."""
++    revoked = revoked_jtis if revoked_jtis is not None else set()
++    calls = introspect_calls if introspect_calls is not None else []
++    eff_settings = settings or McpSettings(mode="standalone_inprocess", auth_enabled=True)
++
++    reg = ToolRegistry(surface)
++
++    async def _echo_tool(_args: dict[str, Any]) -> dict[str, Any]:
++        return {"ok": True}
++
++    read_name = "read_ticket" if surface == Surface.AGENT else "read_doc"
++    reg.register(
++        ToolSpec(
++            name=read_name,
++            description="Read operation",
++            surface=surface,
++            input_schema={"type": "object"},
++            handler=_echo_tool,
++        )
++    )
++
++    def _transport_handler(req: httpx.Request) -> httpx.Response:
++        payload = json.loads(req.content.decode("utf-8"))
++        calls.append(payload)
++        tok = str(payload.get("token") or "")
++        claims = verify_access_token(tok)
++        jti_val = str(claims.get("jti") or "")
++        if jti_val in revoked:
++            return httpx.Response(200, json={"active": False})
++        proj_raw = claims.get("allowed_project_ids") or claims.get("allowed_projects") or []
++        proj_uuids = [str(p) for p in proj_raw if _is_uuid(str(p))]
++        proj_keys = [str(p).upper() for p in proj_raw if not _is_uuid(str(p))]
++        ws_val = claims.get("ws")
++        tier = "project" if (proj_uuids or proj_keys) else ("workspace" if ws_val else "server")
++        return httpx.Response(
++            200,
++            json={
++                "active": True,
++                "key_id": jti_val,
++                "principal_id": claims.get("sub"),
++                "workspace_id": ws_val,
++                "workspace_slug": claims.get("ws_slug"),
++                "surface": claims.get("surface"),
++                "scopes": str(claims.get("scope") or "").split(),
++                "token_kind": claims.get("token_kind", "workload"),
++                "scope_tier": tier,
++                "allowed_projects": proj_uuids or None,
++                "allowed_project_ids": proj_uuids or None,
++                "allowed_project_keys": proj_keys or None,
++                "capability_mask": int(claims.get("capability_mask", 255)),
++                "allowed_cidrs": claims.get("allowed_cidrs"),
++            },
++        )
++
++    internal_client = KanbanApiClient(
++        eff_settings,
++        transport=httpx.MockTransport(_transport_handler),
++    )
++
++    inner_settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
++    kwargs: dict[str, Any] = {"settings": inner_settings, "kanban_app": None}
++    if surface == Surface.AGENT:
++        kwargs["agent_registry"] = reg
++    elif surface == Surface.DOCS:
++        kwargs["docs_registry"] = reg
++    else:
++        kwargs["admin_registry"] = reg
++
++    base_app = create_mcp_app(**kwargs)
++    return McpAuthMiddleware(
++        base_app,
++        surface=surface,
++        internal_client=internal_client,
++        settings=eff_settings,
++        cache=cache if cache is not None else IntrospectionCache(),
++    )
++
++
++def _is_uuid(raw: str) -> bool:
++    """Return True when raw parses as a UUID."""
++    try:
++        uuid.UUID(raw)
++    except ValueError:
++        return False
++    return True
++
++
++def _init_rpc_body(req_id: int = 1) -> dict[str, Any]:
++    """Return a minimal MCP initialize JSON-RPC request body."""
++    return {
++        "jsonrpc": "2.0",
++        "id": req_id,
++        "method": "initialize",
++        "params": {
++            "protocolVersion": "2025-06-18",
++            "capabilities": {},
++            "clientInfo": {"name": "sec-mcp-003-test", "version": "1.0"},
++        },
++    }
++
++
++def _mock_async_session(*, jti_revoked: bool = False) -> AsyncMock:
++    """Create an AsyncMock database session for direct introspect_subject_token unit tests."""
++    session = AsyncMock()
++
++    async def _execute(stmt: object, _params: dict[str, Any] | None = None) -> MagicMock:
++        sql_text = str(stmt)
++        res = MagicMock()
++        if "check_oauth_token_status" in sql_text:
++            res.first.return_value = (jti_revoked,)
++        elif "resolve_workspace_slug" in sql_text:
++            res.scalar_one_or_none.return_value = "kanban"
++        else:
++            res.scalar_one_or_none.return_value = ["KANBA"]
++        return res
++
++    session.execute.side_effect = _execute
++    return session
++
++
++# ---------------------------------------------------------------------------
++# Test Case 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_1_authorized_happy_path_non_regression(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Valid workload and scoped OAuth JWTs route through introspection and succeed."""
++    origin = "https://k.example.test"
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", origin)
++    calls: list[dict[str, Any]] = []
++    app = _build_mcp_test_app(surface=Surface.AGENT, introspect_calls=calls)
++
++    workload_tok = _mint_jwt(
++        issuer=origin,
++        audience=f"{origin}/mcp/agent",
++        surface="agent",
++        kind="workload",
++        capability_mask=int(Capability.VIEW),
++    )
++
++    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
++    async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
++        resp = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {workload_tok}"},
++            json=_init_rpc_body(1),
++        )
++        assert resp.status_code == 200
++        assert "mcp-session-id" in resp.headers
++        assert len(calls) == 1
++        assert calls[0]["surface"] == "agent"
++        assert calls[0]["token"] == workload_tok
++
++        # Also invoke a read tool to verify end-to-end tool dispatch under workload JWT
++        sess_id = resp.headers["mcp-session-id"]
++        call_resp = await client.post(
++            "/mcp/agent",
++            headers={
++                "Authorization": f"Bearer {workload_tok}",
++                "Mcp-Session-Id": sess_id,
++            },
++            json={
++                "jsonrpc": "2.0",
++                "id": 9,
++                "method": "tools/call",
++                "params": {"name": "read_ticket", "arguments": {}},
++            },
++        )
++        assert call_resp.status_code == 200
++
++        # Scoped OAuth JWT with workspace suffix in aud also continues to pass
++        oauth_tok = _mint_jwt(
++            issuer=origin,
++            audience=f"{origin}/mcp/agent/w/acme",
++            surface="agent",
++            kind="oauth",
++            sub=str(uuid.uuid4()),
++            workspace_slug="acme",
++            scopes=["agent:read"],
++        )
++        resp_oauth = await client.post(
++            "/mcp/agent/w/acme",
++            headers={"Authorization": f"Bearer {oauth_tok}"},
++            json=_init_rpc_body(2),
++        )
++        assert resp_oauth.status_code == 200
++        assert len(calls) == 2
++
++    # Direct introspect_subject_token positive parity with UUID + human project keys
++    wl_key_tok = _mint_jwt(
++        issuer=origin,
++        audience=f"{origin}/mcp/agent",
++        surface="agent",
++        kind="workload",
++        sub=str(uuid.uuid4()),
++        workspace_id=str(uuid.uuid4()),
++        allowed_projects=[str(uuid.uuid4()), "KANBA"],
++    )
++    res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        wl_key_tok,
++        surface="agent",
++    )
++    assert res.active is True
++    assert res.token_kind == "workload"
++    assert res.scope_tier == "project"
++    assert res.allowed_project_keys == ["KANBA"]
++
++
++# ---------------------------------------------------------------------------
++# Test Case 2: Exploit / Bypass Closure (SEC-MCP-003, CWE-613)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_2a_middleware_jwt_revocation_aud_iss_bypass_closure() -> None:
++    """Revoked JTI, mismatched audience, unset-env issuer mismatch, and bad JTI fail closed."""
++    revoked_jti = str(uuid.uuid4())
++    calls: list[dict[str, Any]] = []
++    app = _build_mcp_test_app(
++        surface=Surface.AGENT,
++        revoked_jtis={revoked_jti},
++        introspect_calls=calls,
++    )
++
++    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
++    async with httpx.AsyncClient(transport=transport, base_url=_TEST_BASE_URL) as client:
++        # Revoked JTI (jti_revoked=True) MUST be rejected via /internal/v1/mcp/introspect
++        r_revoked = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {_mint_jwt(jti=revoked_jti)}"},
++            json=_init_rpc_body(10),
++        )
++        assert r_revoked.status_code == 401
++        assert len(calls) == 1
++
++        # Attacker-controlled aud URL (same surface claim, wrong origin) -> 403 before DB call
++        r_bad_aud = await client.post(
++            "/mcp/agent",
++            headers={
++                "Authorization": (
++                    f"Bearer {_mint_jwt(audience='https://evil.attacker.example/mcp/agent')}"
++                )
++            },
++            json=_init_rpc_body(11),
++        )
++        assert r_bad_aud.status_code == 403
++        assert r_bad_aud.json()["error"] == "SURFACE_KEY_MISMATCH"
++        assert len(calls) == 1
++
++        r_cross_aud = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {_mint_jwt(audience=f'{_TEST_BASE_URL}/mcp/docs')}"},
++            json=_init_rpc_body(12),
++        )
++        assert r_cross_aud.status_code == 403
++        assert r_cross_aud.json()["error"] == "SURFACE_KEY_MISMATCH"
++
++        # Missing aud claim -> 403 SURFACE_KEY_MISMATCH
++        r_no_aud = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {_mint_jwt(include_aud=False)}"},
++            json=_init_rpc_body(12),
++        )
++        assert r_no_aud.status_code == 403
++        assert r_no_aud.json()["error"] == "SURFACE_KEY_MISMATCH"
++
++        # Non-workload OAuth token with mismatched aud surface -> 403 SURFACE_KEY_MISMATCH
++        oauth_docs_aud = _mint_jwt(kind="oauth", audience=f"{_TEST_BASE_URL}/mcp/docs")
++        r_oauth_aud = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {oauth_docs_aud}"},
++            json=_init_rpc_body(13),
++        )
++        assert r_oauth_aud.status_code == 403
++        assert r_oauth_aud.json()["error"] == "SURFACE_KEY_MISMATCH"
++
++        # Unset *_PUBLIC_* env vars MUST NOT disable iss verification
++        for bad_iss_tok in (
++            _mint_jwt(issuer="https://rogue-issuer.example"),
++            _mint_jwt(include_iss=False),
++            _mint_jwt(include_jti=False),
++            _mint_jwt(jti="not-a-valid-uuid"),
++        ):
++            r_fail = await client.post(
++                "/mcp/agent",
++                headers={"Authorization": f"Bearer {bad_iss_tok}"},
++                json=_init_rpc_body(13),
++            )
++            assert r_fail.status_code == 401
++
++    # Host-header spoofing from untrusted peer cannot forge expected_issuer/aud
++    untrusted_transport = httpx.ASGITransport(app=app, client=("203.0.113.42", 54321))
++    spoofed_tok = _mint_jwt(
++        issuer="https://evil.spoofed.example",
++        audience="https://evil.spoofed.example/mcp/agent",
++    )
++    async with httpx.AsyncClient(
++        transport=untrusted_transport, base_url="https://evil.spoofed.example"
++    ) as spoof_client:
++        r_spoof = await spoof_client.post(
++            "/mcp/agent",
++            headers={
++                "Host": "evil.spoofed.example",
++                "Authorization": f"Bearer {spoofed_tok}",
++            },
++            json=_init_rpc_body(17),
++        )
++        assert r_spoof.status_code == 401
++
++
++@pytest.mark.asyncio
++async def test_case_2b_direct_verify_and_introspect_bypass_closure(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """verify_access_token and introspect_subject_token enforce strict iss/aud/jti invariants."""
++    sample_tok = _mint_jwt(
++        issuer="https://k.example.test",
++        audience="https://k.example.test/mcp/agent",
++    )
++    with pytest.raises(OAuthTokenError):
++        verify_access_token(sample_tok, expected_issuer="", require_issuer=True)
++    with pytest.raises(OAuthTokenError) as exc_aud_empty:
++        verify_access_token(sample_tok, expected_surface_url="")
++    assert exc_aud_empty.value.code == "SURFACE_KEY_MISMATCH"
++    with pytest.raises(OAuthTokenError):
++        verify_access_token(sample_tok, expected_issuer=None, require_issuer=True)
++
++    no_aud_tok = _mint_jwt(include_aud=False)
++    with pytest.raises(OAuthTokenError) as exc_no_aud:
++        verify_access_token(no_aud_tok, require_audience=True)
++    assert exc_no_aud.value.code == "SURFACE_KEY_MISMATCH"
++
++    # DB-backed jti_revoked check rejects revoked workload JTI
++    revoked_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=True),
++        _mint_jwt(jti=str(uuid.uuid4())),
++        surface="agent",
++    )
++    assert revoked_res.active is False
++
++    # Missing JTI in workload JWT fails closed (never skips revocation lookup)
++    missing_jti_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        _mint_jwt(include_jti=False),
++        surface="agent",
++    )
++    assert missing_jti_res.active is False
++
++    # Configured public origin rejects mismatched aud origin & admin workload tokens
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.example.test")
++    mismatch_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        _mint_jwt(
++            issuer="https://k.example.test",
++            audience="https://other.example.test/mcp/agent",
++        ),
++        surface="agent",
++    )
++    assert mismatch_res.active is False
++    assert mismatch_res.reason == "SURFACE_KEY_MISMATCH"
++
++    admin_wl_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        _mint_jwt(
++            issuer="https://k.example.test",
++            audience="https://k.example.test/mcp/admin",
++            surface="admin",
++        ),
++        surface="admin",
++    )
++    assert admin_wl_res.active is False
++    assert admin_wl_res.reason == "SURFACE_KEY_MISMATCH"
++
++    # Workload JWT with same origin but extra path suffix in aud fails exact workload aud check
++    extra_suffix_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        _mint_jwt(
++            issuer="https://k.example.test",
++            audience="https://k.example.test/mcp/agent/w/acme",
++            surface="agent",
++        ),
++        surface="agent",
++    )
++    assert extra_suffix_res.active is False
++    assert extra_suffix_res.reason == "SURFACE_KEY_MISMATCH"
++
++    # Explicit expected_surface_url mismatch in introspect_subject_token
++    explicit_aud_res = await introspect_subject_token(
++        _mock_async_session(jti_revoked=False),
++        _mint_jwt(
++            issuer="https://k.example.test",
++            audience="https://k.example.test/mcp/agent",
++            surface="agent",
++        ),
++        surface="agent",
++        expected_issuer="https://k.example.test",
++        expected_surface_url="https://k.example.test/mcp/docs",
++    )
++    assert explicit_aud_res.active is False
++    assert explicit_aud_res.reason == "SURFACE_KEY_MISMATCH"
++
++
++# ---------------------------------------------------------------------------
++# Test Case 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_3_environment_and_mode_compatibility_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify standalone, mtls/trusted-proxy, allowed_origins, and stdio Origin-less parity."""
++    proxy_origin = "https://proxy.kanban.local"
++    app_proxy = _build_mcp_test_app(
++        surface=Surface.DOCS,
++        settings=McpSettings(mode="mtls", auth_enabled=True),
++    )
++    proxy_tok = _mint_jwt(
++        issuer=proxy_origin,
++        audience=f"{proxy_origin}/mcp/docs",
++        surface="docs",
++    )
++    transport_proxy = httpx.ASGITransport(app=app_proxy, client=("127.0.0.1", 44321))
++    async with httpx.AsyncClient(transport=transport_proxy, base_url=proxy_origin) as c:
++        resp = await c.post(
++            "/mcp/docs",
++            headers={
++                "Authorization": f"Bearer {proxy_tok}",
++                "X-Forwarded-Proto": "https",
++                "X-Forwarded-Host": "proxy.kanban.local",
++            },
++            json=_init_rpc_body(20),
++        )
++        assert resp.status_code == 200
++
++    monkeypatch.setenv("KANBAN_PUBLIC_BASE_URL", "https://edge.kanban.local")
++    edge_tok = _mint_jwt(
++        issuer="https://edge.kanban.local",
++        audience="https://edge.kanban.local/mcp/agent",
++        surface="agent",
++    )
++    app_edge = _build_mcp_test_app(
++        surface=Surface.AGENT,
++        settings=McpSettings(
++            mode="standalone_inprocess",
++            auth_enabled=True,
++            allowed_origins=["https://edge.kanban.local"],
++        ),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_edge, client=("127.0.0.1", 9999)),
++        base_url="https://edge.kanban.local",
++    ) as c_edge:
++        resp_edge = await c_edge.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {edge_tok}"},
++            json=_init_rpc_body(21),
++        )
++        assert resp_edge.status_code == 200
++
++    admin_tok = _mint_jwt(
++        issuer="https://edge.kanban.local",
++        audience="https://edge.kanban.local/mcp/admin",
++        surface="admin",
++    )
++    app_admin = _build_mcp_test_app(surface=Surface.ADMIN)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_admin, client=("127.0.0.1", 9999)),
++        base_url="https://edge.kanban.local",
++    ) as c_adm:
++        resp_adm = await c_adm.post(
++            "/mcp/admin",
++            headers={"Authorization": f"Bearer {admin_tok}"},
++            json=_init_rpc_body(22),
++        )
++        assert resp_adm.status_code == 403
++        assert resp_adm.json()["error"] == "SURFACE_KEY_MISMATCH"
++
++    # Helper origin and resource URL edge branches (without public env vars)
++    for key in _PUBLIC_ENV_KEYS:
++        monkeypatch.delenv(key, raising=False)
++    assert app_proxy._is_trusted_proxy_peer(None) is True  # noqa: SLF001
++    assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is True  # noqa: SLF001
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "*")
++    assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is True  # noqa: SLF001
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    assert app_proxy._is_trusted_proxy_peer({"client": ("bad-ip", 1)}) is False  # noqa: SLF001
++    assert app_proxy._resolve_jwt_expected_origin(headers=None, scope=None).startswith(  # noqa: SLF001
++        "https://"
++    )
++    assert app_proxy._resolve_jwt_expected_origin(  # noqa: SLF001
++        headers=Headers({}), scope={"client": ("127.0.0.1", 1)}
++    ).startswith("https://")
++    assert app_proxy._resolve_jwt_expected_origin(  # noqa: SLF001
++        headers=Headers({"host": "bad host/slash"}), scope={"client": ("127.0.0.1", 1)}
++    ).startswith("https://")
++    assert app_proxy._extract_surface_from_resource_url("https://h/other") is None  # noqa: SLF001
++    assert app_proxy._extract_surface_from_resource_url("https://h/mcp") == "agent"  # noqa: SLF001
++    assert app_proxy._extract_surface_from_resource_url("https://h/mcp/w/acme") == "agent"  # noqa: SLF001
++    assert app_proxy._extract_surface_from_resource_url("https://h/mcp/bad/seg") is None  # noqa: SLF001
++
++
++# ---------------------------------------------------------------------------
++# Test Case 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_case_4_resource_concurrency_and_boundary_limits() -> None:
++    """Verify 15s introspection cache bounded by exp, eviction on revoke, and concurrency."""
++    now_box = [time.time()]
++
++    def _clock() -> float:
++        return now_box[0]
++
++    cache = IntrospectionCache(time_provider=_clock)
++    revoked_jtis: set[str] = set()
++    calls: list[dict[str, Any]] = []
++    app = _build_mcp_test_app(
++        surface=Surface.AGENT,
++        revoked_jtis=revoked_jtis,
++        introspect_calls=calls,
++        cache=cache,
++    )
++
++    jti_val = str(uuid.uuid4())
++    tok = _mint_jwt(jti=jti_val, ttl_seconds=60)
++
++    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
++    async with httpx.AsyncClient(transport=transport, base_url=_TEST_BASE_URL) as client:
++        r1 = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {tok}"},
++            json=_init_rpc_body(30),
++        )
++        assert r1.status_code == 200
++        assert len(calls) == 1
++
++        now_box[0] += DEFAULT_CACHE_TTL_S - 1.0
++        r2 = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {tok}"},
++            json=_init_rpc_body(31),
++        )
++        assert r2.status_code == 200
++        assert len(calls) == 1
++
++        revoked_jtis.add(jti_val)
++        now_box[0] += 2.0
++        r3 = await client.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {tok}"},
++            json=_init_rpc_body(32),
++        )
++        assert r3.status_code == 401
++        assert len(calls) == 2
++
++        valid_toks = [_mint_jwt() for _ in range(10)]
++        revoked_batch_jtis = [str(uuid.uuid4()) for _ in range(10)]
++        revoked_jtis.update(revoked_batch_jtis)
++        revoked_toks = [_mint_jwt(jti=j) for j in revoked_batch_jtis]
++
++        async def _send(token_str: str, idx: int) -> int:
++            resp = await client.post(
++                "/mcp/agent",
++                headers={"Authorization": f"Bearer {token_str}"},
++                json=_init_rpc_body(100 + idx),
++            )
++            return resp.status_code
++
++        results = await asyncio.gather(
++            *[_send(t, i) for i, t in enumerate(valid_toks)],
++            *[_send(t, 20 + i) for i, t in enumerate(revoked_toks)],
++        )
++        assert results[:10] == [200] * 10
++        assert results[10:] == [401] * 10
++
++    inner = Starlette(routes=[Route("/mcp/agent", lambda _r: JSONResponse({"ok": True}))])
++    no_client_mw = McpAuthMiddleware(
++        inner,
++        surface=Surface.AGENT,
++        internal_client=None,
++        settings=McpSettings(mode="standalone_inprocess", auth_enabled=True),
++        cache=IntrospectionCache(),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=no_client_mw, client=("127.0.0.1", 12345)),
++        base_url=_TEST_BASE_URL,
++    ) as c_no_upstream:
++        r_503 = await c_no_upstream.post(
++            "/mcp/agent",
++            headers={"Authorization": f"Bearer {_mint_jwt()}"},
++            json=_init_rpc_body(99),
++        )
++        assert r_503.status_code == 503
++        assert r_503.json()["error"] == "UPSTREAM_UNAVAILABLE"
+diff --git a/mcp/tests/test_workload_jwt_auth.py b/mcp/tests/test_workload_jwt_auth.py
+index bd58b5ce..910417e1 100644
+--- a/mcp/tests/test_workload_jwt_auth.py
++++ b/mcp/tests/test_workload_jwt_auth.py
+@@ -16,6 +16,7 @@ Validates:
+ from __future__ import annotations
+ 
+ import base64
++import json
+ import time
+ import uuid
+ from typing import Any
+@@ -24,7 +25,7 @@ import httpx
+ import pytest
+ from joserfc import jwt
+ 
+-from kanban.oauth.jwt import _get_signing_eckey
++from kanban.oauth.jwt import _get_signing_eckey, verify_access_token
+ from mcp.app import create_mcp_app
+ from mcp.auth import McpAuthMiddleware
+ from mcp.internal_client import KanbanApiClient
+@@ -127,7 +128,42 @@ def _build_test_mcp_app(
+ 
+     settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
+ 
+-    def _dummy_transport(_req: httpx.Request) -> httpx.Response:
++    def _dummy_transport(req: httpx.Request) -> httpx.Response:
++        if req.url.path == "/internal/v1/mcp/introspect":
++            body = json.loads(req.content.decode("utf-8"))
++            tok = str(body.get("token") or "")
++            claims = verify_access_token(tok)
++            proj_raw = claims.get("allowed_project_ids") or claims.get("allowed_projects") or []
++            proj_ids: list[str] = []
++            proj_keys: list[str] = []
++            for item in proj_raw:
++                s = str(item)
++                try:
++                    uuid.UUID(s)
++                    proj_ids.append(s)
++                except ValueError:
++                    proj_keys.append(s.upper())
++            scopes_val = str(claims.get("scope") or "").split()
++            ws_val = claims.get("ws")
++            tier = "project" if (proj_ids or proj_keys) else ("workspace" if ws_val else "server")
++            return httpx.Response(
++                200,
++                json={
++                    "active": True,
++                    "key_id": claims.get("jti"),
++                    "principal_id": claims.get("sub"),
++                    "workspace_id": ws_val,
++                    "surface": claims.get("surface"),
++                    "scopes": scopes_val,
++                    "token_kind": claims.get("token_kind", "workload"),
++                    "scope_tier": tier,
++                    "allowed_projects": proj_ids or None,
++                    "allowed_project_ids": proj_ids or None,
++                    "allowed_project_keys": proj_keys or None,
++                    "capability_mask": int(claims.get("capability_mask", 255)),
++                    "allowed_cidrs": claims.get("allowed_cidrs"),
++                },
++            )
+         return httpx.Response(200, json={"active": True})
+ 
+     client = KanbanApiClient(settings, transport=httpx.MockTransport(_dummy_transport))

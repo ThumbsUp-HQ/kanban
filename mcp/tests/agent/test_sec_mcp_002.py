@@ -423,7 +423,19 @@ async def test_case_3_workload_jwt_and_human_key_parity(monkeypatch: pytest.Monk
         },
         eckey,
     )
-    async with _build_passthrough_auth_app({"active": False}) as client:
+    async with _build_passthrough_auth_app(
+        {
+            "active": True,
+            "principal_id": str(uuid.uuid4()),
+            "workspace_id": ws_id,
+            "surface": "agent",
+            "scopes": ["agent:read", "agent:write"],
+            "token_kind": "workload",
+            "scope_tier": "project",
+            "allowed_projects": [proj_a_id, proj_b_id],
+            "allowed_project_ids": [proj_a_id, proj_b_id],
+        }
+    ) as client:
         r_glob = await client.post(
             "/mcp/agent",
             headers={"Authorization": f"Bearer {jwt_multi_uuid}"},
