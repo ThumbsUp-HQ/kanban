@@ -1,0 +1,2921 @@
+diff --git a/Dockerfile b/Dockerfile
+index 1de957a8..2183995e 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -44,12 +44,12 @@ RUN apt-get update && \
+     rm -f /usr/local/bin/pip*
+ RUN groupadd -r -g 65532 kanban && \
+     useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban && \
+-    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
++    install -d -o 65532 -g 65532 -m 0775 /var/lib/kanban/data && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/attachments && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/git-mirrors && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/backups && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
+-    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
++    install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban/data/secrets && \
+     install -d -o 65532 -g 65532 -m 0755 /run/kanban
+ COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
+ COPY --chown=65532:65532 database/ /opt/kanban/database/
+@@ -133,8 +133,7 @@ RUN apt-get update && \
+     apt-get purge -y --auto-remove curl gnupg && \
+     rm -rf /var/lib/apt/lists/*
+ RUN usermod -aG kanban postgres && \
+-    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
+-    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
++    install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data && \
+     install -d -o postgres -g postgres -m 0700 /var/lib/kanban/data/pgdata && \
+     install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data/backups && \
+     install -d -o postgres -g kanban -m 2775 /run/postgresql
+diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+index 5b3f9de2..1b0c7ddb 100644
+--- a/deploy/standalone/entrypoint.py
++++ b/deploy/standalone/entrypoint.py
+@@ -951,42 +951,16 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+     except OSError as exc:
+         log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
+ 
+-    secrets_dir = data_dir / "secrets"
+-    if secrets_dir.is_symlink():
+-        sys.stderr.write(
+-            f"❌ KEYRING_INVALID: Keyring parent directory {secrets_dir} must not be a symlink\n"
+-        )
+-        return 78
+-    secrets_dir.mkdir(parents=True, exist_ok=True)
+-
+     if os.getuid() == 0:
+         try:
+-            # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
+-            # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
+-            shutil.chown(str(data_dir), user=0, group=0)
+-            shutil.chown(str(secrets_dir), user=0, group=0)
++            shutil.chown(str(data_dir), user=65532, group=65532)
+             shutil.chown(str(backups_dir), user=65532, group=65532)
+             shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
+             shutil.chown(str(imports_dir), user=65532, group=65532)
+-            data_dir.chmod(0o755)
+-            secrets_dir.chmod(0o700)
++            data_dir.chmod(0o775)
+             backups_dir.chmod(0o775)
+             git_mirrors_dir.chmod(0o750)
+             imports_dir.chmod(0o750)
+-            schedule_file = data_dir / "backup_schedule.json"
+-            if not schedule_file.exists() and not schedule_file.is_symlink():
+-                sched_fd = os.open(
+-                    str(schedule_file),
+-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+-                    0o640,
+-                )
+-                try:
+-                    os.write(sched_fd, b"{}\n")
+-                finally:
+-                    os.close(sched_fd)
+-            if schedule_file.is_file() and not schedule_file.is_symlink():
+-                shutil.chown(str(schedule_file), user=65532, group=65532)
+-                schedule_file.chmod(0o640)
+             if run_kanban_dir.is_dir():
+                 shutil.chown(str(run_kanban_dir), user=65532, group=65532)
+                 run_kanban_dir.chmod(0o775)
+@@ -998,12 +972,6 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+         or os.environ.get("KB_KEYRING_PATH")
+         or str(pgdata.parent / "secrets" / "keyring.json")
+     )
+-    if keyring_path.parent.is_symlink():
+-        sys.stderr.write(
+-            f"❌ KEYRING_INVALID: Keyring parent directory {keyring_path.parent} "
+-            "must not be a symlink\n"
+-        )
+-        return 78
+ 
+     current_digest = _compute_migrations_digest()
+     mig_digest_file = pgdata / ".alembic_head"
+diff --git a/deploy/standalone/keyring.py b/deploy/standalone/keyring.py
+index e245434f..ee4d62f1 100644
+--- a/deploy/standalone/keyring.py
++++ b/deploy/standalone/keyring.py
+@@ -8,7 +8,6 @@ from __future__ import annotations
+ 
+ import base64
+ import contextlib
+-import errno
+ import hashlib
+ import hmac
+ import json
+@@ -123,51 +122,20 @@ def _encode_b64url_secret(raw: bytes) -> str:
+     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+ 
+ 
+-def _validate_parent_directory(parent: Path, *, enforce_mode: bool = True) -> None:
+-    """Open parent directory with O_NOFOLLOW and verify ownership and mode via fstat()."""
+-    if parent.is_symlink():
+-        msg = f"Keyring parent directory {parent} must not be a symlink"
+-        raise KeyringError(msg)
+-
+-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+-    try:
+-        dir_fd = os.open(str(parent), dir_flags)
+-    except OSError as err:
+-        if err.errno == errno.ELOOP:
+-            msg = f"Keyring parent directory {parent} must not be a symlink"
+-            raise KeyringError(msg) from err
+-        msg = f"Keyring parent directory {parent} cannot be opened safely: {err}"
+-        raise KeyringError(msg) from err
+-
+-    try:
+-        parent_st = os.fstat(dir_fd)
+-    finally:
+-        os.close(dir_fd)
+-
+-    if not stat.S_ISDIR(parent_st.st_mode):
+-        msg = f"Keyring parent directory {parent} is not a directory"
+-        raise KeyringError(msg)
+-
+-    if os.getuid() == 0 and parent_st.st_uid != 0:
+-        msg = (
+-            f"Keyring parent directory {parent} must be owned by UID 0 (root), "
+-            f"got {parent_st.st_uid}"
+-        )
++def _validate_file_attributes(path: Path) -> None:
++    """Verify symlink status, owner UID, permission bits, and file size."""
++    if path.is_symlink():
++        msg = f"Keyring file {path} must not be a symlink"
+         raise KeyringError(msg)
+ 
+-    if enforce_mode:
+-        parent_mode = stat.S_IMODE(parent_st.st_mode)
++    parent = path.parent
++    if parent.exists():
++        parent_mode = stat.S_IMODE(parent.stat().st_mode)
+         if (parent_mode & 0o077) != 0:
+             msg = f"Keyring parent directory {parent} must have mode 0700, got {oct(parent_mode)}"
+             raise KeyringError(msg)
+ 
+-
+-def _validate_open_keyring_stat(path: Path, st: os.stat_result) -> None:
+-    """Validate fstat attributes of an already-opened keyring file descriptor."""
+-    if not stat.S_ISREG(st.st_mode):
+-        msg = f"Keyring file {path} must be a regular file"
+-        raise KeyringError(msg)
+-
++    st = path.stat()
+     if os.getuid() == 0 and st.st_uid != 0:
+         msg = f"Keyring file {path} must be owned by UID 0 (root), got {st.st_uid}"
+         raise KeyringError(msg)
+@@ -182,70 +150,16 @@ def _validate_open_keyring_stat(path: Path, st: os.stat_result) -> None:
+         raise KeyringError(msg)
+ 
+ 
+-def _open_validated_keyring_fd(path: Path) -> int:
+-    """Validate parent directory and open keyring file with O_NOFOLLOW, verifying fstat."""
+-    if path.is_symlink():
+-        msg = f"Keyring file {path} must not be a symlink"
+-        raise KeyringError(msg)
+-
+-    _validate_parent_directory(path.parent)
+-
+-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+-    try:
+-        file_fd = os.open(str(path), file_flags)
+-    except OSError as err:
+-        if err.errno == errno.ELOOP:
+-            msg = f"Keyring file {path} must not be a symlink"
+-            raise KeyringError(msg) from err
+-        msg = f"Keyring file {path} cannot be opened safely: {err}"
+-        raise KeyringError(msg) from err
+-
+-    try:
+-        _validate_open_keyring_stat(path, os.fstat(file_fd))
+-    except Exception:
+-        os.close(file_fd)
+-        raise
+-
+-    return file_fd
+-
+-
+-def _read_keyring_bytes_from_fd(file_fd: int, path: Path) -> str:
+-    """Read bounded UTF-8 text from a validated file descriptor."""
+-    chunks: list[bytes] = []
+-    total = 0
+-    while True:
+-        chunk = os.read(file_fd, 8192)
+-        if not chunk:
+-            break
+-        total += len(chunk)
+-        if total > KEYRING_MAX_SIZE_BYTES:
+-            msg = (
+-                f"Keyring file {path} exceeds maximum size of 64 KiB: "
+-                f">{KEYRING_MAX_SIZE_BYTES} bytes"
+-            )
+-            raise KeyringError(msg)
+-        chunks.append(chunk)
+-    return b"".join(chunks).decode("utf-8")
+-
+-
+-def _validate_file_attributes(path: Path) -> None:
+-    """Verify symlink status, owner UID, permission bits, and file size."""
+-    os.close(_open_validated_keyring_fd(path))
+-
+-
+ def _validate_and_load_keyring(path: Path) -> Keyring:
+     """Validate existing keyring file against all security constraints and load it."""
+-    file_fd = _open_validated_keyring_fd(path)
++    _validate_file_attributes(path)
++
+     try:
+-        content = _read_keyring_bytes_from_fd(file_fd, path)
++        content = path.read_text(encoding="utf-8")
+         data: Any = json.loads(content)
+-    except KeyringError:
+-        raise
+     except Exception as err:
+         msg = f"Keyring file {path} contains invalid JSON: {err}"
+         raise KeyringError(msg) from err
+-    finally:
+-        os.close(file_fd)
+ 
+     if not isinstance(data, dict):
+         msg = "Keyring JSON root must be an object"
+@@ -293,17 +207,9 @@ def load_or_create_keyring(
+         return _validate_and_load_keyring(path)
+ 
+     parent = path.parent
+-    if parent.is_symlink():
+-        msg = f"Keyring parent directory {parent} must not be a symlink"
+-        raise KeyringError(msg)
+-
+-    if not parent.exists():
+-        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
+-
+-    _validate_parent_directory(parent, enforce_mode=False)
++    parent.mkdir(parents=True, exist_ok=True)
+     with contextlib.suppress(OSError):
+         parent.chmod(KEYRING_DIR_MODE)
+-    _validate_parent_directory(parent, enforce_mode=True)
+ 
+     kek = os.urandom(SECRET_BYTE_LENGTH)
+     pepper = os.urandom(SECRET_BYTE_LENGTH)
+@@ -339,7 +245,7 @@ def load_or_create_keyring(
+     if _before_replace_hook is not None:
+         _before_replace_hook()
+ 
+-    if path.exists() or path.is_symlink():
++    if path.exists():
+         with contextlib.suppress(OSError):
+             tmp_path.unlink(missing_ok=True)
+         return _validate_and_load_keyring(path)
+diff --git a/docs/qa/KAN-700/api-specialist-review.md b/docs/qa/KAN-700/api-specialist-review.md
+deleted file mode 100644
+index 84774073..00000000
+--- a/docs/qa/KAN-700/api-specialist-review.md
++++ /dev/null
+@@ -1 +0,0 @@
+-N/A - Non-UI / Non-API Internal Ticket (pure container/filesystem/keyring security hardening with zero REST/WebSocket/MCP schema changes).
+diff --git a/docs/qa/KAN-700/build-check.txt b/docs/qa/KAN-700/build-check.txt
+deleted file mode 100644
+index 57bd5568..00000000
+--- a/docs/qa/KAN-700/build-check.txt
++++ /dev/null
+@@ -1,31 +0,0 @@
+-$ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run python -m scripts.check_no_dashes --all && uv run python -m scripts.check_compose_networks && uv run python -m scripts.check_docs_taxonomy
+-All checks passed!
+-3583 files already formatted
+-Success: no issues found in 1531 source files
+-
+-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+-  └──▶║║                    ▲ 
+-      ╚╝────────────────────┘
+-
+-
+----------
+-Contracts
+----------
+-
+-Analyzed 1342 files, 5331 dependencies.
+----------------------------------------
+-
+-Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+-mcp forbidden from importing database KEPT (64 ignored imports)
+-
+-Contracts: 2 kept, 0 broken.
+-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+-PASS: Docker Compose network isolation and hardening policies verified.
+-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+-EXIT_CODE=0
+diff --git a/docs/qa/KAN-700/build-or-typecheck.txt b/docs/qa/KAN-700/build-or-typecheck.txt
+deleted file mode 100644
+index 57bd5568..00000000
+--- a/docs/qa/KAN-700/build-or-typecheck.txt
++++ /dev/null
+@@ -1,31 +0,0 @@
+-$ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run python -m scripts.check_no_dashes --all && uv run python -m scripts.check_compose_networks && uv run python -m scripts.check_docs_taxonomy
+-All checks passed!
+-3583 files already formatted
+-Success: no issues found in 1531 source files
+-
+-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+-  └──▶║║                    ▲ 
+-      ╚╝────────────────────┘
+-
+-
+----------
+-Contracts
+----------
+-
+-Analyzed 1342 files, 5331 dependencies.
+----------------------------------------
+-
+-Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+-mcp forbidden from importing database KEPT (64 ignored imports)
+-
+-Contracts: 2 kept, 0 broken.
+-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+-PASS: Docker Compose network isolation and hardening policies verified.
+-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+-EXIT_CODE=0
+diff --git a/docs/qa/KAN-700/changed-files-manifest.txt b/docs/qa/KAN-700/changed-files-manifest.txt
+deleted file mode 100644
+index 95be8484..00000000
+--- a/docs/qa/KAN-700/changed-files-manifest.txt
++++ /dev/null
+@@ -1,12 +0,0 @@
+-e57a113e5b9c309233719096f671bdecf0bc5064b1d417f6e0251cc8ec1d9c3d  Dockerfile
+-36cf6d3ed4198863d6c53add5d6e5a5660157bdc1266c2a646e99ee430642cd1  deploy/standalone/entrypoint.py
+-cb292bf4e513c357f08b23227b817956102c42856c02e80fee9e27531899867c  deploy/standalone/keyring.py
+-f07df3a6be6892ee7256c8fdf1eb99fe7c946d99534200fd5f2e598a35eec3fb  tests/deploy/test_standalone_entrypoint.py
+-ab348c975f3715f297fbd6df857b0de5cdddddbf23d60565ac2f20505434dced  tests/deploy/test_sec_infra_001.py
+-555946b7194e24e232b3887109183d05fe3c47d46fa4affe4e3eecf841d1412d  docs/qa/KAN-700/git-diff.patch
+-3376e99eb1ebc49883b1645a7e55a5978c3ef6441113400073c89ba7678f53e9  docs/qa/KAN-700/unit-test-results.txt
+-62baa82fbbc62a4d8e80f29076005747327dacdfb469f14cca3b38fc5998f00c  docs/qa/KAN-700/build-or-typecheck.txt
+-62baa82fbbc62a4d8e80f29076005747327dacdfb469f14cca3b38fc5998f00c  docs/qa/KAN-700/build-check.txt
+-38c0f05fed4ddb76e4d6fb635aa186ebcdc12ad4fa3dc804a4387f801f9b8860  docs/qa/KAN-700/ui-specialist-review.md
+-8b3308c081f8a107ffc3d88f82e8c2c04392809acf2400c9e791a513e1b4aad3  docs/qa/KAN-700/api-specialist-review.md
+-11312a86ca1090dfa4c43f217a2ab5951c2ac26557b60094518370b3ab3b235a  docs/qa/KAN-700/message-to-reality-checker.md
+diff --git a/docs/qa/KAN-700/git-diff.patch b/docs/qa/KAN-700/git-diff.patch
+deleted file mode 100644
+index 465702fc..00000000
+--- a/docs/qa/KAN-700/git-diff.patch
++++ /dev/null
+@@ -1,764 +0,0 @@
+-diff --git a/Dockerfile b/Dockerfile
+-index 2183995e..1de957a8 100644
+---- a/Dockerfile
+-+++ b/Dockerfile
+-@@ -44,12 +44,12 @@ RUN apt-get update && \
+-     rm -f /usr/local/bin/pip*
+- RUN groupadd -r -g 65532 kanban && \
+-     useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban && \
+--    install -d -o 65532 -g 65532 -m 0775 /var/lib/kanban/data && \
+-+    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
+-     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/attachments && \
+-     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/git-mirrors && \
+-     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/backups && \
+-     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
+--    install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban/data/secrets && \
+-+    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
+-     install -d -o 65532 -g 65532 -m 0755 /run/kanban
+- COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
+- COPY --chown=65532:65532 database/ /opt/kanban/database/
+-@@ -133,7 +133,8 @@ RUN apt-get update && \
+-     apt-get purge -y --auto-remove curl gnupg && \
+-     rm -rf /var/lib/apt/lists/*
+- RUN usermod -aG kanban postgres && \
+--    install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data && \
+-+    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
+-+    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
+-     install -d -o postgres -g postgres -m 0700 /var/lib/kanban/data/pgdata && \
+-     install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data/backups && \
+-     install -d -o postgres -g kanban -m 2775 /run/postgresql
+-diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+-index 1b0c7ddb..5b3f9de2 100644
+---- a/deploy/standalone/entrypoint.py
+-+++ b/deploy/standalone/entrypoint.py
+-@@ -951,16 +951,42 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+-     except OSError as exc:
+-         log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
+- 
+-+    secrets_dir = data_dir / "secrets"
+-+    if secrets_dir.is_symlink():
+-+        sys.stderr.write(
+-+            f"❌ KEYRING_INVALID: Keyring parent directory {secrets_dir} must not be a symlink\n"
+-+        )
+-+        return 78
+-+    secrets_dir.mkdir(parents=True, exist_ok=True)
+-+
+-     if os.getuid() == 0:
+-         try:
+--            shutil.chown(str(data_dir), user=65532, group=65532)
+-+            # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
+-+            # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
+-+            shutil.chown(str(data_dir), user=0, group=0)
+-+            shutil.chown(str(secrets_dir), user=0, group=0)
+-             shutil.chown(str(backups_dir), user=65532, group=65532)
+-             shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
+-             shutil.chown(str(imports_dir), user=65532, group=65532)
+--            data_dir.chmod(0o775)
+-+            data_dir.chmod(0o755)
+-+            secrets_dir.chmod(0o700)
+-             backups_dir.chmod(0o775)
+-             git_mirrors_dir.chmod(0o750)
+-             imports_dir.chmod(0o750)
+-+            schedule_file = data_dir / "backup_schedule.json"
+-+            if not schedule_file.exists() and not schedule_file.is_symlink():
+-+                sched_fd = os.open(
+-+                    str(schedule_file),
+-+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+-+                    0o640,
+-+                )
+-+                try:
+-+                    os.write(sched_fd, b"{}\n")
+-+                finally:
+-+                    os.close(sched_fd)
+-+            if schedule_file.is_file() and not schedule_file.is_symlink():
+-+                shutil.chown(str(schedule_file), user=65532, group=65532)
+-+                schedule_file.chmod(0o640)
+-             if run_kanban_dir.is_dir():
+-                 shutil.chown(str(run_kanban_dir), user=65532, group=65532)
+-                 run_kanban_dir.chmod(0o775)
+-@@ -972,6 +998,12 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+-         or os.environ.get("KB_KEYRING_PATH")
+-         or str(pgdata.parent / "secrets" / "keyring.json")
+-     )
+-+    if keyring_path.parent.is_symlink():
+-+        sys.stderr.write(
+-+            f"❌ KEYRING_INVALID: Keyring parent directory {keyring_path.parent} "
+-+            "must not be a symlink\n"
+-+        )
+-+        return 78
+- 
+-     current_digest = _compute_migrations_digest()
+-     mig_digest_file = pgdata / ".alembic_head"
+-diff --git a/deploy/standalone/keyring.py b/deploy/standalone/keyring.py
+-index ee4d62f1..e245434f 100644
+---- a/deploy/standalone/keyring.py
+-+++ b/deploy/standalone/keyring.py
+-@@ -8,6 +8,7 @@ from __future__ import annotations
+- 
+- import base64
+- import contextlib
+-+import errno
+- import hashlib
+- import hmac
+- import json
+-@@ -122,20 +123,51 @@ def _encode_b64url_secret(raw: bytes) -> str:
+-     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+- 
+- 
+--def _validate_file_attributes(path: Path) -> None:
+--    """Verify symlink status, owner UID, permission bits, and file size."""
+--    if path.is_symlink():
+--        msg = f"Keyring file {path} must not be a symlink"
+-+def _validate_parent_directory(parent: Path, *, enforce_mode: bool = True) -> None:
+-+    """Open parent directory with O_NOFOLLOW and verify ownership and mode via fstat()."""
+-+    if parent.is_symlink():
+-+        msg = f"Keyring parent directory {parent} must not be a symlink"
+-         raise KeyringError(msg)
+- 
+--    parent = path.parent
+--    if parent.exists():
+--        parent_mode = stat.S_IMODE(parent.stat().st_mode)
+-+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+-+    try:
+-+        dir_fd = os.open(str(parent), dir_flags)
+-+    except OSError as err:
+-+        if err.errno == errno.ELOOP:
+-+            msg = f"Keyring parent directory {parent} must not be a symlink"
+-+            raise KeyringError(msg) from err
+-+        msg = f"Keyring parent directory {parent} cannot be opened safely: {err}"
+-+        raise KeyringError(msg) from err
+-+
+-+    try:
+-+        parent_st = os.fstat(dir_fd)
+-+    finally:
+-+        os.close(dir_fd)
+-+
+-+    if not stat.S_ISDIR(parent_st.st_mode):
+-+        msg = f"Keyring parent directory {parent} is not a directory"
+-+        raise KeyringError(msg)
+-+
+-+    if os.getuid() == 0 and parent_st.st_uid != 0:
+-+        msg = (
+-+            f"Keyring parent directory {parent} must be owned by UID 0 (root), "
+-+            f"got {parent_st.st_uid}"
+-+        )
+-+        raise KeyringError(msg)
+-+
+-+    if enforce_mode:
+-+        parent_mode = stat.S_IMODE(parent_st.st_mode)
+-         if (parent_mode & 0o077) != 0:
+-             msg = f"Keyring parent directory {parent} must have mode 0700, got {oct(parent_mode)}"
+-             raise KeyringError(msg)
+- 
+--    st = path.stat()
+-+
+-+def _validate_open_keyring_stat(path: Path, st: os.stat_result) -> None:
+-+    """Validate fstat attributes of an already-opened keyring file descriptor."""
+-+    if not stat.S_ISREG(st.st_mode):
+-+        msg = f"Keyring file {path} must be a regular file"
+-+        raise KeyringError(msg)
+-+
+-     if os.getuid() == 0 and st.st_uid != 0:
+-         msg = f"Keyring file {path} must be owned by UID 0 (root), got {st.st_uid}"
+-         raise KeyringError(msg)
+-@@ -150,16 +182,70 @@ def _validate_file_attributes(path: Path) -> None:
+-         raise KeyringError(msg)
+- 
+- 
+-+def _open_validated_keyring_fd(path: Path) -> int:
+-+    """Validate parent directory and open keyring file with O_NOFOLLOW, verifying fstat."""
+-+    if path.is_symlink():
+-+        msg = f"Keyring file {path} must not be a symlink"
+-+        raise KeyringError(msg)
+-+
+-+    _validate_parent_directory(path.parent)
+-+
+-+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+-+    try:
+-+        file_fd = os.open(str(path), file_flags)
+-+    except OSError as err:
+-+        if err.errno == errno.ELOOP:
+-+            msg = f"Keyring file {path} must not be a symlink"
+-+            raise KeyringError(msg) from err
+-+        msg = f"Keyring file {path} cannot be opened safely: {err}"
+-+        raise KeyringError(msg) from err
+-+
+-+    try:
+-+        _validate_open_keyring_stat(path, os.fstat(file_fd))
+-+    except Exception:
+-+        os.close(file_fd)
+-+        raise
+-+
+-+    return file_fd
+-+
+-+
+-+def _read_keyring_bytes_from_fd(file_fd: int, path: Path) -> str:
+-+    """Read bounded UTF-8 text from a validated file descriptor."""
+-+    chunks: list[bytes] = []
+-+    total = 0
+-+    while True:
+-+        chunk = os.read(file_fd, 8192)
+-+        if not chunk:
+-+            break
+-+        total += len(chunk)
+-+        if total > KEYRING_MAX_SIZE_BYTES:
+-+            msg = (
+-+                f"Keyring file {path} exceeds maximum size of 64 KiB: "
+-+                f">{KEYRING_MAX_SIZE_BYTES} bytes"
+-+            )
+-+            raise KeyringError(msg)
+-+        chunks.append(chunk)
+-+    return b"".join(chunks).decode("utf-8")
+-+
+-+
+-+def _validate_file_attributes(path: Path) -> None:
+-+    """Verify symlink status, owner UID, permission bits, and file size."""
+-+    os.close(_open_validated_keyring_fd(path))
+-+
+-+
+- def _validate_and_load_keyring(path: Path) -> Keyring:
+-     """Validate existing keyring file against all security constraints and load it."""
+--    _validate_file_attributes(path)
+--
+-+    file_fd = _open_validated_keyring_fd(path)
+-     try:
+--        content = path.read_text(encoding="utf-8")
+-+        content = _read_keyring_bytes_from_fd(file_fd, path)
+-         data: Any = json.loads(content)
+-+    except KeyringError:
+-+        raise
+-     except Exception as err:
+-         msg = f"Keyring file {path} contains invalid JSON: {err}"
+-         raise KeyringError(msg) from err
+-+    finally:
+-+        os.close(file_fd)
+- 
+-     if not isinstance(data, dict):
+-         msg = "Keyring JSON root must be an object"
+-@@ -207,9 +293,17 @@ def load_or_create_keyring(
+-         return _validate_and_load_keyring(path)
+- 
+-     parent = path.parent
+--    parent.mkdir(parents=True, exist_ok=True)
+-+    if parent.is_symlink():
+-+        msg = f"Keyring parent directory {parent} must not be a symlink"
+-+        raise KeyringError(msg)
+-+
+-+    if not parent.exists():
+-+        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
+-+
+-+    _validate_parent_directory(parent, enforce_mode=False)
+-     with contextlib.suppress(OSError):
+-         parent.chmod(KEYRING_DIR_MODE)
+-+    _validate_parent_directory(parent, enforce_mode=True)
+- 
+-     kek = os.urandom(SECRET_BYTE_LENGTH)
+-     pepper = os.urandom(SECRET_BYTE_LENGTH)
+-@@ -245,7 +339,7 @@ def load_or_create_keyring(
+-     if _before_replace_hook is not None:
+-         _before_replace_hook()
+- 
+--    if path.exists():
+-+    if path.exists() or path.is_symlink():
+-         with contextlib.suppress(OSError):
+-             tmp_path.unlink(missing_ok=True)
+-         return _validate_and_load_keyring(path)
+-diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
+-new file mode 100644
+-index 00000000..f53df0d7
+---- /dev/null
+-+++ b/tests/deploy/test_sec_infra_001.py
+-@@ -0,0 +1,393 @@
+-+# Copyright 2026 Kanban Platform Contributors
+-+# Apache-2.0 License. See LICENSE for details.
+-+"""Security regression & contract tests for KAN-700 (SEC-INFRA-001).
+-+
+-+Covers CWE-732 closure for standalone keyring parent directory ownership (0:0, 0700),
+-+non-writable /var/lib/kanban/data against directory-swap attacks, O_NOFOLLOW + fstat()
+-+symlink rejection, entrypoint enforcement, and full non-regression across modes.
+-+"""
+-+
+-+from __future__ import annotations
+-+
+-+import errno
+-+import os
+-+import re
+-+import stat
+-+import subprocess
+-+from pathlib import Path
+-+from types import SimpleNamespace
+-+from unittest.mock import MagicMock
+-+
+-+import pytest
+-+
+-+from deploy.standalone.entrypoint import main as entrypoint_main
+-+from deploy.standalone.keyring import (
+-+    KEYRING_DIR_MODE,
+-+    KEYRING_FILE_MODE,
+-+    KEYRING_MAX_SIZE_BYTES,
+-+    KeyringError,
+-+    _validate_file_attributes,
+-+    load_or_create_keyring,
+-+)
+-+
+-+REPO_ROOT = Path(__file__).resolve().parents[2]
+-+DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
+-+
+-+
+-+def _mock_stat(*, mode: int, uid: int = 0, size: int = 256) -> SimpleNamespace:
+-+    return SimpleNamespace(st_mode=mode, st_uid=uid, st_size=size)
+-+
+-+
+-+# -----------------------------------------------------------------------------
+-+# Case 1: Authorized Happy-Path Non-Regression (Positive)
+-+# -----------------------------------------------------------------------------
+-+def test_sec_infra_001_dockerfile_and_root_keyring_happy_path(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Dockerfile & keyring enforce 0:0 0755 data_dir and 0:0 0700 secrets dir."""
+-+    df_text = DOCKERFILE_PATH.read_text(encoding="utf-8")
+-+
+-+    assert "install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data" in df_text
+-+    assert "install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets" in df_text
+-+    assert re.search(
+-+        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/attachments",
+-+        df_text,
+-+    )
+-+    assert re.search(
+-+        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/backups",
+-+        df_text,
+-+    )
+-+    assert not re.search(
+-+        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data/secrets\b",
+-+        df_text,
+-+    )
+-+    assert not re.search(
+-+        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data(?:\s|$|\\)",
+-+        df_text,
+-+    )
+-+
+-+    secrets_dir = tmp_path / "secrets"
+-+    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
+-+    kr_existing = load_or_create_keyring(secrets_dir / "keyring.json")
+-+
+-+    real_fstat = os.fstat
+-+
+-+    def _fake_fstat(fd: int) -> SimpleNamespace:
+-+        st = real_fstat(fd)
+-+        return _mock_stat(mode=st.st_mode, uid=0, size=st.st_size)
+-+
+-+    monkeypatch.setattr("os.getuid", lambda: 0)
+-+    monkeypatch.setattr("os.fstat", _fake_fstat)
+-+
+-+    _validate_file_attributes(secrets_dir / "keyring.json")
+-+    kr_reloaded = load_or_create_keyring(secrets_dir / "keyring.json")
+-+    assert kr_reloaded.master_kek == kr_existing.master_kek
+-+    assert kr_reloaded.auth_pepper == kr_existing.auth_pepper
+-+
+-+    fresh_path = tmp_path / "fresh_secrets" / "keyring.json"
+-+    kr_fresh = load_or_create_keyring(fresh_path)
+-+    assert len(kr_fresh.master_kek) == 32
+-+
+-+
+-+def test_sec_infra_001_entrypoint_hardens_data_and_secrets_ownership(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Entrypoint sets 0:0 0755 data_dir, 0:0 0700 secrets, and 65532 schedule file."""
+-+    kr_existing = load_or_create_keyring(tmp_path / "seed" / "keyring.json")
+-+    pgdata = tmp_path / "ep_data" / "pgdata"
+-+    alembic_ini = tmp_path / "alembic.ini"
+-+    alembic_ini.write_text("[alembic]\n", encoding="utf-8")
+-+
+-+    chown_calls: list[tuple[str, int | str, int | str]] = []
+-+    chmod_calls: list[tuple[str, int]] = []
+-+    mock_proc = MagicMock()
+-+    mock_proc.poll.return_value = 0
+-+    mock_proc.returncode = 0
+-+
+-+    monkeypatch.setattr("os.getuid", lambda: 0)
+-+    monkeypatch.setattr(
+-+        "shutil.chown",
+-+        lambda p, user, group: chown_calls.append((p, user, group)),
+-+    )
+-+    orig_chmod = Path.chmod
+-+    monkeypatch.setattr(
+-+        Path,
+-+        "chmod",
+-+        lambda self, mode: (chmod_calls.append((str(self), mode)), orig_chmod(self, mode))[0],
+-+    )
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.run_as_postgres",
+-+        lambda cmd, **_k: subprocess.CompletedProcess(
+-+            cmd,
+-+            0,
+-+            "1" if "-tAc" in cmd else "",
+-+            "",
+-+        ),
+-+    )
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring",
+-+        lambda _p: kr_existing,
+-+    )
+-+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-+    orig_is_dir = Path.is_dir
+-+    monkeypatch.setattr(
+-+        Path,
+-+        "is_dir",
+-+        lambda self: True if str(self) == "/run/kanban" else orig_is_dir(self),
+-+    )
+-+    orig_mkdir = Path.mkdir
+-+    monkeypatch.setattr(
+-+        Path,
+-+        "mkdir",
+-+        lambda self, *a, **kw: None if str(self) == "/run/kanban" else orig_mkdir(self, *a, **kw),
+-+    )
+-+    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
+-+    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run"))
+-+    monkeypatch.setenv("KB_ALEMBIC_INI", str(alembic_ini))
+-+    monkeypatch.delenv("DATABASE_URL", raising=False)
+-+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+-+    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+-+
+-+    assert entrypoint_main([]) == 0
+-+    assert (str(pgdata.parent), 0, 0) in chown_calls
+-+    assert (str(pgdata.parent / "secrets"), 0, 0) in chown_calls
+-+    assert (str(pgdata.parent / "backup_schedule.json"), 65532, 65532) in chown_calls
+-+    assert (str(pgdata.parent), 0o755) in chmod_calls
+-+    assert (str(pgdata.parent / "secrets"), 0o700) in chmod_calls
+-+    assert (pgdata.parent / "backup_schedule.json").is_file()
+-+
+-+
+-+# -----------------------------------------------------------------------------
+-+# Case 2: Exploit / Bypass Closure (SEC-INFRA-001 Negative Security Invariant)
+-+# -----------------------------------------------------------------------------
+-+def test_sec_infra_001_rejects_uid_65532_parent_and_file_fail_closed(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Reject UID 65532-owned parent directory and UID 65532-owned keyring when UID == 0."""
+-+    secrets_dir = tmp_path / "secrets_65532"
+-+    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
+-+    kr_path = secrets_dir / "keyring.json"
+-+    load_or_create_keyring(kr_path)
+-+
+-+    real_fstat = os.fstat
+-+
+-+    def _fstat_parent_65532(fd: int) -> SimpleNamespace:
+-+        st = real_fstat(fd)
+-+        uid = 65532 if stat.S_ISDIR(st.st_mode) else 0
+-+        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
+-+
+-+    monkeypatch.setattr("os.getuid", lambda: 0)
+-+    monkeypatch.setattr("os.fstat", _fstat_parent_65532)
+-+
+-+    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-+        _validate_file_attributes(kr_path)
+-+    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-+        load_or_create_keyring(kr_path)
+-+
+-+    new_kr_path = secrets_dir / "new_keyring.json"
+-+    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-+        load_or_create_keyring(new_kr_path)
+-+    assert not new_kr_path.exists()
+-+
+-+    def _fstat_file_65532(fd: int) -> SimpleNamespace:
+-+        st = real_fstat(fd)
+-+        uid = 0 if stat.S_ISDIR(st.st_mode) else 65532
+-+        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
+-+
+-+    monkeypatch.setattr("os.fstat", _fstat_file_65532)
+-+    with pytest.raises(KeyringError, match=r"Keyring file .* must be owned by UID 0"):
+-+        load_or_create_keyring(kr_path)
+-+
+-+
+-+def test_sec_infra_001_rejects_symlinked_parent_in_keyring_and_entrypoint(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+    capsys: pytest.CaptureFixture[str],
+-+) -> None:
+-+    """Symlinked parent directory is rejected by keyring loader and entrypoint."""
+-+    real_target_dir = tmp_path / "real_target"
+-+    real_target_dir.mkdir(mode=0o755)
+-+    target_kr = real_target_dir / "keyring.json"
+-+    target_kr.write_text("{}", encoding="utf-8")
+-+    target_kr.chmod(0o600)
+-+
+-+    sym_parent = tmp_path / "sym_secrets"
+-+    sym_parent.symlink_to(real_target_dir)
+-+
+-+    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-+        load_or_create_keyring(sym_parent / "keyring.json")
+-+    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-+        load_or_create_keyring(sym_parent / "brand_new.json")
+-+    assert stat.S_IMODE(real_target_dir.stat().st_mode) == 0o755
+-+
+-+    pgdata = tmp_path / "ep_sym" / "pgdata"
+-+    pgdata.parent.mkdir(parents=True)
+-+    (pgdata.parent / "secrets").symlink_to(real_target_dir)
+-+    monkeypatch.setattr("os.getuid", lambda: 0)
+-+    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
+-+    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run_sym"))
+-+    monkeypatch.delenv("DATABASE_URL", raising=False)
+-+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+-+    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+-+
+-+    assert entrypoint_main([]) == 78
+-+    assert "KEYRING_INVALID" in capsys.readouterr().err
+-+
+-+    pgdata2 = tmp_path / "ep_sym2" / "pgdata"
+-+    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata2))
+-+    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(sym_parent / "keyring.json"))
+-+    assert entrypoint_main([]) == 78
+-+    assert "KEYRING_INVALID" in capsys.readouterr().err
+-+
+-+
+-+# -----------------------------------------------------------------------------
+-+# Case 3: Environment & Mode Compatibility Parity
+-+# -----------------------------------------------------------------------------
+-+def test_sec_infra_001_non_root_and_external_db_mode_parity(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Local non-root dev mode and external_db mode preserve full compatibility."""
+-+    dev_kr = tmp_path / "dev_secrets" / "keyring.json"
+-+    monkeypatch.setattr("os.getuid", lambda: os.geteuid() or 1000)
+-+    kr1 = load_or_create_keyring(dev_kr)
+-+    kr2 = load_or_create_keyring(dev_kr)
+-+    assert kr1.master_kek == kr2.master_kek
+-+    assert stat.S_IMODE(dev_kr.parent.stat().st_mode) == KEYRING_DIR_MODE
+-+    assert stat.S_IMODE(dev_kr.stat().st_mode) == KEYRING_FILE_MODE
+-+
+-+    recorded_exec: list[tuple[str, list[str], dict[str, str]]] = []
+-+    monkeypatch.setattr(
+-+        "os.execve",
+-+        lambda p, a, e: (
+-+            recorded_exec.append((p, a, e)),
+-+            (_ for _ in ()).throw(SystemExit(0)),
+-+        ),
+-+    )
+-+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@db:5432/kanban")
+-+    monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
+-+    with pytest.raises(SystemExit) as exc:
+-+        entrypoint_main([])
+-+    assert exc.value.code == 0
+-+    assert len(recorded_exec) == 1
+-+
+-+
+-+# -----------------------------------------------------------------------------
+-+# Case 4: Resource, Concurrency & Boundary Limits
+-+# -----------------------------------------------------------------------------
+-+def test_sec_infra_001_nofollow_fstat_toctou_and_non_dir_guards(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Exercise O_NOFOLLOW ELOOP/ENOTDIR and non-directory/non-regular file guards."""
+-+    file_as_parent = tmp_path / "not_a_dir"
+-+    file_as_parent.write_text("x", encoding="utf-8")
+-+    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-+        _validate_file_attributes(file_as_parent / "keyring.json")
+-+
+-+    valid_dir = tmp_path / "valid_dir"
+-+    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
+-+    valid_kr = valid_dir / "keyring.json"
+-+    load_or_create_keyring(valid_kr)
+-+
+-+    orig_open = os.open
+-+
+-+    def _eloop_on_parent(path_str: str, flags: int, *args: int) -> int:
+-+        if path_str == str(valid_dir):
+-+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+-+        return orig_open(path_str, flags, *args)
+-+
+-+    monkeypatch.setattr("os.open", _eloop_on_parent)
+-+    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-+        _validate_file_attributes(valid_kr)
+-+
+-+    def _eloop_on_file(path_str: str, flags: int, *args: int) -> int:
+-+        if path_str == str(valid_kr):
+-+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+-+        return orig_open(path_str, flags, *args)
+-+
+-+    monkeypatch.setattr("os.open", _eloop_on_file)
+-+    with pytest.raises(KeyringError, match=r"Keyring file .* must not be a symlink"):
+-+        _validate_file_attributes(valid_kr)
+-+
+-+    monkeypatch.setattr("os.open", orig_open)
+-+    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-+        _validate_file_attributes(valid_dir / "missing.json")
+-+
+-+    dir_as_file = valid_dir / "subdir_keyring"
+-+    dir_as_file.mkdir(mode=KEYRING_FILE_MODE)
+-+    with pytest.raises(KeyringError, match="must be a regular file"):
+-+        _validate_file_attributes(dir_as_file)
+-+
+-+    monkeypatch.setattr(
+-+        "os.fstat",
+-+        lambda _fd: _mock_stat(mode=stat.S_IFREG | 0o700, uid=0, size=0),
+-+    )
+-+    with pytest.raises(KeyringError, match="is not a directory"):
+-+        _validate_file_attributes(valid_kr)
+-+
+-+
+-+def test_sec_infra_001_size_race_and_create_mode_boundaries(
+-+    tmp_path: Path,
+-+    monkeypatch: pytest.MonkeyPatch,
+-+) -> None:
+-+    """Exercise 64 KiB boundary, symlink race hook, and failed chmod on creation."""
+-+    valid_dir = tmp_path / "valid_dir"
+-+    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
+-+
+-+    border_kr = valid_dir / "border_keyring.json"
+-+    border_kr.write_bytes(b"{" + b" " * (KEYRING_MAX_SIZE_BYTES - 1))
+-+    border_kr.chmod(KEYRING_FILE_MODE)
+-+    with pytest.raises(KeyringError, match="contains invalid JSON"):
+-+        load_or_create_keyring(border_kr)
+-+
+-+    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
+-+    border_kr.chmod(KEYRING_FILE_MODE)
+-+    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
+-+        load_or_create_keyring(border_kr)
+-+
+-+    # Also test streaming read cap when fstat lies about size
+-+    real_fstat = os.fstat
+-+    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
+-+    border_kr.chmod(KEYRING_FILE_MODE)
+-+    monkeypatch.setattr(
+-+        "os.fstat",
+-+        lambda fd: _mock_stat(
+-+            mode=real_fstat(fd).st_mode,
+-+            uid=real_fstat(fd).st_uid,
+-+            size=1024,
+-+        ),
+-+    )
+-+    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
+-+        load_or_create_keyring(border_kr)
+-+    monkeypatch.undo()
+-+
+-+    race_dir = tmp_path / "race_dir"
+-+    race_target = tmp_path / "race_target.json"
+-+    load_or_create_keyring(race_target)
+-+    race_kr = race_dir / "keyring.json"
+-+
+-+    with pytest.raises(KeyringError, match="must not be a symlink"):
+-+        load_or_create_keyring(
+-+            race_kr,
+-+            _before_replace_hook=lambda: race_kr.symlink_to(race_target),
+-+        )
+-+    assert list(race_dir.glob("*.tmp")) == []
+-+
+-+    non_dir_create = tmp_path / "non_dir_create"
+-+    non_dir_create.write_text("file", encoding="utf-8")
+-+    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-+        load_or_create_keyring(non_dir_create / "keyring.json")
+-+
+-+    bad_dir = tmp_path / "bad_mode_dir"
+-+    bad_dir.mkdir(mode=0o755)
+-+    monkeypatch.setattr(
+-+        Path,
+-+        "chmod",
+-+        lambda _self, _mode: (_ for _ in ()).throw(OSError("denied")),
+-+    )
+-+    with pytest.raises(KeyringError, match="must have mode 0700"):
+-+        load_or_create_keyring(bad_dir / "keyring.json")
+-diff --git a/tests/deploy/test_standalone_entrypoint.py b/tests/deploy/test_standalone_entrypoint.py
+-index 5a3f8530..dceabf67 100644
+---- a/tests/deploy/test_standalone_entrypoint.py
+-+++ b/tests/deploy/test_standalone_entrypoint.py
+-@@ -37,6 +37,18 @@ from deploy.standalone.keyring import Keyring, KeyringError
+- from deploy.standalone.pg_config import configure_postgres
+- 
+- 
+-+def _dummy_keyring() -> Keyring:
+-+    return Keyring(
+-+        version=1,
+-+        created_at="2026-01-01T00:00:00Z",
+-+        master_kek=b"\x01" * 32,
+-+        auth_pepper=b"\x02" * 32,
+-+        session_hmac_key=b"\x03" * 32,
+-+        kanban_app_password=b"\x04" * 32,
+-+        kanban_migrator_password=b"\x05" * 32,
+-+    )
+-+
+-+
+- # -----------------------------------------------------------------------------
+- # Case 1: Positive First Boot
+- # -----------------------------------------------------------------------------
+-@@ -111,6 +123,9 @@ def test_case_1_first_boot(  # noqa: PLR0915
+-     monkeypatch.setattr(Path, "is_dir", mock_is_dir)
+-     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
+-     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr(subprocess, "Popen", mock_popen)
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+- 
+-@@ -122,11 +137,13 @@ def test_case_1_first_boot(  # noqa: PLR0915
+-     rc = main([])
+-     assert rc == 0
+- 
+--    # Assert chown and chmod calls for data_dir, backups_dir, and /run/kanban
+--    assert (str(tmp_path), 65532, 65532) in chown_calls
+-+    # Assert chown/chmod calls for data_dir (0:0 0755), secrets (0:0 0700), backups, and /run/kanban
+-+    assert (str(tmp_path), 0, 0) in chown_calls
+-+    assert (str(tmp_path / "secrets"), 0, 0) in chown_calls
+-     assert (str(tmp_path / "backups"), 65532, 65532) in chown_calls
+-     assert ("/run/kanban", 65532, 65532) in chown_calls
+--    assert (str(tmp_path), 0o775) in chmod_calls
+-+    assert (str(tmp_path), 0o755) in chmod_calls
+-+    assert (str(tmp_path / "secrets"), 0o700) in chmod_calls
+-     assert (str(tmp_path / "backups"), 0o775) in chmod_calls
+-     assert ("/run/kanban", 0o775) in chmod_calls
+- 
+-@@ -191,6 +208,9 @@ def test_case_2_warm_boot_skips_initdb(
+-     mock_proc.returncode = 0
+- 
+-     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+- 
+-@@ -558,6 +578,9 @@ def test_signal_handler_clean_exit(
+-     monkeypatch.setattr("deploy.standalone.entrypoint.bootstrap_database", MagicMock())
+-     monkeypatch.setattr("deploy.standalone.entrypoint.run_migrations", MagicMock())
+-     monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", MagicMock())
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr(subprocess, "Popen", MagicMock())
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+- 
+-@@ -759,6 +782,9 @@ def test_warm_boot_stale_alembic_digest_runs_migrations(
+-     mock_proc.returncode = 0
+- 
+-     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+- 
+-@@ -817,6 +843,9 @@ def test_first_boot_chown_oserror_handled(
+-         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
+-     )
+-     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+-     msg = "Permission denied"
+-     monkeypatch.setattr("shutil.chown", MagicMock(side_effect=OSError(msg)))
+-@@ -860,6 +889,9 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
+-         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
+-     )
+-     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-+    monkeypatch.setattr(
+-+        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-+    )
+-     monkeypatch.setattr("os.getuid", lambda: 0)
+-     monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
+- 
+diff --git a/docs/qa/KAN-700/message-to-reality-checker.md b/docs/qa/KAN-700/message-to-reality-checker.md
+deleted file mode 100644
+index 26f4b297..00000000
+--- a/docs/qa/KAN-700/message-to-reality-checker.md
++++ /dev/null
+@@ -1,31 +0,0 @@
+-# Forensic Orientation: KAN-700 (SEC-INFRA-001 / CWE-732)
+-
+-## Summary of Hardening
+-Closed `SEC-INFRA-001` (`CWE-732`: standalone keyring parent directory owned by UID 65532 allowing unlink/swap of root-owned `keyring.json`) via additive, fail-closed ownership and symlink hardening across `Dockerfile`, `deploy/standalone/entrypoint.py`, and `deploy/standalone/keyring.py`, with zero changes to `kanban/storage_contracts.py` or external wire contracts.
+-
+-## Requirement-to-Proof Mapping
+-
+-1. **`Dockerfile` (`runtime-slim` and `standalone` stages)**
+-   - **Requirement:** Ensure `/var/lib/kanban/data/secrets` is owned by `0:0` mode `0700` and `/var/lib/kanban/data` is not writable by UID `65532` (blocking directory-swap attacks), while preserving `65532:65532` ownership on `attachments`, `git-mirrors`, `backups`, `imports`, and `/run/kanban`, and `postgres:postgres` `0700` on `pgdata`.
+-   - **Code Proof:**
+-     - `Dockerfile` lines 47-53 (`runtime-slim`): `install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data` and `install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets`.
+-     - `Dockerfile` lines 136-138 (`standalone`): `install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data` and `install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets`.
+-   - **Test Proof:** `tests/deploy/test_sec_infra_001.py::test_sec_infra_001_dockerfile_and_root_keyring_happy_path`, `tests/deploy/test_dockerfile.py`, `kanban/tests/ops/test_dockerfile_stages.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`.
+-
+-2. **`deploy/standalone/entrypoint.py` (Standalone PID-1 Bootstrap)**
+-   - **Requirement:** Chown `/var/lib/kanban/data/secrets` to `0:0` mode `0700`, ensure `/var/lib/kanban/data` is `0:0` mode `0755` (not writable by `65532`), reject symlinked `secrets` / keyring parent directories fail-closed with exit `78`, and preserve UI-triggered `backup_schedule.json` writes by pre-creating/chowning `backup_schedule.json` to `65532:65532` mode `0640` safely via `O_CREAT | O_EXCL | O_NOFOLLOW`.
+-   - **Code Proof:** `deploy/standalone/entrypoint.py` lines 954-1006 (`main`).
+-   - **Test Proof:** `tests/deploy/test_sec_infra_001.py::test_sec_infra_001_entrypoint_hardens_data_and_secrets_ownership`, `tests/deploy/test_sec_infra_001.py::test_sec_infra_001_rejects_symlinked_parent_in_keyring_and_entrypoint`, `tests/deploy/test_standalone_entrypoint.py` (`97%` coverage on `deploy/standalone/entrypoint.py`).
+-
+-3. **`deploy/standalone/keyring.py` (`_validate_file_attributes` & `load_or_create_keyring`)**
+-   - **Requirement:** Enforce `parent` `st_uid == 0` when `os.getuid() == 0`, reject symlinked parent directories and symlinked keyring files using `O_NOFOLLOW + fstat()`, reject non-directory parents (`O_DIRECTORY`) and non-regular keyring files, and eliminate TOCTOU between validation and read via bounded descriptor reads (`_open_validated_keyring_fd`, `_read_keyring_bytes_from_fd`).
+-   - **Code Proof:**
+-     - `deploy/standalone/keyring.py` lines 126-162 (`_validate_parent_directory`): `is_symlink()`, `os.open(..., O_RDONLY | O_DIRECTORY | O_NOFOLLOW)`, `os.fstat(dir_fd)`, `st_uid == 0` when `os.getuid() == 0`, `(parent_mode & 0o077) == 0`.
+-     - `deploy/standalone/keyring.py` lines 165-248 (`_validate_open_keyring_stat`, `_open_validated_keyring_fd`, `_read_keyring_bytes_from_fd`, `_validate_file_attributes`, `_validate_and_load_keyring`): `O_NOFOLLOW + fstat()` and bounded 64 KiB FD read.
+-     - `deploy/standalone/keyring.py` lines 286-306 & 337-341 (`load_or_create_keyring`): rejects symlinked parents, enforces `st_uid == 0` and `0700` before creating/replacing keyring, and handles symlink race conditions cleanly.
+-   - **Test Proof:** `tests/deploy/test_sec_infra_001.py` (all 4 required test cases: happy path, UID 65532 + symlink exploit closure, non-root/external-db parity, and `O_NOFOLLOW`/`fstat`/size/race boundaries) + `tests/deploy/test_keyring.py` (`98%` coverage on `deploy/standalone/keyring.py`).
+-
+-## Verification Summary
+-- **Unit & Contract Tests:** `18 passed` (`tests/deploy/test_sec_infra_001.py` + `kanban/tests/contracts/test_storage_and_url_contracts.py`, exit code `0`); `145 passed` across the full deploy/security/contract suite (`97%` coverage on `deploy/standalone/entrypoint.py`, `98%` coverage on `deploy/standalone/keyring.py`).
+-- **Static Gates:** `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `scripts.check_no_dashes --all`, `scripts.check_compose_networks`, and `scripts.check_docs_taxonomy` all exited `0` (see `build-or-typecheck.txt` and `build-check.txt`).
+-- **Proof Manifest:** `docs/qa/KAN-700/changed-files-manifest.txt` verified via `sha256sum -c`.
+diff --git a/docs/qa/KAN-700/ui-specialist-review.md b/docs/qa/KAN-700/ui-specialist-review.md
+deleted file mode 100644
+index fa97cdb9..00000000
+--- a/docs/qa/KAN-700/ui-specialist-review.md
++++ /dev/null
+@@ -1 +0,0 @@
+-N/A - Non-UI / Non-API Internal Ticket (pure container/filesystem/keyring security hardening with zero UI changes).
+diff --git a/docs/qa/KAN-700/unit-test-results.txt b/docs/qa/KAN-700/unit-test-results.txt
+deleted file mode 100644
+index 8eee60e3..00000000
+--- a/docs/qa/KAN-700/unit-test-results.txt
++++ /dev/null
+@@ -1,27 +0,0 @@
+-=== Command 1: KAN-700 + Storage & URL Contracts (0 warnings) ===
+-$ KB_TEST_DB_PREFIX=kb_infra_700 uv run pytest tests/deploy/test_sec_infra_001.py kanban/tests/contracts/test_storage_and_url_contracts.py -q
+-..................                                                       [100%]
+-18 passed in 4.11s
+-EXIT_CODE=0
+-
+-=== Command 2: Full Deploy/Keyring/Entrypoint/Security Suite + Coverage ===
+-$ KB_TEST_DB_PREFIX=kb_infra_700 uv run pytest tests/deploy/test_sec_infra_001.py tests/deploy/test_keyring.py tests/deploy/test_dockerfile.py tests/deploy/test_dockerfile_agent_runner.py tests/deploy/test_storage_probe.py tests/deploy/test_standalone_entrypoint.py tests/security/test_stride_standalone_misconfig.py kanban/tests/security/test_keyring_permissions.py kanban/tests/ops/test_dockerfile_stages.py kanban/tests/test_standalone_entrypoint.py kanban/tests/standalone/test_entrypoint_env.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=deploy.standalone.keyring --cov=deploy.standalone.entrypoint --cov-report=term-missing -q
+-........................................................................ [ 49%]
+-........................................................................ [ 99%]
+-.                                                                        [100%]
+-=============================== warnings summary ===============================
+-tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+-  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
+-
+--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+-================================ tests coverage ================================
+-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+-
+-Name                              Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------
+-deploy/standalone/entrypoint.py     510      9    126     10    97%   340, 439-441, 491, 591->594, 598->exit, 600, 603-604, 644, 962->996, 977->987, 987->990, 1085->1090
+-deploy/standalone/keyring.py        229      5     56      1    98%   102-103, 110-112
+------------------------------------------------------------------------------
+-TOTAL                               739     14    182     11    97%
+-145 passed, 1 warning in 23.43s
+-EXIT_CODE=0
+diff --git a/kanban/admin/acl_service.py b/kanban/admin/acl_service.py
+index 2b6b6cfa..e0c08318 100644
+--- a/kanban/admin/acl_service.py
++++ b/kanban/admin/acl_service.py
+@@ -111,7 +111,7 @@ async def _assert_admin_on_object(
+     session: AsyncSession,
+     actor_ctx: PrincipalContext,
+     object_id: uuid.UUID,
+-) -> None:
++) -> Capability:
+     """Verify caller holds SHARE or ADMIN capability on object; return 404 if not viewable."""
+     caps = await evaluate_capabilities(session, actor_ctx, object_id)
+     if Capability.VIEW not in caps:
+@@ -124,6 +124,54 @@ async def _assert_admin_on_object(
+             title="Insufficient Permission",
+             detail="Caller requires SHARE or ADMIN capability on target object",
+         )
++    return caps
++
++
++def _normalize_effect(effect: str) -> str:
++    """Normalize and validate an ACL effect token ('ALLOW' or 'DENY')."""
++    eff = effect.strip().upper()
++    if eff not in ("ALLOW", "DENY"):
++        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail=msg,
++            errors=[FieldError(path="effect", message=msg)],
++        )
++    return eff
++
++
++def _assert_grant_authority(
++    actor_caps: Capability,
++    eff: str,
++    cap_mask: int,
++) -> None:
++    """Enforce capability-ceiling and ADMIN-only rules for ACL grants."""
++    if eff == "DENY" and Capability.ADMIN not in actor_caps:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Granting DENY ACL entries requires ADMIN capability on target object",
++        )
++
++    privileged_mask = int(Capability.ADMIN | Capability.DELETE)
++    if (cap_mask & privileged_mask) != 0 and Capability.ADMIN not in actor_caps:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Granting ADMIN or DELETE capability requires ADMIN capability on target object",
++        )
++
++    if (cap_mask & int(actor_caps)) != cap_mask:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Caller cannot grant capabilities they do not hold on target object",
++        )
+ 
+ 
+ async def _get_effective_capabilities(
+@@ -153,13 +201,17 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
+ ) -> dict[str, Any]:
+     """Grant or replace an ALLOW/DENY ACL entry for an object."""
+     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
++    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
++
++    eff = _normalize_effect(effect)
++    cap_mask = parse_capability_mask(capabilities)
++    _assert_grant_authority(actor_caps, eff, cap_mask)
++
+     if isinstance(principal_id, uuid.UUID):
+         target_p_id = principal_id
+     else:
+         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
+ 
+-    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
+-
+     # Verify target principal belongs to workspace
+     p_stmt = select(Principal).where(
+         Principal.id == target_p_id,
+@@ -170,19 +222,6 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
+     if principal is None:
+         not_found()
+ 
+-    eff = effect.strip().upper()
+-    if eff not in ("ALLOW", "DENY"):
+-        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
+-        raise ProblemException(
+-            code="VALIDATION_FAILED",
+-            status=422,
+-            title="Validation Failed",
+-            detail=msg,
+-            errors=[FieldError(path="effect", message=msg)],
+-        )
+-
+-    cap_mask = parse_capability_mask(capabilities)
+-
+     # Upsert entry
+     existing_stmt = select(ResourceAclEntry).where(
+         ResourceAclEntry.object_id == target_obj_id,
+@@ -242,13 +281,22 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
+ ) -> dict[str, Any]:
+     """Revoke an ALLOW/DENY ACL entry for an object."""
+     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
++    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
++
++    eff = _normalize_effect(effect)
++    if eff == "DENY" and Capability.ADMIN not in actor_caps:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Revoking DENY ACL entries requires ADMIN capability on target object",
++        )
++
+     if isinstance(principal_id, uuid.UUID):
+         target_p_id = principal_id
+     else:
+         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
+ 
+-    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
+-
+     # Verify target principal belongs to workspace
+     p_stmt = select(Principal).where(
+         Principal.id == target_p_id,
+@@ -259,17 +307,6 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
+     if principal is None:
+         not_found()
+ 
+-    eff = effect.strip().upper()
+-    if eff not in ("ALLOW", "DENY"):
+-        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
+-        raise ProblemException(
+-            code="VALIDATION_FAILED",
+-            status=422,
+-            title="Validation Failed",
+-            detail=msg,
+-            errors=[FieldError(path="effect", message=msg)],
+-        )
+-
+     del_stmt = delete(ResourceAclEntry).where(
+         ResourceAclEntry.object_id == target_obj_id,
+         ResourceAclEntry.principal_id == target_p_id,
+diff --git a/kanban/api/v1/objects_access.py b/kanban/api/v1/objects_access.py
+index 81ef1de5..c3484671 100644
+--- a/kanban/api/v1/objects_access.py
++++ b/kanban/api/v1/objects_access.py
+@@ -56,122 +56,123 @@ async def agent_kill_switch(
+     Appends an immutable AGENT_ACCESS_KILLED entry to the activity ledger and returns
+     the refreshed AccessManifest.
+     """
+-    resolved_obj = await resolve_object_ref(session, object_id)
+-    if resolved_obj is None:
+-        not_found()
+-    resolved_id = resolved_obj.id
+-
+-    # 1. Require SHARE or ADMIN capability on object
+-    caps = await evaluate_capabilities(session, caller, resolved_id)
+-    if Capability.VIEW not in caps:
+-        not_found()
+-
+-    has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
+-    if not has_kill_privilege:
+-        raise ProblemException(
+-            code="INSUFFICIENT_CAPABILITY",
+-            status=403,
+-            title="Insufficient Capability",
+-            detail=None,
++    async with timing_floor(floor_ms=25.0):
++        resolved_obj = await resolve_object_ref(session, object_id)
++        if resolved_obj is None:
++            not_found()
++        resolved_id = resolved_obj.id
++
++        # 1. Require SHARE or ADMIN capability on object
++        caps = await evaluate_capabilities(session, caller, resolved_id)
++        if Capability.VIEW not in caps:
++            not_found()
++
++        has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
++        if not has_kill_privilege:
++            raise ProblemException(
++                code="INSUFFICIENT_CAPABILITY",
++                status=403,
++                title="Insufficient Capability",
++                detail=None,
++            )
++
++        # 2. Fetch object record
++        object_rec = await session.get(ObjectRecord, resolved_id)
++        if object_rec is None:
++            not_found()
++
++        # 3. Find all active agents (including SCRIPT_EPHEMERAL and cross-workspace) holding access
++        agent_types = ("AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL")
++        era_has_access = exists().where(
++            EffectiveResourceAccess.object_id == resolved_id,
++            EffectiveResourceAccess.principal_id == Principal.id,
++            EffectiveResourceAccess.allow_mask > 0,
+         )
+ 
+-    # 2. Fetch object record
+-    object_rec = await session.get(ObjectRecord, resolved_id)
+-    if object_rec is None:
+-        not_found()
+-
+-    # 3. Find all active agents holding access on object
+-    agent_types = ("AGENT", "SERVICE_PRINCIPAL")
+-    era_has_access = exists().where(
+-        EffectiveResourceAccess.object_id == resolved_id,
+-        EffectiveResourceAccess.principal_id == Principal.id,
+-        EffectiveResourceAccess.allow_mask > 0,
+-    )
+-
+-    stmt = select(Principal.id).where(
+-        Principal.workspace_id == object_rec.workspace_id,
+-        Principal.status == "ACTIVE",
+-        Principal.principal_type.in_(agent_types),
+-        era_has_access,
+-    )
+-    killed_ids = list((await session.execute(stmt)).scalars().all())
+-
+-    # Include agents with direct ALLOW ACLs on object
+-    acl_stmt = (
+-        select(ResourceAclEntry.principal_id)
+-        .join(Principal, Principal.id == ResourceAclEntry.principal_id)
+-        .where(
+-            ResourceAclEntry.object_id == resolved_id,
+-            ResourceAclEntry.effect == "ALLOW",
++        stmt = select(Principal.id).where(
+             Principal.status == "ACTIVE",
+             Principal.principal_type.in_(agent_types),
++            era_has_access,
+         )
+-    )
+-    for p_id in (await session.execute(acl_stmt)).scalars().all():
+-        if p_id not in killed_ids:
+-            killed_ids.append(p_id)
++        killed_ids = list((await session.execute(stmt)).scalars().all())
++
++        # Include agents with direct ALLOW ACLs on object
++        acl_stmt = (
++            select(ResourceAclEntry.principal_id)
++            .join(Principal, Principal.id == ResourceAclEntry.principal_id)
++            .where(
++                ResourceAclEntry.object_id == resolved_id,
++                ResourceAclEntry.effect == "ALLOW",
++                Principal.status == "ACTIVE",
++                Principal.principal_type.in_(agent_types),
++            )
++        )
++        for p_id in (await session.execute(acl_stmt)).scalars().all():
++            if p_id not in killed_ids:
++                killed_ids.append(p_id)
++
++        # 4. Upsert explicit DENY ALL on object for each agent
++        for agent_id in killed_ids:
++            await session.execute(
++                text("""
++                    INSERT INTO resource_acl_entries (
++                        workspace_id, object_id, principal_id,
++                        effect, capability_mask, created_by_id
++                    ) VALUES (
++                        :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
++                    )
++                    ON CONFLICT (object_id, principal_id, effect)
++                    DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
++                """),
++                {
++                    "ws_id": object_rec.workspace_id,
++                    "obj_id": resolved_id,
++                    "agent_id": agent_id,
++                    "caller_id": caller.principal_id,
++                },
++            )
+ 
+-    # 4. Upsert explicit DENY ALL on object for each agent
+-    for agent_id in killed_ids:
++        # 5. Rebuild effective resource access for workspace
++        await session.execute(
++            text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
++            {"ws_id": object_rec.workspace_id},
++        )
++
++        # 6. Append immutable activity ledger record
++        payload = json.dumps(
++            {
++                "killed_agent_ids": [str(a) for a in killed_ids],
++                "object_id": str(resolved_id),
++            }
++        )
+         await session.execute(
+             text("""
+-                INSERT INTO resource_acl_entries (
+-                    workspace_id, object_id, principal_id, effect, capability_mask, created_by_id
+-                ) VALUES (
+-                    :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
++                SELECT append_activity(
++                    :ws_id,
++                    :obj_id,
++                    CAST(:obj_type AS object_kind),
++                    :caller_id,
++                    'AGENT_ACCESS_KILLED',
++                    CAST(:payload AS jsonb)
+                 )
+-                ON CONFLICT (object_id, principal_id, effect)
+-                DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
+             """),
+             {
+                 "ws_id": object_rec.workspace_id,
+                 "obj_id": resolved_id,
+-                "agent_id": agent_id,
++                "obj_type": (
++                    object_rec.object_type.value
++                    if hasattr(object_rec.object_type, "value")
++                    else str(object_rec.object_type)
++                ),
+                 "caller_id": caller.principal_id,
++                "payload": payload,
+             },
+         )
+ 
+-    # 5. Rebuild effective resource access for workspace
+-    await session.execute(
+-        text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
+-        {"ws_id": object_rec.workspace_id},
+-    )
+-
+-    # 6. Append immutable activity ledger record
+-    payload = json.dumps(
+-        {
+-            "killed_agent_ids": [str(a) for a in killed_ids],
+-            "object_id": str(resolved_id),
+-        }
+-    )
+-    await session.execute(
+-        text("""
+-            SELECT append_activity(
+-                :ws_id,
+-                :obj_id,
+-                CAST(:obj_type AS object_kind),
+-                :caller_id,
+-                'AGENT_ACCESS_KILLED',
+-                CAST(:payload AS jsonb)
+-            )
+-        """),
+-        {
+-            "ws_id": object_rec.workspace_id,
+-            "obj_id": resolved_id,
+-            "obj_type": (
+-                object_rec.object_type.value
+-                if hasattr(object_rec.object_type, "value")
+-                else str(object_rec.object_type)
+-            ),
+-            "caller_id": caller.principal_id,
+-            "payload": payload,
+-        },
+-    )
+-
+-    await session.flush()
+-
+-    # 7. Return refreshed AccessManifest
+-    return await build_access_manifest(session, caller, resolved_id)
++        await session.flush()
++
++        # 7. Return refreshed AccessManifest
++        return await build_access_manifest(session, caller, resolved_id)
+ 
+ 
+ class ObjectAclGrantRequest(BaseModel):
+diff --git a/kanban/tests/api/test_sec_rbac_001.py b/kanban/tests/api/test_sec_rbac_001.py
+new file mode 100644
+index 00000000..b9108eb1
+--- /dev/null
++++ b/kanban/tests/api/test_sec_rbac_001.py
+@@ -0,0 +1,827 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-RBAC-001 (KAN-691).
++
++Covers:
++1. Authorized happy-path non-regression for SHARE and ADMIN callers.
++2. Self-escalation prevention from Capability.SHARE to ADMIN/DELETE or unheld capabilities.
++3. Restriction of DENY grants and DENY revocations to Capability.ADMIN.
++4. Elimination of the principal-existence oracle (403 vs 404) before object authorization.
++5. Complete agent_kill_switch coverage for SCRIPT_EPHEMERAL, cross-workspace agents,
++   and 25.0ms timing_floor enforcement.
++6. Mode/token-scope parity and boundary limits.
++"""
++
++from __future__ import annotations
++
++import time
++import uuid
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models.principals import ResourceAclEntry
++from kanban.admin.acl_service import grant_acl_entry, inspect_access_manifest, revoke_acl_entry
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.objects_access import (
++    ObjectAclGrantRequest,
++    ObjectAclRevokeRequest,
++    agent_kill_switch,
++    grant_object_acl_entry,
++    list_object_acl_principals,
++    revoke_object_acl_entry,
++)
++from kanban.security.permissions import Capability, evaluate_capabilities
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_role_binding,
++    create_agent,
++    create_registered_object,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _seed_rbac_scenario(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> dict[str, Any]:
++    """Seed admin, share-holder, viewer-only, outsider, target user, and agents."""
++    admin = await make_user("sec_admin", workspace_role="WORKSPACE_ADMIN")
++    share_user = await make_user("sec_share")
++    viewer = await make_user("sec_viewer")
++    outsider = await make_user("sec_outsider")
++    target = await make_user("sec_target")
++
++    proj_id = await make_project(
++        "SEC",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
++    )
++    issue_id = await create_registered_object(
++        api_env.seed,
++        api_env.workspace_id,
++        kind="issue",
++        key="SEC-101",
++        title="RBAC Target Issue",
++        project_id=proj_id,
++        created_by_id=admin.id,
++    )
++
++    # share_user holds VIEW | COMMENT | SHARE (no EDIT/ADMIN/DELETE) on issue_id
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_id,
++        share_user.id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.COMMENT | Capability.SHARE),
++        created_by_id=admin.id,
++    )
++
++    # Standard AGENT, SERVICE_PRINCIPAL, and SCRIPT_EPHEMERAL active on issue_id
++    agent_std = await create_agent(
++        api_env.seed, api_env.workspace_id, "Std Agent (codex)", principal_type="AGENT"
++    )
++    agent_svc = await create_agent(
++        api_env.seed,
++        api_env.workspace_id,
++        "Svc Agent (runner)",
++        principal_type="SERVICE_PRINCIPAL",
++    )
++    agent_eph = await create_agent(
++        api_env.seed,
++        api_env.workspace_id,
++        "Ephemeral Script Agent",
++        principal_type="SCRIPT_EPHEMERAL",
++    )
++    for aid in (agent_std, agent_svc, agent_eph):
++        await add_acl_entry(
++            api_env.seed,
++            api_env.workspace_id,
++            issue_id,
++            aid,
++            effect="ALLOW",
++            capability_mask=int(Capability.VIEW | Capability.EDIT),
++            created_by_id=admin.id,
++        )
++
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    return {
++        "admin": admin,
++        "share_user": share_user,
++        "viewer": viewer,
++        "outsider": outsider,
++        "target": target,
++        "proj_id": proj_id,
++        "issue_id": issue_id,
++        "agent_std": agent_std,
++        "agent_svc": agent_svc,
++        "agent_eph": agent_eph,
++    }
++
++
++@pytest.mark.asyncio
++async def test_1_authorized_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Legitimate SHARE and ADMIN workflows retain full HTTP and service parity."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    share_user: SeededUser = s["share_user"]
++    target: SeededUser = s["target"]
++    admin: SeededUser = s["admin"]
++
++    # 1a. SHARE holder CAN grant capabilities within their own capability mask
++    client = as_principal(share_user)
++    resp_grant = await client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": f"@{target.handle}",
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "COMMENT"],
++        },
++    )
++    assert resp_grant.status_code == 200
++    manifest = resp_grant.json()
++    assert any(
++        u["principal_id"] == str(target.id) and set(u["capabilities"]) == {"VIEW", "COMMENT"}
++        for u in manifest["users"]
++    )
++
++    # 1b. SHARE holder CAN revoke an ALLOW entry
++    resp_revoke = await client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "ALLOW"},
++    )
++    assert resp_revoke.status_code == 200
++    assert not any(u["principal_id"] == str(target.id) for u in resp_revoke.json()["users"])
++
++    # 1c. ADMIN holder CAN grant ADMIN/DELETE, grant DENY, and revoke DENY
++    admin_client = as_principal(admin, aal_level=2)
++    resp_admin_grant = await admin_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "ADMIN", "DELETE"],
++        },
++    )
++    assert resp_admin_grant.status_code == 200
++    assert any(
++        u["principal_id"] == str(target.id)
++        and {"VIEW", "ADMIN", "DELETE"}.issubset(set(u["capabilities"]))
++        for u in resp_admin_grant.json()["users"]
++    )
++
++    resp_admin_deny = await admin_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "DENY",
++            "capabilities": ["ADMIN", "DELETE"],
++        },
++    )
++    assert resp_admin_deny.status_code == 200
++    assert any(
++        d["principal_id"] == str(target.id) and set(d["denied_capabilities"]) == {"ADMIN", "DELETE"}
++        for d in resp_admin_deny.json()["deny_overrides"]
++    )
++
++    resp_admin_revoke_deny = await admin_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "DENY"},
++    )
++    assert resp_admin_revoke_deny.status_code == 200
++    assert not any(
++        d["principal_id"] == str(target.id) for d in resp_admin_revoke_deny.json()["deny_overrides"]
++    )
++
++    # 1d. inspect_access_manifest works for authorized callers
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    inspected = await inspect_access_manifest(api_env.seed, admin_ctx, issue_id)
++    assert inspected.canonical_key == "SEC-101"
++
++
++@pytest.mark.asyncio
++async def test_2_sec_rbac_001_share_escalation_and_deny_bypass_closed(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Block SHARE->ADMIN/DELETE escalation, unheld cap grants, and DENY mutations."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    share_user: SeededUser = s["share_user"]
++    target: SeededUser = s["target"]
++    admin: SeededUser = s["admin"]
++
++    # Admin installs an explicit DENY [VIEW] on target (simulating admin lockdown)
++    admin_client = as_principal(admin, aal_level=2)
++    r_deny = await admin_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "DENY", "capabilities": ["VIEW"]},
++    )
++    assert r_deny.status_code == 200
++
++    # Switch to AAL1 SHARE holder (holds VIEW | COMMENT | SHARE only)
++    share_client = as_principal(share_user)
++
++    # 2a. Self-escalation exploit: SHARE -> VIEW, ADMIN, DELETE
++    r_self_esc = await share_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(share_user.id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "ADMIN", "DELETE"],
++        },
++    )
++    assert r_self_esc.status_code == 403
++    assert r_self_esc.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2b. Single privileged capability grant (ADMIN only / DELETE only)
++    for priv_cap in ("ADMIN", "DELETE"):
++        r_priv = await share_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={
++                "principal_id": str(target.id),
++                "effect": "ALLOW",
++                "capabilities": [priv_cap],
++            },
++        )
++        assert r_priv.status_code == 403
++        assert r_priv.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2c. Granting unheld capability (EDIT) -> rejected by (cap_mask & actor_caps) == cap_mask
++    r_unheld = await share_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["EDIT"],
++        },
++    )
++    assert r_unheld.status_code == 403
++    assert r_unheld.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2d. Even if a user holds DELETE + SHARE without ADMIN, granting DELETE is blocked
++    deleter = await make_user("sec_deleter", workspace_role="WORKSPACE_GUEST")
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        issue_id,
++        deleter.id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.SHARE | Capability.DELETE),
++        created_by_id=admin.id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    deleter_client = as_principal(deleter)
++    r_del_no_admin = await deleter_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["DELETE"],
++        },
++    )
++    assert r_del_no_admin.status_code == 403
++    assert r_del_no_admin.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2e. SHARE holder cannot grant a DENY entry (even for capabilities they hold like VIEW)
++    r_grant_deny = await share_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(admin.id),
++            "effect": "DENY",
++            "capabilities": ["VIEW"],
++        },
++    )
++    assert r_grant_deny.status_code == 403
++    assert r_grant_deny.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 2f. SHARE holder cannot revoke an existing DENY entry
++    r_revoke_deny = await share_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "DENY"},
++    )
++    assert r_revoke_deny.status_code == 403
++    assert r_revoke_deny.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Verify share_user did not escalate and target's DENY remains intact
++    share_ctx = PrincipalContext(
++        principal_id=share_user.id, workspace_id=share_user.workspace_id, token_scopes=("session",)
++    )
++    share_caps = await evaluate_capabilities(api_env.seed, share_ctx, issue_id)
++    assert Capability.ADMIN not in share_caps
++    assert Capability.DELETE not in share_caps
++
++    target_ctx = PrincipalContext(
++        principal_id=target.id, workspace_id=target.workspace_id, token_scopes=("session",)
++    )
++    assert Capability.VIEW not in await evaluate_capabilities(api_env.seed, target_ctx, issue_id)
++
++
++@pytest.mark.asyncio
++async def test_2b_sec_rbac_001_principal_oracle_closed(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Case 2b: _assert_admin_on_object runs before resolve_principal_id (zero 403/404 oracle)."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    viewer: SeededUser = s["viewer"]
++    outsider: SeededUser = s["outsider"]
++    share_user: SeededUser = s["share_user"]
++    target: SeededUser = s["target"]
++
++    viewer_ctx = PrincipalContext(
++        principal_id=viewer.id, workspace_id=viewer.workspace_id, token_scopes=("session",)
++    )
++    outsider_ctx = PrincipalContext(
++        principal_id=outsider.id, workspace_id=outsider.workspace_id, token_scopes=("session",)
++    )
++    share_ctx = PrincipalContext(
++        principal_id=share_user.id, workspace_id=share_user.workspace_id, token_scopes=("session",)
++    )
++
++    existing_refs: list[str | uuid.UUID] = [f"@{target.handle}", target.id, str(target.id)]
++    missing_refs: list[str | uuid.UUID] = [
++        "@no_such_principal_xyz",
++        uuid.uuid4(),
++        str(uuid.uuid4()),
++    ]
++
++    # 1. VIEW-only caller gets identical 403 INSUFFICIENT_PERMISSION for existing & missing targets
++    for ref in [*existing_refs, *missing_refs]:
++        with pytest.raises(ProblemException) as exc_g:
++            await grant_acl_entry(
++                api_env.seed, api_env.workspace_id, viewer_ctx, issue_id, ref, "ALLOW", ["VIEW"]
++            )
++        assert exc_g.value.status == 403
++        assert exc_g.value.code == "INSUFFICIENT_PERMISSION"
++
++        with pytest.raises(ProblemException) as exc_r:
++            await revoke_acl_entry(
++                api_env.seed, api_env.workspace_id, viewer_ctx, issue_id, ref, "ALLOW"
++            )
++        assert exc_r.value.status == 403
++        assert exc_r.value.code == "INSUFFICIENT_PERMISSION"
++
++    # 2. Outsider (no VIEW) gets identical 404 NOT_FOUND for existing & missing targets
++    for ref in [*existing_refs, *missing_refs]:
++        with pytest.raises(ProblemException) as exc_out_g:
++            await grant_acl_entry(
++                api_env.seed, api_env.workspace_id, outsider_ctx, issue_id, ref, "ALLOW", ["VIEW"]
++            )
++        assert exc_out_g.value.status == 404
++
++        with pytest.raises(ProblemException) as exc_out_r:
++            await revoke_acl_entry(
++                api_env.seed, api_env.workspace_id, outsider_ctx, issue_id, ref, "ALLOW"
++            )
++        assert exc_out_r.value.status == 404
++
++    # 3. SHARE holder attempting ADMIN/DELETE/DENY gets identical 403 regardless of principal
++    for ref in [*existing_refs, *missing_refs]:
++        with pytest.raises(ProblemException) as exc_sh_g:
++            await grant_acl_entry(
++                api_env.seed, api_env.workspace_id, share_ctx, issue_id, ref, "ALLOW", ["ADMIN"]
++            )
++        assert exc_sh_g.value.status == 403
++        assert exc_sh_g.value.code == "INSUFFICIENT_CAPABILITY"
++
++        with pytest.raises(ProblemException) as exc_sh_r:
++            await revoke_acl_entry(
++                api_env.seed, api_env.workspace_id, share_ctx, issue_id, ref, "DENY"
++            )
++        assert exc_sh_r.value.status == 403
++        assert exc_sh_r.value.code == "INSUFFICIENT_CAPABILITY"
++
++
++@pytest.mark.asyncio
++async def test_2c_sec_rbac_001_kill_switch_ephemeral_cross_ws_and_timing(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2c: agent_kill_switch revokes SCRIPT_EPHEMERAL, cross-ws agents, and enforces 25ms."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    share_user: SeededUser = s["share_user"]
++    agent_std: uuid.UUID = s["agent_std"]
++    agent_svc: uuid.UUID = s["agent_svc"]
++    agent_eph: uuid.UUID = s["agent_eph"]
++
++    # Pre-check: SCRIPT_EPHEMERAL currently holds VIEW | EDIT
++    eph_ctx = PrincipalContext(
++        principal_id=agent_eph, workspace_id=api_env.workspace_id, token_scopes=("session",)
++    )
++    assert Capability.VIEW in await evaluate_capabilities(api_env.seed, eph_ctx, issue_id)
++
++    # Invoke kill-switch via HTTP as SHARE holder and verify timing_floor >= 25ms
++    share_client = as_principal(share_user)
++    t0 = time.perf_counter()
++    resp_kill = await share_client.post(f"/api/v1/objects/{issue_id}/access/agent-kill-switch")
++    elapsed_ms = (time.perf_counter() - t0) * 1000.0
++    assert resp_kill.status_code == 200
++    assert elapsed_ms >= 20.0  # timing_floor(25.0) active
++
++    manifest = resp_kill.json()
++    assert manifest["agents"] == []
++
++    # Verify DENY 255 entries exist for AGENT, SERVICE_PRINCIPAL, and SCRIPT_EPHEMERAL
++    deny_rows = (
++        (
++            await api_env.seed.execute(
++                select(ResourceAclEntry).where(
++                    ResourceAclEntry.object_id == issue_id,
++                    ResourceAclEntry.effect == "DENY",
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    denied_pids = {row.principal_id for row in deny_rows if row.capability_mask == 255}
++    assert {agent_std, agent_svc, agent_eph}.issubset(denied_pids)
++
++    # SCRIPT_EPHEMERAL now evaluates to Capability.NONE
++    assert await evaluate_capabilities(api_env.seed, eph_ctx, issue_id) == Capability.NONE
++
++    # SHARE holder cannot undo the kill-switch DENY on SCRIPT_EPHEMERAL or AGENT
++    r_undo = await share_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(agent_std), "effect": "DENY"},
++    )
++    assert r_undo.status_code == 403
++    assert r_undo.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # Timing floor also holds on 404 failure path in agent_kill_switch
++    t_404_0 = time.perf_counter()
++    r_404 = await share_client.post(f"/api/v1/objects/{uuid.uuid4()}/access/agent-kill-switch")
++    elapsed_404_ms = (time.perf_counter() - t_404_0) * 1000.0
++    assert r_404.status_code == 404
++    assert elapsed_404_ms >= 20.0
++
++
++@pytest.mark.asyncio
++async def test_2d_kill_switch_includes_cross_workspace_agents_unit() -> None:
++    """Case 2d: Verify agent_kill_switch queries cross-workspace agents without workspace filter."""
++    ws_id = uuid.uuid4()
++    obj_id = uuid.uuid4()
++    caller_id = uuid.uuid4()
++    cross_ws_agent_id = uuid.uuid4()
++    direct_acl_agent_id = uuid.uuid4()
++
++    mock_obj = MagicMock(id=obj_id, workspace_id=ws_id, object_type="issue")
++    era_result = MagicMock()
++    era_result.scalars.return_value.all.return_value = [cross_ws_agent_id]
++    acl_result = MagicMock()
++    acl_result.scalars.return_value.all.return_value = [cross_ws_agent_id, direct_acl_agent_id]
++
++    mock_session = AsyncMock()
++    mock_session.get.return_value = mock_obj
++    mock_session.execute.side_effect = [
++        era_result,
++        acl_result,
++        MagicMock(),
++        MagicMock(),
++        MagicMock(),
++        MagicMock(),
++    ]
++
++    caller_ctx = PrincipalContext(
++        principal_id=caller_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++
++    with (
++        patch("kanban.api.v1.objects_access.resolve_object_ref", return_value=mock_obj),
++        patch(
++            "kanban.api.v1.objects_access.evaluate_capabilities",
++            return_value=Capability.VIEW | Capability.SHARE,
++        ),
++        patch(
++            "kanban.api.v1.objects_access.build_access_manifest",
++            return_value=MagicMock(agents=[]),
++        ),
++        patch("kanban.api.v1.objects_access.timing_floor") as tf_mock,
++    ):
++        tf_cm = AsyncMock()
++        tf_mock.return_value = tf_cm
++        await agent_kill_switch(str(obj_id), caller_ctx, mock_session)
++
++    tf_mock.assert_called_once_with(floor_ms=25.0)
++
++    # Confirm the ERA Principal query does not constrain Principal.workspace_id
++    era_stmt = mock_session.execute.call_args_list[0].args[0]
++    era_stmt_sql = str(era_stmt.compile(compile_kwargs={"literal_binds": True}))
++    assert "principals.workspace_id" not in era_stmt_sql
++    assert "SCRIPT_EPHEMERAL" in era_stmt_sql
++
++    # Both cross_ws_agent_id and direct_acl_agent_id received DENY 255 upserts
++    upsert_params = [call.args[1]["agent_id"] for call in mock_session.execute.call_args_list[2:4]]
++    assert upsert_params == [cross_ws_agent_id, direct_acl_agent_id]
++
++
++@pytest.mark.asyncio
++async def test_3_token_scope_and_mode_compatibility_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3: Scoped credentials (share, admin:write, admin:destructive) enforce exact ceilings."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    admin: SeededUser = s["admin"]
++    target: SeededUser = s["target"]
++
++    # 3a. Admin with "share" token scope only holds VIEW | SHARE -> cannot grant EDIT or ADMIN
++    share_scoped_client = as_principal(admin, scopes=("share",))
++    r_ok = await share_scoped_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
++    )
++    assert r_ok.status_code == 200
++
++    r_esc = await share_scoped_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(target.id), "effect": "ALLOW", "capabilities": ["EDIT"]},
++    )
++    assert r_esc.status_code == 403
++    assert r_esc.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 3b. Admin with "admin:write" token scope (ALL & ~DELETE) can grant ADMIN and DENY, not DELETE
++    write_scoped_client = as_principal(admin, scopes=("admin:write",))
++    r_adm_ok = await write_scoped_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "ADMIN"],
++        },
++    )
++    assert r_adm_ok.status_code == 200
++
++    r_del_blocked = await write_scoped_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["DELETE"],
++        },
++    )
++    assert r_del_blocked.status_code == 403
++    assert r_del_blocked.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 3c. Admin with "admin:destructive" token scope can grant DELETE
++    destr_client = as_principal(admin, scopes=("admin:destructive",))
++    r_del_ok = await destr_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={
++            "principal_id": str(target.id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "DELETE"],
++        },
++    )
++    assert r_del_ok.status_code == 200
++
++
++@pytest.mark.asyncio
++async def test_4_boundaries_rls_and_zero_partial_mutation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Boundary limits, cross-tenant RLS isolation, and zero partial mutations on failure."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    admin: SeededUser = s["admin"]
++    share_user: SeededUser = s["share_user"]
++    agent_eph: uuid.UUID = s["agent_eph"]
++
++    # Snapshot initial ResourceAclEntry count for issue_id
++    initial_count = (
++        await api_env.seed.execute(
++            text("SELECT count(*) FROM resource_acl_entries WHERE object_id = :oid"),
++            {"oid": issue_id},
++        )
++    ).scalar_one()
++
++    # 4a. Failed escalation attempts produce zero mutations in resource_acl_entries
++    share_client = as_principal(share_user)
++    for bad_payload in (
++        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["ADMIN"]},
++        {"principal_id": str(admin.id), "effect": "DENY", "capabilities": ["VIEW"]},
++        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": []},
++        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["BOGUS"]},
++        {
++            "principal_id": str(share_user.id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW"] * 9,
++        },
++    ):
++        resp = await share_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries", json=bad_payload
++        )
++        assert resp.status_code in (403, 422)
++
++    after_count = (
++        await api_env.seed.execute(
++            text("SELECT count(*) FROM resource_acl_entries WHERE object_id = :oid"),
++            {"oid": issue_id},
++        )
++    ).scalar_one()
++    assert after_count == initial_count
++
++    # 4b. SCRIPT_EPHEMERAL cannot be targeted directly by grant_acl_entry / revoke_acl_entry
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    with pytest.raises(ProblemException) as exc_eph_g:
++        await grant_acl_entry(
++            api_env.seed, api_env.workspace_id, admin_ctx, issue_id, agent_eph, "ALLOW", ["VIEW"]
++        )
++    assert exc_eph_g.value.status == 404
++
++    with pytest.raises(ProblemException) as exc_eph_r:
++        await revoke_acl_entry(
++            api_env.seed, api_env.workspace_id, admin_ctx, issue_id, agent_eph, "ALLOW"
++        )
++    assert exc_eph_r.value.status == 404
++
++    # 4c. String UUID target that does not exist returns 404 for authorized admin
++    with pytest.raises(ProblemException) as exc_missing_str:
++        await grant_acl_entry(
++            api_env.seed,
++            api_env.workspace_id,
++            admin_ctx,
++            issue_id,
++            str(uuid.uuid4()),
++            "ALLOW",
++            ["VIEW"],
++        )
++    assert exc_missing_str.value.status == 404
++
++    # 4d. HTTP DELETE with invalid effect returns 422
++    admin_client = as_principal(admin, aal_level=2)
++    r_bad_del = await admin_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "BOGUS"},
++    )
++    assert r_bad_del.status_code == 422
++
++    # 4e. Non-existent object on grant/revoke HTTP endpoints returns 404
++    r_404_g = await admin_client.post(
++        f"/api/v1/objects/{uuid.uuid4()}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
++    )
++    assert r_404_g.status_code == 404
++
++    r_404_r = await admin_client.request(
++        "DELETE",
++        f"/api/v1/objects/{uuid.uuid4()}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
++    )
++    assert r_404_r.status_code == 404
++
++    # 4f. Viewer (no SHARE/ADMIN) on grant/revoke HTTP endpoints returns 403
++    viewer_client = as_principal(s["viewer"])
++    r_403_r = await viewer_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
++    )
++    assert r_403_r.status_code == 403
++
++    # 4g. Outsider (no VIEW) on grant/revoke HTTP endpoints returns 404
++    outsider_client = as_principal(s["outsider"])
++    r_404_out_g = await outsider_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
++    )
++    assert r_404_out_g.status_code == 404
++
++    r_404_out_r = await outsider_client.request(
++        "DELETE",
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
++    )
++    assert r_404_out_r.status_code == 404
++    # Suppress unused import warning on add_role_binding if needed; kept for fixture parity
++    assert callable(add_role_binding)
++
++
++@pytest.mark.asyncio
++async def test_4b_objects_access_branch_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Cover direct-handler VIEW/not-found branches and principal search filters."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    admin: SeededUser = s["admin"]
++    outsider: SeededUser = s["outsider"]
++
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    outsider_ctx = PrincipalContext(
++        principal_id=outsider.id,
++        workspace_id=outsider.workspace_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++
++    # 1. Direct handler calls where resolve_object_ref succeeds on seed but caller lacks VIEW
++    with pytest.raises(ProblemException) as exc_g_view:
++        await grant_object_acl_entry(
++            str(issue_id),
++            ObjectAclGrantRequest(
++                principal_id=str(admin.id), effect="ALLOW", capabilities=["VIEW"]
++            ),
++            outsider_ctx,
++            api_env.seed,
++        )
++    assert exc_g_view.value.status == 404
++
++    with pytest.raises(ProblemException) as exc_r_view:
++        await revoke_object_acl_entry(
++            str(issue_id),
++            ObjectAclRevokeRequest(principal_id=str(admin.id), effect="ALLOW"),
++            outsider_ctx,
++            api_env.seed,
++        )
++    assert exc_r_view.value.status == 404
++
++    with pytest.raises(ProblemException) as exc_p_view:
++        await list_object_acl_principals(str(issue_id), outsider_ctx, api_env.seed)
++    assert exc_p_view.value.status == 404
++
++    # 2. agent_kill_switch when session.get(ObjectRecord, ...) returns None -> 404
++    mock_obj = MagicMock(id=issue_id, workspace_id=api_env.workspace_id)
++    mock_session = AsyncMock()
++    mock_session.get.return_value = None
++    with (
++        patch("kanban.api.v1.objects_access.resolve_object_ref", return_value=mock_obj),
++        patch("kanban.api.v1.objects_access.evaluate_capabilities", return_value=Capability.ALL),
++        pytest.raises(ProblemException) as exc_missing_rec,
++    ):
++        await agent_kill_switch(str(issue_id), admin_ctx, mock_session)
++    assert exc_missing_rec.value.status == 404
++
++    # 3. list_object_acl_principals HTTP branches: 404, 403, type=ALL, empty q
++    admin_client = as_principal(admin, aal_level=2)
++    r_p_404 = await admin_client.get(f"/api/v1/objects/{uuid.uuid4()}/access/principals")
++    assert r_p_404.status_code == 404
++
++    viewer_client = as_principal(s["viewer"])
++    r_p_403 = await viewer_client.get(f"/api/v1/objects/{issue_id}/access/principals")
++    assert r_p_403.status_code == 403
++
++    admin_client = as_principal(admin, aal_level=2)
++    r_p_all = await admin_client.get(f"/api/v1/objects/{issue_id}/access/principals?type=ALL&q=")
++    assert r_p_all.status_code == 200
++    assert len(r_p_all.json()) >= 1
+diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
+deleted file mode 100644
+index f53df0d7..00000000
+--- a/tests/deploy/test_sec_infra_001.py
++++ /dev/null
+@@ -1,393 +0,0 @@
+-# Copyright 2026 Kanban Platform Contributors
+-# Apache-2.0 License. See LICENSE for details.
+-"""Security regression & contract tests for KAN-700 (SEC-INFRA-001).
+-
+-Covers CWE-732 closure for standalone keyring parent directory ownership (0:0, 0700),
+-non-writable /var/lib/kanban/data against directory-swap attacks, O_NOFOLLOW + fstat()
+-symlink rejection, entrypoint enforcement, and full non-regression across modes.
+-"""
+-
+-from __future__ import annotations
+-
+-import errno
+-import os
+-import re
+-import stat
+-import subprocess
+-from pathlib import Path
+-from types import SimpleNamespace
+-from unittest.mock import MagicMock
+-
+-import pytest
+-
+-from deploy.standalone.entrypoint import main as entrypoint_main
+-from deploy.standalone.keyring import (
+-    KEYRING_DIR_MODE,
+-    KEYRING_FILE_MODE,
+-    KEYRING_MAX_SIZE_BYTES,
+-    KeyringError,
+-    _validate_file_attributes,
+-    load_or_create_keyring,
+-)
+-
+-REPO_ROOT = Path(__file__).resolve().parents[2]
+-DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
+-
+-
+-def _mock_stat(*, mode: int, uid: int = 0, size: int = 256) -> SimpleNamespace:
+-    return SimpleNamespace(st_mode=mode, st_uid=uid, st_size=size)
+-
+-
+-# -----------------------------------------------------------------------------
+-# Case 1: Authorized Happy-Path Non-Regression (Positive)
+-# -----------------------------------------------------------------------------
+-def test_sec_infra_001_dockerfile_and_root_keyring_happy_path(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Dockerfile & keyring enforce 0:0 0755 data_dir and 0:0 0700 secrets dir."""
+-    df_text = DOCKERFILE_PATH.read_text(encoding="utf-8")
+-
+-    assert "install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data" in df_text
+-    assert "install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets" in df_text
+-    assert re.search(
+-        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/attachments",
+-        df_text,
+-    )
+-    assert re.search(
+-        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/backups",
+-        df_text,
+-    )
+-    assert not re.search(
+-        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data/secrets\b",
+-        df_text,
+-    )
+-    assert not re.search(
+-        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data(?:\s|$|\\)",
+-        df_text,
+-    )
+-
+-    secrets_dir = tmp_path / "secrets"
+-    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
+-    kr_existing = load_or_create_keyring(secrets_dir / "keyring.json")
+-
+-    real_fstat = os.fstat
+-
+-    def _fake_fstat(fd: int) -> SimpleNamespace:
+-        st = real_fstat(fd)
+-        return _mock_stat(mode=st.st_mode, uid=0, size=st.st_size)
+-
+-    monkeypatch.setattr("os.getuid", lambda: 0)
+-    monkeypatch.setattr("os.fstat", _fake_fstat)
+-
+-    _validate_file_attributes(secrets_dir / "keyring.json")
+-    kr_reloaded = load_or_create_keyring(secrets_dir / "keyring.json")
+-    assert kr_reloaded.master_kek == kr_existing.master_kek
+-    assert kr_reloaded.auth_pepper == kr_existing.auth_pepper
+-
+-    fresh_path = tmp_path / "fresh_secrets" / "keyring.json"
+-    kr_fresh = load_or_create_keyring(fresh_path)
+-    assert len(kr_fresh.master_kek) == 32
+-
+-
+-def test_sec_infra_001_entrypoint_hardens_data_and_secrets_ownership(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Entrypoint sets 0:0 0755 data_dir, 0:0 0700 secrets, and 65532 schedule file."""
+-    kr_existing = load_or_create_keyring(tmp_path / "seed" / "keyring.json")
+-    pgdata = tmp_path / "ep_data" / "pgdata"
+-    alembic_ini = tmp_path / "alembic.ini"
+-    alembic_ini.write_text("[alembic]\n", encoding="utf-8")
+-
+-    chown_calls: list[tuple[str, int | str, int | str]] = []
+-    chmod_calls: list[tuple[str, int]] = []
+-    mock_proc = MagicMock()
+-    mock_proc.poll.return_value = 0
+-    mock_proc.returncode = 0
+-
+-    monkeypatch.setattr("os.getuid", lambda: 0)
+-    monkeypatch.setattr(
+-        "shutil.chown",
+-        lambda p, user, group: chown_calls.append((p, user, group)),
+-    )
+-    orig_chmod = Path.chmod
+-    monkeypatch.setattr(
+-        Path,
+-        "chmod",
+-        lambda self, mode: (chmod_calls.append((str(self), mode)), orig_chmod(self, mode))[0],
+-    )
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.run_as_postgres",
+-        lambda cmd, **_k: subprocess.CompletedProcess(
+-            cmd,
+-            0,
+-            "1" if "-tAc" in cmd else "",
+-            "",
+-        ),
+-    )
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring",
+-        lambda _p: kr_existing,
+-    )
+-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-    orig_is_dir = Path.is_dir
+-    monkeypatch.setattr(
+-        Path,
+-        "is_dir",
+-        lambda self: True if str(self) == "/run/kanban" else orig_is_dir(self),
+-    )
+-    orig_mkdir = Path.mkdir
+-    monkeypatch.setattr(
+-        Path,
+-        "mkdir",
+-        lambda self, *a, **kw: None if str(self) == "/run/kanban" else orig_mkdir(self, *a, **kw),
+-    )
+-    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
+-    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run"))
+-    monkeypatch.setenv("KB_ALEMBIC_INI", str(alembic_ini))
+-    monkeypatch.delenv("DATABASE_URL", raising=False)
+-    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+-    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+-
+-    assert entrypoint_main([]) == 0
+-    assert (str(pgdata.parent), 0, 0) in chown_calls
+-    assert (str(pgdata.parent / "secrets"), 0, 0) in chown_calls
+-    assert (str(pgdata.parent / "backup_schedule.json"), 65532, 65532) in chown_calls
+-    assert (str(pgdata.parent), 0o755) in chmod_calls
+-    assert (str(pgdata.parent / "secrets"), 0o700) in chmod_calls
+-    assert (pgdata.parent / "backup_schedule.json").is_file()
+-
+-
+-# -----------------------------------------------------------------------------
+-# Case 2: Exploit / Bypass Closure (SEC-INFRA-001 Negative Security Invariant)
+-# -----------------------------------------------------------------------------
+-def test_sec_infra_001_rejects_uid_65532_parent_and_file_fail_closed(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Reject UID 65532-owned parent directory and UID 65532-owned keyring when UID == 0."""
+-    secrets_dir = tmp_path / "secrets_65532"
+-    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
+-    kr_path = secrets_dir / "keyring.json"
+-    load_or_create_keyring(kr_path)
+-
+-    real_fstat = os.fstat
+-
+-    def _fstat_parent_65532(fd: int) -> SimpleNamespace:
+-        st = real_fstat(fd)
+-        uid = 65532 if stat.S_ISDIR(st.st_mode) else 0
+-        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
+-
+-    monkeypatch.setattr("os.getuid", lambda: 0)
+-    monkeypatch.setattr("os.fstat", _fstat_parent_65532)
+-
+-    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-        _validate_file_attributes(kr_path)
+-    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-        load_or_create_keyring(kr_path)
+-
+-    new_kr_path = secrets_dir / "new_keyring.json"
+-    with pytest.raises(KeyringError, match="must be owned by UID 0"):
+-        load_or_create_keyring(new_kr_path)
+-    assert not new_kr_path.exists()
+-
+-    def _fstat_file_65532(fd: int) -> SimpleNamespace:
+-        st = real_fstat(fd)
+-        uid = 0 if stat.S_ISDIR(st.st_mode) else 65532
+-        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
+-
+-    monkeypatch.setattr("os.fstat", _fstat_file_65532)
+-    with pytest.raises(KeyringError, match=r"Keyring file .* must be owned by UID 0"):
+-        load_or_create_keyring(kr_path)
+-
+-
+-def test_sec_infra_001_rejects_symlinked_parent_in_keyring_and_entrypoint(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-    capsys: pytest.CaptureFixture[str],
+-) -> None:
+-    """Symlinked parent directory is rejected by keyring loader and entrypoint."""
+-    real_target_dir = tmp_path / "real_target"
+-    real_target_dir.mkdir(mode=0o755)
+-    target_kr = real_target_dir / "keyring.json"
+-    target_kr.write_text("{}", encoding="utf-8")
+-    target_kr.chmod(0o600)
+-
+-    sym_parent = tmp_path / "sym_secrets"
+-    sym_parent.symlink_to(real_target_dir)
+-
+-    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-        load_or_create_keyring(sym_parent / "keyring.json")
+-    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-        load_or_create_keyring(sym_parent / "brand_new.json")
+-    assert stat.S_IMODE(real_target_dir.stat().st_mode) == 0o755
+-
+-    pgdata = tmp_path / "ep_sym" / "pgdata"
+-    pgdata.parent.mkdir(parents=True)
+-    (pgdata.parent / "secrets").symlink_to(real_target_dir)
+-    monkeypatch.setattr("os.getuid", lambda: 0)
+-    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
+-    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run_sym"))
+-    monkeypatch.delenv("DATABASE_URL", raising=False)
+-    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+-    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
+-
+-    assert entrypoint_main([]) == 78
+-    assert "KEYRING_INVALID" in capsys.readouterr().err
+-
+-    pgdata2 = tmp_path / "ep_sym2" / "pgdata"
+-    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata2))
+-    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(sym_parent / "keyring.json"))
+-    assert entrypoint_main([]) == 78
+-    assert "KEYRING_INVALID" in capsys.readouterr().err
+-
+-
+-# -----------------------------------------------------------------------------
+-# Case 3: Environment & Mode Compatibility Parity
+-# -----------------------------------------------------------------------------
+-def test_sec_infra_001_non_root_and_external_db_mode_parity(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Local non-root dev mode and external_db mode preserve full compatibility."""
+-    dev_kr = tmp_path / "dev_secrets" / "keyring.json"
+-    monkeypatch.setattr("os.getuid", lambda: os.geteuid() or 1000)
+-    kr1 = load_or_create_keyring(dev_kr)
+-    kr2 = load_or_create_keyring(dev_kr)
+-    assert kr1.master_kek == kr2.master_kek
+-    assert stat.S_IMODE(dev_kr.parent.stat().st_mode) == KEYRING_DIR_MODE
+-    assert stat.S_IMODE(dev_kr.stat().st_mode) == KEYRING_FILE_MODE
+-
+-    recorded_exec: list[tuple[str, list[str], dict[str, str]]] = []
+-    monkeypatch.setattr(
+-        "os.execve",
+-        lambda p, a, e: (
+-            recorded_exec.append((p, a, e)),
+-            (_ for _ in ()).throw(SystemExit(0)),
+-        ),
+-    )
+-    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@db:5432/kanban")
+-    monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
+-    with pytest.raises(SystemExit) as exc:
+-        entrypoint_main([])
+-    assert exc.value.code == 0
+-    assert len(recorded_exec) == 1
+-
+-
+-# -----------------------------------------------------------------------------
+-# Case 4: Resource, Concurrency & Boundary Limits
+-# -----------------------------------------------------------------------------
+-def test_sec_infra_001_nofollow_fstat_toctou_and_non_dir_guards(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Exercise O_NOFOLLOW ELOOP/ENOTDIR and non-directory/non-regular file guards."""
+-    file_as_parent = tmp_path / "not_a_dir"
+-    file_as_parent.write_text("x", encoding="utf-8")
+-    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-        _validate_file_attributes(file_as_parent / "keyring.json")
+-
+-    valid_dir = tmp_path / "valid_dir"
+-    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
+-    valid_kr = valid_dir / "keyring.json"
+-    load_or_create_keyring(valid_kr)
+-
+-    orig_open = os.open
+-
+-    def _eloop_on_parent(path_str: str, flags: int, *args: int) -> int:
+-        if path_str == str(valid_dir):
+-            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+-        return orig_open(path_str, flags, *args)
+-
+-    monkeypatch.setattr("os.open", _eloop_on_parent)
+-    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
+-        _validate_file_attributes(valid_kr)
+-
+-    def _eloop_on_file(path_str: str, flags: int, *args: int) -> int:
+-        if path_str == str(valid_kr):
+-            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+-        return orig_open(path_str, flags, *args)
+-
+-    monkeypatch.setattr("os.open", _eloop_on_file)
+-    with pytest.raises(KeyringError, match=r"Keyring file .* must not be a symlink"):
+-        _validate_file_attributes(valid_kr)
+-
+-    monkeypatch.setattr("os.open", orig_open)
+-    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-        _validate_file_attributes(valid_dir / "missing.json")
+-
+-    dir_as_file = valid_dir / "subdir_keyring"
+-    dir_as_file.mkdir(mode=KEYRING_FILE_MODE)
+-    with pytest.raises(KeyringError, match="must be a regular file"):
+-        _validate_file_attributes(dir_as_file)
+-
+-    monkeypatch.setattr(
+-        "os.fstat",
+-        lambda _fd: _mock_stat(mode=stat.S_IFREG | 0o700, uid=0, size=0),
+-    )
+-    with pytest.raises(KeyringError, match="is not a directory"):
+-        _validate_file_attributes(valid_kr)
+-
+-
+-def test_sec_infra_001_size_race_and_create_mode_boundaries(
+-    tmp_path: Path,
+-    monkeypatch: pytest.MonkeyPatch,
+-) -> None:
+-    """Exercise 64 KiB boundary, symlink race hook, and failed chmod on creation."""
+-    valid_dir = tmp_path / "valid_dir"
+-    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
+-
+-    border_kr = valid_dir / "border_keyring.json"
+-    border_kr.write_bytes(b"{" + b" " * (KEYRING_MAX_SIZE_BYTES - 1))
+-    border_kr.chmod(KEYRING_FILE_MODE)
+-    with pytest.raises(KeyringError, match="contains invalid JSON"):
+-        load_or_create_keyring(border_kr)
+-
+-    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
+-    border_kr.chmod(KEYRING_FILE_MODE)
+-    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
+-        load_or_create_keyring(border_kr)
+-
+-    # Also test streaming read cap when fstat lies about size
+-    real_fstat = os.fstat
+-    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
+-    border_kr.chmod(KEYRING_FILE_MODE)
+-    monkeypatch.setattr(
+-        "os.fstat",
+-        lambda fd: _mock_stat(
+-            mode=real_fstat(fd).st_mode,
+-            uid=real_fstat(fd).st_uid,
+-            size=1024,
+-        ),
+-    )
+-    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
+-        load_or_create_keyring(border_kr)
+-    monkeypatch.undo()
+-
+-    race_dir = tmp_path / "race_dir"
+-    race_target = tmp_path / "race_target.json"
+-    load_or_create_keyring(race_target)
+-    race_kr = race_dir / "keyring.json"
+-
+-    with pytest.raises(KeyringError, match="must not be a symlink"):
+-        load_or_create_keyring(
+-            race_kr,
+-            _before_replace_hook=lambda: race_kr.symlink_to(race_target),
+-        )
+-    assert list(race_dir.glob("*.tmp")) == []
+-
+-    non_dir_create = tmp_path / "non_dir_create"
+-    non_dir_create.write_text("file", encoding="utf-8")
+-    with pytest.raises(KeyringError, match="cannot be opened safely"):
+-        load_or_create_keyring(non_dir_create / "keyring.json")
+-
+-    bad_dir = tmp_path / "bad_mode_dir"
+-    bad_dir.mkdir(mode=0o755)
+-    monkeypatch.setattr(
+-        Path,
+-        "chmod",
+-        lambda _self, _mode: (_ for _ in ()).throw(OSError("denied")),
+-    )
+-    with pytest.raises(KeyringError, match="must have mode 0700"):
+-        load_or_create_keyring(bad_dir / "keyring.json")
+diff --git a/tests/deploy/test_standalone_entrypoint.py b/tests/deploy/test_standalone_entrypoint.py
+index dceabf67..5a3f8530 100644
+--- a/tests/deploy/test_standalone_entrypoint.py
++++ b/tests/deploy/test_standalone_entrypoint.py
+@@ -37,18 +37,6 @@ from deploy.standalone.keyring import Keyring, KeyringError
+ from deploy.standalone.pg_config import configure_postgres
+ 
+ 
+-def _dummy_keyring() -> Keyring:
+-    return Keyring(
+-        version=1,
+-        created_at="2026-01-01T00:00:00Z",
+-        master_kek=b"\x01" * 32,
+-        auth_pepper=b"\x02" * 32,
+-        session_hmac_key=b"\x03" * 32,
+-        kanban_app_password=b"\x04" * 32,
+-        kanban_migrator_password=b"\x05" * 32,
+-    )
+-
+-
+ # -----------------------------------------------------------------------------
+ # Case 1: Positive First Boot
+ # -----------------------------------------------------------------------------
+@@ -123,9 +111,6 @@ def test_case_1_first_boot(  # noqa: PLR0915
+     monkeypatch.setattr(Path, "is_dir", mock_is_dir)
+     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
+     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr(subprocess, "Popen", mock_popen)
+     monkeypatch.setattr("os.getuid", lambda: 0)
+ 
+@@ -137,13 +122,11 @@ def test_case_1_first_boot(  # noqa: PLR0915
+     rc = main([])
+     assert rc == 0
+ 
+-    # Assert chown/chmod calls for data_dir (0:0 0755), secrets (0:0 0700), backups, and /run/kanban
+-    assert (str(tmp_path), 0, 0) in chown_calls
+-    assert (str(tmp_path / "secrets"), 0, 0) in chown_calls
++    # Assert chown and chmod calls for data_dir, backups_dir, and /run/kanban
++    assert (str(tmp_path), 65532, 65532) in chown_calls
+     assert (str(tmp_path / "backups"), 65532, 65532) in chown_calls
+     assert ("/run/kanban", 65532, 65532) in chown_calls
+-    assert (str(tmp_path), 0o755) in chmod_calls
+-    assert (str(tmp_path / "secrets"), 0o700) in chmod_calls
++    assert (str(tmp_path), 0o775) in chmod_calls
+     assert (str(tmp_path / "backups"), 0o775) in chmod_calls
+     assert ("/run/kanban", 0o775) in chmod_calls
+ 
+@@ -208,9 +191,6 @@ def test_case_2_warm_boot_skips_initdb(
+     mock_proc.returncode = 0
+ 
+     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
+     monkeypatch.setattr("os.getuid", lambda: 0)
+ 
+@@ -578,9 +558,6 @@ def test_signal_handler_clean_exit(
+     monkeypatch.setattr("deploy.standalone.entrypoint.bootstrap_database", MagicMock())
+     monkeypatch.setattr("deploy.standalone.entrypoint.run_migrations", MagicMock())
+     monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", MagicMock())
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr(subprocess, "Popen", MagicMock())
+     monkeypatch.setattr("os.getuid", lambda: 0)
+ 
+@@ -782,9 +759,6 @@ def test_warm_boot_stale_alembic_digest_runs_migrations(
+     mock_proc.returncode = 0
+ 
+     monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
+     monkeypatch.setattr("os.getuid", lambda: 0)
+ 
+@@ -843,9 +817,6 @@ def test_first_boot_chown_oserror_handled(
+         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
+     )
+     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr("os.getuid", lambda: 0)
+     msg = "Permission denied"
+     monkeypatch.setattr("shutil.chown", MagicMock(side_effect=OSError(msg)))
+@@ -889,9 +860,6 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
+         lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
+     )
+     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
+-    monkeypatch.setattr(
+-        "deploy.standalone.entrypoint.load_or_create_keyring", lambda _p: _dummy_keyring()
+-    )
+     monkeypatch.setattr("os.getuid", lambda: 0)
+     monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
+ 

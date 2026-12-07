@@ -1,0 +1,71 @@
+{
+  "ticket": "KAN-691",
+  "finding": "SEC-RBAC-001",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "endpoints": {
+    "grant_object_acl_entry": {
+      "route": "POST /api/v1/objects/{object_id}/access/entries",
+      "authorized_share_caller_request": {
+        "principal_id": "@sec_target",
+        "effect": "ALLOW",
+        "capabilities": ["VIEW", "COMMENT"]
+      },
+      "authorized_share_caller_response": {
+        "status_code": 200,
+        "schema": "AccessManifest",
+        "notes": "Preserves exact AccessManifest DTO shape when SHARE holder grants subset of held capabilities."
+      },
+      "rejected_share_escalation_request": {
+        "principal_id": "<share_user_uuid>",
+        "effect": "ALLOW",
+        "capabilities": ["VIEW", "ADMIN", "DELETE"]
+      },
+      "rejected_share_escalation_response": {
+        "status_code": 403,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "INSUFFICIENT_CAPABILITY",
+          "status": 403,
+          "title": "Insufficient Capability",
+          "detail": "Granting ADMIN or DELETE capability requires ADMIN capability on target object"
+        }
+      },
+      "rejected_share_deny_grant_response": {
+        "status_code": 403,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "INSUFFICIENT_CAPABILITY",
+          "status": 403,
+          "title": "Insufficient Capability",
+          "detail": "Granting DENY ACL entries requires ADMIN capability on target object"
+        }
+      }
+    },
+    "revoke_object_acl_entry": {
+      "route": "DELETE /api/v1/objects/{object_id}/access/entries",
+      "rejected_share_deny_revocation_request": {
+        "principal_id": "<target_uuid>",
+        "effect": "DENY"
+      },
+      "rejected_share_deny_revocation_response": {
+        "status_code": 403,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "INSUFFICIENT_CAPABILITY",
+          "status": 403,
+          "title": "Insufficient Capability",
+          "detail": "Revoking DENY ACL entries requires ADMIN capability on target object"
+        }
+      }
+    },
+    "agent_kill_switch": {
+      "route": "POST /api/v1/objects/{object_id}/access/agent-kill-switch",
+      "authorized_response": {
+        "status_code": 200,
+        "timing_floor_ms": 25.0,
+        "killed_principal_types": ["AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"],
+        "agents": []
+      }
+    }
+  }
+}
