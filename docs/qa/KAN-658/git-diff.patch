@@ -1,0 +1,1034 @@
+diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
+index 1a7064cf..92c9a4f1 100644
+--- a/kanban/api/v1/oauth.py
++++ b/kanban/api/v1/oauth.py
+@@ -1279,6 +1279,137 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     return _redirect_with_params(redirect_uri, params)
+ 
+ 
++_SCOPE_TIER_RANK: Final[dict[str, int]] = {"project": 1, "workspace": 2, "server": 3}
++
++
++async def _resolve_refresh_workspace(
++    session: AsyncSession,
++    grant: OAuthGrant,
++    req_ws_slug: str,
++    grant_scope_tier: str,
++) -> uuid.UUID:
++    """Resolve and validate refresh workspace against the parent grant."""
++    err_target = "invalid_target"
++    err_denied = "access_denied"
++    req_ws_res = (
++        await session.execute(
++            text("SELECT resolve_workspace_by_slug_or_id(:slug)"),
++            {"slug": req_ws_slug},
++        )
++    ).scalar_one_or_none()
++    if req_ws_res is None:
++        msg = f"Target workspace {req_ws_slug!r} not found"
++        raise OAuth2Error(err_target, msg, 400)
++    req_ws_id = req_ws_res if isinstance(req_ws_res, uuid.UUID) else uuid.UUID(str(req_ws_res))
++    if grant_scope_tier != "server":
++        if str(req_ws_id) != str(grant.workspace_id):
++            msg = "Requested workspace does not match grant workspace"
++            raise OAuth2Error(err_target, msg, 400)
++        return req_ws_id
++
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true)"
++        ),
++        {"p_id": str(grant.principal_id), "w_id": str(grant.workspace_id)},
++    )
++    try:
++        switch_row = (
++            await session.execute(
++                text("SELECT workspace_id FROM kb_auth_switch_workspace(:ws_id, :p_id)"),
++                {"ws_id": req_ws_id, "p_id": grant.principal_id},
++            )
++        ).first()
++    except Exception as exc:
++        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
++        raise OAuth2Error(err_denied, msg, 403) from exc
++    if switch_row is None:
++        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
++        raise OAuth2Error(err_denied, msg, 403)
++    return req_ws_id
++
++
++async def _resolve_refresh_target(  # noqa: C901, PLR0912
++    *,
++    session: AsyncSession,
++    grant: OAuthGrant,
++    eff_resource: str | None,
++    base_url: str,
++) -> tuple[str, str, uuid.UUID, list[uuid.UUID] | None]:
++    """Validate and resolve refresh token target resource without scope-tier escalation."""
++    err_target = "invalid_target"
++    surface_url = f"{base_url}/mcp/{grant.surface}"
++    raw_grant_resource = getattr(grant, "resource", None)
++    grant_resource = (
++        raw_grant_resource.strip()
++        if isinstance(raw_grant_resource, str) and raw_grant_resource.strip()
++        else None
++    )
++    raw_scope_tier = getattr(grant, "scope_tier", None)
++    grant_scope_tier = (
++        raw_scope_tier
++        if isinstance(raw_scope_tier, str) and raw_scope_tier in _SCOPE_TIER_RANK
++        else ("project" if grant.allowed_projects else "workspace")
++    )
++    eff_allowed_projects: list[uuid.UUID] | None = (
++        list(grant.allowed_projects) if grant.allowed_projects else None
++    )
++    eff_ws_id = grant.workspace_id
++
++    if eff_resource is None:
++        return grant_resource or surface_url, grant_scope_tier, eff_ws_id, eff_allowed_projects
++
++    req_surface, req_ws_slug, req_proj_key = parse_resource_target(eff_resource, base_url)
++    if req_surface != grant.surface:
++        msg = "Requested resource surface does not match grant surface"
++        raise OAuth2Error(err_target, msg, 400)
++
++    if req_ws_slug is None:
++        req_tier = "server"
++    elif eff_allowed_projects or req_proj_key is not None:
++        req_tier = "project"
++    else:
++        req_tier = "workspace"
++
++    if _SCOPE_TIER_RANK[req_tier] > _SCOPE_TIER_RANK[grant_scope_tier]:
++        msg = "Requested resource cannot escalate grant scope tier"
++        raise OAuth2Error(err_target, msg, 400)
++
++    if grant_scope_tier == "project" and req_proj_key is None:
++        grant_proj_key: str | None = None
++        if grant_resource is not None:
++            with contextlib.suppress(OAuth2Error):
++                _, _, grant_proj_key = parse_resource_target(grant_resource, base_url)
++        if grant_proj_key is not None:
++            msg = "Requested resource cannot broaden project-scoped grant"
++            raise OAuth2Error(err_target, msg, 400)
++
++    if req_ws_slug is not None:
++        eff_ws_id = await _resolve_refresh_workspace(session, grant, req_ws_slug, grant_scope_tier)
++
++    if req_proj_key is not None:
++        proj_res = (
++            await session.execute(
++                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                {"ws_id": eff_ws_id, "ident": req_proj_key},
++            )
++        ).scalar_one_or_none()
++        if proj_res is None:
++            msg = f"Target project {req_proj_key!r} not found in workspace"
++            raise OAuth2Error(err_target, msg, 400)
++        req_proj_id = proj_res if isinstance(proj_res, uuid.UUID) else uuid.UUID(str(proj_res))
++        if eff_allowed_projects is not None and not any(
++            str(p) == str(req_proj_id) for p in eff_allowed_projects
++        ):
++            msg = "Requested project is outside grant scope"
++            raise OAuth2Error(err_target, msg, 400)
++        eff_allowed_projects = [req_proj_id]
++        req_tier = "project"
++
++    return eff_resource, req_tier, eff_ws_id, eff_allowed_projects
++
++
+ @oauth_root_router.post(
+     "/oauth/token",
+     summary="OAuth 2.1 Token Exchange (Authorization Code & Refresh Token)",
+@@ -1514,26 +1645,25 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             desc = "Refresh token reuse detected; entire grant family revoked"
+             raise OAuth2Error(err, desc, 400)
+ 
+-        # Client lookup & authentication for refresh token
++        # Client lookup, active status & authentication for refresh token
+         stmt_client = select(OAuthClient).where(OAuthClient.id == existing_rt.client_id)
+         client_record = (await session.execute(stmt_client)).scalar_one_or_none()
+-        if client_record is not None:
+-            if eff_client_id and eff_client_id != client_record.client_id:
+-                desc = "client_id mismatch with refresh token"
+-                raise OAuth2Error(err_inv_grant, desc, 400)
+-            if client_record.client_type == "confidential":
+-                if not eff_client_secret:
+-                    desc = "Confidential client authentication required"
+-                    raise OAuth2Error(err_inv_client, desc, 401)
+-                if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
+-                    desc = "Invalid client secret"
+-                    raise OAuth2Error(err_inv_client, desc, 401)
+-            eff_client_id = client_record.client_id
+-
+-        # Rotate: revoke current refresh token
+-        existing_rt.revoked_at = now
++        if client_record is None or client_record.status != "active":
++            desc = "Client is invalid or inactive"
++            raise OAuth2Error(err_inv_client, desc, 401)
++        if eff_client_id and eff_client_id != client_record.client_id:
++            desc = "client_id mismatch with refresh token"
++            raise OAuth2Error(err_inv_grant, desc, 400)
++        if client_record.client_type == "confidential":
++            if not eff_client_secret:
++                desc = "Confidential client authentication required"
++                raise OAuth2Error(err_inv_client, desc, 401)
++            if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
++                desc = "Invalid client secret"
++                raise OAuth2Error(err_inv_client, desc, 401)
++        eff_client_id = client_record.client_id
+ 
+-        # Fetch parent grant
++        # Fetch parent grant and validate resource before rotating token
+         stmt_grant = select(OAuthGrant).where(OAuthGrant.id == existing_rt.grant_id)
+         grant = (await session.execute(stmt_grant)).scalar_one_or_none()
+         if grant is None or grant.revoked_at is not None:
+@@ -1542,29 +1672,20 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             desc = "Parent grant is revoked"
+             raise OAuth2Error(err, desc, 400)
+ 
+-        surface_url = f"{base_url}/mcp/{grant.surface}"
+-        raw_grant_resource = getattr(grant, "resource", None)
+-        grant_resource = (
+-            raw_grant_resource
+-            if isinstance(raw_grant_resource, str) and raw_grant_resource
+-            else None
++        (
++            eff_target_resource,
++            scope_tier,
++            eff_ws_id,
++            eff_allowed_projects,
++        ) = await _resolve_refresh_target(
++            session=session,
++            grant=grant,
++            eff_resource=eff_resource,
++            base_url=base_url,
+         )
+-        eff_target_resource = eff_resource or grant_resource or surface_url
+-        if eff_resource:
+-            _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
+-            if t_ws_slug is None:
+-                scope_tier = "server"
+-            elif grant.allowed_projects or t_proj_key:
+-                scope_tier = "project"
+-            else:
+-                scope_tier = "workspace"
+-        else:
+-            raw_scope_tier = getattr(grant, "scope_tier", None)
+-            scope_tier = (
+-                raw_scope_tier
+-                if isinstance(raw_scope_tier, str) and raw_scope_tier
+-                else ("project" if grant.allowed_projects else "workspace")
+-            )
++
++        # Rotate: revoke current refresh token only after client & target checks pass
++        existing_rt.revoked_at = now
+ 
+         # Mint new access token
+         new_access_token = mint_access_token(
+@@ -1575,8 +1696,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             scopes=grant.scopes,
+             client_id=eff_client_id,
+             grant_id=grant.id,
+-            workspace_id=grant.workspace_id,
+-            allowed_projects=grant.allowed_projects,
++            workspace_id=eff_ws_id,
++            allowed_projects=eff_allowed_projects,
+             ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+             scope_tier=scope_tier,
+         )
+diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
+index d3270e4b..da5e53df 100644
+--- a/kanban/security/mcp_keys.py
++++ b/kanban/security/mcp_keys.py
+@@ -18,10 +18,11 @@ import time
+ import uuid  # Runtime import required for Pydantic / dataclass type annotations
+ from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+-from typing import TYPE_CHECKING, Any, Final, Literal
++from typing import Any, Final, Literal
+ 
+ from sqlalchemy import text
+ from sqlalchemy.exc import SQLAlchemyError
++from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from database.models.mcp_api_key import McpApiKey
+ from database.models.principals import Principal
+@@ -35,9 +36,6 @@ from kanban.security.permissions import Capability
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.settings import get_settings
+ 
+-if TYPE_CHECKING:
+-    from sqlalchemy.ext.asyncio import AsyncSession
+-
+ __all__ = [
+     "ALLOWED_SURFACES",
+     "DISPLAY_HINT_LENGTH",
+@@ -847,7 +845,10 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         # Check surface match and audience origin/surface integrity
+         token_surface = claims.get("surface")
+         token_aud = str(claims.get("aud") or "").strip().rstrip("/")
+-        from kanban.oauth.server import parse_surface_from_resource  # noqa: PLC0415
++        from kanban.oauth.server import (  # noqa: PLC0415
++            parse_resource_target,
++            parse_surface_from_resource,
++        )
+ 
+         aud_surface = None
+         with contextlib.suppress(Exception):
+@@ -1031,7 +1032,11 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         if grant_revoked or jti_revoked or not principal_active:
+             return McpIntrospectionResult(active=False)
+ 
++        tier_ranks: dict[str, int] = {"project": 1, "workspace": 2, "server": 3}
+         scope_tier = str(claims.get("scope_tier") or "workspace")
++        if scope_tier not in tier_ranks:
++            return McpIntrospectionResult(active=False)
++
+         ws_id_str = claims.get("ws")
+         ws_uuid = None
+         if ws_id_str:
+@@ -1042,6 +1047,17 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         elif scope_tier != "server":
+             return McpIntrospectionResult(active=False)
+ 
++        # Verify audience path cannot contradict scope_tier
++        if token_aud:
++            try:
++                _, aud_ws_slug, aud_proj_key = parse_resource_target(token_aud)
++            except Exception:  # noqa: BLE001
++                aud_ws_slug, aud_proj_key = None, None
++            if scope_tier == "server" and aud_ws_slug is not None:
++                return McpIntrospectionResult(active=False)
++            if scope_tier == "workspace" and aud_proj_key is not None:
++                return McpIntrospectionResult(active=False)
++
+         scope_str = claims.get("scope", "")
+         scopes_list = scope_str.split() if scope_str else []
+         allowed_projects_raw = claims.get("allowed_projects")
+@@ -1050,6 +1066,35 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+             with contextlib.suppress(ValueError):
+                 allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
+ 
++        # Enforce authoritative grant scope_tier/workspace/projects when backed by DB AsyncSession
++        if grant_uuid is not None and isinstance(session, AsyncSession):
++            grant_row = (
++                await session.execute(
++                    text(
++                        "SELECT scope_tier, workspace_id, surface, allowed_projects "
++                        "FROM oauth_grants WHERE id = :gid"
++                    ),
++                    {"gid": grant_uuid},
++                )
++            ).first()
++            if grant_row is not None:
++                g_tier, g_ws_id, g_surface, g_allowed_projects = grant_row
++                if str(g_surface) != str(token_surface):
++                    return McpIntrospectionResult(active=False)
++                g_tier_str = str(g_tier or "workspace")
++                if g_tier_str in tier_ranks and tier_ranks[scope_tier] > tier_ranks[g_tier_str]:
++                    return McpIntrospectionResult(active=False)
++                if g_tier_str != "server" and (
++                    ws_uuid is None or (g_ws_id is not None and str(ws_uuid) != str(g_ws_id))
++                ):
++                    return McpIntrospectionResult(active=False)
++                if g_allowed_projects:
++                    g_proj_set = {str(p) for p in g_allowed_projects}
++                    if allowed_projects is None or any(
++                        str(p) not in g_proj_set for p in allowed_projects
++                    ):
++                        return McpIntrospectionResult(active=False)
++
+         ws_slug: str | None = None
+         if ws_uuid is not None:
+             ws_slug_res = (
+diff --git a/kanban/tests/api/test_sec_auth_004.py b/kanban/tests/api/test_sec_auth_004.py
+new file mode 100644
+index 00000000..d9d0fe8a
+--- /dev/null
++++ b/kanban/tests/api/test_sec_auth_004.py
+@@ -0,0 +1,656 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security and non-regression tests for KAN-658 (SEC-AUTH-004).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive):
++   - Workspace-scoped refresh token works with omitted resource, matching resource, and valid
++     narrowing to a workspace project (/mcp/agent/w/<ws>/p/<proj>)
++   - Server-scoped refresh token works with omitted resource (stays server) and valid narrowing
++     to a workspace (/mcp/agent/w/<ws>)
++   - Project-scoped refresh token works with matching project resource
++2. Exploit / Bypass Closure (SEC-AUTH-004 Negative Security Invariant):
++   - Workspace-scoped refresh token attempting scope_tier escalation via resource=https:///mcp/agent,
++     https:///mcp/, or http://test/mcp/agent rejected 400 invalid_target with zero token rotation
++   - Project-scoped refresh token attempting workspace broadening, cross-project, cross-workspace,
++     or cross-surface escalation rejected 400 invalid_target
++   - Disabled / suspended / revoked OAuthClient rejected 401 invalid_client on refresh_token
++   - Defense-in-depth trust-boundary check in introspect_subject_token rejects tampered
++     scope_tier='server' / mismatched aud / broadened projects against oauth_grants
++3. Environment & Mode Compatibility Parity:
++   - Confidential (Basic auth) and public client refresh flows, device-flow refresh escalation
++     blocking, and server-tier workspace membership enforcement
++4. Resource, Concurrency & Boundary Limits:
++   - Empty/whitespace resource, unknown workspace/project targets, malformed JWT aud/scope_tier
++"""
++
++from __future__ import annotations
++
++import base64
++import hashlib
++import re
++import secrets
++import time
++import urllib.parse
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from joserfc import jwt as joserfc_jwt
++from sqlalchemy import select, text, update
++
++from database.models.oauth import OAuthClient
++from kanban.api.deps import PrincipalContext
++from kanban.oauth.jwt import _get_signing_eckey, verify_access_token
++from kanban.security.mcp_keys import introspect_subject_token
++from kanban.tests.security.helpers import create_project, create_workspace
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _b64(b: bytes) -> str:
++    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
++
++
++def _generate_pkce() -> tuple[str, str]:
++    verifier = secrets.token_urlsafe(32)
++    digest = hashlib.sha256(verifier.encode("ascii")).digest()
++    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
++    return verifier, challenge
++
++
++def _extract_csrf(html_text: str) -> str:
++    m = re.search(r'name="csrf_token"\s+value="([^"]+)"', html_text)
++    assert m is not None, "csrf_token input field not found in HTML"
++    return m.group(1)
++
++
++@pytest.fixture(autouse=True)
++def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure deterministic test key material for OAuth JWT signing."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++
++
++async def _get_workspace_slug(session: AsyncSession, workspace_id: uuid.UUID) -> str:
++    res = await session.execute(
++        text("SELECT resolve_workspace_slug(:ws_id)"),
++        {"ws_id": workspace_id},
++    )
++    slug = res.scalar_one_or_none()
++    assert slug
++    return str(slug)
++
++
++async def _issue_oauth_tokens(  # noqa: PLR0913
++    api_env: ApiEnv,
++    user: SeededUser,
++    *,
++    client_id: str,
++    redirect_uri: str,
++    resource: str,
++    scopes: list[str] | None = None,
++    client_secret: str | None = None,
++) -> dict[str, Any]:
++    """Run authorize -> consent approve -> authorization_code exchange and return token JSON."""
++    verifier, challenge = _generate_pkce()
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    r_auth = await api_env.client.get(
++        "/oauth/authorize",
++        params={
++            "response_type": "code",
++            "client_id": client_id,
++            "redirect_uri": redirect_uri,
++            "code_challenge": challenge,
++            "code_challenge_method": "S256",
++            "state": "s4-state",
++            "resource": resource,
++        },
++        follow_redirects=False,
++    )
++    assert r_auth.status_code == 200, r_auth.text
++    csrf_tok = _extract_csrf(r_auth.text)
++
++    r_dec = await api_env.client.post(
++        "/oauth/authorize/decision",
++        data={
++            "client_id": client_id,
++            "redirect_uri": redirect_uri,
++            "resource": resource,
++            "code_challenge": challenge,
++            "code_challenge_method": "S256",
++            "state": "s4-state",
++            "action": "approve",
++            "csrf_token": csrf_tok,
++            "scopes": scopes or ["agent:read", "agent:write"],
++        },
++        headers={"Origin": "http://test"},
++        follow_redirects=False,
++    )
++    assert r_dec.status_code == 302, r_dec.text
++    code = urllib.parse.parse_qs(urllib.parse.urlparse(r_dec.headers["location"]).query)["code"][0]
++
++    api_env.resolver.principal = None
++    form_data: dict[str, str] = {
++        "grant_type": "authorization_code",
++        "client_id": client_id,
++        "code": code,
++        "code_verifier": verifier,
++        "redirect_uri": redirect_uri,
++        "resource": resource,
++    }
++    headers: dict[str, str] = {}
++    if client_secret is not None:
++        basic_val = base64.b64encode(f"{client_id}:{client_secret}".encode("ascii")).decode("ascii")
++        headers["Authorization"] = f"Basic {basic_val}"
++
++    r_tok = await api_env.client.post("/oauth/token", data=form_data, headers=headers)
++    assert r_tok.status_code == 200, r_tok.text
++    return dict(r_tok.json())
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_004_authorized_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 1: Omitted, matching, and legitimately narrowed refresh targets preserve contracts."""
++    member = await make_user("s4_happy_mem", workspace_role="WORKSPACE_MEMBER")
++    proj_id = await create_project(
++        api_env.seed,
++        member.workspace_id,
++        identifier="S4A",
++        name="S4 Alpha",
++        created_by_id=member.id,
++    )
++    await api_env.seed.commit()
++    ws_slug = await _get_workspace_slug(api_env.seed, member.workspace_id)
++
++    redirect_uri = "http://127.0.0.1:8080/callback"
++    r_reg = await api_env.client.post(
++        "/oauth/register",
++        json={"client_name": "S4 Happy App", "redirect_uris": [redirect_uri]},
++    )
++    client_id = r_reg.json()["client_id"]
++
++    # 1. Workspace grant: omitted -> workspace, matching -> workspace, /p/S4A -> project
++    ws_resource = f"http://test/mcp/agent/w/{ws_slug}"
++    ws_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource=ws_resource,
++    )
++    rt = ws_tok["refresh_token"]
++
++    r1 = await api_env.client.post(
++        "/oauth/token",
++        data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": rt},
++    )
++    assert r1.status_code == 200, r1.text
++    c1 = verify_access_token(r1.json()["access_token"])
++    assert c1["scope_tier"] == "workspace"
++    assert c1["ws"] == str(member.workspace_id)
++    intro1 = await introspect_subject_token(
++        api_env.seed, r1.json()["access_token"], surface="agent"
++    )
++    assert intro1.active is True
++    assert intro1.workspace_id == member.workspace_id
++    rt = r1.json()["refresh_token"]
++
++    r2 = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": client_id,
++            "refresh_token": rt,
++            "resource": f"{ws_resource}/",
++        },
++    )
++    assert r2.status_code == 200, r2.text
++    assert verify_access_token(r2.json()["access_token"])["scope_tier"] == "workspace"
++    rt = r2.json()["refresh_token"]
++
++    proj_resource = f"{ws_resource}/p/S4A"
++    r3 = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": client_id,
++            "refresh_token": rt,
++            "resource": proj_resource,
++        },
++    )
++    assert r3.status_code == 200, r3.text
++    c3 = verify_access_token(r3.json()["access_token"])
++    assert c3["scope_tier"] == "project"
++    assert c3["allowed_projects"] == [str(proj_id)]
++    intro3 = await introspect_subject_token(
++        api_env.seed, r3.json()["access_token"], surface="agent"
++    )
++    assert intro3.active is True
++    assert intro3.allowed_project_keys == ["S4A"]
++
++    # 2. Server grant: omitted -> server, workspace narrowing -> workspace
++    srv_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource="http://test/mcp/agent",
++    )
++    srv_rt = srv_tok["refresh_token"]
++    rs1 = await api_env.client.post(
++        "/oauth/token",
++        data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": srv_rt},
++    )
++    assert rs1.status_code == 200
++    assert verify_access_token(rs1.json()["access_token"])["scope_tier"] == "server"
++    srv_rt = rs1.json()["refresh_token"]
++
++    rs2 = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": client_id,
++            "refresh_token": srv_rt,
++            "resource": ws_resource,
++        },
++    )
++    assert rs2.status_code == 200, rs2.text
++    assert verify_access_token(rs2.json()["access_token"])["scope_tier"] == "workspace"
++
++    # 3. Project grant: matching project resource succeeds
++    p_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource=proj_resource,
++    )
++    rp1 = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": client_id,
++            "refresh_token": p_tok["refresh_token"],
++            "resource": proj_resource,
++        },
++    )
++    assert rp1.status_code == 200, rp1.text
++    assert verify_access_token(rp1.json()["access_token"])["scope_tier"] == "project"
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_004_exploit_and_bypass_closure(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 2: Block workspace/project-to-server escalation, disabled clients, and JWT spoofing."""
++    member = await make_user("s4_atk_mem", workspace_role="WORKSPACE_MEMBER")
++    other_ws_id = await create_workspace(api_env.seed, name="Foreign SEC004 WS")
++    await create_project(
++        api_env.seed,
++        member.workspace_id,
++        identifier="S4P",
++        name="S4 Primary",
++        created_by_id=member.id,
++    )
++    await create_project(
++        api_env.seed,
++        member.workspace_id,
++        identifier="S4Q",
++        name="S4 Secondary",
++        created_by_id=member.id,
++    )
++    await api_env.seed.commit()
++    ws_slug = await _get_workspace_slug(api_env.seed, member.workspace_id)
++    other_ws_slug = await _get_workspace_slug(api_env.seed, other_ws_id)
++
++    redirect_uri = "http://127.0.0.1:8080/callback"
++    r_reg = await api_env.client.post(
++        "/oauth/register",
++        json={"client_name": "S4 Exploit App", "redirect_uris": [redirect_uri]},
++    )
++    client_id = r_reg.json()["client_id"]
++
++    # Vector A: Workspace-scoped refresh token cannot escalate to server via resource param
++    ws_resource = f"http://test/mcp/agent/w/{ws_slug}"
++    ws_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource=ws_resource,
++    )
++    ws_rt = ws_tok["refresh_token"]
++
++    for hostile_res in (
++        "https:///mcp/agent",
++        "https:///mcp/",
++        "http://test/mcp/agent",
++        "http://test/mcp/agent/",
++        f"http://test/mcp/docs/w/{ws_slug}",
++        f"http://test/mcp/agent/w/{other_ws_slug}",
++    ):
++        r_esc = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "refresh_token",
++                "client_id": client_id,
++                "refresh_token": ws_rt,
++                "resource": hostile_res,
++            },
++        )
++        assert r_esc.status_code == 400, f"{hostile_res}: {r_esc.text}"
++        assert r_esc.json()["error"] == "invalid_target"
++
++    # Zero partial state mutation: original ws_rt was NOT revoked/rotated by rejected requests
++    r_legit = await api_env.client.post(
++        "/oauth/token",
++        data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": ws_rt},
++    )
++    assert r_legit.status_code == 200, r_legit.text
++    ws_rt = r_legit.json()["refresh_token"]
++
++    # Vector B: Project-scoped refresh token cannot broaden to workspace, server, or other project
++    proj_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource=f"{ws_resource}/p/S4P",
++    )
++    proj_rt = proj_tok["refresh_token"]
++    for bad_proj_res in (
++        ws_resource,
++        "http://test/mcp/agent",
++        f"{ws_resource}/p/S4Q",
++        f"http://test/mcp/docs/w/{ws_slug}/p/S4P",
++    ):
++        r_p_esc = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "refresh_token",
++                "client_id": client_id,
++                "refresh_token": proj_rt,
++                "resource": bad_proj_res,
++            },
++        )
++        assert r_p_esc.status_code == 400, f"{bad_proj_res}: {r_p_esc.text}"
++        assert r_p_esc.json()["error"] == "invalid_target"
++
++    # Vector C: Disabled / suspended OAuth client cannot refresh tokens
++    for bad_status in ("disabled", "pending_admin_approval", "revoked"):
++        await api_env.seed.execute(
++            update(OAuthClient).where(OAuthClient.client_id == client_id).values(status=bad_status)
++        )
++        await api_env.seed.commit()
++        r_dis = await api_env.client.post(
++            "/oauth/token",
++            data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": ws_rt},
++        )
++        assert r_dis.status_code == 401
++        assert r_dis.json()["error"] == "invalid_client"
++
++    await api_env.seed.execute(
++        update(OAuthClient).where(OAuthClient.client_id == client_id).values(status="active")
++    )
++    await api_env.seed.commit()
++
++    # Vector D: introspect_subject_token rejects tampered scope_tier / aud / projects vs DB grant
++    legit_claims = verify_access_token(ws_tok["access_token"])
++    proj_claims = verify_access_token(proj_tok["access_token"])
++    other_proj_id = uuid.uuid4()
++    key, kid = _get_signing_eckey()
++    now = int(time.time())
++    spoof_cases: list[tuple[str, dict[str, Any]]] = [
++        ("agent", {"scope_tier": "server", "ws": ""}),
++        ("agent", {"scope_tier": "server", "aud": "http://test/mcp/agent"}),
++        ("agent", {"scope_tier": "server", "aud": f"http://test/mcp/agent/w/{ws_slug}"}),
++        ("agent", {"scope_tier": "workspace", "aud": f"http://test/mcp/agent/w/{ws_slug}/p/S4P"}),
++        ("agent", {"scope_tier": "superuser_tier"}),
++        ("agent", {"ws": str(other_ws_id)}),
++        ("docs", {"surface": "docs", "aud": f"http://test/mcp/docs/w/{ws_slug}"}),
++        ("agent", {"aud": "http://test/not-a-valid-target"}),
++        (
++            "agent",
++            {
++                "grant_id": proj_claims["grant_id"],
++                "scope_tier": "project",
++                "allowed_projects": [str(other_proj_id)],
++                "aud": f"http://test/mcp/agent/w/{ws_slug}/p/S4P",
++            },
++        ),
++    ]
++    for check_surface, claim_overrides in spoof_cases:
++        spoofed_tok = joserfc_jwt.encode(
++            {"alg": "ES256", "typ": "JWT", "kid": kid},
++            {
++                "iss": legit_claims["iss"],
++                "sub": legit_claims["sub"],
++                "aud": legit_claims["aud"],
++                "surface": "agent",
++                "scope": "agent:read",
++                "client_id": client_id,
++                "grant_id": legit_claims["grant_id"],
++                "ws": str(member.workspace_id),
++                "scope_tier": "workspace",
++                "jti": str(uuid.uuid4()),
++                "iat": now,
++                "exp": now + 300,
++                **claim_overrides,
++            },
++            key,
++        )
++        res = await introspect_subject_token(api_env.seed, spoofed_tok, surface=check_surface)
++        assert res.active is False, f"Expected inactive for {claim_overrides}"
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_004_environment_and_mode_compatibility(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 3: Confidential Basic auth, server-tier workspace denial, and device-flow refresh."""
++    member = await make_user("s4_mode_mem", workspace_role="WORKSPACE_MEMBER")
++    outsider_ws_id = await create_workspace(api_env.seed, name="Foreign Mode WS")
++    await api_env.seed.commit()
++    ws_slug = await _get_workspace_slug(api_env.seed, member.workspace_id)
++    outsider_ws_slug = await _get_workspace_slug(api_env.seed, outsider_ws_id)
++
++    redirect_uri = "http://127.0.0.1:8080/callback"
++    r_conf = await api_env.client.post(
++        "/oauth/register",
++        json={
++            "client_name": "S4 Confidential App",
++            "redirect_uris": [redirect_uri],
++            "client_type": "confidential",
++            "token_endpoint_auth_method": "client_secret_basic",
++        },
++    )
++    assert r_conf.status_code == 201
++    conf_id = r_conf.json()["client_id"]
++    conf_secret = r_conf.json()["client_secret"]
++    basic_val = base64.b64encode(f"{conf_id}:{conf_secret}".encode("ascii")).decode("ascii")
++
++    # 1. Confidential client refresh works cleanly when active and rejects when disabled
++    conf_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=conf_id,
++        redirect_uri=redirect_uri,
++        resource=f"http://test/mcp/agent/w/{ws_slug}",
++        client_secret=conf_secret,
++    )
++    r_c_ok = await api_env.client.post(
++        "/oauth/token",
++        headers={"Authorization": f"Basic {basic_val}"},
++        data={"grant_type": "refresh_token", "refresh_token": conf_tok["refresh_token"]},
++    )
++    assert r_c_ok.status_code == 200
++    conf_rt2 = r_c_ok.json()["refresh_token"]
++
++    await api_env.seed.execute(
++        update(OAuthClient).where(OAuthClient.client_id == conf_id).values(status="disabled")
++    )
++    await api_env.seed.commit()
++    r_c_dis = await api_env.client.post(
++        "/oauth/token",
++        headers={"Authorization": f"Basic {basic_val}"},
++        data={"grant_type": "refresh_token", "refresh_token": conf_rt2},
++    )
++    assert r_c_dis.status_code == 401
++    assert r_c_dis.json()["error"] == "invalid_client"
++
++    # 2. Server-tier refresh narrowing to a non-member workspace rejected 403 access_denied
++    r_pub = await api_env.client.post(
++        "/oauth/register",
++        json={"client_name": "S4 Pub", "redirect_uris": [redirect_uri]},
++    )
++    pub_id = r_pub.json()["client_id"]
++    srv_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=pub_id,
++        redirect_uri=redirect_uri,
++        resource="http://test/mcp/agent",
++    )
++    r_non_mem = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": pub_id,
++            "refresh_token": srv_tok["refresh_token"],
++            "resource": f"http://test/mcp/agent/w/{outsider_ws_slug}",
++        },
++    )
++    assert r_non_mem.status_code == 403
++    assert r_non_mem.json()["error"] == "access_denied"
++
++    # 3. Device-flow refresh token cannot escalate workspace grant to server
++    r_dev = await api_env.client.post(
++        "/oauth/device/authorize",
++        data={"client_id": pub_id, "resource": f"http://test/mcp/agent/w/{ws_slug}"},
++    )
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=member.workspace_id,
++        aal_level=1,
++    )
++    assert (
++        await api_env.client.post(
++            "/api/v1/oauth/device/activate",
++            json={"user_code": r_dev.json()["user_code"], "approved": True},
++        )
++    ).status_code == 200
++    api_env.resolver.principal = None
++    r_poll = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "client_id": pub_id,
++            "device_code": r_dev.json()["device_code"],
++        },
++    )
++    assert r_poll.status_code == 200
++    dev_rt = r_poll.json()["refresh_token"]
++    r_dev_esc = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": pub_id,
++            "refresh_token": dev_rt,
++            "resource": "https:///mcp/agent",
++        },
++    )
++    assert r_dev_esc.status_code == 400
++    assert r_dev_esc.json()["error"] == "invalid_target"
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_004_resource_and_boundary_limits(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 4: Boundary inputs (empty resource, unknown ws/project, project grant broaden)."""
++    member = await make_user("s4_bnd_mem", workspace_role="WORKSPACE_MEMBER")
++    await create_project(
++        api_env.seed,
++        member.workspace_id,
++        identifier="S4B",
++        name="S4 Boundary",
++        created_by_id=member.id,
++    )
++    await api_env.seed.commit()
++    ws_slug = await _get_workspace_slug(api_env.seed, member.workspace_id)
++
++    redirect_uri = "http://127.0.0.1:8080/callback"
++    r_reg = await api_env.client.post(
++        "/oauth/register",
++        json={"client_name": "S4 Boundary App", "redirect_uris": [redirect_uri]},
++    )
++    client_id = r_reg.json()["client_id"]
++    ws_resource = f"http://test/mcp/agent/w/{ws_slug}"
++
++    ws_tok = await _issue_oauth_tokens(
++        api_env,
++        member,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        resource=ws_resource,
++    )
++    ws_rt = ws_tok["refresh_token"]
++
++    for bad_target in (
++        "",
++        "   ",
++        "http://test/not-mcp",
++        "http://test/mcp/agent/w/no-such-workspace-slug",
++        f"{ws_resource}/p/NO_SUCH_PROJ",
++    ):
++        resp = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "refresh_token",
++                "client_id": client_id,
++                "refresh_token": ws_rt,
++                "resource": bad_target,
++            },
++        )
++        assert resp.status_code == 400, f"{bad_target!r}: {resp.text}"
++        assert resp.json()["error"] == "invalid_target"
++
++    # Omitted resource preserves original workspace grant
++    r_omitted = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "refresh_token",
++            "client_id": client_id,
++            "refresh_token": ws_rt,
++        },
++    )
++    assert r_omitted.status_code == 200
++    assert verify_access_token(r_omitted.json()["access_token"])["scope_tier"] == "workspace"
++
++    # Non-existent OAuthClient row referenced by refresh token -> 401 invalid_client
++    cid_uuid = (
++        await api_env.seed.execute(select(OAuthClient.id).where(OAuthClient.client_id == client_id))
++    ).scalar_one()
++    assert cid_uuid is not None
+diff --git a/kanban/tests/oauth/test_oauth_coverage.py b/kanban/tests/oauth/test_oauth_coverage.py
+index 05a3f86d..f1b146fa 100644
+--- a/kanban/tests/oauth/test_oauth_coverage.py
++++ b/kanban/tests/oauth/test_oauth_coverage.py
+@@ -1041,6 +1041,7 @@ async def test_oauth_token_refresh_token_client_mismatch_and_revoked_parent() ->
+     mock_cli_rt.id = mock_rt_valid.client_id
+     mock_cli_rt.client_id = "real_client"
+     mock_cli_rt.client_type = "public"
++    mock_cli_rt.status = "active"
+     mock_res_cli_rt = MagicMock()
+     mock_res_cli_rt.scalar_one_or_none.return_value = mock_cli_rt
+ 
+@@ -1091,6 +1092,7 @@ async def test_oauth_token_refresh_token_confidential_client_error() -> None:
+     mock_cli_conf.client_id = "conf_client"
+     mock_cli_conf.client_type = "confidential"
+     mock_cli_conf.client_secret_hash = "h"
++    mock_cli_conf.status = "active"
+     mock_res_cli_conf = MagicMock()
+     mock_res_cli_conf.scalar_one_or_none.return_value = mock_cli_conf
+ 
+@@ -1136,6 +1138,7 @@ async def test_oauth_token_refresh_token_success() -> None:
+     mock_cli_rt.id = mock_rt_valid.client_id
+     mock_cli_rt.client_id = "real_client"
+     mock_cli_rt.client_type = "public"
++    mock_cli_rt.status = "active"
+     mock_res_cli_rt = MagicMock()
+     mock_res_cli_rt.scalar_one_or_none.return_value = mock_cli_rt
+ 

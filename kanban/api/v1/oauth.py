@@ -1279,6 +1279,137 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
     return _redirect_with_params(redirect_uri, params)
 
 
+_SCOPE_TIER_RANK: Final[dict[str, int]] = {"project": 1, "workspace": 2, "server": 3}
+
+
+async def _resolve_refresh_workspace(
+    session: AsyncSession,
+    grant: OAuthGrant,
+    req_ws_slug: str,
+    grant_scope_tier: str,
+) -> uuid.UUID:
+    """Resolve and validate refresh workspace against the parent grant."""
+    err_target = "invalid_target"
+    err_denied = "access_denied"
+    req_ws_res = (
+        await session.execute(
+            text("SELECT resolve_workspace_by_slug_or_id(:slug)"),
+            {"slug": req_ws_slug},
+        )
+    ).scalar_one_or_none()
+    if req_ws_res is None:
+        msg = f"Target workspace {req_ws_slug!r} not found"
+        raise OAuth2Error(err_target, msg, 400)
+    req_ws_id = req_ws_res if isinstance(req_ws_res, uuid.UUID) else uuid.UUID(str(req_ws_res))
+    if grant_scope_tier != "server":
+        if str(req_ws_id) != str(grant.workspace_id):
+            msg = "Requested workspace does not match grant workspace"
+            raise OAuth2Error(err_target, msg, 400)
+        return req_ws_id
+
+    await session.execute(
+        text(
+            "SELECT set_config('app.principal_id', :p_id, true), "
+            "set_config('app.workspace_id', :w_id, true)"
+        ),
+        {"p_id": str(grant.principal_id), "w_id": str(grant.workspace_id)},
+    )
+    try:
+        switch_row = (
+            await session.execute(
+                text("SELECT workspace_id FROM kb_auth_switch_workspace(:ws_id, :p_id)"),
+                {"ws_id": req_ws_id, "p_id": grant.principal_id},
+            )
+        ).first()
+    except Exception as exc:
+        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
+        raise OAuth2Error(err_denied, msg, 403) from exc
+    if switch_row is None:
+        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
+        raise OAuth2Error(err_denied, msg, 403)
+    return req_ws_id
+
+
+async def _resolve_refresh_target(  # noqa: C901, PLR0912
+    *,
+    session: AsyncSession,
+    grant: OAuthGrant,
+    eff_resource: str | None,
+    base_url: str,
+) -> tuple[str, str, uuid.UUID, list[uuid.UUID] | None]:
+    """Validate and resolve refresh token target resource without scope-tier escalation."""
+    err_target = "invalid_target"
+    surface_url = f"{base_url}/mcp/{grant.surface}"
+    raw_grant_resource = getattr(grant, "resource", None)
+    grant_resource = (
+        raw_grant_resource.strip()
+        if isinstance(raw_grant_resource, str) and raw_grant_resource.strip()
+        else None
+    )
+    raw_scope_tier = getattr(grant, "scope_tier", None)
+    grant_scope_tier = (
+        raw_scope_tier
+        if isinstance(raw_scope_tier, str) and raw_scope_tier in _SCOPE_TIER_RANK
+        else ("project" if grant.allowed_projects else "workspace")
+    )
+    eff_allowed_projects: list[uuid.UUID] | None = (
+        list(grant.allowed_projects) if grant.allowed_projects else None
+    )
+    eff_ws_id = grant.workspace_id
+
+    if eff_resource is None:
+        return grant_resource or surface_url, grant_scope_tier, eff_ws_id, eff_allowed_projects
+
+    req_surface, req_ws_slug, req_proj_key = parse_resource_target(eff_resource, base_url)
+    if req_surface != grant.surface:
+        msg = "Requested resource surface does not match grant surface"
+        raise OAuth2Error(err_target, msg, 400)
+
+    if req_ws_slug is None:
+        req_tier = "server"
+    elif eff_allowed_projects or req_proj_key is not None:
+        req_tier = "project"
+    else:
+        req_tier = "workspace"
+
+    if _SCOPE_TIER_RANK[req_tier] > _SCOPE_TIER_RANK[grant_scope_tier]:
+        msg = "Requested resource cannot escalate grant scope tier"
+        raise OAuth2Error(err_target, msg, 400)
+
+    if grant_scope_tier == "project" and req_proj_key is None:
+        grant_proj_key: str | None = None
+        if grant_resource is not None:
+            with contextlib.suppress(OAuth2Error):
+                _, _, grant_proj_key = parse_resource_target(grant_resource, base_url)
+        if grant_proj_key is not None:
+            msg = "Requested resource cannot broaden project-scoped grant"
+            raise OAuth2Error(err_target, msg, 400)
+
+    if req_ws_slug is not None:
+        eff_ws_id = await _resolve_refresh_workspace(session, grant, req_ws_slug, grant_scope_tier)
+
+    if req_proj_key is not None:
+        proj_res = (
+            await session.execute(
+                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+                {"ws_id": eff_ws_id, "ident": req_proj_key},
+            )
+        ).scalar_one_or_none()
+        if proj_res is None:
+            msg = f"Target project {req_proj_key!r} not found in workspace"
+            raise OAuth2Error(err_target, msg, 400)
+        req_proj_id = proj_res if isinstance(proj_res, uuid.UUID) else uuid.UUID(str(proj_res))
+        if eff_allowed_projects is not None and not any(
+            str(p) == str(req_proj_id) for p in eff_allowed_projects
+        ):
+            msg = "Requested project is outside grant scope"
+            raise OAuth2Error(err_target, msg, 400)
+        eff_allowed_projects = [req_proj_id]
+        req_tier = "project"
+
+    return eff_resource, req_tier, eff_ws_id, eff_allowed_projects
+
+
 @oauth_root_router.post(
     "/oauth/token",
     summary="OAuth 2.1 Token Exchange (Authorization Code & Refresh Token)",
@@ -1514,26 +1645,25 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             desc = "Refresh token reuse detected; entire grant family revoked"
             raise OAuth2Error(err, desc, 400)
 
-        # Client lookup & authentication for refresh token
+        # Client lookup, active status & authentication for refresh token
         stmt_client = select(OAuthClient).where(OAuthClient.id == existing_rt.client_id)
         client_record = (await session.execute(stmt_client)).scalar_one_or_none()
-        if client_record is not None:
-            if eff_client_id and eff_client_id != client_record.client_id:
-                desc = "client_id mismatch with refresh token"
-                raise OAuth2Error(err_inv_grant, desc, 400)
-            if client_record.client_type == "confidential":
-                if not eff_client_secret:
-                    desc = "Confidential client authentication required"
-                    raise OAuth2Error(err_inv_client, desc, 401)
-                if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
-                    desc = "Invalid client secret"
-                    raise OAuth2Error(err_inv_client, desc, 401)
-            eff_client_id = client_record.client_id
+        if client_record is None or client_record.status != "active":
+            desc = "Client is invalid or inactive"
+            raise OAuth2Error(err_inv_client, desc, 401)
+        if eff_client_id and eff_client_id != client_record.client_id:
+            desc = "client_id mismatch with refresh token"
+            raise OAuth2Error(err_inv_grant, desc, 400)
+        if client_record.client_type == "confidential":
+            if not eff_client_secret:
+                desc = "Confidential client authentication required"
+                raise OAuth2Error(err_inv_client, desc, 401)
+            if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
+                desc = "Invalid client secret"
+                raise OAuth2Error(err_inv_client, desc, 401)
+        eff_client_id = client_record.client_id
 
-        # Rotate: revoke current refresh token
-        existing_rt.revoked_at = now
-
-        # Fetch parent grant
+        # Fetch parent grant and validate resource before rotating token
         stmt_grant = select(OAuthGrant).where(OAuthGrant.id == existing_rt.grant_id)
         grant = (await session.execute(stmt_grant)).scalar_one_or_none()
         if grant is None or grant.revoked_at is not None:
@@ -1542,29 +1672,20 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             desc = "Parent grant is revoked"
             raise OAuth2Error(err, desc, 400)
 
-        surface_url = f"{base_url}/mcp/{grant.surface}"
-        raw_grant_resource = getattr(grant, "resource", None)
-        grant_resource = (
-            raw_grant_resource
-            if isinstance(raw_grant_resource, str) and raw_grant_resource
-            else None
+        (
+            eff_target_resource,
+            scope_tier,
+            eff_ws_id,
+            eff_allowed_projects,
+        ) = await _resolve_refresh_target(
+            session=session,
+            grant=grant,
+            eff_resource=eff_resource,
+            base_url=base_url,
         )
-        eff_target_resource = eff_resource or grant_resource or surface_url
-        if eff_resource:
-            _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
-            if t_ws_slug is None:
-                scope_tier = "server"
-            elif grant.allowed_projects or t_proj_key:
-                scope_tier = "project"
-            else:
-                scope_tier = "workspace"
-        else:
-            raw_scope_tier = getattr(grant, "scope_tier", None)
-            scope_tier = (
-                raw_scope_tier
-                if isinstance(raw_scope_tier, str) and raw_scope_tier
-                else ("project" if grant.allowed_projects else "workspace")
-            )
+
+        # Rotate: revoke current refresh token only after client & target checks pass
+        existing_rt.revoked_at = now
 
         # Mint new access token
         new_access_token = mint_access_token(
@@ -1575,8 +1696,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             scopes=grant.scopes,
             client_id=eff_client_id,
             grant_id=grant.id,
-            workspace_id=grant.workspace_id,
-            allowed_projects=grant.allowed_projects,
+            workspace_id=eff_ws_id,
+            allowed_projects=eff_allowed_projects,
             ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
             scope_tier=scope_tier,
         )
