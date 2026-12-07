@@ -1,0 +1,11 @@
+{
+  "ticket": "KAN-742",
+  "authorized_cross_ws_settings": {
+    "workspace_id": "01a25275-57be-7cc3-967f-4a66ff45c867",
+    "status": "200"
+  },
+  "rejected_split_brain_error": {
+    "status": 403,
+    "code": "INSUFFICIENT_CAPABILITY"
+  }
+}

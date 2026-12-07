@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid  # Required at runtime for dataclass field validation
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
 
 from fastapi import Depends
@@ -327,6 +327,96 @@ async def resolve_scoped_workspace_id(
     return target_ws_id
 
 
+async def require_verified_workspace_admin(
+    caller: PrincipalContext,
+    session: AsyncSession,
+    *,
+    error_detail: str = "Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+) -> PrincipalContext:
+    """Verify admin role against active RLS workspace and sync caller.workspace_id."""
+    active_ws_id = await _resolve_session_rls_workspace_id(caller, session)
+    stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+    is_admin = bool((await session.execute(stmt)).scalar_one())
+    if not is_admin:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail=error_detail,
+        )
+    if caller.workspace_id != active_ws_id:
+        return replace(caller, workspace_id=active_ws_id)
+    return caller
+
+
+async def _resolve_session_rls_workspace_id(
+    caller: PrincipalContext,
+    session: AsyncSession,
+) -> uuid.UUID:
+    """Resolve active RLS workspace_id from session metadata/PG GUC, rejecting drift."""
+    info = getattr(session, "info", {})
+    scoped_ws = info.get("scoped_workspace_id") if isinstance(info, dict) else None
+    rls_ctx = info.get("rls_context") if isinstance(info, dict) else None
+    ctx_ws = rls_ctx.workspace_id if isinstance(rls_ctx, RLSContext) else None
+
+    if isinstance(scoped_ws, uuid.UUID) and isinstance(ctx_ws, uuid.UUID) and scoped_ws != ctx_ws:
+        raise ProblemException(
+            code="WORKSPACE_SCOPE_MISMATCH",
+            status=403,
+            title="Workspace Scope Mismatch",
+            detail="Session workspace scope metadata is inconsistent.",
+        )
+
+    bound_ws: uuid.UUID | None = scoped_ws if isinstance(scoped_ws, uuid.UUID) else ctx_ws
+    db_ws = (await session.execute(text("SELECT app_current_workspace_id()"))).scalar_one_or_none()
+    if isinstance(db_ws, uuid.UUID):
+        if bound_ws is not None and db_ws != bound_ws:
+            raise ProblemException(
+                code="WORKSPACE_SCOPE_MISMATCH",
+                status=403,
+                title="Workspace Scope Mismatch",
+                detail="PostgreSQL RLS workspace does not match session scope.",
+            )
+        return db_ws
+    if bound_ws is not None:
+        return bound_ws
+    return caller.workspace_id
+
+
+def ensure_verified_workspace_id(
+    caller: PrincipalContext,
+    session: AsyncSession,
+) -> uuid.UUID:
+    """Assert caller.workspace_id matches any RLS/session scoped workspace and return it."""
+    info = getattr(session, "info", {})
+    if isinstance(info, dict):
+        scoped_ws = info.get("scoped_workspace_id")
+        rls_ctx = info.get("rls_context")
+        ctx_ws = rls_ctx.workspace_id if isinstance(rls_ctx, RLSContext) else None
+        if (
+            isinstance(scoped_ws, uuid.UUID)
+            and isinstance(ctx_ws, uuid.UUID)
+            and scoped_ws != ctx_ws
+        ):
+            raise ProblemException(
+                code="WORKSPACE_SCOPE_MISMATCH",
+                status=403,
+                title="Workspace Scope Mismatch",
+                detail="Session workspace scope metadata is inconsistent.",
+            )
+        bound_ws = scoped_ws if isinstance(scoped_ws, uuid.UUID) else ctx_ws
+        if isinstance(bound_ws, uuid.UUID) and bound_ws != caller.workspace_id:
+            raise ProblemException(
+                code="WORKSPACE_SCOPE_MISMATCH",
+                status=403,
+                title="Workspace Scope Mismatch",
+                detail=(
+                    "Authenticated caller workspace_id does not match active RLS workspace scope."
+                ),
+            )
+    return caller.workspace_id
+
+
 async def get_rls_session(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -363,11 +453,13 @@ async def get_rls_session(
 
     async with session_factory.session(rls_ctx) as session:
         session.info["principal_context"] = principal
+        session.info["scoped_workspace_id"] = target_ws_id
         session.info["actor_channel"] = principal.actor_channel
         try:
             yield session
         finally:
             session.info.pop("principal_context", None)
+            session.info.pop("scoped_workspace_id", None)
             session.info.pop("actor_channel", None)
 
 
