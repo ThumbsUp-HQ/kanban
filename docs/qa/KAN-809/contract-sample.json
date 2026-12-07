@@ -1,0 +1,55 @@
+{
+  "ticket": "KAN-809",
+  "finding_id": "SEC-MCP-002",
+  "title": "Multi-Project Scoped Key Widened to Workspace Mode and UUID-Only Dead Code in Boundary Allowlist",
+  "authorized_happy_path": {
+    "description": "Multi-project API key connecting via explicit project-scoped URL /mcp/agent/w/acme/p/PRJA succeeds with ScopeMode.PROJECT and enforces both UUID and human key allowlists.",
+    "request": {
+      "method": "POST",
+      "path": "/mcp/agent/w/acme/p/PRJA",
+      "token_claims": {
+        "scope_tier": "project",
+        "workspace_slug": "acme",
+        "allowed_projects": ["01930000-0000-7000-8000-00000000000a", "01930000-0000-7000-8000-00000000000b"],
+        "allowed_project_keys": ["PRJA", "PRJB"]
+      },
+      "tool_call": {
+        "name": "read_ticket",
+        "arguments": {"identifier": "PRJA-7"}
+      }
+    },
+    "response": {
+      "status": 200,
+      "connection_scope": {"mode": "PROJECT", "workspace": "acme", "project_key": "PRJA"},
+      "tool_result": {"isError": false}
+    }
+  },
+  "rejected_global_widening": {
+    "description": "Multi-project API key connecting to global /mcp/agent is rejected fail-closed with 403 KEY_SCOPE_VIOLATION instead of widening to ScopeMode.WORKSPACE.",
+    "request": {
+      "method": "POST",
+      "path": "/mcp/agent",
+      "allowed_projects": ["01930000-0000-7000-8000-00000000000a", "01930000-0000-7000-8000-00000000000b"],
+      "allowed_project_keys": ["PRJA", "PRJB"]
+    },
+    "response": {
+      "status": 403,
+      "error": "KEY_SCOPE_VIOLATION",
+      "message": "Multi-project API key cannot connect to global /mcp/{surface}; connect to a specific allowed project via /w/{workspace}/p/{project}."
+    }
+  },
+  "rejected_forbidden_human_key_tool_call": {
+    "description": "Tool call targeting FORBIDDEN-1 or project=FORBIDDEN under a multi-project CredentialBoundary is rejected fail-closed with KEY_SCOPE_VIOLATION.",
+    "tool_call": {
+      "name": "read_ticket",
+      "arguments": {"identifier": "FORBIDDEN-1"}
+    },
+    "response": {
+      "error": {
+        "code": "KEY_SCOPE_VIOLATION",
+        "message": "Target project 'FORBIDDEN' is outside the allowed projects for this credential."
+      }
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

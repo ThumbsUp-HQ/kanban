@@ -1,0 +1,9 @@
+760bc837aa53feafbc4092b49461edca4c66d43bc57a59fc286c6ce8435b3b5c  mcp/auth.py
+f6e05f168c3f9c6d8f6df16e92dd9f57e0a5a6b54e1778679a3fd2d90a73f63d  mcp/scoping.py
+4c45f92e0a8f09f244b20c165de60a953c8fdd4fdf74506294211247295f7862  mcp/tests/agent/test_sec_mcp_002.py
+031a7650e1d38461441bef88e0c5001e0b1080f018767d608028ee5354bcb3b3  docs/qa/KAN-809/build-check.txt
+031a7650e1d38461441bef88e0c5001e0b1080f018767d608028ee5354bcb3b3  docs/qa/KAN-809/build-or-typecheck.txt
+9702b3827eed98c205664012a9fb7f89afa27beeedb77faf6f75cec98a36b7e7  docs/qa/KAN-809/contract-sample.json
+421d7c688871e5058ac56b28ff73debc38c302775b00cc20ad0b0e97032764ad  docs/qa/KAN-809/git-diff.patch
+d24eecd567beb2c43d7fc233648f3d599096dde3b8ebf0274a57b5f35c2445ef  docs/qa/KAN-809/message-to-reality-checker.md
+5a4f2252a6baf55be1069c90b7c2adda6f29448697b8dec2e48a4b0624373838  docs/qa/KAN-809/unit-test-results.txt

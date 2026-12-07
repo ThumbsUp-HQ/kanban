@@ -63,6 +63,7 @@ class CredentialBoundary:
     surface: str = "agent"
     workspace_allowlist: frozenset[uuid.UUID] = frozenset()
     project_allowlist: frozenset[uuid.UUID] = frozenset()
+    project_key_allowlist: frozenset[str] = frozenset()
     capability_mask: int = 255
     allowed_tools: frozenset[str] | None = None
     allowed_cidrs: tuple[str, ...] = ()
@@ -83,12 +84,31 @@ class CredentialBoundary:
         return self.scope_tier == "global"
 
     def allows_project(self, project_id: uuid.UUID | str | None) -> bool:
-        """Check whether the project is permitted under this credential boundary."""
+        """Check whether the project UUID or key is permitted under this credential boundary."""
         if project_id is None:
             return True
-        target = uuid.UUID(str(project_id)) if not isinstance(project_id, uuid.UUID) else project_id
+        target_uuid = _as_uuid(project_id)
+        if target_uuid is None:
+            return self.allows_project_key(str(project_id))
         if self.project_allowlist:
-            return target in self.project_allowlist
+            return target_uuid in self.project_allowlist
+        return self.scope_tier != "project"
+
+    def allows_project_key(self, project_key: str | None) -> bool:
+        """Check whether a canonical human project key is permitted under this boundary."""
+        if project_key is None:
+            return True
+        normalized = str(project_key).strip().upper()
+        if not normalized:
+            return False
+        if self.project_key_allowlist:
+            return normalized in {k.strip().upper() for k in self.project_key_allowlist}
+        if self.scope_tier == "ephemeral" and len(self.project_allowlist) <= 1:
+            # Single-project ephemeral tokens carry a UUID project_id without human keys;
+            # kanban-api + FORCE RLS (app.ephemeral_project_id) enforces anti-enumeration 404.
+            return True
+        if self.project_allowlist:
+            return False
         return self.scope_tier != "project"
 
     def allows_ip(self, client_ip: str | None) -> bool:
@@ -241,23 +261,115 @@ def _validate_boundary_project(
     scope: ConnectionScope,
     auth_ctx: McpAuthContext,
 ) -> None:
-    if boundary is not None and boundary.project_allowlist:
-        proj_uuid = (
-            _as_uuid(scope.project_id)
-            or _as_uuid(auth_ctx.project_id)
-            or _as_uuid(scope.project_key)
-        )
-        if proj_uuid is not None and not boundary.allows_project(proj_uuid):
+    if boundary is None:
+        return
+    has_proj_boundary = bool(
+        boundary.project_allowlist
+        or boundary.project_key_allowlist
+        or boundary.scope_tier == "project"
+    )
+    if not has_proj_boundary:
+        return
+
+    proj_uuid = (
+        _as_uuid(scope.project_id) or _as_uuid(auth_ctx.project_id) or _as_uuid(scope.project_key)
+    )
+    allowed_extra = [str(p) for p in boundary.project_allowlist] + sorted(
+        boundary.project_key_allowlist
+    )
+    if proj_uuid is not None:
+        if boundary.project_allowlist and not boundary.allows_project(proj_uuid):
             msg = (
-                f"Requested project '{scope.project_key}' is outside "
-                f"the scope boundary of this credential."
+                f"Requested project '{scope.project_key or proj_uuid}' is outside "
+                "the scope boundary of this credential."
             )
             raise KbMcpError(
                 McpErrorCode.KEY_SCOPE_VIOLATION,
                 msg,
-                extra={"allowed_projects": [str(p) for p in boundary.project_allowlist]},
+                extra={"allowed_projects": allowed_extra},
                 hint="Use an API key with permissions for this project.",
             )
+        if not boundary.project_allowlist and not (
+            scope.project_key and boundary.allows_project_key(scope.project_key)
+        ):
+            msg = (
+                f"Requested project '{scope.project_key or proj_uuid}' is outside "
+                "the scope boundary of this credential."
+            )
+            raise KbMcpError(
+                McpErrorCode.KEY_SCOPE_VIOLATION,
+                msg,
+                extra={"allowed_projects": allowed_extra},
+                hint="Use an API key with permissions for this project.",
+            )
+        return
+
+    if not scope.project_key or not boundary.allows_project_key(scope.project_key):
+        msg = (
+            f"Requested project '{scope.project_key}' is outside "
+            "the scope boundary of this credential."
+        )
+        raise KbMcpError(
+            McpErrorCode.KEY_SCOPE_VIOLATION,
+            msg,
+            extra={"allowed_projects": allowed_extra},
+            hint="Use an API key with permissions for this project.",
+        )
+
+
+def _intersect_global_connection_scope(
+    auth_ctx: McpAuthContext,
+    scope: ConnectionScope,
+) -> ConnectionScope:
+    """Resolve global /mcp/{surface} connection scope without widening project-pinned keys."""
+    token_ws = getattr(auth_ctx, "workspace_slug", None) or auth_ctx.workspace_id
+    scope_tier = getattr(auth_ctx, "scope_tier", None)
+    allowed_projects = getattr(auth_ctx, "allowed_projects", None)
+    allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
+
+    if scope_tier in ("global", "server"):
+        return scope
+    if not token_ws and not allowed_projects and not allowed_proj_keys and scope_tier != "project":
+        return scope
+
+    if (allowed_projects and len(allowed_projects) > 1) or len(allowed_proj_keys) > 1:
+        allowed_list = list(allowed_projects or allowed_proj_keys)
+        msg = (
+            "Multi-project API key cannot connect to global /mcp/{surface}; "
+            "connect to a specific allowed project via /w/{workspace}/p/{project}."
+        )
+        raise KbMcpError(
+            McpErrorCode.KEY_SCOPE_VIOLATION,
+            msg,
+            extra={"allowed_projects": allowed_list},
+            hint="Connect using /mcp/<surface>/w/<workspace>/p/<project> for an allowed project.",
+        )
+
+    if (allowed_projects and len(allowed_projects) == 1) or len(allowed_proj_keys) == 1:
+        single_id = str(allowed_projects[0]) if allowed_projects else None
+        single_key = str(allowed_proj_keys[0]).upper() if allowed_proj_keys else str(single_id)
+        return ConnectionScope(
+            mode=ScopeMode.PROJECT,
+            workspace_slug=str(token_ws) if token_ws else None,
+            workspace_id=auth_ctx.workspace_id,
+            project_key=single_key,
+            project_id=single_id,
+        )
+
+    if scope_tier == "project" and auth_ctx.project_id:
+        return ConnectionScope(
+            mode=ScopeMode.PROJECT,
+            workspace_slug=str(token_ws) if token_ws else None,
+            workspace_id=auth_ctx.workspace_id,
+            project_key=str(auth_ctx.project_id),
+            project_id=str(auth_ctx.project_id),
+        )
+
+    return ConnectionScope(
+        mode=ScopeMode.WORKSPACE,
+        workspace_slug=str(token_ws),
+        workspace_id=auth_ctx.workspace_id,
+    )
 
 
 def intersect_key_and_connection_scope(
@@ -265,29 +377,13 @@ def intersect_key_and_connection_scope(
     scope: ConnectionScope,
 ) -> ConnectionScope:
     """Validate monotonic narrowing: connection scope may only narrow token scope, never widen."""
-    token_ws = getattr(auth_ctx, "workspace_slug", None) or auth_ctx.workspace_id
-    token_tier = getattr(auth_ctx, "scope_tier", None)
-    allowed_projects = getattr(auth_ctx, "allowed_projects", None)
-
     # 1. Global connection mode
     if scope.is_global:
-        if token_tier in ("global", "server") or not token_ws:
-            return scope
+        return _intersect_global_connection_scope(auth_ctx, scope)
 
-        # Token is pinned to workspace or project: connection inherits token scope
-        if allowed_projects and len(allowed_projects) == 1:
-            return ConnectionScope(
-                mode=ScopeMode.PROJECT,
-                workspace_slug=str(token_ws),
-                workspace_id=auth_ctx.workspace_id,
-                project_key=str(allowed_projects[0]),
-                project_id=str(allowed_projects[0]),
-            )
-        return ConnectionScope(
-            mode=ScopeMode.WORKSPACE,
-            workspace_slug=str(token_ws),
-            workspace_id=auth_ctx.workspace_id,
-        )
+    token_tier = getattr(auth_ctx, "scope_tier", None)
+    allowed_projects = getattr(auth_ctx, "allowed_projects", None)
+    allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
 
     # 2. Workspace connection mode
     if scope.is_workspace:
@@ -315,14 +411,14 @@ def intersect_key_and_connection_scope(
                 extra={"allowed_workspaces": allowed_ws},
                 hint="Use an API key with global or appropriate workspace permissions.",
             )
-        if allowed_projects:
+        if allowed_projects or allowed_proj_keys:
             msg = (
                 "Token is pinned to specific project(s) and cannot connect in workspace-wide mode."
             )
             raise KbMcpError(
                 McpErrorCode.KEY_SCOPE_VIOLATION,
                 msg,
-                extra={"allowed_projects": list(allowed_projects)},
+                extra={"allowed_projects": list(allowed_projects or allowed_proj_keys)},
             )
         return ConnectionScope(
             mode=ScopeMode.WORKSPACE,
@@ -358,18 +454,24 @@ def intersect_key_and_connection_scope(
             )
 
         proj_str = str(auth_ctx.project_id) if auth_ctx.project_id is not None else None
-        allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
+        norm_proj_keys = {str(k).strip().upper() for k in allowed_proj_keys}
+        scope_key_upper = scope.project_key.strip().upper() if scope.project_key else None
+        has_proj_restriction = bool(allowed_projects or allowed_proj_keys)
         proj_match = (
             (
-                scope.project_key in allowed_projects
-                or scope.project_key in allowed_proj_keys
-                or (scope.project_id is not None and scope.project_id in allowed_projects)
+                (allowed_projects is not None and scope.project_key in allowed_projects)
+                or (scope_key_upper is not None and scope_key_upper in norm_proj_keys)
+                or (
+                    allowed_projects is not None
+                    and scope.project_id is not None
+                    and scope.project_id in allowed_projects
+                )
                 or (proj_str is not None and proj_str in (scope.project_key, scope.project_id))
             )
-            if allowed_projects
+            if has_proj_restriction
             else True
         )
-        if allowed_projects and not proj_match:
+        if has_proj_restriction and not proj_match:
             msg = (
                 f"Requested project '{scope.project_key}' is outside "
                 f"the scope boundary of this API key."
@@ -377,7 +479,7 @@ def intersect_key_and_connection_scope(
             raise KbMcpError(
                 McpErrorCode.KEY_SCOPE_VIOLATION,
                 msg,
-                extra={"allowed_projects": list(allowed_projects)},
+                extra={"allowed_projects": list(allowed_projects or allowed_proj_keys)},
                 hint="Use an API key with permissions for this project.",
             )
         return ConnectionScope(
@@ -680,6 +782,22 @@ def _check_boundary_capability_mask(
         )
 
 
+def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
+    """Collect explicit project references and issue-key project prefixes from tool arguments."""
+    targets: list[str] = []
+    for field_key in ("project", "project_id"):
+        val = arguments.get(field_key)
+        if val is not None and str(val).strip() != "":
+            targets.append(str(val).strip())
+    for ident_key in ("identifier", "parent", "ticket", "id"):
+        ident = arguments.get(ident_key)
+        if ident and isinstance(ident, str):
+            match = _ISSUE_KEY_REGEX.match(ident.strip().upper())
+            if match:
+                targets.append(match.group(1).upper())
+    return targets
+
+
 def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str, Any]) -> None:
     ws_allow = getattr(boundary, "workspace_allowlist", None)
     if ws_allow:
@@ -700,30 +818,30 @@ def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str
                 hint=hint_ws,
             )
 
-    proj_allow = getattr(boundary, "project_allowlist", None)
-    if proj_allow:
-        raw_proj = arguments.get("project") or arguments.get("project_id")
-        if not raw_proj:
-            ident = (
-                arguments.get("identifier")
-                or arguments.get("parent")
-                or arguments.get("ticket")
-                or arguments.get("id")
-            )
-            if ident and isinstance(ident, str):
-                match = _ISSUE_KEY_REGEX.match(ident)
-                if match:
-                    raw_proj = match.group(1).upper()
+    proj_allow = getattr(boundary, "project_allowlist", None) or frozenset()
+    proj_key_allow = getattr(boundary, "project_key_allowlist", None) or frozenset()
+    is_proj_restricted = bool(
+        proj_allow or proj_key_allow or getattr(boundary, "scope_tier", None) == "project"
+    )
+    if not is_proj_restricted:
+        return
 
-        target_proj = _as_uuid(raw_proj)
-        if target_proj is not None and not boundary.allows_project(target_proj):
+    for raw_proj in _extract_project_targets(arguments):
+        target_uuid = _as_uuid(raw_proj)
+        allowed = (
+            boundary.allows_project(target_uuid)
+            if target_uuid is not None
+            else boundary.allows_project_key(raw_proj)
+        )
+        if not allowed:
             msg = (
                 f"Target project '{raw_proj}' is outside the allowed projects for this credential."
             )
+            allowed_list = [str(p) for p in proj_allow] + sorted(proj_key_allow)
             raise KbMcpError(
                 McpErrorCode.KEY_SCOPE_VIOLATION,
                 msg,
-                extra={"allowed_projects": [str(p) for p in proj_allow]},
+                extra={"allowed_projects": allowed_list},
                 hint="Target an allowed project or use a credential with appropriate permissions.",
             )
 

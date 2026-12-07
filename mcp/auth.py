@@ -236,6 +236,22 @@ def get_default_cache() -> IntrospectionCache:
 register_mcp_key_revocation_listener(lambda key_id: get_default_cache().evict_by_key_id(key_id))
 
 
+def _non_uuid_upper_keys(values: list[str] | None) -> frozenset[str]:
+    """Extract canonical uppercase non-UUID project keys from a list of project refs."""
+    if not values:
+        return frozenset()
+    out: set[str] = set()
+    for val in values:
+        cleaned = str(val).strip()
+        if not cleaned:
+            continue
+        try:
+            uuid.UUID(cleaned)
+        except ValueError:
+            out.add(cleaned.upper())
+    return frozenset(out)
+
+
 class McpAuthMiddleware:
     """ASGI middleware enforcing Bearer tokens, surface prefixes, and introspection."""
 
@@ -545,6 +561,7 @@ class McpAuthMiddleware:
                     surface=surface.value,
                     workspace_allowlist=frozenset({ws_uuid}) if ws_uuid else frozenset(),
                     project_allowlist=frozenset(workload_proj_set),
+                    project_key_allowlist=_non_uuid_upper_keys(proj_strings),
                     capability_mask=cap_mask,
                     allowed_tools=None,
                     allowed_cidrs=cidrs_tuple,
@@ -823,11 +840,15 @@ class McpAuthMiddleware:
 
         from mcp.scoping import CredentialBoundary  # noqa: PLC0415
 
+        proj_key_set = _non_uuid_upper_keys(allowed_project_keys) or _non_uuid_upper_keys(
+            allowed_projects
+        )
         cred_boundary = CredentialBoundary(
             scope_tier=resolved_scope_tier,
             surface=surface.value,
             workspace_allowlist=frozenset(ws_set),
             project_allowlist=frozenset(proj_set),
+            project_key_allowlist=proj_key_set,
             capability_mask=cap_mask,
             allowed_tools=allowed_tools_set,
             allowed_cidrs=allowed_cidrs_tuple,

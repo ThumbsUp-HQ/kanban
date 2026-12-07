@@ -1,0 +1,289 @@
+=== 1. Feature Tests (test_sec_mcp_002.py, -W error) ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-mcp-e8983352/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-mcp-e8983352
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 5 items
+
+mcp/tests/agent/test_sec_mcp_002.py::test_case_1_positive_single_and_multi_project_allowed_paths PASSED [ 20%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_2a_multi_project_global_widening_blocked PASSED [ 40%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_2b_boundary_allowlists_block_forbidden_human_keys PASSED [ 60%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_3_workload_jwt_and_human_key_parity PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_4_boundary_limits_and_edge_branches PASSED [100%]
+
+============================== 5 passed in 0.05s ===============================
+
+=== 2. Full MCP Regression Suite + Per-Module Coverage ===
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 14%]
+........................................................................ [ 28%]
+........................................................................ [ 42%]
+........................................................................ [ 57%]
+........................................................................ [ 71%]
+........................................................................ [ 85%]
+................................................../home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-mcp-e8983352/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py:29: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+  gc.collect()
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+...................... [ 99%]
+.                                                                        [100%]
+=============================== warnings summary ===============================
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_mint_enrollment_token_and_list_runners
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-mcp-e8983352/.venv/lib/python3.12/site-packages/fastapi/routing.py:372: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return await dependant.call(**values)
+
+mcp/tests/test_app.py::test_kanban_app_lifespan_and_runtime_bootstrap
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-mcp-e8983352/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:115: UserWarning: A test tried to use socket.getaddrinfo.
+    raise SocketBlockedError("A test tried to use socket.getaddrinfo.")
+
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_schema_cli_full_branches
+  <frozen runpy>:128: RuntimeWarning: 'mcp.cli.main' found in sys.modules after import of package 'mcp.cli', but prior to execution of 'mcp.cli.main'; this may result in unpredictable behaviour
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                                       Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------------------
+mcp/__init__.py                                                8      0      0      0   100%
+mcp/admin/__init__.py                                          1      0      0      0   100%
+mcp/admin/registry.py                                          3      3      0      0     0%   5-13
+mcp/admin/tools/__init__.py                                    3      0      0      0   100%
+mcp/admin/tools/manage_ai_and_agent_runners.py               239     31    146     25    85%   303, 309, 335, 337, 367-379, 388-389, 418-422, 588->600, 589->588, 591->588, 608->613, 658, 660, 662, 673-674, 686-687, 695-696, 733->736, 744-745, 751->753, 754, 764-765, 773-774, 797-798, 802-803
+mcp/admin/tools/manage_custom_fields_and_scripts.py          141      0     86      2    99%   267->266, 441->447
+mcp/admin/tools/manage_cycles_and_modules.py                   2      2      0      0     0%   5-11
+mcp/admin/tools/manage_workflow_interceptors.py              228     11    112      7    95%   154, 178-180, 214->227, 223->227, 225-226, 238-239, 289->304, 337->336, 341->340, 370-371, 579-580
+mcp/app.py                                                    74      0     22      1    99%   61->68
+mcp/auth.py                                                  462     13    148     13    96%   317->334, 325->334, 342->344, 430-434, 481-482, 493->633, 505->511, 512->539, 531-537, 612->614, 614->616, 712->719, 721->750, 741-747, 922->924
+mcp/bench/__init__.py                                          0      0      0      0   100%
+mcp/bench/token_benchmark.py                                  42      1      8      1    96%   73
+mcp/cli/__init__.py                                            3      0      0      0   100%
+mcp/cli/auth.py                                              201      7     50      4    96%   128->123, 233->242, 251-252, 268-269, 295-296, 299
+mcp/cli/main.py                                               24      0      2      0   100%
+mcp/cli/schema_cli.py                                        543     17    264     27    94%   141, 298->304, 338->345, 345->352, 352->exit, 401, 410, 423->405, 425->405, 428->430, 430->432, 432->434, 434->436, 436->exit, 492, 499->505, 506->505, 534, 610->602, 617->623, 633-635, 647->641, 929-931, 939, 997, 1054-1060, 1080
+mcp/context.py                                                40      2      0      0    95%   84-85
+mcp/errors.py                                                 89      0      2      0   100%
+mcp/help.py                                                   50      0     18      0   100%
+mcp/internal_client.py                                       354     12    162      5    97%   158, 188, 248-254, 287->292, 290-291, 603, 700->722
+mcp/lod.py                                                   303      3    198     11    97%   38->45, 209->211, 211->199, 224->223, 240, 244, 246->251, 248->251, 256, 312->315, 333->exit
+mcp/markdown_sections.py                                      73      0     30      2    98%   50->53, 148->150
+mcp/metadata.py                                              114     14     58     11    84%   36, 42, 51, 54-55, 59, 61->56, 63-65, 94->96, 102-103, 150, 177, 194
+mcp/protocol.py                                              699     30    332     21    95%   146->145, 322-323, 325, 330, 332, 335-336, 338, 356-357, 370, 421-422, 555, 612-613, 656, 697->699, 708, 725->730, 748-750, 968->1005, 1075-1080, 1125-1131, 1373->1498, 1385, 1755->1751, 1758, 1796->exit, 1860, 1876->1878
+mcp/registry.py                                               42      0      4      0   100%
+mcp/resolver.py                                               41      1      8      1    96%   69
+mcp/scoping.py                                               337      6    152      6    98%   305, 493, 722, 758, 761, 856
+mcp/settings.py                                               19      0      0      0   100%
+mcp/surfaces/__init__.py                                       0      0      0      0   100%
+mcp/surfaces/admin/__init__.py                                33      0      0      0   100%
+mcp/surfaces/admin/architect_project.py                       97      7     48      5    92%   89, 97-98, 106-115, 123->134, 131-132
+mcp/surfaces/admin/audit_and_purge_object_links.py            72      3     42      4    94%   144, 192, 250->249, 282
+mcp/surfaces/admin/configure_workspace.py                    127      2     78      4    97%   160->164, 213->224, 279-280, 308->311
+mcp/surfaces/admin/destructive_lifecycle.py                   90      0     38      0   100%
+mcp/surfaces/admin/manage_access_policies.py                  91      1     44      1    99%   271
+mcp/surfaces/admin/manage_ai_and_agent_runners.py              3      0      0      0   100%
+mcp/surfaces/admin/manage_auth_cards.py                      141     12     78     11    89%   160-161, 165-166, 187->203, 192-193, 219-220, 230->232, 270-271, 291->294, 314->317, 318->321, 384-385
+mcp/surfaces/admin/manage_custom_fields_and_scripts.py         2      0      0      0   100%
+mcp/surfaces/admin/manage_cycles_and_modules.py              346      4    180     11    97%   228->232, 262->266, 264->263, 299->302, 303->302, 374->385, 455->457, 616->619, 704->706, 807-808, 833-834
+mcp/surfaces/admin/manage_principals_and_groups.py           124      7     52      7    92%   121, 133, 146, 171, 194, 215, 383
+mcp/surfaces/admin/manage_workflow_interceptors.py             3      0      0      0   100%
+mcp/surfaces/admin/override_ticket_provenance.py              99      2     60      2    97%   149, 156
+mcp/surfaces/agent/__init__.py                                26      0      0      0   100%
+mcp/surfaces/agent/add_comment.py                             92      0     38      0   100%
+mcp/surfaces/agent/begin_work.py                             112      8     60      7    91%   107-108, 136, 152, 189, 191, 193, 221
+mcp/surfaces/agent/complete_work.py                          178      3     88      1    98%   150-151, 285
+mcp/surfaces/agent/create_ticket.py                          135      2     66      2    98%   334->341, 364-365
+mcp/surfaces/agent/link_objects.py                           124      3     68      9    94%   203->220, 206, 210->204, 213->204, 222->239, 225, 227, 229->223, 232->223
+mcp/surfaces/agent/proof.py                                    5      0      0      0   100%
+mcp/surfaces/agent/read_ticket.py                            289      7    144     14    95%   130->128, 169->171, 203->206, 208->211, 230->232, 234->236, 236->239, 268, 291->293, 297->306, 329, 336, 345-346, 359->356, 389-390
+mcp/surfaces/agent/search_tickets.py                         213      0    110      0   100%
+mcp/surfaces/agent/transition_ticket.py                      131      1     62      2    98%   145->147, 169
+mcp/surfaces/agent/update_ticket.py                          283     12    182     17    93%   205, 210, 250, 283-284, 321-322, 376->381, 381->386, 398->403, 403->408, 430->465, 442->448, 462, 468->526, 528->569, 580->584, 587->589, 597-600
+mcp/surfaces/agent/workpad.py                                 60     48     28      0    14%   46-76, 84-127
+mcp/surfaces/docs/__init__.py                                 16      0      0      0   100%
+mcp/surfaces/docs/create.py                                  175      3     82      5    97%   109->124, 114->116, 117->110, 128->125, 338-340
+mcp/surfaces/docs/link_knowledge.py                          115      8     42     11    87%   89->93, 93->102, 98->102, 105-106, 136-137, 141-142, 159-160, 161->174, 167->174, 201->215, 203->215, 204->215, 211->204
+mcp/surfaces/docs/manage_stickies.py                         108      0     50      2    99%   133->148, 194->200
+mcp/surfaces/docs/promote_sticky_to_doc.py                    84      5     26      3    93%   70->78, 83->88, 100-101, 106-108
+mcp/surfaces/docs/read_doc.py                                164      9     56      7    92%   97-99, 117->123, 119-120, 128->134, 137->143, 145->150, 180->216, 286-289, 293
+mcp/surfaces/docs/search.py                                  354     10    154     12    95%   173->179, 175-176, 184->191, 197->201, 205-206, 214->219, 221->226, 280, 345->349, 376, 393-394, 466->482, 625->637, 664-665, 676->688
+mcp/surfaces/docs/search_knowledge.py                         70      5     26      2    91%   74-75, 79-81
+mcp/surfaces/docs/update.py                                  389      8    178     13    96%   163->167, 191->197, 202->209, 215->219, 223->229, 234-235, 244->249, 286->301, 398->418, 406->399, 427->432, 429-430, 447->433, 495-496, 548-549
+mcp/surfaces/docs/upsert_doc.py                              128     20     42     10    82%   90-91, 100-102, 146, 157-158, 178->180, 190-193, 244-245, 254, 256, 260-261, 273-274
+mcp/tests/__init__.py                                          0      0      0      0   100%
+mcp/tests/admin/__init__.py                                    0      0      0      0   100%
+mcp/tests/admin/conftest.py                                  113      0      6      1    99%   171->157
+mcp/tests/admin/test_architect_project.py                    182      0      8      1    99%   43->61
+mcp/tests/admin/test_audit_and_purge_links.py                243      5     26      7    96%   37, 72->74, 103->105, 154, 213, 276, 308
+mcp/tests/admin/test_bind_project_repo.py                     95      1     10      5    94%   35->53, 54->56, 56->58, 58->61, 295
+mcp/tests/admin/test_configure_workspace.py                  268      0     12      2    99%   54->72, 460->466
+mcp/tests/admin/test_destructive_lifecycle.py                294      0      6      1    99%   48->66
+mcp/tests/admin/test_manage_access_policies.py               157      4     14      5    95%   50->75, 53, 57, 77, 81
+mcp/tests/admin/test_manage_ai_and_agent_runners.py          213      2      8      4    97%   47->65, 66->68, 69, 71
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py     145      0      0      0   100%
+mcp/tests/admin/test_manage_auth_cards.py                    190      2     10      3    98%   46->64, 66, 70
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py     228      0      0      0   100%
+mcp/tests/admin/test_manage_cycles_and_modules.py            371      2     24      3    99%   49->67, 984, 987
+mcp/tests/admin/test_manage_principals.py                    156      4     14      5    95%   38->63, 41, 45, 65, 69
+mcp/tests/admin/test_manage_workflow_interceptors.py         293      0      0      0   100%
+mcp/tests/admin/test_override_ticket_provenance.py           294      8     52     10    95%   72->74, 103->105, 155, 214, 251, 284, 523, 746, 775, 801
+mcp/tests/agent/__init__.py                                    0      0      0      0   100%
+mcp/tests/agent/conftest.py                                  125      0      6      0   100%
+mcp/tests/agent/test_add_comment.py                          171      0      4      1    99%   32->50
+mcp/tests/agent/test_complete_work.py                         51      0      0      0   100%
+mcp/tests/agent/test_create_ticket.py                        299      0      6      1    99%   30->48
+mcp/tests/agent/test_gate_wait_seam.py                        35      0      2      0   100%
+mcp/tests/agent/test_kan537_low_context.py                   107      0      8      0   100%
+mcp/tests/agent/test_link_objects.py                         167      0      4      1    99%   31->49
+mcp/tests/agent/test_pending_gate_contract.py                 76      0      2      0   100%
+mcp/tests/agent/test_read_ticket.py                          391      2     20      7    98%   51->69, 444->453, 449->445, 454->468, 458->464, 464->455, 469-470
+mcp/tests/agent/test_search_tickets.py                       389      0     12      0   100%
+mcp/tests/agent/test_sec_mcp_001.py                          230      0     20      0   100%
+mcp/tests/agent/test_sec_mcp_002.py                          196      0      8      0   100%
+mcp/tests/agent/test_transition_ticket_gate.py                47      0      2      0   100%
+mcp/tests/agent/test_update_ticket.py                        365      7     34      7    96%   37->55, 84->86, 714, 805, 810, 831, 902-904
+mcp/tests/agent/test_workflow_argument_validation.py         141      0      0      0   100%
+mcp/tests/agent/test_workflow_tools.py                       119      0      4      1    99%   83->101
+mcp/tests/cli/__init__.py                                      0      0      0      0   100%
+mcp/tests/cli/test_kanban_cli_auth_and_io.py                 442      2     12      2    99%   312, 362
+mcp/tests/cli/test_kanban_cli_parity.py                      325      3     32      3    98%   88, 144, 174
+mcp/tests/conftest.py                                         70     13     12      2    77%   47-50, 98-115
+mcp/tests/docs/__init__.py                                     0      0      0      0   100%
+mcp/tests/docs/conftest.py                                    63      0      2      1    98%   109->117
+mcp/tests/docs/test_docs_surfaces_unit.py                    968     37    206     32    94%   176, 240, 432, 435, 483, 560, 637, 645, 655, 669-671, 781, 826, 980, 1003, 1036, 1153, 1226, 1253, 1339, 1454-1456, 1571, 1668, 1712, 1737, 1771, 1778, 1816, 1841, 1856, 1874, 1946, 1969, 1995
+mcp/tests/docs/test_docs_tools.py                            490      1      2      1    99%   63
+mcp/tests/surfaces/__init__.py                                 0      0      0      0   100%
+mcp/tests/surfaces/test_agent_lease_fencing.py                97      0      0      0   100%
+mcp/tests/surfaces/test_mcp_secret_push_protection.py         92      0      0      0   100%
+mcp/tests/test_admin_scope_requirements_all_12.py             23      0      2      0   100%
+mcp/tests/test_app.py                                        200      0     10      1    99%   242->exit
+mcp/tests/test_auth.py                                       335     12     10      3    94%   53, 71-74, 145-146, 350, 411, 538, 541, 564
+mcp/tests/test_connection_scoping.py                         352     11     30      3    94%   158-193, 237->272, 273, 300
+mcp/tests/test_docs_kan18_coverage.py                        113      1      8      1    98%   45
+mcp/tests/test_ephemeral_auth.py                             433      7     28      3    98%   100, 155, 158, 192, 244, 286, 852
+mcp/tests/test_internal_client.py                            143      0     14      1    99%   104->exit
+mcp/tests/test_kan586_stateless_and_catalog.py                75      0      4      0   100%
+mcp/tests/test_key_narrowing.py                               92      4      4      1    93%   36, 54-57
+mcp/tests/test_lod_help.py                                   310      1      8      2    99%   419, 526->530
+mcp/tests/test_markdown_sections.py                           53      0      0      0   100%
+mcp/tests/test_mcp_capability_mask_and_cidr.py               216      4      0      0    98%   245, 296, 299, 393
+mcp/tests/test_mcp_rate_limits.py                             45      1      2      0    98%   40
+mcp/tests/test_metadata.py                                    71      0      0      0   100%
+mcp/tests/test_progressive_disclosure_errors.py              368     10     10      2    97%   115, 163, 209, 256, 307, 373, 561, 598, 679, 751, 752->754
+mcp/tests/test_protocol.py                                   442      0      6      0   100%
+mcp/tests/test_registry_isolation.py                          76      0      0      0   100%
+mcp/tests/test_resolver.py                                    67      1      4      1    97%   46
+mcp/tests/test_schema_budget.py                               27      0      0      0   100%
+mcp/tests/test_smoke.py                                        3      0      0      0   100%
+mcp/tests/test_token_benchmark.py                             36      0      0      0   100%
+mcp/tests/test_validation_canary_token.py                    187      2      2      0    99%   41, 282
+mcp/tests/test_workload_jwt_auth.py                          153      3      8      1    98%   101, 104, 131, 138->141
+mcp/tests/test_yaml_out.py                                    67      0      0      0   100%
+mcp/yaml_out.py                                               82      1     40      1    98%   41
+------------------------------------------------------------------------------------------------------
+TOTAL                                                      21281    494   4702    425    96%
+505 passed, 3 warnings in 48.08s
