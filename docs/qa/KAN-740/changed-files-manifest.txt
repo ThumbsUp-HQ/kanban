@@ -1,0 +1,8 @@
+d5808c6295f46fcd0cf039fd6adffca06913aaf0c9097d85147a3d4b5c7777fd  kanban/api/v1/admin/principals.py
+612e0db98d638d7b086a00f53c0d49f87a6359799285c438eb958d1e745f9f43  kanban/api/v1/admin/rbac.py
+1ba95c38f26ce7ce0a6a984be02ce51a5c5b4c92222a5bf9f3bcbbde439bef27  kanban/tests/api/test_sec_rbac_007.py
+734b97884d1123332c49d18f962d693012f059c84128e379f10d3979c347b192  docs/qa/KAN-740/build-check.txt
+0c394a1d6b614de51b5f1f8ab0b6ee79a1cc970008768038acb2d41393d8f3da  docs/qa/KAN-740/contract-sample.json
+da1f2a5e9303d9783de3a7c990772a0a97ee9e0fde72914c7b4affb75c156c79  docs/qa/KAN-740/git-diff.patch
+b41eda0089d7ab708579d172921bd6df4f873e6158562e012c8dffd59634bbd5  docs/qa/KAN-740/message-to-reality-checker.md
+f5a39dd808eeaf780243c46033b0f07466874baf848060fb52e57a27b9b83821  docs/qa/KAN-740/unit-test-results.txt
