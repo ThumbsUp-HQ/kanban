@@ -1,8 +1,10 @@
 4e082b7e1554ec303518eb9b8d346707a79e03ca5dc1d7941cf7ff20ce4a48b8  kanban/api/v1/schemas/public_share.py
-8276e9b58cf6229cd130dc33c434a3659dcf76ab9c3ef48289eb8f9eb4f05ddf  kanban/services/public_share_service.py
+c85be0fd061efa2b0a7395e7adf1330139c63baa4247fe6c5f3b52d4921808f6  kanban/services/public_share_service.py
 343dde466ef75700d5253ebaddd9eda06123813fad5362c407c54e8152c8c23a  kanban/tests/api/test_sec_pubshr_003.py
 582c0e1ee8638a7b8465286a5e653d004f4bfe31708758bace0f2a8b815ba720  docs/qa/KAN-816/unit-test-results.txt
-cf6bb8ceda9674157f48424db3d0b92b799141c825432e8def64a911cc1e0e9a  docs/qa/KAN-816/build-check.txt
+339343b211c7d3e431a59f11867f5b9cc8c7686c35c2bd3d044e15a1801f01b9  docs/qa/KAN-816/build-check.txt
 1a11d2f68b8e2a1a5299c202a3627a58d3d99b1337e3f9141572b39ed3623506  docs/qa/KAN-816/contract-sample.json
 cb1281f36b1a074cbb0515cb880eeeb54949e5eb926680c92c6a600ab135fad2  docs/qa/KAN-816/message-to-reality-checker.md
 e6b444a8e738def17048b491b9e45c25487b5616623ca742b4641eaba8adde01  docs/qa/KAN-816/git-diff.patch
+cdb0f1a715086c3002bbb7940d7c64d573b59714237ff150208c2ab91e6317c8  docs/qa/KAN-816/api-specialist-review.md
+d457a550467ab5658397d7131765cb7220db56deedd0a4b2a309f291580e692c  docs/qa/KAN-816/ui-specialist-review.md

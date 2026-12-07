@@ -1,5 +1,5 @@
-d68aaa09e8ba757fb8f87af4bb917184d80014c6ac485b16fe9ab51e26093e1f  kanban/auth/oidc/flow.py
-a2f816e3d44e734b2bb1fae252e423f8b15fe9749e5f6d9261ceb27a44030c4b  kanban/auth/identity_service.py
+0936cac80e9e766fcab15225ab6edb553e91daeb6295873a38eed77db512c793  kanban/auth/oidc/flow.py
+de8fb42638af072488b7ed7e92797257b00ba44f755c67f053337469c1dd6d5b  kanban/auth/identity_service.py
 d1b59ccc637e38c04bd56fa39fa9d52c938b0e1c089bd40114fb50cf9273a38f  kanban/auth/ldap/router.py
 693bf878c01225b4e8232dc5e2f68ede3f30e9893167a0c155ef59f110ef4892  kanban/tests/api/test_sec_auth_006.py
 b8c3757aff690051eda45bc6a07f935e8516d5ab9d119ca6f2466279095006c7  docs/qa/KAN-690/git-diff.patch
@@ -8,3 +8,5 @@ b8c3757aff690051eda45bc6a07f935e8516d5ab9d119ca6f2466279095006c7  docs/qa/KAN-69
 0b1a0395c02dbeee766e212b7b1e25d6ed969fa75bf620ded5900ff1f6edce36  docs/qa/KAN-690/build-or-typecheck.txt
 1d65c4b59b6d919e53a2d5f24584381e11789f982f344807f14b1587018938da  docs/qa/KAN-690/contract-sample.json
 8bd7899fd5e9d348c4461f4497a85b04e3f61b5fa91162c294e4b93dc0be6f3a  docs/qa/KAN-690/message-to-reality-checker.md
+e3acd390abef1882fd15f6328dbae4dc131696d9eaaa17723d652b9c0d2af7d9  docs/qa/KAN-690/api-specialist-review.md
+1af7cf4681f070fb09501bdb5bf50333e0814056b728430481d7fb08b88ca5f4  docs/qa/KAN-690/ui-specialist-review.md
