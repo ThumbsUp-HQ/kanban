@@ -12,7 +12,7 @@ async def test_p6_41_harden_email_automerge_and_switch_migration_lifecycle() -> 
     """Verify p6_41 upgrade, ACL/definition hardening, downgrade, and re-upgrade parity."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_41_harden_email_automerge_and_switch")
-        assert prev_rev == "p6_40_harden_security_definer_rpcs"
+        assert prev_rev == "p6_41_session_recheck_readonly"
 
         async def _assert_hardened_state() -> None:
             rows = await harness.fetch(

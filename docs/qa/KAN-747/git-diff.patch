@@ -488,7 +488,7 @@ index 00000000..6589b103
 +"""Remove local_admin email auto-merge and switch email promotion (KAN-747).
 +
 +Revision ID: p6_41_harden_email_automerge_and_switch
-+Revises: p6_40_harden_security_definer_rpcs
++Revises: p6_41_session_recheck_readonly
 +Create Date: 2026-12-07 18:07:11.000000
 +"""
 +
@@ -498,7 +498,7 @@ index 00000000..6589b103
 +
 +# revision identifiers, used by Alembic.
 +revision: str = "p6_41_harden_email_automerge_and_switch"
-+down_revision: str | None = "p6_40_harden_security_definer_rpcs"
++down_revision: str | None = "p6_41_session_recheck_readonly"
 +branch_labels: str | Sequence[str] | None = None
 +depends_on: str | Sequence[str] | None = None
 +
@@ -531,7 +531,7 @@ index 00000000..9eb546a5
 +    """Verify p6_41 upgrade, ACL/definition hardening, downgrade, and re-upgrade parity."""
 +    async with MigrationHarness() as harness:
 +        prev_rev = harness.previous_of("p6_41_harden_email_automerge_and_switch")
-+        assert prev_rev == "p6_40_harden_security_definer_rpcs"
++        assert prev_rev == "p6_41_session_recheck_readonly"
 +
 +        async def _assert_hardened_state() -> None:
 +            rows = await harness.fetch(

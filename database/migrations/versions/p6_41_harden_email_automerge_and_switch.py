@@ -3,7 +3,7 @@
 """Remove local_admin email auto-merge and switch email promotion (KAN-747).
 
 Revision ID: p6_41_harden_email_automerge_and_switch
-Revises: p6_40_harden_security_definer_rpcs
+Revises: p6_41_session_recheck_readonly
 Create Date: 2026-12-07 18:07:11.000000
 """
 
@@ -13,7 +13,7 @@ from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
 revision: str = "p6_41_harden_email_automerge_and_switch"
-down_revision: str | None = "p6_40_harden_security_definer_rpcs"
+down_revision: str | None = "p6_41_session_recheck_readonly"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
