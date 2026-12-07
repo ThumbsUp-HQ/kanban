@@ -1,0 +1,18 @@
+=== KAN-795 Targeted Security Suite ===
+....                                                                     [100%]
+4 passed in 3.43s
+
+=== KAN-795 Full Notifications, Subscriptions & Realtime Regression Suite ===
+........................................................................ [ 66%]
+.....................................                                    [100%]
+109 passed in 88.73s (0:01:28)
+
+=== KAN-795 Branch Coverage Report ===
+Name                                           Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------
+kanban/api/v1/notifications.py                    28      0      0      0   100%
+kanban/api/v1/subscriptions.py                    29      0      0      0   100%
+kanban/services/notifications.py                 181      0     68      2    99%   340->exit, 356->exit
+kanban/tests/realtime/test_sec_rltime_005.py     203      0      8      0   100%
+------------------------------------------------------------------------------------------
+TOTAL                                            441      0     76      2    99%

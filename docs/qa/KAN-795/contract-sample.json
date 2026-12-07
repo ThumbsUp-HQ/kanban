@@ -1,0 +1,48 @@
+{
+  "ticket": "KAN-795",
+  "finding": "SEC-RLTIME-005",
+  "cwe": "CWE-863",
+  "branch": "fix/KAN-795-notifications-subscriptions-scope",
+  "base_commit": "22393015",
+  "exchanges": {
+    "authorized_mark_all_read": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "x-kb-scope-workspace": "<ws2_slug>"
+        },
+        "caller": {
+          "token_scopes": ["session"],
+          "read_only": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {"marked": 2}
+      },
+      "outbox_event": {
+        "topic": "notification.read_all",
+        "workspace_id": "<ws2_id>"
+      }
+    },
+    "rejected_readonly_mutation": {
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/issues/<issue_id>/subscription",
+        "caller": {
+          "token_scopes": ["read"],
+          "read_only": false
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "code": "INSUFFICIENT_SCOPE",
+          "title": "Insufficient Scope",
+          "detail": "Caller token_scopes do not permit write mutations on this endpoint."
+        }
+      }
+    }
+  }
+}

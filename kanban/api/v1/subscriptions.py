@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # Required by FastAPI dependenc
 
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.timing import timing_floor
+from kanban.api.v1.notifications import require_write_scope
 from kanban.api.v1.schemas.notifications import (
     SubscriptionPatch,
     SubscriptionPut,
@@ -21,6 +22,7 @@ from kanban.services import subscriptions as svc
 router = APIRouter(tags=["subscriptions"])
 
 Caller = Annotated[PrincipalContext, Depends(get_principal)]
+WriteCaller = Annotated[PrincipalContext, Depends(require_write_scope)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
@@ -47,7 +49,7 @@ async def get_subscription(
 )
 async def subscribe_issue(
     issue_ref: str,
-    caller: Caller,
+    caller: WriteCaller,
     session: Session,
     body: SubscriptionPut | None = None,
 ) -> SubscriptionResponse:
@@ -65,7 +67,7 @@ async def subscribe_issue(
 async def patch_subscription(
     issue_ref: str,
     body: SubscriptionPatch,
-    caller: Caller,
+    caller: WriteCaller,
     session: Session,
 ) -> SubscriptionResponse:
     """Update the caller's muted event types on an active subscription (VIEW required)."""
@@ -80,7 +82,7 @@ async def patch_subscription(
 )
 async def unsubscribe_issue(
     issue_ref: str,
-    caller: Caller,
+    caller: WriteCaller,
     session: Session,
 ) -> Response:
     """Idempotently unsubscribe the caller from an issue with a tombstone (VIEW required)."""
