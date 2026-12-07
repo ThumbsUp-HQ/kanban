@@ -1,0 +1,50 @@
+{
+  "ticket": "KAN-706",
+  "security_id": "SEC-AUTH-013",
+  "cwe": "CWE-863",
+  "contracts": {
+    "rest_bearer_resolution": {
+      "authorized_personal_api_key": {
+        "endpoint": "GET /api/v1/workspaces",
+        "authorization_prefix": "kb_agt_",
+        "response_status": 200
+      },
+      "ephemeral_token_rejected_on_rest": {
+        "endpoint": "GET /api/v1/workspaces",
+        "authorization_prefix": "kb_agt_eph_",
+        "response_status": 401,
+        "response_body": {
+          "code": "AUTHENTICATION_REQUIRED"
+        },
+        "calls_used_delta": 0
+      },
+      "validation_canary_rejected_on_rest": {
+        "endpoint": "GET /api/v1/workspaces",
+        "authorization_prefix": "kb_agt_val_",
+        "response_status": 401,
+        "response_body": {
+          "code": "AUTHENTICATION_REQUIRED"
+        },
+        "calls_used_delta": 0
+      }
+    },
+    "mcp_gateway_surface_introspection": {
+      "ephemeral_surface_none_rejected": {
+        "token_prefix": "kb_agt_eph_",
+        "surface": null,
+        "result": {
+          "active": false,
+          "reason": "SURFACE_KEY_MISMATCH"
+        }
+      },
+      "validation_surface_none_rejected": {
+        "token_prefix": "kb_agt_val_",
+        "surface": null,
+        "result": {
+          "active": false,
+          "reason": "SURFACE_KEY_MISMATCH"
+        }
+      }
+    }
+  }
+}
