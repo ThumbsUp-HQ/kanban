@@ -72,17 +72,23 @@ class OutboxRelay:
         try:
             async with self._engine.begin() as conn:
                 res = await conn.execute(
-                    text("SELECT status, count(*) as cnt FROM outbox_events GROUP BY status")
+                    text(
+                        "SELECT "
+                        "  count(*) FILTER ("
+                        "    WHERE published_at IS NULL AND dead_lettered_at IS NULL"
+                        "  ) AS pending_count, "
+                        "  count(*) FILTER ("
+                        "    WHERE dead_lettered_at IS NOT NULL"
+                        "  ) AS dead_letter_count "
+                        "FROM outbox_events"
+                    )
                 )
-                for row in res.mappings().all():
-                    s = str(row["status"]).lower()
-                    cnt = int(row["cnt"])
-                    if s in ("pending", "processing"):
-                        pending_count += cnt
-                    elif s in ("failed", "dead_letter", "dead_lettered"):
-                        dead_letter_count += cnt
-        except Exception:
-            logger.debug("Could not count outbox events", exc_info=True)
+                row = res.mappings().first()
+                if row is not None:
+                    pending_count = int(row["pending_count"] or 0)
+                    dead_letter_count = int(row["dead_letter_count"] or 0)
+        except Exception as exc:
+            logger.warning("Could not count outbox events: %s", exc, exc_info=True)
 
         return {
             "outbox_relay_running": self._running,

@@ -100,8 +100,12 @@ class RealtimeBroker(Protocol):
         """Publish an outbox envelope to subscribers."""
         ...
 
-    def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
-        """Subscribe to events matching a topic pattern."""
+    def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
+        """Subscribe to events matching a topic pattern, optionally scoped to workspace_id."""
         ...
 
     async def close(self) -> None:

@@ -13,6 +13,7 @@ from database.outbox.broker import OutboxEnvelope, RealtimeBroker, topic_matches
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from uuid import UUID
 
 logger = logging.getLogger("database.outbox.pg_broker")
 
@@ -30,6 +31,7 @@ class PgNotifyBroker(RealtimeBroker):
         self._listener_conn: asyncpg.Connection | None = None
         self._publisher_conn: asyncpg.Connection | None = None
         self._subscribers: dict[asyncio.Queue[OutboxEnvelope | None], str] = {}
+        self._subscriber_workspaces: dict[asyncio.Queue[OutboxEnvelope | None], UUID | None] = {}
         self._lock = asyncio.Lock()
         self._closed = False
 
@@ -87,6 +89,9 @@ class PgNotifyBroker(RealtimeBroker):
             return
 
         for queue, pattern in list(self._subscribers.items()):
+            target_ws = self._subscriber_workspaces.get(queue)
+            if target_ws is not None and envelope.workspace_id != target_ws:
+                continue
             if topic_matches(pattern, envelope.topic):
                 if queue.full():
                     with contextlib.suppress(asyncio.QueueEmpty):
@@ -107,11 +112,16 @@ class PgNotifyBroker(RealtimeBroker):
         conn = await self._ensure_publisher()
         await conn.execute("SELECT pg_notify($1, $2)", self._channel, wire_json)
 
-    async def subscribe(self, topic_pattern: str = "*") -> AsyncIterator[OutboxEnvelope]:
-        """Subscribe to envelopes matching the topic pattern."""
+    async def subscribe(
+        self,
+        topic_pattern: str = "*",
+        workspace_id: UUID | None = None,
+    ) -> AsyncIterator[OutboxEnvelope]:
+        """Subscribe to envelopes matching topic_pattern and optional workspace_id."""
         await self._ensure_listener()
         queue: asyncio.Queue[OutboxEnvelope | None] = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
         self._subscribers[queue] = topic_pattern
+        self._subscriber_workspaces[queue] = workspace_id
         try:
             while not self._closed:
                 item = await queue.get()
@@ -120,6 +130,7 @@ class PgNotifyBroker(RealtimeBroker):
                 yield item
         finally:
             self._subscribers.pop(queue, None)
+            self._subscriber_workspaces.pop(queue, None)
 
     async def close(self) -> None:
         """Close connections and release subscribers."""
@@ -132,6 +143,7 @@ class PgNotifyBroker(RealtimeBroker):
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(None)
             self._subscribers.clear()
+            self._subscriber_workspaces.clear()
 
             if self._listener_conn is not None and not self._listener_conn.is_closed():
                 try:
