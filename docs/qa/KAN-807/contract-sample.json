@@ -1,0 +1,52 @@
+{
+  "ticket": "KAN-807",
+  "finding_id": "SEC-RLTIME-002",
+  "cwe": "CWE-400",
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "description": "Legitimate /ws subscribe with 3 channels and last_event_id executes O(1) batched authorization and replays only newly subscribed channels.",
+    "subscribe_request": {
+      "op": "subscribe",
+      "req_id": "sub-happy",
+      "channels": ["project:KAN", "issue:KAN-1", "notifications:self"],
+      "last_event_id": "100"
+    },
+    "subscribe_ack": {
+      "type": "subscribe_ack",
+      "req_id": "sub-happy",
+      "channels": ["project:KAN", "issue:KAN-1", "notifications:self"]
+    },
+    "replayed_event": {
+      "channel": "issue:KAN-1",
+      "created_at": "2026-12-07T17:45:00+00:00",
+      "event_id": "101",
+      "object_id": "01a25094-e840-78a6-967d-a52b22e8c552",
+      "payload": {"issue_key": "KAN-1"},
+      "project_id": "01a1dd7a-4aa8-7461-a7bf-250ec82495f3",
+      "topic": "issue.updated",
+      "type": "event",
+      "workspace_id": "01a1dd7a-02ba-7682-b151-001ab2abeb6c"
+    }
+  },
+  "rate_limited_and_batched_enforcement": {
+    "subscribe_rate_limit_rejection": {
+      "trigger": "Exceeding MAX_WS_SUBSCRIBE_PER_WINDOW (10/10s) or MAX_WS_REPLAY_PER_WINDOW (5/10s) on /ws",
+      "response_frame": {
+        "code": "RATE_LIMIT_EXCEEDED",
+        "message": "WebSocket subscribe rate limit exceeded",
+        "req_id": "rep-over-0",
+        "type": "error"
+      },
+      "sql_queries_executed": 0
+    },
+    "repeated_abuse_closure": {
+      "trigger": "Reaching MAX_WS_RATE_LIMIT_STRIKES (5) or MAX_WS_FRAMES_PER_WINDOW (120/10s)",
+      "ws_close_code": 4429,
+      "ws_close_reason": "RATE_LIMIT_EXCEEDED"
+    },
+    "sql_amplification_reduction": {
+      "authorize_event_recipients_33_candidates_sql_count": "<= 4 (constant O(1))",
+      "handle_subscribe_64_channels_plus_40_replayed_events_sql_count": "<= 10 (down from > 1100)"
+    }
+  }
+}

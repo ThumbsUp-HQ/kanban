@@ -14,7 +14,7 @@ from sqlalchemy import text
 from kanban.realtime.rls_filter import (
     NOTIFICATION_TOPICS,
     OutboxEventLike,
-    authorize_event_recipients,
+    authorize_principal_objects,
 )
 
 if TYPE_CHECKING:
@@ -197,7 +197,9 @@ class OutboxReplayer:
         )
         rows: Sequence[RowMapping] = events_res.mappings().all()
 
-        replayed: list[ReplayedEvent] = []
+        candidate_events: list[tuple[ReplayedEvent, uuid.UUID | None]] = []
+        target_ids_to_authorize: list[uuid.UUID] = []
+
         for row in rows:
             row_ws_id = uuid.UUID(str(row["workspace_id"]))
             if row_ws_id != workspace_id:
@@ -218,31 +220,45 @@ class OutboxReplayer:
             if matching_channel is None:
                 continue
 
-            envelope = _SimpleEnvelope(
-                workspace_id=row_ws_id,
-                object_id=row_obj_id,
-                project_id=row_proj_id,
-                topic=row_topic,
-                payload=row_payload,
-            )
-            authorized = await authorize_event_recipients(session, envelope, [principal_id])
-            if principal_id not in authorized:
-                continue
+            target_id = row_obj_id if row_obj_id is not None else row_proj_id
+            if target_id is not None:
+                target_ids_to_authorize.append(target_id)
 
-            replayed.append(
-                ReplayedEvent(
-                    event_id=str(row["seq"]),
-                    channel=matching_channel,
-                    topic=row_topic,
-                    workspace_id=row_ws_id,
-                    project_id=row_proj_id,
-                    object_id=row_obj_id,
-                    payload=row_payload,
-                    created_at=row["created_at"],
+            candidate_events.append(
+                (
+                    ReplayedEvent(
+                        event_id=str(row["seq"]),
+                        channel=matching_channel,
+                        topic=row_topic,
+                        workspace_id=row_ws_id,
+                        project_id=row_proj_id,
+                        object_id=row_obj_id,
+                        payload=row_payload,
+                        created_at=row["created_at"],
+                    ),
+                    target_id,
                 )
             )
 
-        return replayed
+        if not candidate_events:
+            return []
+
+        authorized_targets = (
+            await authorize_principal_objects(
+                session,
+                workspace_id=workspace_id,
+                principal_id=principal_id,
+                object_ids=target_ids_to_authorize,
+            )
+            if target_ids_to_authorize
+            else set()
+        )
+
+        return [
+            event
+            for event, target_id in candidate_events
+            if target_id is None or target_id in authorized_targets
+        ]
 
     async def replay_events(
         self,

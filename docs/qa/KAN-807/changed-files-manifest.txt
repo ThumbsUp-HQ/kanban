@@ -1,0 +1,11 @@
+c35129cb14dc34913a18727f108826fbb6039527b077a52f66a926ffb6309d7f  kanban/api/ws.py
+68b7ff69f209e3caa6029fb82bff4cfc3fe91252f0ee025a30db9887df575250  kanban/realtime/hub.py
+3ede8be079aa953a9fa6fa7ed0f14517e400168522d4383fcf256554361cdbfe  kanban/realtime/replay.py
+8d3f5e4f70b7e5b4d436cdd9682f054e0f3f332203b7b9b15bf262e5091924f5  kanban/realtime/rls_filter.py
+d4970a03d084a05a0f71c37ff2711067b2d236e58a2c2d2c9a0250068bfd5364  kanban/tests/realtime/test_sec_rltime_002.py
+55072a11e5f04a6f7f7542d4446aa3819b9adefbbafd79a3bfe06f56d8f65901  docs/qa/KAN-807/build-check.txt
+55072a11e5f04a6f7f7542d4446aa3819b9adefbbafd79a3bfe06f56d8f65901  docs/qa/KAN-807/build-or-typecheck.txt
+194c43e9951bdde649da4346e9573b5781f4245d8c22b050563805c9e62bd7eb  docs/qa/KAN-807/contract-sample.json
+628d9bdde9349492c2c83b00dee008bbfb3b84b92d0680a8399136d5d68a9bd9  docs/qa/KAN-807/git-diff.patch
+2ace0bf9cc3a080ca6242c8842a1cebb1e4878f1867bf9672bb83702cdd895c6  docs/qa/KAN-807/message-to-reality-checker.md
+128947fe2c22dd1eb70f2b9317884ce1e31461764f881cb4f9cc91211a089936  docs/qa/KAN-807/unit-test-results.txt

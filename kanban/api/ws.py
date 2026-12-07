@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
+from collections import deque
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import urlsplit
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -38,8 +40,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kanban.api.ws")
 
 __all__ = [
+    "MAX_WS_FRAMES_PER_WINDOW",
+    "MAX_WS_RATE_LIMIT_STRIKES",
+    "MAX_WS_REPLAY_PER_WINDOW",
+    "MAX_WS_SUBSCRIBE_PER_WINDOW",
     "WS_CLOSE_FRAME_TOO_LARGE",
     "WS_CLOSE_UNAUTHENTICATED",
+    "WS_RATE_LIMIT_WINDOW_S",
     "PingFrame",
     "PongFrame",
     "SubscribeFrame",
@@ -47,6 +54,38 @@ __all__ = [
     "handle_ws_connection",
     "is_origin_allowed",
 ]
+
+MAX_WS_FRAMES_PER_WINDOW: Final[int] = 120
+MAX_WS_SUBSCRIBE_PER_WINDOW: Final[int] = 10
+MAX_WS_REPLAY_PER_WINDOW: Final[int] = 5
+MAX_WS_RATE_LIMIT_STRIKES: Final[int] = 5
+WS_RATE_LIMIT_WINDOW_S: Final[float] = 10.0
+
+
+class _SlidingWindowRateLimiter:
+    """In-memory per-connection sliding-window rate limiter using monotonic timestamps."""
+
+    def __init__(self, max_events: int, window_seconds: float) -> None:
+        if max_events < 1:
+            msg = "max_events must be >= 1"
+            raise ValueError(msg)
+        if window_seconds <= 0:
+            msg = "window_seconds must be > 0"
+            raise ValueError(msg)
+        self._max_events = max_events
+        self._window_seconds = window_seconds
+        self._timestamps: deque[float] = deque()
+
+    def allow(self, now: float | None = None) -> bool:
+        """Record an event if under cap within window; return False if throttled."""
+        current = time.monotonic() if now is None else now
+        cutoff = current - self._window_seconds
+        while self._timestamps and self._timestamps[0] <= cutoff:
+            self._timestamps.popleft()
+        if len(self._timestamps) >= self._max_events:
+            return False
+        self._timestamps.append(current)
+        return True
 
 
 class PingFrame(BaseModel):
@@ -227,6 +266,13 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
 
     await websocket.accept()
 
+    frame_limiter = _SlidingWindowRateLimiter(MAX_WS_FRAMES_PER_WINDOW, WS_RATE_LIMIT_WINDOW_S)
+    subscribe_limiter = _SlidingWindowRateLimiter(
+        MAX_WS_SUBSCRIBE_PER_WINDOW, WS_RATE_LIMIT_WINDOW_S
+    )
+    replay_limiter = _SlidingWindowRateLimiter(MAX_WS_REPLAY_PER_WINDOW, WS_RATE_LIMIT_WINDOW_S)
+    rate_limit_strikes = 0
+
     try:
         while True:
             message = await websocket.receive()
@@ -241,6 +287,10 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
             )
             if len(raw_bytes) > MAX_INBOUND_FRAME_BYTES:
                 await websocket.close(code=WS_CLOSE_FRAME_TOO_LARGE, reason="FRAME_TOO_LARGE")
+                break
+
+            if not frame_limiter.allow():
+                await websocket.close(code=WS_CLOSE_CONNECTION_LIMIT, reason="RATE_LIMIT_EXCEEDED")
                 break
 
             if text_payload is None:
@@ -270,6 +320,28 @@ async def handle_ws_connection(websocket: WebSocket) -> None:  # noqa: C901, PLR
                             "code": "INVALID_FRAME",
                             "message": str(err),
                             "req_id": str(data.get("req_id", "")),
+                            "type": "error",
+                        }
+                    )
+                    continue
+
+                allowed_sub = subscribe_limiter.allow()
+                allowed_replay = (
+                    replay_limiter.allow() if sub_frame.last_event_id is not None else True
+                )
+                if not allowed_sub or not allowed_replay:
+                    rate_limit_strikes += 1
+                    if rate_limit_strikes >= MAX_WS_RATE_LIMIT_STRIKES:
+                        await websocket.close(
+                            code=WS_CLOSE_CONNECTION_LIMIT,
+                            reason="RATE_LIMIT_EXCEEDED",
+                        )
+                        break
+                    await conn.send_json(
+                        {
+                            "code": "RATE_LIMIT_EXCEEDED",
+                            "message": "WebSocket subscribe rate limit exceeded",
+                            "req_id": sub_frame.req_id,
                             "type": "error",
                         }
                     )
