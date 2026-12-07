@@ -1,0 +1,1 @@
+N/A - Non-UI / Non-API Internal Ticket (pure multi-container agent-runtime least-privilege credential scoping, read-only git_mirrors_data mount, and egress allowlist policy hardening with zero REST/WebSocket/MCP schema changes).
