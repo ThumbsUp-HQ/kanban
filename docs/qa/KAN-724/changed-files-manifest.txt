@@ -1,0 +1,10 @@
+870e2d6a34d59eee79d5544c5f47b05f1813fd9b68ce6d5e177a4025dead4fd7  kanban/logging.py
+031008fa6eb900e74ec411adf09741154f39e67f1444b781e0a7e781ead6d5b9  kanban/security/scrubber.py
+9f4936103e6d083bdec6d862d9057f83d9da2838521becf01758c291dc1c8ed7  kanban/tests/security/test_sec_perim_001.py
+2203fe301f4279c836460da39cbae1407c2f80b15313410c102f98f920af420b  docs/qa/KAN-724/git-diff.patch
+b432e2104c4e9e637753e0fb5b096e9ede0bb820e20d9e18e91e546282203bf1  docs/qa/KAN-724/unit-test-results.txt
+d477f3bc5fbcf165f51e7e0104ca58546b0721918e48ff3bd882d69ff296a25e  docs/qa/KAN-724/build-check.txt
+d477f3bc5fbcf165f51e7e0104ca58546b0721918e48ff3bd882d69ff296a25e  docs/qa/KAN-724/build-or-typecheck.txt
+32027b27593a182926d2019ec4587df19f722a6e6e61a0fc461332ac838b9965  docs/qa/KAN-724/ui-specialist-review.md
+33480a3f68205fba3c9ed632b4dea01988d2355122fafd8429530bea4f0413d5  docs/qa/KAN-724/api-specialist-review.md
+e130ab811f7da76c408314c6646b6cb2103e6f880e3a66ec8239fe9757d87f30  docs/qa/KAN-724/message-to-reality-checker.md

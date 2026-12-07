@@ -23,7 +23,14 @@ from kanban.api.request_id import (
     reset_log_user,
     set_log_user,
 )
-from kanban.security.scrubber import scrub_text
+from kanban.security.scrubber import (
+    _RE_BASIC_AUTH,
+    _RE_COOKIE_HEADER,
+    _RE_COOKIE_KV,
+    _RE_SIGNED_URL_SECRET,
+    _replace_signed_url_secret,
+    scrub_text,
+)
 
 if TYPE_CHECKING:
     from typing import TextIO
@@ -64,6 +71,9 @@ _RE_ANSI_OSC: Final[re.Pattern[str]] = re.compile(r"\x1b\].*?(?:\x07|\x1b\\)")
 _RE_ANSI_CSI_1: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _RE_ANSI_CSI_2: Final[re.Pattern[str]] = re.compile(r"\x9b[0-?]*[ -/]*[@-~]")
 _RE_BIDI_SPOOF: Final[re.Pattern[str]] = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+_RE_NON_NEWLINE_CONTROL: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]"
+)
 _RE_C0_C1_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 # Credential scrubbing patterns for log entries
@@ -76,12 +86,23 @@ _RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
 _RE_COOKIES: Final[re.Pattern[str]] = re.compile(
     r"\b(__Host-kb_session|kb_session|kb_csrf)=(?!\[REDACTED:)([^;\s&]+)"
 )
+_RE_COOKIE_HEADER_PAIRS: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b((?:Set-Cookie|Cookie)\s*:\s*)([^;\r\n]+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^;\s\r\n]+)?)*)"
+)
+_RE_COOKIE_PAIR_VALUE: Final[re.Pattern[str]] = re.compile(
+    r"\b([A-Za-z0-9_!#$%&'*+.^`|~-]+)=(?!\[REDACTED:)([^;\s\"']+)"
+)
+_COOKIE_ATTR_NAMES: Final[frozenset[str]] = frozenset(
+    {"path", "domain", "expires", "max-age", "samesite", "partitioned"}
+)
 _RE_DSN_PASSWORD: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:]+:)(?!\[REDACTED:)([^@\s]+)(@)"
 )
 _RE_KV_SECRETS: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(password|client_secret|secret)\s*([=:]\s*(?:\\*['\"])?)"
-    r"(?!\[REDACTED:)([^;'\"\s,]+)((?:\\*['\"])?)"
+    r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|"
+    r"access_token|refresh_token|auth_token|private_key))"
+    r"((?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?)"
+    r"(?!\[REDACTED:)([^;'\"\s,}]+)((?:\\*['\"])?)"
 )
 _RE_HTTP_STATUS_IN_ACCESS_LOG: Final[re.Pattern[str]] = re.compile(r'"\s+([1-5]\d\d)\b')
 
@@ -169,6 +190,20 @@ def extract_http_status_code(record: logging.LogRecord) -> int | None:
     return None
 
 
+def _redact_cookie_header_pairs(match: re.Match[str]) -> str:
+    """Redact cookie values in mid-line Cookie/Set-Cookie headers without eating attrs."""
+    prefix = match.group(1)
+    body = match.group(2)
+
+    def _mask_pair(pair_match: re.Match[str]) -> str:
+        name = pair_match.group(1)
+        if name.lower() in _COOKIE_ATTR_NAMES:
+            return pair_match.group(0)
+        return f"{name}=[REDACTED:COOKIE]"
+
+    return f"{prefix}{_RE_COOKIE_PAIR_VALUE.sub(_mask_pair, body)}"
+
+
 def scrub_log_secrets(text: str) -> str:
     """Scrub sensitive credentials, tokens, session cookies, and database DSN passwords."""
     if not text:
@@ -183,20 +218,29 @@ def scrub_log_secrets(text: str) -> str:
     # Redact PostgreSQL DSN credentials before generic URI scrubber
     text = _RE_DSN_PASSWORD.sub(r"\g<1>[REDACTED:PASSWORD]\g<3>", text)
 
-    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, PEM)
+    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, shr_*, PEM)
     text = scrub_text(text)
 
-    # Redact session cookies
-    text = _RE_COOKIES.sub(r"\g<1>=[REDACTED:COOKIE]", text)
+    # Redact HTTP Basic credentials and signed URL query secrets
+    text = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", text)
+    text = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, text)
 
-    # Redact key-value password and secret assignments
+    # Redact session and generic HTTP Cookie / Set-Cookie values
+    text = _RE_COOKIES.sub(r"\g<1>=[REDACTED:COOKIE]", text)
+    text = _RE_COOKIE_KV.sub(r"\g<1>=[REDACTED:COOKIE]", text)
+    text = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", text)
+    text = _RE_COOKIE_HEADER_PAIRS.sub(_redact_cookie_header_pairs, text)
+
+    # Redact key-value password and secret assignments (including compound snake_case keys)
     return _RE_KV_SECRETS.sub(r"\g<1>\g<2>[REDACTED:SECRET]\g<4>", text)
 
 
 def sanitize_log_text(text: str) -> str:
     """Sanitize log text against injection, lone surrogates, ANSI, and secrets.
 
-    Ensures no user input can forge a new log line or break terminal escape sequences.
+    Ensures no user input can forge a new log line or break terminal escape sequences,
+    while running secret scrubbing prior to newline escaping so truncated multiline PEM
+    private keys are redacted in full.
     """
     if not text:
         return text
@@ -214,14 +258,18 @@ def sanitize_log_text(text: str) -> str:
     # 4. Strip BiDi and zero-width direction overrides
     text = _RE_BIDI_SPOOF.sub("", text)
 
-    # 5. Escape raw line breaks and tabs to prevent multi-line log forging
+    # 5. Strip non-newline control characters before scrubbing so PEM newlines stay intact
+    text = _RE_NON_NEWLINE_CONTROL.sub("", text)
+
+    # 6. Redact sensitive credentials while multiline structure (e.g. PEM bodies) is intact
+    text = scrub_log_secrets(text)
+
+    # 7. Escape raw line breaks and tabs to prevent multi-line log forging
     text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
     text = text.replace("\u0085", "\\n").replace("\u2028", "\\n").replace("\u2029", "\\n")
 
-    # 6. Strip remaining C0/C1 control characters
+    # 8. Strip remaining C0/C1 control characters and ensure idempotent scrubbing
     text = _RE_C0_C1_CONTROL.sub("", text)
-
-    # 7. Redact sensitive credentials
     return scrub_log_secrets(text)
 
 
