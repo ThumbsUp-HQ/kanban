@@ -22,6 +22,17 @@ MAX_JSON_KEYS: Final[int] = 5000
 _ICON_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"^/api/v1/(?:(?:workspaces|projects)/[^/]+/icon|auth/me/avatar)$"
 )
+_LARGE_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"^/api/v1/(?:"
+    r"(?:projects|issues)/[^/]+/attachments"
+    r"|attachments/upload"
+    r"|admin/imports/(?:plane|jira|github|linear)"
+    r"|admin/import/plane/(?:preview|execute)"
+    r")$"
+)
+_JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
+    {"application/json", "text/json", "application/x-json"}
+)
 
 SURROGATE_MIN: Final[int] = 0xD800
 SURROGATE_MAX: Final[int] = 0xDFFF
@@ -104,13 +115,24 @@ class JsonSyntaxLimitError(JsonLimitError):
         )
 
 
+class InvalidHeaderLimitError(JsonLimitError):
+    """Request headers are malformed or conflicting (e.g. duplicate Content-Type)."""
+
+    def __init__(self, detail: str) -> None:
+        """Initialize 400 Invalid Header error."""
+        super().__init__(
+            code="INVALID_HEADER",
+            title="Invalid Request Header",
+            status=400,
+            detail=detail,
+        )
+
+
 def is_large_upload_path(path: str) -> bool:
-    """Check if request path matches large attachment or import upload routes."""
-    return (
-        "/attachments" in path
-        or "/imports" in path
-        or path.startswith(("/api/v1/attachments", "/api/v1/admin/imports"))
-    )
+    """Check if request path matches anchored attachment or import upload routes."""
+    if ".." in path.split("/"):
+        return False
+    return _LARGE_UPLOAD_PATH_RE.match(path) is not None
 
 
 def is_icon_upload_path(path: str) -> bool:
@@ -226,6 +248,109 @@ def _make_problem_response(exc: JsonLimitError) -> Response:
     )
 
 
+def _scan_text_for_surrogates(text: str, msg: str) -> None:
+    """Raise JsonSurrogateLimitError if text contains any UTF-16 lone surrogate."""
+    for ch in text:
+        if SURROGATE_MIN <= ord(ch) <= SURROGATE_MAX:
+            raise JsonSurrogateLimitError(msg)
+
+
+def _decode_utf8_no_surrogates(raw_body: bytes) -> str:
+    """Decode UTF-8 bytes and reject any raw or malformed UTF-8 lone surrogates."""
+    try:
+        decoded = raw_body.decode("utf-8", errors="surrogatepass")
+    except UnicodeDecodeError as err:
+        decode_msg = f"Request body is not valid UTF-8: {err}"
+        raise JsonSyntaxLimitError(decode_msg) from err
+
+    _scan_text_for_surrogates(
+        decoded,
+        "JSON payload contains forbidden UTF-16 lone surrogate character",
+    )
+    return decoded
+
+
+def _parse_and_validate_json(decoded_text: str) -> None:
+    """Verify JSON nesting depth, raw object key count (including duplicates), and surrogates."""
+    if not _scan_json_depth_iterative(decoded_text):
+        depth_err_msg = f"JSON nesting depth exceeds maximum allowed depth of {MAX_JSON_DEPTH}"
+        raise JsonDepthLimitError(depth_err_msg)
+
+    raw_key_count = 0
+
+    def _counting_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal raw_key_count
+        raw_key_count += len(pairs)
+        if raw_key_count > MAX_JSON_KEYS:
+            keys_msg = f"JSON object key count ({raw_key_count}) exceeds maximum ({MAX_JSON_KEYS})"
+            raise JsonKeysLimitError(keys_msg)
+        for k, _ in pairs:
+            _scan_text_for_surrogates(
+                k,
+                "JSON key contains forbidden UTF-16 lone surrogate character",
+            )
+        return dict(pairs)
+
+    try:
+        parsed_data = json.loads(decoded_text, object_pairs_hook=_counting_pairs_hook)
+    except JsonLimitError:
+        raise
+    except (json.JSONDecodeError, ValueError) as err:
+        parse_msg = f"Failed to parse JSON request body: {err}"
+        raise JsonSyntaxLimitError(parse_msg) from err
+
+    _validate_json_structure_iterative(parsed_data)
+
+
+def _make_replay_receive(raw_body: bytes, receive: Receive) -> Receive:
+    """Build an ASGI receive callable replaying raw_body once before delegating."""
+    body_sent = False
+
+    async def replay_receive() -> Message:
+        nonlocal body_sent
+        if not body_sent:
+            body_sent = True
+            return {"type": "http.request", "body": raw_body, "more_body": False}
+        return await receive()
+
+    return replay_receive
+
+
+def _make_first_message_replay_receive(first_msg: Message, receive: Receive) -> Receive:
+    """Build an ASGI receive callable replaying a single non-request message first."""
+    first_consumed = False
+
+    async def passthrough_first_receive() -> Message:
+        nonlocal first_consumed
+        if not first_consumed:
+            first_consumed = True
+            return first_msg
+        return await receive()
+
+    return passthrough_first_receive
+
+
+def _extract_request_headers(scope: Scope) -> tuple[str, int | None]:
+    """Extract first Content-Type and Content-Length, rejecting duplicate Content-Type."""
+    content_type = ""
+    content_type_count = 0
+    content_length: int | None = None
+    for raw_k, raw_v in scope.get("headers", []):
+        k_lower = raw_k.lower()
+        if k_lower == b"content-type":
+            content_type_count += 1
+            if content_type_count > 1:
+                dup_msg = "Duplicate Content-Type headers are not permitted"
+                raise InvalidHeaderLimitError(dup_msg)
+            content_type = raw_v.decode("latin1", errors="replace").strip().lower()
+        elif k_lower == b"content-length":
+            try:
+                content_length = int(raw_v.decode("ascii").strip())
+            except ValueError:
+                content_length = None
+    return content_type, content_length
+
+
 class JsonLimitsMiddleware:
     """Pure ASGI middleware enforcing streaming body size caps and JSON structural bounds."""
 
@@ -233,7 +358,40 @@ class JsonLimitsMiddleware:
         """Initialize middleware wrapping next ASGI application."""
         self.app = app
 
-    async def __call__(  # noqa: C901, PLR0911, PLR0912, PLR0915
+    async def _handle_streaming_non_json(
+        self, scope: Scope, receive: Receive, send: Send, max_bytes: int
+    ) -> None:
+        """Stream explicit non-JSON bodies with byte cap and response-started guard."""
+        bytes_received = 0
+        response_started = False
+
+        async def limited_streaming_receive() -> Message:
+            nonlocal bytes_received
+            msg = await receive()
+            if msg["type"] == "http.request":
+                chunk = msg.get("body", b"")
+                bytes_received += len(chunk)
+                if bytes_received > max_bytes:
+                    stream_msg = (
+                        f"Streaming request body exceeded maximum limit of {max_bytes} bytes"
+                    )
+                    raise PayloadTooLargeLimitError(stream_msg)
+            return msg
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_streaming_receive, guarded_send)
+        except PayloadTooLargeLimitError as err:
+            if not response_started:
+                resp = _make_problem_response(err)
+                await resp(scope, receive, send)
+
+    async def __call__(  # noqa: C901, PLR0911
         self, scope: Scope, receive: Receive, send: Send
     ) -> None:
         """Process ASGI HTTP request enforcing size, depth, keys, and surrogate limits."""
@@ -244,17 +402,12 @@ class JsonLimitsMiddleware:
         path = scope.get("path", "")
         max_bytes = max_body_bytes_for_path(path)
 
-        content_type = ""
-        content_length: int | None = None
-        for raw_k, raw_v in scope.get("headers", []):
-            k_lower = raw_k.lower()
-            if k_lower == b"content-type":
-                content_type = raw_v.decode("latin1", errors="replace").strip().lower()
-            elif k_lower == b"content-length":
-                try:
-                    content_length = int(raw_v.decode("ascii").strip())
-                except ValueError:
-                    content_length = None
+        try:
+            content_type, content_length = _extract_request_headers(scope)
+        except JsonLimitError as err:
+            resp = _make_problem_response(err)
+            await resp(scope, receive, send)
+            return
 
         if content_length is not None and content_length > max_bytes:
             cl_err_msg = (
@@ -265,29 +418,16 @@ class JsonLimitsMiddleware:
             return
 
         media_type = content_type.split(";")[0].strip()
-        is_json = media_type == "application/json" or media_type.endswith("+json")
+        is_json = media_type in _JSON_MEDIA_TYPES or media_type.endswith("+json")
+        is_missing_ct_api = (
+            not media_type
+            and path.startswith(("/api/", "/mcp/"))
+            and not is_large_upload_path(path)
+            and not is_icon_upload_path(path)
+        )
 
-        if not is_json:
-            bytes_received = 0
-
-            async def limited_streaming_receive() -> Message:
-                nonlocal bytes_received
-                msg = await receive()
-                if msg["type"] == "http.request":
-                    chunk = msg.get("body", b"")
-                    bytes_received += len(chunk)
-                    if bytes_received > max_bytes:
-                        stream_msg = (
-                            f"Streaming request body exceeded maximum limit of {max_bytes} bytes"
-                        )
-                        raise PayloadTooLargeLimitError(stream_msg)
-                return msg
-
-            try:
-                await self.app(scope, limited_streaming_receive, send)
-            except PayloadTooLargeLimitError as err:
-                resp = _make_problem_response(err)
-                await resp(scope, receive, send)
+        if not is_json and not is_missing_ct_api:
+            await self._handle_streaming_non_json(scope, receive, send, max_bytes)
             return
 
         chunks: list[bytes] = []
@@ -297,7 +437,10 @@ class JsonLimitsMiddleware:
         while more_body:
             msg = await receive()
             if msg["type"] != "http.request":
-                await self.app(scope, receive, send)
+                if chunks:
+                    # Client disconnected mid-body: abort cleanly without forwarding partial JSON.
+                    return
+                await self.app(scope, _make_first_message_replay_receive(msg, receive), send)
                 return
 
             chunk = msg.get("body", b"")
@@ -314,61 +457,18 @@ class JsonLimitsMiddleware:
         raw_body = b"".join(chunks)
 
         if not raw_body.strip():
-            body_sent = False
-
-            async def empty_receive() -> Message:
-                nonlocal body_sent
-                if not body_sent:
-                    body_sent = True
-                    return {"type": "http.request", "body": raw_body, "more_body": False}
-                return await receive()
-
-            await self.app(scope, empty_receive, send)
+            await self.app(scope, _make_replay_receive(raw_body, receive), send)
             return
 
         try:
-            decoded_text = raw_body.decode("utf-8", errors="surrogatepass")
-        except UnicodeDecodeError as err:
-            decode_msg = f"Request body is not valid UTF-8: {err}"
-            resp = _make_problem_response(JsonSyntaxLimitError(decode_msg))
-            await resp(scope, receive, send)
-            return
-
-        for ch in decoded_text:
-            if SURROGATE_MIN <= ord(ch) <= SURROGATE_MAX:
-                surr_msg = "JSON payload contains forbidden UTF-16 lone surrogate character"
-                resp = _make_problem_response(JsonSurrogateLimitError(surr_msg))
-                await resp(scope, receive, send)
-                return
-
-        if not _scan_json_depth_iterative(decoded_text):
-            depth_err_msg = f"JSON nesting depth exceeds maximum allowed depth of {MAX_JSON_DEPTH}"
-            resp = _make_problem_response(JsonDepthLimitError(depth_err_msg))
-            await resp(scope, receive, send)
-            return
-
-        try:
-            parsed_data = json.loads(decoded_text)
-        except (json.JSONDecodeError, ValueError) as err:
-            parse_msg = f"Failed to parse JSON request body: {err}"
-            resp = _make_problem_response(JsonSyntaxLimitError(parse_msg))
-            await resp(scope, receive, send)
-            return
-
-        try:
-            _validate_json_structure_iterative(parsed_data)
+            decoded_text = _decode_utf8_no_surrogates(raw_body)
+            stripped_text = decoded_text.lstrip()
+            looks_json = is_json or stripped_text.startswith(("{", "[", '"'))
+            if looks_json:
+                _parse_and_validate_json(decoded_text)
         except JsonLimitError as err:
             resp = _make_problem_response(err)
             await resp(scope, receive, send)
             return
 
-        body_sent = False
-
-        async def validated_receive() -> Message:
-            nonlocal body_sent
-            if not body_sent:
-                body_sent = True
-                return {"type": "http.request", "body": raw_body, "more_body": False}
-            return await receive()
-
-        await self.app(scope, validated_receive, send)
+        await self.app(scope, _make_replay_receive(raw_body, receive), send)
