@@ -1,0 +1,6 @@
+a157c2e0f205001e6c7b7c3655d317de2bbf0e6b85ec802f61c1768974616de7  kanban/workflows/transcripts.py
+ed154314a0c5fb1b0d33fdd2cd66d41ab1252338507fe51097741d8fee51218c  kanban/tests/workflows/test_sec_sndbx_006.py
+a117b8cff5830d5cf0f124daad99847d71b221786bcd35c883b1d5d27cd0a2b2  docs/qa/KAN-757/build-check.txt
+077a3cebcd02b46bfa5e1a559fc0efa2c5c66227463f8ed7aefc0b5d9b62eb61  docs/qa/KAN-757/unit-test-results.txt
+a1952c00aa5958a9f58f2aaffc3ce5bc4f38fee413dd6701130fd16782511c1e  docs/qa/KAN-757/message-to-reality-checker.md
+2d653cda820df4c07fa28e28ec12cfdfa0cc3e6ea8ec30e5c5be0e01d9f7b04f  docs/qa/KAN-757/git-diff.patch

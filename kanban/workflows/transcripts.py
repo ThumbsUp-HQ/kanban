@@ -5,21 +5,30 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid  # noqa: TC003
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from database.models.issues import Issue
 from database.models.spine import ObjectRecord
-from database.models.workflow import WorkflowGateTranscript, WorkflowTransitionExecution
+from database.models.workflow import (
+    WorkflowGateTranscript,
+    WorkflowHookInvocation,
+    WorkflowTransitionExecution,
+)
 from kanban.api.problems import not_found
 from kanban.api.timing import load_or_404
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.security.scrubber import scrub_transcript_payload
 from kanban.services.issue_keys import resolve_issue_ref
-from kanban.workflows.transcript_collector import TranscriptCollector
+from kanban.workflows.transcript_collector import (
+    MAX_HARNESS_METADATA_BYTES,
+    MAX_SERIALIZED_ARRAY_BYTES,
+    TranscriptCollector,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -113,6 +122,82 @@ def build_transcript_ui_link(execution_id: uuid.UUID | str) -> str:
     return f"?gateTranscript={execution_id}"
 
 
+_REDACTED_TOOL_PREVIEW_CHARS: Final[int] = 512
+
+
+def _json_byte_len(val: object) -> int:
+    return len(json.dumps(val, ensure_ascii=False, default=str).encode("utf-8"))
+
+
+def _compact_single_entry(entry: dict[str, Any], *, is_tool: bool) -> dict[str, Any]:
+    """Shrink oversized individual transcript entries to preserve DB size limits."""
+    compacted = dict(entry)
+    text_key = "output_preview" if is_tool else "content"
+    raw_text = compacted.get(text_key)
+    if isinstance(raw_text, str) and len(raw_text) > _REDACTED_TOOL_PREVIEW_CHARS:
+        compacted[text_key] = raw_text[:_REDACTED_TOOL_PREVIEW_CHARS] + "\n...[truncated]"
+        compacted["truncated"] = True
+    if is_tool and _json_byte_len(compacted) > MAX_SERIALIZED_ARRAY_BYTES:
+        compacted["args_redacted"] = {"truncated": True}
+        compacted["truncated"] = True
+    elif not is_tool and _json_byte_len(compacted) > MAX_SERIALIZED_ARRAY_BYTES:
+        compacted.pop("metadata", None)
+        compacted["truncated"] = True
+    return compacted
+
+
+def _bound_transcript_payloads(
+    raw_meta: object,
+    raw_msgs: object,
+    raw_tools: object,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Enforce DB JSONB byte caps on harness_metadata, messages_json, and tool_calls_json."""
+    meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    msgs: list[dict[str, Any]] = (
+        [dict(m) for m in raw_msgs if isinstance(m, dict)] if isinstance(raw_msgs, list) else []
+    )
+    tools: list[dict[str, Any]] = (
+        [dict(t) for t in raw_tools if isinstance(t, dict)] if isinstance(raw_tools, list) else []
+    )
+
+    while len(msgs) > 1 and _json_byte_len(msgs) > MAX_SERIALIZED_ARRAY_BYTES:
+        msgs.pop(0)
+        meta["messages_truncated"] = True
+    if len(msgs) == 1 and _json_byte_len(msgs) > MAX_SERIALIZED_ARRAY_BYTES:
+        msgs[0] = _compact_single_entry(msgs[0], is_tool=False)
+        if _json_byte_len(msgs) > MAX_SERIALIZED_ARRAY_BYTES:
+            msgs = [
+                {
+                    "role": msgs[0].get("role", "system"),
+                    "content": "...[truncated]",
+                    "truncated": True,
+                }
+            ]
+        meta["messages_truncated"] = True
+
+    if _json_byte_len(tools) > MAX_SERIALIZED_ARRAY_BYTES:
+        tools = [_compact_single_entry(t, is_tool=True) for t in tools]
+        meta["tool_previews_compacted"] = True
+    while len(tools) > 1 and _json_byte_len(tools) > MAX_SERIALIZED_ARRAY_BYTES:
+        tools.pop(0)
+        meta["tool_calls_truncated"] = True
+    if len(tools) == 1 and _json_byte_len(tools) > MAX_SERIALIZED_ARRAY_BYTES:
+        tools[0] = _compact_single_entry(tools[0], is_tool=True)
+        if _json_byte_len(tools) > MAX_SERIALIZED_ARRAY_BYTES:
+            tools = [{"tool_name": tools[0].get("tool_name", "unknown"), "truncated": True}]
+        meta["tool_calls_truncated"] = True
+
+    if _json_byte_len(meta) > MAX_HARNESS_METADATA_BYTES:
+        trunc_flags = {
+            k: bool(meta[k])
+            for k in ("messages_truncated", "tool_calls_truncated", "tool_previews_compacted")
+            if meta.get(k)
+        }
+        meta = {"truncated": True, **trunc_flags}
+
+    return meta, msgs, tools
+
+
 async def persist_gate_transcript(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -143,30 +228,47 @@ async def persist_gate_transcript(  # noqa: PLR0913
             verdict_nonce=verdict_nonce,
         )
 
-    scrubbed_meta = scrub_transcript_payload(
-        data.get("harness_metadata") or {},
-        ephemeral_token=ephemeral_token,
-        verdict_nonce=verdict_nonce,
-    )
-    scrubbed_msgs = scrub_transcript_payload(
-        data.get("messages_json") or [],
-        ephemeral_token=ephemeral_token,
-        verdict_nonce=verdict_nonce,
-    )
-    scrubbed_tools = scrub_transcript_payload(
-        data.get("tool_calls_json") or [],
-        ephemeral_token=ephemeral_token,
-        verdict_nonce=verdict_nonce,
+    scrubbed_meta, scrubbed_msgs, scrubbed_tools = _bound_transcript_payloads(
+        scrub_transcript_payload(
+            data.get("harness_metadata") or {},
+            ephemeral_token=ephemeral_token,
+            verdict_nonce=verdict_nonce,
+        ),
+        scrub_transcript_payload(
+            data.get("messages_json") or [],
+            ephemeral_token=ephemeral_token,
+            verdict_nonce=verdict_nonce,
+        ),
+        scrub_transcript_payload(
+            data.get("tool_calls_json") or [],
+            ephemeral_token=ephemeral_token,
+            verdict_nonce=verdict_nonce,
+        ),
     )
 
     existing: WorkflowGateTranscript | None = None
     if invocation_id is not None:
+        inv_res = await session.execute(
+            select(WorkflowHookInvocation).where(WorkflowHookInvocation.id == invocation_id)
+        )
+        inv_row = inv_res.scalar_one_or_none()
+        if inv_row is not None and (
+            inv_row.workspace_id != workspace_id or inv_row.execution_id != execution_id
+        ):
+            not_found()
+
         res = await session.execute(
             select(WorkflowGateTranscript).where(
-                WorkflowGateTranscript.invocation_id == invocation_id
+                WorkflowGateTranscript.workspace_id == workspace_id,
+                WorkflowGateTranscript.execution_id == execution_id,
+                WorkflowGateTranscript.invocation_id == invocation_id,
             )
         )
         existing = res.scalar_one_or_none()
+        if existing is not None and (
+            existing.issue_id != issue_id or existing.project_id != project_id
+        ):
+            not_found()
 
     if existing is not None:
         existing.hook_id = hook_id
@@ -184,9 +286,9 @@ async def persist_gate_transcript(  # noqa: PLR0913
         existing.turn_count = int(data.get("turn_count", len(scrubbed_msgs)))
         existing.tool_call_count = int(data.get("tool_call_count", len(scrubbed_tools)))
         existing.duration_ms = data.get("duration_ms")
-        existing.harness_metadata = scrubbed_meta if isinstance(scrubbed_meta, dict) else {}
-        existing.messages_json = scrubbed_msgs if isinstance(scrubbed_msgs, list) else []
-        existing.tool_calls_json = scrubbed_tools if isinstance(scrubbed_tools, list) else []
+        existing.harness_metadata = scrubbed_meta
+        existing.messages_json = scrubbed_msgs
+        existing.tool_calls_json = scrubbed_tools
         existing.transcript_sha256 = data.get("transcript_sha256")
         existing.completed_at = data.get("completed_at")
         await session.flush()
@@ -213,9 +315,9 @@ async def persist_gate_transcript(  # noqa: PLR0913
         turn_count=int(data.get("turn_count", len(scrubbed_msgs))),
         tool_call_count=int(data.get("tool_call_count", len(scrubbed_tools))),
         duration_ms=data.get("duration_ms"),
-        harness_metadata=scrubbed_meta if isinstance(scrubbed_meta, dict) else {},
-        messages_json=scrubbed_msgs if isinstance(scrubbed_msgs, list) else [],
-        tool_calls_json=scrubbed_tools if isinstance(scrubbed_tools, list) else [],
+        harness_metadata=scrubbed_meta,
+        messages_json=scrubbed_msgs,
+        tool_calls_json=scrubbed_tools,
         transcript_sha256=data.get("transcript_sha256"),
         started_at=data.get("started_at") or dt.datetime.now(dt.UTC),
         completed_at=data.get("completed_at"),
@@ -288,7 +390,11 @@ async def persist_sync_hook_transcript(  # noqa: PLR0913
     )
 
 
-def _to_entry_response(row: WorkflowGateTranscript) -> GateTranscriptEntryResponse:
+def _to_entry_response(
+    row: WorkflowGateTranscript,
+    *,
+    include_full_details: bool = True,
+) -> GateTranscriptEntryResponse:
     return GateTranscriptEntryResponse(
         id=row.id,
         invocation_id=row.invocation_id,
@@ -307,14 +413,36 @@ def _to_entry_response(row: WorkflowGateTranscript) -> GateTranscriptEntryRespon
         turn_count=row.turn_count,
         tool_call_count=row.tool_call_count,
         duration_ms=row.duration_ms,
-        harness_metadata=dict(row.harness_metadata or {}),
-        messages=list(row.messages_json or []),
-        tool_calls=list(row.tool_calls_json or []),
+        harness_metadata=(
+            dict(row.harness_metadata or {})
+            if include_full_details
+            else {"transcript_redacted": True}
+        ),
+        messages=list(row.messages_json or []) if include_full_details else [],
+        tool_calls=list(row.tool_calls_json or []) if include_full_details else [],
         transcript_sha256=row.transcript_sha256.hex() if row.transcript_sha256 else None,
         started_at=row.started_at,
         completed_at=row.completed_at,
         created_at=row.created_at,
     )
+
+
+async def _can_view_full_transcript(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    execution: WorkflowTransitionExecution,
+) -> bool:
+    """Return True only when caller is the invoking principal or an authorized admin."""
+    if caller.principal_id == execution.invoking_principal_id:
+        return True
+    role_res = await session.execute(
+        text(
+            "SELECT app_principal_has_role("
+            ":proj_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN'])"
+        ),
+        {"proj_id": execution.project_id},
+    )
+    return bool(role_res.scalar_one_or_none())
 
 
 async def get_gate_transcript(
@@ -366,7 +494,8 @@ async def get_gate_transcript(
     raw_actor = actors.get(execution.invoking_principal_id)
     invoking_actor = raw_actor.model_dump(mode="json") if raw_actor is not None else None
 
-    entries = [_to_entry_response(r) for r in rows]
+    can_view_full = await _can_view_full_transcript(session, caller, execution)
+    entries = [_to_entry_response(r, include_full_details=can_view_full) for r in rows]
     primary = entries[-1]
 
     # Aggregate messages/tool_calls across entries if multiple hooks ran in one execution
