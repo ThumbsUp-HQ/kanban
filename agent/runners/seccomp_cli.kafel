@@ -1,0 +1,70 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+#
+# Strict Kafel seccomp-BPF syscall allowlist for Tier B CLI pipe nsjail sandboxes.
+# Matches the least-privilege syscall surface of deploy/seccomp/sandbox-profile.json
+# in native Kafel syntax required by `nsjail --seccomp_policy`.
+
+POLICY sandbox_cli {
+  ALLOW {
+    read,
+    write,
+    openat,
+    close,
+    newfstat,
+    newfstatat,
+    statx,
+    mmap,
+    mprotect,
+    munmap,
+    brk,
+    arch_prctl,
+    access,
+    faccessat,
+    rt_sigaction,
+    rt_sigprocmask,
+    rt_sigreturn,
+    pread64,
+    readv,
+    writev,
+    pipe2,
+    dup,
+    dup2,
+    dup3,
+    fcntl,
+    nanosleep,
+    clock_gettime,
+    getpid,
+    gettid,
+    getuid,
+    geteuid,
+    getgid,
+    getegid,
+    execve,
+    exit,
+    exit_group,
+    wait4,
+    futex,
+    set_tid_address,
+    set_robust_list,
+    rseq,
+    prlimit64,
+    getrandom,
+    poll,
+    ppoll,
+    epoll_create1,
+    epoll_ctl,
+    epoll_pwait,
+    getcwd,
+    readlinkat,
+    getdents64,
+    connect,
+    sendto,
+    recvfrom,
+    shutdown,
+    ioctl(fd <= 2),
+    socket(family == 1)
+  }
+}
+
+USE sandbox_cli DEFAULT ERRNO(1)

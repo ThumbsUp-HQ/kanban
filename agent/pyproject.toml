@@ -32,6 +32,7 @@ kanban-agent-runner = "agent.remote_runner.cli:main"
 include = [
     "*.py",
     "**/*.py",
+    "runners/*.kafel",
     "testing/cassette.schema.json",
     "schemas/*.json",
     "benchmarks/gatelab/manifests/*.yaml",
