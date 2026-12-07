@@ -190,6 +190,7 @@ async def test_case_2_reserved_slug_hijacking_and_non_system_fallback_closed(
     # receives zero DEFAULT_BUILTIN_ROLE_PERMISSIONS and is rejected on label assignment.
     legacy_spoof_id = uuid.uuid4()
     now = datetime.now(UTC)
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     api_env.seed.add(
         RbacRoleModel(
             id=legacy_spoof_id,
@@ -205,6 +206,8 @@ async def test_case_2_reserved_slug_hijacking_and_non_system_fallback_closed(
             updated_at=now,
         )
     )
+    await api_env.seed.flush()
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     # Label assignment blocked by _check_role_label_escalation
@@ -216,6 +219,7 @@ async def test_case_2_reserved_slug_hijacking_and_non_system_fallback_closed(
     assert res_assign_spoof.json()["code"] == "ROLE_ESCALATION_DENIED"
 
     # Even if directly attached in DB, _evaluate_single_principal_permissions skips non-system rows
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     api_env.seed.add(
         PrincipalRoleLabel(
             workspace_id=api_env.workspace_id,
@@ -224,6 +228,8 @@ async def test_case_2_reserved_slug_hijacking_and_non_system_fallback_closed(
             project_id=None,
         )
     )
+    await api_env.seed.flush()
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     eff_guest = await _evaluate_single_principal_permissions(
@@ -233,10 +239,12 @@ async def test_case_2_reserved_slug_hijacking_and_non_system_fallback_closed(
     assert GranularPermission.WORKSPACE_CREATE.value not in eff_guest
 
     # 3. Built-in workspace-admin role with sparse DB rows still triggers escalation guard
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     await api_env.seed.execute(
         text("DELETE FROM rbac_role_permissions WHERE role_id = :rid"),
         {"rid": ws_admin_builtin.id},
     )
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     res_assign_wa_builtin = await client_ws.post(
@@ -260,6 +268,7 @@ async def test_case_3_mode_parity_list_and_get_permissions_is_system_gate(
     await _enroll_totp(api_env.seed, ws_admin.id)
 
     # Clear explicit DB perms on built-in viewer AND insert legacy non-system row with slug='viewer'
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     await api_env.seed.execute(
         text("DELETE FROM rbac_role_permissions WHERE role_id = :rid"),
         {"rid": viewer.id},
@@ -281,6 +290,8 @@ async def test_case_3_mode_parity_list_and_get_permissions_is_system_gate(
             updated_at=now,
         )
     )
+    await api_env.seed.flush()
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     client_ws = as_principal(ws_admin, aal_level=2)

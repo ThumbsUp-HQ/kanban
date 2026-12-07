@@ -1073,7 +1073,7 @@ async def test_gate_runner_persists_workflow_gate_transcript_after_in_app_sdk_lo
 
     mock_exec = MagicMock(id=exec_id, workspace_id=ws_id, project_id=proj_id, issue_id=issue_id)
     mock_hook = MagicMock(id=hook_id, name="reality-checker", hook_kind="agent_interceptor")
-    mock_inv = MagicMock(id=inv_id)
+    mock_inv = MagicMock(id=inv_id, workspace_id=ws_id, execution_id=exec_id)
 
     added_rows: list[object] = []
     mock_session = AsyncMock()
@@ -1083,7 +1083,7 @@ async def test_gate_runner_persists_workflow_gate_transcript_after_in_app_sdk_lo
     }
     mock_session.get.side_effect = lambda cls, _k: entity_lookup.get(cls)
     inv_res = MagicMock()
-    inv_res.scalar_one_or_none.side_effect = [mock_inv, None]
+    inv_res.scalar_one_or_none.side_effect = [mock_inv, mock_inv, None]
     mock_session.execute.return_value = inv_res
     mock_session.add = added_rows.append
 

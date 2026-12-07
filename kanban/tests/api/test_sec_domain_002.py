@@ -69,6 +69,7 @@ async def _grant_custom_workspace_role(
     permissions: tuple[str, ...],
 ) -> None:
     """Create a custom (non-builtin) RBAC role with workspace permissions and assign it."""
+    await session.execute(text("SET LOCAL ROLE kanban_migrator"))
     role_id = uuid.uuid4()
     role = RbacRoleModel(
         id=role_id,
@@ -98,6 +99,8 @@ async def _grant_custom_workspace_role(
         ),
         {"ws": workspace_id, "pid": principal_id, "rid": role_id},
     )
+    await session.flush()
+    await session.execute(text("RESET ROLE"))
     await session.commit()
 
 

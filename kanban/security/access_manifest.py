@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import distinct, func, select
+from sqlalchemy import distinct, func, select, text
 
 from database.models import (
     EffectiveResourceAccess,
@@ -553,18 +553,49 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
     else:
         pill_label = base_label
 
-    # 7. Query effective resource access
-    era_stmt = (
-        select(EffectiveResourceAccess, Principal)
-        .join(Principal, Principal.id == EffectiveResourceAccess.principal_id)
-        .where(EffectiveResourceAccess.object_id == object_id)
+    # 7. Query effective resource access via capability-gated SECURITY DEFINER RPC
+    # (keeps direct effective_resource_access table SELECT strictly self-only).
+    raw_era = list(
+        (
+            await session.execute(
+                text(
+                    "SELECT object_id, principal_id, workspace_id, "
+                    "allow_mask, deny_mask, effective_mask "
+                    "FROM list_object_effective_access(:obj_id)"
+                ),
+                {"obj_id": object_id},
+            )
+        ).all()
     )
-    era_rows = list((await session.execute(era_stmt)).all())
+    era_pids = list({row[1] for row in raw_era})
+    era_principals: dict[uuid.UUID, Principal] = {}
+    if era_pids:
+        era_principals = {
+            p.id: p
+            for p in (await session.execute(select(Principal).where(Principal.id.in_(era_pids))))
+            .scalars()
+            .all()
+        }
+    era_rows: list[tuple[EffectiveResourceAccess, Principal]] = [
+        (
+            EffectiveResourceAccess(
+                object_id=obj_id,
+                principal_id=pid,
+                workspace_id=ws_id,
+                allow_mask=allow_mask,
+                deny_mask=deny_mask,
+                effective_mask=effective_mask,
+            ),
+            era_principals[pid],
+        )
+        for obj_id, pid, ws_id, allow_mask, deny_mask, effective_mask in raw_era
+        if pid in era_principals
+    ]
 
     # 8. Collect users, agents, groups, and deny overrides
     users, agents, red_users = await _collect_users_and_agents(
         session,
-        era_rows,  # type: ignore[arg-type]
+        era_rows,
         ctx,
     )
 

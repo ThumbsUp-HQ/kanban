@@ -190,7 +190,8 @@ async def test_case_2a_explicit_deny_overrides_role_and_acl_allows(
         project_id=proj_id,
     )
 
-    # Explicit RbacRolePermission DENY on custom role attached via group
+    # Explicit RbacRolePermission DENY on custom role attached via group (seeded as kanban_migrator)
+    await db_session.execute(text("SET LOCAL ROLE kanban_migrator"))
     deny_role = RbacRoleModel(
         id=uuid.uuid4(),
         workspace_id=ws_id,
@@ -234,6 +235,8 @@ async def test_case_2a_explicit_deny_overrides_role_and_acl_allows(
         ),
         {"ws": ws_id, "pid": grp_id, "rid": deny_role.id, "proj": proj_id},
     )
+    await db_session.flush()
+    await db_session.execute(text("RESET ROLE"))
 
     # Explicit ResourceAclEntry DENY on SHARE & TRANSITION (even though PROJECT_ADMIN grants them)
     await add_acl_entry(

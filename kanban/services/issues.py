@@ -1284,15 +1284,20 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
     agent_all_pids = {caller.agent_principal_id} if caller.agent_principal_id is not None else set()
     effective_token_mask = parse_token_scope_mask(caller.token_scopes)
 
+    raw_era_rows: list[Any] = []
     if lod != "summary":
-        era_stmt = (
-            select(EffectiveResourceAccess, Principal)
-            .join(Principal, Principal.id == EffectiveResourceAccess.principal_id)
-            .where(EffectiveResourceAccess.object_id.in_(issue_ids))
+        raw_era_rows = list(
+            (
+                await session.execute(
+                    text(
+                        "SELECT object_id, principal_id, workspace_id, "
+                        "allow_mask, deny_mask, effective_mask "
+                        "FROM list_objects_effective_access(CAST(:obj_ids AS uuid[]))"
+                    ),
+                    {"obj_ids": list(issue_ids)},
+                )
+            ).all()
         )
-        for era_row, princ_row in (await session.execute(era_stmt)).all():
-            era_by_issue[era_row.object_id].append((era_row, princ_row))
-            principals_by_id[princ_row.id] = princ_row
 
         all_direct_acls = list(
             (
@@ -1373,6 +1378,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
 
         needed_pids = (
             set(caller_pids)
+            | {r[1] for r in raw_era_rows}
             | {acl.principal_id for acl in all_direct_acls}
             | {pid for pr in project_roles_by_project.values() for pid in pr}
             | {pid for wr in workspace_roles_by_ws.values() for pid in wr}
@@ -1385,6 +1391,24 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
                 .all()
             ):
                 principals_by_id[p_row.id] = p_row
+
+        for obj_id, pid, ws_id, allow_mask, deny_mask, effective_mask in raw_era_rows:
+            princ_row = principals_by_id.get(pid)
+            if princ_row is None:
+                continue
+            era_by_issue[obj_id].append(
+                (
+                    EffectiveResourceAccess(
+                        object_id=obj_id,
+                        principal_id=pid,
+                        workspace_id=ws_id,
+                        allow_mask=allow_mask,
+                        deny_mask=deny_mask,
+                        effective_mask=effective_mask,
+                    ),
+                    princ_row,
+                )
+            )
 
         human_p = principals_by_id.get(caller.principal_id)
         human_active = human_p is not None and human_p.status == "ACTIVE"

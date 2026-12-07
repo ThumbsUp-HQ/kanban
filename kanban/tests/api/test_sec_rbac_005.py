@@ -222,8 +222,9 @@ async def test_case_2_workspace_admin_takeover_dos_and_group_escalation_blocked(
         api_env.seed, api_env.workspace_id, grp_sa_parent, role="SERVER_ADMIN", scope_type="server"
     )
 
-    # Group with custom workspace:* role label
+    # Group with custom workspace:* role label (seeded under kanban_migrator)
     grp_ws_perm = await create_group(api_env.seed, api_env.workspace_id, name="ws-perm-grp")
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     ws_perm_role = RbacRoleModel(
         id=uuid.uuid4(),
         workspace_id=api_env.workspace_id,
@@ -265,6 +266,8 @@ async def test_case_2_workspace_admin_takeover_dos_and_group_escalation_blocked(
         ),
         {"ws": api_env.workspace_id, "pid": label_sa_user.id, "rid": sys_admin_role.id},
     )
+    await api_env.seed.flush()
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     await _as_admin_aal2(api_env, ws_admin)

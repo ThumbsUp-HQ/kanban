@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -317,7 +318,14 @@ async def test_budget_enforcer_from_agent_dict_settles(repo: tuple[Path, str]) -
             calls.append(("release", 0))
 
     prov = ScriptedProvider([[("repo_tree", {})]])
-    await InAppSdkHarness(provider=prov).run(make_ctx(repo), {"budget_enforcer": Enf()})
+    await InAppSdkHarness(provider=prov).run(
+        make_ctx(repo),
+        {
+            "budget_enforcer": Enf(),
+            "workspace_id": uuid.uuid4(),
+            "provider_config_id": uuid.uuid4(),
+        },
+    )
     assert calls == [("reserve", 0), ("settle", 45)]
 
 

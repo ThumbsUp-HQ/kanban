@@ -172,8 +172,6 @@ async def require_server_admin(
             detail="Operation requires SERVER_ADMIN role.",
             type_uri="urn:kanban:problem:insufficient-capability",
         )
-    if session.in_transaction():
-        await session.commit()
     return caller
 
 

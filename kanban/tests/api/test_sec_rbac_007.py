@@ -207,6 +207,7 @@ async def _seed_foreign_workspace(
     )
     foreign_custom_b_id = uuid.uuid4()
     now = datetime.now(UTC)
+    await seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     seed.add(
         RbacRoleModel(
             id=foreign_custom_b_id,
@@ -232,6 +233,8 @@ async def _seed_foreign_workspace(
             updated_at=now,
         )
     )
+    await seed.flush()
+    await seed.execute(text("RESET ROLE"))
     await seed.commit()
     return ws_b, foreign_sys_admin_b["id"], foreign_user_b, foreign_custom_b_id
 
@@ -431,10 +434,12 @@ async def test_case_3_edge_modes_fallbacks_and_error_branches(
     client_ws = as_principal(ws_admin, aal_level=2)
 
     # Clear explicit viewer permissions to exercise DEFAULT_BUILTIN_ROLE_PERMISSIONS fallbacks
+    await api_env.seed.execute(text("SET LOCAL ROLE kanban_migrator"))
     await api_env.seed.execute(
         text("DELETE FROM rbac_role_permissions WHERE role_id = :rid"),
         {"rid": uuid.UUID(viewer["id"])},
     )
+    await api_env.seed.execute(text("RESET ROLE"))
     await api_env.seed.commit()
 
     res_list = await client_ws.get("/api/v1/admin/rbac/roles")
