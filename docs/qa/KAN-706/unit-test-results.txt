@@ -1,0 +1,38 @@
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+............                                                             [100%]
+=============================== warnings summary ===============================
+kanban/tests/auth/test_csrf.py: 20 warnings
+kanban/tests/auth/test_local_login.py: 10 warnings
+kanban/tests/auth/test_sessions.py: 1 warning
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+kanban/tests/auth/test_local_login.py::test_case_1_positive_login
+kanban/tests/auth/test_local_login.py::test_case_1_positive_login
+kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
+kanban/tests/auth/test_sessions.py::test_case_9_security_logout
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+444 passed, 37 warnings in 194.35s (0:03:14)
+Combined 1 file
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/auth/sessions/resolver.py            113      1     40      2    98%   144->146, 147
+kanban/security/ephemeral_mcp_tokens.py     136      4     58      4    96%   435, 500, 555, 567
+kanban/security/mcp_keys.py                 619     13    364     31    95%   384->398, 395, 429->556, 444->556, 486->504, 537->556, 612->615, 633, 670->690, 713->716, 716->732, 847->859, 868, 896-899, 907, 909, 934->940, 962->971, 971->984, 978->984, 981->979, 1043, 1061->1071, 1064-1065, 1091->1109, 1127->1130, 1269->1274, 1272, 1279->1281, 1392->1424, 1399->1424, 1445->1447
+kanban/tests/api/test_sec_auth_013.py       189      0     14      1    99%   178->181
+-------------------------------------------------------------------------------------
+TOTAL                                      1057     18    476     38    96%
+
+=== Isolated SEC-AUTH-013 Zero-Warning Gate (-W error) ===
+....                                                                     [100%]
+4 passed in 3.59s

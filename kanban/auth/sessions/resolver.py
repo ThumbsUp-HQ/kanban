@@ -146,6 +146,13 @@ class SessionCookieResolver:
         if not raw_token:
             return None
 
+        from kanban.security.validation_mcp_tokens import VALIDATION_TOKEN_PREFIX  # noqa: PLC0415
+
+        # Ephemeral (kb_agt_eph_*, kb_eat_*) and validation canary (kb_agt_val_*) tokens are
+        # strictly confined to the consuming MCP gateway path and rejected on REST API routes.
+        if raw_token.startswith(("kb_agt_eph_", "kb_eat_", VALIDATION_TOKEN_PREFIX)):
+            return None
+
         from sqlalchemy import text  # noqa: PLC0415
 
         from kanban.security.mcp_keys import introspect_subject_token  # noqa: PLC0415
@@ -158,7 +165,11 @@ class SessionCookieResolver:
         )
         async with self._session_factory.session(anon_ctx) as async_session:
             intro = await introspect_subject_token(async_session, raw_token)
-            if not intro.active or intro.principal_id is None:
+            if (
+                not intro.active
+                or intro.principal_id is None
+                or intro.token_kind in ("ephemeral", "validation")
+            ):
                 return None
             scope_ws = request.headers.get("x-kb-scope-workspace")
             if scope_ws:
@@ -185,13 +196,7 @@ class SessionCookieResolver:
                 ).scalar_one_or_none()
                 ws_id = def_ws if def_ws is not None else uuid.UUID(int=0)
 
-        is_ephemeral = (
-            intro.token_kind == "ephemeral"  # noqa: S105
-            or raw_token.startswith(("kb_agt_eph_", "kb_eat_"))
-        )
-        owner_kind = intro.owner_kind or (
-            "agent" if intro.agent_principal_id or is_ephemeral else "user"
-        )
+        owner_kind = intro.owner_kind or ("agent" if intro.agent_principal_id else "user")
         principal_type = owner_kind.upper()
         boundary = getattr(
             intro, "credential_boundary", None
@@ -202,8 +207,8 @@ class SessionCookieResolver:
             token_scopes=tuple(intro.scopes or ()),
             aal_level=2 if intro.surface == "admin" else 1,
             agent_principal_id=intro.agent_principal_id,
-            ephemeral_project_id=intro.project_id if is_ephemeral else None,
-            read_only=is_ephemeral,
+            ephemeral_project_id=None,
+            read_only=False,
             scope_tier=intro.scope_tier,
             scoped_project_id=intro.project_id,
             principal_type=principal_type,

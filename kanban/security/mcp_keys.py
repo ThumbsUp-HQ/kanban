@@ -750,6 +750,8 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
     )
 
     if token.startswith(VALIDATION_TOKEN_PREFIX):
+        if surface != "agent":
+            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
         store = get_validation_probe_store()
         if consume_call:
             if tool_name is None:
@@ -814,6 +816,8 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         raise RuntimeError(msg)
 
     if token.startswith(("kb_agt_eph_", "kb_eat_")):
+        if surface not in ("agent", "docs"):
+            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
         from kanban.security.ephemeral_mcp_tokens import (  # noqa: PLC0415
             introspect_and_consume_ephemeral_token,
         )

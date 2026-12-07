@@ -358,10 +358,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     - Zero-cache atomic budget decrement on consume_call=True.
     - Read-only tool allowlist check.
     """
-    if surface == "admin":
-        return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
-
-    if surface is not None and surface not in ("agent", "docs"):
+    if surface not in ("agent", "docs"):
         return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
     digest = hash_mcp_api_key(token)
@@ -423,7 +420,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
         if invoker_status != "ACTIVE" or agent_status != "ACTIVE":
             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
-        surface_key = surface or "agent"
+        surface_key = surface
         allowed_set = SURFACE_ALLOWED_EPHEMERAL_TOOLS.get(surface_key, frozenset())
         surface_tools = sorted(t for t in allowed_tools if t in allowed_set)
         if (
@@ -457,7 +454,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     if tool_name is None:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
 
-    surface_key = surface or "agent"
+    surface_key = surface
     surface_allowed_set = SURFACE_ALLOWED_EPHEMERAL_TOOLS.get(surface_key, frozenset())
     if tool_name not in ALLOWED_EPHEMERAL_TOOLS or tool_name not in surface_allowed_set:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
