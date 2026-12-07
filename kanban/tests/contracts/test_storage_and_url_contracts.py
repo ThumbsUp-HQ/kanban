@@ -407,6 +407,72 @@ def test_kb_data_dir_derivation_and_legacy_alias_precedence(
     assert ensured.is_dir()
 
 
+def _assert_agent_runtime_parity(
+    label: str,
+    agent_svc: dict[str, Any],
+    raw_yaml: str,
+) -> None:
+    agent_vols = set(agent_svc.get("volumes") or [])
+    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
+        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro" in agent_vols, (
+            f"{label} agent-runtime must mount shared git_mirrors_data read-only (:ro)"
+        )
+    else:
+        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
+            f"{label} agent-runtime missing shared git_mirrors_data mount"
+        )
+    assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
+    assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
+        f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
+    )
+    assert "data_net" not in set(agent_svc.get("networks") or [])
+    assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
+        f"{label} agent-runtime must run kanban-agent run-gate-worker"
+    )
+    assert "agent_placeholder" not in raw_yaml, (
+        f"{label} still references non-existent kanban.agent_placeholder"
+    )
+    agent_env = agent_svc.get("environment") or {}
+    assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
+    assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
+    assert not agent_svc.get("env_file"), (
+        f"{label} agent-runtime must not mount .env.production via env_file "
+        "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
+    )
+    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
+        assert "KANBAN_SERVICE_KEY_FILE" in agent_env, (
+            f"{label} agent-runtime missing scoped KANBAN_SERVICE_KEY_FILE"
+        )
+        assert "master_kek" not in set(agent_svc.get("secrets") or []), (
+            f"{label} agent-runtime must not mount root master_kek"
+        )
+        for root_kek_var in (
+            "KB_MASTER_KEK_B64",
+            "KANBAN_MASTER_KEK",
+            "KANBAN_MASTER_KEK_FILE",
+        ):
+            assert root_kek_var not in agent_env, (
+                f"{label} agent-runtime must not receive root {root_kek_var}"
+            )
+    else:
+        assert any(
+            k in agent_env
+            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
+        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
+    for forbidden_secret in (
+        "POSTGRES_PASSWORD",
+        "KANBAN_APP_PASSWORD",
+        "KANBAN_MIGRATOR_PASSWORD",
+        "VALKEY_PASSWORD",
+        "KB_AUTH_PEPPER_B64",
+        "KB_SESSION_HMAC_KEY_B64",
+    ):
+        assert forbidden_secret not in agent_env, (
+            f"{label} agent-runtime must not receive {forbidden_secret}"
+        )
+    assert "postgres_password" not in set(agent_svc.get("secrets") or [])
+
+
 def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
     """All Compose files/exporters mount persistent volumes, share git-mirrors, and preserve KEK."""
     compose_sources: dict[str, tuple[str, str]] = {
@@ -447,45 +513,7 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
         api_tmpfs = set(api_svc.get("tmpfs") or [])
         assert "/run/kanban" in api_tmpfs, f"{label} {api_service_name} missing /run/kanban tmpfs"
 
-        agent_svc = services["agent-runtime"]
-        agent_vols = set(agent_svc.get("volumes") or [])
-        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
-            f"{label} agent-runtime missing shared git_mirrors_data mount"
-        )
-        assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
-        assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
-            f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
-        )
-        assert "data_net" not in set(agent_svc.get("networks") or [])
-        assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
-            f"{label} agent-runtime must run kanban-agent run-gate-worker"
-        )
-        assert "agent_placeholder" not in raw_yaml, (
-            f"{label} still references non-existent kanban.agent_placeholder"
-        )
-        agent_env = agent_svc.get("environment") or {}
-        assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
-        assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
-        assert not agent_svc.get("env_file"), (
-            f"{label} agent-runtime must not mount .env.production via env_file "
-            "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
-        )
-        assert any(
-            k in agent_env
-            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
-        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
-        for forbidden_secret in (
-            "POSTGRES_PASSWORD",
-            "KANBAN_APP_PASSWORD",
-            "KANBAN_MIGRATOR_PASSWORD",
-            "VALKEY_PASSWORD",
-            "KB_AUTH_PEPPER_B64",
-            "KB_SESSION_HMAC_KEY_B64",
-        ):
-            assert forbidden_secret not in agent_env, (
-                f"{label} agent-runtime must not receive {forbidden_secret}"
-            )
-        assert "postgres_password" not in set(agent_svc.get("secrets") or [])
+        _assert_agent_runtime_parity(label, services["agent-runtime"], raw_yaml)
 
         # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)
         sandbox_name = "script-sandbox" if "script-sandbox" in services else "sandbox"

@@ -1,0 +1,445 @@
+diff --git a/Makefile b/Makefile
+index 4e93fab8..6930c544 100644
+--- a/Makefile
++++ b/Makefile
+@@ -50,16 +50,18 @@ hadolint:
+ 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+ 
+ compose-check:
+-	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_kek=0; \
++	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_agent=0; created_kek=0; \
+ 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/kanban_migrator_password.txt; chmod 0600 deploy/secrets/kanban_migrator_password.txt; created_mig=1; fi; \
++	if [ ! -f deploy/secrets/agent_runtime_key.txt ]; then echo "placeholder_agent_runtime_key_32b" > deploy/secrets/agent_runtime_key.txt; chmod 0600 deploy/secrets/agent_runtime_key.txt; created_agent=1; fi; \
+ 	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
+ 	cleanup() { \
+ 		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+ 		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
+ 		[ "$$created_mig" -eq 1 ] && rm -f deploy/secrets/kanban_migrator_password.txt || true; \
++		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
+ 		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
+ 		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
+ 	}; \
+diff --git a/deploy/compose/docker-compose.yml b/deploy/compose/docker-compose.yml
+index 3c03d36d..b6ce1138 100644
+--- a/deploy/compose/docker-compose.yml
++++ b/deploy/compose/docker-compose.yml
+@@ -160,13 +160,14 @@ services:
+     tmpfs:
+       - /tmp
+       - /run/kanban
+-    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
++    # CASCADING CONTRACT [STOR-03]: Read-only bare git mirrors volume shared with kanban-api (SEC-INFRA-009).
+     volumes:
+-      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
++      - git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro
+     environment:
+       KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
++      KANBAN_EGRESS_ALLOWLIST: "${KANBAN_EGRESS_ALLOWLIST:-api.openai.com,generativelanguage.googleapis.com,api.anthropic.com}"
+     command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+@@ -174,7 +175,7 @@ services:
+     depends_on:
+       - kanban-api
+     secrets:
+-      - master_kek
++      - agent_runtime_key
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -300,6 +301,8 @@ networks:
+     internal: true
+   egress_llm_net:
+     driver: bridge
++    labels:
++      com.kanban.egress_policy: "allowlisted-llm-providers-only"
+ 
+ secrets:
+   postgres_password:
+@@ -308,6 +311,8 @@ secrets:
+     file: ../secrets/kanban_app_password.txt
+   kanban_migrator_password:
+     file: ../secrets/kanban_migrator_password.txt
++  agent_runtime_key:
++    file: ../secrets/agent_runtime_key.txt
+   master_kek:
+     file: ../secrets/master_kek.txt
+ 
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 26f44465..b0b14ccb 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -158,13 +158,14 @@ services:
+     tmpfs:
+       - /tmp
+       - /run/kanban
+-    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
++    # CASCADING CONTRACT [STOR-03]: Read-only bare git mirrors volume shared with kanban-api (SEC-INFRA-009).
+     volumes:
+-      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
++      - git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro
+     environment:
+       KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
++      KANBAN_EGRESS_ALLOWLIST: "${KANBAN_EGRESS_ALLOWLIST:-api.openai.com,generativelanguage.googleapis.com,api.anthropic.com}"
+     command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+@@ -172,7 +173,7 @@ services:
+     depends_on:
+       - kanban-api
+     secrets:
+-      - master_kek
++      - agent_runtime_key
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -295,6 +296,8 @@ networks:
+     internal: true
+   egress_llm_net:
+     driver: bridge
++    labels:
++      com.kanban.egress_policy: "allowlisted-llm-providers-only"
+ 
+ secrets:
+   postgres_password:
+@@ -303,6 +306,8 @@ secrets:
+     file: ./deploy/secrets/kanban_app_password.txt
+   kanban_migrator_password:
+     file: ./deploy/secrets/kanban_migrator_password.txt
++  agent_runtime_key:
++    file: ./deploy/secrets/agent_runtime_key.txt
+   master_kek:
+     file: ./deploy/secrets/master_kek.txt
+ 
+diff --git a/kanban/security/service_auth.py b/kanban/security/service_auth.py
+index 56a2d1a5..c01eabda 100644
+--- a/kanban/security/service_auth.py
++++ b/kanban/security/service_auth.py
+@@ -100,6 +100,16 @@ def derive_internal_service_key(
+         )
+         raise ValueError(msg)
+ 
++    if key_material is None and principal == "agent-runtime":
++        svc_key_file = os.environ.get("KANBAN_SERVICE_KEY_FILE")
++        if svc_key_file:
++            try:
++                raw_svc = Path(svc_key_file).read_text(encoding="utf-8").strip()
++            except OSError as exc:
++                msg = f"Failed to read KANBAN_SERVICE_KEY_FILE at {svc_key_file}: {exc}"
++                raise KeyMaterialError(msg) from exc
++            return _decode_b64url_key(raw_svc, "KANBAN_SERVICE_KEY_FILE")
++
+     root_kek = _resolve_root_kek(key_material)
+     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for internal service HMAC.
+     return derive_subkey(root_kek, f"internal-service-v2/{principal}")
+diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
+index 6afd0726..c2a14f91 100644
+--- a/kanban/tests/contracts/test_storage_and_url_contracts.py
++++ b/kanban/tests/contracts/test_storage_and_url_contracts.py
+@@ -407,6 +407,72 @@ def test_kb_data_dir_derivation_and_legacy_alias_precedence(
+     assert ensured.is_dir()
+ 
+ 
++def _assert_agent_runtime_parity(
++    label: str,
++    agent_svc: dict[str, Any],
++    raw_yaml: str,
++) -> None:
++    agent_vols = set(agent_svc.get("volumes") or [])
++    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
++        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro" in agent_vols, (
++            f"{label} agent-runtime must mount shared git_mirrors_data read-only (:ro)"
++        )
++    else:
++        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
++            f"{label} agent-runtime missing shared git_mirrors_data mount"
++        )
++    assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
++    assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
++        f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
++    )
++    assert "data_net" not in set(agent_svc.get("networks") or [])
++    assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
++        f"{label} agent-runtime must run kanban-agent run-gate-worker"
++    )
++    assert "agent_placeholder" not in raw_yaml, (
++        f"{label} still references non-existent kanban.agent_placeholder"
++    )
++    agent_env = agent_svc.get("environment") or {}
++    assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
++    assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
++    assert not agent_svc.get("env_file"), (
++        f"{label} agent-runtime must not mount .env.production via env_file "
++        "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
++    )
++    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
++        assert "KANBAN_SERVICE_KEY_FILE" in agent_env, (
++            f"{label} agent-runtime missing scoped KANBAN_SERVICE_KEY_FILE"
++        )
++        assert "master_kek" not in set(agent_svc.get("secrets") or []), (
++            f"{label} agent-runtime must not mount root master_kek"
++        )
++        for root_kek_var in (
++            "KB_MASTER_KEK_B64",
++            "KANBAN_MASTER_KEK",
++            "KANBAN_MASTER_KEK_FILE",
++        ):
++            assert root_kek_var not in agent_env, (
++                f"{label} agent-runtime must not receive root {root_kek_var}"
++            )
++    else:
++        assert any(
++            k in agent_env
++            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
++        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
++    for forbidden_secret in (
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "VALKEY_PASSWORD",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++    ):
++        assert forbidden_secret not in agent_env, (
++            f"{label} agent-runtime must not receive {forbidden_secret}"
++        )
++    assert "postgres_password" not in set(agent_svc.get("secrets") or [])
++
++
+ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
+     """All Compose files/exporters mount persistent volumes, share git-mirrors, and preserve KEK."""
+     compose_sources: dict[str, tuple[str, str]] = {
+@@ -447,45 +513,7 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
+         api_tmpfs = set(api_svc.get("tmpfs") or [])
+         assert "/run/kanban" in api_tmpfs, f"{label} {api_service_name} missing /run/kanban tmpfs"
+ 
+-        agent_svc = services["agent-runtime"]
+-        agent_vols = set(agent_svc.get("volumes") or [])
+-        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
+-            f"{label} agent-runtime missing shared git_mirrors_data mount"
+-        )
+-        assert "/run/kanban" in set(agent_svc.get("tmpfs") or [])
+-        assert set(agent_svc.get("networks") or []) == {"app_net", "egress_llm_net"}, (
+-            f"{label} agent-runtime networks drifted from app_net+egress_llm_net"
+-        )
+-        assert "data_net" not in set(agent_svc.get("networks") or [])
+-        assert agent_svc.get("command") == ["kanban-agent", "run-gate-worker"], (
+-            f"{label} agent-runtime must run kanban-agent run-gate-worker"
+-        )
+-        assert "agent_placeholder" not in raw_yaml, (
+-            f"{label} still references non-existent kanban.agent_placeholder"
+-        )
+-        agent_env = agent_svc.get("environment") or {}
+-        assert "KANBAN_API_BASE_URL" in agent_env, f"{label} agent-runtime missing API base URL"
+-        assert agent_env.get("KANBAN_REPO_MIRROR_DIR") == "/var/lib/kanban/data/git-mirrors"
+-        assert not agent_svc.get("env_file"), (
+-            f"{label} agent-runtime must not mount .env.production via env_file "
+-            "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
+-        )
+-        assert any(
+-            k in agent_env
+-            for k in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE")
+-        ), f"{label} agent-runtime missing least-privilege MASTER_KEK binding"
+-        for forbidden_secret in (
+-            "POSTGRES_PASSWORD",
+-            "KANBAN_APP_PASSWORD",
+-            "KANBAN_MIGRATOR_PASSWORD",
+-            "VALKEY_PASSWORD",
+-            "KB_AUTH_PEPPER_B64",
+-            "KB_SESSION_HMAC_KEY_B64",
+-        ):
+-            assert forbidden_secret not in agent_env, (
+-                f"{label} agent-runtime must not receive {forbidden_secret}"
+-            )
+-        assert "postgres_password" not in set(agent_svc.get("secrets") or [])
++        _assert_agent_runtime_parity(label, services["agent-runtime"], raw_yaml)
+ 
+         # Hardened sandbox worker contract (UID 10001:10001, isolated tmpfs, sandbox_net only)
+         sandbox_name = "script-sandbox" if "script-sandbox" in services else "sandbox"
+diff --git a/tests/deploy/test_sec_infra_009.py b/tests/deploy/test_sec_infra_009.py
+new file mode 100644
+index 00000000..8fa6518a
+--- /dev/null
++++ b/tests/deploy/test_sec_infra_009.py
+@@ -0,0 +1,172 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-698 (SEC-INFRA-009).
++
++Covers CWE-269 closure preventing internet-egressing agent-runtime from
++mounting root MASTER_KEK or read-write git_mirrors_data shared with kanban-api:
++1. agent-runtime uses scoped agent_runtime_key (KANBAN_SERVICE_KEY_FILE) and
++   never mounts master_kek or root KEK env variables.
++2. agent-runtime mounts git_mirrors_data strictly read-only (:ro).
++3. egress_llm_net and agent-runtime declare allowlisted LLM egress policy.
++4. derive_internal_service_key honors KANBAN_SERVICE_KEY_FILE strictly for
++   agent-runtime, rejects cross-principal subkey reuse, and fails closed on
++   missing or malformed KANBAN_SERVICE_KEY_FILE.
++"""
++
++from __future__ import annotations
++
++import base64
++import hashlib
++import hmac
++from pathlib import Path
++from typing import Any, cast
++
++import pytest
++import yaml
++
++from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey
++from kanban.security.service_auth import (
++    create_internal_service_auth_header,
++    derive_internal_service_key,
++)
++from scripts.check_compose_networks import validate_compose_dict
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++COMPOSE_FILES = (
++    REPO_ROOT / "docker-compose.yml",
++    REPO_ROOT / "deploy" / "compose" / "docker-compose.yml",
++)
++
++
++def _load_compose(path: Path) -> dict[str, Any]:
++    return cast("dict[str, Any]", yaml.safe_load(path.read_text(encoding="utf-8")))
++
++
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++def test_sec_infra_009_scoped_service_key_signs_valid_agent_runtime_auth(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """agent-runtime signs valid X-KB-Internal-Auth via scoped subkey without root MASTER_KEK."""
++    root_kek = b"\x2a" * 32
++    scoped_key = derive_subkey(root_kek, "internal-service-v2/agent-runtime")
++    scoped_b64 = base64.urlsafe_b64encode(scoped_key).decode("ascii")
++    key_file = tmp_path / "agent_runtime_key.txt"
++    key_file.write_text(f"{scoped_b64}\n", encoding="utf-8")
++
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_MASTER_KEK_FILE",
++    ):
++        monkeypatch.delenv(var, raising=False)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(key_file))
++
++    assert derive_internal_service_key("agent-runtime") == scoped_key
++    header = create_internal_service_auth_header(
++        principal="agent-runtime",
++        method="POST",
++        path="/api/v1/internal/gate-worker/poll",
++        body_bytes=b'{"worker_id":"w-1"}',
++        timestamp=1700000000.0,
++    )
++    assert header.startswith("t=1700000000,p=agent-runtime,v2=")
++
++    # kanban-api holding root_kek verifies the signature equivalently
++    server_hdr = create_internal_service_auth_header(
++        principal="agent-runtime",
++        method="POST",
++        path="/api/v1/internal/gate-worker/poll",
++        body_bytes=b'{"worker_id":"w-1"}',
++        timestamp=1700000000.0,
++        key_material=KeyMaterial(
++            master_kek=root_kek,
++            auth_pepper=b"\x3b" * 32,
++            session_hmac_key=b"\x4c" * 32,
++        ),
++    )
++    assert hmac.compare_digest(header, server_hdr)
++    assert hashlib.sha256(b"x").hexdigest()  # sanity check hashlib import
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-009 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_009_blocks_master_kek_and_writable_mirrors_on_agent_runtime(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """agent-runtime never receives master_kek or writable git_mirrors_data across Compose files."""
++    for compose_path in COMPOSE_FILES:
++        data = _load_compose(compose_path)
++        assert "agent_runtime_key" in data["secrets"]
++
++        agent_svc = data["services"]["agent-runtime"]
++        assert set(agent_svc.get("secrets") or []) == {"agent_runtime_key"}, (
++            f"{compose_path} agent-runtime must mount only agent_runtime_key"
++        )
++        assert "master_kek" not in set(agent_svc.get("secrets") or [])
++
++        env_map = agent_svc["environment"]
++        assert env_map["KANBAN_SERVICE_KEY_FILE"] == "/run/secrets/agent_runtime_key"
++        for root_var in ("KANBAN_MASTER_KEK_FILE", "KANBAN_MASTER_KEK", "KB_MASTER_KEK_B64"):
++            assert root_var not in env_map
++
++        vols = [str(v) for v in agent_svc["volumes"]]
++        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro" in vols
++        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" not in vols
++
++    # Scoped agent-runtime key file cannot be used to impersonate mcp-gateway or kanban-api
++    scoped_b64 = base64.urlsafe_b64encode(b"\x5b" * 32).decode("ascii")
++    key_file = tmp_path / "agent_runtime_key.txt"
++    key_file.write_text(scoped_b64, encoding="utf-8")
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_MASTER_KEK_FILE",
++    ):
++        monkeypatch.delenv(var, raising=False)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(key_file))
++    assert derive_internal_service_key("mcp-gateway") != b"\x5b" * 32
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_009_egress_allowlist_and_compose_network_policy_parity() -> None:
++    """Compose topologies retain egress allowlist policy and pass check_compose_networks."""
++    for compose_path in COMPOSE_FILES:
++        data = _load_compose(compose_path)
++        assert validate_compose_dict(data) == [], f"{compose_path} failed network validation"
++
++        egress_net = data["networks"]["egress_llm_net"]
++        assert egress_net["labels"]["com.kanban.egress_policy"] == "allowlisted-llm-providers-only"
++
++        agent_env = data["services"]["agent-runtime"]["environment"]
++        assert "KANBAN_EGRESS_ALLOWLIST" in agent_env
++        assert "api.openai.com" in agent_env["KANBAN_EGRESS_ALLOWLIST"]
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Boundary Thresholds & Fail-Closed Service Key File Validation
++# -----------------------------------------------------------------------------
++def test_sec_infra_009_service_key_file_fails_closed_on_missing_or_invalid_key(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Missing, empty, or wrong-length KANBAN_SERVICE_KEY_FILE raises KeyMaterialError."""
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(tmp_path / "nonexistent.txt"))
++    with pytest.raises(KeyMaterialError, match="Failed to read KANBAN_SERVICE_KEY_FILE"):
++        derive_internal_service_key("agent-runtime")
++
++    short_file = tmp_path / "short_key.txt"
++    short_file.write_text(base64.urlsafe_b64encode(b"\x01" * 16).decode("ascii"), encoding="utf-8")
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(short_file))
++    with pytest.raises(KeyMaterialError):
++        derive_internal_service_key("agent-runtime")

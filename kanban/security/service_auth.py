@@ -100,6 +100,16 @@ def derive_internal_service_key(
         )
         raise ValueError(msg)
 
+    if key_material is None and principal == "agent-runtime":
+        svc_key_file = os.environ.get("KANBAN_SERVICE_KEY_FILE")
+        if svc_key_file:
+            try:
+                raw_svc = Path(svc_key_file).read_text(encoding="utf-8").strip()
+            except OSError as exc:
+                msg = f"Failed to read KANBAN_SERVICE_KEY_FILE at {svc_key_file}: {exc}"
+                raise KeyMaterialError(msg) from exc
+            return _decode_b64url_key(raw_svc, "KANBAN_SERVICE_KEY_FILE")
+
     root_kek = _resolve_root_kek(key_material)
     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for internal service HMAC.
     return derive_subkey(root_kek, f"internal-service-v2/{principal}")

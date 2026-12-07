@@ -160,13 +160,14 @@ services:
     tmpfs:
       - /tmp
       - /run/kanban
-    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
+    # CASCADING CONTRACT [STOR-03]: Read-only bare git mirrors volume shared with kanban-api (SEC-INFRA-009).
     volumes:
-      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
-      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
+      KANBAN_EGRESS_ALLOWLIST: "${KANBAN_EGRESS_ALLOWLIST:-api.openai.com,generativelanguage.googleapis.com,api.anthropic.com}"
     command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
@@ -174,7 +175,7 @@ services:
     depends_on:
       - kanban-api
     secrets:
-      - master_kek
+      - agent_runtime_key
 
   script-sandbox:
     image: kanban:sandbox
@@ -300,6 +301,8 @@ networks:
     internal: true
   egress_llm_net:
     driver: bridge
+    labels:
+      com.kanban.egress_policy: "allowlisted-llm-providers-only"
 
 secrets:
   postgres_password:
@@ -308,6 +311,8 @@ secrets:
     file: ../secrets/kanban_app_password.txt
   kanban_migrator_password:
     file: ../secrets/kanban_migrator_password.txt
+  agent_runtime_key:
+    file: ../secrets/agent_runtime_key.txt
   master_kek:
     file: ../secrets/master_kek.txt
 
