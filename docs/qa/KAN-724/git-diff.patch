@@ -1,0 +1,230 @@
+diff --git a/kanban/logging.py b/kanban/logging.py
+index a117cd82..17493f5c 100644
+--- a/kanban/logging.py
++++ b/kanban/logging.py
+@@ -23,7 +23,14 @@ from kanban.api.request_id import (
+     reset_log_user,
+     set_log_user,
+ )
+-from kanban.security.scrubber import scrub_text
++from kanban.security.scrubber import (
++    _RE_BASIC_AUTH,
++    _RE_COOKIE_HEADER,
++    _RE_COOKIE_KV,
++    _RE_SIGNED_URL_SECRET,
++    _replace_signed_url_secret,
++    scrub_text,
++)
+ 
+ if TYPE_CHECKING:
+     from typing import TextIO
+@@ -64,6 +71,9 @@ _RE_ANSI_OSC: Final[re.Pattern[str]] = re.compile(r"\x1b\].*?(?:\x07|\x1b\\)")
+ _RE_ANSI_CSI_1: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+ _RE_ANSI_CSI_2: Final[re.Pattern[str]] = re.compile(r"\x9b[0-?]*[ -/]*[@-~]")
+ _RE_BIDI_SPOOF: Final[re.Pattern[str]] = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
++_RE_NON_NEWLINE_CONTROL: Final[re.Pattern[str]] = re.compile(
++    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]"
++)
+ _RE_C0_C1_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+ 
+ # Credential scrubbing patterns for log entries
+@@ -76,12 +86,23 @@ _RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
+ _RE_COOKIES: Final[re.Pattern[str]] = re.compile(
+     r"\b(__Host-kb_session|kb_session|kb_csrf)=(?!\[REDACTED:)([^;\s&]+)"
+ )
++_RE_COOKIE_HEADER_PAIRS: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b((?:Set-Cookie|Cookie)\s*:\s*)([^;\r\n]+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^;\s\r\n]+)?)*)"
++)
++_RE_COOKIE_PAIR_VALUE: Final[re.Pattern[str]] = re.compile(
++    r"\b([A-Za-z0-9_!#$%&'*+.^`|~-]+)=(?!\[REDACTED:)([^;\s\"']+)"
++)
++_COOKIE_ATTR_NAMES: Final[frozenset[str]] = frozenset(
++    {"path", "domain", "expires", "max-age", "samesite", "partitioned"}
++)
+ _RE_DSN_PASSWORD: Final[re.Pattern[str]] = re.compile(
+     r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:]+:)(?!\[REDACTED:)([^@\s]+)(@)"
+ )
+ _RE_KV_SECRETS: Final[re.Pattern[str]] = re.compile(
+-    r"(?i)\b(password|client_secret|secret)\s*([=:]\s*(?:\\*['\"])?)"
+-    r"(?!\[REDACTED:)([^;'\"\s,]+)((?:\\*['\"])?)"
++    r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|"
++    r"access_token|refresh_token|auth_token|private_key))"
++    r"((?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?)"
++    r"(?!\[REDACTED:)([^;'\"\s,}]+)((?:\\*['\"])?)"
+ )
+ _RE_HTTP_STATUS_IN_ACCESS_LOG: Final[re.Pattern[str]] = re.compile(r'"\s+([1-5]\d\d)\b')
+ 
+@@ -169,6 +190,20 @@ def extract_http_status_code(record: logging.LogRecord) -> int | None:
+     return None
+ 
+ 
++def _redact_cookie_header_pairs(match: re.Match[str]) -> str:
++    """Redact cookie values in mid-line Cookie/Set-Cookie headers without eating attrs."""
++    prefix = match.group(1)
++    body = match.group(2)
++
++    def _mask_pair(pair_match: re.Match[str]) -> str:
++        name = pair_match.group(1)
++        if name.lower() in _COOKIE_ATTR_NAMES:
++            return pair_match.group(0)
++        return f"{name}=[REDACTED:COOKIE]"
++
++    return f"{prefix}{_RE_COOKIE_PAIR_VALUE.sub(_mask_pair, body)}"
++
++
+ def scrub_log_secrets(text: str) -> str:
+     """Scrub sensitive credentials, tokens, session cookies, and database DSN passwords."""
+     if not text:
+@@ -183,20 +218,29 @@ def scrub_log_secrets(text: str) -> str:
+     # Redact PostgreSQL DSN credentials before generic URI scrubber
+     text = _RE_DSN_PASSWORD.sub(r"\g<1>[REDACTED:PASSWORD]\g<3>", text)
+ 
+-    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, PEM)
++    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, shr_*, PEM)
+     text = scrub_text(text)
+ 
+-    # Redact session cookies
++    # Redact HTTP Basic credentials and signed URL query secrets
++    text = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", text)
++    text = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, text)
++
++    # Redact session and generic HTTP Cookie / Set-Cookie values
+     text = _RE_COOKIES.sub(r"\g<1>=[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_KV.sub(r"\g<1>=[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_HEADER_PAIRS.sub(_redact_cookie_header_pairs, text)
+ 
+-    # Redact key-value password and secret assignments
++    # Redact key-value password and secret assignments (including compound snake_case keys)
+     return _RE_KV_SECRETS.sub(r"\g<1>\g<2>[REDACTED:SECRET]\g<4>", text)
+ 
+ 
+ def sanitize_log_text(text: str) -> str:
+     """Sanitize log text against injection, lone surrogates, ANSI, and secrets.
+ 
+-    Ensures no user input can forge a new log line or break terminal escape sequences.
++    Ensures no user input can forge a new log line or break terminal escape sequences,
++    while running secret scrubbing prior to newline escaping so truncated multiline PEM
++    private keys are redacted in full.
+     """
+     if not text:
+         return text
+@@ -214,14 +258,18 @@ def sanitize_log_text(text: str) -> str:
+     # 4. Strip BiDi and zero-width direction overrides
+     text = _RE_BIDI_SPOOF.sub("", text)
+ 
+-    # 5. Escape raw line breaks and tabs to prevent multi-line log forging
++    # 5. Strip non-newline control characters before scrubbing so PEM newlines stay intact
++    text = _RE_NON_NEWLINE_CONTROL.sub("", text)
++
++    # 6. Redact sensitive credentials while multiline structure (e.g. PEM bodies) is intact
++    text = scrub_log_secrets(text)
++
++    # 7. Escape raw line breaks and tabs to prevent multi-line log forging
+     text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+     text = text.replace("\u0085", "\\n").replace("\u2028", "\\n").replace("\u2029", "\\n")
+ 
+-    # 6. Strip remaining C0/C1 control characters
++    # 8. Strip remaining C0/C1 control characters and ensure idempotent scrubbing
+     text = _RE_C0_C1_CONTROL.sub("", text)
+-
+-    # 7. Redact sensitive credentials
+     return scrub_log_secrets(text)
+ 
+ 
+diff --git a/kanban/security/scrubber.py b/kanban/security/scrubber.py
+index 61b410ee..4652606b 100644
+--- a/kanban/security/scrubber.py
++++ b/kanban/security/scrubber.py
+@@ -30,6 +30,9 @@ _PEM_HEADER_CHARS: Final[set[str]] = set(
+ _RE_KANBAN_KEY: Final[re.Pattern[str]] = re.compile(
+     r"\bkb_(?:agt_eph|agt_val|agt|doc|adm|setup|pat|eat|runner|rnr_enroll)_[A-Za-z0-9_-]{16,128}(?![A-Za-z0-9_-])"
+ )
++_RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
++    r"(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])"
++)
+ _RE_GITHUB_TOKEN: Final[re.Pattern[str]] = re.compile(
+     r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"
+ )
+@@ -65,6 +68,7 @@ class SecretKind(StrEnum):
+     BEARER_TOKEN = "BEARER_TOKEN"  # noqa: S105  # Secret class identifier
+     JWT = "JWT"
+     KANBAN_KEY = "KANBAN_KEY"
++    PUBLIC_SHARE_TOKEN = "PUBLIC_SHARE_TOKEN"  # noqa: S105  # Secret class identifier
+     SLACK_TOKEN = "SLACK_TOKEN"  # noqa: S105  # Secret class identifier
+     GOOGLE_KEY = "GOOGLE_KEY"
+     STRIPE_KEY = "STRIPE_KEY"
+@@ -99,25 +103,35 @@ class ScrubResult:
+     findings: tuple[ScrubFinding, ...]
+ 
+ 
++def _next_pem_delimiter(text: str, curr: int, cutoff: int) -> tuple[int, int]:
++    """Return (position, length) of the earliest real or escaped newline before cutoff."""
++    best_pos = cutoff
++    best_len = 0
++    for delim in ("\\r\\n", "\r\n", "\\n", "\\r", "\n", "\r"):
++        idx = text.find(delim, curr, cutoff)
++        if idx != -1 and (idx < best_pos or (idx == best_pos and len(delim) > best_len)):
++            best_pos = idx
++            best_len = len(delim)
++    return best_pos, best_len
++
++
+ def _find_base64_body_end(text: str, start: int, cutoff: int) -> int:
+     """Locate the terminal index of a PEM base64 body before cutoff."""
+     curr = start
+     last_valid = start
+     while curr < cutoff:
+-        nl = text.find("\n", curr, cutoff)
+-        line_end = nl + 1 if nl != -1 else cutoff
+-        line = text[curr:line_end]
+-        stripped = line.strip()
+-        if not stripped:
+-            curr = line_end
++        delim_pos, delim_len = _next_pem_delimiter(text, curr, cutoff)
++        seg = text[curr:delim_pos].strip()
++        if not seg:
++            if delim_len == 0:
++                break
++            curr = delim_pos + delim_len
+             continue
+-        if ":" in stripped and set(stripped).issubset(_PEM_HEADER_CHARS):
+-            last_valid = curr + len(line.rstrip("\r\n"))
+-            curr = line_end
+-            continue
+-        if set(stripped).issubset(_B64_CHARS):
+-            last_valid = curr + len(line.rstrip("\r\n"))
+-            curr = line_end
++        if (":" in seg and set(seg).issubset(_PEM_HEADER_CHARS)) or set(seg).issubset(_B64_CHARS):
++            last_valid = delim_pos
++            if delim_len == 0:
++                break
++            curr = delim_pos + delim_len
+             continue
+         # If the header had no trailing newline and base64 followed inline
+         if curr == start:
+@@ -196,12 +210,23 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+     if "-----BEGIN " in text:
+         candidates.extend(_scan_pem_private_keys(text))
+ 
+-    # Rule 2: Kanban Platform Keys
++    # Rule 2: Kanban Platform Keys & Public Share Tokens
+     if "kb_" in text:
+         candidates.extend(
+             (match.start(), match.end(), SecretKind.KANBAN_KEY, "[REDACTED:KANBAN_KEY]", 2)
+             for match in _RE_KANBAN_KEY.finditer(text)
+         )
++    if "shr_" in text:
++        candidates.extend(
++            (
++                match.start(),
++                match.end(),
++                SecretKind.PUBLIC_SHARE_TOKEN,
++                "[REDACTED:PUBLIC_SHARE_TOKEN]",
++                2,
++            )
++            for match in _RE_PUBLIC_SHARE_TOKEN.finditer(text)
++        )
+ 
+     # Rule 3: GitHub Tokens
+     if "gh" in text or "git" in text:
