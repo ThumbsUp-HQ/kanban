@@ -32,7 +32,11 @@ from kanban.api.v1.admin.workspace_settings import (
 )
 from kanban.api.v1.schemas.features import WorkspaceFeatures
 from kanban.attachments.storage import BlobStorageError
-from kanban.auth.mfa.policy import require_aal2, require_admin_aal2
+from kanban.auth.mfa.policy import (
+    ADMIN_AAL2_MAX_AGE_SECONDS,
+    require_aal2,
+    require_admin_aal2,
+)
 from kanban.auth.sessions.cookies import (
     FALLBACK_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -45,7 +49,11 @@ from kanban.auth.sessions.csrf import (
     FALLBACK_CSRF_COOKIE_NAME,
     build_clear_fallback_csrf_cookie_header,
 )
-from kanban.security.granular_permissions import GranularPermission, require_permissions
+from kanban.security.granular_permissions import (
+    GranularPermission,
+    evaluate_granular_permissions,
+    require_permissions,
+)
 from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL, WORKSPACE_CREATE_PRINCIPAL
 from kanban.security.ratelimit.decorator import rate_limited
 from kanban.services.activity import ActivityEventType, record_activity
@@ -558,17 +566,96 @@ async def switch_workspace_endpoint(
     )
 
 
+async def _require_custom_rbac_aal2(
+    request: Request,
+    caller: PrincipalContext,
+    session: AsyncSession,
+) -> None:
+    """Enforce AAL2 + MFA enrollment parity for custom-RBAC workspace admin permissions."""
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        boundary = caller.credential_boundary
+        if (
+            boundary is None
+            or boundary.surface != "admin"
+            or not getattr(boundary, "has_aal2_provenance", False)
+        ):
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail=(
+                    "Administrative routes require multi-factor authentication (AAL2) "
+                    "or an admin API key with verified provenance."
+                ),
+            )
+    else:
+        status_row = (
+            (
+                await session.execute(
+                    text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+                    {"p_id": caller.principal_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        has_active_totp = bool(status_row["has_active_totp"]) if status_row else False
+        unused_codes = int(status_row["unused_recovery_codes"]) if status_row else 0
+        has_webauthn = (
+            int(status_row["webauthn_credential_count"]) > 0
+            if status_row and "webauthn_credential_count" in status_row
+            else False
+        )
+        if not has_active_totp and unused_codes == 0 and not has_webauthn:
+            raise ProblemException(
+                code="MFA_ENROLLMENT_REQUIRED",
+                status=403,
+                title="MFA Enrollment Required",
+                detail="Administrators must enroll and confirm a second authentication factor.",
+            )
+
+    await require_aal2(max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS)(request, caller)
+
+
 async def _require_workspace_admin_aal2(
+    workspace_id: uuid.UUID,
     request: Request,
     caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> None:
-    """Enforce AAL2 when caller holds an admin role; otherwise let permission checks return 403."""
-    admin_check = await session.execute(
-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+    """Enforce AAL2 for built-in admins or custom-RBAC workspace admin permissions."""
+    target_id = (
+        caller.workspace_id if str(workspace_id) == str(caller.workspace_id) else workspace_id
     )
-    if bool(admin_check.scalar_one()):
+    is_server_admin = bool(
+        (
+            await session.execute(
+                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+            )
+        ).scalar_one()
+    )
+    is_active_ws_admin = bool(
+        target_id == caller.workspace_id
+        and (
+            await session.execute(
+                text(
+                    "SELECT app_principal_has_role("
+                    "  NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']"
+                    ")"
+                )
+            )
+        ).scalar_one()
+    )
+    if is_server_admin or is_active_ws_admin:
         await require_admin_aal2(request, caller)
+        return
+
+    perms = await evaluate_granular_permissions(session, caller, target_id)
+    if perms & {
+        GranularPermission.WORKSPACE_EDIT_SETTINGS.value,
+        GranularPermission.WORKSPACE_MANAGE_MEMBERS.value,
+    }:
+        await _require_custom_rbac_aal2(request, caller, session)
 
 
 class UpdateWorkspaceRequest(BaseModel):
@@ -809,6 +896,55 @@ async def unbind_workspace_role_endpoint(
     return res
 
 
+async def _resolve_authorized_settings_ws_id(
+    workspace_ref: str,
+    caller: PrincipalContext,
+    session: AsyncSession,
+) -> uuid.UUID:
+    """Resolve workspace_ref in caller scope with timing_floor and uniform 404."""
+    async with timing_floor(floor_ms=25.0):
+        if workspace_ref.strip().lower() == "current":
+            ws_id: uuid.UUID | None = caller.workspace_id
+        else:
+            ws_res = await session.execute(
+                text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                {"ident": workspace_ref},
+            )
+            raw_ws_id = ws_res.scalar_one_or_none()
+            ws_id = (
+                raw_ws_id
+                if isinstance(raw_ws_id, uuid.UUID) or raw_ws_id is None
+                else uuid.UUID(str(raw_ws_id))
+            )
+
+        is_server_admin = bool(
+            (
+                await session.execute(
+                    text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+                )
+            ).scalar_one()
+        )
+        if not ws_id or (not is_server_admin and ws_id != caller.workspace_id):
+            raise ProblemException(
+                code="WORKSPACE_NOT_FOUND",
+                status=status.HTTP_404_NOT_FOUND,
+                title="Workspace Not Found",
+                detail=f"Workspace '{workspace_ref}' not found.",
+            )
+
+        admin_check = await session.execute(
+            text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+        )
+        if not bool(admin_check.scalar_one()):
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=status.HTTP_403_FORBIDDEN,
+                title="Insufficient Capability",
+                detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+            )
+        return ws_id
+
+
 @router.get(
     "/{workspace_ref}/settings",
     response_model=WorkspaceSettingsResponse,
@@ -816,36 +952,13 @@ async def unbind_workspace_role_endpoint(
 )
 async def get_workspace_settings_by_ref(
     workspace_ref: str,
+    request: Request,
     caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> WorkspaceSettingsResponse:
-    """Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
-    if workspace_ref.strip().lower() == "current":
-        ws_id: uuid.UUID | None = caller.workspace_id
-    else:
-        ws_res = await session.execute(
-            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-            {"ident": workspace_ref},
-        )
-        ws_id = ws_res.scalar_one_or_none()
-    if not ws_id:
-        raise ProblemException(
-            code="WORKSPACE_NOT_FOUND",
-            status=status.HTTP_404_NOT_FOUND,
-            title="Workspace Not Found",
-            detail=f"Workspace '{workspace_ref}' not found.",
-        )
-
-    admin_check = await session.execute(
-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
-    )
-    if not bool(admin_check.scalar_one()):
-        raise ProblemException(
-            code="INSUFFICIENT_CAPABILITY",
-            status=status.HTTP_403_FORBIDDEN,
-            title="Insufficient Capability",
-            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
-        )
+    """Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2."""
+    ws_id = await _resolve_authorized_settings_ws_id(workspace_ref, caller, session)
+    await require_admin_aal2(request, caller)
 
     settings = await _get_or_create_settings(session, ws_id)
     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
@@ -857,6 +970,7 @@ async def get_workspace_settings_by_ref(
     "/{workspace_ref}/settings",
     response_model=WorkspaceSettingsResponse,
     summary="Update workspace settings by workspace slug or ID",
+    dependencies=[Depends(require_admin_aal2)],
 )
 async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
     workspace_ref: str,
@@ -864,33 +978,8 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
     caller: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> WorkspaceSettingsResponse:
-    """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
-    if workspace_ref.strip().lower() == "current":
-        ws_id: uuid.UUID | None = caller.workspace_id
-    else:
-        ws_res = await session.execute(
-            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-            {"ident": workspace_ref},
-        )
-        ws_id = ws_res.scalar_one_or_none()
-    if not ws_id:
-        raise ProblemException(
-            code="WORKSPACE_NOT_FOUND",
-            status=status.HTTP_404_NOT_FOUND,
-            title="Workspace Not Found",
-            detail=f"Workspace '{workspace_ref}' not found.",
-        )
-
-    admin_check = await session.execute(
-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
-    )
-    if not bool(admin_check.scalar_one()):
-        raise ProblemException(
-            code="INSUFFICIENT_CAPABILITY",
-            status=status.HTTP_403_FORBIDDEN,
-            title="Insufficient Capability",
-            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
-        )
+    """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2."""
+    ws_id = await _resolve_authorized_settings_ws_id(workspace_ref, caller, session)
 
     settings = await _get_or_create_settings(session, ws_id)
     ws_stmt = select(Workspace).where(Workspace.id == ws_id)

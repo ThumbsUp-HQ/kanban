@@ -1,0 +1,56 @@
+{
+  "ticket": "KAN-731",
+  "finding_id": "SEC-DOMAIN-002",
+  "cwe": "CWE-863",
+  "owasp": "A01:2021",
+  "endpoints": {
+    "get_workspace_settings": {
+      "method": "GET",
+      "path": "/api/v1/workspaces/{workspace_ref}/settings",
+      "enforcement": [
+        "_resolve_authorized_settings_ws_id wrapped in timing_floor(floor_ms=25.0)",
+        "require_admin_aal2(request, caller)"
+      ],
+      "responses": {
+        "authorized_aal2": {"status": 200},
+        "same_workspace_member": {"status": 403, "code": "INSUFFICIENT_CAPABILITY"},
+        "aal1_admin_without_mfa": {"status": 403, "code": "MFA_ENROLLMENT_REQUIRED"},
+        "aal1_admin_with_mfa": {"status": 403, "code": "AAL2_REQUIRED"},
+        "cross_tenant_or_missing_workspace": {"status": 404, "code": "WORKSPACE_NOT_FOUND"}
+      }
+    },
+    "patch_workspace_settings": {
+      "method": "PATCH",
+      "path": "/api/v1/workspaces/{workspace_ref}/settings",
+      "dependencies": ["require_admin_aal2"],
+      "enforcement": [
+        "dependencies=[Depends(require_admin_aal2)]",
+        "_resolve_authorized_settings_ws_id wrapped in timing_floor(floor_ms=25.0)"
+      ],
+      "responses": {
+        "authorized_aal2": {"status": 200},
+        "aal1_session_or_unverified_mcp": {"status": 403, "code": "MFA_ENROLLMENT_REQUIRED | AAL2_REQUIRED"},
+        "same_workspace_member_aal2": {"status": 403, "code": "INSUFFICIENT_CAPABILITY"},
+        "cross_tenant_or_missing_workspace_aal2": {"status": 404, "code": "WORKSPACE_NOT_FOUND"}
+      }
+    },
+    "custom_rbac_workspace_admin_routes": {
+      "paths": [
+        "PATCH /api/v1/workspaces/{workspace_id}",
+        "POST /api/v1/workspaces/{workspace_id}/role-bindings",
+        "DELETE /api/v1/workspaces/{workspace_id}/role-bindings"
+      ],
+      "dependencies": ["_require_workspace_admin_aal2"],
+      "enforcement": [
+        "Built-in SERVER_ADMIN or active-workspace WORKSPACE_ADMIN -> require_admin_aal2",
+        "Custom RBAC holding workspace:edit_settings or workspace:manage_members -> _require_custom_rbac_aal2"
+      ],
+      "responses": {
+        "custom_rbac_aal2": {"status": 200},
+        "custom_rbac_aal1_no_mfa": {"status": 403, "code": "MFA_ENROLLMENT_REQUIRED"},
+        "custom_rbac_aal1_with_mfa": {"status": 403, "code": "AAL2_REQUIRED"},
+        "custom_rbac_unverified_mcp_boundary": {"status": 403, "code": "AAL2_REQUIRED"}
+      }
+    }
+  }
+}
