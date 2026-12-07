@@ -12,6 +12,7 @@ import platform
 import shutil
 import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -35,6 +36,9 @@ from kanban.security.ratelimit.valkey import ValkeyRateLimiter
 from kanban.settings import Settings, resolve_air_gap_mode
 
 _PROCESS_START_TIME = time.time()
+_REALTIME_PROBE_MAX_CONCURRENT = 2
+_REALTIME_PROBE_ACQUIRE_TIMEOUT_S = 0.05
+_REALTIME_PROBE_DB_TIMEOUT_S = 2.0
 
 
 class SubsystemHealthItem(BaseModel):
@@ -375,6 +379,39 @@ async def require_workspace_or_server_admin(
     return caller
 
 
+async def require_server_admin(
+    caller: Caller,
+    session: Session,
+) -> PrincipalContext:
+    """Verify caller holds SERVER_ADMIN role."""
+    stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+    has_role = bool((await session.execute(stmt)).scalar_one())
+    if not has_role:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=status.HTTP_403_FORBIDDEN,
+            title="Insufficient Capability",
+            detail="Operation requires SERVER_ADMIN role.",
+        )
+    return caller
+
+
+def _get_realtime_probe_semaphore(app_state: Any) -> asyncio.Semaphore:
+    """Return the per-app, per-event-loop semaphore capping concurrent realtime probes."""
+    loop = asyncio.get_running_loop()
+    loop_map: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = (
+        getattr(app_state, "_realtime_probe_semaphores", None)
+    )
+    if loop_map is None:
+        loop_map = weakref.WeakKeyDictionary()
+        app_state._realtime_probe_semaphores = loop_map
+    sem = loop_map.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_REALTIME_PROBE_MAX_CONCURRENT)
+        loop_map[loop] = sem
+    return sem
+
+
 def _inspect_container_runtime(is_server_admin: bool) -> tuple[bool, str, str | None]:
     """Detect whether running inside a container, the runtime, and container ID."""
     in_container = (
@@ -518,7 +555,7 @@ async def _inspect_alembic_heads(session: AsyncSession) -> tuple[bool, list[str]
     """Verify code migration heads against current database alembic_version table."""
     code_heads: list[str] = []
     db_heads: list[str] = []
-    is_current = True
+    is_current = False
     try:
         ini_candidates = [Path("alembic.ini"), Path("database/alembic.ini")]
         ini_file = next((p for p in ini_candidates if p.is_file()), None)
@@ -535,7 +572,7 @@ async def _inspect_alembic_heads(session: AsyncSession) -> tuple[bool, list[str]
         if code_heads and db_heads:
             is_current = set(code_heads).issubset(set(db_heads))
     except Exception:
-        is_current = True
+        is_current = False
 
     return is_current, code_heads, db_heads
 
@@ -918,6 +955,24 @@ async def get_admin_diagnostics_endpoint(
                 "publisher_connected", broker_publisher_connected
             )
 
+        raw_ws_connections = {
+            str(k): int(v) for k, v in dict(hub_snap.get("workspace_connections", {})).items()
+        }
+        if is_server_admin:
+            filtered_ws_connections = raw_ws_connections
+            active_connections_total = int(hub_snap.get("active_connections_total", 0))
+            ws_connections = int(hub_snap.get("ws_connections", 0))
+            sse_connections = int(hub_snap.get("sse_connections", 0))
+        else:
+            caller_ws_key = str(caller.workspace_id)
+            caller_ws_count = raw_ws_connections.get(caller_ws_key, 0)
+            filtered_ws_connections = (
+                {caller_ws_key: caller_ws_count} if caller_ws_key in raw_ws_connections else {}
+            )
+            active_connections_total = caller_ws_count
+            ws_connections = 0
+            sse_connections = 0
+
         realtime_info = RealtimeDiagnosticsInfo(
             ws_enabled=True,
             ws_paths=["/ws", "/api/v1/ws"],
@@ -933,10 +988,10 @@ async def get_admin_diagnostics_endpoint(
             outbox_relay_running=bool(relay_snap.get("outbox_relay_running", False)),
             outbox_pending_count=int(relay_snap.get("outbox_pending_count", 0)),
             outbox_dead_letter_count=int(relay_snap.get("outbox_dead_letter_count", 0)),
-            active_connections_total=int(hub_snap.get("active_connections_total", 0)),
-            workspace_connections=dict(hub_snap.get("workspace_connections", {})),
-            ws_connections=int(hub_snap.get("ws_connections", 0)),
-            sse_connections=int(hub_snap.get("sse_connections", 0)),
+            active_connections_total=active_connections_total,
+            workspace_connections=filtered_ws_connections,
+            ws_connections=ws_connections,
+            sse_connections=sse_connections,
             heartbeat_interval_s=float(hub_snap.get("heartbeat_interval_s", 25.0)),
             session_recheck_interval_s=float(hub_snap.get("session_recheck_interval_s", 60.0)),
             replay_retention_minutes=int(hub_snap.get("replay_retention_minutes", 60)),
@@ -1251,13 +1306,64 @@ async def get_admin_diagnostics_endpoint(
         )
 
 
+async def _run_pg_notify_probe(
+    engine: Any,
+    clean_dsn: str,
+    diag_channel: str,
+) -> float | None:
+    """Execute a bounded PostgreSQL LISTEN/NOTIFY probe via pooled engine connection when available."""
+    queue: asyncio.Queue[str] = asyncio.Queue()
+
+    def _cb(_c: Any, _pid: int, _ch: str, payload: str) -> None:
+        queue.put_nowait(payload)
+
+    if (
+        engine is not None
+        and hasattr(engine, "connect")
+        and str(getattr(engine, "url", "")).startswith("postgresql")
+    ):
+        try:
+            async with engine.connect() as sa_conn:
+                await sa_conn.execution_options(isolation_level="AUTOCOMMIT")
+                raw_conn = await sa_conn.get_raw_connection()
+                pg_conn = getattr(raw_conn, "driver_connection", None)
+                if pg_conn is not None and hasattr(pg_conn, "add_listener"):
+                    await pg_conn.add_listener(diag_channel, _cb)
+                    try:
+                        t_notify_start = time.perf_counter()
+                        await pg_conn.execute("SELECT pg_notify($1, $2)", diag_channel, "ping")
+                        await asyncio.wait_for(queue.get(), timeout=_REALTIME_PROBE_DB_TIMEOUT_S)
+                        return round((time.perf_counter() - t_notify_start) * 1000, 2)
+                    finally:
+                        await pg_conn.remove_listener(diag_channel, _cb)
+        except Exception:
+            return None
+
+    conn: asyncpg.Connection | None = None
+    try:
+        conn = await asyncpg.connect(clean_dsn, timeout=_REALTIME_PROBE_DB_TIMEOUT_S)
+        await conn.add_listener(diag_channel, _cb)
+        try:
+            t_notify_start = time.perf_counter()
+            await conn.execute("SELECT pg_notify($1, $2)", diag_channel, "ping")
+            await asyncio.wait_for(queue.get(), timeout=_REALTIME_PROBE_DB_TIMEOUT_S)
+            return round((time.perf_counter() - t_notify_start) * 1000, 2)
+        finally:
+            await conn.remove_listener(diag_channel, _cb)
+    except Exception:
+        return None
+    finally:
+        if conn is not None and not conn.is_closed():
+            await conn.close()
+
+
 @router.post(
     "/probes/realtime",
     response_model=RealtimeProbeResponse,
     summary="Execute end-to-end PostgreSQL LISTEN/NOTIFY and database latency self-test",
 )
 async def test_realtime_probe_endpoint(
-    caller: Annotated[PrincipalContext, Depends(require_workspace_or_server_admin)],
+    caller: Annotated[PrincipalContext, Depends(require_server_admin)],
     session: Session,
     request: Request,
     response: Response,
@@ -1265,54 +1371,52 @@ async def test_realtime_probe_endpoint(
     """Test PostgreSQL LISTEN/NOTIFY roundtrip latency and pub/sub broker health."""
     response.headers["Cache-Control"] = "no-store"
 
-    async with timing_floor(floor_ms=25.0):
-        # 1. Database latency test
-        t_start = time.perf_counter()
-        await session.execute(text("SELECT 1"))
-        db_latency_ms = round((time.perf_counter() - t_start) * 1000, 2)
+    sem = _get_realtime_probe_semaphore(request.app.state)
+    try:
+        await asyncio.wait_for(sem.acquire(), timeout=_REALTIME_PROBE_ACQUIRE_TIMEOUT_S)
+    except TimeoutError as exc:
+        raise ProblemException(
+            code="PROBE_CONCURRENCY_LIMIT",
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+            title="Too Many Concurrent Probes",
+            detail="Realtime diagnostics probe concurrency limit exceeded; retry shortly.",
+        ) from exc
 
-        # 2. PostgreSQL LISTEN/NOTIFY roundtrip
-        diag_channel = f"kb_diag_{uuid.uuid4().hex[:12]}"
-        notify_rtt_ms: float | None = None
-        settings = getattr(request.app.state, "settings", None)
-        db_url = getattr(settings, "database_url", None) or os.environ.get("DATABASE_URL")
+    try:
+        async with timing_floor(floor_ms=25.0):
+            # 1. Database latency test
+            t_start = time.perf_counter()
+            await session.execute(text("SELECT 1"))
+            db_latency_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
-        if db_url and db_url.startswith("postgresql"):
-            clean_dsn = db_url.replace("postgresql+asyncpg://", "postgresql://")
-            conn: asyncpg.Connection | None = None
-            try:
-                conn = await asyncpg.connect(clean_dsn)
-                queue: asyncio.Queue[str] = asyncio.Queue()
+            # 2. PostgreSQL LISTEN/NOTIFY roundtrip (bounded concurrency + pooled connection)
+            diag_channel = f"kb_diag_{uuid.uuid4().hex[:12]}"
+            notify_rtt_ms: float | None = None
+            settings = getattr(request.app.state, "settings", None)
+            db_url = getattr(settings, "database_url", None) or os.environ.get("DATABASE_URL")
 
-                def _cb(_c: Any, _pid: int, _ch: str, payload: str) -> None:
-                    queue.put_nowait(payload)
+            if db_url and db_url.startswith("postgresql"):
+                clean_dsn = db_url.replace("postgresql+asyncpg://", "postgresql://")
+                bind = session.bind
+                engine = getattr(request.app.state, "engine", None) or getattr(bind, "engine", bind)
+                notify_rtt_ms = await _run_pg_notify_probe(engine, clean_dsn, diag_channel)
+            else:
+                # Synthetic local test pass
+                notify_rtt_ms = 0.85
 
-                await conn.add_listener(diag_channel, _cb)
-                t_notify_start = time.perf_counter()
-                await conn.execute("SELECT pg_notify($1, $2)", diag_channel, "ping")
-                await asyncio.wait_for(queue.get(), timeout=2.0)
-                notify_rtt_ms = round((time.perf_counter() - t_notify_start) * 1000, 2)
-                await conn.remove_listener(diag_channel, _cb)
-            except Exception:
-                notify_rtt_ms = None
-            finally:
-                if conn is not None and not conn.is_closed():
-                    await conn.close()
-        else:
-            # Synthetic local test pass
-            notify_rtt_ms = 0.85
+            success = notify_rtt_ms is not None and notify_rtt_ms < 500.0
+            msg = (
+                f"LISTEN/NOTIFY roundtrip successful on {diag_channel} (RTT: {notify_rtt_ms}ms)"
+                if success
+                else "LISTEN/NOTIFY self-test timed out or failed to complete"
+            )
 
-        success = notify_rtt_ms is not None and notify_rtt_ms < 500.0
-        msg = (
-            f"LISTEN/NOTIFY roundtrip successful on {diag_channel} (RTT: {notify_rtt_ms}ms)"
-            if success
-            else "LISTEN/NOTIFY self-test timed out or failed to complete"
-        )
-
-        return RealtimeProbeResponse(
-            success=success,
-            db_latency_ms=db_latency_ms,
-            notify_rtt_ms=notify_rtt_ms,
-            channel=diag_channel,
-            message=msg,
-        )
+            return RealtimeProbeResponse(
+                success=success,
+                db_latency_ms=db_latency_ms,
+                notify_rtt_ms=notify_rtt_ms,
+                channel=diag_channel,
+                message=msg,
+            )
+    finally:
+        sem.release()

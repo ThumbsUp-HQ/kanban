@@ -1,0 +1,72 @@
+{
+  "ticket": "KAN-739",
+  "finding_id": "SEC-RBAC-006",
+  "cwe": "CWE-200",
+  "authorized_server_admin_diagnostics_excerpt": {
+    "endpoint": "GET /api/v1/admin/diagnostics",
+    "caller_role": "SERVER_ADMIN",
+    "status_code": 200,
+    "database": {
+      "alembic_head_current": true
+    },
+    "realtime": {
+      "active_connections_total": 10,
+      "ws_connections": 8,
+      "sse_connections": 2,
+      "workspace_connections": {
+        "00000000-0000-0000-0000-00000000000a": 3,
+        "00000000-0000-0000-0000-00000000000b": 7
+      }
+    }
+  },
+  "isolated_workspace_admin_diagnostics_excerpt": {
+    "endpoint": "GET /api/v1/admin/diagnostics",
+    "caller_role": "WORKSPACE_ADMIN",
+    "caller_workspace_id": "00000000-0000-0000-0000-00000000000a",
+    "status_code": 200,
+    "realtime": {
+      "active_connections_total": 3,
+      "ws_connections": 0,
+      "sse_connections": 0,
+      "workspace_connections": {
+        "00000000-0000-0000-0000-00000000000a": 3
+      }
+    },
+    "subsystems_realtime_active_connections": 3
+  },
+  "authorized_server_admin_probe_response": {
+    "endpoint": "POST /api/v1/admin/diagnostics/probes/realtime",
+    "caller_role": "SERVER_ADMIN",
+    "status_code": 200,
+    "body": {
+      "success": true,
+      "db_latency_ms": 0.42,
+      "notify_rtt_ms": 0.35,
+      "channel": "kb_diag_0123456789ab",
+      "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_0123456789ab (RTT: 0.35ms)"
+    }
+  },
+  "rejected_workspace_admin_probe_response": {
+    "endpoint": "POST /api/v1/admin/diagnostics/probes/realtime",
+    "caller_role": "WORKSPACE_ADMIN",
+    "status_code": 403,
+    "body": {
+      "code": "INSUFFICIENT_CAPABILITY",
+      "status": 403,
+      "title": "Insufficient Capability",
+      "detail": "Operation requires SERVER_ADMIN role."
+    }
+  },
+  "rejected_concurrency_limit_probe_response": {
+    "endpoint": "POST /api/v1/admin/diagnostics/probes/realtime",
+    "caller_role": "SERVER_ADMIN",
+    "status_code": 429,
+    "body": {
+      "code": "PROBE_CONCURRENCY_LIMIT",
+      "status": 429,
+      "title": "Too Many Concurrent Probes",
+      "detail": "Realtime diagnostics probe concurrency limit exceeded; retry shortly."
+    }
+  },
+  "visual_browser_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
