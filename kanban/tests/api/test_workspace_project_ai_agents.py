@@ -43,7 +43,7 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
 
 
-async def _enroll_totp_and_set_aal2(
+async def _enroll_totp(
     api_env: ApiEnv,
     user: SeededUser,
 ) -> None:
@@ -67,6 +67,14 @@ async def _enroll_totp_and_set_aal2(
             {"p_fid": p_row["id"]},
         )
     await api_env.seed.commit()
+
+
+async def _enroll_totp_and_set_aal2(
+    api_env: ApiEnv,
+    user: SeededUser,
+) -> None:
+    """Enroll and confirm TOTP factor and switch caller principal to AAL2."""
+    await _enroll_totp(api_env, user)
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
@@ -82,7 +90,8 @@ async def test_workspace_admin_ai_providers_lifecycle(
 ) -> None:
     """WORKSPACE_ADMIN can create, list, probe, test, disable, reorder, budget, and delete workspace-scoped AI providers."""
     ws_admin = await make_user("ws_admin_ai", workspace_role="WORKSPACE_ADMIN")
-    as_principal(ws_admin)
+    await _enroll_totp(api_env, ws_admin)
+    as_principal(ws_admin, aal_level=2)
     client = api_env.client
     wid = str(api_env.workspace_id)
 
@@ -375,6 +384,8 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     admin_b = await make_user("admin_proj_b", workspace_role="WORKSPACE_MEMBER")
     ws_admin = await make_user("ws_admin_scope", workspace_role="WORKSPACE_ADMIN")
     viewer_user = await make_user("viewer_user", workspace_role="WORKSPACE_MEMBER")
+    for u in (admin_a, admin_b, ws_admin, viewer_user):
+        await _enroll_totp(api_env, u)
 
     proj_a_id = await make_project(
         "PRJA", created_by=admin_a, roles={admin_a: "PROJECT_ADMIN", viewer_user: "VIEWER"}
@@ -386,7 +397,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     p_b_str = str(proj_b_id)
 
     # Provision workspace-level provider as ws_admin
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     resp_ws_prov = await api_env.client.post(
         f"/api/v1/workspaces/{wid}/ai-providers",
         json={
@@ -401,7 +412,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     prov_ws_id = resp_ws_prov.json()["id"]
 
     # 1. Admin A creates project-scoped provider on Project A -> 201
-    as_principal(admin_a)
+    as_principal(admin_a, aal_level=2)
     create_payload_a = {
         "provider_kind": "ollama",
         "display_name": "Project A Ollama",
@@ -475,7 +486,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert resp.status_code == 403, resp.text
 
     # 5. Negative: Admin B attempts to get, mutate, probe, test, delete provider A -> 403/404
-    as_principal(admin_b)
+    as_principal(admin_b, aal_level=2)
     resp = await api_env.client.get(f"/api/v1/workspaces/{wid}/ai-providers/{prov_a_id}")
     assert resp.status_code in (403, 404)
 
@@ -501,7 +512,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert resp.status_code in (403, 404)
 
     # 6. Negative: Viewer attempts to mutate or create provider -> 403
-    as_principal(viewer_user)
+    as_principal(viewer_user, aal_level=2)
     resp = await api_env.client.post(
         f"/api/v1/workspaces/{wid}/ai-providers",
         json={"provider_kind": "ollama", "display_name": "Viewer Prov", "project_id": p_a_str},
@@ -509,7 +520,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert resp.status_code == 403, resp.text
 
     # 7. Create second provider for Project A to test project-scoped reordering
-    as_principal(admin_a)
+    as_principal(admin_a, aal_level=2)
     resp2 = await api_env.client.post(
         f"/api/v1/workspaces/{wid}/ai-providers",
         json={
@@ -538,14 +549,14 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert reordered[1]["id"] == prov_a_id
 
     # Negative: Admin B tries to reorder Project A providers -> 403
-    as_principal(admin_b)
+    as_principal(admin_b, aal_level=2)
     resp = await api_env.client.put(
         f"/api/v1/workspaces/{wid}/ai-providers/order", json=reorder_payload
     )
     assert resp.status_code == 403
 
     # Negative: Admin A tries to reorder without project_id -> 403
-    as_principal(admin_a)
+    as_principal(admin_a, aal_level=2)
     resp = await api_env.client.put(
         f"/api/v1/workspaces/{wid}/ai-providers/order",
         json={"ordered_ids": [prov_a_2_id, prov_a_id]},
@@ -603,7 +614,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert resp_ws_no_proj.status_code in (403, 404)
 
     # Negative: Admin B attempts to set budget on Project A provider -> 403/404
-    as_principal(admin_b)
+    as_principal(admin_b, aal_level=2)
     resp_b_hijack = await api_env.client.put(
         f"/api/v1/workspaces/{wid}/ai-providers/budgets",
         json={
@@ -616,7 +627,7 @@ async def test_project_admin_ai_providers_scoping_and_isolation(
     assert resp_b_hijack.status_code in (403, 404)
 
     # Delete second project provider
-    as_principal(admin_a)
+    as_principal(admin_a, aal_level=2)
     resp_del_a2 = await api_env.client.delete(
         f"/api/v1/workspaces/{wid}/ai-providers/{prov_a_2_id}"
     )
@@ -633,13 +644,15 @@ async def test_workspace_reorder_with_project_providers_isolation(
     """Workspace provider reordering succeeds even when project-scoped providers exist in the workspace (KAN-402 Finding 1)."""
     ws_admin = await make_user("ws_admin_reorder", workspace_role="WORKSPACE_ADMIN")
     proj_admin = await make_user("proj_admin_reorder", workspace_role="WORKSPACE_MEMBER")
+    await _enroll_totp(api_env, ws_admin)
+    await _enroll_totp(api_env, proj_admin)
     proj_id = await make_project("ROPRJ", created_by=ws_admin, roles={proj_admin: "PROJECT_ADMIN"})
 
     wid = str(api_env.workspace_id)
     pid_str = str(proj_id)
 
     # 1. WS Admin creates two workspace-level providers
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     resp_w1 = await api_env.client.post(
         f"/api/v1/workspaces/{wid}/ai-providers",
         json={
@@ -667,7 +680,7 @@ async def test_workspace_reorder_with_project_providers_isolation(
     w2_id = resp_w2.json()["id"]
 
     # 2. Project Admin creates a project-scoped provider
-    as_principal(proj_admin)
+    as_principal(proj_admin, aal_level=2)
     resp_p = await api_env.client.post(
         f"/api/v1/workspaces/{wid}/ai-providers",
         json={
@@ -683,7 +696,7 @@ async def test_workspace_reorder_with_project_providers_isolation(
     p_id = resp_p.json()["id"]
 
     # 3. WS Admin lists workspace providers without project_id -> returns ONLY workspace providers
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     resp_list = await api_env.client.get(f"/api/v1/workspaces/{wid}/ai-providers")
     assert resp_list.status_code == 200
     listed_ids = [p["id"] for p in resp_list.json()]
@@ -836,6 +849,8 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     ws_admin = await make_user("ws_admin_agent", workspace_role="WORKSPACE_ADMIN")
     proj_admin = await make_user("proj_admin_agent", workspace_role="WORKSPACE_MEMBER")
     member_user = await make_user("member_agent", workspace_role="WORKSPACE_MEMBER")
+    for u in (ws_admin, proj_admin, member_user):
+        await _enroll_totp(api_env, u)
 
     proj_id = await make_project(
         "AGNT", created_by=proj_admin, roles={proj_admin: "PROJECT_ADMIN", member_user: "MEMBER"}
@@ -846,7 +861,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
 
     # 1. WS Admin creates workspace-scoped agent
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     ws_agent_payload = {
         "slug": "ws-reality-checker",
         "display_name": "Workspace Reality Checker",
@@ -862,7 +877,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     ws_agent_id = resp.json()["id"]
 
     # 2. WS Admin provisions project-scoped agent
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     proj_agent_payload = {
         "slug": "proj-reviewer",
         "display_name": "Project Code Reviewer",
@@ -923,7 +938,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     try:
         # 4. Agent Validation route: POST /api/v1/agent-definitions/{agent}:validate
         # Project Admin can validate their project agent via cli_pipe canary probe
-        as_principal(proj_admin)
+        as_principal(proj_admin, aal_level=2)
         resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
         assert resp.status_code == 200
         val_res = resp.json()
@@ -941,7 +956,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
         assert resp.json()["canary_verified"] is True
 
         # 4b. Create remote_runner agent -> offline returns RUNNER_OFFLINE, online passes canary
-        as_principal(ws_admin)
+        as_principal(ws_admin, aal_level=2)
         resp_rr = await api_env.client.post(
             f"/api/v1/workspaces/{wid}/agent-definitions",
             json={
@@ -1006,17 +1021,17 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
         assert resp_cli_val.json()["error_code"] == "BANNED_CLI_FLAG"
 
         # Negative: Standard member without project admin cannot validate agent -> 403
-        as_principal(member_user)
+        as_principal(member_user, aal_level=2)
         resp = await api_env.client.post(f"/api/v1/agent-definitions/{proj_agent_id}:validate")
         assert resp.status_code == 403
 
         # Negative: Project Admin cannot validate workspace-scoped agent without workspace admin -> 403
-        as_principal(proj_admin)
+        as_principal(proj_admin, aal_level=2)
         resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
         assert resp.status_code == 403
 
         # WS Admin CAN validate workspace agent
-        as_principal(ws_admin)
+        as_principal(ws_admin, aal_level=2)
         resp = await api_env.client.post(f"/api/v1/agent-definitions/{ws_agent_id}:validate")
         assert resp.status_code == 200
         assert resp.json()["valid"] is True
@@ -1027,7 +1042,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
         asgi_app.state.agent_validation_service = None
 
     # 5. Non-existent agent returns 404
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     missing_id = str(uuid.uuid4())
     resp = await api_env.client.post(f"/api/v1/agent-definitions/{missing_id}:validate")
     assert resp.status_code == 404
@@ -1050,7 +1065,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     assert any(a["id"] == ws_agent_id for a in resp_list_slug.json())
 
     # 6. Update agent definition: PATCH /api/v1/agent-definitions/{agent}
-    as_principal(proj_admin)
+    as_principal(proj_admin, aal_level=2)
     resp_patch_proj = await api_env.client.patch(
         f"/api/v1/agent-definitions/{proj_agent_id}",
         json={"display_name": "Patched Project Reviewer", "timeout_ms": 75000},
@@ -1067,7 +1082,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     assert resp_patch_ws.status_code == 403
 
     # Negative: Member attempts to patch project agent -> 403
-    as_principal(member_user)
+    as_principal(member_user, aal_level=2)
     resp_patch_mem = await api_env.client.patch(
         f"/api/v1/agent-definitions/{proj_agent_id}",
         json={"display_name": "Member Hack"},
@@ -1075,7 +1090,7 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
     assert resp_patch_mem.status_code == 403
 
     # Negative: Patch non-existent agent -> 404
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     resp_patch_404 = await api_env.client.patch(
         f"/api/v1/agent-definitions/{missing_id}",
         json={"display_name": "Ghost"},
@@ -1084,22 +1099,22 @@ async def test_workspace_and_project_agent_definitions_lifecycle(
 
     # 7. Delete agent definition: DELETE /api/v1/agent-definitions/{agent}
     # Negative: Project Admin attempts to delete workspace agent -> 403
-    as_principal(proj_admin)
+    as_principal(proj_admin, aal_level=2)
     resp_del_ws = await api_env.client.delete(f"/api/v1/agent-definitions/{ws_agent_id}")
     assert resp_del_ws.status_code == 403
 
     # Negative: Member attempts to delete project agent -> 403
-    as_principal(member_user)
+    as_principal(member_user, aal_level=2)
     resp_del_mem = await api_env.client.delete(f"/api/v1/agent-definitions/{proj_agent_id}")
     assert resp_del_mem.status_code == 403
 
     # Project Admin deletes project agent -> 204
-    as_principal(proj_admin)
+    as_principal(proj_admin, aal_level=2)
     resp_del_ok = await api_env.client.delete(f"/api/v1/agent-definitions/{proj_agent_id}")
     assert resp_del_ok.status_code == 204
 
     # WS Admin deletes workspace agent -> 204
-    as_principal(ws_admin)
+    as_principal(ws_admin, aal_level=2)
     resp_del_ws_ok = await api_env.client.delete(f"/api/v1/agent-definitions/{ws_agent_id}")
     assert resp_del_ws_ok.status_code == 204
 

@@ -309,7 +309,7 @@ async def test_case_1_authorized_happy_path_non_regression(
         assert resp_oauth.status_code == 200
         assert len(calls) == 2
 
-    # Direct introspect_subject_token positive parity with UUID + human project keys
+    # Direct introspect_subject_token positive parity with UUID allowlist resolved to keys
     wl_key_tok = _mint_jwt(
         issuer=origin,
         audience=f"{origin}/mcp/agent",
@@ -317,7 +317,7 @@ async def test_case_1_authorized_happy_path_non_regression(
         kind="workload",
         sub=str(uuid.uuid4()),
         workspace_id=str(uuid.uuid4()),
-        allowed_projects=[str(uuid.uuid4()), "KANBA"],
+        allowed_projects=[str(uuid.uuid4())],
     )
     res = await introspect_subject_token(
         _mock_async_session(jti_revoked=False),

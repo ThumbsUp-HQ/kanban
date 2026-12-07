@@ -26,6 +26,34 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
+async def _enroll_totp_and_set_aal2(
+    api_env: ApiEnv,
+    as_principal: Callable[..., httpx.AsyncClient],
+    user: SeededUser,
+) -> httpx.AsyncClient:
+    """Enroll and confirm TOTP factor for admin and return an AAL2 HTTP client."""
+    await api_env.seed.execute(
+        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
+        {
+            "p_id": user.id,
+            "blob": b"\x01" + b"\x00" * 28,
+            "dek": b"\x01" + b"\x00" * 44,
+        },
+    )
+    res = await api_env.seed.execute(
+        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
+        {"p_id": user.id},
+    )
+    p_row = res.mappings().first()
+    if p_row:
+        await api_env.seed.execute(
+            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
+            {"p_fid": p_row["id"]},
+        )
+    await api_env.seed.commit()
+    return as_principal(user, aal_level=2)
+
+
 @pytest.mark.committed_db
 @pytest.mark.asyncio
 async def test_sec_agent_008_positive_remote_runner_and_allowlisted_flags(
@@ -35,7 +63,7 @@ async def test_sec_agent_008_positive_remote_runner_and_allowlisted_flags(
 ) -> None:
     """Allowlisted remote_runner CLI & SDK agents and permitted flags succeed cleanly."""
     admin = await make_user("admin8_pos", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _enroll_totp_and_set_aal2(api_env, as_principal, admin)
 
     # 1. Remote runner without CLI fields (delegated in_app_sdk)
     resp_sdk = await client.post(
@@ -112,7 +140,7 @@ async def test_sec_agent_008_remote_runner_create_and_patch_policy_enforced(
 ) -> None:
     """remote_runner CREATE and PATCH reject unallowlisted binaries, orphaned args, & flags."""
     admin = await make_user("admin8_neg", workspace_role="WORKSPACE_ADMIN")
-    client = as_principal(admin)
+    client = await _enroll_totp_and_set_aal2(api_env, as_principal, admin)
 
     # 1. CREATE bypass attempts
     for bad_payload, expected_code in (

@@ -120,13 +120,27 @@ async def test_configure_workspace_get_defaults(admin_env: AdminTestEnv) -> None
 async def test_configure_workspace_update_persists_and_emits_activity(
     admin_env: AdminTestEnv,
 ) -> None:
-    """Action 'update' modifies settings and records WORKSPACE_SETTINGS_CHANGED."""
-    data = await _call_configure_workspace(
+    """Action 'update' modifies non-AAL2-gated settings and emits WORKSPACE_SETTINGS_CHANGED."""
+    # Updating trash_retention_days over MCP requires an interactive fresh AAL2 session
+    gated_data = await _call_configure_workspace(
         admin_env,
         {
             "action": "update",
             "settings": {
                 "trash_retention_days": 45,
+            },
+        },
+        scopes="admin:write",
+    )
+    assert gated_data["result"]["isError"] is True
+    gated_err = yaml.safe_load(gated_data["result"]["content"][0]["text"])["error"]
+    assert gated_err["code"] == "AAL2_REQUIRED"
+
+    data = await _call_configure_workspace(
+        admin_env,
+        {
+            "action": "update",
+            "settings": {
                 "session_idle_timeout_min": 120,
             },
         },
@@ -137,7 +151,7 @@ async def test_configure_workspace_update_persists_and_emits_activity(
 
     text_out = result["content"][0]["text"]
     parsed = yaml.safe_load(text_out)
-    assert parsed["trash_retention_days"] == 45
+    assert parsed["trash_retention_days"] == 30
     assert parsed["session"]["idle_min"] == 120
 
     # Verify WORKSPACE_SETTINGS_CHANGED activity recorded in database
@@ -155,9 +169,9 @@ async def test_configure_workspace_update_persists_and_emits_activity(
     row = res.mappings().first()
     assert row is not None
     payload = row["payload"]
-    assert payload["diff"]["trash_retention_days"] == 45
-    assert payload["before"]["trash_retention_days"] == 30
-    assert payload["after"]["trash_retention_days"] == 45
+    assert payload["diff"]["session_idle_timeout_min"] == 120
+    assert payload["before"]["session_idle_timeout_min"] == 60
+    assert payload["after"]["session_idle_timeout_min"] == 120
 
 
 @pytest.mark.asyncio

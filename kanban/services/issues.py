@@ -860,6 +860,7 @@ class _BatchIssueHydrationContext:
     direct_acls_by_issue: dict[uuid.UUID, list[ResourceAclEntry]]
     project_roles_by_project: dict[uuid.UUID, dict[uuid.UUID, str]]
     workspace_roles_by_ws: dict[uuid.UUID, dict[uuid.UUID, str]]
+    guest_pids: set[uuid.UUID]
     human_all_pids: set[uuid.UUID]
     agent_all_pids: set[uuid.UUID]
     effective_token_mask: Capability
@@ -1037,12 +1038,6 @@ async def _batch_build_access_manifest(
     direct_acls = ctx.direct_acls_by_issue.get(issue_id, [])
     direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
     direct_deny_acls = [acl for acl in direct_acls if acl.effect == "DENY"]
-    explicit_grant_count = len(direct_allow)
-
-    base_label = "Project" if inherited_scope.kind == "project" else "Workspace"
-    pill_label = (
-        f"{base_label} + {explicit_grant_count}" if explicit_grant_count > 0 else base_label
-    )
 
     proj_obj = ctx.objects_by_id.get(project_rec.id) if project_rec is not None else None
     project_owner_id = proj_obj.created_by_id if proj_obj is not None else None
@@ -1055,6 +1050,20 @@ async def _batch_build_access_manifest(
             ctx.project_roles_by_project.get(project_rec.id, {}) if project_rec is not None else {}
         ),
         workspace_roles=ctx.workspace_roles_by_ws.get(object_rec.workspace_id, {}),
+        caller_id=caller.principal_id,
+        caller_is_guest=caller.principal_id in ctx.guest_pids,
+    )
+
+    explicit_grant_count = sum(
+        1
+        for grant_pid in direct_allow
+        if (grant_princ := ctx.principals_by_id.get(grant_pid)) is not None
+        and not _is_out_of_boundary(grant_princ, m_ctx)
+    )
+
+    base_label = "Project" if inherited_scope.kind == "project" else "Workspace"
+    pill_label = (
+        f"{base_label} + {explicit_grant_count}" if explicit_grant_count > 0 else base_label
     )
 
     users, agents, red_users = await _collect_users_and_agents(
@@ -1098,6 +1107,24 @@ async def _batch_build_access_manifest(
         canonical_key=canonical_key,
         object_type=object_type,
     )
+
+
+def _record_role_binding_scope(
+    role_map: dict[uuid.UUID, str],
+    principal_id: uuid.UUID,
+    role_val: str,
+    members_by_ancestor: dict[uuid.UUID, list[uuid.UUID]],
+    guest_pids: set[uuid.UUID],
+) -> None:
+    """Populate a scope role map and guest set including transitive group members."""
+    if role_val == "WORKSPACE_GUEST":
+        guest_pids.add(principal_id)
+    role_map[principal_id] = role_val
+    for mid in members_by_ancestor.get(principal_id, []):
+        if role_val == "WORKSPACE_GUEST":
+            guest_pids.add(mid)
+        if mid not in role_map:  # pragma: no branch
+            role_map[mid] = role_val
 
 
 async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
@@ -1250,6 +1277,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         pid: {} for pid in project_ids
     }
     workspace_roles_by_ws: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+    guest_pids: set[uuid.UUID] = set()
     groups_by_id: dict[uuid.UUID, Group] = {}
     group_member_counts: dict[uuid.UUID, int] = {}
     human_all_pids = {caller.principal_id}
@@ -1288,7 +1316,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
                         (RoleBinding.project_id.in_(project_ids))
                         | (
                             (RoleBinding.workspace_id.in_(workspace_ids))
-                            & (RoleBinding.scope_type == "workspace")
+                            & (RoleBinding.scope_type.in_(("workspace", "server")))
                         )
                     )
                 )
@@ -1324,13 +1352,24 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         for rb in all_rbs:
             r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
             if rb.project_id is not None and rb.project_id in project_roles_by_project:
-                p_roles = project_roles_by_project[rb.project_id]
-                p_roles[rb.principal_id] = r_val
-                for mid in members_by_ancestor.get(rb.principal_id, []):
-                    if mid not in p_roles:  # pragma: no branch
-                        p_roles[mid] = r_val
-            if rb.scope_type == "workspace" and rb.workspace_id in workspace_roles_by_ws:
-                workspace_roles_by_ws[rb.workspace_id][rb.principal_id] = r_val
+                _record_role_binding_scope(
+                    project_roles_by_project[rb.project_id],
+                    rb.principal_id,
+                    r_val,
+                    members_by_ancestor,
+                    guest_pids,
+                )
+            if (
+                rb.scope_type in ("workspace", "server")
+                and rb.workspace_id in workspace_roles_by_ws
+            ):
+                _record_role_binding_scope(
+                    workspace_roles_by_ws[rb.workspace_id],
+                    rb.principal_id,
+                    r_val,
+                    members_by_ancestor,
+                    guest_pids,
+                )
 
         needed_pids = (
             set(caller_pids)
@@ -1556,6 +1595,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         direct_acls_by_issue=direct_acls_by_issue,
         project_roles_by_project=project_roles_by_project,
         workspace_roles_by_ws=workspace_roles_by_ws,
+        guest_pids=guest_pids,
         human_all_pids=human_all_pids,
         agent_all_pids=agent_all_pids,
         effective_token_mask=effective_token_mask,
@@ -1632,6 +1672,41 @@ async def _batch_resolve_scope_granular_permissions(  # noqa: PLR0913, PLR0917
     return g_editable_fields, g_issue_perms
 
 
+async def _batch_resolve_issue_granular_permissions(  # noqa: PLR0913, PLR0917
+    session: AsyncSession,
+    caller: PrincipalContext,
+    issue: Issue,
+    ctx: _BatchIssueHydrationContext,
+    lod: Literal["summary", "standard", "full"],
+    granular_by_scope: dict[tuple[uuid.UUID, uuid.UUID], tuple[list[str], list[str]]],
+    caller_acl_pids: set[uuid.UUID],
+) -> tuple[list[str], list[str]]:
+    """Resolve (editable_fields, issue_permissions) respecting per-issue ACL overrides."""
+    has_caller_issue_acl = lod != "summary" and any(
+        acl.principal_id in caller_acl_pids for acl in ctx.direct_acls_by_issue.get(issue.id, [])
+    )
+    if has_caller_issue_acl:
+        g_perms = await evaluate_granular_permissions(
+            session, caller, issue.workspace_id, issue.project_id, object_id=issue.id
+        )
+        return (
+            sorted(
+                [
+                    FIELD_PERMISSION_PROPERTY_MAP[p]
+                    for p in g_perms
+                    if p in FIELD_PERMISSION_PROPERTY_MAP
+                ]
+            ),
+            sorted([p for p in g_perms if p.startswith("issue:")]),
+        )
+    scope_key = (issue.workspace_id, issue.project_id)
+    if scope_key not in granular_by_scope:
+        granular_by_scope[scope_key] = await _batch_resolve_scope_granular_permissions(
+            session, caller, issue.workspace_id, issue.project_id, ctx, lod
+        )
+    return granular_by_scope[scope_key]
+
+
 async def serialize_issues_batch(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -1646,17 +1721,15 @@ async def serialize_issues_batch(
     now_utc = datetime.now(UTC)
     results: list[IssueResponse] = []
     granular_by_scope: dict[tuple[uuid.UUID, uuid.UUID], tuple[list[str], list[str]]] = {}
+    caller_acl_pids = ctx.human_all_pids | ctx.agent_all_pids
 
     for issue in issues:
         project = ctx.projects_by_id[issue.project_id]
         state = ctx.states_by_id[issue.state_id]
         priority = ctx.priorities_by_id[issue.priority_id]
-        scope_key = (issue.workspace_id, issue.project_id)
-        if scope_key not in granular_by_scope:
-            granular_by_scope[scope_key] = await _batch_resolve_scope_granular_permissions(
-                session, caller, issue.workspace_id, issue.project_id, ctx, lod
-            )
-        editable_fields_list, issue_perms_list = granular_by_scope[scope_key]
+        editable_fields_list, issue_perms_list = await _batch_resolve_issue_granular_permissions(
+            session, caller, issue, ctx, lod, granular_by_scope, caller_acl_pids
+        )
 
         parent_summary: NormalParentSummary | RestrictedParentSummary | None = None
         if issue.parent_issue_id is not None:

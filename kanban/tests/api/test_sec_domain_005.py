@@ -162,8 +162,9 @@ async def test_case_2_unauthenticated_and_cross_tenant_enumeration_blocked(
         f"/api/v1/users/{alice.id}/avatar",
         headers={"x-kb-scope-workspace": str(api_env.workspace_id)},
     )
-    assert spoof_res.status_code == 404
-    assert spoof_res.json()["code"] == "AVATAR_NOT_FOUND"
+    assert spoof_res.status_code == 403
+    assert spoof_res.json()["code"] == "INSUFFICIENT_CAPABILITY"
+    assert b"IHDR" not in spoof_res.content
 
     # 2c. Same-workspace member sees uniform 404 for disabled target or user without avatar
     observer = await make_user("dom5_obs")
