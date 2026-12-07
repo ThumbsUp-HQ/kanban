@@ -1,0 +1,10 @@
+f8f1eb8016eb08427112dd7f2084cdec2fd23c8ed960b89bbe06c6bf8ec95a1f  scripts/ci/with_ci_base.sh
+ed4c4fcb3b7a30b243c3899b708bc46a6165755766e7d8ec5f71ad6d7c1b2344  scripts/ci/upload_dash_log.sh
+646dfba1678052fa2dc84c93cde3a59d64c87dc817ea4cafc8cee9a81eadbd95  tests/deploy/test_sec_infra_011.py
+7efad4471a1aeba349dee8d20e29bb2c1ec06aede3e9658a78717ea7414f8fa6  docs/qa/KAN-735/git-diff.patch
+2b0441d356b4564f23e476eaad9bd741a9a997372ead089b5103c8eef6d16710  docs/qa/KAN-735/unit-test-results.txt
+188f670172bf79d4b571c5273ff4a4c920a8aaff04b1228128f01473abd2bafa  docs/qa/KAN-735/build-check.txt
+188f670172bf79d4b571c5273ff4a4c920a8aaff04b1228128f01473abd2bafa  docs/qa/KAN-735/build-or-typecheck.txt
+283e8d0a745e22996ff4cc53b19edfbc1d99676f7f1aa62770639cec134a7445  docs/qa/KAN-735/ui-specialist-review.md
+53f2ad673b1a1b7d695f81130f61d2fd05e395e6d4c7ad15bfd1d94d8a79e5fb  docs/qa/KAN-735/api-specialist-review.md
+e4dc6e119ea23e86335d6d0404a06f05df819b6ed40057096f871056541324c3  docs/qa/KAN-735/message-to-reality-checker.md

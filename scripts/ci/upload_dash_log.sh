@@ -33,6 +33,11 @@ if [ -z "${DASH_TOKEN:-}" ] || [ -z "${DASH_ENDPOINT:-}" ]; then
   exit 0
 fi
 
+if [[ "${DASH_TOKEN}" =~ [[:cntrl:]\"] ]]; then
+  echo "upload_dash_log.sh: rejected malformed DASH_TOKEN" >&2
+  exit 64
+fi
+
 log_dir="${CI_LOG_DIR:-ci-logs/$job}"
 shopt -s nullglob
 logs=("$log_dir"/*.log)
@@ -41,24 +46,46 @@ if [ "${#logs[@]}" -eq 0 ]; then
   exit 0
 fi
 
+safe_sha="${GITHUB_SHA:-default}"
+safe_sha="${safe_sha//[^a-zA-Z0-9._-]/_}"
 dash_url="$DASH_ENDPOINT"
 query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban"
 if [ -n "${GITHUB_SHA:-}" ]; then
-  query="$query&sha=${GITHUB_SHA}"
+  query="$query&sha=${safe_sha}"
 fi
 
-safe_sha="${GITHUB_SHA:-default}"
-safe_sha="${safe_sha//[^a-zA-Z0-9._-]/_}"
 lock_name="dash-upload-${safe_sha}.lock"
 lock_timeout="${CI_LOCK_TIMEOUT:-120}"
+if ! [[ "$lock_timeout" =~ ^[0-9]+$ ]] || [ "$lock_timeout" -lt 1 ]; then
+  echo "upload_dash_log.sh: invalid CI_LOCK_TIMEOUT (must be positive integer)" >&2
+  exit 64
+fi
 LOCK_IMAGE="python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
 
+_scrub_log_stream() {
+  python3 -c '
+import os, re, sys
+text = sys.stdin.read()
+for var in ("DASH_TOKEN", "DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "MASTER_KEK", "KB_AUTH_PEPPER", "KB_OPS_TOKEN", "GITHUB_TOKEN"):
+    val = os.environ.get(var, "")
+    if val:
+        text = text.replace(val, "[REDACTED]")
+text = re.sub(r"(?i)(authorization:\s*bearer\s+)[^\s\"]+", r"\1[REDACTED]", text)
+text = re.sub(r"\b(?:ghp|gho|ghu|ghs|glpat|xoxb|xoxp|AKIA)[A-Za-z0-9_=-]{8,}\b", "[REDACTED]", text)
+sys.stdout.write(text)
+'
+}
+
 _read_append_post() {
-  local body
-  body="$(mktemp)"
+  local body curl_cfg
+  body="$(umask 077 && mktemp)"
+  curl_cfg="$(umask 077 && mktemp)"
+  chmod 0600 -- "$body" "$curl_cfg"
+  local escaped_token="${DASH_TOKEN//\\/\\\\}"
+  printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "$curl_cfg"
 
   local existing
-  existing="$(curl -s --max-time 20 -H "Authorization: Bearer ${DASH_TOKEN}" \
+  existing="$(curl -s --max-time 20 -K "$curl_cfg" \
     "${dash_url}/api/logs?${query}" 2>/dev/null \
     | python3 -c 'import json,sys
 try:
@@ -75,16 +102,16 @@ except Exception:
     printf '##### job: %s #####\n' "$job"
     for f in "${logs[@]}"; do
       printf '=== %s (exit %s) ===\n' "$f" "$(cat "${f%.log}.exit" 2>/dev/null || echo '?')"
-      cat -- "$f"
+      _scrub_log_stream < "$f"
     done
   } >> "$body"
 
   echo "Uploading $job logs to Dash..."
   curl -s --max-time 60 -X POST "${dash_url}/api/logs?${query}" \
-    -H "Authorization: Bearer ${DASH_TOKEN}" \
+    -K "$curl_cfg" \
     -H "Content-Type: text/plain" \
     --data-binary @"$body" >/dev/null || echo "Notice: Dash upload failed"
-  rm -f -- "$body"
+  rm -f -- "$body" "$curl_cfg"
 }
 
 _run_with_local_flock() {
@@ -104,15 +131,13 @@ _run_with_local_flock() {
 }
 
 _run_with_docker_flock() {
-  local lock_img="kanban-ci-base:latest"
-  if ! docker image inspect "$lock_img" >/dev/null 2>&1; then
-    lock_img="$LOCK_IMAGE"
-  fi
+  local lock_img="$LOCK_IMAGE"
   local tmp_fifo
   tmp_fifo="$(mktemp -d)"
   mkfifo "${tmp_fifo}/in" "${tmp_fifo}/out"
   docker run --rm -i -v kanban-ci-locks:/locks "$lock_img" \
-    bash -c 'exec 9>"/locks/'"${lock_name}"'" && flock -w '"${lock_timeout}"' 9 && printf "READY\n" && read -r _' \
+    bash -c 'exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
+    _ "${lock_name}" "${lock_timeout}" \
     < "${tmp_fifo}/in" > "${tmp_fifo}/out" 2>/dev/null &
   local lock_pid=$!
   exec 8>"${tmp_fifo}/in"
