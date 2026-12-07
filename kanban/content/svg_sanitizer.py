@@ -9,6 +9,7 @@ Hardens uploaded .svg diagrams and media against:
 
 from __future__ import annotations
 
+import math
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -194,11 +195,27 @@ _HREF_PATTERN: re.Pattern[str] = re.compile(r"^#[A-Za-z_][A-Za-z0-9_.-]{0,127}$"
 # Valid local paint/clip/marker url(#id) pattern
 _URL_REF_PATTERN: re.Pattern[str] = re.compile(r"^url\(#([A-Za-z_][A-Za-z0-9_.-]{0,127})\)$")
 
-# Dimension numeric parser supporting optional units (px, %, em, etc.)
+# Dimension numeric parser supporting optional CSS units (px, %, em, rem, pt, pc, in, cm, mm)
 _DIM_PATTERN: re.Pattern[str] = re.compile(
-    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:px|%|em|rem|pt|pc|in|cm|mm)?$",
+    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(px|%|em|rem|pt|pc|in|cm|mm)?$",
     re.IGNORECASE,
 )
+
+# W3C CSS 96dpi pixel conversion factors for physical and font-relative length units
+_CSS_UNIT_TO_PX: dict[str, float] = {
+    "": 1.0,
+    "px": 1.0,
+    "%": 1.0,
+    "em": 16.0,
+    "rem": 16.0,
+    "pt": 96.0 / 72.0,
+    "pc": 16.0,
+    "in": 96.0,
+    "cm": 96.0 / 2.54,
+    "mm": 96.0 / 25.4,
+}
+
+_CSS_COMMENT_PATTERN: re.Pattern[str] = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 # Elements permitted to hold local href targets
 _HREF_PERMITTED_ELEMENTS: frozenset[str] = frozenset({"use", "linearGradient", "radialGradient"})
@@ -245,23 +262,33 @@ def _get_tag_namespace_and_local(tag: str) -> tuple[str, str]:
     return "", tag
 
 
-def _get_xml_depth(elem: ET.Element, current_depth: int = 1) -> int:
-    """Return maximum XML nesting depth of the element subtree."""
-    return max(
-        (_get_xml_depth(child, current_depth + 1) for child in elem),
-        default=current_depth,
-    )
+def _get_xml_depth(elem: ET.Element, *, max_depth: int = MAX_XML_DEPTH) -> int:
+    """Return maximum XML nesting depth iteratively, short-circuiting past max_depth."""
+    max_seen = 1
+    stack: list[tuple[ET.Element, int]] = [(elem, 1)]
+    while stack:
+        node, depth = stack.pop()
+        max_seen = max(max_seen, depth)
+        if max_seen > max_depth:
+            return max_seen
+        next_depth = depth + 1
+        stack.extend((child, next_depth) for child in node)
+    return max_seen
 
 
 def _parse_dimension_value(val: str) -> float | None:
-    """Parse numeric portion of a dimension string."""
+    """Parse numeric portion and unit multiplier of a dimension string into pixel units."""
     match = _DIM_PATTERN.match(val)
     if not match:
         return None
     try:
-        return float(match.group(1))
+        num = float(match.group(1))
     except ValueError:
         return None
+    if not math.isfinite(num):
+        return None
+    unit = (match.group(2) or "").lower()
+    return num * _CSS_UNIT_TO_PX[unit]
 
 
 def _validate_dimension_coordinates(elem: ET.Element) -> None:
@@ -277,7 +304,7 @@ def _validate_dimension_coordinates(elem: ET.Element) -> None:
         except ValueError as exc:
             raise SvgSanitizeError(ERR_SVG_DIMENSIONS_INVALID) from exc
 
-        if any(abs(c) > MAX_COORDINATE_DIMENSION for c in coords):
+        if any(not math.isfinite(c) or abs(c) > MAX_COORDINATE_DIMENSION for c in coords):
             raise SvgSanitizeError(ERR_SVG_DIMENSIONS_INVALID)
         width_idx = 2
         height_idx = 3
@@ -339,15 +366,19 @@ _MAX_UNICODE_CODEPOINT = 0x10FFFF
 
 
 def _decode_css_escapes(val: str) -> str:
-    """Decode CSS hex and character backslash escapes for CSS token inspection."""
+    """Strip CSS comments and decode CSS hex and character escapes for token inspection."""
 
     def _replace_hex(match: re.Match[str]) -> str:
         cp = int(match.group(1), 16)
-        if 0 < cp <= _MAX_UNICODE_CODEPOINT:
+        if 0 < cp <= _MAX_UNICODE_CODEPOINT and not (SURROGATE_MIN <= cp <= SURROGATE_MAX):
             return chr(cp)
         return ""
 
-    decoded = _CSS_HEX_ESCAPE_PATTERN.sub(_replace_hex, val)
+    stripped = _CSS_COMMENT_PATTERN.sub("", val)
+    unclosed_idx = stripped.find("/*")
+    if unclosed_idx != -1:
+        stripped = stripped[:unclosed_idx]
+    decoded = _CSS_HEX_ESCAPE_PATTERN.sub(_replace_hex, stripped)
     return _CSS_CHAR_ESCAPE_PATTERN.sub(r"\1", decoded)
 
 
