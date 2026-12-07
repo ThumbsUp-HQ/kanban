@@ -1,0 +1,16 @@
+=== Standalone KAN-757 Suite (W=error) ===
+....                                                                     [100%]
+4 passed in 4.05s
+=== Workflow Transcript Suites with Branch Coverage (W=error) ===
+..............                                                           [100%]
+14 passed in 12.95s
+Name                                           Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------
+kanban/tests/workflows/test_sec_sndbx_006.py     186      0      8      0   100%
+kanban/workflows/transcripts.py                  217      7     50      4    95%   169, 185-188, 470, 487
+------------------------------------------------------------------------------------------
+TOTAL                                            403      7     58      4    97%
+=== Sandbox Regression Suite (kanban/tests/sandbox/) ===
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 5.31s
