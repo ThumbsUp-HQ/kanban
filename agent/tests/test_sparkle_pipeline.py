@@ -260,8 +260,9 @@ async def test_sparkle_pipeline_unfrozen_higher_priority_succeeds_when_sibling_f
     )
     assert res.status == "ok"
     assert res.tokens > 0
-    # Candidate in router should have been aligned to active_db_id
-    assert router._candidates[0].provider_config_id == active_db_id  # noqa: SLF001
+    # Shared router must NOT be mutated in-place; request-scoped trace uses active_db_id
+    assert router._candidates[0].provider_config_id == dummy_startup_id  # noqa: SLF001
+    assert res.route_trace[0]["provider_config_id"] == str(active_db_id)
 
 
 @pytest.mark.asyncio
@@ -509,10 +510,11 @@ async def test_sparkle_pipeline_resolve_provider_by_kind(provider_cls: type, kin
     cassette = load_cassette(_CASSETTES_DIR / "sparkle_fim_ok.yaml")
     provider = provider_cls([cassette])
     resolved_id = uuid.uuid4()
+    startup_cfg_id = uuid.uuid4()
     ws_id = uuid.uuid4()
     candidates = [
         RouteCandidate(
-            provider_config_id=uuid.uuid4(),
+            provider_config_id=startup_cfg_id,
             provider=provider,
             residency_tier="local_private",
             priority=10,
@@ -538,7 +540,8 @@ async def test_sparkle_pipeline_resolve_provider_by_kind(provider_cls: type, kin
         session_factory=session_factory,
     )
     assert res.status == "ok"
-    assert router._candidates[0].provider_config_id == resolved_id  # noqa: SLF001
+    assert router._candidates[0].provider_config_id == startup_cfg_id  # noqa: SLF001
+    assert res.route_trace[0]["provider_config_id"] == str(resolved_id)
 
 
 @pytest.mark.asyncio
