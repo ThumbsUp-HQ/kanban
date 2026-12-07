@@ -34,16 +34,15 @@ from agent.providers.errors import (
     ProviderTimeout,
     ProviderUnavailable,
 )
-from agent.providers.router import RouteCandidate
+from agent.providers.router import ProviderRouter, RouteCandidate
 from agent.sparkle.output_filter import filter_completion
 from agent.sparkle.retrieval import RetrievalStatus, retrieve_context
 from kanban.security.scrubber import outbound_secret_scrubber
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
 
     from agent.embeddings.base import Embedder
-    from agent.providers.router import ProviderRouter
     from database.session import RLSContext
     from kanban.api.deps import PrincipalContext
 
@@ -78,6 +77,7 @@ _FAST_TIMEOUT_THRESHOLD_MS: Final[int] = 250
 _FAST_TAIL_MARGIN_S: Final[float] = 0.015
 _DEFAULT_TAIL_MARGIN_S: Final[float] = 0.25
 _DEFAULT_TEMPERATURE: Final[float] = 0.15
+_AAL_LEVEL_MFA: Final[int] = 2
 
 
 def _parse_env_timeout_ms(env_var: str, default: int) -> int:
@@ -184,6 +184,149 @@ def _resolve_sparkle_model(router: Any) -> str:  # noqa: ANN401
         ):
             return allowlist[0].strip()
     return str(getattr(router, "residency_tier", "default"))
+
+
+def _build_request_router(
+    router: Any,  # noqa: ANN401
+    workspace_id: UUID | None,
+    provider_config_id: UUID | None = None,
+) -> Any:  # noqa: ANN401
+    """Return a request-scoped ProviderRouter copy so shared routers are never mutated."""
+    if not isinstance(router, ProviderRouter):
+        return router
+
+    copied_candidates = list(getattr(router, "_candidates", ()))
+    if (
+        provider_config_id is not None
+        and copied_candidates
+        and copied_candidates[0].provider_config_id != provider_config_id
+    ):
+        c0 = copied_candidates[0]
+        copied_candidates[0] = RouteCandidate(
+            provider_config_id=provider_config_id,
+            provider=c0.provider,
+            residency_tier=c0.residency_tier,
+            priority=c0.priority,
+        )
+
+    target_ws_id = workspace_id if workspace_id is not None else router.workspace_id
+    return ProviderRouter(
+        workspace_id=target_ws_id,
+        candidates=copied_candidates,
+        air_gap_mode=router.air_gap_mode,
+        required_residency_tier=router.required_residency_tier,
+        breakers=router._breakers,  # noqa: SLF001
+        clock=router._clock,  # noqa: SLF001
+    )
+
+
+class _SessionFactoryAdapter:
+    """Adapt sessionmaker or callable factories to RLSSessionFactory.session(ctx)."""
+
+    def __init__(self, raw_factory: Any) -> None:  # noqa: ANN401
+        self._raw = raw_factory
+
+    @contextlib.asynccontextmanager
+    async def session(self, rls_ctx: RLSContext) -> AsyncIterator[Any]:
+        sessionmaker_method = getattr(self._raw, "sessionmaker", None)
+        cm = sessionmaker_method() if callable(sessionmaker_method) else self._raw()
+        async with cm as sess:
+            in_tx = hasattr(sess, "in_transaction") and sess.in_transaction()
+            trans_cm = (
+                contextlib.nullcontext() if in_tx or not hasattr(sess, "begin") else sess.begin()
+            )
+            async with trans_cm:
+                if hasattr(sess, "info") and not sess.info.get("rls_bound", False):
+                    with contextlib.suppress(Exception):
+                        from database.rls.context import bind_rls_context  # noqa: PLC0415
+
+                        await bind_rls_context(sess, rls_ctx)
+                yield sess
+
+
+def _adapt_budget_session_factory(session_factory: Any) -> Any:  # noqa: ANN401
+    """Ensure BudgetEnforcer receives a factory exposing callable .session(ctx)."""
+    if callable(getattr(session_factory, "session", None)):
+        return session_factory
+    if callable(getattr(session_factory, "sessionmaker", None)) or callable(session_factory):
+        return _SessionFactoryAdapter(session_factory)
+    return session_factory
+
+
+def _open_pipeline_session(session_factory: Any, rls_ctx: RLSContext) -> Any:  # noqa: ANN401
+    """Open an async session context manager from supported factory flavors."""
+    session_method = getattr(session_factory, "session", None)
+    if callable(session_method):
+        return session_method(rls_ctx)
+    sessionmaker_method = getattr(session_factory, "sessionmaker", None)
+    if callable(sessionmaker_method):
+        return sessionmaker_method()
+    if callable(session_factory):
+        return session_factory()
+    return session_factory
+
+
+async def _resolve_active_provider_config_id(
+    session: Any,  # noqa: ANN401
+    workspace_id: UUID,
+    candidates: Sequence[RouteCandidate],
+) -> UUID | None:
+    """Resolve active workspace provider_config_id without mutating shared router state."""
+    candidate_cfg_id = candidates[0].provider_config_id if candidates else None
+    provider_config_id: UUID | None = None
+
+    if candidate_cfg_id is not None:
+        stmt_check = text(
+            "SELECT id FROM ai_provider_configs "
+            "WHERE workspace_id = :ws_id AND id = :cfg_id "
+            "  AND is_enabled = true LIMIT 1"
+        )
+        res_check = await session.execute(
+            stmt_check,
+            {"ws_id": workspace_id, "cfg_id": candidate_cfg_id},
+        )
+        provider_config_id = res_check.scalar_one_or_none()
+
+    if provider_config_id is None and candidates:
+        prov = getattr(candidates[0], "provider", None)
+        prov_type = type(prov).__name__.lower() if prov else ""
+        kind = None
+        if "ollama" in prov_type:
+            kind = "ollama"
+        elif "openai" in prov_type:
+            kind = "openai"
+        elif "gemini" in prov_type:
+            kind = "gemini"
+
+        if kind is not None:
+            stmt_kind = text(
+                "SELECT id FROM ai_provider_configs "
+                "WHERE workspace_id = :ws_id AND provider_kind = :kind "
+                "  AND is_enabled = true "
+                "ORDER BY priority ASC, created_at ASC LIMIT 1"
+            )
+            res_kind = await session.execute(
+                stmt_kind,
+                {"ws_id": workspace_id, "kind": kind},
+            )
+            provider_config_id = res_kind.scalar_one_or_none()
+
+    if provider_config_id is None:
+        stmt_active = text(
+            "SELECT id FROM ai_provider_configs "
+            "WHERE workspace_id = :ws_id AND is_enabled = true "
+            "ORDER BY priority ASC, created_at ASC LIMIT 1"
+        )
+        res_active = await session.execute(
+            stmt_active,
+            {"ws_id": workspace_id},
+        )
+        provider_config_id = res_active.scalar_one_or_none()
+
+    if provider_config_id is None:
+        provider_config_id = candidate_cfg_id
+
+    return provider_config_id
 
 
 class SparkleRequest(BaseModel):
@@ -297,24 +440,32 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
     # Step 4b: Check token budget reservation if session_factory is available
     reservation = None
     budget_enforcer = None
-    has_ws = bool(getattr(principal_ctx, "workspace_id", None))
+    resolved_provider_config_id: UUID | None = None
+    principal_ws_id: UUID | None = getattr(principal_ctx, "workspace_id", None)
+    has_ws = bool(principal_ws_id)
     if session_factory is not None and has_ws:
         try:
-            from agent.budget import BudgetEnforcer, BudgetExceeded  # noqa: PLC0415
+            from agent.budget import (  # noqa: PLC0415
+                BudgetEnforcer,
+                BudgetExceeded,
+                get_current_period_dates,
+            )
             from database.session import RLSContext  # noqa: PLC0415
 
+            raw_aal = getattr(principal_ctx, "aal_level", 1)
+            aal_level: Literal[1, 2] = 2 if raw_aal == _AAL_LEVEL_MFA else 1
             rls_ctx = RLSContext(
                 principal_id=principal_ctx.principal_id,
                 workspace_id=principal_ctx.workspace_id,
+                token_scopes=tuple(getattr(principal_ctx, "token_scopes", ())),
+                aal_level=aal_level,
+                credential_boundary=getattr(principal_ctx, "credential_boundary", None),
             )
-            if hasattr(session_factory, "session"):
-                session_cm = session_factory.session(rls_ctx)
-            elif hasattr(session_factory, "sessionmaker"):
-                session_cm = session_factory.sessionmaker()
-            elif callable(session_factory):
-                session_cm = session_factory()
-            else:
-                session_cm = session_factory
+            budget_enforcer = BudgetEnforcer(
+                session_factory=_adapt_budget_session_factory(session_factory),
+                rls_context=rls_ctx,
+            )
+            session_cm = _open_pipeline_session(session_factory, rls_ctx)
 
             async with session_cm as session:
                 in_tx = hasattr(session, "in_transaction") and session.in_transaction()
@@ -330,107 +481,62 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
 
                             await bind_rls_context(session, rls_ctx)
 
-                    budget_enforcer = BudgetEnforcer(session=session)
                     candidates = getattr(router, "_candidates", ())
-                    candidate_cfg_id = candidates[0].provider_config_id if candidates else None
-
-                    # Resolve active provider_config_id:
-                    # 1. If candidate_cfg_id is given, check if it exists in ai_provider_configs
-                    provider_config_id = None
-                    if candidate_cfg_id is not None:
-                        stmt_check = text(
-                            "SELECT id FROM ai_provider_configs "
-                            "WHERE workspace_id = :ws_id AND id = :cfg_id "
-                            "  AND is_enabled = true LIMIT 1"
-                        )
-                        res_check = await session.execute(
-                            stmt_check,
-                            {"ws_id": principal_ctx.workspace_id, "cfg_id": candidate_cfg_id},
-                        )
-                        provider_config_id = res_check.scalar_one_or_none()
-
-                    # 2. If not matched by ID, resolve by candidate provider kind
-                    if provider_config_id is None and candidates:
-                        prov = getattr(candidates[0], "provider", None)
-                        prov_type = type(prov).__name__.lower() if prov else ""
-                        kind = None
-                        if "ollama" in prov_type:
-                            kind = "ollama"
-                        elif "openai" in prov_type:
-                            kind = "openai"
-                        elif "gemini" in prov_type:
-                            kind = "gemini"
-
-                        if kind is not None:
-                            stmt_kind = text(
-                                "SELECT id FROM ai_provider_configs "
-                                "WHERE workspace_id = :ws_id AND provider_kind = :kind "
-                                "  AND is_enabled = true "
-                                "ORDER BY priority ASC, created_at ASC LIMIT 1"
-                            )
-                            res_kind = await session.execute(
-                                stmt_kind,
-                                {"ws_id": principal_ctx.workspace_id, "kind": kind},
-                            )
-                            provider_config_id = res_kind.scalar_one_or_none()
-
-                    # 3. Fallback to highest-priority enabled provider from DB
-                    if provider_config_id is None:
-                        stmt_active = text(
-                            "SELECT id FROM ai_provider_configs "
-                            "WHERE workspace_id = :ws_id AND is_enabled = true "
-                            "ORDER BY priority ASC, created_at ASC LIMIT 1"
-                        )
-                        res_active = await session.execute(
-                            stmt_active,
-                            {"ws_id": principal_ctx.workspace_id},
-                        )
-                        provider_config_id = res_active.scalar_one_or_none()
-
-                    # Fallback to candidate_cfg_id if no enabled provider found in DB
-                    if provider_config_id is None:
-                        provider_config_id = candidate_cfg_id
-
-                    # Align candidate[0].provider_config_id if router._candidates is a mutable list
-                    if (
-                        provider_config_id is not None
-                        and candidates
-                        and candidates[0].provider_config_id != provider_config_id
-                    ):
-                        with contextlib.suppress(Exception):
-                            router_candidates = getattr(router, "_candidates", None)
-                            if isinstance(router_candidates, list) and len(router_candidates) > 0:
-                                c0 = router_candidates[0]
-                                router_candidates[0] = RouteCandidate(
-                                    provider_config_id=provider_config_id,
-                                    provider=c0.provider,
-                                    residency_tier=c0.residency_tier,
-                                    priority=c0.priority,
-                                )
+                    provider_config_id = await _resolve_active_provider_config_id(
+                        session,
+                        principal_ctx.workspace_id,
+                        candidates,
+                    )
+                    resolved_provider_config_id = provider_config_id
 
                     # Check if provider is frozen (token_cap = 0) or budget is exhausted
+                    # strictly for active daily/monthly periods (ignore historical periods)
+                    daily_start, monthly_start = get_current_period_dates()
                     if provider_config_id is not None:
                         stmt_freeze = text(
                             "SELECT provider_config_id FROM ai_token_ledgers "
                             "WHERE workspace_id = :ws_id "
                             "  AND provider_config_id = :cfg_id "
-                            "  AND (token_cap = 0 OR (token_cap > 0 AND tokens_used >= token_cap)) "
+                            "  AND ( "
+                            "      (period_kind = 'daily' AND period_start = :daily_start) "
+                            "      OR "
+                            "      (period_kind = 'monthly' AND period_start = :monthly_start) "
+                            "  ) "
+                            "  AND ( "
+                            "      token_cap = 0 OR (token_cap > 0 AND tokens_used >= token_cap) "
+                            "  ) "
                             "LIMIT 1"
                         )
                         res_freeze = await session.execute(
                             stmt_freeze,
-                            {"ws_id": principal_ctx.workspace_id, "cfg_id": provider_config_id},
+                            {
+                                "ws_id": principal_ctx.workspace_id,
+                                "cfg_id": provider_config_id,
+                                "daily_start": daily_start,
+                                "monthly_start": monthly_start,
+                            },
                         )
                     else:
                         stmt_freeze = text(
                             "SELECT provider_config_id FROM ai_token_ledgers "
                             "WHERE workspace_id = :ws_id "
-                            "  AND (token_cap = 0 OR (token_cap > 0 AND tokens_used >= token_cap)) "
+                            "  AND ( "
+                            "      (period_kind = 'daily' AND period_start = :daily_start) "
+                            "      OR "
+                            "      (period_kind = 'monthly' AND period_start = :monthly_start) "
+                            "  ) "
+                            "  AND ( "
+                            "      token_cap = 0 OR (token_cap > 0 AND tokens_used >= token_cap) "
+                            "  ) "
                             "LIMIT 1"
                         )
                         res_freeze = await session.execute(
                             stmt_freeze,
-                            {"ws_id": principal_ctx.workspace_id},
+                            {
+                                "ws_id": principal_ctx.workspace_id,
+                                "daily_start": daily_start,
+                                "monthly_start": monthly_start,
+                            },
                         )
 
                     frozen_provider_id = res_freeze.scalar_one_or_none()
@@ -456,6 +562,7 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
                             None,
                             provider_config_id,
                             estimate_tokens=_MAX_OUTPUT_TOKENS,
+                            session=session,
                         )
         except BudgetExceeded as exc:
             _logger.warning("Sparkle completion blocked by budget cap: %s", exc)
@@ -483,110 +590,126 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
             )
 
     # Step 5: Streaming completion bounded by provider-aware timeout and TTFT budget
-    resolved_ttft_ms, resolved_pipeline_s = resolve_sparkle_timeouts(
-        router,
-        ttft_deadline_ms=ttft_deadline_ms,
-        pipeline_timeout_s=pipeline_timeout_s,
-    )
     stream_iter = None
     chunks: list[str] = []
     ttft_ms = 0.0
+    reservation_finalized = False
 
     try:
-        async with asyncio.timeout(resolved_pipeline_s):
-            compl_req = CompletionRequest(
-                model=_resolve_sparkle_model(router),
-                prompt=prompt_text,
-                suffix=clean_suffix,
-                temperature=_DEFAULT_TEMPERATURE,
-                max_output_tokens=_MAX_OUTPUT_TOKENS,
-                ttft_deadline_ms=resolved_ttft_ms,
+        request_router = _build_request_router(
+            router,
+            workspace_id=principal_ws_id,
+            provider_config_id=resolved_provider_config_id,
+        )
+        resolved_ttft_ms, resolved_pipeline_s = resolve_sparkle_timeouts(
+            request_router,
+            ttft_deadline_ms=ttft_deadline_ms,
+            pipeline_timeout_s=pipeline_timeout_s,
+        )
+
+        try:
+            async with asyncio.timeout(resolved_pipeline_s):
+                compl_req = CompletionRequest(
+                    model=_resolve_sparkle_model(request_router),
+                    prompt=prompt_text,
+                    suffix=clean_suffix,
+                    temperature=_DEFAULT_TEMPERATURE,
+                    max_output_tokens=_MAX_OUTPUT_TOKENS,
+                    ttft_deadline_ms=resolved_ttft_ms,
+                )
+                stream_iter = request_router.stream_complete(compl_req)
+
+                async for chunk in stream_iter:
+                    if not chunks:
+                        ttft_ms = (clock() - t0) * 1000.0
+                    chunks.append(chunk.delta)
+                    if len(chunks) >= _MAX_OUTPUT_TOKENS:
+                        break
+
+        except (TimeoutError, ProviderTimeout) as exc:
+            _logger.info("Sparkle FIM stream timeout: %s", exc)
+            elapsed = (clock() - t0) * 1000.0
+            return SparkleResult(
+                status="timeout",
+                text="",
+                ttft_ms=ttft_ms,
+                total_ms=elapsed,
+                tokens=0,
+                retrieval_status=ret_status,
+                route_trace=list(getattr(request_router, "last_route_trace", [])),
             )
-            stream_iter = router.stream_complete(compl_req)
+        except (AllProvidersUnavailable, ProviderUnavailable, ProviderHTTPError) as exc:
+            cause = getattr(exc, "__cause__", None)
+            is_timeout = (
+                isinstance(cause, (TimeoutError, ProviderTimeout))
+                or "timeout" in str(exc).lower()
+                or "ttft" in str(exc).lower()
+            )
+            status_val: SparkleStatus = "timeout" if is_timeout else "unavailable"
+            _logger.warning("Sparkle FIM provider %s: %s", status_val, exc)
+            elapsed = (clock() - t0) * 1000.0
+            return SparkleResult(
+                status=status_val,
+                text="",
+                ttft_ms=ttft_ms,
+                total_ms=elapsed,
+                tokens=0,
+                retrieval_status=ret_status,
+                route_trace=list(getattr(request_router, "last_route_trace", [])),
+            )
 
-            async for chunk in stream_iter:
-                if not chunks:
-                    ttft_ms = (clock() - t0) * 1000.0
-                chunks.append(chunk.delta)
-                if len(chunks) >= _MAX_OUTPUT_TOKENS:
-                    break
+        # Step 6: Buffer and sanitize completion
+        raw_completion = "".join(chunks[:_MAX_OUTPUT_TOKENS])
+        filtered_text = filter_completion(
+            raw_completion, max_tokens=_MAX_OUTPUT_TOKENS, max_chars=_MAX_CHAR_CAP
+        )
+        token_count = len(chunks[:_MAX_OUTPUT_TOKENS])
 
-    except (TimeoutError, ProviderTimeout) as exc:
-        _logger.info("Sparkle FIM stream timeout: %s", exc)
-        if stream_iter is not None and hasattr(stream_iter, "aclose"):
-            await stream_iter.aclose()
-        if reservation is not None and budget_enforcer is not None:
-            with contextlib.suppress(Exception):
-                await budget_enforcer.release(reservation)
         elapsed = (clock() - t0) * 1000.0
-        return SparkleResult(
-            status="timeout",
-            text="",
-            ttft_ms=ttft_ms,
-            total_ms=elapsed,
-            tokens=0,
-            retrieval_status=ret_status,
-            route_trace=list(getattr(router, "last_route_trace", [])),
-        )
-    except (AllProvidersUnavailable, ProviderUnavailable, ProviderHTTPError) as exc:
-        cause = getattr(exc, "__cause__", None)
-        is_timeout = (
-            isinstance(cause, (TimeoutError, ProviderTimeout))
-            or "timeout" in str(exc).lower()
-            or "ttft" in str(exc).lower()
-        )
-        status_val: SparkleStatus = "timeout" if is_timeout else "unavailable"
-        _logger.warning("Sparkle FIM provider %s: %s", status_val, exc)
-        if stream_iter is not None and hasattr(stream_iter, "aclose"):
-            await stream_iter.aclose()
+
+        if not filtered_text:
+            return SparkleResult(
+                status="empty",
+                text="",
+                ttft_ms=ttft_ms,
+                total_ms=elapsed,
+                tokens=0,
+                retrieval_status=ret_status,
+                route_trace=list(getattr(request_router, "last_route_trace", [])),
+            )
+
+        # Step 7: Settle budget and return success
         if reservation is not None and budget_enforcer is not None:
-            with contextlib.suppress(Exception):
-                await budget_enforcer.release(reservation)
-        elapsed = (clock() - t0) * 1000.0
+            try:
+                await budget_enforcer.settle(reservation, actual_tokens=token_count)
+                reservation_finalized = True
+            except Exception:
+                _logger.exception("Sparkle budget settlement failed")
+
         return SparkleResult(
-            status=status_val,
-            text="",
+            status="ok",
+            text=filtered_text,
             ttft_ms=ttft_ms,
             total_ms=elapsed,
-            tokens=0,
+            tokens=token_count,
             retrieval_status=ret_status,
-            route_trace=list(getattr(router, "last_route_trace", [])),
+            route_trace=list(getattr(request_router, "last_route_trace", [])),
         )
-
-    # Step 6: Buffer and sanitize completion
-    raw_completion = "".join(chunks[:_MAX_OUTPUT_TOKENS])
-    filtered_text = filter_completion(
-        raw_completion, max_tokens=_MAX_OUTPUT_TOKENS, max_chars=_MAX_CHAR_CAP
-    )
-    token_count = len(chunks[:_MAX_OUTPUT_TOKENS])
-
-    elapsed = (clock() - t0) * 1000.0
-
-    if not filtered_text:
-        if reservation is not None and budget_enforcer is not None:
-            with contextlib.suppress(Exception):
-                await budget_enforcer.release(reservation)
-        return SparkleResult(
-            status="empty",
-            text="",
-            ttft_ms=ttft_ms,
-            total_ms=elapsed,
-            tokens=0,
-            retrieval_status=ret_status,
-            route_trace=list(getattr(router, "last_route_trace", [])),
-        )
-
-    # Step 7: Settle budget and return success
-    if reservation is not None and budget_enforcer is not None:
-        with contextlib.suppress(Exception):
-            await budget_enforcer.settle(reservation, actual_tokens=token_count)
-
-    return SparkleResult(
-        status="ok",
-        text=filtered_text,
-        ttft_ms=ttft_ms,
-        total_ms=elapsed,
-        tokens=token_count,
-        retrieval_status=ret_status,
-        route_trace=list(getattr(router, "last_route_trace", [])),
-    )
+    finally:
+        try:
+            if stream_iter is not None and hasattr(stream_iter, "aclose"):
+                with contextlib.suppress(Exception):
+                    await stream_iter.aclose()
+        finally:
+            if (
+                not reservation_finalized
+                and reservation is not None
+                and budget_enforcer is not None
+            ):
+                try:
+                    await asyncio.shield(budget_enforcer.release(reservation))
+                except asyncio.CancelledError:
+                    _logger.warning("Sparkle budget release interrupted by nested cancellation")
+                    raise
+                except Exception:
+                    _logger.exception("Sparkle budget reservation release failed")

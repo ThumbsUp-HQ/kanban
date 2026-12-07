@@ -1,0 +1,9 @@
+d628d53dcf5f59698b5e15c89572323b98adf3a4f636f01a17c2e03f29c32242  agent/sparkle/pipeline.py
+f1884f64dd6b1146b3fa5624c68b1fcc6d4de8a6d51c74f50b166726b1b469e1  agent/tests/test_sparkle_pipeline.py
+c34e17c1f0aff7f2134db2317b3cf18e623706f934802de8134181f30ea19c05  agent/tests/test_sec_agent_002.py
+7578c80b8c1d190faedbfa6ec03e816fc6bd4a0b82a7dc3268012a840faa0e38  docs/qa/KAN-664/api-specialist-review.md
+06db5a79cad9f5e5800d56248ba9de0947603703ef15261392a9102e4ea448a3  docs/qa/KAN-664/build-check.txt
+0ee26e5a640567f96001d833cfc84f33bbfe041246178fd335f2062d26544ae1  docs/qa/KAN-664/git-diff.patch
+b7bae32877ed8103c54063cea3b5b29d12a2aa6bcd7315a4f442a120aeb0e213  docs/qa/KAN-664/message-to-reality-checker.md
+3737b6f809c0ab56dc205b129d8fe92ff920099b47f17c14212a98a3d5b9c8af  docs/qa/KAN-664/ui-specialist-review.md
+e9385c85bf916396d426da7077e7e1957ae52af20b98925ce18958fd03fc038b  docs/qa/KAN-664/unit-test-results.txt
