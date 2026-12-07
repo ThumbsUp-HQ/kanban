@@ -1,0 +1,1449 @@
+diff --git a/kanban/api/v1/media_proxy.py b/kanban/api/v1/media_proxy.py
+index 84276822..bf43464d 100644
+--- a/kanban/api/v1/media_proxy.py
++++ b/kanban/api/v1/media_proxy.py
+@@ -3,12 +3,14 @@
+ from __future__ import annotations
+ 
+ from typing import TYPE_CHECKING, Annotated
++from uuid import UUID
+ 
+ from fastapi import APIRouter, Depends, Query, Response
+ from starlette.requests import Request  # noqa: TC002
+ 
+ from kanban.api.deps import PrincipalContext, get_optional_principal
+ from kanban.api.problems import ProblemException
++from kanban.media_proxy.placeholder import DefaultAirGapChecker
+ from kanban.media_proxy.service import MediaProxyService
+ from kanban.media_proxy.signing import validate_external_image_url, verify_media_proxy_url
+ from kanban.media_proxy.ssrf import get_media_proxy_allowed_hosts
+@@ -44,7 +46,7 @@ _media_rate_limit_dep = rate_limited(
+     summary="Cookieless SSRF-defended external media proxy",
+     dependencies=[Depends(_media_rate_limit_dep)],
+ )
+-async def get_media_proxy(
++async def get_media_proxy(  # noqa: PLR0913, PLR0917
+     request: Request,
+     u: Annotated[str, Query(description="Target external HTTPS image URL")],
+     sig: Annotated[
+@@ -55,20 +57,37 @@ async def get_media_proxy(
+         int | None,
+         Query(description="Optional expiration timestamp (UNIX epoch seconds)"),
+     ] = None,
++    ws: Annotated[
++        str | None,
++        Query(description="Optional workspace ID bound into signed media URL"),
++    ] = None,
+     caller: Annotated[PrincipalContext | None, Depends(get_optional_principal)] = None,
+ ) -> Response:
+     """Retrieve external Markdown image over DNS-pinned cookieless socket.
+ 
+-    Permits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer
++    Permits either a valid HMAC-signed (sig, exp[, ws]) query OR an authenticated session/Bearer
+     principal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers
+     without valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.
+     """
+-    if sig is not None or exp is not None:
++    ws_uuid: UUID | None = None
++    if sig is not None or exp is not None or ws is not None:
+         key_mat: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+         if key_mat is None:
+             key_mat = load_key_material()
+ 
+-        if sig is None or exp is None or not verify_media_proxy_url(u, sig, key_mat, exp=exp):
++        ws_valid = True
++        if ws is not None:
++            try:
++                ws_uuid = UUID(ws)
++            except ValueError:
++                ws_valid = False
++
++        if (
++            not ws_valid
++            or sig is None
++            or exp is None
++            or not verify_media_proxy_url(u, sig, key_mat, exp=exp, workspace_id=ws_uuid)
++        ):
+             msg = "Missing, expired, or invalid HMAC signature for media proxy URL"
+             raise ProblemException(
+                 code="INVALID_SIGNATURE",
+@@ -98,16 +117,22 @@ async def get_media_proxy(
+ 
+     validate_external_image_url(u, allowed_hosts=allowed_hosts)
+ 
++    air_gap_checker = getattr(request.app.state, "air_gap_checker", None) or DefaultAirGapChecker(
++        request=request
++    )
+     service: MediaProxyService = getattr(
+         request.app.state, "media_proxy_service", None
+     ) or MediaProxyService(
+-        air_gap_checker=getattr(request.app.state, "air_gap_checker", None),
++        air_gap_checker=air_gap_checker,
+         allowed_hosts=allowed_hosts,
+     )
+ 
++    effective_workspace_id = (
++        ws_uuid if ws_uuid is not None else (caller.workspace_id if caller is not None else None)
++    )
+     content_type, body_bytes, extra_headers = await service.fetch_proxy_media(
+         u,
+-        workspace_id=caller.workspace_id if caller is not None else None,
++        workspace_id=effective_workspace_id,
+         allowed_hosts=allowed_hosts,
+     )
+ 
+diff --git a/kanban/media_proxy/client.py b/kanban/media_proxy/client.py
+index 0ac753b9..6b0c096a 100644
+--- a/kanban/media_proxy/client.py
++++ b/kanban/media_proxy/client.py
+@@ -12,6 +12,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit
+ from kanban.api.problems import ProblemException
+ from kanban.media_proxy.ssrf import (
+     AsyncHostResolver,
++    is_allowlisted_target_allowed,
+     is_media_host_allowlisted,
+     is_public_global_ip,
+     resolve_and_select_pinned_ip,
+@@ -37,6 +38,13 @@ _HTTP_PORT: Final[int] = 80
+ _MAX_URL_LENGTH: Final[int] = 2048
+ _MAX_HOST_LENGTH: Final[int] = 253
+ _STATUS_LINE_MIN_PARTS: Final[int] = 2
++_MAX_HEADER_COUNT: Final[int] = 128
++_MAX_HEADER_BYTES: Final[int] = 65_536
++_MAX_LINE_BYTES: Final[int] = 16_384
++_MAX_CHUNKS: Final[int] = 10_000
++_MAX_TRAILER_LINES: Final[int] = 64
++_PRINTABLE_ASCII_MIN: Final[int] = 33
++_PRINTABLE_ASCII_MAX: Final[int] = 126
+ _FOLLOWABLE_REDIRECT_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+ 
+ _MIN_SIGNATURE_BYTES: Final[int] = 4
+@@ -169,6 +177,13 @@ def _parse_status_code(
+     return status_code
+ 
+ 
++def _is_safe_ascii_request_token(value: str) -> bool:
++    """Return True iff value is non-empty printable ASCII without whitespace or control chars."""
++    return bool(value) and all(
++        _PRINTABLE_ASCII_MIN <= ord(ch) <= _PRINTABLE_ASCII_MAX for ch in value
++    )
++
++
+ def _fail_redirect_blocked(detail: str, *, cause: Exception | None = None) -> NoReturn:
+     """Raise 502 MEDIA_REDIRECT_BLOCKED ProblemException with explicit message."""
+     raise ProblemException(
+@@ -191,6 +206,11 @@ def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult
+     if len(next_url) > _MAX_URL_LENGTH:
+         _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
+ 
++    if not _is_safe_ascii_request_token(next_url):
++        _fail_redirect_blocked(
++            "Redirect target URL contains disallowed whitespace, control, or non-ASCII characters"
++        )
++
+     try:
+         parsed = urlsplit(next_url)
+         raw_port = parsed.port
+@@ -223,10 +243,12 @@ def _resolve_and_validate_redirect_target(
+         _fail_redirect_blocked("Redirect target URL contains missing or oversized host")
+ 
+     host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
+-    if current.scheme == "https" and next_scheme == "http" and not host_allowlisted:
+-        _fail_redirect_blocked(
+-            f"Blocked HTTPS-to-HTTP redirect downgrade from '{current.host}' to '{next_host}'"
++    if next_scheme != "https" and not host_allowlisted:
++        msg = (
++            f"Blocked non-HTTPS redirect from '{current.host}' "
++            f"to non-allowlisted host '{next_host}'"
+         )
++        _fail_redirect_blocked(msg)
+ 
+     default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
+     next_port = raw_port if raw_port is not None else default_port
+@@ -234,6 +256,15 @@ def _resolve_and_validate_redirect_target(
+         _fail_redirect_blocked(
+             f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
+         )
++    if host_allowlisted and not is_allowlisted_target_allowed(
++        next_host,
++        next_port,
++        scheme=next_scheme,
++        allowed_hosts=allowed_hosts,
++    ):
++        _fail_redirect_blocked(
++            f"Disallowed redirect port '{next_port}' for allowlisted host '{next_host}'"
++        )
+ 
+     stripped_ip_candidate = next_host.strip("[]")
+     with contextlib.suppress(ValueError):
+@@ -259,13 +290,57 @@ def _resolve_and_validate_redirect_target(
+     )
+ 
+ 
+-async def _read_http_headers(reader: asyncio.StreamReader) -> dict[str, str]:
+-    """Read RFC 7230 HTTP headers until terminating CRLF."""
++async def _readline_bounded(
++    reader: asyncio.StreamReader,
++    original_host: str,
++    *,
++    max_bytes: int = _MAX_LINE_BYTES,
++) -> bytes:
++    """Read a single HTTP line enforcing line-length bounds and catching LimitOverrunError."""
++    try:
++        line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
++    except (asyncio.LimitOverrunError, ValueError) as err:
++        msg = f"Upstream media host '{original_host}' sent oversized HTTP line"
++        raise ProblemException(
++            code="MEDIA_UPSTREAM_ERROR",
++            status=502,
++            title="Media Upstream Error",
++            detail=msg,
++        ) from err
++
++    if len(line) > max_bytes:
++        msg = f"Upstream media host '{original_host}' exceeded {max_bytes}-byte HTTP line limit"
++        raise ProblemException(
++            code="MEDIA_UPSTREAM_ERROR",
++            status=502,
++            title="Media Upstream Error",
++            detail=msg,
++        )
++    return line
++
++
++async def _read_http_headers(
++    reader: asyncio.StreamReader,
++    original_host: str = "",
++) -> dict[str, str]:
++    """Read RFC 7230 HTTP headers until terminating CRLF with strict count and size caps."""
+     raw_headers: dict[str, str] = {}
++    header_count = 0
++    total_header_bytes = 0
+     while True:
+-        header_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
++        header_line_bytes = await _readline_bounded(reader, original_host)
+         if not header_line_bytes or header_line_bytes in (b"\r\n", b"\n"):
+             break
++        header_count += 1
++        total_header_bytes += len(header_line_bytes)
++        if header_count > _MAX_HEADER_COUNT or total_header_bytes > _MAX_HEADER_BYTES:
++            msg = f"Upstream media host '{original_host}' exceeded HTTP response header limits"
++            raise ProblemException(
++                code="MEDIA_UPSTREAM_ERROR",
++                status=502,
++                title="Media Upstream Error",
++                detail=msg,
++            )
+         header_line = header_line_bytes.decode("latin1", errors="replace").strip()
+         if ":" in header_line:
+             k, v = header_line.split(":", 1)
+@@ -355,16 +430,22 @@ class PinnedTlsMediaClient:
+             if opts.port is not None
+             else (_HTTPS_PORT if norm_scheme == "https" else _HTTP_PORT)
+         )
++        active_resolver = opts.resolver or self._resolver
++        active_allowed = (
++            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
++        )
++        self._validate_initial_target(
++            scheme=norm_scheme,
++            host=original_host,
++            port=effective_port,
++            allowed_hosts=active_allowed,
++        )
+         initial_target = _HopTarget(
+             scheme=norm_scheme,
+             host=original_host,
+             port=effective_port,
+             path_and_query=path_and_query,
+         )
+-        active_resolver = opts.resolver or self._resolver
+-        active_allowed = (
+-            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
+-        )
+ 
+         return await asyncio.wait_for(
+             self._fetch_with_redirects(
+@@ -377,6 +458,43 @@ class PinnedTlsMediaClient:
+             timeout=_TOTAL_TIMEOUT,
+         )
+ 
++    @staticmethod
++    def _validate_initial_target(
++        *,
++        scheme: str,
++        host: str,
++        port: int,
++        allowed_hosts: frozenset[str] | None,
++    ) -> None:
++        """Enforce scheme and port bounds on initial fetch_media hop."""
++        host_allowlisted = is_media_host_allowlisted(host, allowed_hosts=allowed_hosts)
++        if not host_allowlisted:
++            if scheme != "https" or port != _HTTPS_PORT:
++                msg = (
++                    f"Disallowed media target {scheme}://{host}:{port}; requires HTTPS on port 443"
++                )
++                raise ProblemException(
++                    code="INVALID_MEDIA_URL",
++                    status=400,
++                    title="Invalid Media URL",
++                    detail=msg,
++                )
++            return
++
++        if scheme not in ("https", "http") or not is_allowlisted_target_allowed(
++            host,
++            port,
++            scheme=scheme,
++            allowed_hosts=allowed_hosts,
++        ):
++            msg = f"Disallowed port '{port}' or scheme '{scheme}' for allowlisted host '{host}'"
++            raise ProblemException(
++                code="INVALID_MEDIA_URL",
++                status=400,
++                title="Invalid Media URL",
++                detail=msg,
++            )
++
+     async def _open_hop_connection(
+         self,
+         pinned_ip: IPv4Address | IPv6Address,
+@@ -457,6 +575,16 @@ class PinnedTlsMediaClient:
+             if target.path_and_query.startswith("/")
+             else f"/{target.path_and_query}"
+         )
++        if not _is_safe_ascii_request_token(path) or not _is_safe_ascii_request_token(
++            target.host_header
++        ):
++            msg = "Media request target contains disallowed whitespace, control, or non-ASCII bytes"
++            raise ProblemException(
++                code="INVALID_MEDIA_URL",
++                status=400,
++                title="Invalid Media URL",
++                detail=msg,
++            )
+         req_lines = [
+             f"GET {path} HTTP/1.1",
+             f"Host: {target.host_header}",
+@@ -474,13 +602,13 @@ class PinnedTlsMediaClient:
+             writer.write(req_payload)
+             await asyncio.wait_for(writer.drain(), timeout=_READ_TIMEOUT)
+ 
+-            status_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
++            status_line_bytes = await _readline_bounded(reader, target.host)
+             status_code = _parse_status_code(
+                 status_line_bytes,
+                 target.host,
+                 allow_redirects=True,
+             )
+-            raw_headers = await _read_http_headers(reader)
++            raw_headers = await _read_http_headers(reader, original_host=target.host)
+ 
+             if status_code in _FOLLOWABLE_REDIRECT_CODES:
+                 return status_code, raw_headers, None
+@@ -536,47 +664,94 @@ class PinnedTlsMediaClient:
+             chunks.append(chunk)
+         return b"".join(chunks)
+ 
++    @staticmethod
++    def _parse_chunk_size(size_line: bytes, remaining_budget: int) -> int:
++        """Parse hex chunk length and enforce non-negative and remaining byte budget bounds."""
++        chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
++        if not chunk_size_str or chunk_size_str.startswith(("+", "-")):
++            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
++            raise ProblemException(
++                code="MEDIA_UPSTREAM_ERROR",
++                status=502,
++                title="Media Upstream Error",
++                detail=msg,
++            )
++        try:
++            chunk_len = int(chunk_size_str, 16)
++        except ValueError as err:
++            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
++            raise ProblemException(
++                code="MEDIA_UPSTREAM_ERROR",
++                status=502,
++                title="Media Upstream Error",
++                detail=msg,
++            ) from err
++
++        if chunk_len > remaining_budget:
++            msg = f"Chunked payload size exceeds {MAX_PROXY_BYTES} bytes"
++            raise ProblemException(
++                code="MEDIA_TOO_LARGE",
++                status=502,
++                title="Media Too Large",
++                detail=msg,
++            )
++        return chunk_len
++
++    @staticmethod
++    async def _drain_chunk_trailers(reader: asyncio.StreamReader) -> None:
++        """Consume bounded trailing headers after terminal zero-length chunk."""
++        for _ in range(_MAX_TRAILER_LINES):
++            trailer = await _readline_bounded(reader, "chunk-trailer")
++            if not trailer or trailer in (b"\r\n", b"\n"):
++                return
++        msg = "Chunked response exceeded maximum trailer header lines"
++        raise ProblemException(
++            code="MEDIA_UPSTREAM_ERROR",
++            status=502,
++            title="Media Upstream Error",
++            detail=msg,
++        )
++
+     async def _read_chunked_body(self, reader: asyncio.StreamReader) -> bytes:
+-        """Read HTTP chunked transfer-encoded body with strict MAX_PROXY_BYTES enforcement."""
++        """Read HTTP chunked transfer-encoded body with pre-allocation bounds."""
+         chunks: list[bytes] = []
+         total_bytes = 0
++        chunk_count = 0
+         while True:
+-            size_line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
++            size_line = await _readline_bounded(reader, "chunk-size")
+             if not size_line:
+                 break
+-            chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
+-            try:
+-                chunk_len = int(chunk_size_str, 16)
+-            except ValueError as err:
+-                msg = f"Invalid chunk size hex: {chunk_size_str!r}"
++            chunk_len = self._parse_chunk_size(size_line, MAX_PROXY_BYTES - total_bytes)
++            if chunk_len == 0:
++                await self._drain_chunk_trailers(reader)
++                break
++
++            chunk_count += 1
++            if chunk_count > _MAX_CHUNKS:
++                msg = f"Chunked response exceeded maximum of {_MAX_CHUNKS} chunks"
+                 raise ProblemException(
+                     code="MEDIA_UPSTREAM_ERROR",
+                     status=502,
+                     title="Media Upstream Error",
+                     detail=msg,
+-                ) from err
+-
+-            if chunk_len == 0:
+-                while True:
+-                    trailer = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+-                    if not trailer or trailer in (b"\r\n", b"\n"):
+-                        break
+-                break
++                )
+ 
+-            chunk_data = await asyncio.wait_for(
+-                reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
+-            )
+-            total_bytes += len(chunk_data)
+-            if total_bytes > MAX_PROXY_BYTES:
+-                msg = f"Streamed chunked payload exceeded {MAX_PROXY_BYTES} bytes"
++            try:
++                chunk_data = await asyncio.wait_for(
++                    reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
++                )
++            except asyncio.IncompleteReadError as err:
++                msg = "Upstream closed connection prematurely mid-chunk"
+                 raise ProblemException(
+-                    code="MEDIA_TOO_LARGE",
++                    code="MEDIA_UPSTREAM_ERROR",
+                     status=502,
+-                    title="Media Too Large",
++                    title="Media Upstream Error",
+                     detail=msg,
+-                )
++                ) from err
++
++            total_bytes += len(chunk_data)
+             chunks.append(chunk_data)
+ 
+-            await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
++            await _readline_bounded(reader, "chunk-crlf")
+ 
+         return b"".join(chunks)
+diff --git a/kanban/media_proxy/signing.py b/kanban/media_proxy/signing.py
+index 37260ec6..ea171c30 100644
+--- a/kanban/media_proxy/signing.py
++++ b/kanban/media_proxy/signing.py
+@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
+ from kanban.api.problems import ProblemException
+ from kanban.media_proxy.ssrf import (
+     get_media_proxy_allowed_hosts,
++    is_allowlisted_target_allowed,
+     is_media_host_allowlisted,
+     is_public_global_ip,
+ )
+@@ -21,6 +22,7 @@ from kanban.security.keys import derive_subkey
+ 
+ if TYPE_CHECKING:
+     from urllib.parse import SplitResult
++    from uuid import UUID
+ 
+     from kanban.security.keys import KeyMaterial
+ 
+@@ -28,6 +30,9 @@ _MAX_URL_LENGTH = 2048
+ _MAX_HOST_LENGTH = 253
+ _MAX_SIG_LENGTH = 64
+ _HTTPS_PORT = 443
++_HTTP_PORT = 80
++_PRINTABLE_ASCII_MIN = 33
++_PRINTABLE_ASCII_MAX = 126
+ 
+ DEFAULT_MEDIA_PROXY_TTL_SECONDS: Final[int] = 86400  # 24 hours
+ MAX_MEDIA_PROXY_TTL_SECONDS: Final[int] = 604800  # 7 days
+@@ -72,6 +77,7 @@ def _validate_components(
+     parsed: SplitResult,
+     *,
+     is_allowlisted_host: bool = False,
++    allowed_hosts: frozenset[str] | None = None,
+ ) -> None:
+     """Validate URL scheme, credentials, fragment, and port."""
+     scheme = parsed.scheme.lower()
+@@ -114,8 +120,28 @@ def _validate_components(
+             detail=msg,
+         ) from err
+ 
+-    if not is_allowlisted_host and port not in (None, _HTTPS_PORT):
+-        msg = f"Disallowed media port '{port}'; media proxy requires port {_HTTPS_PORT}"
++    if not is_allowlisted_host:
++        if port not in (None, _HTTPS_PORT):
++            msg = f"Disallowed media port '{port}'; media proxy requires port {_HTTPS_PORT}"
++            raise ProblemException(
++                code="INVALID_MEDIA_URL",
++                status=400,
++                title="Invalid Media URL",
++                detail=msg,
++            )
++    elif not is_allowlisted_target_allowed(
++        parsed.hostname,
++        port,
++        scheme=scheme,
++        allowed_hosts=allowed_hosts,
++    ):
++        effective_port = (
++            port if port is not None else (_HTTPS_PORT if scheme == "https" else _HTTP_PORT)
++        )
++        msg = (
++            f"Disallowed media port '{effective_port}' for allowlisted host '{parsed.hostname}'; "
++            "configure explicit host:port in KANBAN_MEDIA_PROXY_ALLOWED_HOSTS"
++        )
+         raise ProblemException(
+             code="INVALID_MEDIA_URL",
+             status=400,
+@@ -132,8 +158,9 @@ def validate_external_image_url(
+     """Validate external image URL against strict security boundaries.
+ 
+     Requires exact scheme 'https' (or 'http' for explicitly allowlisted hosts),
+-    non-empty ASCII/IDNA hostname <= 253 chars, total URL length <= 2048,
+-    zero userinfo, zero fragment, and port None or 443 unless allowlisted.
++    printable ASCII without whitespace/control characters, non-empty ASCII/IDNA
++    hostname <= 253 chars, total URL length <= 2048, zero userinfo, zero fragment,
++    and port 443 (or 80/443 / explicit host:port when allowlisted).
+     Rejects literal IP hostnames in blocked or private ranges immediately.
+     """
+     if not url or not url.strip():
+@@ -154,6 +181,15 @@ def validate_external_image_url(
+             detail=msg,
+         )
+ 
++    if any(not (_PRINTABLE_ASCII_MIN <= ord(ch) <= _PRINTABLE_ASCII_MAX) for ch in url):
++        msg = "Media URL must contain only printable ASCII characters without whitespace"
++        raise ProblemException(
++            code="INVALID_MEDIA_URL",
++            status=400,
++            title="Invalid Media URL",
++            detail=msg,
++        )
++
+     try:
+         parsed = urlsplit(url)
+     except ValueError as err:
+@@ -167,20 +203,33 @@ def validate_external_image_url(
+ 
+     _validate_host(parsed.hostname)
+     host_allowed = is_media_host_allowlisted(parsed.hostname, allowed_hosts=allowed_hosts)
+-    _validate_components(parsed, is_allowlisted_host=host_allowed)
++    _validate_components(
++        parsed,
++        is_allowlisted_host=host_allowed,
++        allowed_hosts=allowed_hosts,
++    )
+     return parsed
+ 
+ 
++def _signing_payload(url: str, exp: int, workspace_id: UUID | None) -> bytes:
++    """Construct domain-separated HMAC signing payload optionally bound to workspace_id."""
++    if workspace_id is not None:
++        return f"{exp}:{workspace_id}:{url}".encode()
++    return f"{exp}:{url}".encode()
++
++
+ def sign_media_proxy_url(
+     url: str,
+     key_material: KeyMaterial,
+     *,
++    workspace_id: UUID | None = None,
+     expires_in: int = DEFAULT_MEDIA_PROXY_TTL_SECONDS,
+     exp: int | None = None,
+ ) -> str:
+     """Validate and compute HMAC signature for external media URL with bounded expiration.
+ 
+-    Returns canonical relative proxy URL '/api/v1/media-proxy?u=...&exp=...&sig=...'.
++    Returns canonical relative proxy URL '/api/v1/media-proxy?u=...&exp=...&sig=...'
++    (including '&ws=<workspace_id>' when workspace_id is bound).
+     """
+     validate_external_image_url(url, allowed_hosts=get_media_proxy_allowed_hosts())
+     now_ts = int(datetime.now(UTC).timestamp())
+@@ -196,19 +245,21 @@ def sign_media_proxy_url(
+         exp = now_ts + expires_in
+ 
+     subkey = derive_subkey(key_material.session_hmac_key, "media-proxy/url")
+-    payload = f"{exp}:{url}".encode()
++    payload = _signing_payload(url, exp, workspace_id)
+     digest = hmac.new(subkey, payload, hashlib.sha256).digest()
+     sig = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+     quoted_url = quote(url, safe="")
+-    return f"/api/v1/media-proxy?u={quoted_url}&exp={exp}&sig={sig}"
++    ws_part = f"&ws={workspace_id}" if workspace_id is not None else ""
++    return f"/api/v1/media-proxy?u={quoted_url}&exp={exp}{ws_part}&sig={sig}"
+ 
+ 
+-def verify_media_proxy_url(
++def verify_media_proxy_url(  # noqa: PLR0913
+     url: str,
+     sig: str,
+     key_material: KeyMaterial,
+     *,
+     exp: int | None = None,
++    workspace_id: UUID | None = None,
+     current_time: int | None = None,
+ ) -> bool:
+     """Verify media proxy HMAC signature and bounded expiration using constant-time comparison.
+@@ -227,7 +278,7 @@ def verify_media_proxy_url(
+         return False
+ 
+     subkey = derive_subkey(key_material.session_hmac_key, "media-proxy/url")
+-    payload = f"{exp}:{url}".encode()
++    payload = _signing_payload(url, exp, workspace_id)
+     expected_digest = hmac.new(subkey, payload, hashlib.sha256).digest()
+ 
+     padded_sig = sig + "=" * (-len(sig) % 4)
+diff --git a/kanban/media_proxy/ssrf.py b/kanban/media_proxy/ssrf.py
+index 9aad0fbc..6dfdd4ac 100644
+--- a/kanban/media_proxy/ssrf.py
++++ b/kanban/media_proxy/ssrf.py
+@@ -40,6 +40,12 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+     ipaddress.ip_network("fc00::/7"),
+ )
+ 
++_MIN_TCP_PORT = 1
++_MAX_TCP_PORT = 65535
++_STANDARD_WEB_PORTS = frozenset({80, 443})
++_HTTP_DEFAULT_PORT = 80
++_HTTPS_DEFAULT_PORT = 443
++
+ __all__ = [
+     "_BLOCKED_NETWORKS",
+     "_NAT64_PREFIX",
+@@ -48,6 +54,7 @@ __all__ = [
+     "_unwrap_ip",
+     "get_media_proxy_allowed_hosts",
+     "is_allowed_split_horizon_ip",
++    "is_allowlisted_target_allowed",
+     "is_media_host_allowlisted",
+     "is_public_global_ip",
+     "normalize_allowed_hosts",
+@@ -67,8 +74,38 @@ def _is_ip_literal(value: str) -> bool:
+     return True
+ 
+ 
++def _is_valid_allowlist_hostname(host: str) -> bool:
++    """Return True if normalized hostname contains only hostname chars and is not an IP literal."""
++    return (
++        bool(host) and all(ch.isalnum() or ch in ".-" for ch in host) and not _is_ip_literal(host)
++    )
++
++
++def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
++    """Normalize a single allowlist entry ('host' or 'host:port'), or return None if invalid."""
++    token = raw_item.strip().lower()
++    if not token:
++        return None
++
++    if ":" not in token:
++        host = token.rstrip(".")
++        return host if _is_valid_allowlist_hostname(host) else None
++
++    host_part, port_part = token.rsplit(":", 1)
++    host_part = host_part.rstrip(".")
++    if not _is_valid_allowlist_hostname(host_part) or not port_part.isdigit():
++        return None
++    port_num = int(port_part)
++    if not (_MIN_TCP_PORT <= port_num <= _MAX_TCP_PORT):
++        return None
++    return f"{host_part}:{port_num}"
++
++
+ def normalize_allowed_hosts(raw: str | Iterable[str] | None) -> frozenset[str]:
+-    """Normalize exact lowercase DNS hostnames, rejecting wildcards and IP literals."""
++    """Normalize exact lowercase DNS hostnames or explicit host:port entries.
++
++    Rejects wildcards, IP literals, and malformed ports.
++    """
+     if raw is None:
+         return frozenset()
+ 
+@@ -90,12 +127,9 @@ def normalize_allowed_hosts(raw: str | Iterable[str] | None) -> frozenset[str]:
+ 
+     result: set[str] = set()
+     for item in candidates:
+-        host = item.strip().lower().rstrip(".")
+-        if not host or not all(ch.isalnum() or ch in ".-" for ch in host):
+-            continue
+-        if _is_ip_literal(host):
+-            continue
+-        result.add(host)
++        normalized = _normalize_single_allowlist_entry(item)
++        if normalized is not None:
++            result.add(normalized)
+     return frozenset(result)
+ 
+ 
+@@ -115,14 +149,38 @@ def is_media_host_allowlisted(
+     host: str | None,
+     allowed_hosts: frozenset[str] | None = None,
+ ) -> bool:
+-    """Return True iff host is an exact lowercase DNS match in allowed_hosts."""
++    """Return True iff host matches an allowlisted host or host:port entry."""
+     if not host:
+         return False
+     candidate = host.strip().lower().rstrip(".")
+     if not candidate or "*" in candidate or _is_ip_literal(candidate):
+         return False
+     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+-    return candidate in active
++    if candidate in active:
++        return True
++    prefix = f"{candidate}:"
++    return any(entry.startswith(prefix) for entry in active)
++
++
++def is_allowlisted_target_allowed(
++    host: str | None,
++    port: int | None,
++    *,
++    scheme: str = "https",
++    allowed_hosts: frozenset[str] | None = None,
++) -> bool:
++    """Return True iff allowlisted host+port is permitted (80/443 or explicit host:port)."""
++    if not host:
++        return False
++    candidate = host.strip().lower().rstrip(".")
++    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++        return False
++    active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
++    default_port = _HTTPS_DEFAULT_PORT if scheme.lower() == "https" else _HTTP_DEFAULT_PORT
++    effective_port = port if port is not None else default_port
++    if f"{candidate}:{effective_port}" in active:
++        return True
++    return candidate in active and effective_port in _STANDARD_WEB_PORTS
+ 
+ 
+ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+diff --git a/kanban/settings.py b/kanban/settings.py
+index 1bc4e1a8..6072a9fa 100644
+--- a/kanban/settings.py
++++ b/kanban/settings.py
+@@ -262,30 +262,13 @@ class Settings(BaseSettings):
+     @field_validator("media_proxy_allowed_hosts", mode="before")
+     @classmethod
+     def _parse_media_proxy_allowed_hosts(cls, v: object) -> frozenset[str]:
+-        raw_items: list[str] = []
+-        if isinstance(v, str):
+-            raw = v.strip()
+-            if raw.startswith("["):
+-                try:
+-                    parsed = json.loads(raw)
+-                    raw_items = [str(s) for s in parsed]
+-                except ValueError:
+-                    raw_items = raw.replace(",", " ").split()
+-            elif raw:
+-                raw_items = raw.replace(",", " ").split()
+-        elif isinstance(v, (set, frozenset, list, tuple)):
+-            raw_items = [str(s) for s in v]
++        from kanban.media_proxy.ssrf import normalize_allowed_hosts  # noqa: PLC0415
+ 
+-        cleaned: set[str] = set()
+-        for item in raw_items:
+-            host = item.strip().lower().rstrip(".")
+-            if (
+-                host
+-                and all(ch.isalnum() or ch in ".-" for ch in host)
+-                and not all(part.isdigit() for part in host.split("."))
+-            ):
+-                cleaned.add(host)
+-        return frozenset(cleaned)
++        if isinstance(v, str) or v is None:
++            return normalize_allowed_hosts(v)
++        if isinstance(v, (set, frozenset, list, tuple)):
++            return normalize_allowed_hosts([str(s) for s in v])
++        return frozenset()
+ 
+     @model_validator(mode="after")
+     def _validate_public_base_url(self) -> Self:
+diff --git a/kanban/tests/api/test_sec_cntweb_002.py b/kanban/tests/api/test_sec_cntweb_002.py
+new file mode 100644
+index 00000000..89bd99a4
+--- /dev/null
++++ b/kanban/tests/api/test_sec_cntweb_002.py
+@@ -0,0 +1,613 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-CNTWEB-002 (KAN-769).
++
++Covers:
++1. Authorized happy-path non-regression (authenticated, workspace-bound signed, host:port).
++2. Exploit / bypass closure:
++   - Chunked-body pre-allocation OOM DoS and negative/malformed chunk lengths.
++   - HTTP header count/size limits and asyncio.LimitOverrunError handling.
++   - Request-line corruption via whitespace, control chars, and non-ASCII bytes.
++   - Allowlisted host port bounds (80/443 or explicit host:port) and non-allowlisted HTTP redirects.
++   - Workspace-scoped air-gap enforcement via DefaultAirGapChecker(request=request) and ws binding.
++3. Environment & mode compatibility parity (standalone air_gap_mode, host:port parsing).
++4. Resource, concurrency & boundary limits (exact 10 MiB chunked boundary, chunk/trailer caps).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import ipaddress
++import uuid
++from typing import TYPE_CHECKING
++from unittest.mock import MagicMock
++from urllib.parse import parse_qs, urlsplit
++
++import httpx
++import pytest
++
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.app import create_app
++from kanban.media_proxy.client import (
++    _MAX_CHUNKS,
++    _MAX_HEADER_COUNT,
++    _MAX_LINE_BYTES,
++    _MAX_TRAILER_LINES,
++    MAX_PROXY_BYTES,
++    MediaFetchOptions,
++    PinnedTlsMediaClient,
++    _HopTarget,
++    _read_http_headers,
++    _readline_bounded,
++    _resolve_and_validate_redirect_target,
++)
++from kanban.media_proxy.service import MediaProxyService
++from kanban.media_proxy.signing import (
++    sign_media_proxy_url,
++    validate_external_image_url,
++    verify_media_proxy_url,
++)
++from kanban.media_proxy.ssrf import (
++    is_allowlisted_target_allowed,
++    is_media_host_allowlisted,
++    normalize_allowed_hosts,
++)
++from kanban.security.keys import KeyMaterial
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.settings import Settings
++from kanban.tests.security.fakes import FakeValkey
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++    from ipaddress import IPv4Address, IPv6Address
++
++VALID_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
++
++
++class _StubPrincipalResolver:
++    def __init__(self, principal: PrincipalContext | None) -> None:
++        self.principal = principal
++
++    async def resolve(self, _request: object) -> PrincipalContext | None:
++        return self.principal
++
++
++class _StubDnsResolver:
++    def __init__(
++        self, host_map: dict[str, Sequence[IPv4Address | IPv6Address]] | None = None
++    ) -> None:
++        self.host_map = host_map or {}
++        self.default = [ipaddress.ip_address("93.184.216.34")]
++
++    async def resolve(self, host: str) -> Sequence[IPv4Address | IPv6Address]:
++        return self.host_map.get(host, self.default)
++
++
++class _QueuedTransport:
++    def __init__(self, payloads: Sequence[bytes]) -> None:
++        self._payloads = list(payloads)
++        self.connections: list[dict[str, object]] = []
++        self.requests: list[bytes] = []
++
++    async def open_connection(
++        self,
++        ip: str,
++        port: int,
++        server_hostname: str,
++        connect_timeout: float,
++    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++        idx = min(len(self.connections), len(self._payloads) - 1)
++        self.connections.append(
++            {
++                "ip": ip,
++                "port": port,
++                "server_hostname": server_hostname,
++                "connect_timeout": connect_timeout,
++            }
++        )
++        reader = asyncio.StreamReader()
++        reader.feed_data(self._payloads[idx])
++        reader.feed_eof()
++
++        captured = bytearray()
++        writer = MagicMock()
++        writer.write = MagicMock(side_effect=captured.extend)
++
++        async def _drain() -> None:
++            self.requests.append(bytes(captured))
++
++        async def _wait_closed() -> None:
++            return None
++
++        writer.drain = _drain
++        writer.close = MagicMock()
++        writer.wait_closed = _wait_closed
++        return reader, writer
++
++
++@pytest.fixture
++def keys() -> KeyMaterial:
++    """Provide static test KeyMaterial."""
++    return KeyMaterial(
++        master_kek=b"K" * 32,
++        auth_pepper=b"P" * 32,
++        session_hmac_key=b"S" * 32,
++        master_kek_kid="cntweb002-kek",
++    )
++
++
++def _png_200(body: bytes = VALID_PNG) -> bytes:
++    return (
++        b"HTTP/1.1 200 OK\r\n"
++        b"Content-Type: image/png\r\n"
++        b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
++    )
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_1_authorized_happy_path_and_explicit_host_port(keys: KeyMaterial) -> None:
++    """Authorized session, workspace-bound signed URL, and host:port allowlist succeed."""
++    ws_id = uuid.uuid4()
++    principal = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=ws_id,
++        token_scopes=("session",),
++    )
++
++    resolver = _StubDnsResolver({"git.internal.lan": [ipaddress.ip_address("192.168.1.50")]})
++    transport = _QueuedTransport([_png_200(), _png_200(), _png_200()])
++
++    settings = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": "git.internal.lan:3000,web.internal.lan",
++        }
++    )
++    app = create_app(settings)
++    app.state.key_material = keys
++    app.state.rate_limiter = ValkeyRateLimiter(FakeValkey())
++    app.state.is_air_gap_enabled = lambda _ws: False
++    app.state.media_proxy_service = MediaProxyService(
++        resolver=resolver,
++        client=PinnedTlsMediaClient(transport=transport, resolver=resolver),
++        allowed_hosts=settings.media_proxy_allowed_hosts,
++    )
++
++    # 1. Workspace-bound signed URL works unauthenticated
++    app.state.principal_resolver = _StubPrincipalResolver(None)
++    signed_ws_url = sign_media_proxy_url(
++        "https://cdn.example.com/diagram.png",
++        keys,
++        workspace_id=ws_id,
++    )
++    assert f"&ws={ws_id}&sig=" in signed_ws_url
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        resp_signed = await client.get(signed_ws_url)
++        assert resp_signed.status_code == 200
++        assert resp_signed.content == VALID_PNG
++
++        # 2. Authenticated caller accessing explicit host:port allowlist succeeds
++        app.state.principal_resolver = _StubPrincipalResolver(principal)
++        resp_port = await client.get(
++            "/api/v1/media-proxy",
++            params={"u": "http://git.internal.lan:3000/org/repo/img.png"},
++        )
++        assert resp_port.status_code == 200
++        assert resp_port.content == VALID_PNG
++        assert transport.connections[1]["port"] == 3000
++
++        # 3. Bare allowlisted host succeeds on standard web ports 80 and 443
++        resp_80 = await client.get(
++            "/api/v1/media-proxy",
++            params={"u": "http://web.internal.lan/img.png"},
++        )
++        assert resp_80.status_code == 200
++        assert transport.connections[2]["port"] == 80
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-CNTWEB-002 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_2a_chunked_body_pre_allocation_oom_and_negative_len_closed() -> None:
++    """Chunked parser validates 0 <= chunk_len <= remaining BEFORE calling readexactly."""
++    client = PinnedTlsMediaClient()
++    readexactly_calls: list[int] = []
++
++    class _SpyOversizeReader:
++        def __init__(self, lines: list[bytes]) -> None:
++            self._lines = list(lines)
++
++        async def readline(self) -> bytes:
++            return self._lines.pop(0) if self._lines else b""
++
++        async def readexactly(self, n: int) -> bytes:
++            readexactly_calls.append(n)
++            msg = f"readexactly({n}) must not be called for invalid/oversized chunk"
++            raise AssertionError(msg)
++
++    # 1. Giant 2 GiB hex chunk size fails closed BEFORE readexactly(0x7fffffff)
++    giant_reader = _SpyOversizeReader([b"7fffffff\r\n"])
++    with pytest.raises(ProblemException) as exc_giant:
++        await client._read_chunked_body(giant_reader)  # type: ignore[arg-type] # noqa: SLF001
++    assert exc_giant.value.status == 502
++    assert exc_giant.value.code == "MEDIA_TOO_LARGE"
++    assert readexactly_calls == []
++
++    # 2. Negative/signed chunk size fails closed with 502 (not unhandled ValueError 500)
++    for bad_line in (b"-5\r\n", b"+5\r\n", b"\r\n"):
++        bad_reader = _SpyOversizeReader([bad_line])
++        with pytest.raises(ProblemException) as exc_bad:
++            await client._read_chunked_body(bad_reader)  # type: ignore[arg-type] # noqa: SLF001
++        assert exc_bad.value.status == 502
++        assert exc_bad.value.code == "MEDIA_UPSTREAM_ERROR"
++        assert readexactly_calls == []
++
++    # 3. IncompleteReadError mid-chunk returns 502 MEDIA_UPSTREAM_ERROR
++    trunc_reader = asyncio.StreamReader()
++    trunc_reader.feed_data(b"a\r\n123")
++    trunc_reader.feed_eof()
++    with pytest.raises(ProblemException) as exc_trunc:
++        await client._read_chunked_body(trunc_reader)  # noqa: SLF001
++    assert exc_trunc.value.status == 502
++    assert exc_trunc.value.code == "MEDIA_UPSTREAM_ERROR"
++
++
++@pytest.mark.asyncio
++async def test_2b_http_header_caps_and_limit_overrun_closed() -> None:
++    """Header count/byte limits and asyncio.LimitOverrunError fail closed with 502."""
++    # 1. Too many headers (> _MAX_HEADER_COUNT)
++    many_headers = "".join(f"X-H-{i}: v\r\n" for i in range(_MAX_HEADER_COUNT + 1)).encode("ascii")
++    reader_many = asyncio.StreamReader()
++    reader_many.feed_data(many_headers + b"\r\n")
++    reader_many.feed_eof()
++    with pytest.raises(ProblemException) as exc_cnt:
++        await _read_http_headers(reader_many, original_host="evil.example")
++    assert exc_cnt.value.status == 502
++    assert exc_cnt.value.code == "MEDIA_UPSTREAM_ERROR"
++
++    # 2. Oversized total headers (> _MAX_HEADER_BYTES = 64 KiB)
++    big_val = "v" * 8000
++    large_headers = "".join(f"X-Big-{i}: {big_val}\r\n" for i in range(9)).encode("ascii")
++    reader_large = asyncio.StreamReader()
++    reader_large.feed_data(large_headers + b"\r\n")
++    reader_large.feed_eof()
++    with pytest.raises(ProblemException) as exc_bytes:
++        await _read_http_headers(reader_large, original_host="evil.example")
++    assert exc_bytes.value.status == 502
++    assert exc_bytes.value.code == "MEDIA_UPSTREAM_ERROR"
++
++    # 3. Line exceeding _MAX_LINE_BYTES
++    long_line_reader = asyncio.StreamReader()
++    long_line_reader.feed_data(b"X-Long: " + b"a" * (_MAX_LINE_BYTES + 10) + b"\r\n\r\n")
++    long_line_reader.feed_eof()
++    with pytest.raises(ProblemException) as exc_line:
++        await _readline_bounded(long_line_reader, "evil.example")
++    assert exc_line.value.status == 502
++    assert exc_line.value.code == "MEDIA_UPSTREAM_ERROR"
++
++    # 4. asyncio.LimitOverrunError from StreamReader buffer limit
++    overrun_reader = asyncio.StreamReader(limit=64)
++    overrun_reader.feed_data(b"HTTP/1.1 200 " + b"A" * 128 + b"\r\n")
++    overrun_reader.feed_eof()
++    with pytest.raises(ProblemException) as exc_overrun:
++        await _readline_bounded(overrun_reader, "evil.example")
++    assert exc_overrun.value.status == 502
++    assert exc_overrun.value.code == "MEDIA_UPSTREAM_ERROR"
++
++
++@pytest.mark.asyncio
++async def test_2c_request_line_corruption_spaces_control_and_non_ascii_rejected() -> None:
++    """Spaces, control characters, and non-ASCII bytes fail closed in URLs and redirects."""
++    for bad_url in (
++        "https://cdn.example.com/a b.png",
++        "https://cdn.example.com/caf\u00e9.png",
++        "https://cdn.example.com/a\x7fb.png",
++        "https://cdn.example.com/a\tb.png",
++    ):
++        with pytest.raises(ProblemException) as exc_url:
++            validate_external_image_url(bad_url)
++        assert exc_url.value.status == 400
++        assert exc_url.value.code == "INVALID_MEDIA_URL"
++
++    # Redirect Location with spaces or non-ASCII rejected with 502 MEDIA_REDIRECT_BLOCKED
++    origin = _HopTarget(scheme="https", host="cdn.example.com", port=443, path_and_query="/a.png")
++    for bad_loc in ("/has space.png", "/caf\u00e9.png"):
++        with pytest.raises(ProblemException) as exc_redir:
++            _resolve_and_validate_redirect_target(origin, bad_loc)
++        assert exc_redir.value.status == 502
++        assert exc_redir.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # Direct _execute_single_hop rejects unvalidated non-ASCII/whitespace path
++    client = PinnedTlsMediaClient(transport=_QueuedTransport([_png_200()]))
++    bad_target = _HopTarget(
++        scheme="https",
++        host="cdn.example.com",
++        port=443,
++        path_and_query="/bad path \u00e9.png",
++    )
++    with pytest.raises(ProblemException) as exc_hop:
++        await client._execute_single_hop(  # noqa: SLF001
++            ipaddress.ip_address("93.184.216.34"),
++            bad_target,
++        )
++    assert exc_hop.value.status == 400
++    assert exc_hop.value.code == "INVALID_MEDIA_URL"
++
++
++@pytest.mark.asyncio
++async def test_2d_allowlisted_arbitrary_port_and_http_redirect_bypass_closed() -> None:
++    """Allowlisted hosts restrict ports (80/443 or host:port) and block external HTTP redirects."""
++    bare_allowed = frozenset({"git.internal.lan"})
++    explicit_allowed = frozenset({"git.internal.lan:3000"})
++
++    # 1. Bare allowlisted host rejects arbitrary internal ports (5432, 6379, 3000)
++    for bad_port in (3000, 5432, 6379):
++        with pytest.raises(ProblemException) as exc_p:
++            validate_external_image_url(
++                f"http://git.internal.lan:{bad_port}/img.png",
++                allowed_hosts=bare_allowed,
++            )
++        assert exc_p.value.status == 400
++        assert exc_p.value.code == "INVALID_MEDIA_URL"
++
++    # 2. Explicit host:port rejects other ports
++    with pytest.raises(ProblemException) as exc_exp:
++        validate_external_image_url(
++            "http://git.internal.lan:5432/img.png",
++            allowed_hosts=explicit_allowed,
++        )
++    assert exc_exp.value.status == 400
++    assert exc_exp.value.code == "INVALID_MEDIA_URL"
++
++    # 3. Redirect target validation enforces allowlisted port bounds too
++    http_origin = _HopTarget(
++        scheme="http",
++        host="git.internal.lan",
++        port=3000,
++        path_and_query="/a.png",
++    )
++    with pytest.raises(ProblemException) as exc_redir_port:
++        _resolve_and_validate_redirect_target(
++            http_origin,
++            "http://git.internal.lan:5432/secret",
++            allowed_hosts=explicit_allowed,
++        )
++    assert exc_redir_port.value.status == 502
++    assert exc_redir_port.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # 4. Redirect from allowlisted http:// host to non-allowlisted external http:// host BLOCKED
++    with pytest.raises(ProblemException) as exc_http_ext:
++        _resolve_and_validate_redirect_target(
++            http_origin,
++            "http://evil-external.example.com/leak.png",
++            allowed_hosts=explicit_allowed,
++        )
++    assert exc_http_ext.value.status == 502
++    assert exc_http_ext.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # 5. PinnedTlsMediaClient.fetch_media also rejects disallowed scheme/port on initial hop
++    media_client = PinnedTlsMediaClient(transport=_QueuedTransport([_png_200()]))
++    with pytest.raises(ProblemException) as exc_init_non:
++        await media_client.fetch_media(
++            ipaddress.ip_address("93.184.216.34"),
++            "cdn.example.com",
++            "/a.png",
++            options=MediaFetchOptions(scheme="http", port=80),
++        )
++    assert exc_init_non.value.status == 400
++    assert exc_init_non.value.code == "INVALID_MEDIA_URL"
++
++    with pytest.raises(ProblemException) as exc_init_allow:
++        await media_client.fetch_media(
++            ipaddress.ip_address("192.168.1.50"),
++            "git.internal.lan",
++            "/a.png",
++            options=MediaFetchOptions(scheme="http", port=5432, allowed_hosts=explicit_allowed),
++        )
++    assert exc_init_allow.value.status == 400
++    assert exc_init_allow.value.code == "INVALID_MEDIA_URL"
++
++
++@pytest.mark.asyncio
++async def test_2e_workspace_air_gap_binding_and_tamper_closure(keys: KeyMaterial) -> None:
++    """Signed URLs bind workspace_id and DefaultAirGapChecker(request=request) blocks air-gap."""
++    ws_airgapped = uuid.uuid4()
++    ws_open = uuid.uuid4()
++    target_url = "https://cdn.example.com/secret.png"
++
++    settings = Settings(deployment_mode="standalone", public_base_url="http://localhost:8080")
++    app = create_app(settings)
++    app.state.key_material = keys
++    app.state.rate_limiter = ValkeyRateLimiter(FakeValkey())
++    app.state.principal_resolver = _StubPrincipalResolver(None)
++    # Intentionally leave app.state.air_gap_checker unset and app.state.media_proxy_service unset!
++    # Only workspace-scoped callback on app.state is set (returns True ONLY for ws_airgapped).
++    app.state.is_air_gap_enabled = lambda ws: ws == ws_airgapped
++
++    signed_airgap = sign_media_proxy_url(target_url, keys, workspace_id=ws_airgapped)
++    qs = parse_qs(urlsplit(signed_airgap).query)
++    exp = qs["exp"][0]
++    sig = qs["sig"][0]
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        # 1. Unauthenticated signed URL for air-gapped workspace returns air-gap placeholder!
++        resp_gap = await client.get(signed_airgap)
++        assert resp_gap.status_code == 200
++        assert resp_gap.headers["x-kanban-media-status"] == "air-gap-placeholder"
++
++        # 2. Tampering ws to non-airgapped workspace fails HMAC verification (403)
++        resp_swap = await client.get(
++            "/api/v1/media-proxy",
++            params={"u": target_url, "exp": exp, "ws": str(ws_open), "sig": sig},
++        )
++        assert resp_swap.status_code == 403
++        assert resp_swap.json()["code"] == "INVALID_SIGNATURE"
++
++        # 3. Stripping ws parameter fails HMAC verification (403)
++        resp_strip = await client.get(
++            "/api/v1/media-proxy",
++            params={"u": target_url, "exp": exp, "sig": sig},
++        )
++        assert resp_strip.status_code == 403
++        assert resp_strip.json()["code"] == "INVALID_SIGNATURE"
++
++        # 4. Malformed ws UUID fails closed with 403 INVALID_SIGNATURE (never 422/500)
++        resp_bad_ws = await client.get(
++            "/api/v1/media-proxy",
++            params={"u": target_url, "exp": exp, "ws": "not-a-uuid", "sig": sig},
++        )
++        assert resp_bad_ws.status_code == 403
++        assert resp_bad_ws.json()["code"] == "INVALID_SIGNATURE"
++
++    # Direct signing verification check
++    assert (
++        verify_media_proxy_url(
++            target_url,
++            sig,
++            keys,
++            exp=int(exp),
++            workspace_id=ws_airgapped,
++        )
++        is True
++    )
++    assert (
++        verify_media_proxy_url(target_url, sig, keys, exp=int(exp), workspace_id=ws_open) is False
++    )
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_3_standalone_settings_air_gap_and_allowlist_parsing_parity(
++    keys: KeyMaterial,
++) -> None:
++    """Standalone settings.air_gap_mode and host:port allowlist helpers retain full parity."""
++    settings = Settings(
++        deployment_mode="standalone",
++        public_base_url="http://localhost:8080",
++        air_gap_mode=True,
++    )
++    app = create_app(settings)
++    app.state.key_material = keys
++    app.state.rate_limiter = ValkeyRateLimiter(FakeValkey())
++    app.state.principal_resolver = _StubPrincipalResolver(None)
++
++    signed = sign_media_proxy_url("https://cdn.example.com/a.png", keys)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        resp = await client.get(signed)
++    assert resp.status_code == 200
++    assert resp.headers["x-kanban-media-status"] == "air-gap-placeholder"
++
++    # Allowlist parsing edge cases
++    parsed = normalize_allowed_hosts(
++        "Git.Lan:3000, Web.Lan., bad:0, bad:70000, bad:port, [::1]:3000, *.wild, 10.0.0.1"
++    )
++    assert parsed == frozenset({"git.lan:3000", "web.lan"})
++    assert is_media_host_allowlisted("git.lan", parsed) is True
++    assert is_allowlisted_target_allowed("git.lan", 3000, scheme="http", allowed_hosts=parsed)
++    assert not is_allowlisted_target_allowed("git.lan", 80, scheme="http", allowed_hosts=parsed)
++    assert is_allowlisted_target_allowed("web.lan", None, scheme="https", allowed_hosts=parsed)
++    assert not is_allowlisted_target_allowed("", 443, allowed_hosts=parsed)
++    assert not is_allowlisted_target_allowed("10.0.0.1", 443, allowed_hosts=parsed)
++
++    s_non_iter = Settings.model_validate(
++        {
++            "deployment_mode": "standalone",
++            "public_base_url": "http://localhost:8080",
++            "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS": 12345,
++        }
++    )
++    assert s_non_iter.media_proxy_allowed_hosts == frozenset()
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_4_chunked_and_header_exact_boundaries() -> None:
++    """Exact 10 MiB chunked payload succeeds while +1 byte, >10k chunks, and >64 trailers fail."""
++    client = PinnedTlsMediaClient()
++
++    # 1. Exact MAX_PROXY_BYTES across two chunks passes _read_chunked_body
++    half = MAX_PROXY_BYTES // 2
++    rem = MAX_PROXY_BYTES - half
++    exact_stream = (
++        f"{half:x}\r\n".encode("ascii")
++        + b"A" * half
++        + b"\r\n"
++        + f"{rem:x}\r\n".encode("ascii")
++        + b"B" * rem
++        + b"\r\n0\r\n\r\n"
++    )
++    reader_exact = asyncio.StreamReader(limit=MAX_PROXY_BYTES + 1024)
++    reader_exact.feed_data(exact_stream)
++    reader_exact.feed_eof()
++    body = await client._read_chunked_body(reader_exact)  # noqa: SLF001
++    assert len(body) == MAX_PROXY_BYTES
++
++    # 2. Exact MAX_PROXY_BYTES + 1 triggers 502 MEDIA_TOO_LARGE before reading extra byte
++    over_stream = (
++        f"{MAX_PROXY_BYTES:x}\r\n".encode("ascii")
++        + b"A" * MAX_PROXY_BYTES
++        + b"\r\n1\r\nB\r\n0\r\n\r\n"
++    )
++    reader_over = asyncio.StreamReader(limit=MAX_PROXY_BYTES + 1024)
++    reader_over.feed_data(over_stream)
++    reader_over.feed_eof()
++    with pytest.raises(ProblemException) as exc_over:
++        await client._read_chunked_body(reader_over)  # noqa: SLF001
++    assert exc_over.value.status == 502
++    assert exc_over.value.code == "MEDIA_TOO_LARGE"
++
++    # 3. Chunk count > _MAX_CHUNKS fails closed with 502 MEDIA_UPSTREAM_ERROR
++    many_chunks = b"1\r\na\r\n" * (_MAX_CHUNKS + 1) + b"0\r\n\r\n"
++    reader_chunks = asyncio.StreamReader()
++    reader_chunks.feed_data(many_chunks)
++    reader_chunks.feed_eof()
++    with pytest.raises(ProblemException) as exc_chunks:
++        await client._read_chunked_body(reader_chunks)  # noqa: SLF001
++    assert exc_chunks.value.status == 502
++    assert exc_chunks.value.code == "MEDIA_UPSTREAM_ERROR"
++
++    # 4. Trailer lines > _MAX_TRAILER_LINES fails closed with 502 MEDIA_UPSTREAM_ERROR
++    trailers = (b"X-T: 1\r\n" * (_MAX_TRAILER_LINES + 1)) + b"\r\n"
++    reader_trailers = asyncio.StreamReader()
++    reader_trailers.feed_data(b"0\r\n" + trailers)
++    reader_trailers.feed_eof()
++    with pytest.raises(ProblemException) as exc_tr:
++        await client._read_chunked_body(reader_trailers)  # noqa: SLF001
++    assert exc_tr.value.status == 502
++    assert exc_tr.value.code == "MEDIA_UPSTREAM_ERROR"
++
++    # 5. Exact _MAX_HEADER_COUNT succeeds
++    ok_headers = "".join(f"X-Ok-{i}: v\r\n" for i in range(_MAX_HEADER_COUNT)).encode("ascii")
++    reader_ok_h = asyncio.StreamReader()
++    reader_ok_h.feed_data(ok_headers + b"\r\n")
++    reader_ok_h.feed_eof()
++    parsed_h = await _read_http_headers(reader_ok_h, original_host="ok.example")
++    assert len(parsed_h) == _MAX_HEADER_COUNT
+diff --git a/kanban/tests/media_proxy/test_kan583_media_proxy.py b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+index 8d273a1b..43ed7888 100644
+--- a/kanban/tests/media_proxy/test_kan583_media_proxy.py
++++ b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+@@ -443,7 +443,7 @@ def test_kan583_redirect_target_validation_edge_cases() -> None:
+     allowed_hop = _resolve_and_validate_redirect_target(
+         origin,
+         "http://git.adamoutler.com:3000/img.jpg?raw=1",
+-        allowed_hosts=frozenset({"git.adamoutler.com"}),
++        allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
+     )
+     assert allowed_hop.scheme == "http"
+     assert allowed_hop.port == 3000
+@@ -540,8 +540,12 @@ def test_kan583_allowed_hosts_settings_and_parsing(monkeypatch: pytest.MonkeyPat
+     monkeypatch.delenv("KB_MEDIA_PROXY_ALLOWED_HOSTS", raising=False)
+     assert isinstance(get_media_proxy_allowed_hosts(), frozenset)
+ 
+-    monkeypatch.setenv("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com")
+-    assert get_media_proxy_allowed_hosts() == frozenset({"git.adamoutler.com"})
++    monkeypatch.setenv(
++        "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com,git.adamoutler.com:3000"
++    )
++    assert get_media_proxy_allowed_hosts() == frozenset(
++        {"git.adamoutler.com", "git.adamoutler.com:3000"}
++    )
+     assert is_media_host_allowlisted("GIT.ADAMOUTLER.COM.") is True
+     assert is_media_host_allowlisted("sub.git.adamoutler.com") is False
+ 
+@@ -648,7 +652,7 @@ async def test_kan583_plain_http_transport_and_connect_failure() -> None:
+     opts = MediaFetchOptions(
+         scheme="http",
+         port=3000,
+-        allowed_hosts=frozenset({"git.adamoutler.com"}),
++        allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
+     )
+ 
+     mock_conn = AsyncMock(return_value=(reader, writer))

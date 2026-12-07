@@ -40,6 +40,12 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
     ipaddress.ip_network("fc00::/7"),
 )
 
+_MIN_TCP_PORT = 1
+_MAX_TCP_PORT = 65535
+_STANDARD_WEB_PORTS = frozenset({80, 443})
+_HTTP_DEFAULT_PORT = 80
+_HTTPS_DEFAULT_PORT = 443
+
 __all__ = [
     "_BLOCKED_NETWORKS",
     "_NAT64_PREFIX",
@@ -48,6 +54,7 @@ __all__ = [
     "_unwrap_ip",
     "get_media_proxy_allowed_hosts",
     "is_allowed_split_horizon_ip",
+    "is_allowlisted_target_allowed",
     "is_media_host_allowlisted",
     "is_public_global_ip",
     "normalize_allowed_hosts",
@@ -67,8 +74,38 @@ def _is_ip_literal(value: str) -> bool:
     return True
 
 
+def _is_valid_allowlist_hostname(host: str) -> bool:
+    """Return True if normalized hostname contains only hostname chars and is not an IP literal."""
+    return (
+        bool(host) and all(ch.isalnum() or ch in ".-" for ch in host) and not _is_ip_literal(host)
+    )
+
+
+def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
+    """Normalize a single allowlist entry ('host' or 'host:port'), or return None if invalid."""
+    token = raw_item.strip().lower()
+    if not token:
+        return None
+
+    if ":" not in token:
+        host = token.rstrip(".")
+        return host if _is_valid_allowlist_hostname(host) else None
+
+    host_part, port_part = token.rsplit(":", 1)
+    host_part = host_part.rstrip(".")
+    if not _is_valid_allowlist_hostname(host_part) or not port_part.isdigit():
+        return None
+    port_num = int(port_part)
+    if not (_MIN_TCP_PORT <= port_num <= _MAX_TCP_PORT):
+        return None
+    return f"{host_part}:{port_num}"
+
+
 def normalize_allowed_hosts(raw: str | Iterable[str] | None) -> frozenset[str]:
-    """Normalize exact lowercase DNS hostnames, rejecting wildcards and IP literals."""
+    """Normalize exact lowercase DNS hostnames or explicit host:port entries.
+
+    Rejects wildcards, IP literals, and malformed ports.
+    """
     if raw is None:
         return frozenset()
 
@@ -90,12 +127,9 @@ def normalize_allowed_hosts(raw: str | Iterable[str] | None) -> frozenset[str]:
 
     result: set[str] = set()
     for item in candidates:
-        host = item.strip().lower().rstrip(".")
-        if not host or not all(ch.isalnum() or ch in ".-" for ch in host):
-            continue
-        if _is_ip_literal(host):
-            continue
-        result.add(host)
+        normalized = _normalize_single_allowlist_entry(item)
+        if normalized is not None:
+            result.add(normalized)
     return frozenset(result)
 
 
@@ -115,14 +149,38 @@ def is_media_host_allowlisted(
     host: str | None,
     allowed_hosts: frozenset[str] | None = None,
 ) -> bool:
-    """Return True iff host is an exact lowercase DNS match in allowed_hosts."""
+    """Return True iff host matches an allowlisted host or host:port entry."""
     if not host:
         return False
     candidate = host.strip().lower().rstrip(".")
     if not candidate or "*" in candidate or _is_ip_literal(candidate):
         return False
     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
-    return candidate in active
+    if candidate in active:
+        return True
+    prefix = f"{candidate}:"
+    return any(entry.startswith(prefix) for entry in active)
+
+
+def is_allowlisted_target_allowed(
+    host: str | None,
+    port: int | None,
+    *,
+    scheme: str = "https",
+    allowed_hosts: frozenset[str] | None = None,
+) -> bool:
+    """Return True iff allowlisted host+port is permitted (80/443 or explicit host:port)."""
+    if not host:
+        return False
+    candidate = host.strip().lower().rstrip(".")
+    if not candidate or "*" in candidate or _is_ip_literal(candidate):
+        return False
+    active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+    default_port = _HTTPS_DEFAULT_PORT if scheme.lower() == "https" else _HTTP_DEFAULT_PORT
+    effective_port = port if port is not None else default_port
+    if f"{candidate}:{effective_port}" in active:
+        return True
+    return candidate in active and effective_port in _STANDARD_WEB_PORTS
 
 
 def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:

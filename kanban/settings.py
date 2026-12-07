@@ -262,30 +262,13 @@ class Settings(BaseSettings):
     @field_validator("media_proxy_allowed_hosts", mode="before")
     @classmethod
     def _parse_media_proxy_allowed_hosts(cls, v: object) -> frozenset[str]:
-        raw_items: list[str] = []
-        if isinstance(v, str):
-            raw = v.strip()
-            if raw.startswith("["):
-                try:
-                    parsed = json.loads(raw)
-                    raw_items = [str(s) for s in parsed]
-                except ValueError:
-                    raw_items = raw.replace(",", " ").split()
-            elif raw:
-                raw_items = raw.replace(",", " ").split()
-        elif isinstance(v, (set, frozenset, list, tuple)):
-            raw_items = [str(s) for s in v]
+        from kanban.media_proxy.ssrf import normalize_allowed_hosts  # noqa: PLC0415
 
-        cleaned: set[str] = set()
-        for item in raw_items:
-            host = item.strip().lower().rstrip(".")
-            if (
-                host
-                and all(ch.isalnum() or ch in ".-" for ch in host)
-                and not all(part.isdigit() for part in host.split("."))
-            ):
-                cleaned.add(host)
-        return frozenset(cleaned)
+        if isinstance(v, str) or v is None:
+            return normalize_allowed_hosts(v)
+        if isinstance(v, (set, frozenset, list, tuple)):
+            return normalize_allowed_hosts([str(s) for s in v])
+        return frozenset()
 
     @model_validator(mode="after")
     def _validate_public_base_url(self) -> Self:
