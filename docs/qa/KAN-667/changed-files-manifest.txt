@@ -1,0 +1,11 @@
+a8f373b12aebd4b8a977fb16455a7fb9a6505210c699a0f9f6c33f6105c7da45  agent/runners/repo_snapshot.py
+7c3b5ccbc8e590d4ba5f97a960a9f46589832393ff5dabcfd49a784ece047fe0  agent/runners/cli_pipe.py
+96d420ce9b1187e1b565d555078fc5994bfe6f138bdc723c8c886b6f2d318fd1  agent/tests/runners/test_repo_snapshot.py
+19c3367cf8761a33a3b16bbeefd3239a7ba7e04637d8b4af67d19d6c4c9b3c80  agent/tests/test_sec_runnr_002.py
+f45485418edf854166ba6276763bdc1e124f0111fcab142dc914a6a306710e43  docs/qa/KAN-667/api-specialist-review.md
+b7dcdb72932a488f64b8d188726f1cae58d6ffddd2b15a22f3f9df88784dff64  docs/qa/KAN-667/build-check.txt
+b7dcdb72932a488f64b8d188726f1cae58d6ffddd2b15a22f3f9df88784dff64  docs/qa/KAN-667/build-or-typecheck.txt
+c1081c780476e47ec4071c89dc97139cca1e42379c182406c85559660bc4d4a1  docs/qa/KAN-667/git-diff.patch
+7cd2feb421c3662f4ef5eda95ef0e51aab7cbbbbe2aa21d70cd46a99ca816429  docs/qa/KAN-667/message-to-reality-checker.md
+4d6d89bab626dfe990d83331f988d7a3463b838cc4bfe069f34e6f8bc1b96949  docs/qa/KAN-667/ui-specialist-review.md
+bc857288239abca48d7127207cd88455f8bbb506bc9b0338ad5bb11445889ad3  docs/qa/KAN-667/unit-test-results.txt

@@ -48,12 +48,18 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         # Verify symlink was stripped/rejected by tarfile data filter
         assert not (manager.staging_dir / "escape").exists()
 
-        # Verify regular files extracted
+        # Verify regular files extracted and secret files physically unlinked (SEC-RUNNR-002)
         assert (manager.staging_dir / "src" / "app.py").exists()
-        assert (manager.staging_dir / ".env").exists()
-        assert (manager.staging_dir / "config" / ".env.local").exists()
-        assert (manager.staging_dir / "tls" / "private.key").exists()
-        assert (manager.staging_dir / "certs" / "ca.pem").exists()
+        assert not (manager.staging_dir / ".env").exists()
+        assert not (manager.staging_dir / "config" / ".env.local").exists()
+        assert not (manager.staging_dir / "tls" / "private.key").exists()
+        assert not (manager.staging_dir / "certs" / "ca.pem").exists()
+        assert set(manager.purged_secret_targets) == {
+            ".env",
+            "config/.env.local",
+            "tls/private.key",
+            "certs/ca.pem",
+        }
 
         # Verify stub .git metadata
         git_dir = manager.staging_dir / ".git"
@@ -62,18 +68,9 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         assert (git_dir / "config").exists()
         assert (git_dir / "hooks").is_dir()
 
-        # Verify whiteout targets
+        # Verify remaining static whiteout targets (.git/config and .git/hooks)
         targets = manager.discover_whiteout_targets()
-        expected = [
-            ".env",
-            ".git/config",
-            ".git/hooks",
-            "certs/ca.pem",
-            "config/.env.local",
-            "tls/private.key",
-        ]
-        for exp in expected:
-            assert exp in targets
+        assert set(targets) == {".git/config", ".git/hooks"}
 
         # Verify generated nsjail config
         config_text = manager.generate_nsjail_config()
@@ -83,13 +80,13 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         assert "MS_NOSUID" in config_text
         assert "MS_NODEV" in config_text
 
-        # Verify 0000 whiteout entries for discovered secrets
-        assert 'dst: "/workspace/repo/.env"' in config_text
-        assert 'dst: "/workspace/repo/config/.env.local"' in config_text
-        assert 'dst: "/workspace/repo/tls/private.key"' in config_text
-        assert 'dst: "/workspace/repo/certs/ca.pem"' in config_text
+        # Verify 0000 whiteout entries for static git targets and absence of deleted secrets
         assert 'dst: "/workspace/repo/.git/config"' in config_text
         assert 'dst: "/workspace/repo/.git/hooks"' in config_text
+        assert 'dst: "/workspace/repo/.env"' not in config_text
+        assert 'dst: "/workspace/repo/config/.env.local"' not in config_text
+        assert 'dst: "/workspace/repo/tls/private.key"' not in config_text
+        assert 'dst: "/workspace/repo/certs/ca.pem"' not in config_text
         assert "mode=0000" in config_text
 
     # After context exit, staging directory is deleted

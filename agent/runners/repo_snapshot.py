@@ -23,9 +23,122 @@ __all__ = [
     "RepoWhiteoutLimitExceededError",
     "RoRepoSnapshotManager",
     "discover_whiteout_targets",
+    "validate_pbtxt_path",
 ]
 
 MAX_WHITEOUT_MOUNTS: Final[int] = 256
+_STATIC_GIT_WHITEOUTS: Final[frozenset[str]] = frozenset({".git/config", ".git/hooks"})
+_FORBIDDEN_PBTXT_CHARS: Final[frozenset[str]] = frozenset({'"', "'", "\\"})
+_ASCII_SPACE: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+
+
+def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
+    """Validate that a filesystem path is safe for unescaped nsjail pbtxt interpolation.
+
+    Rejects empty strings, control characters (including newlines, CR, tabs, NUL),
+    quotes, backslashes, and '..' traversal segments.
+    """
+    if not raw_path:
+        raise RepoSnapshotError(
+            code="INVALID_PBTXT_PATH",
+            detail=f"Empty {field_name} is not permitted in nsjail pbtxt configuration",
+        )
+    for ch in raw_path:
+        code_pt = ord(ch)
+        if code_pt < _ASCII_SPACE or code_pt == _ASCII_DEL or ch in _FORBIDDEN_PBTXT_CHARS:
+            raise RepoSnapshotError(
+                code="INVALID_PBTXT_PATH",
+                detail=(
+                    f"Unsafe character U+{code_pt:04X} in {field_name}; "
+                    "refusing pbtxt interpolation"
+                ),
+            )
+    normalized = raw_path.replace("\\", "/")
+    if ".." in normalized.split("/"):
+        raise RepoSnapshotError(
+            code="INVALID_PBTXT_PATH",
+            detail=f"Path traversal segment '..' rejected in {field_name}",
+        )
+    return raw_path
+
+
+def _validate_execution_id(execution_id: str) -> str:
+    """Validate execution_id contains no path separators, traversal, or pbtxt chars."""
+    if not execution_id or "/" in execution_id or "\\" in execution_id:
+        raise RepoSnapshotError(
+            code="INVALID_EXECUTION_ID",
+            detail="execution_id must be a non-empty single path segment",
+        )
+    return validate_pbtxt_path(execution_id, field_name="execution_id")
+
+
+def _purge_discovered_secret_files(
+    staging_dir: Path,
+    targets: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Physically delete discovered .env*/*.pem/*.key secret targets from staging_dir.
+
+    Returns (purged_secret_targets, static_git_whiteout_targets).
+    """
+    staging_root = staging_dir.resolve()
+    purged: list[str] = []
+    static_whiteouts: list[str] = []
+
+    for rel in targets:
+        if rel in _STATIC_GIT_WHITEOUTS:
+            static_whiteouts.append(rel)
+            continue
+
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            raise RepoSnapshotError(
+                code="INVALID_SNAPSHOT_TARGET",
+                detail="Secret target path escapes snapshot staging directory",
+            )
+        candidate = staging_dir / rel_path
+        parent_resolved = candidate.parent.resolve()
+        if not parent_resolved.is_relative_to(staging_root):
+            raise RepoSnapshotError(
+                code="INVALID_SNAPSHOT_TARGET",
+                detail="Secret target parent resolves outside snapshot staging directory",
+            )
+
+        try:
+            if candidate.is_symlink() or candidate.is_file():
+                candidate.unlink(missing_ok=True)
+            elif candidate.is_dir():
+                shutil.rmtree(candidate)
+        except PermissionError:
+            candidate.parent.chmod(0o700)
+            if candidate.is_symlink() or candidate.is_file():
+                candidate.unlink(missing_ok=True)
+            elif candidate.is_dir():
+                shutil.rmtree(candidate)
+
+        purged.append(rel)
+
+    return purged, static_whiteouts
+
+
+def _prepare_staging_dir(base_dir: Path | None, execution_id: str) -> Path:
+    """Resolve and validate the per-execution staging directory path."""
+    safe_exec_id = _validate_execution_id(execution_id)
+    if base_dir is not None:
+        base_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        base_root = base_dir.resolve()
+        staging_dir = base_dir / safe_exec_id
+    else:
+        fallback_root = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
+        fallback_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        base_root = fallback_root.resolve()
+        staging_dir = fallback_root / safe_exec_id
+    if not staging_dir.resolve().is_relative_to(base_root):
+        raise RepoSnapshotError(
+            code="INVALID_EXECUTION_ID",
+            detail="Staging directory resolves outside snapshot base directory",
+        )
+    return staging_dir
 
 
 class RepoSnapshotError(Exception):
@@ -126,6 +239,7 @@ class RoRepoSnapshotManager:
                 self.base_dir = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
         self.staging_dir: Path | None = None
         self.whiteout_targets: list[str] = []
+        self.purged_secret_targets: list[str] = []
 
     async def materialize(self) -> Path | None:
         """Extract a clean detached snapshot of repo_context.head_commit into host staging dir."""
@@ -142,11 +256,7 @@ class RoRepoSnapshotManager:
         if not mirror_path or not head_commit:
             return None
 
-        if self.base_dir is not None:
-            self.base_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            staging_dir = self.base_dir / self.execution_id
-        else:
-            staging_dir = Path(f"/tmp/kanban/repo-snapshots/{self.execution_id}")  # noqa: S108
+        staging_dir = _prepare_staging_dir(self.base_dir, self.execution_id)
         if staging_dir.exists():
             self.staging_dir = staging_dir
             self.cleanup()
@@ -195,8 +305,11 @@ class RoRepoSnapshotManager:
         (git_dir / "config").write_text("", encoding="utf-8")
         (git_dir / "hooks").mkdir(parents=True, exist_ok=True, mode=0o755)
 
-        # Discover whiteout targets
-        self.whiteout_targets = discover_whiteout_targets(self.staging_dir)
+        # Discover and physically unlink secret targets (.env*, *.pem, *.key) before mount
+        discovered = discover_whiteout_targets(self.staging_dir)
+        purged, static_whiteouts = _purge_discovered_secret_files(self.staging_dir, discovered)
+        self.purged_secret_targets = purged
+        self.whiteout_targets = static_whiteouts
 
         # Apply snapshot root 0555 read-only permissions
         self.staging_dir.chmod(0o555)
@@ -215,6 +328,10 @@ class RoRepoSnapshotManager:
     ) -> str:
         """Generate nsjail protobuf configuration with 4-layer :ro mounts and 0000 whiteouts."""
         snapshot_path = staging_path or self.staging_dir or Path("/tmp/placeholder-repo")  # noqa: S108
+        safe_snapshot_path = validate_pbtxt_path(
+            snapshot_path.as_posix(),
+            field_name="snapshot_path",
+        )
         targets = (
             whiteout_targets
             if whiteout_targets is not None
@@ -229,7 +346,7 @@ class RoRepoSnapshotManager:
             "",
             "# Primary repository mount: MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV",
             "mount {",
-            f'    src: "{snapshot_path.as_posix()}"',
+            f'    src: "{safe_snapshot_path}"',
             '    dst: "/workspace/repo"',
             "    is_bind: true",
             "    rw: false",
@@ -244,7 +361,10 @@ class RoRepoSnapshotManager:
         ]
 
         for target in targets:
-            clean_target = target.lstrip("/")
+            clean_target = validate_pbtxt_path(
+                target.lstrip("/"),
+                field_name="whiteout_target",
+            )
             dst_path = f"/workspace/repo/{clean_target}"
             lines.extend(
                 [
