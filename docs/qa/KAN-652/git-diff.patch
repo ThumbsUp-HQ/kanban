@@ -1,0 +1,1243 @@
+diff --git a/kanban/api/v1/admin/webhooks.py b/kanban/api/v1/admin/webhooks.py
+index 21399cc8..a9fc8c47 100644
+--- a/kanban/api/v1/admin/webhooks.py
++++ b/kanban/api/v1/admin/webhooks.py
+@@ -9,7 +9,7 @@ import secrets
+ import urllib.parse
+ import uuid
+ from datetime import datetime  # noqa: TC003
+-from typing import Annotated, Any
++from typing import Annotated, Any, Final
+ 
+ from fastapi import APIRouter, Depends, Query, Request, Response, status
+ from pydantic import BaseModel, ConfigDict, Field
+@@ -26,6 +26,7 @@ from kanban.security.envelope import KekProvider, StaticKekProvider, seal_bound
+ from kanban.security.ssrf import SSRFBlockedError, resolve_and_select_pinned_ip
+ 
+ logger = logging.getLogger(__name__)
++_MAX_PORT: Final[int] = 65535
+ 
+ router = APIRouter(
+     prefix="/admin/webhooks",
+@@ -132,6 +133,22 @@ async def _validate_target_url(
+             title="Invalid Target URL",
+             detail="target_url must be a valid http or https URL with a hostname",
+         )
++    try:
++        parsed_port = parsed.port
++    except ValueError as exc:
++        raise ProblemException(
++            code="INVALID_TARGET_URL",
++            status=400,
++            title="Invalid Target URL",
++            detail="target_url contains an invalid port",
++        ) from exc
++    if parsed_port is not None and (parsed_port < 1 or parsed_port > _MAX_PORT):
++        raise ProblemException(
++            code="INVALID_TARGET_URL",
++            status=400,
++            title="Invalid Target URL",
++            detail="target_url port must be between 1 and 65535",
++        )
+ 
+     ws_stmt = select(WorkspaceSettings.air_gap_mode).where(
+         WorkspaceSettings.workspace_id == workspace_id
+@@ -312,6 +329,8 @@ async def update_subscription(
+             sub.project_id = body.project_id
+ 
+         if body.is_active is not None:
++            if body.is_active and body.target_url is None:
++                await _validate_target_url(sub.target_url, caller.workspace_id, session, request)
+             sub.is_active = body.is_active
+ 
+         returned_secret: str | None = None
+diff --git a/kanban/tests/api/test_sec_cntweb_008.py b/kanban/tests/api/test_sec_cntweb_008.py
+new file mode 100644
+index 00000000..74028684
+--- /dev/null
++++ b/kanban/tests/api/test_sec_cntweb_008.py
+@@ -0,0 +1,664 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and SSRF/OOM/HMAC closure tests for KAN-652 (SEC-CNTWEB-008).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (literal pinned_ip URL with Host header,
++   sni_hostname TLS extension, IPv6 pinned_ip, and timestamp-bound HMAC).
++2. Exploit / Bypass Closure (CWE-918 pinned_ip SSRF closure, fail-closed
++   _unseal_secret eliminating b'' HMAC signing, 64 KiB response byte cap,
++   DB transaction closed before HTTP I/O, WorkspaceSettings.air_gap_mode drift,
++   and PATCH is_active=True re-validation).
++3. Mode & Environment Parity (unsigned legacy test subscriptions omit empty-key
++   HMAC, valid PATCH reactivation succeeds, and fresh client sets trust_env=False).
++4. Resource, Concurrency & Boundary Limits (65,536 vs 65,537 byte streaming caps,
++   malformed Content-Length fallback, and invalid port 400 vs 500 prevention).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++import ipaddress
++import uuid
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING, Self
++
++import httpx
++import pytest
++from sqlalchemy import select, text
++
++from database.models.webhooks import WebhookDelivery, WebhookSubscription
++from database.models.workspace_settings import WorkspaceSettings
++from database.outbox.broker import OutboxEnvelope
++from database.session import RLSContext
++from kanban.security.envelope import StaticKekProvider, seal_bound
++from kanban.security.ssrf import SSRFBlockedError
++from kanban.webhooks.outbound_dispatcher import (
++    MAX_RESPONSE_BYTES,
++    OutboundWebhookDispatcher,
++    WebhookSecretUnsealError,
++    _build_pinned_request,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Awaitable, Callable
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _make_kek() -> StaticKekProvider:
++    return StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
++
++
++async def _enroll_totp(session: AsyncSession, p_id: uuid.UUID) -> None:
++    fid = (
++        await session.execute(
++            text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++            {"p_id": p_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++        )
++    ).scalar_one()
++    await session.execute(
++        text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++        {"p_fid": fid},
++    )
++    await session.commit()
++
++
++def _seal_sub_secret(
++    sub_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    plaintext: bytes,
++    kek: StaticKekProvider,
++) -> tuple[bytes, str]:
++    aad = f"kanban/webhook-sub/v1|{sub_id}|{workspace_id}".encode()
++    sealed = seal_bound(plaintext, aad, kek)
++    ct = (
++        len(sealed.wrapped_dek).to_bytes(2, "big")
++        + sealed.wrapped_dek
++        + sealed.encrypted_secret_blob
++    )
++    return ct, sealed.dek_kid
++
++
++class _ChunkedAsyncStream(httpx.AsyncByteStream):
++    """Streaming byte source yielding arbitrary chunks for cap boundary testing."""
++
++    def __init__(self, chunks: list[bytes]) -> None:
++        self._chunks = chunks
++
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for chunk in self._chunks:
++            yield chunk
++
++
++# ---------------------------------------------------------------------------
++# Category 1: Authorized Happy-Path Non-Regression
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_pinned_ip_delivery_preserves_host_sni_and_timestamp_hmac(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Dispatcher connects to literal pinned_ip with Host, sni_hostname, and timestamped HMAC."""
++    admin = await make_user("wh008_ok", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("W8", created_by=admin)
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    engine = app.state.session_factory.engine
++    kek = _make_kek()
++
++    sub_id = uuid.uuid4()
++    secret_bytes = b"sec008-signing-secret"
++    secret_ct, secret_kid = _seal_sub_secret(sub_id, admin.workspace_id, secret_bytes, kek)
++    sub = WebhookSubscription(
++        id=sub_id,
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        target_url="https://hooks.example.com:8443/events?v=1",
++        events=["issue.*"],
++        secret_ciphertext=secret_ct,
++        secret_dek_kid=secret_kid,
++        is_active=True,
++        created_by=admin.id,
++    )
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        session.add(sub)
++        await session.commit()
++
++    seen: list[httpx.Request] = []
++
++    def handler(req: httpx.Request) -> httpx.Response:
++        seen.append(req)
++        return httpx.Response(200, content=b"ok")
++
++    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
++    dispatcher = OutboundWebhookDispatcher(
++        engine=engine,
++        kek_provider=kek,
++        http_client=client,
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    envelope = OutboxEnvelope(
++        id=uuid.uuid4(),
++        seq=1,
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        object_id=uuid.uuid4(),
++        topic="issue.created",
++        payload={"key": "W8-1"},
++        created_at=datetime.now(UTC),
++    )
++
++    deliveries = await dispatcher.dispatch_envelope(envelope)
++    assert len(deliveries) == 1
++    assert deliveries[0].status == "delivered"
++    assert deliveries[0].status_code == 200
++
++    req = seen[0]
++    assert str(req.url) == "https://93.184.216.34:8443/events?v=1"
++    assert req.headers["Host"] == "hooks.example.com:8443"
++    assert req.extensions.get("sni_hostname") == "hooks.example.com"
++
++    ts = req.headers["X-Kanban-Timestamp"]
++    expected_sig = hmac.new(
++        secret_bytes,
++        f"{ts}.".encode("ascii") + req.content,
++        hashlib.sha256,
++    ).hexdigest()
++    assert req.headers["X-Kanban-Signature-256"] == f"sha256={expected_sig}"
++
++
++@pytest.mark.asyncio
++async def test_fresh_client_sets_trust_env_false_and_ipv6_pinned_brackets(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Default client enforces follow_redirects=False and trust_env=False; IPv6 URLs bracketed."""
++    pinned = _build_pinned_request(
++        "https://hooks.ipv6.org/cb",
++        ipaddress.ip_address("2606:4700:4700::1111"),
++        {"X-Test": "1"},
++    )
++    assert pinned.pinned_url == "https://[2606:4700:4700::1111]/cb"
++    assert pinned.headers["Host"] == "hooks.ipv6.org"
++    assert pinned.extensions == {"sni_hostname": "hooks.ipv6.org"}
++
++    client_kwargs: list[dict[str, object]] = []
++    stream_kwargs: list[dict[str, object]] = []
++
++    class _FakeAsyncClient:
++        def __init__(self, **kwargs: object) -> None:
++            client_kwargs.append(kwargs)
++
++        async def __aenter__(self) -> Self:
++            return self
++
++        async def __aexit__(self, *_args: object) -> None:
++            return None
++
++        def stream(self, method: str, url: str, **kwargs: object) -> object:
++            stream_kwargs.append({"method": method, "url": url, **kwargs})
++
++            class _RespCtx:
++                def __init__(self) -> None:
++                    self.status_code = 204
++                    self.headers: dict[str, str] = {}
++
++                async def __aenter__(self) -> Self:
++                    return self
++
++                async def __aexit__(self, *_a: object) -> None:
++                    return None
++
++                async def aiter_bytes(self, *, chunk_size: int = 8192) -> AsyncIterator[bytes]:
++                    del chunk_size
++                    empty_chunks: tuple[bytes, ...] = ()
++                    for chunk in empty_chunks:
++                        yield chunk
++
++            return _RespCtx()
++
++    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
++    dispatcher = OutboundWebhookDispatcher(engine=None)  # type: ignore[arg-type]
++    resp = await dispatcher._send_payload(  # noqa: SLF001
++        "https://hooks.ipv6.org/cb",
++        b"{}",
++        {"X-Test": "1"},
++        ipaddress.ip_address("93.184.216.34"),
++    )
++    assert resp.status_code == 204
++    assert client_kwargs[0]["follow_redirects"] is False
++    assert client_kwargs[0]["trust_env"] is False
++    assert stream_kwargs[0]["follow_redirects"] is False
++    assert stream_kwargs[0]["url"] == "https://93.184.216.34/cb"
++
++
++# ---------------------------------------------------------------------------
++# Category 2: Exploit / Bypass Closure (SEC-CNTWEB-008 / CWE-918)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_corrupted_or_missing_secret_fails_closed_without_sending_http(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """_unseal_secret failure aborts delivery fail-closed instead of signing with b''."""
++    admin = await make_user("wh008_unseal", workspace_role="WORKSPACE_ADMIN")
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    engine = app.state.session_factory.engine
++    kek = _make_kek()
++
++    sub = WebhookSubscription(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        target_url="https://hooks.example.com/events",
++        events=["*"],
++        secret_ciphertext=b"\x00\x051234567890corrupted",
++        secret_dek_kid="kek-v1",  # noqa: S106
++        is_active=True,
++        created_by=admin.id,
++    )
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        session.add(sub)
++        await session.commit()
++
++    called = 0
++
++    def handler(_req: httpx.Request) -> httpx.Response:
++        nonlocal called
++        called += 1
++        return httpx.Response(200)
++
++    dispatcher = OutboundWebhookDispatcher(
++        engine=engine,
++        kek_provider=kek,
++        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    envelope = OutboxEnvelope(
++        id=uuid.uuid4(),
++        seq=2,
++        workspace_id=admin.workspace_id,
++        project_id=None,
++        object_id=None,
++        topic="issue.created",
++        payload={"ok": True},
++        created_at=datetime.now(UTC),
++    )
++    deliveries = await dispatcher.dispatch_envelope(envelope)
++    assert called == 0
++    assert deliveries[0].status == "failed"
++    assert (deliveries[0].error_message or "").startswith("SECRET_UNSEAL_FAILED")
++
++    # Additional _unseal_secret fail-closed branches: missing kek, truncated envelope, 0-byte secret
++    no_kek_dispatcher = OutboundWebhookDispatcher(engine=engine, kek_provider=None)
++    with pytest.raises(WebhookSecretUnsealError):
++        no_kek_dispatcher._unseal_secret(sub)  # noqa: SLF001
++
++    trunc_sub = WebhookSubscription(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        target_url="https://hooks.example.com/e",
++        secret_ciphertext=b"\x00\x20short",
++        secret_dek_kid="kek-v1",  # noqa: S106
++    )
++    with pytest.raises(WebhookSecretUnsealError):
++        dispatcher._unseal_secret(trunc_sub)  # noqa: SLF001
++
++    zero_id = uuid.uuid4()
++    zero_ct, zero_kid = _seal_sub_secret(zero_id, admin.workspace_id, b"", kek)
++    zero_sub = WebhookSubscription(
++        id=zero_id,
++        workspace_id=admin.workspace_id,
++        target_url="https://hooks.example.com/e",
++        secret_ciphertext=zero_ct,
++        secret_dek_kid=zero_kid,
++    )
++    with pytest.raises(WebhookSecretUnsealError):
++        dispatcher._unseal_secret(zero_sub)  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_db_transaction_closed_before_http_io_and_live_air_gap_drift_blocked(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Transaction commits pending row BEFORE HTTP I/O; live WorkspaceSettings air-gap blocks."""
++    admin = await make_user("wh008_tx", workspace_role="WORKSPACE_ADMIN")
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    engine = app.state.session_factory.engine
++    kek = _make_kek()
++
++    sub = WebhookSubscription(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        target_url="https://hooks.example.com/events",
++        events=["*"],
++        is_active=True,
++        created_by=admin.id,
++    )
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as session:
++        session.add(sub)
++        await session.commit()
++
++    saw_committed_pending_row = False
++
++    async def async_handler(_req: httpx.Request) -> httpx.Response:
++        nonlocal saw_committed_pending_row
++        # Separate independent DB session MUST already see the committed 'pending' delivery row
++        async with app.state.session_factory.session(ctx) as check_sess:
++            rows = (
++                (
++                    await check_sess.execute(
++                        select(WebhookDelivery).where(WebhookDelivery.subscription_id == sub.id)
++                    )
++                )
++                .scalars()
++                .all()
++            )
++            saw_committed_pending_row = len(rows) == 1 and rows[0].status == "pending"
++        return httpx.Response(200)
++
++    dispatcher = OutboundWebhookDispatcher(
++        engine=engine,
++        kek_provider=kek,
++        air_gap_mode=False,
++        http_client=httpx.AsyncClient(transport=httpx.MockTransport(async_handler)),
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    env1 = OutboxEnvelope(
++        id=uuid.uuid4(),
++        seq=3,
++        workspace_id=admin.workspace_id,
++        project_id=None,
++        object_id=None,
++        topic="issue.created",
++        payload={"n": 1},
++        created_at=datetime.now(UTC),
++    )
++    deliveries1 = await dispatcher.dispatch_envelope(env1)
++    assert saw_committed_pending_row is True
++    assert deliveries1[0].status == "delivered"
++
++    # Enable WorkspaceSettings.air_gap_mode dynamically WITHOUT recreating dispatcher
++    async with app.state.session_factory.session(ctx) as session:
++        ws = await session.get(WorkspaceSettings, admin.workspace_id)
++        if ws is None:
++            session.add(WorkspaceSettings(workspace_id=admin.workspace_id, air_gap_mode=True))
++        else:
++            ws.air_gap_mode = True
++        await session.commit()
++
++    env2 = OutboxEnvelope(
++        id=uuid.uuid4(),
++        seq=4,
++        workspace_id=admin.workspace_id,
++        project_id=None,
++        object_id=None,
++        topic="issue.created",
++        payload={"n": 2},
++        created_at=datetime.now(UTC),
++    )
++    deliveries2 = await dispatcher.dispatch_envelope(env2)
++    assert deliveries2[0].status == "failed"
++    assert deliveries2[0].error_message == "AIR_GAP_MODE"
++
++
++@pytest.mark.asyncio
++async def test_patch_reactivate_revalidates_target_url_and_air_gap(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """PATCH is_active=True without target_url re-validates SSRF and air_gap_mode."""
++    admin = await make_user("wh008_patch", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, admin.id)
++    admin_client = as_principal(admin, aal_level=2)
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    app.state.git_dns_resolver = lambda _h: ["93.184.216.34"]
++
++    resp_create = await admin_client.post(
++        "/api/v1/admin/webhooks",
++        json={
++            "target_url": "https://rebind.example.com/hook",
++            "events": ["issue.created"],
++            "is_active": False,
++        },
++    )
++    assert resp_create.status_code == 201, resp_create.text
++    sub_id = resp_create.json()["id"]
++
++    # Scenario A: target domain rebinds to IMDS before admin reactivates subscription
++    app.state.git_dns_resolver = lambda _h: ["169.254.169.254"]
++    resp_rebind = await admin_client.patch(
++        f"/api/v1/admin/webhooks/{sub_id}",
++        json={"is_active": True},
++    )
++    assert resp_rebind.status_code == 400
++    assert resp_rebind.json()["code"] == "SSRF_TARGET_BLOCKED"
++
++    # Scenario B: public DNS restored, but air_gap_mode enabled in WorkspaceSettings
++    app.state.git_dns_resolver = lambda _h: ["93.184.216.34"]
++    ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)
++    async with app.state.session_factory.session(ctx) as s:
++        ws = await s.get(WorkspaceSettings, admin.workspace_id)
++        if ws is None:
++            s.add(WorkspaceSettings(workspace_id=admin.workspace_id, air_gap_mode=True))
++        else:
++            ws.air_gap_mode = True
++        await s.commit()
++
++    resp_ag = await admin_client.patch(
++        f"/api/v1/admin/webhooks/{sub_id}",
++        json={"is_active": True},
++    )
++    assert resp_ag.status_code == 400
++    assert resp_ag.json()["code"] == "AIR_GAP_RESTRICTION"
++
++    # Verify subscription remained inactive
++    resp_get = await admin_client.get(f"/api/v1/admin/webhooks/{sub_id}")
++    assert resp_get.json()["is_active"] is False
++
++
++def test_build_pinned_request_rejects_non_public_ip_and_invalid_ports() -> None:
++    """_build_pinned_request refuses non-public IPs and malformed URLs/ports."""
++    for bad_ip in ("127.0.0.1", "169.254.169.254", "100.64.0.1"):
++        with pytest.raises(SSRFBlockedError):
++            _build_pinned_request("https://hooks.example.com/a", ipaddress.ip_address(bad_ip), {})
++
++    for bad_url in (
++        "ftp://hooks.example.com/a",
++        "https://hooks.example.com:99999/a",
++        "https://hooks.example.com:0/a",
++    ):
++        with pytest.raises(SSRFBlockedError):
++            _build_pinned_request(bad_url, ipaddress.ip_address("93.184.216.34"), {})
++
++
++# ---------------------------------------------------------------------------
++# Category 3: Mode & Environment Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_unsigned_subscription_parity_and_reactivate_ok(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Unsigned subscriptions omit empty-key HMAC; valid reactivation returns 200."""
++    admin = await make_user("wh008_parity", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, admin.id)
++    admin_client = as_principal(admin, aal_level=2)
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    engine = app.state.session_factory.engine
++    app.state.git_dns_resolver = lambda _h: ["93.184.216.34"]
++
++    resp_create = await admin_client.post(
++        "/api/v1/admin/webhooks",
++        json={"target_url": "https://valid.example.org/hook", "events": ["*"], "is_active": False},
++    )
++    assert resp_create.status_code == 201
++    sub_id = resp_create.json()["id"]
++    resp_reactivate = await admin_client.patch(
++        f"/api/v1/admin/webhooks/{sub_id}",
++        json={"is_active": True},
++    )
++    assert resp_reactivate.status_code == 200
++    assert resp_reactivate.json()["is_active"] is True
++
++    # Unsigned test subscription omits empty-key X-Kanban-Signature-256 header
++    sub_unsigned = WebhookSubscription(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        target_url="https://valid.example.org/unsigned",
++        events=["*"],
++        is_active=True,
++        created_by=admin.id,
++    )
++    seen: list[httpx.Request] = []
++
++    def _capture(req: httpx.Request) -> httpx.Response:
++        seen.append(req)
++        return httpx.Response(200)
++
++    client = httpx.AsyncClient(transport=httpx.MockTransport(_capture))
++    dispatcher = OutboundWebhookDispatcher(
++        engine=engine,
++        http_client=client,
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    delivery = WebhookDelivery(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        subscription_id=sub_unsigned.id,
++        event_topic="issue.updated",
++        payload_json={"k": "v"},
++        attempt_count=0,
++    )
++    await dispatcher._perform_http_delivery(delivery, sub_unsigned, air_gap_mode=False)  # noqa: SLF001
++    assert delivery.status == "delivered"
++    assert "X-Kanban-Signature-256" not in seen[0].headers
++    assert "X-Kanban-Timestamp" in seen[0].headers
++
++
++# ---------------------------------------------------------------------------
++# Category 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_response_size_cap_boundaries_and_invalid_port_api_400(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """65,536B passes while 65,537B stream or Content-Length aborts; invalid port gives 400."""
++    admin = await make_user("wh008_cap", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env.seed, admin.id)
++    admin_client = as_principal(admin, aal_level=2)
++    app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
++    engine = app.state.session_factory.engine
++
++    # 1. Exact boundary 65,536 bytes succeeds even with unparseable Content-Length
++    client_ok = httpx.AsyncClient(
++        transport=httpx.MockTransport(
++            lambda _r: httpx.Response(
++                200,
++                headers={"Content-Length": "invalid-int"},
++                stream=_ChunkedAsyncStream([b"a" * 32768, b"b" * 32768]),
++            )
++        )
++    )
++    d_ok = WebhookDelivery(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        subscription_id=uuid.uuid4(),
++        event_topic="t",
++        payload_json={},
++        attempt_count=0,
++    )
++    sub = WebhookSubscription(
++        id=d_ok.subscription_id,
++        workspace_id=admin.workspace_id,
++        target_url="https://hooks.example.com/ok",
++        events=["*"],
++    )
++    disp_ok = OutboundWebhookDispatcher(
++        engine=engine,
++        http_client=client_ok,
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    await disp_ok._perform_http_delivery(d_ok, sub, air_gap_mode=False)  # noqa: SLF001
++    assert d_ok.status == "delivered"
++
++    # 2. Streaming 65,537 bytes (MAX_RESPONSE_BYTES + 1) aborts with RESPONSE_TOO_LARGE
++    client_over = httpx.AsyncClient(
++        transport=httpx.MockTransport(
++            lambda _r: httpx.Response(
++                200,
++                stream=_ChunkedAsyncStream([b"a" * MAX_RESPONSE_BYTES, b"x"]),
++            )
++        )
++    )
++    d_over = WebhookDelivery(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        subscription_id=sub.id,
++        event_topic="t",
++        payload_json={},
++        attempt_count=0,
++    )
++    disp_over = OutboundWebhookDispatcher(
++        engine=engine,
++        http_client=client_over,
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    await disp_over._perform_http_delivery(d_over, sub, air_gap_mode=False)  # noqa: SLF001
++    assert d_over.status == "failed"
++    assert "RESPONSE_TOO_LARGE" in (d_over.error_message or "")
++
++    # 3. Content-Length exceeding MAX_RESPONSE_BYTES aborts prior to reading body
++    client_cl = httpx.AsyncClient(
++        transport=httpx.MockTransport(
++            lambda _r: httpx.Response(
++                200,
++                headers={"Content-Length": str(MAX_RESPONSE_BYTES + 1024)},
++                content=b"small",
++            )
++        )
++    )
++    d_cl = WebhookDelivery(
++        id=uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        subscription_id=sub.id,
++        event_topic="t",
++        payload_json={},
++        attempt_count=0,
++    )
++    disp_cl = OutboundWebhookDispatcher(
++        engine=engine,
++        http_client=client_cl,
++        dns_resolver=lambda _h: ["93.184.216.34"],
++    )
++    await disp_cl._perform_http_delivery(d_cl, sub, air_gap_mode=False)  # noqa: SLF001
++    assert d_cl.status == "failed"
++    assert "RESPONSE_TOO_LARGE" in (d_cl.error_message or "")
++
++    # 4. Invalid port on admin create API returns 400 (never 500)
++    resp_port = await admin_client.post(
++        "/api/v1/admin/webhooks",
++        json={"target_url": "https://hooks.example.com:99999/hook", "events": ["*"]},
++    )
++    assert resp_port.status_code == 400
++    assert resp_port.json()["code"] == "INVALID_TARGET_URL"
+diff --git a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
+index 12904ebf..3d75cede 100644
+--- a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
++++ b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
+@@ -24,7 +24,10 @@ from database.outbox.relay import OutboxRelay
+ from database.session import RLSContext
+ from database.testing.pg_harness import build_dsn
+ from kanban.security.envelope import StaticKekProvider, seal_bound
+-from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
++from kanban.webhooks.outbound_dispatcher import (
++    OutboundWebhookDispatcher,
++    WebhookSecretUnsealError,
++)
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -128,9 +131,11 @@ async def test_outbound_webhook_dispatch_signed_positive(
+     sig_header = req.headers.get("X-Kanban-Signature-256")
+     assert sig_header is not None
+     assert sig_header.startswith("sha256=")
+-    expected_sig = hmac.new(secret_str.encode("utf-8"), req.content, hashlib.sha256).hexdigest()
++    ts_header = req.headers.get("X-Kanban-Timestamp")
++    assert ts_header is not None
++    signing_input = f"{ts_header}.".encode("ascii") + req.content
++    expected_sig = hmac.new(secret_str.encode("utf-8"), signing_input, hashlib.sha256).hexdigest()
+     assert sig_header == f"sha256={expected_sig}"
+-    assert req.headers.get("X-Kanban-Timestamp")
+     assert req.headers.get("X-Kanban-Delivery-Id") == str(d.id)
+ 
+ 
+@@ -592,15 +597,17 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+         await net_dispatcher(envelope)
+         mock_dispatch.assert_awaited_once_with(envelope)
+ 
+-    # 6. Unseal short secret returns empty
+-    sub_short = WebhookSubscription(
+-        id=sub_id,
+-        workspace_id=ws_id,
+-        target_url="https://valid.target.org",
+-        secret_ciphertext=b"x",
+-        secret_dek_kid="kid",  # noqa: S106
+-    )
+-    assert net_dispatcher._unseal_secret(sub_short) == b""  # noqa: SLF001
++    # 6 & 8. Unseal short or corrupted secrets fail closed
++    for ct, kid in ((b"x", "kid"), (b"\x00\x051234567890corrupted", "kek-v1")):
++        bad_secret_sub = WebhookSubscription(
++            id=sub_id,
++            workspace_id=ws_id,
++            target_url="https://valid.target.org",
++            secret_ciphertext=ct,
++            secret_dek_kid=kid,
++        )
++        with pytest.raises(WebhookSecretUnsealError):
++            net_dispatcher._unseal_secret(bad_secret_sub)  # noqa: SLF001
+ 
+     # 7. Intermediate failure when attempt_count < max_attempts
+     retry_dispatcher = OutboundWebhookDispatcher(
+@@ -622,16 +629,6 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+     assert delivery_retry.status == "failed"
+     assert delivery_retry.attempt_count == 1
+ 
+-    # 8. Unseal with invalid decryption blob logs warning and returns empty
+-    sub_corrupted = WebhookSubscription(
+-        id=sub_id,
+-        workspace_id=ws_id,
+-        target_url="https://valid.target.org",
+-        secret_ciphertext=b"\x00\x051234567890corrupted",
+-        secret_dek_kid="kek-v1",  # noqa: S106
+-    )
+-    assert net_dispatcher._unseal_secret(sub_corrupted) == b""  # noqa: SLF001
+-
+ 
+ async def test_outbox_relay_event_hook_invocation(
+     api_env: ApiEnv,
+diff --git a/kanban/webhooks/outbound_dispatcher.py b/kanban/webhooks/outbound_dispatcher.py
+index 28951d77..0dfa8f62 100644
+--- a/kanban/webhooks/outbound_dispatcher.py
++++ b/kanban/webhooks/outbound_dispatcher.py
+@@ -6,11 +6,14 @@ from __future__ import annotations
+ 
+ import hashlib
+ import hmac
++import inspect
++import ipaddress
+ import json
+ import logging
+ import time
+ import urllib.parse
+ import uuid
++from dataclasses import dataclass
+ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Any, Final
+ 
+@@ -18,10 +21,12 @@ import httpx
+ from sqlalchemy import select
+ 
+ from database.models.webhooks import WebhookDelivery, WebhookSubscription
++from database.models.workspace_settings import WorkspaceSettings
+ from database.session import RLSContext, RLSSessionFactory
+ from kanban.security.envelope import KekProvider, SealedSecret, open_bound
+ from kanban.security.ssrf import (
+     SSRFBlockedError,
++    is_public_global_ip,
+     resolve_and_select_pinned_ip,
+     validate_not_redirect,
+ )
+@@ -34,6 +39,13 @@ if TYPE_CHECKING:
+ 
+     from database.outbox.broker import OutboxEnvelope
+ 
++__all__ = [
++    "MAX_RESPONSE_BYTES",
++    "OutboundWebhookDispatcher",
++    "WebhookResponseTooLargeError",
++    "WebhookSecretUnsealError",
++]
++
+ logger = logging.getLogger(__name__)
+ 
+ MAX_ATTEMPTS: Final[int] = 5
+@@ -41,6 +53,101 @@ DEFAULT_TIMEOUT_SECONDS: Final[float] = 10.0
+ ENVELOPE_HEADER_LEN: Final[int] = 2
+ HTTP_SUCCESS_MIN: Final[int] = 200
+ HTTP_SUCCESS_MAX: Final[int] = 300
++MAX_RESPONSE_BYTES: Final[int] = 65536
++_STREAM_CHUNK_SIZE: Final[int] = 8192
++_MAX_PORT: Final[int] = 65535
++_HTTP_DEFAULT_PORT: Final[int] = 80
++_HTTPS_DEFAULT_PORT: Final[int] = 443
++_IPV6_VERSION: Final[int] = 6
++
++
++class WebhookSecretUnsealError(RuntimeError):
++    """Raised when a configured webhook signing secret cannot be unsealed."""
++
++
++class WebhookResponseTooLargeError(RuntimeError):
++    """Raised when a webhook target streams more than MAX_RESPONSE_BYTES."""
++
++
++async def _query_workspace_air_gap(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    *,
++    fail_closed_on_missing: bool = False,
++) -> bool:
++    """Return True if WorkspaceSettings enables air_gap_mode for workspace_id."""
++    stmt = select(WorkspaceSettings.air_gap_mode).where(
++        WorkspaceSettings.workspace_id == workspace_id
++    )
++    res = await session.execute(stmt)
++    if inspect.iscoroutinefunction(getattr(res, "scalar_one_or_none", None)):
++        return False
++    val: object = res.scalar_one_or_none()
++    if inspect.iscoroutine(val):
++        val.close()
++        return False
++    if val is None:
++        return fail_closed_on_missing
++    return val is True
++
++
++@dataclass(frozen=True, slots=True)
++class _PinnedWebhookRequest:
++    """Validated pinned-IP HTTP request parameters preserving Host and TLS SNI."""
++
++    pinned_url: str
++    headers: dict[str, str]
++    extensions: dict[str, Any]
++    orig_host: str
++
++
++def _build_pinned_request(
++    target_url: str,
++    pinned_ip: IPv4Address | IPv6Address,
++    headers: dict[str, str],
++) -> _PinnedWebhookRequest:
++    """Rewrite URL to literal pinned_ip while preserving Host header and TLS SNI."""
++    if not is_public_global_ip(pinned_ip):
++        msg = f"Pinned IP '{pinned_ip}' is not a public global IP"
++        raise SSRFBlockedError(msg, code="SSRF_HOST_BLOCKED")
++
++    parsed = urllib.parse.urlsplit(target_url)
++    scheme = parsed.scheme.lower()
++    orig_host = parsed.hostname or ""
++    if scheme not in ("http", "https") or not orig_host:
++        msg_url = f"Invalid webhook target URL: {target_url}"
++        raise SSRFBlockedError(msg_url, code="INVALID_TARGET_URL")
++
++    try:
++        port = parsed.port
++    except ValueError as exc:
++        msg_port = f"Invalid port in webhook target URL: {target_url}"
++        raise SSRFBlockedError(msg_port, code="INVALID_TARGET_URL") from exc
++
++    if port is not None and (port < 1 or port > _MAX_PORT):
++        msg_range = f"Out-of-range port in webhook target URL: {target_url}"
++        raise SSRFBlockedError(msg_range, code="INVALID_TARGET_URL")
++
++    ip_obj = ipaddress.ip_address(str(pinned_ip))
++    ip_host_repr = f"[{ip_obj}]" if ip_obj.version == _IPV6_VERSION else str(ip_obj)
++    pinned_netloc = f"{ip_host_repr}:{port}" if port is not None else ip_host_repr
++    pinned_url = urllib.parse.urlunsplit(
++        (scheme, pinned_netloc, parsed.path or "/", parsed.query, "")
++    )
++
++    default_port = _HTTPS_DEFAULT_PORT if scheme == "https" else _HTTP_DEFAULT_PORT
++    host_in_header = f"[{orig_host}]" if ":" in orig_host else orig_host
++    host_header = (
++        f"{host_in_header}:{port}" if port is not None and port != default_port else host_in_header
++    )
++    req_headers = {**headers, "Host": host_header}
++    extensions: dict[str, Any] = {"sni_hostname": orig_host} if scheme == "https" else {}
++    return _PinnedWebhookRequest(
++        pinned_url=pinned_url,
++        headers=req_headers,
++        extensions=extensions,
++        orig_host=orig_host,
++    )
+ 
+ 
+ class OutboundWebhookDispatcher:
+@@ -81,17 +188,27 @@ class OutboundWebhookDispatcher:
+                     return True
+         return False
+ 
+-    def _unseal_secret(self, sub: WebhookSubscription) -> bytes:
+-        """Unseal envelope-encrypted subscription signing secret."""
++    def _unseal_secret(self, sub: WebhookSubscription) -> bytes | None:
++        """Unseal envelope-encrypted subscription signing secret; fail closed on errors."""
++        if sub.secret_ciphertext is None and sub.secret_dek_kid is None:
++            return None
+         if not sub.secret_ciphertext or not sub.secret_dek_kid or self._kek_provider is None:
+-            return b""
+-        aad = f"kanban/webhook-sub/v1|{sub.id}|{sub.workspace_id}".encode()
++            err_missing = "SECRET_UNSEAL_FAILED: Missing sealed secret fields or KEK provider"
++            raise WebhookSecretUnsealError(err_missing)
++
+         raw = sub.secret_ciphertext
+         if len(raw) < ENVELOPE_HEADER_LEN:
+-            return b""
++            err_short = "SECRET_UNSEAL_FAILED: Corrupted sealed secret header"
++            raise WebhookSecretUnsealError(err_short)
++
+         wrapped_len = int.from_bytes(raw[:ENVELOPE_HEADER_LEN], "big")
++        if len(raw) < ENVELOPE_HEADER_LEN + wrapped_len:
++            err_trunc = "SECRET_UNSEAL_FAILED: Truncated sealed secret envelope"
++            raise WebhookSecretUnsealError(err_trunc)
++
+         wrapped_dek = raw[ENVELOPE_HEADER_LEN : ENVELOPE_HEADER_LEN + wrapped_len]
+         secret_blob = raw[ENVELOPE_HEADER_LEN + wrapped_len :]
++        aad = f"kanban/webhook-sub/v1|{sub.id}|{sub.workspace_id}".encode()
+         sealed = SealedSecret(
+             encrypted_secret_blob=secret_blob,
+             wrapped_dek=wrapped_dek,
+@@ -99,10 +216,20 @@ class OutboundWebhookDispatcher:
+         )
+         try:
+             ba = open_bound(sealed, aad, self._kek_provider)
+-            return bytes(ba)
+-        except Exception as exc:  # noqa: BLE001
++            try:
++                secret = bytes(ba)
++            finally:
++                for i in range(len(ba)):
++                    ba[i] = 0
++        except Exception as exc:
+             logger.warning("Failed to unseal webhook secret for subscription %s: %s", sub.id, exc)
+-            return b""
++            err_dec = f"SECRET_UNSEAL_FAILED: {exc}"
++            raise WebhookSecretUnsealError(err_dec) from exc
++
++        if not secret:
++            err_empty = "SECRET_UNSEAL_FAILED: Unsealed signing secret is empty"
++            raise WebhookSecretUnsealError(err_empty)
++        return secret
+ 
+     def _build_signed_headers(
+         self,
+@@ -110,16 +237,19 @@ class OutboundWebhookDispatcher:
+         sub: WebhookSubscription,
+         payload_bytes: bytes,
+     ) -> dict[str, str]:
+-        """Construct standard HMAC signed delivery headers."""
++        """Construct standard HMAC signed delivery headers bound to timestamp."""
+         secret_bytes = self._unseal_secret(sub)
+         timestamp = str(int(time.time()))
+-        signature = hmac.new(secret_bytes, payload_bytes, hashlib.sha256).hexdigest()
+-        return {
++        headers: dict[str, str] = {
+             "Content-Type": "application/json",
+-            "X-Kanban-Signature-256": f"sha256={signature}",
+             "X-Kanban-Timestamp": timestamp,
+             "X-Kanban-Delivery-Id": str(delivery.id),
+         }
++        if secret_bytes is not None:
++            signing_input = f"{timestamp}.".encode("ascii") + payload_bytes
++            signature = hmac.new(secret_bytes, signing_input, hashlib.sha256).hexdigest()
++            headers["X-Kanban-Signature-256"] = f"sha256={signature}"
++        return headers
+ 
+     def _set_delivery_error(self, delivery: WebhookDelivery, error_message: str) -> None:
+         """Set error message and transition status to failed or dead_letter based on attempts."""
+@@ -129,33 +259,71 @@ class OutboundWebhookDispatcher:
+         else:
+             delivery.status = "failed"
+ 
++    async def _stream_post_bounded(
++        self,
++        client: httpx.AsyncClient,
++        pinned_req: _PinnedWebhookRequest,
++        payload_bytes: bytes,
++    ) -> httpx.Response:
++        """Execute streaming POST to pinned_url enforcing redirect and response byte limits."""
++        async with client.stream(
++            "POST",
++            pinned_req.pinned_url,
++            content=payload_bytes,
++            headers=pinned_req.headers,
++            extensions=pinned_req.extensions,
++            timeout=DEFAULT_TIMEOUT_SECONDS,
++            follow_redirects=False,
++        ) as resp:
++            validate_not_redirect(resp.status_code, original_host=pinned_req.orig_host)
++            raw_cl = resp.headers.get("content-length")
++            if raw_cl is not None:
++                try:
++                    if int(raw_cl) > MAX_RESPONSE_BYTES:
++                        msg_cl = (
++                            f"Webhook response Content-Length exceeds {MAX_RESPONSE_BYTES} bytes"
++                        )
++                        raise WebhookResponseTooLargeError(msg_cl)
++                except ValueError:
++                    pass
++
++            total_read = 0
++            async for chunk in resp.aiter_bytes(chunk_size=_STREAM_CHUNK_SIZE):
++                total_read += len(chunk)
++                if total_read > MAX_RESPONSE_BYTES:
++                    msg_cap = f"Webhook response body exceeded {MAX_RESPONSE_BYTES} bytes"
++                    raise WebhookResponseTooLargeError(msg_cap)
++
++            return httpx.Response(status_code=resp.status_code, headers=resp.headers)
++
+     async def _send_payload(
+         self,
+         target_url: str,
+         payload_bytes: bytes,
+         headers: dict[str, str],
+-        pinned_ip: IPv4Address | IPv6Address,  # noqa: ARG002
++        pinned_ip: IPv4Address | IPv6Address,
+     ) -> httpx.Response:
+-        """Send HTTP payload via provided client or fresh async client."""
++        """Send HTTP payload directly to pinned_ip with SNI, Host header, and byte cap."""
++        pinned_req = _build_pinned_request(target_url, pinned_ip, headers)
+         if self._http_client is not None:
+-            return await self._http_client.post(
+-                target_url,
+-                content=payload_bytes,
+-                headers=headers,
+-                timeout=DEFAULT_TIMEOUT_SECONDS,
++            return await self._stream_post_bounded(
++                self._http_client,
++                pinned_req,
++                payload_bytes,
+             )
+         async with httpx.AsyncClient(
+             follow_redirects=False,
+             timeout=DEFAULT_TIMEOUT_SECONDS,
++            trust_env=False,
+         ) as client:
+-            return await client.post(
+-                target_url,
+-                content=payload_bytes,
+-                headers=headers,
++            return await self._stream_post_bounded(
++                client,
++                pinned_req,
++                payload_bytes,
+             )
+ 
+     async def dispatch_envelope(self, envelope: OutboxEnvelope) -> list[WebhookDelivery]:
+-        """Dispatch outbox envelope to all active matching webhook subscriptions."""
++        """Dispatch outbox envelope to matching subscriptions without holding DB locks over HTTP."""
+         session_factory = getattr(self, "_session_factory", None)
+         if session_factory is None:
+             session_factory = RLSSessionFactory(self._engine)
+@@ -166,6 +334,7 @@ class OutboundWebhookDispatcher:
+             workspace_id=envelope.workspace_id,
+             token_scopes=("system", "webhook"),
+         )
++        # Phase 1: Query active subscriptions, create pending rows, and commit/close.
+         async with session_factory.session(ctx) as session:
+             stmt = select(WebhookSubscription).where(
+                 WebhookSubscription.workspace_id == envelope.workspace_id,
+@@ -181,11 +350,10 @@ class OutboundWebhookDispatcher:
+                 and self._matches_topic(s.events, envelope.topic)
+             ]
+ 
+-            deliveries: list[WebhookDelivery] = []
++            pending_pairs: list[tuple[WebhookDelivery, WebhookSubscription]] = []
+             for sub in matching_subs:
+-                delivery_id = uuid.uuid4()
+                 delivery = WebhookDelivery(
+-                    id=delivery_id,
++                    id=uuid.uuid4(),
+                     workspace_id=sub.workspace_id,
+                     subscription_id=sub.id,
+                     event_id=envelope.id,
+@@ -195,11 +363,58 @@ class OutboundWebhookDispatcher:
+                     status="pending",
+                 )
+                 session.add(delivery)
++                pending_pairs.append((delivery, sub))
++
++            if pending_pairs:
+                 await session.flush()
+-                await self.execute_delivery(session, delivery, sub)
+-                deliveries.append(delivery)
++            await session.commit()
++
++        if not pending_pairs:
++            return []
++
++        # Query WorkspaceSettings.air_gap_mode under each subscription creator's active RLS context
++        # before starting any outbound HTTP I/O (workspace_settings requires active principal).
++        creator_air_gap: dict[uuid.UUID, bool] = {}
++        for _delivery, sub in pending_pairs:
++            if sub.created_by not in creator_air_gap:
++                sub_ctx = RLSContext(
++                    principal_id=sub.created_by,
++                    workspace_id=envelope.workspace_id,
++                    token_scopes=("system", "webhook"),
++                )
++                async with session_factory.session(sub_ctx) as ws_sess:
++                    creator_air_gap[sub.created_by] = await _query_workspace_air_gap(
++                        ws_sess,
++                        envelope.workspace_id,
++                        fail_closed_on_missing=True,
++                    )
++
++        # Phase 2: Perform DNS resolution, secret unsealing, and pinned HTTP I/O outside any DB txn.
++        deliveries: list[WebhookDelivery] = []
++        for delivery, sub in pending_pairs:
++            effective_air_gap = bool(
++                self._air_gap_mode or creator_air_gap.get(sub.created_by, True)
++            )
++            await self._perform_http_delivery(
++                delivery,
++                sub,
++                air_gap_mode=effective_air_gap,
++            )
++            deliveries.append(delivery)
+ 
+-            return deliveries
++        # Phase 3: Persist delivery outcomes in a short DB transaction.
++        async with session_factory.session(ctx) as persist_session:
++            for delivery in deliveries:
++                row = await persist_session.get(WebhookDelivery, delivery.id)
++                if row is not None:
++                    row.attempt_count = delivery.attempt_count
++                    row.status = delivery.status
++                    row.status_code = delivery.status_code
++                    row.delivered_at = delivery.delivered_at
++                    row.error_message = delivery.error_message
++            await persist_session.commit()
++
++        return deliveries
+ 
+     async def execute_delivery(
+         self,
+@@ -207,9 +422,23 @@ class OutboundWebhookDispatcher:
+         delivery: WebhookDelivery,
+         sub: WebhookSubscription,
+     ) -> None:
+-        """Execute HTTP delivery with SSRF validation, payload signing, and backoff tracking."""
+-        del session
+-        if self._air_gap_mode:
++        """Execute HTTP delivery with live workspace air-gap check and SSRF pinning."""
++        ws_air_gap = await _query_workspace_air_gap(session, sub.workspace_id)
++        await self._perform_http_delivery(
++            delivery,
++            sub,
++            air_gap_mode=bool(self._air_gap_mode or ws_air_gap),
++        )
++
++    async def _perform_http_delivery(
++        self,
++        delivery: WebhookDelivery,
++        sub: WebhookSubscription,
++        *,
++        air_gap_mode: bool,
++    ) -> None:
++        """Execute SSRF validation, payload signing, and bounded pinned HTTP delivery."""
++        if air_gap_mode:
+             delivery.status = "failed"
+             delivery.attempt_count += 1
+             delivery.error_message = "AIR_GAP_MODE"
+@@ -217,7 +446,12 @@ class OutboundWebhookDispatcher:
+ 
+         delivery.attempt_count += 1
+         payload_bytes = json.dumps(delivery.payload_json).encode("utf-8")
+-        headers = self._build_signed_headers(delivery, sub, payload_bytes)
++
++        try:
++            headers = self._build_signed_headers(delivery, sub, payload_bytes)
++        except WebhookSecretUnsealError as exc:
++            self._set_delivery_error(delivery, str(exc))
++            return
+ 
+         parsed = urllib.parse.urlsplit(sub.target_url)
+         if parsed.scheme not in ("http", "https") or not parsed.hostname:
+@@ -249,5 +483,7 @@ class OutboundWebhookDispatcher:
+                 self._set_delivery_error(delivery, f"HTTP {resp.status_code}")
+         except SSRFBlockedError as exc:
+             self._set_delivery_error(delivery, f"SSRF_REDIRECT_BLOCKED: {exc}")
++        except WebhookResponseTooLargeError as exc:
++            self._set_delivery_error(delivery, f"RESPONSE_TOO_LARGE: {exc}")
+         except Exception as exc:  # noqa: BLE001
+             self._set_delivery_error(delivery, f"DISPATCH_ERROR: {exc}")

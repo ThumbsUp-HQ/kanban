@@ -1,0 +1,12 @@
+6b17fc5e15a72f794e4f2bcf7d6649ad75facd87a65eaa655b729a9d2c979a61  kanban/webhooks/outbound_dispatcher.py
+8bb0e208cdb506d62dfdfd1761792738ea0f0fbc73539458d56ff3f559a709ba  kanban/api/v1/admin/webhooks.py
+e6657c021bec3f1852e3956730bdb6f1c04520f4c1a7a3653735fe78f88a9c21  kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
+89ee219c3ab0bfc389b7c06c6b338dc120f878f9e567229381fbc513e3e66e6d  kanban/tests/api/test_sec_cntweb_008.py
+805ad53572efcaedf2748a74c08f1514fe52e6ebdd7ee92998fb9d80cb74c598  docs/qa/KAN-652/git-diff.patch
+39b63e2cd517c8a0aef8bd2bbeb646675d3b8e16e2c00de9a906794fc5399fdd  docs/qa/KAN-652/unit-test-results.txt
+a8a2592d76297aac5ea96d3417d350056c22fea0e7edf96f805d4bf71bfcaff2  docs/qa/KAN-652/build-check.txt
+a8a2592d76297aac5ea96d3417d350056c22fea0e7edf96f805d4bf71bfcaff2  docs/qa/KAN-652/build-or-typecheck.txt
+99faeefca6f4522d980d68a313eca2eb80a4b9cc400875e250001429b63695fb  docs/qa/KAN-652/contract-sample.json
+a37a5fd3cbb1bfb0508a2205bfee9d12f7666faa0f8f33c3698f3b82b67368a1  docs/qa/KAN-652/ui-specialist-review.md
+34a97a38fdfe80972e32cc5b3cf0e8f4d4585c95cbad2862de0f123f7f5dd626  docs/qa/KAN-652/api-specialist-review.md
+974713ed41c772e21f97c693373c15b4ff27998b1e5d907f9bb2ce81902c1595  docs/qa/KAN-652/message-to-reality-checker.md
