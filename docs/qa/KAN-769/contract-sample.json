@@ -1,0 +1,91 @@
+{
+  "ticket": "KAN-769",
+  "finding": "SEC-CNTWEB-002",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "endpoints": {
+    "get_media_proxy": {
+      "route": "GET /api/v1/media-proxy",
+      "authorized_signed_workspace_bound_request": {
+        "query": {
+          "u": "https://cdn.example.com/diagram.png",
+          "exp": 1796751432,
+          "ws": "43bd69ac-63a0-4a9e-8137-f59f8285fc68",
+          "sig": "<valid_hmac>"
+        }
+      },
+      "authorized_signed_workspace_bound_response": {
+        "status_code": 200,
+        "headers": {
+          "content-type": "image/png",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "cross-origin-resource-policy": "same-origin",
+          "referrer-policy": "no-referrer"
+        }
+      },
+      "authorized_air_gapped_workspace_signed_response": {
+        "status_code": 200,
+        "headers": {
+          "content-type": "image/png",
+          "x-kanban-media-status": "air-gap-placeholder",
+          "cache-control": "private, no-store"
+        }
+      },
+      "rejected_oversized_chunk_response": {
+        "status_code": 502,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:MEDIA_TOO_LARGE",
+          "title": "Media Too Large",
+          "status": 502,
+          "code": "MEDIA_TOO_LARGE",
+          "detail": "Chunked payload size exceeds 10485760 bytes"
+        }
+      },
+      "rejected_whitespace_or_non_ascii_url_response": {
+        "status_code": 400,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:INVALID_MEDIA_URL",
+          "title": "Invalid Media URL",
+          "status": 400,
+          "code": "INVALID_MEDIA_URL",
+          "detail": "Media URL must contain only printable ASCII characters without whitespace"
+        }
+      },
+      "rejected_allowlisted_disallowed_port_response": {
+        "status_code": 400,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:INVALID_MEDIA_URL",
+          "title": "Invalid Media URL",
+          "status": 400,
+          "code": "INVALID_MEDIA_URL",
+          "detail": "Disallowed media port '5432' for allowlisted host 'git.internal.lan'; configure explicit host:port in KANBAN_MEDIA_PROXY_ALLOWED_HOSTS"
+        }
+      },
+      "rejected_non_allowlisted_http_redirect_response": {
+        "status_code": 502,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:MEDIA_REDIRECT_BLOCKED",
+          "title": "Media Redirect Blocked",
+          "status": 502,
+          "code": "MEDIA_REDIRECT_BLOCKED",
+          "detail": "Blocked non-HTTPS redirect from 'git.internal.lan' to non-allowlisted host 'evil-external.example.com'"
+        }
+      },
+      "rejected_tampered_workspace_id_response": {
+        "status_code": 403,
+        "content_type": "application/problem+json",
+        "body": {
+          "type": "urn:kanban:problem:INVALID_SIGNATURE",
+          "title": "Invalid Signature",
+          "status": 403,
+          "code": "INVALID_SIGNATURE",
+          "detail": "Missing, expired, or invalid HMAC signature for media proxy URL"
+        }
+      }
+    }
+  }
+}

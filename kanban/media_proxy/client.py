@@ -12,6 +12,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit
 from kanban.api.problems import ProblemException
 from kanban.media_proxy.ssrf import (
     AsyncHostResolver,
+    is_allowlisted_target_allowed,
     is_media_host_allowlisted,
     is_public_global_ip,
     resolve_and_select_pinned_ip,
@@ -37,6 +38,13 @@ _HTTP_PORT: Final[int] = 80
 _MAX_URL_LENGTH: Final[int] = 2048
 _MAX_HOST_LENGTH: Final[int] = 253
 _STATUS_LINE_MIN_PARTS: Final[int] = 2
+_MAX_HEADER_COUNT: Final[int] = 128
+_MAX_HEADER_BYTES: Final[int] = 65_536
+_MAX_LINE_BYTES: Final[int] = 16_384
+_MAX_CHUNKS: Final[int] = 10_000
+_MAX_TRAILER_LINES: Final[int] = 64
+_PRINTABLE_ASCII_MIN: Final[int] = 33
+_PRINTABLE_ASCII_MAX: Final[int] = 126
 _FOLLOWABLE_REDIRECT_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
 _MIN_SIGNATURE_BYTES: Final[int] = 4
@@ -169,6 +177,13 @@ def _parse_status_code(
     return status_code
 
 
+def _is_safe_ascii_request_token(value: str) -> bool:
+    """Return True iff value is non-empty printable ASCII without whitespace or control chars."""
+    return bool(value) and all(
+        _PRINTABLE_ASCII_MIN <= ord(ch) <= _PRINTABLE_ASCII_MAX for ch in value
+    )
+
+
 def _fail_redirect_blocked(detail: str, *, cause: Exception | None = None) -> NoReturn:
     """Raise 502 MEDIA_REDIRECT_BLOCKED ProblemException with explicit message."""
     raise ProblemException(
@@ -190,6 +205,11 @@ def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult
     next_url = urljoin(current.canonical_url, cleaned_loc)
     if len(next_url) > _MAX_URL_LENGTH:
         _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
+
+    if not _is_safe_ascii_request_token(next_url):
+        _fail_redirect_blocked(
+            "Redirect target URL contains disallowed whitespace, control, or non-ASCII characters"
+        )
 
     try:
         parsed = urlsplit(next_url)
@@ -223,16 +243,27 @@ def _resolve_and_validate_redirect_target(
         _fail_redirect_blocked("Redirect target URL contains missing or oversized host")
 
     host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
-    if current.scheme == "https" and next_scheme == "http" and not host_allowlisted:
-        _fail_redirect_blocked(
-            f"Blocked HTTPS-to-HTTP redirect downgrade from '{current.host}' to '{next_host}'"
+    if next_scheme != "https" and not host_allowlisted:
+        msg = (
+            f"Blocked non-HTTPS redirect from '{current.host}' "
+            f"to non-allowlisted host '{next_host}'"
         )
+        _fail_redirect_blocked(msg)
 
     default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
     next_port = raw_port if raw_port is not None else default_port
     if not host_allowlisted and next_port != default_port:
         _fail_redirect_blocked(
             f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
+        )
+    if host_allowlisted and not is_allowlisted_target_allowed(
+        next_host,
+        next_port,
+        scheme=next_scheme,
+        allowed_hosts=allowed_hosts,
+    ):
+        _fail_redirect_blocked(
+            f"Disallowed redirect port '{next_port}' for allowlisted host '{next_host}'"
         )
 
     stripped_ip_candidate = next_host.strip("[]")
@@ -259,13 +290,57 @@ def _resolve_and_validate_redirect_target(
     )
 
 
-async def _read_http_headers(reader: asyncio.StreamReader) -> dict[str, str]:
-    """Read RFC 7230 HTTP headers until terminating CRLF."""
+async def _readline_bounded(
+    reader: asyncio.StreamReader,
+    original_host: str,
+    *,
+    max_bytes: int = _MAX_LINE_BYTES,
+) -> bytes:
+    """Read a single HTTP line enforcing line-length bounds and catching LimitOverrunError."""
+    try:
+        line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+    except (asyncio.LimitOverrunError, ValueError) as err:
+        msg = f"Upstream media host '{original_host}' sent oversized HTTP line"
+        raise ProblemException(
+            code="MEDIA_UPSTREAM_ERROR",
+            status=502,
+            title="Media Upstream Error",
+            detail=msg,
+        ) from err
+
+    if len(line) > max_bytes:
+        msg = f"Upstream media host '{original_host}' exceeded {max_bytes}-byte HTTP line limit"
+        raise ProblemException(
+            code="MEDIA_UPSTREAM_ERROR",
+            status=502,
+            title="Media Upstream Error",
+            detail=msg,
+        )
+    return line
+
+
+async def _read_http_headers(
+    reader: asyncio.StreamReader,
+    original_host: str = "",
+) -> dict[str, str]:
+    """Read RFC 7230 HTTP headers until terminating CRLF with strict count and size caps."""
     raw_headers: dict[str, str] = {}
+    header_count = 0
+    total_header_bytes = 0
     while True:
-        header_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+        header_line_bytes = await _readline_bounded(reader, original_host)
         if not header_line_bytes or header_line_bytes in (b"\r\n", b"\n"):
             break
+        header_count += 1
+        total_header_bytes += len(header_line_bytes)
+        if header_count > _MAX_HEADER_COUNT or total_header_bytes > _MAX_HEADER_BYTES:
+            msg = f"Upstream media host '{original_host}' exceeded HTTP response header limits"
+            raise ProblemException(
+                code="MEDIA_UPSTREAM_ERROR",
+                status=502,
+                title="Media Upstream Error",
+                detail=msg,
+            )
         header_line = header_line_bytes.decode("latin1", errors="replace").strip()
         if ":" in header_line:
             k, v = header_line.split(":", 1)
@@ -355,15 +430,21 @@ class PinnedTlsMediaClient:
             if opts.port is not None
             else (_HTTPS_PORT if norm_scheme == "https" else _HTTP_PORT)
         )
+        active_resolver = opts.resolver or self._resolver
+        active_allowed = (
+            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
+        )
+        self._validate_initial_target(
+            scheme=norm_scheme,
+            host=original_host,
+            port=effective_port,
+            allowed_hosts=active_allowed,
+        )
         initial_target = _HopTarget(
             scheme=norm_scheme,
             host=original_host,
             port=effective_port,
             path_and_query=path_and_query,
-        )
-        active_resolver = opts.resolver or self._resolver
-        active_allowed = (
-            opts.allowed_hosts if opts.allowed_hosts is not None else self._allowed_hosts
         )
 
         return await asyncio.wait_for(
@@ -376,6 +457,43 @@ class PinnedTlsMediaClient:
             ),
             timeout=_TOTAL_TIMEOUT,
         )
+
+    @staticmethod
+    def _validate_initial_target(
+        *,
+        scheme: str,
+        host: str,
+        port: int,
+        allowed_hosts: frozenset[str] | None,
+    ) -> None:
+        """Enforce scheme and port bounds on initial fetch_media hop."""
+        host_allowlisted = is_media_host_allowlisted(host, allowed_hosts=allowed_hosts)
+        if not host_allowlisted:
+            if scheme != "https" or port != _HTTPS_PORT:
+                msg = (
+                    f"Disallowed media target {scheme}://{host}:{port}; requires HTTPS on port 443"
+                )
+                raise ProblemException(
+                    code="INVALID_MEDIA_URL",
+                    status=400,
+                    title="Invalid Media URL",
+                    detail=msg,
+                )
+            return
+
+        if scheme not in ("https", "http") or not is_allowlisted_target_allowed(
+            host,
+            port,
+            scheme=scheme,
+            allowed_hosts=allowed_hosts,
+        ):
+            msg = f"Disallowed port '{port}' or scheme '{scheme}' for allowlisted host '{host}'"
+            raise ProblemException(
+                code="INVALID_MEDIA_URL",
+                status=400,
+                title="Invalid Media URL",
+                detail=msg,
+            )
 
     async def _open_hop_connection(
         self,
@@ -457,6 +575,16 @@ class PinnedTlsMediaClient:
             if target.path_and_query.startswith("/")
             else f"/{target.path_and_query}"
         )
+        if not _is_safe_ascii_request_token(path) or not _is_safe_ascii_request_token(
+            target.host_header
+        ):
+            msg = "Media request target contains disallowed whitespace, control, or non-ASCII bytes"
+            raise ProblemException(
+                code="INVALID_MEDIA_URL",
+                status=400,
+                title="Invalid Media URL",
+                detail=msg,
+            )
         req_lines = [
             f"GET {path} HTTP/1.1",
             f"Host: {target.host_header}",
@@ -474,13 +602,13 @@ class PinnedTlsMediaClient:
             writer.write(req_payload)
             await asyncio.wait_for(writer.drain(), timeout=_READ_TIMEOUT)
 
-            status_line_bytes = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+            status_line_bytes = await _readline_bounded(reader, target.host)
             status_code = _parse_status_code(
                 status_line_bytes,
                 target.host,
                 allow_redirects=True,
             )
-            raw_headers = await _read_http_headers(reader)
+            raw_headers = await _read_http_headers(reader, original_host=target.host)
 
             if status_code in _FOLLOWABLE_REDIRECT_CODES:
                 return status_code, raw_headers, None
@@ -536,19 +664,84 @@ class PinnedTlsMediaClient:
             chunks.append(chunk)
         return b"".join(chunks)
 
+    @staticmethod
+    def _parse_chunk_size(size_line: bytes, remaining_budget: int) -> int:
+        """Parse hex chunk length and enforce non-negative and remaining byte budget bounds."""
+        chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
+        if not chunk_size_str or chunk_size_str.startswith(("+", "-")):
+            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
+            raise ProblemException(
+                code="MEDIA_UPSTREAM_ERROR",
+                status=502,
+                title="Media Upstream Error",
+                detail=msg,
+            )
+        try:
+            chunk_len = int(chunk_size_str, 16)
+        except ValueError as err:
+            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
+            raise ProblemException(
+                code="MEDIA_UPSTREAM_ERROR",
+                status=502,
+                title="Media Upstream Error",
+                detail=msg,
+            ) from err
+
+        if chunk_len > remaining_budget:
+            msg = f"Chunked payload size exceeds {MAX_PROXY_BYTES} bytes"
+            raise ProblemException(
+                code="MEDIA_TOO_LARGE",
+                status=502,
+                title="Media Too Large",
+                detail=msg,
+            )
+        return chunk_len
+
+    @staticmethod
+    async def _drain_chunk_trailers(reader: asyncio.StreamReader) -> None:
+        """Consume bounded trailing headers after terminal zero-length chunk."""
+        for _ in range(_MAX_TRAILER_LINES):
+            trailer = await _readline_bounded(reader, "chunk-trailer")
+            if not trailer or trailer in (b"\r\n", b"\n"):
+                return
+        msg = "Chunked response exceeded maximum trailer header lines"
+        raise ProblemException(
+            code="MEDIA_UPSTREAM_ERROR",
+            status=502,
+            title="Media Upstream Error",
+            detail=msg,
+        )
+
     async def _read_chunked_body(self, reader: asyncio.StreamReader) -> bytes:
-        """Read HTTP chunked transfer-encoded body with strict MAX_PROXY_BYTES enforcement."""
+        """Read HTTP chunked transfer-encoded body with pre-allocation bounds."""
         chunks: list[bytes] = []
         total_bytes = 0
+        chunk_count = 0
         while True:
-            size_line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+            size_line = await _readline_bounded(reader, "chunk-size")
             if not size_line:
                 break
-            chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
+            chunk_len = self._parse_chunk_size(size_line, MAX_PROXY_BYTES - total_bytes)
+            if chunk_len == 0:
+                await self._drain_chunk_trailers(reader)
+                break
+
+            chunk_count += 1
+            if chunk_count > _MAX_CHUNKS:
+                msg = f"Chunked response exceeded maximum of {_MAX_CHUNKS} chunks"
+                raise ProblemException(
+                    code="MEDIA_UPSTREAM_ERROR",
+                    status=502,
+                    title="Media Upstream Error",
+                    detail=msg,
+                )
+
             try:
-                chunk_len = int(chunk_size_str, 16)
-            except ValueError as err:
-                msg = f"Invalid chunk size hex: {chunk_size_str!r}"
+                chunk_data = await asyncio.wait_for(
+                    reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
+                )
+            except asyncio.IncompleteReadError as err:
+                msg = "Upstream closed connection prematurely mid-chunk"
                 raise ProblemException(
                     code="MEDIA_UPSTREAM_ERROR",
                     status=502,
@@ -556,27 +749,9 @@ class PinnedTlsMediaClient:
                     detail=msg,
                 ) from err
 
-            if chunk_len == 0:
-                while True:
-                    trailer = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
-                    if not trailer or trailer in (b"\r\n", b"\n"):
-                        break
-                break
-
-            chunk_data = await asyncio.wait_for(
-                reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
-            )
             total_bytes += len(chunk_data)
-            if total_bytes > MAX_PROXY_BYTES:
-                msg = f"Streamed chunked payload exceeded {MAX_PROXY_BYTES} bytes"
-                raise ProblemException(
-                    code="MEDIA_TOO_LARGE",
-                    status=502,
-                    title="Media Too Large",
-                    detail=msg,
-                )
             chunks.append(chunk_data)
 
-            await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+            await _readline_bounded(reader, "chunk-crlf")
 
         return b"".join(chunks)

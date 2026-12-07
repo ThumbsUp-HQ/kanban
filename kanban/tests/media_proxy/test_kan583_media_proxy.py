@@ -443,7 +443,7 @@ def test_kan583_redirect_target_validation_edge_cases() -> None:
     allowed_hop = _resolve_and_validate_redirect_target(
         origin,
         "http://git.adamoutler.com:3000/img.jpg?raw=1",
-        allowed_hosts=frozenset({"git.adamoutler.com"}),
+        allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
     )
     assert allowed_hop.scheme == "http"
     assert allowed_hop.port == 3000
@@ -540,8 +540,12 @@ def test_kan583_allowed_hosts_settings_and_parsing(monkeypatch: pytest.MonkeyPat
     monkeypatch.delenv("KB_MEDIA_PROXY_ALLOWED_HOSTS", raising=False)
     assert isinstance(get_media_proxy_allowed_hosts(), frozenset)
 
-    monkeypatch.setenv("KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com")
-    assert get_media_proxy_allowed_hosts() == frozenset({"git.adamoutler.com"})
+    monkeypatch.setenv(
+        "KANBAN_MEDIA_PROXY_ALLOWED_HOSTS", "git.adamoutler.com,git.adamoutler.com:3000"
+    )
+    assert get_media_proxy_allowed_hosts() == frozenset(
+        {"git.adamoutler.com", "git.adamoutler.com:3000"}
+    )
     assert is_media_host_allowlisted("GIT.ADAMOUTLER.COM.") is True
     assert is_media_host_allowlisted("sub.git.adamoutler.com") is False
 
@@ -648,7 +652,7 @@ async def test_kan583_plain_http_transport_and_connect_failure() -> None:
     opts = MediaFetchOptions(
         scheme="http",
         port=3000,
-        allowed_hosts=frozenset({"git.adamoutler.com"}),
+        allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
     )
 
     mock_conn = AsyncMock(return_value=(reader, writer))

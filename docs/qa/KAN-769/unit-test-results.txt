@@ -1,0 +1,45 @@
+=== uv run pytest kanban/tests/api/test_sec_cntweb_002.py -W error -q ===
+........                                                                 [100%]
+8 passed in 0.50s
+SEC_PYTEST_EXIT=0
+
+=== uv run coverage run -m pytest kanban/tests/api/test_sec_cntweb_002.py kanban/tests/media_proxy/ kanban/tests/api/test_media_proxy.py kanban/tests/content/ kanban/tests/test_app.py -q ===
+........................................................................ [ 26%]
+........................................................................ [ 53%]
+........................................................................ [ 80%]
+....................................................                     [100%]/home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py:29: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+  gc.collect()
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+
+=============================== warnings summary ===============================
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/api/deps.py:293: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("principal_context", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/api/deps.py:294: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("actor_channel", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+kanban/tests/test_app.py::test_api_not_found_problem_json
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+268 passed, 3 warnings in 42.26s
+PYTEST_EXIT=0
+
+=== uv run coverage report --include='kanban/media_proxy/client.py,kanban/api/v1/media_proxy.py,kanban/media_proxy/signing.py,kanban/media_proxy/ssrf.py,kanban/settings.py' --show-missing ===
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/api/v1/media_proxy.py       51      0     14      0   100%
+kanban/media_proxy/client.py      325      3     98      3    99%   345->330, 624-625, 723
+kanban/media_proxy/signing.py     116      3     36      1    97%   64->exit, 195-197
+kanban/media_proxy/ssrf.py        131      1     54      1    99%   88
+kanban/settings.py                156     15     60     12    86%   235-236, 250->255, 312-313, 323-326, 333, 336, 342-345, 350->352, 352->354, 354->356, 356->358, 358->360, 373
+---------------------------------------------------------------------------
+TOTAL                             779     22    262     17    96%
+COVERAGE_EXIT=0
