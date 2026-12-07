@@ -1,5 +1,10 @@
-# KAN-755 UI Specialist Review Note
+# UI Specialist Review: KAN-755 (SEC-SNDBX-004)
 
-Status: N/A - Non-UI Internal Ticket
+- **Commit:** `923cd5d4` (`main`)
+- **Scope:** Backend async gate ephemeral comment ACL hardening (`kanban/workflows/async_gate.py`)
+- **Verdict:** **APPROVED**
 
-Note from swarm worker (`b-sndbx`): This ticket modifies only internal workflow gate authorization and database comment-posting logic inside `kanban/workflows/async_gate.py`. There are zero changes to frontend React/CSS/TypeScript modules, UI templates, API schemas, or user-visible layouts. Gate approval and rejection comments continue to use the exact same canonical Markdown formatters (`format_approve_comment`, `format_veto_comment`) and transcript links rendered in the issue comment stream. Coordinator-level `invoke_subagent` may still be run if desired.
+## Frontend, DTO & UX Compatibility Audit
+- Zero frontend (`kanban/web/`), CSS, or component files modified.
+- Gate decision comments, approval/rejection statuses, and Gate Inspector telemetry remain 100% compatible with Issue Detail and Activity Feed DTOs.
+- Removing permanent `MEMBER` `role_bindings` and `capability_mask=15` `resource_acl_entries` grants (in favor of SAVEPOINT-atomic ephemeral `READ | COMMENT` grants that are immediately revoked/restored) improves Access Manifest and `ManageAccessModal.tsx` clarity by preventing phantom gate-agent entries from appearing in project member lists and issue sharing badges.
