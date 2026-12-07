@@ -217,6 +217,44 @@ async def get_optional_principal(request: Request) -> PrincipalContext | None:
     return principal
 
 
+_ASCII_CTRL_LIMIT = 0x20
+_ASCII_DEL = 0x7F
+_MAX_SCOPE_HEADER_RAW_LEN = 256
+_MAX_SCOPE_HEADER_CLEAN_LEN = 128
+
+
+def _extract_scope_workspace_header(request: Request) -> str | None:
+    """Safely extract and bounds-check the X-KB-Scope-Workspace header."""
+    raw_scope = getattr(request, "scope", None)
+    if isinstance(raw_scope, dict) and "headers" not in raw_scope:
+        return None
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return None
+    scope_ws_raw = headers.get("x-kb-scope-workspace")
+    if not isinstance(scope_ws_raw, str) or not scope_ws_raw:
+        return None
+    if any(ord(ch) < _ASCII_CTRL_LIMIT or ord(ch) == _ASCII_DEL for ch in scope_ws_raw):
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=400,
+            title="Invalid Workspace Scope Header",
+            detail="X-KB-Scope-Workspace header contains invalid control characters.",
+        )
+    scope_ws_clean = scope_ws_raw.strip()
+    if (
+        len(scope_ws_raw) > _MAX_SCOPE_HEADER_RAW_LEN
+        or len(scope_ws_clean) > _MAX_SCOPE_HEADER_CLEAN_LEN
+    ):
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=400,
+            title="Invalid Workspace Scope Header",
+            detail="X-KB-Scope-Workspace header exceeds maximum length of 128 characters.",
+        )
+    return scope_ws_clean or None
+
+
 async def resolve_scoped_workspace_id(
     request: Request,
     principal: PrincipalContext,
@@ -224,32 +262,30 @@ async def resolve_scoped_workspace_id(
 ) -> uuid.UUID:
     """Resolve X-KB-Scope-Workspace and enforce boundary + DB workspace membership."""
     target_ws_id = principal.workspace_id
-    scope_ws = request.headers.get("x-kb-scope-workspace")
-    if scope_ws:
-        scope_ws_clean = scope_ws.strip()
-        if scope_ws_clean:
-            candidate_ws_id: uuid.UUID | None = None
-            try:
-                candidate_ws_id = uuid.UUID(scope_ws_clean)
-            except ValueError:
-                lookup_ctx = RLSContext(
-                    principal_id=principal.principal_id,
-                    workspace_id=uuid.UUID(int=0),
-                    token_scopes=("auth",),
-                    aal_level=1,
-                )
-                async with session_factory.session(lookup_ctx) as lookup_session:
-                    res_ws = (
-                        await lookup_session.execute(
-                            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-                            {"ident": scope_ws_clean},
-                        )
-                    ).scalar_one_or_none()
-                    if isinstance(res_ws, uuid.UUID):
-                        candidate_ws_id = res_ws
+    scope_ws_clean = _extract_scope_workspace_header(request)
+    if scope_ws_clean:
+        candidate_ws_id: uuid.UUID | None = None
+        try:
+            candidate_ws_id = uuid.UUID(scope_ws_clean)
+        except ValueError:
+            lookup_ctx = RLSContext(
+                principal_id=principal.principal_id,
+                workspace_id=uuid.UUID(int=0),
+                token_scopes=("auth",),
+                aal_level=1,
+            )
+            async with session_factory.session(lookup_ctx) as lookup_session:
+                res_ws = (
+                    await lookup_session.execute(
+                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                        {"ident": scope_ws_clean},
+                    )
+                ).scalar_one_or_none()
+                if isinstance(res_ws, uuid.UUID):
+                    candidate_ws_id = res_ws
 
-            if candidate_ws_id is not None:
-                target_ws_id = candidate_ws_id
+        if candidate_ws_id is not None:
+            target_ws_id = candidate_ws_id
 
     if (
         principal.credential_boundary is not None

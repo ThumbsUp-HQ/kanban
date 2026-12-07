@@ -1,0 +1,10 @@
+eace3e104087688e4623d3388a86bebfe244076b0e456e4efaf63c60906d9088  kanban/api/deps.py
+d8ec2011aee80d881d53313aa4b456512f760ff764bee1116bfbc499136c22a9  kanban/auth/mfa/policy.py
+57eced4928d9137217b034513fb0a2134e8daa17b2fd324d5b491f8237b7e411  kanban/tests/auth/test_websudo_sliding_aal2.py
+56e85ab5c2c2e6a434e03898e5998a128e43ad4af3087b120f306133b237101b  kanban/tests/api/test_sec_auth_007.py
+f973b702199edd6f4fc5252b8d4f241786c129ffa611c9e91c4d4c27b24265b1  docs/qa/KAN-822/build-check.txt
+f973b702199edd6f4fc5252b8d4f241786c129ffa611c9e91c4d4c27b24265b1  docs/qa/KAN-822/build-or-typecheck.txt
+af5020529d22e9ebd80950dc5b0d4364d785785560fddfd6d440f18f45f0b87d  docs/qa/KAN-822/contract-sample.json
+73067cf7a05e9b437a4471f8d9c563fe7cfdb9d90baf92ef570bd9ab89e10fd7  docs/qa/KAN-822/git-diff.patch
+4b079d3d1c8f3636904e1e810f9d6a3932fab9c1614fe7380ed360b7fa8789cc  docs/qa/KAN-822/message-to-reality-checker.md
+5576d28efee9e54398497fb3f368800530c525adfd7e8bdd2bd3482f962701d0  docs/qa/KAN-822/unit-test-results.txt
