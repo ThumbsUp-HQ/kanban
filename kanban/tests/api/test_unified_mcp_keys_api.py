@@ -846,7 +846,7 @@ async def test_unified_mcp_keys_edge_cases_and_governance_coverage(
 
 
 @pytest.mark.asyncio
-async def test_unified_mcp_keys_unit_branch_coverage() -> None:  # noqa: PLR0915
+async def test_unified_mcp_keys_unit_branch_coverage() -> None:
     """Test helper functions and branch edges in unified router."""
     # 1. _resolve_project_id_to_key_map exception handling
     failing_session = AsyncMock()
@@ -875,10 +875,11 @@ async def test_unified_mcp_keys_unit_branch_coverage() -> None:  # noqa: PLR0915
     mock_session.get.return_value = mock_db_key
 
     # 3a. Server Admin trying to revoke key from different workspace -> 404
-    caller_sa = MagicMock()
-    caller_sa.principal_id = uuid.uuid4()
-    caller_sa.workspace_id = caller_ws
-    caller_sa.aal_level = 2
+    caller_sa = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=caller_ws,
+        aal_level=2,
+    )
     mock_scalar_sa = MagicMock()
     mock_scalar_sa.scalar_one.return_value = True
     mock_session.execute.return_value = mock_scalar_sa
@@ -888,10 +889,11 @@ async def test_unified_mcp_keys_unit_branch_coverage() -> None:  # noqa: PLR0915
     assert exc_info.value.status == 404
 
     # 3b. Workspace Admin trying to revoke key from different workspace -> 404
-    caller_wa = MagicMock()
-    caller_wa.principal_id = uuid.uuid4()
-    caller_wa.workspace_id = caller_ws
-    caller_wa.aal_level = 2
+    caller_wa = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=caller_ws,
+        aal_level=2,
+    )
 
     async def mock_exec_wa(*_args: object, **_kwargs: object) -> MagicMock:
         scalar = MagicMock()
@@ -907,10 +909,11 @@ async def test_unified_mcp_keys_unit_branch_coverage() -> None:  # noqa: PLR0915
     assert exc_info_wa.value.status == 404
 
     # 3c. Project Admin trying to revoke workspace-tier key -> 404
-    caller_pa = MagicMock()
-    caller_pa.principal_id = uuid.uuid4()
-    caller_pa.workspace_id = foreign_ws
-    caller_pa.aal_level = 2
+    caller_pa = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=foreign_ws,
+        aal_level=2,
+    )
 
     async def mock_exec_pa_non_admin(*_args: object, **_kwargs: object) -> MagicMock:
         scalar = MagicMock()

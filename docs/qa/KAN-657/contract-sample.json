@@ -1,0 +1,60 @@
+{
+  "ticket": "KAN-657",
+  "invariant": "SEC-AUTH-003",
+  "endpoints": [
+    "GET /oauth/authorize",
+    "POST /oauth/authorize/decision",
+    "POST /api/v1/oauth/device/activate",
+    "GET /api/v1/mcp-keys?view=governance",
+    "DELETE /api/v1/mcp-keys/{key_id}"
+  ],
+  "authorized_happy_path": {
+    "oauth_admin_authorize_and_decision": {
+      "auth": "Interactive AAL2 browser session (WORKSPACE_ADMIN or SERVER_ADMIN, or PROJECT_ADMIN on /mcp/admin/w/<ws>/p/<proj>)",
+      "get_status": 200,
+      "post_decision_status": 302,
+      "post_decision_redirect_param": "code"
+    },
+    "oauth_admin_device_activate": {
+      "status": 200,
+      "body": {"status": "approved"}
+    },
+    "mcp_keys_governance": {
+      "list_status": 200,
+      "non_owner_revoke_status": 204
+    }
+  },
+  "exploit_and_bypass_rejections": {
+    "mfa_pending_get_oauth_authorize_html": {
+      "status": 302,
+      "location_prefix": "/login/mfa?next=",
+      "workspace_projects_leaked": false
+    },
+    "mfa_pending_get_oauth_authorize_json": {
+      "status": 403,
+      "code": "MFA_VERIFICATION_REQUIRED"
+    },
+    "non_admin_surface_admin_oauth": {
+      "status": 302,
+      "error": "access_denied",
+      "error_description": "admin_role_required"
+    },
+    "non_admin_device_activate_admin": {
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    "stale_aal2_surface_admin_oauth": {
+      "status": 302,
+      "error": "access_denied",
+      "error_description": "aal2_stale"
+    },
+    "stale_aal2_device_or_governance": {
+      "status": 403,
+      "code": "AAL2_STALE"
+    },
+    "bearer_token_governance_or_device": {
+      "status": 403,
+      "code": "FORBIDDEN"
+    }
+  }
+}
