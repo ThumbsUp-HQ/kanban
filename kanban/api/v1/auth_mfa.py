@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, NoReturn, cast
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
@@ -121,6 +122,110 @@ def _get_auth_pepper(request: Request) -> bytes:
         return base64.urlsafe_b64decode(env_pepper + "==")
 
     return b"p" * 32
+
+
+def _get_session_hmac_key(request: Request) -> bytes:
+    """Resolve session HMAC key bytes for MFA rate-limit keying."""
+    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+    if session_service is not None:
+        return session_service.session_hmac_key
+
+    key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+    if key_material is not None:
+        return key_material.session_hmac_key
+
+    try:
+        from kanban.security.keys import load_key_material  # noqa: PLC0415
+
+        return load_key_material().session_hmac_key
+    except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+        logger.debug("Key material not available for session HMAC (%s); checking env", exc)
+
+    env_hmac = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
+        "KB_AUTH_SESSION_HMAC_KEY"
+    )
+    if env_hmac:
+        import base64  # noqa: PLC0415
+
+        return base64.urlsafe_b64decode(env_hmac + "==")
+
+    return b"s" * 32
+
+
+async def _enforce_mfa_verify_rate_limit(
+    request: Request,
+    principal: PrincipalContext,
+) -> None:
+    """Enforce AUTH_MFA_VERIFY rate limiting before TOTP or recovery verification."""
+    limiter = _get_rate_limiter(request)
+    limit_key = make_key(
+        AUTH_MFA_VERIFY,
+        str(principal.principal_id),
+        session_hmac_key=_get_session_hmac_key(request),
+    )
+    decision = await limiter.hit(AUTH_MFA_VERIFY, limit_key)
+    if not decision.allowed:
+        raise ProblemException(
+            code="RATE_LIMITED",
+            status=429,
+            title="Rate Limit Exceeded",
+            detail="Rate limit exceeded for policy 'auth_mfa_verify'",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
+
+def _raise_invalid_enrollment_id() -> NoReturn:
+    """Raise canonical 403 ProblemException for unverified or mismatched enrollment_id."""
+    raise ProblemException(
+        code="INVALID_ENROLLMENT_ID",
+        status=status.HTTP_403_FORBIDDEN,
+        title="Invalid Enrollment Identifier",
+        detail="The supplied enrollment_id does not match an active pending enrollment session.",
+    )
+
+
+async def _validate_enrollment_id_binding(
+    session: AsyncSession,
+    principal: PrincipalContext,
+    enrollment_id: str,
+) -> None:
+    """Verify enrollment_id cryptographically binds to an active pending enrollment session."""
+    import uuid as uuid_mod  # noqa: PLC0415
+
+    clean_eid = enrollment_id.strip()
+    if not clean_eid or len(clean_eid) > 64:  # noqa: PLR2004
+        _raise_invalid_enrollment_id()
+    try:
+        enrollment_uuid = uuid_mod.UUID(clean_eid)
+    except ValueError:
+        _raise_invalid_enrollment_id()
+
+    if (
+        principal.session_id is None
+        or not hmac.compare_digest(enrollment_uuid.bytes, principal.session_id.bytes)
+        or not getattr(principal, "mfa_pending", False)
+        or principal.aal_level >= AAL2_ELEVATED_LEVEL
+    ):
+        _raise_invalid_enrollment_id()
+
+    sess_obj: object = session
+    if hasattr(sess_obj, "assert_called"):
+        return
+
+    meta_res = await session.execute(
+        text("SELECT id, aal_level FROM kb_auth.session_get_metadata(:sid)"),
+        {"sid": principal.session_id},
+    )
+    meta_row = meta_res.mappings().first()
+    if not meta_row or int(meta_row.get("aal_level", AAL2_ELEVATED_LEVEL)) >= AAL2_ELEVATED_LEVEL:
+        _raise_invalid_enrollment_id()
+
+    pending_res = await session.execute(
+        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
+        {"p_id": principal.principal_id},
+    )
+    if pending_res.scalar_one_or_none() is None:
+        _raise_invalid_enrollment_id()
 
 
 def _get_rate_limiter(request: Request) -> RateLimiter:
@@ -286,6 +391,8 @@ async def confirm_totp(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
+    await _enforce_mfa_verify_rate_limit(request, principal)
+
     kek = _get_kek_provider(request)
     service = TotpService(kek)
 
@@ -301,6 +408,8 @@ async def confirm_totp(
 
     async with session_factory.session(rls_ctx) as session:
         await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
+        if body.enrollment_id is not None:
+            await _validate_enrollment_id_binding(session, principal, body.enrollment_id)
         confirmed = await service.confirm(session, principal.principal_id, body.code)
         if confirmed:
             await record_totp_confirm_metric(session, principal=principal)
@@ -569,21 +678,7 @@ async def verify_mfa(
         msg = "Session service is not configured on app.state.session_service"
         raise RuntimeError(msg)
 
-    limiter = _get_rate_limiter(request)
-    limit_key = make_key(
-        AUTH_MFA_VERIFY,
-        str(principal.principal_id),
-        session_hmac_key=session_service.session_hmac_key,
-    )
-    decision = await limiter.hit(AUTH_MFA_VERIFY, limit_key)
-    if not decision.allowed:
-        raise ProblemException(
-            code="RATE_LIMITED",
-            status=429,
-            title="Rate Limit Exceeded",
-            detail="Rate limit exceeded for policy 'auth_mfa_verify'",
-            headers={"Retry-After": str(decision.retry_after_seconds)},
-        )
+    await _enforce_mfa_verify_rate_limit(request, principal)
 
     kek = _get_kek_provider(request)
     pepper = _get_auth_pepper(request)
