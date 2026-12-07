@@ -18,7 +18,7 @@ async def test_p6_41_session_recheck_readonly_migration_lifecycle() -> None:
     """Verify p6_41_session_recheck_readonly upgrade and downgrade revert cleanly."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_41_session_recheck_readonly")
-        assert prev_rev == "p6_39_mcp_api_keys_personal_rls"
+        assert prev_rev == "p6_40_harden_security_definer_rpcs"
 
         # 1. Upgrade to p6_41_session_recheck_readonly
         await harness.upgrade("p6_41_session_recheck_readonly")

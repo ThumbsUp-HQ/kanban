@@ -3,7 +3,7 @@
 """Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
 
 Revision ID: p6_41_session_recheck_readonly
-Revises: p6_39_mcp_api_keys_personal_rls
+Revises: p6_40_harden_security_definer_rpcs
 Create Date: 2026-12-07 18:06:58.000000
 """
 
@@ -13,7 +13,7 @@ from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
 revision: str = "p6_41_session_recheck_readonly"
-down_revision: str | None = "p6_39_mcp_api_keys_personal_rls"
+down_revision: str | None = "p6_40_harden_security_definer_rpcs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
