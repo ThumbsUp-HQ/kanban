@@ -2,7 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -14,6 +14,8 @@ import { ThemeProvider } from '../../theme/ThemeProvider';
 import { ShellPanelsProvider } from '../shellPanels';
 import { McpAccessStudio } from '../../features/settings/McpAccessStudio';
 
+import { apiFetch, setCsrfToken } from '../../api/client';
+
 vi.mock('../../api/client', () => ({
   apiClient: {
     get: vi.fn().mockResolvedValue({}),
@@ -23,6 +25,7 @@ vi.mock('../../api/client', () => ({
     delete: vi.fn().mockResolvedValue({}),
   },
   apiFetch: vi.fn().mockReturnValue(new Promise<void>(() => undefined)),
+  setCsrfToken: vi.fn(),
 }));
 
 vi.mock('../../features/settings/settingsApi', () => ({
@@ -424,7 +427,14 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
     });
 
     it('handles logout network error gracefully and still navigates to /login', async () => {
-      const fetchSpy = vi.spyOn(window, 'fetch').mockRejectedValueOnce(new Error('Network error'));
+      const apiFetchSpy = vi
+        .mocked(apiFetch)
+        .mockImplementation((method, path) => {
+          if (method === 'POST' && path === '/api/v1/auth/logout') {
+            return Promise.reject(new Error('Network error'));
+          }
+          return Promise.resolve({});
+        });
       renderTopbarWithUser({
         id: 'u-admin',
         handle: 'admin',
@@ -435,13 +445,13 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
       fireEvent.click(avatarBtn);
 
       const logoutBtn = screen.getByRole('menuitem', { name: /Log out/i });
-      await act(async () => {
-        fireEvent.click(logoutBtn);
-        await Promise.resolve();
-      });
+      fireEvent.click(logoutBtn);
 
-      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/auth/logout', expect.anything());
-      expect(screen.queryByRole('menu')).toBeNull();
+      await waitFor(() => {
+        expect(apiFetchSpy).toHaveBeenCalledWith('POST', '/api/v1/auth/logout');
+        expect(setCsrfToken).toHaveBeenCalledWith(null);
+        expect(screen.queryByRole('menu')).toBeNull();
+      });
     });
   });
 

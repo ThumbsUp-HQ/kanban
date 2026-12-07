@@ -21,7 +21,7 @@ import {
   serializeAssertionCredential,
   setPasskeyPreferred,
 } from './webauthn';
-import { apiFetch } from '../../api/client';
+import { apiFetch, setCsrfToken } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
 import { AuthCardButton } from './AuthCardButton';
 import { LdapLoginForm } from './LdapLoginForm';
@@ -49,6 +49,7 @@ export function LoginPage({
   const [rememberMe, setRememberMe] = useState(true);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [passkeyPreferred, setPasskeyPreferredState] = useState<boolean>(() => isPasskeyPreferred());
+  const [authEventSuppressedPasskey, setAuthEventSuppressedPasskey] = useState(false);
   const supportsWebAuthn = isWebAuthnSupported();
   const passkeyLoadingRef = useRef(false);
   const autoPasskeyAttemptedRef = useRef(false);
@@ -90,7 +91,25 @@ export function LoginPage({
   const skipAutoPasskey =
     searchParams.get('logged_out') === '1' ||
     searchParams.get('no_auto_passkey') === '1' ||
-    hasUrlError;
+    hasUrlError ||
+    authEventSuppressedPasskey;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleAuthTeardown = (): void => {
+      setCsrfToken(null);
+      setAuthEventSuppressedPasskey(true);
+      autoPasskeyAttemptedRef.current = true;
+    };
+    window.addEventListener('kb:auth-logout', handleAuthTeardown);
+    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    return () => {
+      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
+      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    };
+  }, []);
 
   useEffect(() => {
     const isMounted = { current: true };

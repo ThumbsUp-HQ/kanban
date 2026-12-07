@@ -16,7 +16,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../api/queryKeys';
 import { useTheme } from '../theme/ThemeProvider';
-import { apiFetch } from '../api/client';
+import { apiFetch, setCsrfToken } from '../api/client';
 import { ExampleSnippet } from '../components/ui/ExampleSnippet';
 import { useProjectRouteContext } from './ProjectRouteContext';
 import {
@@ -115,6 +115,8 @@ export function CommandPalette({
 }: CommandPaletteProps): JSX.Element | null {
   const [query, setQuery] = useState('');
   const [rawSelectedIndex, setSelectedIndex] = useState(0);
+  const [cacheEpoch, setCacheEpoch] = useState(0);
+  const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -124,8 +126,32 @@ export function CommandPalette({
   const queryClient = useQueryClient();
   const projectCtx = useProjectRouteContext();
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleAuthTeardown = (): void => {
+      setCsrfToken(null);
+      queryClient.clear();
+      setQuery('');
+      setSelectedIndex(0);
+      setLiveSearchResults([]);
+      setCacheEpoch((prev) => prev + 1);
+      if (isOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('kb:auth-logout', handleAuthTeardown);
+    window.addEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    return () => {
+      window.removeEventListener('kb:auth-logout', handleAuthTeardown);
+      window.removeEventListener('kb:auth-unauthorized', handleAuthTeardown);
+    };
+  }, [queryClient, onClose, isOpen]);
+
   const wsFeatures = useMemo<WorkspaceFeatures>(() => {
-    const cachedWorkspaces = queryClient.getQueryData<
+    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
+    const cachedWorkspaces = activeClient.getQueryData<
       {
         id?: string;
         is_current?: boolean;
@@ -141,15 +167,16 @@ export function CommandPalette({
       ...(workspaceFeaturesProp ?? {}),
       issues: true as const,
     };
-  }, [queryClient, workspaceFeaturesProp]);
+  }, [queryClient, workspaceFeaturesProp, cacheEpoch, isOpen]);
 
   const projEffective = useMemo(() => {
-    const cachedProj = queryClient.getQueryData<{
+    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
+    const cachedProj = activeClient.getQueryData<{
       modules_enabled?: boolean;
       feature_overrides?: Record<string, boolean> | null;
       effective_features?: Partial<ProjectEffectiveFeatures> | null;
     }>(qk.project(projectKey));
-    const listProjects = queryClient.getQueryData<
+    const listProjects = activeClient.getQueryData<
       {
         identifier?: string;
         key?: string;
@@ -184,6 +211,8 @@ export function CommandPalette({
     projectCtx.modulesEnabled,
     wsFeatures,
     effectiveFeaturesProp,
+    cacheEpoch,
+    isOpen,
   ]);
 
   // Restore focus on close
@@ -226,6 +255,9 @@ export function CommandPalette({
     if (cachedIssuesProp) {
       return [...cachedIssuesProp];
     }
+    if (!isOpen || cacheEpoch < 0) {
+      return [];
+    }
     const results: CachedIssue[] = [];
     const queries = queryClient.getQueryCache().getAll();
     for (const q of queries) {
@@ -262,7 +294,7 @@ export function CommandPalette({
       }
     }
     return results;
-  }, [cachedIssuesProp, queryClient]);
+  }, [cachedIssuesProp, queryClient, cacheEpoch, isOpen]);
 
   // Built-in commands (pruned by workspace & project effective feature toggles, KAN-602)
   const baseCommands = useMemo<CommandOption[]>(() => {
@@ -662,8 +694,6 @@ export function CommandPalette({
   }, [issuesFromCache, navigate, projectKey]);
 
   // Live hybrid search across Issues, Docs, Pages, and Stickies
-  const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
-
   useEffect(() => {
     const trimmed = query.trim();
     let active = true;

@@ -285,8 +285,11 @@ async function executeRequest(
   let contentType = response.headers.get('content-type') ?? '';
 
   if (!response.ok) {
-    if (response.status === 401 && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
+    if (response.status === 401) {
+      setCsrfToken(null);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kb:auth-unauthorized'));
+      }
     }
     let problemBody = await readProblemBody(response, contentType);
 
@@ -403,6 +406,12 @@ export async function apiFetch<P extends keyof paths, M extends Method>(
     'application/json',
     isReplay,
   );
+  if (resolved === '/api/v1/auth/logout') {
+    setCsrfToken(null);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+    }
+  }
   if (response.status === 204) {
     return undefined as ResponseBody<P, M>;
   }
@@ -414,12 +423,8 @@ export async function apiFetch<P extends keyof paths, M extends Method>(
     );
   }
   const parsed = (await response.json()) as ResponseBody<P, M>;
-  if (resolved === '/api/v1/auth/logout') {
-    setCsrfToken(null);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kb:auth-logout'));
-    }
-  } else if (
+  if (
+    resolved !== '/api/v1/auth/logout' &&
     typeof parsed === 'object' &&
     parsed !== null &&
     'csrf_token' in parsed &&
