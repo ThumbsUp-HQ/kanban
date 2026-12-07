@@ -1940,43 +1940,10 @@ async def test_kan557_harness_and_sandbox_guards(
     assert out_rr.error_code == "BANNED_CLI_FLAG"
 
 
-@pytest.mark.asyncio
-async def test_kan557_service_helpers_and_kek_branches(
-    api_env: ApiEnv,
-    make_user: Callable[..., Awaitable[SeededUser]],
-    as_principal: Callable[..., httpx.AsyncClient],
-    monkeypatch: pytest.MonkeyPatch,
-    validation_kek_env: None,
-) -> None:
-    """Exercise _default_build_provider, KEK errors, local OpenAI air-gap, and URL helpers."""
-    del validation_kek_env
-    _patch_seed_unwrap(api_env, monkeypatch)
-    ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
-    del as_principal
-    await _as_aal2(api_env, ws_admin)
-
+def _assert_provider_builders() -> None:
+    """Exercise _default_build_provider branches, cassette validation, and scrubbing helpers."""
     val_svc_mod = importlib.import_module("agent.validation.service")
     fixtures_mod = importlib.import_module("agent.testing.fixtures")
-    rls_ctx_mod = importlib.import_module("database.session")
-    from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
-    from kanban.security.keys import load_key_material  # noqa: PLC0415
-
-    wid = api_env.workspace_id
-    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
-    ids = await _seed_policy_test_env(api_env, wid)
-
-    async def _lan_resolver(_host: str, _port: int) -> list[str]:
-        return ["10.0.0.5"]
-
-    admin_rls_ctx = rls_ctx_mod.RLSContext(
-        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
-    )
-
-    @contextlib.asynccontextmanager
-    async def _seed_opener() -> AsyncIterator[AsyncSession]:
-        async with asgi_app.state.session_factory.session(admin_rls_ctx) as sess:
-            yield sess
-
     build_provider = val_svc_mod._default_build_provider  # noqa: SLF001
     for kind, key in (
         ("ollama", None),
@@ -2023,6 +1990,45 @@ async def test_kan557_service_helpers_and_kek_branches(
 
     assert "token [REDACTED" in val_svc_mod._scrub("token kb_agt_val_supersecret12345")  # noqa: SLF001
     assert "custom" in val_svc_mod._remediation_for("UNKNOWN_XYZ", "custom")  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_kan557_service_helpers_and_kek_branches(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+    validation_kek_env: None,
+) -> None:
+    """Exercise _default_build_provider, KEK errors, local OpenAI air-gap, and URL helpers."""
+    del validation_kek_env
+    _patch_seed_unwrap(api_env, monkeypatch)
+    ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
+    del as_principal
+    await _as_aal2(api_env, ws_admin)
+
+    val_svc_mod = importlib.import_module("agent.validation.service")
+    rls_ctx_mod = importlib.import_module("database.session")
+    from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
+    from kanban.security.keys import load_key_material  # noqa: PLC0415
+
+    wid = api_env.workspace_id
+    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    ids = await _seed_policy_test_env(api_env, wid)
+
+    async def _lan_resolver(_host: str, _port: int) -> list[str]:
+        return ["10.0.0.5"]
+
+    admin_rls_ctx = rls_ctx_mod.RLSContext(
+        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
+    )
+
+    @contextlib.asynccontextmanager
+    async def _seed_opener() -> AsyncIterator[AsyncSession]:
+        async with asgi_app.state.session_factory.session(admin_rls_ctx) as sess:
+            yield sess
+
+    _assert_provider_builders()
     assert "Inspect agent" in val_svc_mod._remediation_for("UNKNOWN_XYZ", None)  # noqa: SLF001
     assert len(val_svc_mod._parse_allowed_cidrs({"allowed_ollama_cidrs": ["bad-cidr"]})) >= 1  # noqa: SLF001
     assert (
