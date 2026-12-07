@@ -1,5 +1,5 @@
 b5cddaa0fbd930ee0a394ff2114d4961f85c7bb3e7d0b06ef1ac663037b89d4b  kanban/workflows/mutations.py
-59916116e763ba8423917333f00b18542aa6fe0f1c33217d4e06c4e54a5eeecc  kanban/workflows/async_gate.py
+30dc2446e98af7323f8ad401b9ed64650493c99b6f4614a27cc7117066c472ae  kanban/workflows/async_gate.py
 a81c63f69deceb578ead187d575303fc18d396d2232d7200d78c473ed9851c66  kanban/tests/workflows/test_mutations.py
 1aec840744e8092a205f17db870f1067bdf2860606e431cfc5dd7f7ffec17345  kanban/tests/workflows/test_sec_sndbx_005.py
 026bf745ececca934f84f959d3c7208c500cdb4c9c0335cd8dd0e7f16e86682a  docs/qa/KAN-756/git-diff.patch
@@ -9,3 +9,5 @@ a81c63f69deceb578ead187d575303fc18d396d2232d7200d78c473ed9851c66  kanban/tests/w
 546dfedbf31bbbf91c95d25e1645b46c5a4b5dd089ebea757cbd0960dd2f7e62  docs/qa/KAN-756/build-check.txt
 e188fe148c64d693d57529a3b461a9414ed969d9adb1dca582c5268f1885efc8  docs/qa/KAN-756/contract-sample.json
 d466fc583a9d1586af7bf4142779433a11846c9776542598dbb381287530ab47  docs/qa/KAN-756/message-to-reality-checker.md
+88e17fb39d9954bd9ea5170a1d55a3c395ebdaa40e71bec44b11d3d07ac072b0  docs/qa/KAN-756/api-specialist-review.md
+9a32fc3aaf56649e73d4a29e9b8220450d4bd6533ddace5913744af16386c296  docs/qa/KAN-756/ui-specialist-review.md

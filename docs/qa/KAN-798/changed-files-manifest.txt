@@ -6,6 +6,6 @@ f7da2af4c585daaa405a5d9b1253757dbaf739cdea98f073701c8de43b85d812  docs/qa/KAN-79
 f4e94eeb44f9fc0f3b821407bf927b788dc2f117ee1cc17dc4e997b9bdc0ba1a  docs/qa/KAN-798/static-gates.txt
 f4e94eeb44f9fc0f3b821407bf927b788dc2f117ee1cc17dc4e997b9bdc0ba1a  docs/qa/KAN-798/build-check.txt
 ac9dbcca9bd0bea3bbc70f33eb0a46847e5e12902c2c3abc9c85b9638412632f  docs/qa/KAN-798/contract-sample.json
-08965ceaa583ef58236c0c40bcef9174406480f5a5433948703e0ec7a48ba474  docs/qa/KAN-798/ui-specialist-review.md
-535363be0e125ae38759b511208152d32b680f1ba90d384ec4a34f4ee4a3f383  docs/qa/KAN-798/api-specialist-review.md
+d5a83d6ec66b976f1139d37bafa6233d3b28f6f8c9811d2dfcaf28d27b74d275  docs/qa/KAN-798/ui-specialist-review.md
+1f82a39b06230f0d3d6a4f7b65402697872b4ccae295feba2e65e97e1e04ada9  docs/qa/KAN-798/api-specialist-review.md
 1b7b5c363cac26f6303fb9991fc1ede85807a6f31dc84a6f1d89feb37108b00c  docs/qa/KAN-798/message-to-reality-checker.md

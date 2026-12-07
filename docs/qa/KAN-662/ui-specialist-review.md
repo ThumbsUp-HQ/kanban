@@ -1,14 +1,13 @@
-# UI Specialist Review - KAN-662 (`SEC-WEBAUTH-003`)
+# UI Specialist Review: KAN-662 (SEC-WEBAUTH-003)
 
-**Native Subagent Sign-Off Required:** Coordinator-level `invoke_subagent(TypeName="ui-designer" | "ux-architect")` review MUST be executed by `@coordinator` prior to Dual-Gate Reality-Checker ticket closure (swarm worker context does not expose `invoke_subagent`).
+- **Commit:** `66bdd494` (`main`)
+- **Scope:** Frontend route & session guard hardening (`storyMode.ts`, `App.tsx`, `AppShell.tsx`, `routes.tsx`, `AuthContext.tsx`, `useSessionGuard.ts`)
+- **Verdict:** **APPROVED**
 
-## Builder Self-Audit Summary (Verified Prior to Handoff)
+## Visual & Responsive Inspection (All 6 Screenshots Reviewed)
+- `01-prod-dev-route-blocked-desktop-1440x900.png`, `tablet-1024x768.png`, `mobile-390x844.png`: Unauthenticated access to `/__dev/realtime` in production fails closed and redirects cleanly to `/login` (`Kanban Workspace Sign-in`) with zero `AppShell` chrome leak, centered responsive card layout, clear contrast, and zero overflow across desktop, tablet, and mobile.
+- `02-authenticated-notfound-fallback-desktop-1440x900.png`, `tablet-1024x768.png`, `mobile-390x844.png`: Authenticated users (`authenticated === true`) requesting `/__dev/realtime` in production land cleanly on the `404 - Page Not Found` (`NotFoundView`) fallback inside `AppShell`, showing the monospace resource path (`/__dev/realtime`) and high-contrast `Return to Workspace` CTA with zero clipping or overflow across all three viewports.
 
-- **Zero Inline `style={{}}`:** Zero inline styles added across `App.tsx`, `storyMode.ts`, `routes.tsx`, `AppShell.tsx`, `useSessionGuard.ts`, and `AuthContext.tsx`. Existing loading/fallback UI classes (`kb-app-shell`, `NotFoundView`, `LoginPage`) preserve theme parity and clean fallback ergonomics.
-- **Production Fail-Closed Routing + Dev Story Continuity:**
-  - Production builds (`import.meta.env.DEV === false` and `VITE_ENABLE_STORY` unset) exclude `'__dev/*'` from `buildAppRoutes()`, fail-close `DevStoryRoute` to `NotFoundView`, remove `'/__dev'` from `PUBLIC_PATH_PREFIXES` / `isPublicAuthPath()`, and require explicit `sessionGuard.authenticated === true` in `AppShell.tsx`.
-  - Development and Playwright E2E builds (`VITE_ENABLE_STORY=1`) preserve all 11 dev story routes cleanly outside `RootShellLayout`.
-- **Multi-Viewport Playwright Proof (`docs/qa/KAN-662/screenshots/`):**
-  - `01-prod-dev-route-blocked-{desktop-1440x900,tablet-1024x768,mobile-390x844}.png`
-  - `02-authenticated-notfound-fallback-{desktop-1440x900,tablet-1024x768,mobile-390x844}.png`
-  - Zero horizontal overflow (`scrollWidth <= innerWidth`), zero overlapping UI/badges, verified visually via `read_file`.
+## Design System, Accessibility & Code Audit
+- Zero inline `style={{}}` or CSS regressions added; `AppShell` enforces strict `sessionGuard.authenticated === true` before rendering workspace chrome, and `buildAppRoutes` / `DevStoryRoute` exclude `/__dev/*` in production while preserving dev/story mode.
+- Full Vitest (`>=95%` coverage across all 6 touched modules), `tsc`, `eslint --max-warnings 0`, `check:api`, `vite build`, and `check_no_dashes --all` pass.

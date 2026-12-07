@@ -1,8 +1,10 @@
-5476a8017e62f37f840f606396988023787e5662cd485003ac46bf630c3dff62  kanban/runners/hub.py
-8ae6d7ecdb3a82c77d314ab30288ab16574a67fd1d41f3242329d66e3e37ee2c  kanban/api/v1/remote_runners.py
+86f7d3c98e8409eaf769a6fda40f142a2086ed28f0d624d6e0ec85050b4df431  kanban/runners/hub.py
+3b4eb42a7c600dbb0ceb8d92534ce55d87475ab650511b6ed3934b01d70ef076  kanban/api/v1/remote_runners.py
 fd89b479aeb984b76eeb0233a90cf465e5e1af2d9a1fcc7700f833f6841e0e83  kanban/tests/api/test_sec_runnr_009.py
 e5e6c1311908a239b35e8dfea74aa8841b52ea6a1d2d385fe7d3378421b76007  docs/qa/KAN-797/git-diff.patch
 4f71bdc23aba6bfffd44b1c6719c5ecce0e3868ee8c861ddb7c513dde8f28238  docs/qa/KAN-797/unit-test-results.txt
 671a9434da1bd7e977a8602f3938138cc0bc69df3bfe29c82cc98a2a2e385368  docs/qa/KAN-797/build-check.txt
 c51646df9e5b407bdbc758d4e027730a641fdebd4e332c395a7e5f8dd833d11e  docs/qa/KAN-797/contract-sample.json
 f4161fc82695aa31bd22dbf3349d2637b96e60907275163f8b44597e0b0ee2d0  docs/qa/KAN-797/message-to-reality-checker.md
+2dda46a059b95f089c479728a6d572b101a24d90c3efe05cf1e6ecaf4d4bb852  docs/qa/KAN-797/api-specialist-review.md
+48309e0ebb9e604c76b63115048d60e704e16a8502e332ec04c43d57aec77d38  docs/qa/KAN-797/ui-specialist-review.md
