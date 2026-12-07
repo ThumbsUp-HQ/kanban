@@ -1,0 +1,65 @@
+{
+  "ticket_id": "KAN-827",
+  "finding": "SEC-DOMAIN-008",
+  "cwe": "CWE-200",
+  "authorized_happy_path_samples": {
+    "get_empty_project_docs_tree": {
+      "request": "GET /api/v1/docs/D8H/tree",
+      "status": 200,
+      "body": []
+    },
+    "post_project_page_auto_creates_root_doc": {
+      "request": "POST /api/v1/docs/D8H/pages",
+      "status": 201,
+      "body_fields": ["id", "doc_id", "canonical_key", "title"]
+    },
+    "get_workspace_import_template": {
+      "request": "GET /api/v1/workspaces/{caller_workspace_id}/issues/import-template.csv",
+      "status": 200,
+      "content_type": "text/csv; charset=utf-8"
+    },
+    "post_authorized_workspace_switch": {
+      "request": "POST /api/v1/workspaces/{authorized_ws_id}/switch",
+      "status": 200,
+      "body": {
+        "workspace_id": "<target_ws_id>",
+        "status": "switched",
+        "csrf_token": "<rotated_csrf_token>"
+      }
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "get_doc_by_project_ref_zero_docs": {
+      "request": "GET /api/v1/docs/D8S (by read-only VIEWER on fresh project)",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "db_docs_created": 0
+    },
+    "post_cross_tenant_or_absent_workspace_switch": {
+      "request": "POST /api/v1/workspaces/{foreign_or_absent_ws_id}/switch",
+      "status": 404,
+      "code": "WORKSPACE_NOT_FOUND",
+      "title": "Workspace Not Found",
+      "detail": "Workspace not found."
+    },
+    "get_cross_tenant_or_unbound_import_template": {
+      "request": "GET /api/v1/workspaces/{foreign_ws_or_unbound_member}/issues/import-template.csv",
+      "status": 404,
+      "code": "WORKSPACE_NOT_FOUND",
+      "title": "Workspace Not Found",
+      "detail": "Workspace not found."
+    }
+  },
+  "timing_floor_ms": 25.0,
+  "protected_read_routes": [
+    "GET /api/v1/docs",
+    "GET /api/v1/docs/{doc_ref}/tree",
+    "GET /api/v1/projects/{project_ref}/docs/tree",
+    "GET /api/v1/docs/{doc_ref}",
+    "GET /api/v1/stickies",
+    "GET /api/v1/projects/{project_ref}/stickies",
+    "GET /api/v1/stickies/{sticky_id}",
+    "POST /api/v1/workspaces/{workspace_id}/switch",
+    "GET /api/v1/workspaces/{workspace_ref}/issues/import-template.csv"
+  ]
+}

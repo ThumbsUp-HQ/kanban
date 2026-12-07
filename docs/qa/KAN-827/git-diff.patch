@@ -1,0 +1,1240 @@
+diff --git a/kanban/api/v1/docs.py b/kanban/api/v1/docs.py
+index 2f77f1ea..b2cfa41b 100644
+--- a/kanban/api/v1/docs.py
++++ b/kanban/api/v1/docs.py
+@@ -44,7 +44,8 @@ async def list_docs(
+     project: Annotated[uuid.UUID | None, Query()] = None,
+ ) -> list[DocSummaryResponse]:
+     """List documents visible to the caller filtered by workspace and optional project."""
+-    return await svc.list_docs(session, caller, project_id=project)
++    async with timing_floor(floor_ms=25.0):
++        return await svc.list_docs(session, caller, project_id=project)
+ 
+ 
+ @router.post("/docs", status_code=201, response_model=DocResponse, summary="Create a document")
+@@ -68,8 +69,8 @@ async def get_doc_tree(
+     session: Session,
+ ) -> list[PageTreeNode]:
+     """Retrieve full hierarchical page tree with restricted ancestor masking."""
+-    await svc.get_doc(session, caller, doc_ref)
+-    return await svc.get_doc_tree(session, caller, doc_ref)
++    async with timing_floor(floor_ms=25.0):
++        return await svc.get_doc_tree(session, caller, doc_ref)
+ 
+ 
+ @router.get(
+@@ -117,13 +118,14 @@ async def get_project_docs_tree(
+     session: Session,
+ ) -> list[PageTreeNode]:
+     """Retrieve full hierarchical page tree for a project."""
+-    project = await get_project_or_404(session, caller, project_ref)
+-    docs = await svc.list_docs(session, caller, project_id=project.id)
+-    tree: list[PageTreeNode] = []
+-    for d in docs:
+-        sub = await svc.get_doc_tree(session, caller, str(d.id))
+-        tree.extend(sub)
+-    return tree
++    async with timing_floor(floor_ms=25.0):
++        project = await get_project_or_404(session, caller, project_ref)
++        docs = await svc.list_docs(session, caller, project_id=project.id)
++        tree: list[PageTreeNode] = []
++        for d in docs:
++            sub = await svc.get_doc_tree(session, caller, str(d.id))
++            tree.extend(sub)
++        return tree
+ 
+ 
+ @router.post(
+@@ -160,7 +162,6 @@ async def create_page(
+     response: Response,
+ ) -> PageResponse:
+     """Create a hierarchical page within a document."""
+-    await svc.get_doc(session, caller, doc_ref)
+     result, etag = await svc.create_page(session, caller, doc_ref, body)
+     response.headers["ETag"] = etag
+     response.headers["Location"] = f"/api/v1/pages/{result.canonical_key}"
+diff --git a/kanban/api/v1/issue_csv.py b/kanban/api/v1/issue_csv.py
+index fbb05957..b083231e 100644
+--- a/kanban/api/v1/issue_csv.py
++++ b/kanban/api/v1/issue_csv.py
+@@ -257,7 +257,7 @@ async def download_project_import_template(
+ )
+ async def download_workspace_import_template(
+     workspace_ref: str,
+-    _caller: Caller,
++    caller: Caller,
+     session: Session,
+ ) -> Response:
+     """Return generic RFC 4180 CSV template for importing issues into workspace."""
+@@ -269,12 +269,28 @@ async def download_workspace_import_template(
+             {"ident": workspace_ref},
+         )
+         ws_row = ws_res.mappings().one_or_none()
+-        if not ws_row:
++        if not ws_row or ws_row["id"] != caller.workspace_id:
++            raise ProblemException(
++                code="WORKSPACE_NOT_FOUND",
++                status=status.HTTP_404_NOT_FOUND,
++                title="Workspace Not Found",
++                detail="Workspace not found.",
++            )
++
++        member_check = await session.execute(
++            text(
++                "SELECT 1 FROM role_bindings "
++                "WHERE workspace_id = :ws_id AND principal_id = :pid "
++                "LIMIT 1"
++            ),
++            {"ws_id": ws_row["id"], "pid": caller.principal_id},
++        )
++        if member_check.scalar_one_or_none() is None:
+             raise ProblemException(
+                 code="WORKSPACE_NOT_FOUND",
+                 status=status.HTTP_404_NOT_FOUND,
+                 title="Workspace Not Found",
+-                detail=f"Workspace '{workspace_ref}' not found.",
++                detail="Workspace not found.",
+             )
+ 
+         template_csv = generate_issue_import_template(
+@@ -522,12 +538,12 @@ async def export_workspace_issues(
+             {"ident": workspace_ref},
+         )
+         ws_row = ws_res.mappings().one_or_none()
+-        if not ws_row:
++        if not ws_row or ws_row["id"] != caller.workspace_id:
+             raise ProblemException(
+                 code="WORKSPACE_NOT_FOUND",
+                 status=status.HTTP_404_NOT_FOUND,
+                 title="Workspace Not Found",
+-                detail=f"Workspace '{workspace_ref}' not found.",
++                detail="Workspace not found.",
+             )
+ 
+         ws_id = ws_row["id"]
+diff --git a/kanban/api/v1/stickies.py b/kanban/api/v1/stickies.py
+index d0f087f7..aec6a9ed 100644
+--- a/kanban/api/v1/stickies.py
++++ b/kanban/api/v1/stickies.py
+@@ -43,9 +43,10 @@ async def list_project_stickies(
+ 
+     Orders rank using COLLATE 'C', with optional inclusion of promoted stubs.
+     """
+-    return await svc.list_project_stickies(
+-        session, caller, project_ref, include_promoted=include_promoted
+-    )
++    async with timing_floor(floor_ms=25.0):
++        return await svc.list_project_stickies(
++            session, caller, project_ref, include_promoted=include_promoted
++        )
+ 
+ 
+ @router.post(
+@@ -89,7 +90,8 @@ async def list_workspace_stickies(
+ 
+     Returns stickies visible to the caller under row-level security.
+     """
+-    return await svc.list_workspace_stickies(session, caller, cursor=cursor, limit=limit)
++    async with timing_floor(floor_ms=25.0):
++        return await svc.list_workspace_stickies(session, caller, cursor=cursor, limit=limit)
+ 
+ 
+ @router.get(
+@@ -110,11 +112,12 @@ async def get_sticky(
+ 
+     Returns 304 Not Modified when matching If-None-Match header.
+     """
+-    result, etag = await svc.get_sticky(session, caller, sticky_id)
+-    if if_none_match and (if_none_match.strip() in (etag, etag.strip('"'), "*")):
+-        return Response(status_code=304, headers={"ETag": etag})
+-    response.headers["ETag"] = etag
+-    return result
++    async with timing_floor(floor_ms=25.0):
++        result, etag = await svc.get_sticky(session, caller, sticky_id)
++        if if_none_match and (if_none_match.strip() in (etag, etag.strip('"'), "*")):
++            return Response(status_code=304, headers={"ETag": etag})
++        response.headers["ETag"] = etag
++        return result
+ 
+ 
+ @router.patch(
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index 8091900b..60f9e611 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -443,19 +443,17 @@ async def _execute_workspace_switch_proc(
+         ).first()
+     except Exception as exc:
+         err_msg = str(exc)
+-        if "WORKSPACE_NOT_FOUND" in err_msg or "P0002" in err_msg:
++        if (
++            "WORKSPACE_NOT_FOUND" in err_msg
++            or "P0002" in err_msg
++            or "FORBIDDEN" in err_msg
++            or "42501" in err_msg
++        ):
+             raise ProblemException(
+                 code="WORKSPACE_NOT_FOUND",
+                 status=status.HTTP_404_NOT_FOUND,
+                 title="Workspace Not Found",
+-                detail=f"Target workspace {workspace_id} does not exist.",
+-            ) from exc
+-        if "FORBIDDEN" in err_msg or "42501" in err_msg:
+-            raise ProblemException(
+-                code="FORBIDDEN_WORKSPACE_SWITCH",
+-                status=status.HTTP_403_FORBIDDEN,
+-                title="Forbidden Workspace Switch",
+-                detail="Principal is not a member of target workspace.",
++                detail="Workspace not found.",
+             ) from exc
+         raise
+ 
+@@ -464,7 +462,7 @@ async def _execute_workspace_switch_proc(
+             code="WORKSPACE_NOT_FOUND",
+             status=status.HTTP_404_NOT_FOUND,
+             title="Workspace Not Found",
+-            detail=f"Target workspace {workspace_id} does not exist.",
++            detail="Workspace not found.",
+         )
+     val = res.principal_id
+     if isinstance(val, uuid.UUID):
+@@ -484,86 +482,87 @@ async def switch_workspace_endpoint(
+     request: Request,
+ ) -> Response:
+     """Switch caller's active session to the target workspace."""
+-    if caller.session_id is None:
+-        raise ProblemException(
+-            code="SESSION_REQUIRED",
+-            status=status.HTTP_401_UNAUTHORIZED,
+-            title="Session Required",
+-            detail="Workspace switching requires an active browser session.",
+-        )
+-
+-    session_factory = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        raise ProblemException(
+-            code="INTERNAL_ERROR",
+-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+-            title="Internal Server Error",
+-            detail="Session factory is not available.",
+-        )
+-
+-    target_principal_id = await _execute_workspace_switch_proc(
+-        session, workspace_id, caller.principal_id
+-    )
+-
+-    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+-    if session_service is not None:
+-        cookie_hdr = request.headers.get("cookie")
+-        existing_sess = (
+-            extract_session_cookie(cookie_hdr)
+-            or request.cookies.get(SESSION_COOKIE_NAME)
+-            or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
+-        )
+-        orig_session = getattr(request.state, "user_session", None)
+-        try:
+-            issued = await session_service.rotate_for_workspace_switch(
+-                session,
+-                target_principal_id=target_principal_id,
+-                target_workspace_id=workspace_id,
+-                old_session_id=caller.session_id,
+-                existing_cookie=existing_sess,
+-                originating_session=orig_session,
+-            )
+-        except ValueError as exc:
++    async with timing_floor(floor_ms=25.0):
++        if caller.session_id is None:
+             raise ProblemException(
+-                code="SESSION_EXPIRED",
++                code="SESSION_REQUIRED",
+                 status=status.HTTP_401_UNAUTHORIZED,
+-                title="Session Expired",
+-                detail=str(exc),
+-            ) from exc
++                title="Session Required",
++                detail="Workspace switching requires an active browser session.",
++            )
+ 
+-        await session.commit()
++        session_factory = getattr(request.app.state, "session_factory", None)
++        if session_factory is None:
++            raise ProblemException(
++                code="INTERNAL_ERROR",
++                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
++                title="Internal Server Error",
++                detail="Session factory is not available.",
++            )
+ 
+-        response = JSONResponse(
++        target_principal_id = await _execute_workspace_switch_proc(
++            session, workspace_id, caller.principal_id
++        )
++
++        session_service: SessionService | None = getattr(request.app.state, "session_service", None)
++        if session_service is not None:
++            cookie_hdr = request.headers.get("cookie")
++            existing_sess = (
++                extract_session_cookie(cookie_hdr)
++                or request.cookies.get(SESSION_COOKIE_NAME)
++                or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
++            )
++            orig_session = getattr(request.state, "user_session", None)
++            try:
++                issued = await session_service.rotate_for_workspace_switch(
++                    session,
++                    target_principal_id=target_principal_id,
++                    target_workspace_id=workspace_id,
++                    old_session_id=caller.session_id,
++                    existing_cookie=existing_sess,
++                    originating_session=orig_session,
++                )
++            except ValueError as exc:
++                raise ProblemException(
++                    code="SESSION_EXPIRED",
++                    status=status.HTTP_401_UNAUTHORIZED,
++                    title="Session Expired",
++                    detail=str(exc),
++                ) from exc
++
++            await session.commit()
++
++            response = JSONResponse(
++                content={
++                    "workspace_id": str(workspace_id),
++                    "status": "switched",
++                    "csrf_token": issued.csrf_token,
++                }
++            )
++            attach_session_and_csrf_cookies(
++                response,
++                request,
++                issued,
++                issued.csrf_token,
++                persistent=issued.is_persistent,
++            )
++            if not is_plain_http(request):
++                if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
++                    response.raw_headers.append(
++                        (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
++                    )
++                if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
++                    response.raw_headers.append(
++                        (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
++                    )
++            return response
++
++        return JSONResponse(
+             content={
+                 "workspace_id": str(workspace_id),
+                 "status": "switched",
+-                "csrf_token": issued.csrf_token,
+             }
+         )
+-        attach_session_and_csrf_cookies(
+-            response,
+-            request,
+-            issued,
+-            issued.csrf_token,
+-            persistent=issued.is_persistent,
+-        )
+-        if not is_plain_http(request):
+-            if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
+-                response.raw_headers.append(
+-                    (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
+-                )
+-            if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
+-                response.raw_headers.append(
+-                    (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
+-                )
+-        return response
+-
+-    return JSONResponse(
+-        content={
+-            "workspace_id": str(workspace_id),
+-            "status": "switched",
+-        }
+-    )
+ 
+ 
+ async def _require_custom_rbac_aal2(
+diff --git a/kanban/services/docs.py b/kanban/services/docs.py
+index 09a1aa22..f44e682f 100644
+--- a/kanban/services/docs.py
++++ b/kanban/services/docs.py
+@@ -313,13 +313,44 @@ async def _ensure_page_feature_by_id(
+         await _ensure_doc_scope_feature(session, workspace_id, row[0])
+ 
+ 
+-async def _resolve_doc_id(  # noqa: RET503
++async def _resolve_project_ref(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    ref: str,
++) -> uuid.UUID | None:
++    """Resolve project UUID from UUID string or case-insensitive project identifier."""
++    try:
++        proj_uuid = uuid.UUID(ref)
++        p_row = (
++            await session.execute(
++                select(Project.id).where(
++                    Project.id == proj_uuid,
++                    Project.workspace_id == workspace_id,
++                )
++            )
++        ).scalar_one_or_none()
++        if p_row is not None:
++            return p_row
++    except ValueError:
++        pass
++
++    clean_ref = ref.strip("/")
++    return (
++        await session.execute(
++            select(Project.id).where(
++                Project.workspace_id == workspace_id,
++                Project.identifier == clean_ref.upper(),
++            )
++        )
++    ).scalar_one_or_none()
++
++
++async def _find_existing_doc_id(
+     session: AsyncSession,
+     workspace_id: uuid.UUID,
+     doc_ref: str,
+-    caller_principal_id: uuid.UUID | None = None,
+-) -> uuid.UUID:
+-    """Resolve doc UUID from UUID string or canonical key, or project identifier."""
++) -> tuple[uuid.UUID | None, uuid.UUID | None]:
++    """Resolve an existing doc UUID or, if absent, a matching project UUID."""
+     try:
+         doc_uuid = uuid.UUID(doc_ref)
+         doc = (
+@@ -331,7 +362,7 @@ async def _resolve_doc_id(  # noqa: RET503
+             )
+         ).scalar_one_or_none()
+         if doc is not None:
+-            return doc
++            return doc, None
+     except ValueError:
+         pass
+ 
+@@ -350,64 +381,57 @@ async def _resolve_doc_id(  # noqa: RET503
+     ).scalar_one_or_none()
+ 
+     if obj_id is not None:
+-        return obj_id
+-
+-    # Fallback: check if doc_ref is a Project identifier or Project UUID
+-    proj_id: uuid.UUID | None = None
+-    try:
+-        proj_uuid = uuid.UUID(doc_ref)
+-        p_row = (
+-            await session.execute(
+-                select(Project.id).where(
+-                    Project.id == proj_uuid,
+-                    Project.workspace_id == workspace_id,
+-                )
+-            )
+-        ).scalar_one_or_none()
+-        if p_row is not None:
+-            proj_id = p_row
+-    except ValueError:
+-        pass
++        return obj_id, None
+ 
++    proj_id = await _resolve_project_ref(session, workspace_id, doc_ref)
+     if proj_id is None:
+-        p_row = (
+-            await session.execute(
+-                select(Project.id).where(
+-                    Project.workspace_id == workspace_id,
+-                    Project.identifier == clean_ref.upper(),
+-                )
+-            )
+-        ).scalar_one_or_none()
+-        if p_row is not None:
+-            proj_id = p_row
++        return None, None
+ 
+-    if proj_id is not None:
+-        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
+-        existing_doc = (
+-            (
+-                await session.execute(
+-                    select(Doc.id)
+-                    .join(ObjectRecord, ObjectRecord.id == Doc.id)
+-                    .where(
+-                        Doc.project_id == proj_id,
+-                        Doc.workspace_id == workspace_id,
+-                        ObjectRecord.deleted_at.is_(None),
+-                    )
+-                    .order_by(ObjectRecord.created_at.asc())
++    existing_doc = (
++        (
++            await session.execute(
++                select(Doc.id)
++                .join(ObjectRecord, ObjectRecord.id == Doc.id)
++                .where(
++                    Doc.project_id == proj_id,
++                    Doc.workspace_id == workspace_id,
++                    ObjectRecord.deleted_at.is_(None),
+                 )
++                .order_by(ObjectRecord.created_at.asc())
+             )
+-            .scalars()
+-            .first()
+         )
+-        if existing_doc is not None:
+-            return existing_doc
++        .scalars()
++        .first()
++    )
++    if existing_doc is not None:
++        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
++        return existing_doc, None
++    return None, proj_id
++
+ 
++async def _resolve_doc_id(  # noqa: RET503
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    doc_ref: str,
++    *,
++    caller: PrincipalContext | None = None,
++    allow_auto_create: bool = True,
++) -> uuid.UUID:
++    """Resolve doc UUID from UUID string, canonical key, or write-authorized project ref."""
++    doc_id, proj_id = await _find_existing_doc_id(session, workspace_id, doc_ref)
++    if doc_id is not None:
++        return doc_id
++
++    if proj_id is not None and allow_auto_create:
++        if caller is not None:
++            await require_capability(session, caller, proj_id, Capability.EDIT)
++        await _ensure_doc_scope_feature(session, workspace_id, proj_id)
+         return await _auto_create_root_doc(
+             session,
+             workspace_id,
+             proj_id,
+-            clean_ref,
+-            caller_principal_id=caller_principal_id,
++            doc_ref.strip("/"),
++            caller_principal_id=caller.principal_id if caller else None,
+         )
+ 
+     not_found()
+@@ -775,7 +799,11 @@ async def get_doc(
+ ) -> tuple[DocResponse, str]:
+     """Retrieve full document detail, breadcrumbs, outline, and access metadata."""
+     doc_id = await _resolve_doc_id(
+-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
++        session,
++        caller.workspace_id,
++        doc_ref,
++        caller=caller,
++        allow_auto_create=False,
+     )
+     caps = await require_capability(session, caller, doc_id, Capability.VIEW)
+     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
+@@ -846,7 +874,11 @@ async def update_doc(
+ ) -> tuple[DocResponse, str]:
+     """Update document title or body markdown under optimistic concurrency."""
+     doc_id = await _resolve_doc_id(
+-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
++        session,
++        caller.workspace_id,
++        doc_ref,
++        caller=caller,
++        allow_auto_create=False,
+     )
+     await require_capability(session, caller, doc_id, Capability.EDIT)
+     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
+@@ -909,7 +941,11 @@ async def delete_doc(
+ ) -> None:
+     """Soft-trash document and all hierarchical pages."""
+     doc_id = await _resolve_doc_id(
+-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
++        session,
++        caller.workspace_id,
++        doc_ref,
++        caller=caller,
++        allow_auto_create=False,
+     )
+     await require_capability(session, caller, doc_id, Capability.DELETE)
+     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
+@@ -944,9 +980,14 @@ async def get_doc_tree(
+     doc_ref: str,
+ ) -> list[PageTreeNode]:
+     """Retrieve full hierarchical page tree with restricted ancestor masking."""
+-    doc_id = await _resolve_doc_id(
+-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
+-    )
++    doc_id, proj_id = await _find_existing_doc_id(session, caller.workspace_id, doc_ref)
++    if doc_id is None and proj_id is not None:
++        await require_capability(session, caller, proj_id, Capability.VIEW)
++        await _ensure_doc_scope_feature(session, caller.workspace_id, proj_id)
++        return []
++    if doc_id is None:
++        not_found()
++
+     await require_capability(session, caller, doc_id, Capability.VIEW)
+     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
+ 
+@@ -1226,7 +1267,11 @@ async def create_page(
+ ) -> tuple[PageResponse, str]:
+     """Create a hierarchical page within a document."""
+     doc_id = await _resolve_doc_id(
+-        session, caller.workspace_id, doc_ref, caller_principal_id=caller.principal_id
++        session,
++        caller.workspace_id,
++        doc_ref,
++        caller=caller,
++        allow_auto_create=True,
+     )
+     await require_capability(session, caller, doc_id, Capability.EDIT)
+     await _ensure_doc_feature_by_id(session, caller.workspace_id, doc_id)
+diff --git a/kanban/tests/api/test_auto_created_root_doc.py b/kanban/tests/api/test_auto_created_root_doc.py
+index e2684c43..67c8d9fa 100644
+--- a/kanban/tests/api/test_auto_created_root_doc.py
++++ b/kanban/tests/api/test_auto_created_root_doc.py
+@@ -63,7 +63,7 @@ async def test_get_project_docs_tree_fresh_project_no_500(
+     assert resp_doc_tree.status_code == 200
+     assert isinstance(resp_doc_tree.json(), list)
+ 
+-    # Verify auto-created root doc exists and has valid creator
++    # Verify GET does not auto-create any root doc row in the database
+     async with api_env.seed.begin_nested():
+         obj_row = (
+             await api_env.seed.execute(
+@@ -74,8 +74,7 @@ async def test_get_project_docs_tree_fresh_project_no_500(
+                 )
+             )
+         ).first()
+-        assert obj_row is not None
+-        assert obj_row.created_by_id == admin.id
++        assert obj_row is None
+ 
+ 
+ async def test_post_project_docs_pages_fresh_project_auto_creates_root_doc(
+diff --git a/kanban/tests/api/test_sec_domain_008.py b/kanban/tests/api/test_sec_domain_008.py
+new file mode 100644
+index 00000000..9662459a
+--- /dev/null
++++ b/kanban/tests/api/test_sec_domain_008.py
+@@ -0,0 +1,525 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-827 (SEC-DOMAIN-008).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive): docs, pages, doc trees, stickies,
++   workspace import-template, workspace export, and authorized workspace switch preserve
++   existing contracts.
++2. Exploit / Bypass Closure (CWE-200):
++   - Read-only VIEWER on GET /docs/{project_ref}, GET /docs/{project_ref}/tree, and write
++     endpoints never auto-create ObjectRecord/Doc rows on GET or unauthorized calls.
++   - POST /workspaces/{id}/switch returns uniform 404 WORKSPACE_NOT_FOUND for both absent
++     and unauthorized foreign workspaces (zero 404 vs 403 enumeration oracle).
++   - GET /workspaces/{ref}/issues/import-template.csv and POST /workspaces/{ref}/issues/export
++     enforce caller.workspace_id + explicit role_bindings membership with uniform 404.
++3. Environment & Mode Compatibility Parity: standalone and production ASGI parity across
++   docs/stickies read endpoints, timing_floor, and workspace switching.
++4. Resource, Timing-Floor & Boundary Limits: verifies >=25ms timing_floor on read/switch routes,
++   feature-disabled guard on empty project trees, and atomic zero-mutation guarantees.
++"""
++
++from __future__ import annotations
++
++import time
++import uuid
++from typing import TYPE_CHECKING
++
++import httpx
++import pytest
++from sqlalchemy import select, text
++from sqlalchemy.exc import DBAPIError
++from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
++
++from database.models import Doc, ObjectRecord
++from database.session import RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.app import create_app
++from kanban.auth.sessions.cookies import SESSION_COOKIE_NAME
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
++from kanban.auth.sessions.resolver import SessionCookieResolver
++from kanban.auth.sessions.service import SessionService
++from kanban.security.keys import KeyMaterial
++from kanban.security.ratelimit.decorator import build_rate_limiter
++from kanban.services import docs as docs_svc
++from kanban.settings import Settings
++from kanban.tests.security.helpers import create_project, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _test_key_material() -> KeyMaterial:
++    """Create deterministic test KeyMaterial for SessionService."""
++    return KeyMaterial(
++        master_kek=b"k" * 32,
++        master_kek_kid="kek-test",
++        auth_pepper=b"p" * 32,
++        session_hmac_key=b"s" * 32,
++    )
++
++
++async def _seed_foreign_workspace(
++    session: AsyncSession, slug_prefix: str = "forws"
++) -> tuple[uuid.UUID, str]:
++    """Create a secondary workspace and member user directly via seed session."""
++    ws_id = uuid.uuid4()
++    slug = f"{slug_prefix}-{ws_id.hex[:8]}"
++    user_id = uuid.uuid4()
++    await session.execute(
++        text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, :name)"),
++        {"id": ws_id, "slug": slug, "name": f"Foreign WS {slug}"},
++    )
++    await session.execute(
++        text(
++            "SELECT register_object("
++            "  'user'::object_kind, :ws_id, NULL, :ckey, 'Foreign User', :u_id, :u_id"
++            ")"
++        ),
++        {"ws_id": ws_id, "ckey": f"usr-{user_id.hex[:10]}", "u_id": user_id},
++    )
++    await session.execute(
++        text(
++            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
++            "VALUES (:id, 'USER', :ws_id, 'Foreign User', 'ACTIVE')"
++        ),
++        {"id": user_id, "ws_id": ws_id},
++    )
++    await session.execute(
++        text(
++            "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
++            "VALUES (:id, 'user', 'USER', :ws_id, :email)"
++        ),
++        {"id": user_id, "ws_id": ws_id, "email": f"{slug}@example.com"},
++    )
++    await session.execute(
++        text(
++            "INSERT INTO role_bindings "
++            "(id, workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:id, :ws_id, :p_id, 'WORKSPACE_ADMIN', 'workspace', NULL)"
++        ),
++        {"id": uuid.uuid4(), "ws_id": ws_id, "p_id": user_id},
++    )
++    await session.commit()
++    return ws_id, slug
++
++
++async def _count_project_docs(
++    session: AsyncSession, workspace_id: uuid.UUID, project_id: uuid.UUID
++) -> int:
++    """Count Doc rows persisted for a given project."""
++    rows = (
++        (
++            await session.execute(
++                select(Doc.id).where(Doc.workspace_id == workspace_id, Doc.project_id == project_id)
++            )
++        )
++        .scalars()
++        .all()
++    )
++    return len(rows)
++
++
++async def test_sec_domain_008_authorized_happy_path_docs_switch_template(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: Legitimate docs/stickies reads, template download, and workspace switch succeed."""
++    admin = await make_user("dom8_happy_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("dom8_happy_member", workspace_role="WORKSPACE_MEMBER")
++    proj_id = await make_project(
++        "D8H", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    client = as_principal(member)
++
++    # Empty project doc trees return 200 [] cleanly before any write
++    assert (await client.get("/api/v1/projects/D8H/docs/tree")).json() == []
++    assert (await client.get("/api/v1/docs/D8H/tree")).json() == []
++
++    # Authorized write on POST /docs/D8H/pages auto-creates root doc and returns 201
++    p_create = await client.post(
++        "/api/v1/docs/D8H/pages",
++        json={"title": "Onboarding", "body_markdown": "# Welcome"},
++    )
++    assert p_create.status_code == 201, p_create.text
++    doc_id = p_create.json()["doc_id"]
++
++    # Doc and tree reads succeed with ETag + page hierarchy + canonical key resolution
++    d_get = await client.get(f"/api/v1/docs/{doc_id}")
++    assert d_get.status_code == 200
++    assert d_get.headers["etag"]
++    doc_ckey = d_get.json()["canonical_key"]
++    assert (
++        await client.get(f"/api/v1/docs/{doc_id}", headers={"If-None-Match": d_get.headers["etag"]})
++    ).status_code == 304
++    assert (await client.get(f"/api/v1/pages/{doc_ckey}")).status_code == 200
++    d_list = await client.get(f"/api/v1/docs?project={proj_id}")
++    assert d_list.status_code == 200
++    assert any(d["id"] == doc_id for d in d_list.json())
++    tree = await client.get("/api/v1/docs/D8H/tree")
++    assert tree.status_code == 200
++    assert [n["title"] for n in tree.json()] == ["Onboarding"]
++
++    # Sticky create & GET (200 + 304) + list work identically
++    s_create = await client.post(
++        "/api/v1/projects/D8H/stickies",
++        json={"body_markdown": "Note body", "color_token": "amber"},
++    )
++    assert s_create.status_code == 201
++    sticky_id = s_create.json()["id"]
++    s_etag = s_create.headers["etag"]
++    assert (await client.get(f"/api/v1/stickies/{sticky_id}")).status_code == 200
++    assert (
++        await client.get(f"/api/v1/stickies/{sticky_id}", headers={"If-None-Match": s_etag})
++    ).status_code == 304
++    assert (await client.get("/api/v1/stickies")).status_code == 200
++    assert (await client.get("/api/v1/projects/D8H/stickies")).status_code == 200
++
++    # Workspace import-template succeeds for active workspace member (by ID and slug)
++    tmpl = await client.get(f"/api/v1/workspaces/{member.workspace_id}/issues/import-template.csv")
++    assert tmpl.status_code == 200
++    assert "text/csv" in tmpl.headers["content-type"]
++
++    empty_doc = await client.post(
++        "/api/v1/docs", json={"title": "Empty Root", "project_id": str(proj_id)}
++    )
++    assert empty_doc.status_code == 201
++    assert (
++        await client.get(f"/api/v1/pages/{empty_doc.json()['canonical_key']}")
++    ).status_code == 404
++    assert (
++        await as_principal(admin).delete(f"/api/v1/docs/{empty_doc.json()['id']}")
++    ).status_code == 200
++
++    # Authorized workspace switch (200) via real session service ASGI app
++    foreign_ws, _ = await _seed_foreign_workspace(api_env.seed, "swok")
++    srv_admin = await make_user("dom8_srv_adm", workspace_role="SERVER_ADMIN")
++    (sw,) = await _post_workspace_switches(pg_worker_db, api_env.seed, srv_admin, 2, [foreign_ws])
++    assert sw.status_code == 200, sw.text
++    assert sw.json()["status"] == "switched"
++
++
++async def _post_workspace_switches(
++    pg_worker_db: AsyncEngine,
++    seed: AsyncSession,
++    user: SeededUser,
++    aal_level: int,
++    target_ws_ids: list[uuid.UUID],
++) -> list[httpx.Response]:
++    """Send POST /workspaces/{id}/switch requests using a real SessionService ASGI app."""
++    db_name = pg_worker_db.url.database or "kanban_test_master"
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=os_host_dir(), user="kanban_app")
++    )
++    try:
++        km = _test_key_material()
++        session_svc = SessionService(km.session_hmac_key)
++        factory = RLSSessionFactory(app_engine)
++        app = create_app(
++            Settings(
++                deployment_mode="standalone",
++                standalone_cleartext_hosts=frozenset({"testserver"}),
++            )
++        )
++        app.state.key_material = km
++        app.state.session_factory = factory
++        app.state.session_service = session_svc
++        app.state.rate_limiter = build_rate_limiter(engine=app_engine)
++        app.state.principal_resolver = SessionCookieResolver(session_svc, factory)
++        async with seed.begin_nested():
++            issued = await session_svc.create_after_login(
++                seed,
++                principal_id=user.id,
++                workspace_id=user.workspace_id,
++                remember_me=False,
++                aal_level=aal_level,
++            )
++        await seed.commit()
++        async with httpx.AsyncClient(
++            transport=httpx.ASGITransport(app=app),
++            base_url="http://testserver",
++            cookies={SESSION_COOKIE_NAME: issued.cookie_val, CSRF_COOKIE_NAME: issued.csrf_token},
++            headers={CSRF_HEADER_NAME: issued.csrf_token},
++        ) as sw_client:
++            return [
++                await sw_client.post(f"/api/v1/workspaces/{tid}/switch") for tid in target_ws_ids
++            ]
++    finally:
++        await app_engine.dispose()
++
++
++def os_host_dir() -> str:
++    """Return configured Unix socket host directory for PG worker connections."""
++    import os  # noqa: PLC0415
++
++    return os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++
++
++async def test_sec_domain_008_exploit_closure_get_mutation_and_cross_tenant_oracles(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Close GET doc auto-creation, switch 403/404 oracle, and template enumeration."""
++    admin = await make_user("dom8_sec_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("dom8_sec_viewer")
++    unbound = await make_user("dom8_sec_unbound", workspace_role=None)
++    member = await make_user("dom8_sec_member", workspace_role="WORKSPACE_MEMBER")
++
++    proj_id = await make_project("D8S", created_by=admin, roles={viewer: "VIEWER"})
++    viewer_client = as_principal(viewer)
++
++    # 1. Read-only VIEWER on GET /docs/{proj}, /docs/{proj}/tree, and writes -> 0 docs created
++    assert (await viewer_client.get("/api/v1/docs/D8S")).status_code == 404
++    assert (await viewer_client.get(f"/api/v1/docs/{proj_id}")).status_code == 404
++    tree_by_key = await viewer_client.get("/api/v1/docs/D8S/tree")
++    assert tree_by_key.status_code == 200
++    assert tree_by_key.json() == []
++    tree_by_id = await viewer_client.get(f"/api/v1/docs/{proj_id}/tree")
++    assert tree_by_id.status_code == 200
++    assert tree_by_id.json() == []
++
++    # Read-only VIEWER write attempts on fresh project also fail closed with zero DB writes
++    assert (
++        await viewer_client.patch(
++            "/api/v1/docs/D8S", json={"title": "Hack"}, headers={"If-Match": "*"}
++        )
++    ).status_code == 404
++    assert (await viewer_client.delete("/api/v1/docs/D8S")).status_code == 404
++    assert (
++        await viewer_client.post(
++            "/api/v1/docs/D8S/pages",
++            json={"title": "Viewer Mutation", "body_markdown": "No"},
++        )
++    ).status_code == 403
++    assert await _count_project_docs(api_env.seed, api_env.workspace_id, proj_id) == 0
++
++    # 2. Cross-tenant template & export access returns uniform 404 WORKSPACE_NOT_FOUND
++    foreign_ws_id, foreign_slug = await _seed_foreign_workspace(api_env.seed, "fsec")
++    missing_ws_id = uuid.uuid4()
++    member_client = as_principal(member)
++
++    r_tmpl_foreign_id = await member_client.get(
++        f"/api/v1/workspaces/{foreign_ws_id}/issues/import-template.csv"
++    )
++    r_tmpl_foreign_slug = await member_client.get(
++        f"/api/v1/workspaces/{foreign_slug}/issues/import-template.csv"
++    )
++    r_tmpl_absent = await member_client.get(
++        f"/api/v1/workspaces/{missing_ws_id}/issues/import-template.csv"
++    )
++    for resp in (r_tmpl_foreign_id, r_tmpl_foreign_slug, r_tmpl_absent):
++        assert resp.status_code == 404
++        assert resp.json()["code"] == "WORKSPACE_NOT_FOUND"
++        assert resp.json()["detail"] == "Workspace not found."
++
++    # Principal with NO role_bindings in their own workspace fails closed with uniform 404
++    unbound_client = as_principal(unbound)
++    r_tmpl_unbound = await unbound_client.get(
++        f"/api/v1/workspaces/{unbound.workspace_id}/issues/import-template.csv"
++    )
++    assert r_tmpl_unbound.status_code == 404
++    assert r_tmpl_unbound.json()["code"] == "WORKSPACE_NOT_FOUND"
++
++    r_exp_foreign = await member_client.post(
++        f"/api/v1/workspaces/{foreign_ws_id}/issues/export",
++        json={"format": "csv"},
++    )
++    assert r_exp_foreign.status_code == 404
++    assert r_exp_foreign.json()["detail"] == "Workspace not found."
++
++    # 3. POST /workspaces/{id}/switch returns identical 404 WORKSPACE_NOT_FOUND for absent & foreign
++    r_sw_foreign, r_sw_absent = await _post_workspace_switches(
++        pg_worker_db, api_env.seed, member, 1, [foreign_ws_id, missing_ws_id]
++    )
++    assert r_sw_foreign.status_code == 404
++    assert r_sw_absent.status_code == 404
++    assert r_sw_foreign.json()["code"] == r_sw_absent.json()["code"] == "WORKSPACE_NOT_FOUND"
++    assert r_sw_foreign.json()["detail"] == r_sw_absent.json()["detail"] == "Workspace not found."
++
++
++async def test_sec_domain_008_mode_parity_and_timing_floor_coverage(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Case 3: Standalone and production ASGI parity with timing_floor across read endpoints."""
++    admin = await make_user("dom8_mode_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("dom8_mode_viewer")
++    proj_id = await make_project(
++        "D8M", created_by=admin, roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"}
++    )
++    foreign_ws_id, _ = await _seed_foreign_workspace(api_env.seed, "fmode")
++
++    class _StaticResolver:
++        def __init__(self, principal: PrincipalContext) -> None:
++            self.principal = principal
++
++        async def resolve(self, request: object) -> PrincipalContext:
++            del request
++            return self.principal
++
++    db_name = pg_worker_db.url.database or "kanban_test_master"
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=os_host_dir(), user="kanban_app")
++    )
++    try:
++        for mode in ("standalone", "production"):
++            settings = Settings(
++                deployment_mode=mode,
++                public_base_url="https://kanban.example",
++                standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "testserver"}),
++            )
++            app = create_app(settings)
++            app.state.session_factory = RLSSessionFactory(app_engine)
++            app.state.rate_limiter = build_rate_limiter(engine=app_engine)
++            sid = uuid.uuid4()
++            app.state.principal_resolver = _StaticResolver(
++                PrincipalContext(
++                    principal_id=viewer.id,
++                    workspace_id=viewer.workspace_id,
++                    token_scopes=("session",),
++                    session_id=sid,
++                )
++            )
++            csrf = generate_csrf_token(sid, b"\x00" * 32)
++            async with httpx.AsyncClient(
++                transport=httpx.ASGITransport(app=app),
++                base_url="http://testserver",
++                headers={CSRF_HEADER_NAME: csrf},
++                cookies={CSRF_COOKIE_NAME: csrf},
++            ) as client:
++                for path in (
++                    "/api/v1/docs",
++                    "/api/v1/docs/D8M/tree",
++                    "/api/v1/projects/D8M/docs/tree",
++                    f"/api/v1/stickies/{uuid.uuid4()}",
++                    "/api/v1/stickies",
++                    "/api/v1/projects/D8M/stickies",
++                ):
++                    t0 = time.monotonic()
++                    resp = await client.get(path)
++                    elapsed_ms = (time.monotonic() - t0) * 1000.0
++                    assert resp.status_code in (200, 404)
++                    assert elapsed_ms >= 18.0, (
++                        f"{mode} GET {path} completed too fast: {elapsed_ms:.2f}ms"
++                    )
++
++                t0_sw = time.monotonic()
++                sw_resp = await client.post(f"/api/v1/workspaces/{foreign_ws_id}/switch")
++                assert sw_resp.status_code == 404
++                assert (time.monotonic() - t0_sw) * 1000.0 >= 18.0
++
++        assert await _count_project_docs(api_env.seed, api_env.workspace_id, proj_id) == 0
++    finally:
++        await app_engine.dispose()
++
++
++async def test_sec_domain_008_boundaries_rls_rollback_and_feature_toggles(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: Feature toggle guard on empty project tree, nonexistent refs, and RLS safety."""
++    admin = await make_user("dom8_bnd_admin", workspace_role="WORKSPACE_ADMIN")
++    viewer = await make_user("dom8_bnd_viewer")
++    proj_id = await create_project(
++        api_env.seed,
++        api_env.workspace_id,
++        identifier="D8B",
++        name="Boundary Project",
++        created_by_id=admin.id,
++    )
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO role_bindings "
++            "(id, workspace_id, principal_id, role, scope_type, project_id) "
++            "VALUES (:id, :ws, :pid, 'VIEWER', 'project', :proj)"
++        ),
++        {"id": uuid.uuid4(), "ws": api_env.workspace_id, "pid": viewer.id, "proj": proj_id},
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    # Disable project_docs feature override on D8B
++    await api_env.seed.execute(
++        text(
++            "UPDATE projects SET feature_overrides_json = CAST(:overrides AS jsonb) WHERE id = :pid"
++        ),
++        {"overrides": '{"project_docs": false}', "pid": proj_id},
++    )
++    await api_env.seed.commit()
++
++    viewer_client = as_principal(viewer)
++    r_disabled = await viewer_client.get("/api/v1/docs/D8B/tree")
++    assert r_disabled.status_code == 404
++    assert r_disabled.json()["code"] == "FEATURE_DISABLED"
++
++    r_missing = await viewer_client.get("/api/v1/docs/NONEXISTENT_REF/tree")
++    assert r_missing.status_code == 404
++    r_missing_doc = await viewer_client.get("/api/v1/docs/NONEXISTENT_REF")
++    assert r_missing_doc.status_code == 404
++
++    # Re-enable project_docs and ensure GET tree still stays read-only
++    await api_env.seed.execute(
++        text("UPDATE projects SET feature_overrides_json = '{}' WHERE id = :pid"),
++        {"pid": proj_id},
++    )
++    await api_env.seed.commit()
++
++    r_ok = await viewer_client.get("/api/v1/docs/D8B/tree")
++    assert r_ok.status_code == 200
++    assert r_ok.json() == []
++    objs = (
++        (
++            await api_env.seed.execute(
++                select(ObjectRecord.id).where(
++                    ObjectRecord.project_id == proj_id,
++                    ObjectRecord.object_type == "doc",
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert objs == []
++    _assert_docs_internal_boundaries()
++
++
++def _assert_docs_internal_boundaries() -> None:
++    """Exercise remaining internal helper edge branches in kanban.services.docs."""
++    assert docs_svc._clean_body("clean body") == "clean body"  # noqa: SLF001
++    assert docs_svc._extract_ancestor_uuids(None) == []  # noqa: SLF001
++    bad_label = "p" + ("z" * 32)
++    assert docs_svc._extract_ancestor_uuids(f"doc.{bad_label}.pother.pend") == []  # noqa: SLF001
++    assert docs_svc._format_etag(None) == '""'  # noqa: SLF001
++
++    p1 = uuid.uuid4()
++    missing_id = uuid.uuid4()
++    sibs = [(p1, "b0")]
++    assert isinstance(docs_svc._compute_new_sort_rank(sibs, missing_id, None), str)  # noqa: SLF001
++    assert isinstance(docs_svc._compute_new_sort_rank(sibs, None, missing_id), str)  # noqa: SLF001
++    assert isinstance(docs_svc._compute_new_sort_rank(sibs, None, p1), str)  # noqa: SLF001
++
++    mismatch_err = DBAPIError("UPDATE pages", {}, RuntimeError("PAGE_PARENT_DOC_MISMATCH"))
++    with pytest.raises(ProblemException) as exc_m:
++        docs_svc._handle_page_db_error(mismatch_err)  # noqa: SLF001
++    assert exc_m.value.code == "PAGE_PARENT_DOC_MISMATCH"
++
++    unknown_err = DBAPIError("UPDATE pages", {}, RuntimeError("OTHER_ERROR"))
++    with pytest.raises(DBAPIError):
++        docs_svc._handle_page_db_error(unknown_err)  # noqa: SLF001
+diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
+index 365209c5..d1f74c18 100644
+--- a/kanban/tests/api/test_workspaces_api.py
++++ b/kanban/tests/api/test_workspaces_api.py
+@@ -384,7 +384,7 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
+         assert resp_404.status_code == 404
+         assert "WORKSPACE_NOT_FOUND" in resp_404.text
+ 
+-        # 3. Regular member without membership in ws2_id tries to switch -> 403
++        # 3. Regular member without membership in ws2_id tries to switch -> uniform 404
+         client.cookies.clear()
+         _, member_csrf = await _login_and_elevate(
+             client, session_service, db_session, member_id, ws_id, aal_level=1
+@@ -393,8 +393,8 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
+             f"/api/v1/workspaces/{ws2_id}/switch",
+             headers={CSRF_HEADER_NAME: member_csrf},
+         )
+-        assert resp_forbidden.status_code == 403
+-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp_forbidden.text
++        assert resp_forbidden.status_code == 404
++        assert "WORKSPACE_NOT_FOUND" in resp_forbidden.text
+ 
+ 
+ @pytest.mark.asyncio
+@@ -591,7 +591,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
+         )
+         assert resp_not_found.status_code == 404
+ 
+-        # 6. Forbidden switch: regular member without access to private workspace -> 403
++        # 6. Unauthorized switch: regular member without access to private workspace -> uniform 404
+         _, _, member_id = await _setup_workspace_and_principals(db_session)
+         client.cookies.clear()
+         _, member_csrf = await _login_and_elevate(
+@@ -601,7 +601,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
+             f"/api/v1/workspaces/{ws_direct}/switch",
+             headers={CSRF_HEADER_NAME: member_csrf},
+         )
+-        assert resp_forbidden.status_code == 403
++        assert resp_forbidden.status_code == 404
+ 
+ 
+ @pytest.mark.asyncio
+@@ -660,7 +660,7 @@ async def test_case_6_coverage_direct_switch_and_fallback_cookies(
+             f"/api/v1/workspaces/{ws_other}/switch",
+             headers={CSRF_HEADER_NAME: agent_csrf},
+         )
+-        assert resp_switch_no_email.status_code == 403
++        assert resp_switch_no_email.status_code == 404
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/kanban/tests/security/test_workspace_switch_isolation.py b/kanban/tests/security/test_workspace_switch_isolation.py
+index 95600dd5..886e7271 100644
+--- a/kanban/tests/security/test_workspace_switch_isolation.py
++++ b/kanban/tests/security/test_workspace_switch_isolation.py
+@@ -225,8 +225,8 @@ async def test_unverified_matching_email_cross_tenant_switch_rejected(
+             f"/api/v1/workspaces/{ws2_id}/switch",
+             headers={CSRF_HEADER_NAME: csrf_token},
+         )
+-        assert resp.status_code == 403
+-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp.text
++        assert resp.status_code == 404
++        assert "WORKSPACE_NOT_FOUND" in resp.text
+ 
+ 
+ @pytest.mark.asyncio
+@@ -293,18 +293,18 @@ async def test_non_admin_with_admin_email_cannot_elevate_server_admin(
+         _, csrf_token = await _login_and_elevate(
+             client, session_service, db_session, attacker_id, ws_attacker, aal_level=1
+         )
+-        # Attacker cannot switch into target workspace
++        # Attacker cannot switch into target workspace (uniform 404 oracle prevention)
+         resp = await client.post(
+             f"/api/v1/workspaces/{ws_target}/switch",
+             headers={CSRF_HEADER_NAME: csrf_token},
+         )
+-        assert resp.status_code == 403
+-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp.text
++        assert resp.status_code == 404
++        assert "WORKSPACE_NOT_FOUND" in resp.text
+ 
+         # Attacker cannot switch into admin's workspace
+         resp_admin_ws = await client.post(
+             f"/api/v1/workspaces/{ws1_id}/switch",
+             headers={CSRF_HEADER_NAME: csrf_token},
+         )
+-        assert resp_admin_ws.status_code == 403
+-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp_admin_ws.text
++        assert resp_admin_ws.status_code == 404
++        assert "WORKSPACE_NOT_FOUND" in resp_admin_ws.text

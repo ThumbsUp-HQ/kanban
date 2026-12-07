@@ -257,7 +257,7 @@ async def download_project_import_template(
 )
 async def download_workspace_import_template(
     workspace_ref: str,
-    _caller: Caller,
+    caller: Caller,
     session: Session,
 ) -> Response:
     """Return generic RFC 4180 CSV template for importing issues into workspace."""
@@ -269,12 +269,28 @@ async def download_workspace_import_template(
             {"ident": workspace_ref},
         )
         ws_row = ws_res.mappings().one_or_none()
-        if not ws_row:
+        if not ws_row or ws_row["id"] != caller.workspace_id:
             raise ProblemException(
                 code="WORKSPACE_NOT_FOUND",
                 status=status.HTTP_404_NOT_FOUND,
                 title="Workspace Not Found",
-                detail=f"Workspace '{workspace_ref}' not found.",
+                detail="Workspace not found.",
+            )
+
+        member_check = await session.execute(
+            text(
+                "SELECT 1 FROM role_bindings "
+                "WHERE workspace_id = :ws_id AND principal_id = :pid "
+                "LIMIT 1"
+            ),
+            {"ws_id": ws_row["id"], "pid": caller.principal_id},
+        )
+        if member_check.scalar_one_or_none() is None:
+            raise ProblemException(
+                code="WORKSPACE_NOT_FOUND",
+                status=status.HTTP_404_NOT_FOUND,
+                title="Workspace Not Found",
+                detail="Workspace not found.",
             )
 
         template_csv = generate_issue_import_template(
@@ -522,12 +538,12 @@ async def export_workspace_issues(
             {"ident": workspace_ref},
         )
         ws_row = ws_res.mappings().one_or_none()
-        if not ws_row:
+        if not ws_row or ws_row["id"] != caller.workspace_id:
             raise ProblemException(
                 code="WORKSPACE_NOT_FOUND",
                 status=status.HTTP_404_NOT_FOUND,
                 title="Workspace Not Found",
-                detail=f"Workspace '{workspace_ref}' not found.",
+                detail="Workspace not found.",
             )
 
         ws_id = ws_row["id"]

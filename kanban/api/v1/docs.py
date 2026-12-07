@@ -44,7 +44,8 @@ async def list_docs(
     project: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[DocSummaryResponse]:
     """List documents visible to the caller filtered by workspace and optional project."""
-    return await svc.list_docs(session, caller, project_id=project)
+    async with timing_floor(floor_ms=25.0):
+        return await svc.list_docs(session, caller, project_id=project)
 
 
 @router.post("/docs", status_code=201, response_model=DocResponse, summary="Create a document")
@@ -68,8 +69,8 @@ async def get_doc_tree(
     session: Session,
 ) -> list[PageTreeNode]:
     """Retrieve full hierarchical page tree with restricted ancestor masking."""
-    await svc.get_doc(session, caller, doc_ref)
-    return await svc.get_doc_tree(session, caller, doc_ref)
+    async with timing_floor(floor_ms=25.0):
+        return await svc.get_doc_tree(session, caller, doc_ref)
 
 
 @router.get(
@@ -117,13 +118,14 @@ async def get_project_docs_tree(
     session: Session,
 ) -> list[PageTreeNode]:
     """Retrieve full hierarchical page tree for a project."""
-    project = await get_project_or_404(session, caller, project_ref)
-    docs = await svc.list_docs(session, caller, project_id=project.id)
-    tree: list[PageTreeNode] = []
-    for d in docs:
-        sub = await svc.get_doc_tree(session, caller, str(d.id))
-        tree.extend(sub)
-    return tree
+    async with timing_floor(floor_ms=25.0):
+        project = await get_project_or_404(session, caller, project_ref)
+        docs = await svc.list_docs(session, caller, project_id=project.id)
+        tree: list[PageTreeNode] = []
+        for d in docs:
+            sub = await svc.get_doc_tree(session, caller, str(d.id))
+            tree.extend(sub)
+        return tree
 
 
 @router.post(
@@ -160,7 +162,6 @@ async def create_page(
     response: Response,
 ) -> PageResponse:
     """Create a hierarchical page within a document."""
-    await svc.get_doc(session, caller, doc_ref)
     result, etag = await svc.create_page(session, caller, doc_ref, body)
     response.headers["ETag"] = etag
     response.headers["Location"] = f"/api/v1/pages/{result.canonical_key}"
