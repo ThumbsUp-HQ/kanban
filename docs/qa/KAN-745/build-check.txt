@@ -1,0 +1,39 @@
+$ uv run ruff check .
+All checks passed!
+EXIT_CODE=0
+$ uv run ruff format --check .
+3588 files already formatted
+EXIT_CODE=0
+$ uv run mypy
+Success: no issues found in 1537 source files
+EXIT_CODE=0
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1348 files, 5339 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (64 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT_CODE=0
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT_CODE=0
+$ uv run kanban-ctl db check-migrations --static-only
+OK: All 102 migrations valid. Single head: p6_39_mcp_api_keys_personal_rls
+EXIT_CODE=0
