@@ -460,6 +460,13 @@ async def test_scoped_resolution_disambiguates(
 ) -> None:
     """Constraining resolution via workspace query param or header returns exact workspace issue."""
     seed = await _seed_multi_workspace_fixtures(committed_db_session)
+    await committed_db_session.execute(
+        text(
+            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id) "
+            "VALUES (:ws, :p, 'SERVER_ADMIN', 'server', NULL)"
+        ),
+        {"ws": seed["ws_prod_id"], "p": seed["user_id"]},
+    )
     await committed_db_session.commit()
     session_factory = RLSSessionFactory(pg_worker_db)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import inspect
-import uuid
+import uuid  # noqa: TC003  # Required at runtime for FastAPI endpoint signature analysis
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.session import RLSContext
@@ -27,7 +26,12 @@ from kanban.agents.schemas import (
     AgentDefinitionResponse,
 )
 from kanban.agents.service import AgentDefinitionService
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import (
+    PrincipalContext,
+    get_principal,
+    get_rls_session,
+    resolve_scoped_workspace_id,
+)
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.auth.mfa.policy import require_admin_aal2
@@ -131,36 +135,6 @@ async def _open_overridden_session(
             await handle.__aexit__(None, None, None)
 
 
-async def _resolve_target_workspace_id(
-    request: Request,
-    principal: PrincipalContext,
-    session_factory: RLSSessionFactory,
-) -> uuid.UUID:
-    target_ws_id = principal.workspace_id
-    scope_ws = request.headers.get("x-kb-scope-workspace")
-    if not scope_ws:
-        return target_ws_id
-
-    scope_ws_clean = scope_ws.strip()
-    try:
-        return uuid.UUID(scope_ws_clean)
-    except ValueError:
-        lookup_ctx = RLSContext(
-            principal_id=principal.principal_id,
-            workspace_id=uuid.UUID(int=0),
-            token_scopes=("auth",),
-            aal_level=1,
-        )
-        async with session_factory.session(lookup_ctx) as lookup_session:
-            res_ws = (
-                await lookup_session.execute(
-                    text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-                    {"ident": scope_ws_clean},
-                )
-            ).scalar_one_or_none()
-            return res_ws or target_ws_id
-
-
 @asynccontextmanager
 async def _open_rls_session(
     request: Request,
@@ -178,17 +152,7 @@ async def _open_rls_session(
         msg = "RLS session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    target_ws_id = await _resolve_target_workspace_id(request, principal, session_factory)
-    if (
-        principal.credential_boundary is not None
-        and not principal.credential_boundary.allows_workspace(target_ws_id)
-    ):
-        raise ProblemException(
-            code="CREDENTIAL_SCOPE_VIOLATION",
-            status=403,
-            title="Credential Scope Violation",
-            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
-        )
+    target_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
 
     rls_ctx = _build_rls_context(principal, target_ws_id)
     async with session_factory.session(rls_ctx) as session:

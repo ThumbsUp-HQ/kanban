@@ -1,0 +1,45 @@
+=== New KAN-789 Tests (-q -W error) ===
+.......                                                                  [100%]
+7 passed in 4.73s
+
+=== Database & Kanban Regression Tests (-q) ===
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+....................................................                     [100%]
+=============================== warnings summary ===============================
+kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
+kanban/tests/auth/test_sessions.py::test_case_9_security_logout
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+kanban/tests/auth/test_sessions.py::test_case_9_security_logout
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/kanban/api/deps.py:334: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("principal_context", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/kanban/api/deps.py:335: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("actor_channel", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+196 passed, 7 warnings in 91.93s (0:01:31)
+
+=== Coverage Report (Touched Files) ===
+Name                                         Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------------
+database/tests/test_sec_dbrls_009.py           140      0      0      0   100%
+kanban/api/deps.py                             165      2     60      2    98%   60, 258
+kanban/auth/sessions/resolver.py               118      5     42      7    92%   147, 150, 153, 156, 161->164, 197->199, 200
+kanban/tests/api/test_sec_dbrls_009_api.py     116      0      8      0   100%
+kanban/webhooks/outbound_dispatcher.py         139      6     32      3    95%   147-151, 160->164, 177, 254-256
+----------------------------------------------------------------------------------------
+TOTAL                                          678     13    142     12    97%

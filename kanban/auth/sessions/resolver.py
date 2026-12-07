@@ -23,6 +23,8 @@ from kanban.auth.sessions.cookies import (
 from kanban.security.boundary import CredentialBoundary
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from database.session import RLSSessionFactory
     from kanban.auth.sessions.service import SessionService
 
@@ -30,6 +32,57 @@ __all__ = [
     "SessionCookieResolver",
     "require_full_session",
 ]
+
+
+async def _resolve_subject_workspace(
+    async_session: AsyncSession,
+    request: Request,
+    principal_id: uuid.UUID,
+    intro_workspace_id: uuid.UUID | None,
+) -> uuid.UUID:
+    """Resolve subject token workspace ID cleanly without trusting cross-tenant headers."""
+    from sqlalchemy import text  # noqa: PLC0415
+
+    ws_id: uuid.UUID | None = intro_workspace_id
+    scope_ws = request.headers.get("x-kb-scope-workspace")
+    if scope_ws and ws_id is None:
+        scope_ws_clean = scope_ws.strip()
+        target_ws: uuid.UUID | None = None
+        try:
+            target_ws = uuid.UUID(scope_ws_clean)
+        except ValueError:
+            resolved_ws = (
+                await async_session.execute(
+                    text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                    {"ident": scope_ws_clean},
+                )
+            ).scalar_one_or_none()
+            if isinstance(resolved_ws, uuid.UUID):
+                target_ws = resolved_ws
+        if target_ws is not None:
+            allowed = bool(
+                (
+                    await async_session.execute(
+                        text("SELECT kb_auth_can_access_workspace(:pid, :target_ws)"),
+                        {"pid": principal_id, "target_ws": target_ws},
+                    )
+                ).scalar_one()
+            )
+            if not allowed:
+                raise ProblemException(
+                    code="INSUFFICIENT_CAPABILITY",
+                    status=403,
+                    title="Workspace Access Denied",
+                    detail=f"Principal does not have access to workspace '{target_ws}'.",
+                )
+            ws_id = target_ws
+
+    if ws_id is None or ws_id == uuid.UUID(int=0):
+        def_ws = (
+            await async_session.execute(text("SELECT get_default_workspace_id()"))
+        ).scalar_one_or_none()
+        ws_id = def_ws if isinstance(def_ws, uuid.UUID) else uuid.UUID(int=0)
+    return ws_id
 
 
 class SessionCookieResolver:
@@ -146,8 +199,6 @@ class SessionCookieResolver:
         if not raw_token:
             return None
 
-        from sqlalchemy import text  # noqa: PLC0415
-
         from kanban.security.mcp_keys import introspect_subject_token  # noqa: PLC0415
 
         anon_ctx = RLSContext(
@@ -160,30 +211,12 @@ class SessionCookieResolver:
             intro = await introspect_subject_token(async_session, raw_token)
             if not intro.active or intro.principal_id is None:
                 return None
-            scope_ws = request.headers.get("x-kb-scope-workspace")
-            if scope_ws:
-                scope_ws_clean = scope_ws.strip()
-                target_ws: uuid.UUID | None = None
-                try:
-                    target_ws = uuid.UUID(scope_ws_clean)
-                except ValueError:
-                    resolved_ws = (
-                        await async_session.execute(
-                            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-                            {"ident": scope_ws_clean},
-                        )
-                    ).scalar_one_or_none()
-                    if isinstance(resolved_ws, uuid.UUID):
-                        target_ws = resolved_ws
-                ws_id = target_ws if target_ws is not None else intro.workspace_id
-            else:
-                ws_id = intro.workspace_id
-
-            if ws_id is None or ws_id == uuid.UUID(int=0):
-                def_ws = (
-                    await async_session.execute(text("SELECT get_default_workspace_id()"))
-                ).scalar_one_or_none()
-                ws_id = def_ws if def_ws is not None else uuid.UUID(int=0)
+            ws_id = await _resolve_subject_workspace(
+                async_session,
+                request,
+                intro.principal_id,
+                intro.workspace_id,
+            )
 
         is_ephemeral = (
             intro.token_kind == "ephemeral"  # noqa: S105

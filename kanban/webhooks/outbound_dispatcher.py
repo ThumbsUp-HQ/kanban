@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from database.models.webhooks import WebhookDelivery, WebhookSubscription
 from database.session import RLSContext, RLSSessionFactory
@@ -161,45 +161,64 @@ class OutboundWebhookDispatcher:
             session_factory = RLSSessionFactory(self._engine)
             self._session_factory = session_factory
 
-        ctx = RLSContext(
+        actor_ctx = RLSContext(
             principal_id=uuid.UUID(int=0),
             workspace_id=envelope.workspace_id,
             token_scopes=("system", "webhook"),
         )
-        async with session_factory.session(ctx) as session:
-            stmt = select(WebhookSubscription).where(
-                WebhookSubscription.workspace_id == envelope.workspace_id,
-                WebhookSubscription.is_active.is_(True),
+        async with session_factory.session(actor_ctx) as actor_session:
+            actors_res = await actor_session.execute(
+                text("SELECT list_webhook_dispatch_actors(:ws_id)"),
+                {"ws_id": envelope.workspace_id},
             )
-            res = await session.execute(stmt)
-            subs = list(res.scalars().all())
+            actors = [row[0] for row in actors_res.all() if row[0] is not None]
 
-            matching_subs = [
-                s
-                for s in subs
-                if (s.project_id is None or s.project_id == envelope.project_id)
-                and self._matches_topic(s.events, envelope.topic)
-            ]
+        if not actors:
+            return []
 
-            deliveries: list[WebhookDelivery] = []
-            for sub in matching_subs:
-                delivery_id = uuid.uuid4()
-                delivery = WebhookDelivery(
-                    id=delivery_id,
-                    workspace_id=sub.workspace_id,
-                    subscription_id=sub.id,
-                    event_id=envelope.id,
-                    event_topic=envelope.topic,
-                    payload_json=dict(envelope.payload),
-                    attempt_count=0,
-                    status="pending",
+        deliveries: list[WebhookDelivery] = []
+        seen_sub_ids: set[uuid.UUID] = set()
+        for actor_id in actors:
+            ctx = RLSContext(
+                principal_id=actor_id,
+                workspace_id=envelope.workspace_id,
+                token_scopes=("system", "webhook"),
+            )
+            async with session_factory.session(ctx) as session:
+                stmt = select(WebhookSubscription).where(
+                    WebhookSubscription.workspace_id == envelope.workspace_id,
+                    WebhookSubscription.is_active.is_(True),
                 )
-                session.add(delivery)
-                await session.flush()
-                await self.execute_delivery(session, delivery, sub)
-                deliveries.append(delivery)
+                res = await session.execute(stmt)
+                subs = list(res.scalars().all())
 
-            return deliveries
+                matching_subs = [
+                    s
+                    for s in subs
+                    if s.id not in seen_sub_ids
+                    and (s.project_id is None or s.project_id == envelope.project_id)
+                    and self._matches_topic(s.events, envelope.topic)
+                ]
+
+                for sub in matching_subs:
+                    seen_sub_ids.add(sub.id)
+                    delivery_id = uuid.uuid4()
+                    delivery = WebhookDelivery(
+                        id=delivery_id,
+                        workspace_id=sub.workspace_id,
+                        subscription_id=sub.id,
+                        event_id=envelope.id,
+                        event_topic=envelope.topic,
+                        payload_json=dict(envelope.payload),
+                        attempt_count=0,
+                        status="pending",
+                    )
+                    session.add(delivery)
+                    await session.flush()
+                    await self.execute_delivery(session, delivery, sub)
+                    deliveries.append(delivery)
+
+        return deliveries
 
     async def execute_delivery(
         self,

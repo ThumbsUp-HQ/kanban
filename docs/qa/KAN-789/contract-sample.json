@@ -1,0 +1,48 @@
+{
+  "ticket": "KAN-789",
+  "finding_id": "SEC-DBRLS-009",
+  "cwe": "CWE-639",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "description": "SERVER_ADMIN (AAL2) querying Workspace B workspace-scoped default hooks via X-KB-Scope-Workspace slug succeeds with HTTP 200.",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/default-workflow-hooks?scope_kind=workspace&workspace_id=<ws_b_id>",
+      "headers": {
+        "X-KB-Scope-Workspace": "victim-ws-<slug>"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": [
+        {
+          "scope_kind": "workspace",
+          "workspace_id": "<ws_b_id>",
+          "name": "Victim Hook",
+          "to_state_name": "Done",
+          "hook_kind": "builtin"
+        }
+      ]
+    }
+  },
+  "rejected_hostile_input": {
+    "description": "WORKSPACE_ADMIN in Workspace A targeting Workspace B webhooks via X-KB-Scope-Workspace UUID or slug is rejected before RLS session binding.",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/webhooks/<sub_b_id>",
+      "headers": {
+        "X-KB-Scope-Workspace": "victim-ws-<slug>"
+      }
+    },
+    "response": {
+      "status": 403,
+      "body": {
+        "type": "about:blank",
+        "title": "Workspace Access Denied",
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY",
+        "detail": "Principal does not have access to workspace '<ws_b_id>'."
+      }
+    }
+  }
+}
