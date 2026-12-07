@@ -248,7 +248,10 @@ class LdapAuthService:
                 finally:
                     await user_client.unbind()
 
-                # Step 3: Compute mapped group names and check access policies
+                # Step 3: Compute mapped group names and check access policies.
+                # SECURITY (SEC-AUTH-005): Match admin_groups/user_groups strictly against
+                # RFC 4514 normalized full DNs or explicitly mapped canonical group names from
+                # group_dn_map; never split memberOf DNs on commas to extract arbitrary CN= values.
                 canonical_map = {
                     normalize_dn(k): v.strip() for k, v in group_dn_map.items() if k.strip()
                 }
@@ -256,29 +259,24 @@ class LdapAuthService:
                 matched_group_names = sorted(
                     {canonical_map[d] for d in user_norm_dns if d in canonical_map}
                 )
+                matched_group_names_lower = {g.lower() for g in matched_group_names if g}
 
-                all_user_group_identifiers = (
-                    set(matched_group_names) | set(member_of_dns) | user_norm_dns
-                )
-                for d in member_of_dns:
-                    for part in d.split(","):
-                        if part.strip().upper().startswith("CN="):
-                            all_user_group_identifiers.add(part.strip()[3:].strip())
+                def _matches_ldap_group(configured_group: str) -> bool:
+                    cleaned_group = configured_group.strip()
+                    if not cleaned_group:
+                        return False
+                    if cleaned_group.lower() in matched_group_names_lower:
+                        return True
+                    return normalize_dn(cleaned_group) in user_norm_dns
 
                 is_admin_member = (
-                    any(
-                        any(grp.lower() == ag.strip().lower() for grp in all_user_group_identifiers)
-                        for ag in config.admin_groups
-                    )
+                    any(_matches_ldap_group(ag) for ag in config.admin_groups)
                     if config.admin_groups
                     else False
                 )
 
                 is_user_member = (
-                    any(
-                        any(grp.lower() == ug.strip().lower() for grp in all_user_group_identifiers)
-                        for ug in config.user_groups
-                    )
+                    any(_matches_ldap_group(ug) for ug in config.user_groups)
                     if config.user_groups
                     else False
                 )
@@ -293,7 +291,9 @@ class LdapAuthService:
                         detail="User does not belong to an authorized directory group",
                     )
 
-                assertion_groups = list(matched_group_names)
+                assertion_groups = [
+                    g for g in matched_group_names if g.strip().upper() != "SERVER_ADMIN"
+                ]
                 if is_admin_member:
                     assertion_groups.append("SERVER_ADMIN")
 

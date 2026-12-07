@@ -325,16 +325,26 @@ def test_evaluate_card_access_edge_cases() -> None:
     assert admin is False
 
     # Lines 86-94: admin_allowlist and user_allowlist candidate matching
-    # Matches email prefix
+    # Verified full email matches admin_allowlist (domain-stripped local-part must NOT match)
     card_oidc_admin = {
         "public_config": {
-            "admin_allowlist": ["alice"],
-            "user_allowlist": ["bob"],
+            "admin_allowlist": ["alice@corp.example.test"],
+            "user_allowlist": ["bob@corp.example.test"],
         }
     }
     allowed, admin = _evaluate_card_access(card_oidc_admin, assertion)
     assert allowed is True
     assert admin is True
+
+    card_oidc_local_part_blocked = {
+        "public_config": {
+            "admin_allowlist": ["alice"],
+            "user_allowlist": ["bob"],
+        }
+    }
+    allowed, admin = _evaluate_card_access(card_oidc_local_part_blocked, assertion)
+    assert allowed is False
+    assert admin is False
 
     # Matches subject in user_allowlist
     card_oidc_user = {
@@ -347,7 +357,7 @@ def test_evaluate_card_access_edge_cases() -> None:
     assert allowed is True
     assert admin is False
 
-    # Matches display_name in admin_allowlist
+    # Spoofed/mutable display_name MUST NOT match admin_allowlist (SEC-AUTH-005)
     card_oidc_disp = {
         "public_config": {
             "admin_allowlist": ["Alice Smith"],
@@ -355,8 +365,8 @@ def test_evaluate_card_access_edge_cases() -> None:
         }
     }
     allowed, admin = _evaluate_card_access(card_oidc_disp, assertion)
-    assert allowed is True
-    assert admin is True
+    assert allowed is False
+    assert admin is False
 
     # Allowlist configured but no candidate matches -> False, False (Line 94)
     card_oidc_none = {
@@ -855,7 +865,7 @@ def test_evaluate_card_access_missing_fields() -> None:
         groups=(),
     )
     is_allowed3, is_admin3 = _evaluate_card_access(card_row, assertion_dn)
-    assert is_allowed3 is True
+    assert is_allowed3 is False
     assert is_admin3 is False
 
 

@@ -1,0 +1,324 @@
+diff --git a/kanban/auth/identity_service.py b/kanban/auth/identity_service.py
+index ab4df16b..4883096e 100644
+--- a/kanban/auth/identity_service.py
++++ b/kanban/auth/identity_service.py
+@@ -16,6 +16,7 @@ from kanban.api.problems import ProblemException
+ from kanban.api.v1.auth_oidc import get_oidc_flow
+ from kanban.auth.cards.repository import get_for_login
+ from kanban.auth.identity import ExternalIdentityAssertion, ResolvedLogin
++from kanban.auth.ldap.escape import normalize_dn
+ from kanban.auth.ldap.router import get_ldap_service
+ from kanban.security.keys import KeyMaterialError
+ from kanban.services.activity import ActivityEventType, record_activity
+@@ -38,7 +39,116 @@ __all__ = [
+ ]
+ 
+ 
+-def _evaluate_card_access(  # noqa: C901, PLR0911
++_TUPLE_PAIR_LEN = 2
++
++
++def _matches_subject_entry(entry: str, subj: str, card_issuer: str) -> bool:
++    """Match an immutable subject or (issuer, subject) entry against assertion subject."""
++    if not subj:
++        return False
++
++    lowered = entry.lower()
++    if lowered.startswith(("http://", "https://")):
++        for sep in ("|", "#"):
++            if sep in entry:
++                iss_part, _, sub_part = entry.partition(sep)
++                return bool(
++                    card_issuer
++                    and iss_part.strip().rstrip("/").lower() == card_issuer
++                    and sub_part.strip() == subj
++                )
++
++    if lowered.startswith("sub:"):
++        return entry[4:].strip() == subj
++
++    if "@" not in entry and "@" not in subj:
++        return entry == subj
++
++    return False
++
++
++def _matches_allowlist_entry(
++    raw_entry: object,
++    assertion: ExternalIdentityAssertion,
++    card_issuer: str,
++) -> bool:
++    """Match an allowlist entry strictly against verified full email or immutable subject ID.
++
++    SECURITY (SEC-AUTH-005): Never matches mutable display_name, unverified email addresses,
++    domain-stripped email local-parts, or crafted subject strings containing '@' against raw
++    email entries.
++    """
++    if isinstance(raw_entry, (tuple, list)) and len(raw_entry) == _TUPLE_PAIR_LEN:
++        entry_iss = str(raw_entry[0]).strip().rstrip("/").lower()
++        entry_sub = str(raw_entry[1]).strip()
++        return bool(
++            card_issuer
++            and entry_iss
++            and entry_sub
++            and entry_iss == card_issuer
++            and assertion.subject.strip() == entry_sub
++        )
++
++    if not isinstance(raw_entry, str):
++        return False
++    entry = raw_entry.strip()
++    if not entry:
++        return False
++
++    if (
++        assertion.email
++        and assertion.email_verified is True
++        and "@" in assertion.email
++        and entry.lower() == assertion.email.strip().lower()
++    ):
++        return True
++
++    return _matches_subject_entry(entry, (assertion.subject or "").strip(), card_issuer)
++
++
++def _evaluate_ldap_group_access(
++    pub_cfg: Mapping[str, Any],
++    assertion: ExternalIdentityAssertion,
++    provider_kind: str,
++) -> tuple[bool, bool] | None:
++    """Evaluate LDAP group access rules when applicable, or return None to defer to allowlists."""
++    access_mode = pub_cfg.get("access_mode", "any_user")
++    admin_groups: list[object] = pub_cfg.get("admin_groups") or []
++    user_groups: list[object] = pub_cfg.get("user_groups") or []
++
++    if provider_kind not in ("LDAP", "") or not (admin_groups or user_groups):
++        return None
++
++    matched_groups_lower = {
++        g.strip().lower()
++        for g in assertion.groups
++        if g.strip() and g.strip().upper() != "SERVER_ADMIN"
++    }
++    in_ldap_admin = any(
++        isinstance(ag, str)
++        and ag.strip()
++        and (ag.strip().lower() in matched_groups_lower or normalize_dn(ag) in matched_groups_lower)
++        for ag in admin_groups
++    )
++    in_ldap_user = any(
++        isinstance(ug, str)
++        and ug.strip()
++        and (ug.strip().lower() in matched_groups_lower or normalize_dn(ug) in matched_groups_lower)
++        for ug in user_groups
++    )
++
++    if in_ldap_admin or (
++        provider_kind == "LDAP" and bool(admin_groups) and "SERVER_ADMIN" in assertion.groups
++    ):
++        return True, True
++    if in_ldap_user:
++        return True, False
++    if access_mode == "group_restricted":
++        return False, False
++    return None
++
++
++def _evaluate_card_access(
+     card_row: RowMapping | Mapping[str, Any] | None,
+     assertion: ExternalIdentityAssertion,
+ ) -> tuple[bool, bool]:
+@@ -50,45 +160,30 @@ def _evaluate_card_access(  # noqa: C901, PLR0911
+     if not isinstance(pub_cfg, dict):
+         pub_cfg = {}
+ 
+-    # LDAP Group policy
+-    access_mode = pub_cfg.get("access_mode", "any_user")
+-    admin_groups: list[str] = pub_cfg.get("admin_groups") or []
+-    user_groups: list[str] = pub_cfg.get("user_groups") or []
++    provider_kind = (
++        str(card_row.get("provider_kind") or "").strip().upper() if hasattr(card_row, "get") else ""
++    )
+ 
+-    assertion_groups_lower = {g.strip().lower() for g in assertion.groups}
+-    in_ldap_admin = any(ag.strip().lower() in assertion_groups_lower for ag in admin_groups)
+-    in_ldap_user = any(ug.strip().lower() in assertion_groups_lower for ug in user_groups)
+-
+-    if in_ldap_admin:
+-        return True, True
+-    if in_ldap_user:
+-        return True, False
+-    if access_mode == "group_restricted" and (admin_groups or user_groups):
+-        return False, False
++    ldap_decision = _evaluate_ldap_group_access(pub_cfg, assertion, provider_kind)
++    if ldap_decision is not None:
++        return ldap_decision
+ 
+     # OIDC/OAuth allowlist policy
+-    admin_allowlist: list[str] = pub_cfg.get("admin_allowlist") or []
+-    user_allowlist: list[str] = pub_cfg.get("user_allowlist") or []
++    admin_allowlist: list[Any] = pub_cfg.get("admin_allowlist") or []
++    user_allowlist: list[Any] = pub_cfg.get("user_allowlist") or []
+ 
+-    is_admin = "SERVER_ADMIN" in assertion.groups
++    # Never trust raw 'SERVER_ADMIN' group claims from external OIDC/OAuth IdPs.
++    admin_groups = pub_cfg.get("admin_groups") or []
++    is_ldap_admin = (
++        provider_kind == "LDAP" and bool(admin_groups) and "SERVER_ADMIN" in assertion.groups
++    )
+     if not admin_allowlist and not user_allowlist:
+-        return True, is_admin
+-
+-    user_candidates: set[str] = set()
+-    if assertion.email:
+-        user_candidates.add(assertion.email.lower())
+-        user_candidates.add(assertion.email.split("@")[0].lower())
+-    if assertion.subject:
+-        user_candidates.add(assertion.subject.lower())
+-    if assertion.display_name:
+-        user_candidates.add(assertion.display_name.lower())
+-
+-    in_admin = any(ag.strip().lower() in user_candidates for ag in admin_allowlist)
+-    in_user = any(ug.strip().lower() in user_candidates for ug in user_allowlist)
++        return True, is_ldap_admin
+ 
+-    if in_admin:
++    card_issuer = str(pub_cfg.get("issuer") or "").strip().rstrip("/").lower()
++    if any(_matches_allowlist_entry(ag, assertion, card_issuer) for ag in admin_allowlist):
+         return True, True
+-    if in_user:
++    if any(_matches_allowlist_entry(ug, assertion, card_issuer) for ug in user_allowlist):
+         return True, False
+ 
+     return False, False
+diff --git a/kanban/auth/ldap/service.py b/kanban/auth/ldap/service.py
+index cfa15b44..c03b2f87 100644
+--- a/kanban/auth/ldap/service.py
++++ b/kanban/auth/ldap/service.py
+@@ -248,7 +248,10 @@ class LdapAuthService:
+                 finally:
+                     await user_client.unbind()
+ 
+-                # Step 3: Compute mapped group names and check access policies
++                # Step 3: Compute mapped group names and check access policies.
++                # SECURITY (SEC-AUTH-005): Match admin_groups/user_groups strictly against
++                # RFC 4514 normalized full DNs or explicitly mapped canonical group names from
++                # group_dn_map; never split memberOf DNs on commas to extract arbitrary CN= values.
+                 canonical_map = {
+                     normalize_dn(k): v.strip() for k, v in group_dn_map.items() if k.strip()
+                 }
+@@ -256,29 +259,24 @@ class LdapAuthService:
+                 matched_group_names = sorted(
+                     {canonical_map[d] for d in user_norm_dns if d in canonical_map}
+                 )
++                matched_group_names_lower = {g.lower() for g in matched_group_names if g}
+ 
+-                all_user_group_identifiers = (
+-                    set(matched_group_names) | set(member_of_dns) | user_norm_dns
+-                )
+-                for d in member_of_dns:
+-                    for part in d.split(","):
+-                        if part.strip().upper().startswith("CN="):
+-                            all_user_group_identifiers.add(part.strip()[3:].strip())
++                def _matches_ldap_group(configured_group: str) -> bool:
++                    cleaned_group = configured_group.strip()
++                    if not cleaned_group:
++                        return False
++                    if cleaned_group.lower() in matched_group_names_lower:
++                        return True
++                    return normalize_dn(cleaned_group) in user_norm_dns
+ 
+                 is_admin_member = (
+-                    any(
+-                        any(grp.lower() == ag.strip().lower() for grp in all_user_group_identifiers)
+-                        for ag in config.admin_groups
+-                    )
++                    any(_matches_ldap_group(ag) for ag in config.admin_groups)
+                     if config.admin_groups
+                     else False
+                 )
+ 
+                 is_user_member = (
+-                    any(
+-                        any(grp.lower() == ug.strip().lower() for grp in all_user_group_identifiers)
+-                        for ug in config.user_groups
+-                    )
++                    any(_matches_ldap_group(ug) for ug in config.user_groups)
+                     if config.user_groups
+                     else False
+                 )
+@@ -293,7 +291,9 @@ class LdapAuthService:
+                         detail="User does not belong to an authorized directory group",
+                     )
+ 
+-                assertion_groups = list(matched_group_names)
++                assertion_groups = [
++                    g for g in matched_group_names if g.strip().upper() != "SERVER_ADMIN"
++                ]
+                 if is_admin_member:
+                     assertion_groups.append("SERVER_ADMIN")
+ 
+diff --git a/kanban/tests/auth/test_kan27_targeted_coverage.py b/kanban/tests/auth/test_kan27_targeted_coverage.py
+index ab583a8a..74cc785f 100644
+--- a/kanban/tests/auth/test_kan27_targeted_coverage.py
++++ b/kanban/tests/auth/test_kan27_targeted_coverage.py
+@@ -325,17 +325,27 @@ def test_evaluate_card_access_edge_cases() -> None:
+     assert admin is False
+ 
+     # Lines 86-94: admin_allowlist and user_allowlist candidate matching
+-    # Matches email prefix
++    # Verified full email matches admin_allowlist (domain-stripped local-part must NOT match)
+     card_oidc_admin = {
+         "public_config": {
+-            "admin_allowlist": ["alice"],
+-            "user_allowlist": ["bob"],
++            "admin_allowlist": ["alice@corp.example.test"],
++            "user_allowlist": ["bob@corp.example.test"],
+         }
+     }
+     allowed, admin = _evaluate_card_access(card_oidc_admin, assertion)
+     assert allowed is True
+     assert admin is True
+ 
++    card_oidc_local_part_blocked = {
++        "public_config": {
++            "admin_allowlist": ["alice"],
++            "user_allowlist": ["bob"],
++        }
++    }
++    allowed, admin = _evaluate_card_access(card_oidc_local_part_blocked, assertion)
++    assert allowed is False
++    assert admin is False
++
+     # Matches subject in user_allowlist
+     card_oidc_user = {
+         "public_config": {
+@@ -347,7 +357,7 @@ def test_evaluate_card_access_edge_cases() -> None:
+     assert allowed is True
+     assert admin is False
+ 
+-    # Matches display_name in admin_allowlist
++    # Spoofed/mutable display_name MUST NOT match admin_allowlist (SEC-AUTH-005)
+     card_oidc_disp = {
+         "public_config": {
+             "admin_allowlist": ["Alice Smith"],
+@@ -355,8 +365,8 @@ def test_evaluate_card_access_edge_cases() -> None:
+         }
+     }
+     allowed, admin = _evaluate_card_access(card_oidc_disp, assertion)
+-    assert allowed is True
+-    assert admin is True
++    assert allowed is False
++    assert admin is False
+ 
+     # Allowlist configured but no candidate matches -> False, False (Line 94)
+     card_oidc_none = {
+@@ -855,7 +865,7 @@ def test_evaluate_card_access_missing_fields() -> None:
+         groups=(),
+     )
+     is_allowed3, is_admin3 = _evaluate_card_access(card_row, assertion_dn)
+-    assert is_allowed3 is True
++    assert is_allowed3 is False
+     assert is_admin3 is False
+ 
+ 
