@@ -40,6 +40,7 @@ from kanban.auth.oidc.discovery import (
 from kanban.auth.oidc.tokens import build_private_key_jwt, validate_id_token
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
+    extract_session_cookie,
 )
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.keys import derive_subkey
@@ -848,17 +849,23 @@ class OidcFlow:
                     build_clear_fallback_browser_binding_cookie(),
                 )
 
-        # If SessionService is configured, issue session & CSRF cookies
+        # If SessionService is configured, issue session & CSRF cookies honoring resolved AAL/MFA
         if self._session_service is not None:
             if hasattr(session, "info") and isinstance(session.info, dict):
                 session.info["rls_bound"] = True
+            existing_cookie = (
+                extract_session_cookie(request.headers.get("cookie"))
+                if request is not None
+                else None
+            )
             issued_session = await self._session_service.create_after_login(
                 session,
                 principal_id=resolved_login.principal_id,
                 workspace_id=resolved_login.workspace_id,
                 auth_card_id=card.id,
-                aal_level=2,
-                mfa_pending=False,
+                aal_level=resolved_login.aal_level,
+                mfa_pending=resolved_login.mfa_pending,
+                existing_cookie=existing_cookie,
                 remember_me=remember_me,
             )
             await session.commit()
