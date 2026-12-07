@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
@@ -14,10 +13,12 @@ from sqlalchemy import text
 from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
 
 from database.session import RLSContext
-from kanban.api.deps import PrincipalContext, get_principal
+from kanban.api.deps import PrincipalContext, get_principal, resolve_scoped_workspace_id
 from kanban.api.problems import ProblemException
 
 if TYPE_CHECKING:
+    import uuid
+
     from database.session import RLSSessionFactory
 
 AAL2_LEVEL: Final[int] = 2
@@ -275,19 +276,28 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
+    target_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
+
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
-        workspace_id=principal.workspace_id,
+        workspace_id=target_ws_id,
         token_scopes=principal.token_scopes,
         aal_level=cast("Literal[1, 2]", principal.aal_level),
+        agent_principal_id=principal.agent_principal_id,
+        ephemeral_project_id=principal.ephemeral_project_id,
+        credential_boundary=getattr(principal, "credential_boundary", None),
     )
 
     async with session_factory.session(rls_ctx) as db_session:
         admin_res = await db_session.execute(
             text(
-                "SELECT 1 FROM role_bindings "
-                "WHERE principal_id = :p_id "
-                "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+                "SELECT 1 "
+                "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
+                "   OR EXISTS ( "
+                "       SELECT 1 FROM role_bindings "
+                "       WHERE principal_id = :p_id "
+                "         AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+                "   ) "
                 "LIMIT 1"
             ),
             {"p_id": principal.principal_id},
@@ -357,7 +367,7 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
         )
         touch_ctx = RLSContext(
             principal_id=principal.principal_id,
-            workspace_id=principal.workspace_id,
+            workspace_id=target_ws_id,
             token_scopes=("session",),
             aal_level=aal_val,
         )
@@ -400,41 +410,8 @@ async def _resolve_admin_target_workspace(
     principal: PrincipalContext,
     session_factory: RLSSessionFactory,
 ) -> uuid.UUID:
-    """Resolve target workspace from X-KB-Scope-Workspace and enforce credential boundary."""
-    target_ws_id = principal.workspace_id
-    scope_ws = request.headers.get("x-kb-scope-workspace")
-    if scope_ws:
-        scope_ws_clean = scope_ws.strip()
-        try:
-            target_ws_id = uuid.UUID(scope_ws_clean)
-        except ValueError:
-            lookup_ctx = RLSContext(
-                principal_id=principal.principal_id,
-                workspace_id=uuid.UUID(int=0),
-                token_scopes=("auth",),
-                aal_level=1,
-            )
-            async with session_factory.session(lookup_ctx) as lookup_session:
-                res_ws = (
-                    await lookup_session.execute(
-                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-                        {"ident": scope_ws_clean},
-                    )
-                ).scalar_one_or_none()
-                if isinstance(res_ws, uuid.UUID):
-                    target_ws_id = res_ws
-
-    if (
-        principal.credential_boundary is not None
-        and not principal.credential_boundary.allows_workspace(target_ws_id)
-    ):
-        raise ProblemException(
-            code="CREDENTIAL_SCOPE_VIOLATION",
-            status=403,
-            title="Credential Scope Violation",
-            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
-        )
-    return target_ws_id
+    """Resolve target workspace from X-KB-Scope-Workspace via shared membership check."""
+    return await resolve_scoped_workspace_id(request, principal, session_factory)
 
 
 async def _require_admin_roles_aal2(

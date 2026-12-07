@@ -839,7 +839,9 @@ async def test_aal2_policy_coverage_edges() -> None:  # noqa: PLR0915
         aal_level=2,
         session_id=None,
         is_mcp_credential=True,
-        credential_boundary=CredentialBoundary(surface="admin", has_aal2_provenance=True),
+        credential_boundary=CredentialBoundary(
+            scope_tier="global", surface="admin", has_aal2_provenance=True
+        ),
     )
     mcp_out = await require_admin_aal2(req, mcp_admin_ok)
     assert mcp_out.aal_level == 2

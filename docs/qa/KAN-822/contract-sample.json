@@ -1,0 +1,28 @@
+{
+  "ticket": "KAN-822",
+  "title": "[SEC-AUTH-007][HIGH] Unvalidated X-KB-Scope-Workspace Header on Cookie Sessions Creates Cross-Workspace Admin Split-Brain with require_admin_aal2",
+  "base_commit": "e0efb1f0",
+  "contracts": {
+    "resolve_scoped_workspace_id": {
+      "location": "kanban/api/deps.py",
+      "header": "X-KB-Scope-Workspace",
+      "max_raw_bytes": 256,
+      "max_clean_chars": 128,
+      "control_char_rejection": "400 VALIDATION_FAILED (ord < 0x20 or ord == 0x7F)",
+      "boundary_enforcement": "403 CREDENTIAL_SCOPE_VIOLATION via CredentialBoundary.allows_workspace",
+      "membership_enforcement": "403 INSUFFICIENT_CAPABILITY via kb_auth_can_access_workspace(principal_id, target_ws_id)"
+    },
+    "require_admin_aal2": {
+      "location": "kanban/auth/mfa/policy.py",
+      "target_workspace_resolution": "resolve_scoped_workspace_id(request, principal, session_factory)",
+      "rls_context_binding": "workspace_id = target_ws_id",
+      "role_query": "app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) OR EXISTS (SELECT 1 FROM role_bindings in target_ws_id)",
+      "split_brain_rejection": "403 FORBIDDEN when principal lacks SERVER_ADMIN and holds no admin role_binding in target_ws_id",
+      "non_member_rejection": "403 INSUFFICIENT_CAPABILITY"
+    },
+    "_resolve_admin_target_workspace": {
+      "location": "kanban/auth/mfa/policy.py",
+      "delegation": "Delegates exclusively to resolve_scoped_workspace_id(request, principal, session_factory)"
+    }
+  }
+}

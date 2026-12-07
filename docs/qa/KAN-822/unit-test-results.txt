@@ -1,0 +1,38 @@
+=== Target suite (-W error) ===
+....                                                                     [100%]
+4 passed in 2.99s
+EXIT=0
+
+=== Auth, API & Security Regression (-W error) ===
+...............................................                          [100%]
+47 passed in 12.68s
+EXIT=0
+
+=== Full Branch + Statement Coverage (>=95% per touched module) ===
+........................................................                 [100%]
+=============================== warnings summary ===============================
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/kanban/api/deps.py:370: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("principal_context", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+kanban/tests/media_proxy/test_kan583_media_proxy.py::test_kan583_settings_and_deps_branch_parity
+  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/kanban/api/deps.py:371: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    session.info.pop("actor_channel", None)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+kanban/api/deps.py                        183      1     68      1    99%   62
+kanban/auth/mfa/policy.py                 183      1     82      7    97%   62->64, 145->229, 185->187, 188->229, 209, 211->229, 401->403
+kanban/tests/api/test_sec_auth_007.py     249      0     24      0   100%
+-----------------------------------------------------------------------------------
+TOTAL                                     615      2    174      8    99%
+56 passed, 2 warnings in 27.09s
+EXIT=0
