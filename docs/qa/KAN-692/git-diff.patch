@@ -1,0 +1,1666 @@
+diff --git a/database/migrations/sql/p6_38_shred_confirmation_tokens.down.sql b/database/migrations/sql/p6_38_shred_confirmation_tokens.down.sql
+new file mode 100644
+index 00000000..2c6d7d59
+--- /dev/null
++++ b/database/migrations/sql/p6_38_shred_confirmation_tokens.down.sql
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++DROP TABLE IF EXISTS shred_confirmation_tokens CASCADE;
+diff --git a/database/migrations/sql/p6_38_shred_confirmation_tokens.up.sql b/database/migrations/sql/p6_38_shred_confirmation_tokens.up.sql
+new file mode 100644
+index 00000000..ebe563c1
+--- /dev/null
++++ b/database/migrations/sql/p6_38_shred_confirmation_tokens.up.sql
+@@ -0,0 +1,62 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++CREATE TABLE IF NOT EXISTS shred_confirmation_tokens (
++    id UUID PRIMARY KEY DEFAULT uuidv7(),
++    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
++    token_sha256 BYTEA NOT NULL UNIQUE CHECK (octet_length(token_sha256) = 32),
++    caller_principal_id UUID NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
++    target_type TEXT NOT NULL CHECK (
++        target_type IN ('activity_id', 'object_id', 'subject_principal_id')
++    ),
++    target_id UUID NOT NULL,
++    records_matched INTEGER NOT NULL CHECK (records_matched >= 0),
++    records_to_shred INTEGER NOT NULL CHECK (records_to_shred >= 0),
++    blast_hash TEXT NOT NULL CHECK (char_length(blast_hash) = 64),
++    confirm_phrase TEXT NOT NULL,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    expires_at TIMESTAMPTZ NOT NULL,
++    consumed_at TIMESTAMPTZ NULL,
++    CHECK (expires_at <= created_at + interval '300 seconds')
++);
++
++CREATE INDEX IF NOT EXISTS idx_shred_confirmation_tokens_lookup
++    ON shred_confirmation_tokens (token_sha256)
++    WHERE consumed_at IS NULL;
++
++CREATE INDEX IF NOT EXISTS idx_shred_confirmation_tokens_workspace_id
++    ON shred_confirmation_tokens (workspace_id);
++
++ALTER TABLE shred_confirmation_tokens OWNER TO kanban_migrator;
++ALTER TABLE shred_confirmation_tokens ENABLE ROW LEVEL SECURITY;
++ALTER TABLE shred_confirmation_tokens FORCE ROW LEVEL SECURITY;
++
++CREATE POLICY shred_confirmation_tokens_select_rls ON shred_confirmation_tokens
++    FOR SELECT USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++    );
++
++CREATE POLICY shred_confirmation_tokens_insert_rls ON shred_confirmation_tokens
++    FOR INSERT WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++    );
++
++CREATE POLICY shred_confirmation_tokens_update_rls ON shred_confirmation_tokens
++    FOR UPDATE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++    ) WITH CHECK (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++    );
++
++CREATE POLICY shred_confirmation_tokens_delete_rls ON shred_confirmation_tokens
++    FOR DELETE USING (
++        workspace_id = app_current_workspace_id()
++        AND app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++    );
++
++GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE shred_confirmation_tokens TO kanban_app;
++GRANT SELECT ON TABLE shred_confirmation_tokens TO app_rls_reader;
+diff --git a/database/migrations/versions/p6_38_shred_confirmation_tokens.py b/database/migrations/versions/p6_38_shred_confirmation_tokens.py
+new file mode 100644
+index 00000000..7c5878f7
+--- /dev/null
++++ b/database/migrations/versions/p6_38_shred_confirmation_tokens.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
++
++Revision ID: p6_38_shred_confirmation_tokens
++Revises: p6_37_user_project_order
++Create Date: 2026-12-07 17:13:47.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_38_shred_confirmation_tokens"
++down_revision: str | None = "p6_37_user_project_order"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_38_shred_confirmation_tokens migration."""
++    execute_sql_file("p6_38_shred_confirmation_tokens.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_38_shred_confirmation_tokens migration."""
++    execute_sql_file("p6_38_shred_confirmation_tokens.down.sql")
+diff --git a/database/models/__init__.py b/database/models/__init__.py
+index 693c759a..0ff5869b 100644
+--- a/database/models/__init__.py
++++ b/database/models/__init__.py
+@@ -96,6 +96,7 @@ from database.models.ratelimit import RateLimitBucket
+ from database.models.remote_runner import RemoteRunner, RemoteRunnerEnrollmentToken
+ from database.models.repo_binding import CommitAttestation, ProjectRepoBinding
+ from database.models.report_template import ReportTemplate
++from database.models.shred_token import ShredConfirmationTokenRecord
+ from database.models.spine import (
+     InvalidObjectLinkAudit,
+     LinkTypeMatrix,
+@@ -206,6 +207,7 @@ __all__ = [
+     "ScmArtifact",
+     "ScmWebhookDelivery",
+     "SetupClaimToken",
++    "ShredConfirmationTokenRecord",
+     "Sticky",
+     "TotpFactor",
+     "User",
+diff --git a/database/models/shred_token.py b/database/models/shred_token.py
+new file mode 100644
+index 00000000..242142b2
+--- /dev/null
++++ b/database/models/shred_token.py
+@@ -0,0 +1,117 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""SQLAlchemy 2.0 ORM model for audit crypto-shred confirmation tokens (SEC-RBAC-002)."""
++
++from __future__ import annotations
++
++import uuid  # noqa: TC003
++from datetime import datetime  # noqa: TC003
++
++from sqlalchemy import (
++    CheckConstraint,
++    DateTime,
++    ForeignKey,
++    Index,
++    Integer,
++    LargeBinary,
++    String,
++    text,
++)
++from sqlalchemy.orm import Mapped, mapped_column
++
++from database.models.base import Base
++
++
++class ShredConfirmationTokenRecord(Base):
++    """Single-use PostgreSQL confirmation token for two-stage audit crypto-shredding."""
++
++    __tablename__ = "shred_confirmation_tokens"
++    __table_args__ = (
++        CheckConstraint(
++            "octet_length(token_sha256) = 32",
++            name="shred_confirmation_tokens_token_sha256_check",
++        ),
++        CheckConstraint(
++            "target_type IN ('activity_id', 'object_id', 'subject_principal_id')",
++            name="shred_confirmation_tokens_target_type_check",
++        ),
++        CheckConstraint(
++            "records_matched >= 0",
++            name="shred_confirmation_tokens_records_matched_check",
++        ),
++        CheckConstraint(
++            "records_to_shred >= 0",
++            name="shred_confirmation_tokens_records_to_shred_check",
++        ),
++        CheckConstraint(
++            "char_length(blast_hash) = 64",
++            name="shred_confirmation_tokens_blast_hash_check",
++        ),
++        CheckConstraint(
++            "expires_at <= created_at + interval '300 seconds'",
++            name="shred_confirmation_tokens_expires_check",
++        ),
++        Index(
++            "idx_shred_confirmation_tokens_lookup",
++            "token_sha256",
++            postgresql_where=text("consumed_at IS NULL"),
++        ),
++        Index(
++            "idx_shred_confirmation_tokens_workspace_id",
++            "workspace_id",
++        ),
++    )
++
++    id: Mapped[uuid.UUID] = mapped_column(
++        primary_key=True,
++        server_default=text("uuidv7()"),
++    )
++    workspace_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("workspaces.id", ondelete="CASCADE"),
++        nullable=False,
++    )
++    token_sha256: Mapped[bytes] = mapped_column(
++        LargeBinary(32),
++        unique=True,
++        nullable=False,
++    )
++    caller_principal_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("principals.id", ondelete="CASCADE"),
++        nullable=False,
++    )
++    target_type: Mapped[str] = mapped_column(
++        String,
++        nullable=False,
++    )
++    target_id: Mapped[uuid.UUID] = mapped_column(
++        nullable=False,
++    )
++    records_matched: Mapped[int] = mapped_column(
++        Integer,
++        nullable=False,
++    )
++    records_to_shred: Mapped[int] = mapped_column(
++        Integer,
++        nullable=False,
++    )
++    blast_hash: Mapped[str] = mapped_column(
++        String(64),
++        nullable=False,
++    )
++    confirm_phrase: Mapped[str] = mapped_column(
++        String,
++        nullable=False,
++    )
++    created_at: Mapped[datetime] = mapped_column(
++        DateTime(timezone=True),
++        server_default=text("clock_timestamp()"),
++        nullable=False,
++    )
++    expires_at: Mapped[datetime] = mapped_column(
++        DateTime(timezone=True),
++        nullable=False,
++    )
++    consumed_at: Mapped[datetime | None] = mapped_column(
++        DateTime(timezone=True),
++        nullable=True,
++    )
+diff --git a/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py b/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py
+new file mode 100644
+index 00000000..04426b9c
+--- /dev/null
++++ b/database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py
+@@ -0,0 +1,24 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_38_shred_confirmation_tokens."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_38_shred_confirmation_tokens_migration_lifecycle() -> None:
++    """Verify p6_38_shred_confirmation_tokens upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_38_shred_confirmation_tokens")
++        assert prev_rev == "p6_37_user_project_order"
++
++        # 1. Upgrade to p6_38_shred_confirmation_tokens
++        await harness.upgrade("p6_38_shred_confirmation_tokens")
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_38_shred_confirmation_tokens")
+diff --git a/kanban/api/v1/admin/audit_shred.py b/kanban/api/v1/admin/audit_shred.py
+index 026ddbdc..1e7b62e6 100644
+--- a/kanban/api/v1/admin/audit_shred.py
++++ b/kanban/api/v1/admin/audit_shred.py
+@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from kanban.api.deps import PrincipalContext, get_rls_session
++from kanban.api.v1.admin.auth_cards import require_server_admin
+ from kanban.auth.mfa.policy import require_admin_aal2
+ from kanban.services.crypto_shred import (
+     execute_crypto_shred,
+@@ -28,9 +29,12 @@ __all__ = [
+     "router",
+ ]
+ 
+-router = APIRouter(tags=["admin-audit-shred"], dependencies=[Depends(require_admin_aal2)])
++router = APIRouter(
++    tags=["admin-audit-shred"],
++    dependencies=[Depends(require_admin_aal2), Depends(require_server_admin)],
++)
+ 
+-Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
++Caller = Annotated[PrincipalContext, Depends(require_server_admin)]
+ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+ 
+ 
+@@ -138,6 +142,9 @@ async def api_admin_audit_ledger_execute_shred(
+         confirmation_token=body.confirmation_token,
+         confirm_phrase=body.confirm_phrase,
+         reason=body.reason,
++        activity_id=body.activity_id,
++        object_id=body.object_id,
++        subject_principal_id=body.subject_principal_id,
+     )
+     return AuditShredExecuteOut(
+         status=res.status,
+diff --git a/kanban/services/crypto_shred.py b/kanban/services/crypto_shred.py
+index 2eb3a762..eb476122 100644
+--- a/kanban/services/crypto_shred.py
++++ b/kanban/services/crypto_shred.py
+@@ -5,16 +5,17 @@
+ from __future__ import annotations
+ 
+ import hashlib
++import hmac
+ import json
+ import secrets
+-import threading
+ from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Any, Final, Literal, cast
+ 
+-from sqlalchemy import func, select, update
++from sqlalchemy import select, text, update
+ 
+ from database.models.activity_key import ActivityRecordKey
++from database.models.shred_token import ShredConfirmationTokenRecord
+ from kanban.api.problems import ProblemException
+ from kanban.security.envelope import (
+     BLOB_VERSION,
+@@ -37,7 +38,6 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "DEFAULT_KEK_KID",
+-    "ShredConfirmationToken",
+     "ShredExecuteOut",
+     "ShredRequestOut",
+     "crypto_shred_keys_for_objects",
+@@ -45,7 +45,6 @@ __all__ = [
+     "request_crypto_shred",
+     "resolve_kek_provider",
+     "seal_activity_payload",
+-    "shred_token_store",
+     "unwrap_activity_payload",
+ ]
+ 
+@@ -57,6 +56,11 @@ _DEFAULT_KEK_FALLBACK: Final[StaticKekProvider] = StaticKekProvider(
+ )
+ 
+ _TOKEN_TTL_SECONDS: Final[int] = 300
++_REQUIRED_AAL: Final[int] = 2
++_REASON_MIN_LEN: Final[int] = 5
++_REASON_MAX_LEN: Final[int] = 500
++
++TargetType = Literal["activity_id", "object_id", "subject_principal_id"]
+ 
+ 
+ def resolve_kek_provider(
+@@ -152,107 +156,6 @@ def unwrap_activity_payload(
+         }
+ 
+ 
+-@dataclass(frozen=True)
+-class ShredConfirmationToken:
+-    """Single-use confirmation token for two-stage crypto-shredding."""
+-
+-    token: str
+-    workspace_id: uuid.UUID
+-    principal_id: uuid.UUID
+-    target_type: Literal["activity_id", "object_id", "subject_principal_id"]
+-    target_id: uuid.UUID
+-    records_matched: int
+-    blast_hash: str
+-    confirm_phrase: str
+-    expires_at: datetime
+-
+-
+-class ShredTokenStore:
+-    """Thread-safe in-memory store for single-use crypto-shred confirmation tokens."""
+-
+-    def __init__(self) -> None:
+-        """Initialize empty token registry."""
+-        self._tokens: dict[str, ShredConfirmationToken] = {}
+-        self._lock = threading.Lock()
+-
+-    def create_token(  # noqa: PLR0913
+-        self,
+-        *,
+-        workspace_id: uuid.UUID,
+-        principal_id: uuid.UUID,
+-        target_type: Literal["activity_id", "object_id", "subject_principal_id"],
+-        target_id: uuid.UUID,
+-        records_matched: int,
+-        blast_hash: str,
+-        confirm_phrase: str,
+-        ttl_seconds: int = _TOKEN_TTL_SECONDS,
+-    ) -> ShredConfirmationToken:
+-        """Generate and store a new confirmation token."""
+-        raw_token = f"kb_shred_{secrets.token_urlsafe(32)}"
+-        expires_at = datetime.now(UTC) + timedelta(seconds=ttl_seconds)
+-        entry = ShredConfirmationToken(
+-            token=raw_token,
+-            workspace_id=workspace_id,
+-            principal_id=principal_id,
+-            target_type=target_type,
+-            target_id=target_id,
+-            records_matched=records_matched,
+-            blast_hash=blast_hash,
+-            confirm_phrase=confirm_phrase,
+-            expires_at=expires_at,
+-        )
+-        with self._lock:
+-            self._tokens[raw_token] = entry
+-        return entry
+-
+-    def consume_token(
+-        self,
+-        token: str,
+-        confirm_phrase: str,
+-        caller: PrincipalContext,
+-    ) -> ShredConfirmationToken:
+-        """Validate and immediately consume a confirmation token (fail closed)."""
+-        with self._lock:
+-            entry = self._tokens.pop(token, None)
+-
+-        if entry is None:
+-            raise ProblemException(
+-                code="INVALID_CONFIRMATION_TOKEN",
+-                status=409,
+-                title="Invalid Confirmation Token",
+-                detail="Confirmation token is invalid, expired, or already consumed.",
+-            )
+-
+-        if datetime.now(UTC) > entry.expires_at:
+-            raise ProblemException(
+-                code="TOKEN_EXPIRED",
+-                status=409,
+-                title="Token Expired",
+-                detail="Confirmation token has expired; request a new shred token.",
+-            )
+-
+-        if entry.workspace_id != caller.workspace_id or entry.principal_id != caller.principal_id:
+-            raise ProblemException(
+-                code="TOKEN_CALLER_MISMATCH",
+-                status=403,
+-                title="Token Caller Mismatch",
+-                detail="Confirmation token does not belong to the invoking principal context.",
+-            )
+-
+-        if entry.confirm_phrase != confirm_phrase.strip():
+-            raise ProblemException(
+-                code="CONFIRM_PHRASE_MISMATCH",
+-                status=409,
+-                title="Confirmation Phrase Mismatch",
+-                detail=f"Expected confirm_phrase '{entry.confirm_phrase}', got '{confirm_phrase}'",
+-            )
+-
+-        return entry
+-
+-
+-shred_token_store = ShredTokenStore()
+-
+-
+ @dataclass(frozen=True)
+ class ShredRequestOut:
+     """Stage 1 response for crypto-shredding request."""
+@@ -280,22 +183,65 @@ class ShredExecuteOut:
+     shred_audit_id: str
+ 
+ 
+-async def request_crypto_shred(  # noqa: PLR0913
++async def _assert_server_admin(
+     session: AsyncSession,
+     caller: PrincipalContext,
++) -> None:
++    """Fail-closed service-layer guard enforcing AAL2 and SERVER_ADMIN role."""
++    if caller.aal_level < _REQUIRED_AAL:
++        raise ProblemException(
++            code="AAL2_REQUIRED",
++            status=403,
++            title="AAL2 Required",
++            detail="Audit ledger crypto-shredding requires AAL2 authentication.",
++        )
++    is_server_admin = bool(
++        (
++            await session.execute(
++                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
++            )
++        ).scalar_one()
++    )
++    if not is_server_admin:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Operation requires SERVER_ADMIN role.",
++        )
++
++
++def _validate_reason(reason: str) -> str:
++    """Validate audit shred reason bounds."""
++    clean = reason.strip()
++    if len(clean) < _REASON_MIN_LEN or len(clean) > _REASON_MAX_LEN:
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail=f"reason must be between {_REASON_MIN_LEN} and {_REASON_MAX_LEN} characters",
++        )
++    return reason
++
++
++def _extract_single_target(
++    activity_id: uuid.UUID | None,
++    object_id: uuid.UUID | None,
++    subject_principal_id: uuid.UUID | None,
+     *,
+-    activity_id: uuid.UUID | None = None,
+-    object_id: uuid.UUID | None = None,
+-    subject_principal_id: uuid.UUID | None = None,
+-    reason: str,
+-) -> ShredRequestOut:
+-    """Initiate Stage 1 of AAL2 two-stage crypto-shredding."""
+-    targets = [
++    allow_none: bool = False,
++) -> tuple[TargetType, uuid.UUID] | None:
++    """Extract at most one target selector or raise 422 INVALID_TARGET."""
++    targets: list[tuple[TargetType, uuid.UUID | None]] = [
+         ("activity_id", activity_id),
+         ("object_id", object_id),
+         ("subject_principal_id", subject_principal_id),
+     ]
+-    provided = [(name, val) for name, val in targets if val is not None]
++    provided: list[tuple[TargetType, uuid.UUID]] = [
++        (name, val) for name, val in targets if val is not None
++    ]
++    if allow_none and not provided:
++        return None
+     if len(provided) != 1:
+         msg = "Exactly one of activity_id, object_id, or subject_principal_id must be provided."
+         raise ProblemException(
+@@ -304,74 +250,254 @@ async def request_crypto_shred(  # noqa: PLR0913
+             title="Invalid Shred Target",
+             detail=msg,
+         )
++    return provided[0]
+ 
+-    target_name, target_id = provided[0]
+-    target_literal: Literal["activity_id", "object_id", "subject_principal_id"] = cast(
+-        "Literal['activity_id', 'object_id', 'subject_principal_id']", target_name
+-    )
+ 
+-    stmt = select(
+-        func.count(ActivityRecordKey.activity_id).label("total_matched"),
+-        func.count(ActivityRecordKey.activity_id)
+-        .filter(ActivityRecordKey.shredded_at.is_(None))
+-        .label("active_keys"),
+-    ).where(ActivityRecordKey.workspace_id == caller.workspace_id)
++def _compute_blast_hash(
++    *,
++    workspace_id: uuid.UUID,
++    target_type: TargetType,
++    target_id: uuid.UUID,
++    records_matched: int,
++    records_to_shred: int,
++) -> str:
++    """Compute SHA-256 digest binding workspace, target selector, and matched key counts."""
++    raw = f"{workspace_id}:{target_type}:{target_id}:{records_matched}:{records_to_shred}"
++    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
++
+ 
+-    if target_name == "activity_id":
++async def _query_blast_radius(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    target_type: TargetType,
++    target_id: uuid.UUID,
++    *,
++    for_update: bool,
++) -> tuple[int, int]:
++    """Count total matched and unshredded ActivityRecordKey rows, optionally locking FOR UPDATE."""
++    stmt = select(ActivityRecordKey.shredded_at).where(
++        ActivityRecordKey.workspace_id == workspace_id,
++    )
++    if target_type == "activity_id":
+         stmt = stmt.where(ActivityRecordKey.activity_id == target_id)
+-    elif target_name == "object_id":
++    elif target_type == "object_id":
+         stmt = stmt.where(ActivityRecordKey.object_id == target_id)
+-    elif target_name == "subject_principal_id":
++    else:
+         stmt = stmt.where(ActivityRecordKey.actor_id == target_id)
+ 
+-    row = (await session.execute(stmt)).one()
+-    records_matched = row.total_matched or 0
+-    records_to_shred = row.active_keys or 0
++    if for_update:
++        stmt = stmt.with_for_update()
++
++    rows = (await session.execute(stmt)).scalars().all()
++    records_matched = len(rows)
++    records_to_shred = sum(1 for shredded_at in rows if shredded_at is None)
++    return records_matched, records_to_shred
+ 
+-    confirm_phrase = f"SHRED {target_name.upper()} {target_id}"
+-    raw_hash_material = (
+-        f"{caller.workspace_id}:{target_name}:{target_id}:{records_matched}:{reason}"
++
++async def request_crypto_shred(  # noqa: PLR0913
++    session: AsyncSession,
++    caller: PrincipalContext,
++    *,
++    activity_id: uuid.UUID | None = None,
++    object_id: uuid.UUID | None = None,
++    subject_principal_id: uuid.UUID | None = None,
++    reason: str,
++) -> ShredRequestOut:
++    """Initiate Stage 1 of AAL2 two-stage crypto-shredding."""
++    await _assert_server_admin(session, caller)
++    _validate_reason(reason)
++
++    extracted = _extract_single_target(activity_id, object_id, subject_principal_id)
++    assert extracted is not None  # noqa: S101
++    target_literal, target_id = extracted
++
++    # Prune expired or consumed tokens for this workspace to prevent unbounded growth
++    await session.execute(
++        text(
++            "DELETE FROM shred_confirmation_tokens "
++            "WHERE workspace_id = :ws_id "
++            "  AND (expires_at <= clock_timestamp() OR consumed_at IS NOT NULL)"
++        ),
++        {"ws_id": caller.workspace_id},
+     )
+-    blast_hash = hashlib.sha256(raw_hash_material.encode("utf-8")).hexdigest()
+ 
+-    token_entry = shred_token_store.create_token(
++    records_matched, records_to_shred = await _query_blast_radius(
++        session,
++        caller.workspace_id,
++        target_literal,
++        target_id,
++        for_update=False,
++    )
++
++    confirm_phrase = f"SHRED {target_literal.upper()} {target_id}"
++    blast_hash = _compute_blast_hash(
+         workspace_id=caller.workspace_id,
+-        principal_id=caller.principal_id,
+         target_type=target_literal,
+         target_id=target_id,
+         records_matched=records_matched,
++        records_to_shred=records_to_shred,
++    )
++
++    raw_token = f"kb_shred_{secrets.token_urlsafe(32)}"
++    token_sha256 = hashlib.sha256(raw_token.encode("utf-8")).digest()
++    expires_at = datetime.now(UTC) + timedelta(seconds=_TOKEN_TTL_SECONDS)
++
++    db_token = ShredConfirmationTokenRecord(
++        workspace_id=caller.workspace_id,
++        token_sha256=token_sha256,
++        caller_principal_id=caller.principal_id,
++        target_type=target_literal,
++        target_id=target_id,
++        records_matched=records_matched,
++        records_to_shred=records_to_shred,
+         blast_hash=blast_hash,
+         confirm_phrase=confirm_phrase,
++        expires_at=expires_at,
+     )
++    session.add(db_token)
++    await session.flush()
+ 
+     return ShredRequestOut(
+         stage="confirmation_required",
+-        target_type=target_name,
++        target_type=target_literal,
+         target_id=str(target_id),
+         records_matched=records_matched,
+         records_to_shred=records_to_shred,
+         blast_hash=blast_hash,
+-        confirmation_token=token_entry.token,
++        confirmation_token=raw_token,
+         confirm_phrase=confirm_phrase,
+         expires_in_sec=_TOKEN_TTL_SECONDS,
+     )
+ 
+ 
+-async def execute_crypto_shred(
++async def execute_crypto_shred(  # noqa: PLR0913
+     session: AsyncSession,
+     caller: PrincipalContext,
+     *,
+     confirmation_token: str,
+     confirm_phrase: str,
+     reason: str,
++    activity_id: uuid.UUID | None = None,
++    object_id: uuid.UUID | None = None,
++    subject_principal_id: uuid.UUID | None = None,
+ ) -> ShredExecuteOut:
+-    """Execute Stage 2 of AAL2 two-stage crypto-shredding."""
+-    token_entry = shred_token_store.consume_token(
+-        token=confirmation_token,
+-        confirm_phrase=confirm_phrase,
+-        caller=caller,
++    """Execute Stage 2 of AAL2 two-stage crypto-shredding with atomic claim and blast check."""
++    await _assert_server_admin(session, caller)
++    _validate_reason(reason)
++
++    expected_target = _extract_single_target(
++        activity_id,
++        object_id,
++        subject_principal_id,
++        allow_none=True,
+     )
+ 
++    token_sha256 = hashlib.sha256(confirmation_token.strip().encode("utf-8")).digest()
++
++    claim_stmt = text(
++        "UPDATE shred_confirmation_tokens "
++        "SET consumed_at = clock_timestamp() "
++        "WHERE token_sha256 = :token_digest "
++        "  AND consumed_at IS NULL "
++        "  AND expires_at > clock_timestamp() "
++        "RETURNING id, workspace_id, caller_principal_id, target_type, target_id, "
++        "          records_matched, records_to_shred, blast_hash, confirm_phrase"
++    )
++    claimed_row = (
++        (await session.execute(claim_stmt, {"token_digest": token_sha256})).mappings().one_or_none()
++    )
++
++    if claimed_row is None:
++        expired_row = (
++            await session.execute(
++                text(
++                    "DELETE FROM shred_confirmation_tokens "
++                    "WHERE token_sha256 = :token_digest "
++                    "  AND consumed_at IS NULL "
++                    "  AND expires_at <= clock_timestamp() "
++                    "RETURNING id"
++                ),
++                {"token_digest": token_sha256},
++            )
++        ).one_or_none()
++        if expired_row is not None:
++            await session.commit()
++            raise ProblemException(
++                code="TOKEN_EXPIRED",
++                status=409,
++                title="Token Expired",
++                detail="Confirmation token has expired; request a new shred token.",
++            )
++        raise ProblemException(
++            code="INVALID_CONFIRMATION_TOKEN",
++            status=409,
++            title="Invalid Confirmation Token",
++            detail="Confirmation token is invalid, expired, or already consumed.",
++        )
++
++    if (
++        claimed_row["workspace_id"] != caller.workspace_id
++        or claimed_row["caller_principal_id"] != caller.principal_id
++    ):
++        await session.commit()
++        raise ProblemException(
++            code="TOKEN_CALLER_MISMATCH",
++            status=403,
++            title="Token Caller Mismatch",
++            detail="Confirmation token does not belong to the invoking principal context.",
++        )
++
++    shred_target_type = cast("TargetType", claimed_row["target_type"])
++    shred_target_id: uuid.UUID = claimed_row["target_id"]
++
++    if expected_target is not None and expected_target != (shred_target_type, shred_target_id):
++        await session.commit()
++        raise ProblemException(
++            code="TOKEN_TARGET_MISMATCH",
++            status=409,
++            title="Token Target Mismatch",
++            detail="Confirmation token target does not match execution request.",
++        )
++
++    if not hmac.compare_digest(
++        str(claimed_row["confirm_phrase"]),
++        confirm_phrase.strip(),
++    ):
++        await session.commit()
++        raise ProblemException(
++            code="CONFIRM_PHRASE_MISMATCH",
++            status=409,
++            title="Confirmation Phrase Mismatch",
++            detail="Confirmation phrase does not match the shred request.",
++        )
++
++    # Recompute blast_hash under FOR UPDATE row locks to block TOCTOU over-shredding
++    live_matched, live_to_shred = await _query_blast_radius(
++        session,
++        caller.workspace_id,
++        shred_target_type,
++        shred_target_id,
++        for_update=True,
++    )
++    live_blast_hash = _compute_blast_hash(
++        workspace_id=caller.workspace_id,
++        target_type=shred_target_type,
++        target_id=shred_target_id,
++        records_matched=live_matched,
++        records_to_shred=live_to_shred,
++    )
++    if not hmac.compare_digest(live_blast_hash, str(claimed_row["blast_hash"])):
++        await session.commit()
++        raise ProblemException(
++            code="BLAST_RADIUS_DRIFT",
++            status=412,
++            title="Precondition Failed",
++            detail=(
++                "Target blast radius changed after the confirmation token was issued; "
++                "request a new shred token."
++            ),
++        )
++
+     now = datetime.now(UTC)
+     stmt = (
+         update(ActivityRecordKey)
+@@ -388,12 +514,12 @@ async def execute_crypto_shred(
+         )
+     )
+ 
+-    if token_entry.target_type == "activity_id":
+-        stmt = stmt.where(ActivityRecordKey.activity_id == token_entry.target_id)
+-    elif token_entry.target_type == "object_id":
+-        stmt = stmt.where(ActivityRecordKey.object_id == token_entry.target_id)
+-    elif token_entry.target_type == "subject_principal_id":
+-        stmt = stmt.where(ActivityRecordKey.actor_id == token_entry.target_id)
++    if shred_target_type == "activity_id":
++        stmt = stmt.where(ActivityRecordKey.activity_id == shred_target_id)
++    elif shred_target_type == "object_id":
++        stmt = stmt.where(ActivityRecordKey.object_id == shred_target_id)
++    else:
++        stmt = stmt.where(ActivityRecordKey.actor_id == shred_target_id)
+ 
+     res = await session.execute(stmt)
+     records_shredded = res.rowcount
+@@ -407,23 +533,23 @@ async def execute_crypto_shred(
+     audit_id = await record_activity(
+         session=session,
+         workspace_id=caller.workspace_id,
+-        object_id=token_entry.target_id if token_entry.target_type == "object_id" else None,
++        object_id=shred_target_id if shred_target_type == "object_id" else None,
+         actor_principal_id=caller.principal_id,
+         event_type=ActivityEventType.CRYPTO_SHRED_EXECUTED,
+         payload={
+-            "target_type": token_entry.target_type,
+-            "target_id": str(token_entry.target_id),
++            "target_type": shred_target_type,
++            "target_id": str(shred_target_id),
+             "records_shredded": records_shredded,
+             "reason": reason,
+-            "blast_hash": token_entry.blast_hash,
++            "blast_hash": str(claimed_row["blast_hash"]),
+         },
+         encrypt_payload=False,
+     )
+ 
+     return ShredExecuteOut(
+         status="shredded",
+-        target_type=token_entry.target_type,
+-        target_id=str(token_entry.target_id),
++        target_type=shred_target_type,
++        target_id=str(shred_target_id),
+         records_shredded=records_shredded,
+         shredded_at=now,
+         shred_audit_id=str(audit_id),
+diff --git a/kanban/tests/api/test_sec_rbac_002.py b/kanban/tests/api/test_sec_rbac_002.py
+new file mode 100644
+index 00000000..33deae1b
+--- /dev/null
++++ b/kanban/tests/api/test_sec_rbac_002.py
+@@ -0,0 +1,738 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for SEC-RBAC-002 (KAN-692).
++
++Covers:
++1. Authorized happy-path non-regression for AAL2 SERVER_ADMIN across all target types.
++2. Fail-closed SERVER_ADMIN role authorization at router, service, and PostgreSQL RLS layers
++   (blocking both AAL2 WORKSPACE_MEMBER and AAL2 WORKSPACE_ADMIN).
++3. Stage-2 blast-hash recomputation under FOR UPDATE row locks (412 BLAST_RADIUS_DRIFT),
++   PostgreSQL atomic UPDATE...RETURNING token consumption, zero confirm_phrase echo in 409,
++   and Stage-2 target/caller/expiry enforcement.
++4. KEK provider resolution, unwrap tombstone branches, and opportunistic token pruning.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import uuid
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Literal
++
++import pytest
++from sqlalchemy import select, text
++from sqlalchemy.exc import DBAPIError
++from sqlalchemy.ext.asyncio import create_async_engine
++
++from database.models.activity import ActivityRecord
++from database.models.activity_key import ActivityRecordKey
++from database.models.shred_token import ShredConfirmationTokenRecord
++from database.session import RLSContext, RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.security.envelope import StaticKekProvider
++from kanban.services.activity import ActivityEventType, record_activity
++from kanban.services.crypto_shred import (
++    DEFAULT_KEK_KID,
++    crypto_shred_keys_for_objects,
++    execute_crypto_shred,
++    request_crypto_shred,
++    resolve_kek_provider,
++    seal_activity_payload,
++    unwrap_activity_payload,
++)
++from kanban.tests.security.helpers import add_role_binding, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _enroll_totp(session: AsyncSession, p_id: uuid.UUID) -> None:
++    """Enroll and confirm TOTP factor to satisfy require_admin_aal2."""
++    await session.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": p_id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await session.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": p_id},
++    )
++    p_row = res.mappings().first()
++    if p_row:
++        await session.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": p_row["id"]},
++        )
++    await session.commit()
++
++
++def _rls_ctx_for(user: SeededUser, *, aal_level: Literal[1, 2] = 2) -> RLSContext:
++    raw = f"{user.workspace_id}:{user.id}:session".encode()
++    return RLSContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        token_scopes=("session",),
++        aal_level=aal_level,
++        user_access_hash=hashlib.sha256(raw).digest(),
++    )
++
++
++@pytest.mark.asyncio
++async def test_1_authorized_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 1: AAL2 SERVER_ADMIN succeeds across Stage 1/2 with unchanged DTO contracts."""
++    sadmin = await make_user("rbac002_sadmin", workspace_role="SERVER_ADMIN")
++    actor = await make_user("rbac002_actor", workspace_role="WORKSPACE_MEMBER")
++    await _enroll_totp(api_env.seed, sadmin.id)
++    await make_project("RB2", created_by=sadmin, roles={sadmin: "PROJECT_ADMIN"})
++
++    client = as_principal(sadmin, aal_level=2)
++    r_issue = await client.post(
++        "/api/v1/projects/RB2/issues",
++        json={"summary": "Subject Principal Shred Target"},
++    )
++    assert r_issue.status_code == 201
++    issue_id = uuid.UUID(r_issue.json()["id"])
++    issue_key = r_issue.json()["key"]
++
++    act_id = await record_activity(
++        session=api_env.seed,
++        workspace_id=sadmin.workspace_id,
++        object_id=issue_id,
++        actor_principal_id=actor.id,
++        event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++        payload={"secret": "actor-secret-value"},
++        encrypt_payload=True,
++    )
++    await api_env.seed.commit()
++
++    # Stage 1 targeting subject_principal_id
++    req_res = await client.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={
++            "subject_principal_id": str(actor.id),
++            "reason": "Subject erasure compliance request",
++        },
++    )
++    assert req_res.status_code == 200
++    req_data = req_res.json()
++    assert req_data["stage"] == "confirmation_required"
++    assert req_data["target_type"] == "subject_principal_id"
++    assert req_data["target_id"] == str(actor.id)
++    assert req_data["records_matched"] == 1
++    assert req_data["records_to_shred"] == 1
++    assert len(req_data["blast_hash"]) == 64
++    assert req_data["confirmation_token"].startswith("kb_shred_")
++
++    # Verify token was persisted in PostgreSQL
++    token_digest = hashlib.sha256(req_data["confirmation_token"].encode("utf-8")).digest()
++    db_tok = (
++        await api_env.seed.execute(
++            select(ShredConfirmationTokenRecord).where(
++                ShredConfirmationTokenRecord.token_sha256 == token_digest
++            )
++        )
++    ).scalar_one()
++    assert db_tok.consumed_at is None
++    assert db_tok.blast_hash == req_data["blast_hash"]
++
++    # Stage 2 passing explicit matching target field subject_principal_id
++    exec_res = await client.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={
++            "confirmation_token": req_data["confirmation_token"],
++            "confirm_phrase": req_data["confirm_phrase"],
++            "reason": "Approved subject erasure",
++            "subject_principal_id": str(actor.id),
++        },
++    )
++    assert exec_res.status_code == 200
++    exec_data = exec_res.json()
++    assert exec_data["status"] == "shredded"
++    assert exec_data["target_type"] == "subject_principal_id"
++    assert exec_data["target_id"] == str(actor.id)
++    assert exec_data["records_shredded"] == 1
++
++    # Token is now consumed in PostgreSQL and key is shredded
++    api_env.seed.expire_all()
++    db_tok_after = (
++        await api_env.seed.execute(
++            select(ShredConfirmationTokenRecord).where(
++                ShredConfirmationTokenRecord.token_sha256 == token_digest
++            )
++        )
++    ).scalar_one()
++    assert db_tok_after.consumed_at is not None
++
++    feed_res = await client.get(f"/api/v1/issues/{issue_key}/activity?tab=all")
++    assert feed_res.status_code == 200
++    shredded_item = next(
++        (item for item in feed_res.json()["items"] if item["id"] == str(act_id)), None
++    )
++    assert shredded_item is not None
++    assert shredded_item["payload"]["reason"] == "CRYPTO_SHREDDED"
++
++
++@pytest.mark.asyncio
++async def test_2_sec_rbac_002_role_authz_and_rls_blocked(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2: Reject AAL2 WORKSPACE_MEMBER and AAL2 WORKSPACE_ADMIN at router, service, and RLS."""
++    sadmin = await make_user("rbac002_sa2", workspace_role="SERVER_ADMIN")
++    ws_admin = await make_user("rbac002_wsa2", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("rbac002_mem2", workspace_role="WORKSPACE_MEMBER")
++    await _enroll_totp(api_env.seed, sadmin.id)
++    await _enroll_totp(api_env.seed, ws_admin.id)
++    await _enroll_totp(api_env.seed, member.id)
++    await make_project("RB2B", created_by=sadmin, roles={sadmin: "PROJECT_ADMIN"})
++
++    sadmin_client = as_principal(sadmin, aal_level=2)
++    r_issue = await sadmin_client.post(
++        "/api/v1/projects/RB2B/issues",
++        json={"summary": "Protected Audit Target"},
++    )
++    issue_id = uuid.UUID(r_issue.json()["id"])
++
++    act_id = await record_activity(
++        session=api_env.seed,
++        workspace_id=sadmin.workspace_id,
++        object_id=issue_id,
++        actor_principal_id=sadmin.id,
++        event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++        payload={"secret": "must-not-be-shredded"},
++        encrypt_payload=True,
++    )
++    await api_env.seed.commit()
++
++    # Sadmin mints a valid Stage 1 token to test stolen-token replay by non-SERVER_ADMIN too
++    req_sa = await sadmin_client.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"activity_id": str(act_id), "reason": "Baseline token"},
++    )
++    assert req_sa.status_code == 200
++    valid_token = req_sa.json()["confirmation_token"]
++    valid_phrase = req_sa.json()["confirm_phrase"]
++
++    # 2a. Both AAL2 WORKSPACE_MEMBER and AAL2 WORKSPACE_ADMIN are blocked on HTTP endpoints (403)
++    for non_sa_user, expected_code in (
++        (member, "FORBIDDEN"),
++        (ws_admin, "INSUFFICIENT_CAPABILITY"),
++    ):
++        c = as_principal(non_sa_user, aal_level=2)
++        r_req = await c.post(
++            "/api/v1/admin/audit-ledger/request-shred",
++            json={"activity_id": str(act_id), "reason": "Unauthorized shred request"},
++        )
++        assert r_req.status_code == 403
++        assert r_req.json()["code"] == expected_code
++
++        r_exec = await c.post(
++            "/api/v1/admin/audit-ledger/execute-shred",
++            json={
++                "confirmation_token": valid_token,
++                "confirm_phrase": valid_phrase,
++                "reason": "Unauthorized shred execute",
++            },
++        )
++        assert r_exec.status_code == 403
++        assert r_exec.json()["code"] == expected_code
++
++    # 2b. Service-layer enforcement under kanban_app RLS session
++    await _assert_service_and_rls_blocked(
++        pg_worker_db=pg_worker_db,
++        sadmin=sadmin,
++        ws_admin=ws_admin,
++        act_id=act_id,
++        valid_token=valid_token,
++        valid_phrase=valid_phrase,
++    )
++
++    # Key remains completely unshredded
++    key_row = (
++        await api_env.seed.execute(
++            select(ActivityRecordKey).where(
++                ActivityRecordKey.workspace_id == sadmin.workspace_id,
++                ActivityRecordKey.activity_id == act_id,
++            )
++        )
++    ).scalar_one()
++    assert key_row.wrapped_dek is not None
++    assert key_row.shredded_at is None
++
++
++async def _assert_service_and_rls_blocked(  # noqa: PLR0913
++    *,
++    pg_worker_db: AsyncEngine,
++    sadmin: SeededUser,
++    ws_admin: SeededUser,
++    act_id: uuid.UUID,
++    valid_token: str,
++    valid_phrase: str,
++) -> None:
++    """Assert service-layer AAL2/SERVER_ADMIN checks and FORCE RLS isolation on tokens."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    try:
++        factory = RLSSessionFactory(app_engine)
++
++        # AAL1 SERVER_ADMIN rejected at service layer with 403 AAL2_REQUIRED
++        sadmin_aal1_ctx = PrincipalContext(
++            principal_id=sadmin.id,
++            workspace_id=sadmin.workspace_id,
++            token_scopes=("session",),
++            aal_level=1,
++        )
++        async with factory.session(_rls_ctx_for(sadmin, aal_level=1)) as rls_sess:
++            with pytest.raises(ProblemException) as exc_aal1:
++                await request_crypto_shred(
++                    rls_sess, sadmin_aal1_ctx, activity_id=act_id, reason="AAL1 bypass"
++                )
++            assert exc_aal1.value.status == 403
++            assert exc_aal1.value.code == "AAL2_REQUIRED"
++
++        # AAL2 WORKSPACE_ADMIN rejected at service layer with 403 INSUFFICIENT_CAPABILITY
++        ws_admin_ctx = PrincipalContext(
++            principal_id=ws_admin.id,
++            workspace_id=ws_admin.workspace_id,
++            token_scopes=("session",),
++            aal_level=2,
++        )
++        async with factory.session(_rls_ctx_for(ws_admin, aal_level=2)) as rls_sess:
++            with pytest.raises(ProblemException) as exc_wsa_req:
++                await request_crypto_shred(
++                    rls_sess, ws_admin_ctx, activity_id=act_id, reason="WSA bypass"
++                )
++            assert exc_wsa_req.value.status == 403
++            assert exc_wsa_req.value.code == "INSUFFICIENT_CAPABILITY"
++
++            with pytest.raises(ProblemException) as exc_wsa_exec:
++                await execute_crypto_shred(
++                    rls_sess,
++                    ws_admin_ctx,
++                    confirmation_token=valid_token,
++                    confirm_phrase=valid_phrase,
++                    reason="WSA exec bypass",
++                )
++            assert exc_wsa_exec.value.status == 403
++            assert exc_wsa_exec.value.code == "INSUFFICIENT_CAPABILITY"
++
++            # Direct table SELECT/INSERT under FORCE RLS for WORKSPACE_ADMIN returns 0 / fails
++            rows = (await rls_sess.execute(select(ShredConfirmationTokenRecord))).scalars().all()
++            assert rows == []
++            with pytest.raises(DBAPIError):
++                await rls_sess.execute(
++                    text(
++                        "INSERT INTO shred_confirmation_tokens ("
++                        "  workspace_id, token_sha256, caller_principal_id, target_type,"
++                        "  target_id, records_matched, records_to_shred, blast_hash,"
++                        "  confirm_phrase, expires_at"
++                        ") VALUES ("
++                        "  :ws, :tok, :pid, 'activity_id', :tid, 0, 0, :bh, 'p', clock_timestamp()"
++                        ")"
++                    ),
++                    {
++                        "ws": ws_admin.workspace_id,
++                        "tok": b"\x00" * 32,
++                        "pid": ws_admin.id,
++                        "tid": act_id,
++                        "bh": "0" * 64,
++                    },
++                )
++    finally:
++        await app_engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_2b_sec_rbac_002_blast_hash_toctou_and_no_phrase_leak(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 2b: Detect blast-hash TOCTOU drift (412), block phrase leak (409), and test tokens."""
++    sadmin1 = await make_user("rbac002_sa_a", workspace_role="SERVER_ADMIN")
++    sadmin2 = await make_user("rbac002_sa_b", workspace_role="SERVER_ADMIN")
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        sadmin2.id,
++        role="WORKSPACE_ADMIN",
++        scope_type="workspace",
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++    await _enroll_totp(api_env.seed, sadmin1.id)
++    await _enroll_totp(api_env.seed, sadmin2.id)
++    await make_project("TOCT", created_by=sadmin1, roles={sadmin1: "PROJECT_ADMIN"})
++
++    c1 = as_principal(sadmin1, aal_level=2)
++    r_issue = await c1.post(
++        "/api/v1/projects/TOCT/issues",
++        json={"summary": "TOCTOU Drift Issue"},
++    )
++    issue_id = uuid.UUID(r_issue.json()["id"])
++
++    act1 = await record_activity(
++        session=api_env.seed,
++        workspace_id=sadmin1.workspace_id,
++        object_id=issue_id,
++        actor_principal_id=sadmin1.id,
++        event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++        payload={"secret": "first-secret"},
++        encrypt_payload=True,
++    )
++    await api_env.seed.commit()
++
++    # 1. Stage 1 captures blast_hash for 1 record on issue_id
++    req1 = await c1.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"object_id": str(issue_id), "reason": "Before drift request"},
++    )
++    assert req1.status_code == 200
++    tok1 = req1.json()["confirmation_token"]
++    phr1 = req1.json()["confirm_phrase"]
++
++    # Concurrent activity added before Stage 2 -> blast radius drifts from 1 to 2!
++    act2 = await record_activity(
++        session=api_env.seed,
++        workspace_id=sadmin1.workspace_id,
++        object_id=issue_id,
++        actor_principal_id=sadmin1.id,
++        event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++        payload={"secret": "second-secret-added-after-stage1"},
++        encrypt_payload=True,
++    )
++    await api_env.seed.commit()
++
++    # Stage 2 MUST fail closed with 412 Precondition Failed and shred 0 records
++    exec_drift = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={"confirmation_token": tok1, "confirm_phrase": phr1, "reason": "Attempt stale shred"},
++    )
++    assert exec_drift.status_code == 412
++    assert exec_drift.json()["code"] == "BLAST_RADIUS_DRIFT"
++
++    for aid in (act1, act2):
++        k = (
++            await api_env.seed.execute(
++                select(ActivityRecordKey).where(
++                    ActivityRecordKey.workspace_id == sadmin1.workspace_id,
++                    ActivityRecordKey.activity_id == aid,
++                )
++            )
++        ).scalar_one()
++        assert k.wrapped_dek is not None
++
++    # 2. Confirm phrase mismatch returns 409 WITHOUT echoing confirm_phrase and consumes token
++    req2 = await c1.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"object_id": str(issue_id), "reason": "Phrase leak check"},
++    )
++    assert req2.status_code == 200
++    tok2 = req2.json()["confirmation_token"]
++    phr2 = req2.json()["confirm_phrase"]
++
++    bad_phr_res = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={
++            "confirmation_token": tok2,
++            "confirm_phrase": "WRONG_GUESS",
++            "reason": "Phrase guessing attempt",
++        },
++    )
++    assert bad_phr_res.status_code == 409
++    assert bad_phr_res.json()["code"] == "CONFIRM_PHRASE_MISMATCH"
++    assert phr2 not in bad_phr_res.text
++    assert "SHRED " not in bad_phr_res.text
++
++    # Replaying tok2 with the right phrase is blocked because tok2 was consumed fail-closed
++    replay_tok2 = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={"confirmation_token": tok2, "confirm_phrase": phr2, "reason": "Replay tok2"},
++    )
++    assert replay_tok2.status_code == 409
++    assert replay_tok2.json()["code"] == "INVALID_CONFIRMATION_TOKEN"
++
++    # 3. Caller mismatch (sadmin2 tries to consume sadmin1's token) -> 403 TOKEN_CALLER_MISMATCH
++    await _assert_caller_target_and_expiry_guards(
++        api_env=api_env,
++        c1=c1,
++        sadmin2=sadmin2,
++        issue_id=issue_id,
++        act1=act1,
++        as_principal=as_principal,
++    )
++
++
++async def _assert_caller_target_and_expiry_guards(  # noqa: PLR0913
++    *,
++    api_env: ApiEnv,
++    c1: httpx.AsyncClient,
++    sadmin2: SeededUser,
++    issue_id: uuid.UUID,
++    act1: uuid.UUID,
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Assert caller mismatch (403), target mismatch (409/422), and expired token (409)."""
++    req3 = await c1.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"object_id": str(issue_id), "reason": "Caller mismatch check"},
++    )
++    tok3 = req3.json()["confirmation_token"]
++    phr3 = req3.json()["confirm_phrase"]
++
++    c2 = as_principal(sadmin2, aal_level=2)
++    caller_mismatch = await c2.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={"confirmation_token": tok3, "confirm_phrase": phr3, "reason": "Cross admin"},
++    )
++    assert caller_mismatch.status_code == 403
++    assert caller_mismatch.json()["code"] == "TOKEN_CALLER_MISMATCH"
++
++    # 4. Stage-2 target mismatch -> 409 TOKEN_TARGET_MISMATCH; multiple Stage-2 targets -> 422
++    c1 = as_principal(sadmin2, aal_level=2)
++    req4 = await c1.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"object_id": str(issue_id), "reason": "Target mismatch check"},
++    )
++    tok4 = req4.json()["confirmation_token"]
++    phr4 = req4.json()["confirm_phrase"]
++
++    multi_tgt = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={
++            "confirmation_token": tok4,
++            "confirm_phrase": phr4,
++            "reason": "Two targets",
++            "object_id": str(issue_id),
++            "activity_id": str(act1),
++        },
++    )
++    assert multi_tgt.status_code == 422
++    assert multi_tgt.json()["code"] == "INVALID_TARGET"
++
++    mismatch_tgt = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={
++            "confirmation_token": tok4,
++            "confirm_phrase": phr4,
++            "reason": "Wrong target uuid",
++            "object_id": str(uuid.uuid4()),
++        },
++    )
++    assert mismatch_tgt.status_code == 409
++    assert mismatch_tgt.json()["code"] == "TOKEN_TARGET_MISMATCH"
++
++    # 5. Expired token -> 409 TOKEN_EXPIRED
++    req5 = await c1.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"activity_id": str(act1), "reason": "Expiry test token"},
++    )
++    tok5 = req5.json()["confirmation_token"]
++    phr5 = req5.json()["confirm_phrase"]
++    tok5_digest = hashlib.sha256(tok5.encode("utf-8")).digest()
++    await api_env.seed.execute(
++        text(
++            "UPDATE shred_confirmation_tokens "
++            "SET expires_at = created_at - interval '1 second' "
++            "WHERE token_sha256 = :d"
++        ),
++        {"d": tok5_digest},
++    )
++    await api_env.seed.commit()
++
++    exp_res = await c1.post(
++        "/api/v1/admin/audit-ledger/execute-shred",
++        json={"confirmation_token": tok5, "confirm_phrase": phr5, "reason": "Expired attempt"},
++    )
++    assert exp_res.status_code == 409
++    assert exp_res.json()["code"] == "TOKEN_EXPIRED"
++
++
++@pytest.mark.asyncio
++async def test_3_kek_provider_and_mode_parity(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 3: Verify KEK provider resolution, unwrap branches, and batch object shredding."""
++    explicit_kek = StaticKekProvider(keys={DEFAULT_KEK_KID: b"x" * 32}, current=DEFAULT_KEK_KID)
++    assert resolve_kek_provider(kek_provider=explicit_kek) is explicit_kek
++    app_state = SimpleNamespace(kek_provider=explicit_kek)
++    assert resolve_kek_provider(app_state=app_state) is explicit_kek
++    assert resolve_kek_provider(app_state=SimpleNamespace()) is not None
++
++    ws_id = api_env.workspace_id
++    act_id = uuid.uuid4()
++    _, ct, nonce, _, wrapped_dek, _, dek_kid = seal_activity_payload(
++        b'{"hello": "world"}',
++        ws_id,
++        act_id,
++        "ISSUE_CREATED",
++        kek_provider=explicit_kek,
++    )
++
++    # Plaintext fallback when ciphertext/nonce are None
++    plain_rec = ActivityRecord(
++        id=act_id,
++        workspace_id=ws_id,
++        event_type="ISSUE_CREATED",
++        payload={"plain": True},
++        payload_ciphertext=None,
++        payload_nonce=None,
++    )
++    key_ok = ActivityRecordKey(
++        activity_id=act_id,
++        workspace_id=ws_id,
++        wrapped_dek=wrapped_dek,
++        dek_kid=dek_kid,
++        shredded_at=None,
++    )
++    assert unwrap_activity_payload(plain_rec, key_ok, kek_provider=explicit_kek) == {"plain": True}
++
++    # Wrong KEK triggers fail-closed tombstone
++    enc_rec = ActivityRecord(
++        id=act_id,
++        workspace_id=ws_id,
++        event_type="ISSUE_CREATED",
++        payload={},
++        payload_ciphertext=ct,
++        payload_nonce=nonce,
++    )
++    wrong_kek = StaticKekProvider(keys={DEFAULT_KEK_KID: b"z" * 32}, current=DEFAULT_KEK_KID)
++    assert unwrap_activity_payload(enc_rec, key_ok, kek_provider=wrong_kek) == {
++        "redacted": True,
++        "reason": "CRYPTO_SHREDDED",
++        "shredded_at": None,
++    }
++
++    # Empty object_ids in crypto_shred_keys_for_objects returns 0
++    assert await crypto_shred_keys_for_objects(api_env.seed, ws_id, [], None, "noop") == 0
++
++    # Non-empty object_ids shreds matching keys
++    sadmin = await make_user("rbac002_batch", workspace_role="SERVER_ADMIN")
++    dummy_obj = uuid.uuid4()
++    api_env.seed.add(
++        ActivityRecordKey(
++            activity_id=act_id,
++            workspace_id=ws_id,
++            object_id=dummy_obj,
++            actor_id=sadmin.id,
++            wrapped_dek=wrapped_dek,
++            dek_nonce=nonce,
++            dek_kid=dek_kid,
++        )
++    )
++    await api_env.seed.flush()
++    shred_cnt = await crypto_shred_keys_for_objects(
++        api_env.seed, ws_id, [dummy_obj], sadmin.id, "batch purge"
++    )
++    assert shred_cnt == 1
++
++
++@pytest.mark.asyncio
++async def test_4_boundaries_and_opportunistic_pruning(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4: Reason bounds validation and opportunistic cleanup of expired/consumed tokens."""
++    sadmin = await make_user("rbac002_prune", workspace_role="SERVER_ADMIN")
++    await _enroll_totp(api_env.seed, sadmin.id)
++    client = as_principal(sadmin, aal_level=2)
++
++    # Seed an expired token directly in DB
++    expired_digest = hashlib.sha256(b"expired-stale-token").digest()
++    now = datetime.now(UTC)
++    api_env.seed.add(
++        ShredConfirmationTokenRecord(
++            workspace_id=sadmin.workspace_id,
++            token_sha256=expired_digest,
++            caller_principal_id=sadmin.id,
++            target_type="activity_id",
++            target_id=uuid.uuid4(),
++            records_matched=0,
++            records_to_shred=0,
++            blast_hash="a" * 64,
++            confirm_phrase="SHRED",
++            created_at=now - timedelta(seconds=200),
++            expires_at=now - timedelta(seconds=10),
++        )
++    )
++    await api_env.seed.commit()
++
++    # Reason boundary rejections via HTTP (422)
++    r_short = await client.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"activity_id": str(uuid.uuid4()), "reason": "abc"},
++    )
++    assert r_short.status_code == 422
++
++    # Service-layer reason boundary check (short / whitespace) via RLSSessionFactory
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    try:
++        factory = RLSSessionFactory(app_engine)
++        sadmin_ctx = PrincipalContext(
++            principal_id=sadmin.id,
++            workspace_id=sadmin.workspace_id,
++            token_scopes=("session",),
++            aal_level=2,
++        )
++        async with factory.session(_rls_ctx_for(sadmin, aal_level=2)) as rls_sess:
++            with pytest.raises(ProblemException) as exc_reason:
++                await request_crypto_shred(
++                    rls_sess, sadmin_ctx, activity_id=uuid.uuid4(), reason="    "
++                )
++            assert exc_reason.value.status == 422
++            assert exc_reason.value.code == "VALIDATION_FAILED"
++    finally:
++        await app_engine.dispose()
++
++    # Valid Stage 1 request prunes the stale expired token for the workspace
++    r_ok = await client.post(
++        "/api/v1/admin/audit-ledger/request-shred",
++        json={"activity_id": str(uuid.uuid4()), "reason": "Trigger opportunistic prune"},
++    )
++    assert r_ok.status_code == 200
++
++    stale_row = (
++        await api_env.seed.execute(
++            select(ShredConfirmationTokenRecord).where(
++                ShredConfirmationTokenRecord.token_sha256 == expired_digest
++            )
++        )
++    ).scalar_one_or_none()
++    assert stale_row is None
+diff --git a/kanban/tests/security/test_audit_crypto_shred.py b/kanban/tests/security/test_audit_crypto_shred.py
+index 0bc33a67..27d4a652 100644
+--- a/kanban/tests/security/test_audit_crypto_shred.py
++++ b/kanban/tests/security/test_audit_crypto_shred.py
+@@ -60,7 +60,7 @@ async def test_case_1_two_stage_crypto_shred_by_activity_id(
+     as_principal: Callable[..., httpx.AsyncClient],
+ ) -> None:
+     """Verify record sealing, feed unwrapping, 2-stage shred, and tombstones."""
+-    admin = await make_user("shred_admin_1", workspace_role="WORKSPACE_ADMIN")
++    admin = await make_user("shred_admin_1", workspace_role="SERVER_ADMIN")
+     await _enroll_totp(api_env.seed, admin.id)
+     await make_project("SHR1", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+     client = as_principal(admin, aal_level=2)
+@@ -184,7 +184,7 @@ async def test_case_2_object_level_crypto_shred(
+     as_principal: Callable[..., httpx.AsyncClient],
+ ) -> None:
+     """Positive Test 2: Shred all encrypted records associated with an entire issue."""
+-    admin = await make_user("shred_admin_2", workspace_role="WORKSPACE_ADMIN")
++    admin = await make_user("shred_admin_2", workspace_role="SERVER_ADMIN")
+     await _enroll_totp(api_env.seed, admin.id)
+     await make_project("SHR2", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+     client = as_principal(admin, aal_level=2)
+@@ -259,7 +259,7 @@ async def test_case_3_negative_security_rejections(
+     as_principal: Callable[..., httpx.AsyncClient],
+ ) -> None:
+     """Negative Test: Reject non-AAL2, bad tokens, phrase mismatches, and multiple targets."""
+-    admin = await make_user("shred_admin_3", workspace_role="WORKSPACE_ADMIN")
++    admin = await make_user("shred_admin_3", workspace_role="SERVER_ADMIN")
+     await _enroll_totp(api_env.seed, admin.id)
+     normal_member = await make_user("normal_user_3", workspace_role="WORKSPACE_MEMBER")
+     await make_project("SHR3", created_by=admin)

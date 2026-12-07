@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kanban.api.deps import PrincipalContext, get_rls_session
+from kanban.api.v1.admin.auth_cards import require_server_admin
 from kanban.auth.mfa.policy import require_admin_aal2
 from kanban.services.crypto_shred import (
     execute_crypto_shred,
@@ -28,9 +29,12 @@ __all__ = [
     "router",
 ]
 
-router = APIRouter(tags=["admin-audit-shred"], dependencies=[Depends(require_admin_aal2)])
+router = APIRouter(
+    tags=["admin-audit-shred"],
+    dependencies=[Depends(require_admin_aal2), Depends(require_server_admin)],
+)
 
-Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
+Caller = Annotated[PrincipalContext, Depends(require_server_admin)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
@@ -138,6 +142,9 @@ async def api_admin_audit_ledger_execute_shred(
         confirmation_token=body.confirmation_token,
         confirm_phrase=body.confirm_phrase,
         reason=body.reason,
+        activity_id=body.activity_id,
+        object_id=body.object_id,
+        subject_principal_id=body.subject_principal_id,
     )
     return AuditShredExecuteOut(
         status=res.status,

@@ -1,0 +1,78 @@
+{
+  "ticket": "KAN-692",
+  "finding": "SEC-RBAC-002",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "endpoints": {
+    "request_shred": {
+      "route": "POST /api/v1/admin/audit-ledger/request-shred",
+      "authorized_server_admin_request": {
+        "subject_principal_id": "<actor_uuid>",
+        "reason": "Subject erasure compliance request"
+      },
+      "authorized_server_admin_response": {
+        "status_code": 200,
+        "body": {
+          "stage": "confirmation_required",
+          "target_type": "subject_principal_id",
+          "target_id": "<actor_uuid>",
+          "records_matched": 1,
+          "records_to_shred": 1,
+          "blast_hash": "<64-hex-sha256>",
+          "confirmation_token": "kb_shred_<token>",
+          "confirm_phrase": "SHRED SUBJECT_PRINCIPAL_ID <actor_uuid>",
+          "expires_in_sec": 300
+        }
+      },
+      "rejected_workspace_admin_aal2_response": {
+        "status_code": 403,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "INSUFFICIENT_CAPABILITY",
+          "status": 403,
+          "title": "Insufficient Capability",
+          "detail": "Operation requires SERVER_ADMIN role."
+        }
+      }
+    },
+    "execute_shred": {
+      "route": "POST /api/v1/admin/audit-ledger/execute-shred",
+      "authorized_server_admin_request": {
+        "confirmation_token": "kb_shred_<token>",
+        "confirm_phrase": "SHRED SUBJECT_PRINCIPAL_ID <actor_uuid>",
+        "reason": "Approved subject erasure",
+        "subject_principal_id": "<actor_uuid>"
+      },
+      "authorized_server_admin_response": {
+        "status_code": 200,
+        "body": {
+          "status": "shredded",
+          "target_type": "subject_principal_id",
+          "target_id": "<actor_uuid>",
+          "records_shredded": 1,
+          "shredded_at": "2026-12-07T17:17:00+00:00",
+          "shred_audit_id": "<audit_uuid>"
+        }
+      },
+      "rejected_blast_drift_response": {
+        "status_code": 412,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "BLAST_RADIUS_DRIFT",
+          "status": 412,
+          "title": "Precondition Failed",
+          "detail": "Target blast radius changed after the confirmation token was issued; request a new shred token."
+        }
+      },
+      "rejected_confirm_phrase_mismatch_response": {
+        "status_code": 409,
+        "content_type": "application/problem+json",
+        "body": {
+          "code": "CONFIRM_PHRASE_MISMATCH",
+          "status": 409,
+          "title": "Confirmation Phrase Mismatch",
+          "detail": "Confirmation phrase does not match the shred request."
+        }
+      }
+    }
+  }
+}
