@@ -42,23 +42,43 @@ ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
 CREATE POLICY {table}_select_rls ON {table}
     FOR SELECT USING (
         workspace_id = app_current_workspace_id()
+        AND (
+            cardinality(app_effective_principal_set()) > 0
+            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
+        )
     );
 
 CREATE POLICY {table}_insert_rls ON {table}
     FOR INSERT WITH CHECK (
         workspace_id = app_current_workspace_id()
+        AND (
+            cardinality(app_effective_principal_set()) > 0
+            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
+        )
     );
 
 CREATE POLICY {table}_update_rls ON {table}
     FOR UPDATE USING (
         workspace_id = app_current_workspace_id()
+        AND (
+            cardinality(app_effective_principal_set()) > 0
+            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
+        )
     ) WITH CHECK (
         workspace_id = app_current_workspace_id()
+        AND (
+            cardinality(app_effective_principal_set()) > 0
+            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
+        )
     );
 
 CREATE POLICY {table}_delete_rls ON {table}
     FOR DELETE USING (
         workspace_id = app_current_workspace_id()
+        AND (
+            cardinality(app_effective_principal_set()) > 0
+            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
+        )
     );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO kanban_app;

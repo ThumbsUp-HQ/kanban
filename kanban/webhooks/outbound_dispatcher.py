@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from database.models.webhooks import WebhookDelivery, WebhookSubscription
 from database.models.workspace_settings import WorkspaceSettings
@@ -329,53 +329,70 @@ class OutboundWebhookDispatcher:
             session_factory = RLSSessionFactory(self._engine)
             self._session_factory = session_factory
 
-        ctx = RLSContext(
+        actor_ctx = RLSContext(
             principal_id=uuid.UUID(int=0),
             workspace_id=envelope.workspace_id,
             token_scopes=("system", "webhook"),
         )
-        # Phase 1: Query active subscriptions, create pending rows, and commit/close.
-        async with session_factory.session(ctx) as session:
-            stmt = select(WebhookSubscription).where(
-                WebhookSubscription.workspace_id == envelope.workspace_id,
-                WebhookSubscription.is_active.is_(True),
+        async with session_factory.session(actor_ctx) as actor_session:
+            actors_res = await actor_session.execute(
+                text("SELECT list_webhook_dispatch_actors(:ws_id)"),
+                {"ws_id": envelope.workspace_id},
             )
-            res = await session.execute(stmt)
-            subs = list(res.scalars().all())
+            actors = [row[0] for row in actors_res.all() if row[0] is not None]
 
-            matching_subs = [
-                s
-                for s in subs
-                if (s.project_id is None or s.project_id == envelope.project_id)
-                and self._matches_topic(s.events, envelope.topic)
-            ]
+        if not actors:
+            return []
 
-            pending_pairs: list[tuple[WebhookDelivery, WebhookSubscription]] = []
-            for sub in matching_subs:
-                delivery = WebhookDelivery(
-                    id=uuid.uuid4(),
-                    workspace_id=sub.workspace_id,
-                    subscription_id=sub.id,
-                    event_id=envelope.id,
-                    event_topic=envelope.topic,
-                    payload_json=dict(envelope.payload),
-                    attempt_count=0,
-                    status="pending",
+        # Phase 1: Query active subscriptions under actor RLS, create pending rows, and commit.
+        pending_entries: list[tuple[uuid.UUID, WebhookDelivery, WebhookSubscription]] = []
+        seen_sub_ids: set[uuid.UUID] = set()
+        for actor_id in actors:
+            ctx = RLSContext(
+                principal_id=actor_id,
+                workspace_id=envelope.workspace_id,
+                token_scopes=("system", "webhook"),
+            )
+            async with session_factory.session(ctx) as session:
+                stmt = select(WebhookSubscription).where(
+                    WebhookSubscription.workspace_id == envelope.workspace_id,
+                    WebhookSubscription.is_active.is_(True),
                 )
-                session.add(delivery)
-                pending_pairs.append((delivery, sub))
+                res = await session.execute(stmt)
+                subs = list(res.scalars().all())
+                matching_subs = [
+                    s
+                    for s in subs
+                    if s.id not in seen_sub_ids
+                    and (s.project_id is None or s.project_id == envelope.project_id)
+                    and self._matches_topic(s.events, envelope.topic)
+                ]
+                for sub in matching_subs:
+                    seen_sub_ids.add(sub.id)
+                    delivery = WebhookDelivery(
+                        id=uuid.uuid4(),
+                        workspace_id=sub.workspace_id,
+                        subscription_id=sub.id,
+                        event_id=envelope.id,
+                        event_topic=envelope.topic,
+                        payload_json=dict(envelope.payload),
+                        attempt_count=0,
+                        status="pending",
+                    )
+                    session.add(delivery)
+                    pending_entries.append((actor_id, delivery, sub))
 
-            if pending_pairs:
-                await session.flush()
-            await session.commit()
+                if matching_subs:
+                    await session.flush()
+                await session.commit()
 
-        if not pending_pairs:
+        if not pending_entries:
             return []
 
         # Query WorkspaceSettings.air_gap_mode under each subscription creator's active RLS context
         # before starting any outbound HTTP I/O (workspace_settings requires active principal).
         creator_air_gap: dict[uuid.UUID, bool] = {}
-        for _delivery, sub in pending_pairs:
+        for _actor_id, _delivery, sub in pending_entries:
             if sub.created_by not in creator_air_gap:
                 sub_ctx = RLSContext(
                     principal_id=sub.created_by,
@@ -391,7 +408,8 @@ class OutboundWebhookDispatcher:
 
         # Phase 2: Perform DNS resolution, secret unsealing, and pinned HTTP I/O outside any DB txn.
         deliveries: list[WebhookDelivery] = []
-        for delivery, sub in pending_pairs:
+        deliveries_by_actor: dict[uuid.UUID, list[WebhookDelivery]] = {}
+        for actor_id, delivery, sub in pending_entries:
             effective_air_gap = bool(
                 self._air_gap_mode or creator_air_gap.get(sub.created_by, True)
             )
@@ -401,18 +419,25 @@ class OutboundWebhookDispatcher:
                 air_gap_mode=effective_air_gap,
             )
             deliveries.append(delivery)
+            deliveries_by_actor.setdefault(actor_id, []).append(delivery)
 
-        # Phase 3: Persist delivery outcomes in a short DB transaction.
-        async with session_factory.session(ctx) as persist_session:
-            for delivery in deliveries:
-                row = await persist_session.get(WebhookDelivery, delivery.id)
-                if row is not None:
-                    row.attempt_count = delivery.attempt_count
-                    row.status = delivery.status
-                    row.status_code = delivery.status_code
-                    row.delivered_at = delivery.delivered_at
-                    row.error_message = delivery.error_message
-            await persist_session.commit()
+        # Phase 3: Persist delivery outcomes in short actor-scoped DB transactions.
+        for actor_id, actor_deliveries in deliveries_by_actor.items():
+            ctx = RLSContext(
+                principal_id=actor_id,
+                workspace_id=envelope.workspace_id,
+                token_scopes=("system", "webhook"),
+            )
+            async with session_factory.session(ctx) as persist_session:
+                for delivery in actor_deliveries:
+                    row = await persist_session.get(WebhookDelivery, delivery.id)
+                    if row is not None:
+                        row.attempt_count = delivery.attempt_count
+                        row.status = delivery.status
+                        row.status_code = delivery.status_code
+                        row.delivered_at = delivery.delivered_at
+                        row.error_message = delivery.error_message
+                await persist_session.commit()
 
         return deliveries
 

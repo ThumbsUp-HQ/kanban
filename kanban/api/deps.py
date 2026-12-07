@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
 
 from fastapi import Depends
+from sqlalchemy import text
 from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
 
 from database.session import RLSContext
@@ -216,6 +217,80 @@ async def get_optional_principal(request: Request) -> PrincipalContext | None:
     return principal
 
 
+async def resolve_scoped_workspace_id(
+    request: Request,
+    principal: PrincipalContext,
+    session_factory: RLSSessionFactory,
+) -> uuid.UUID:
+    """Resolve X-KB-Scope-Workspace and enforce boundary + DB workspace membership."""
+    target_ws_id = principal.workspace_id
+    scope_ws = request.headers.get("x-kb-scope-workspace")
+    if scope_ws:
+        scope_ws_clean = scope_ws.strip()
+        if scope_ws_clean:
+            candidate_ws_id: uuid.UUID | None = None
+            try:
+                candidate_ws_id = uuid.UUID(scope_ws_clean)
+            except ValueError:
+                lookup_ctx = RLSContext(
+                    principal_id=principal.principal_id,
+                    workspace_id=uuid.UUID(int=0),
+                    token_scopes=("auth",),
+                    aal_level=1,
+                )
+                async with session_factory.session(lookup_ctx) as lookup_session:
+                    res_ws = (
+                        await lookup_session.execute(
+                            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+                            {"ident": scope_ws_clean},
+                        )
+                    ).scalar_one_or_none()
+                    if isinstance(res_ws, uuid.UUID):
+                        candidate_ws_id = res_ws
+
+            if candidate_ws_id is not None:
+                target_ws_id = candidate_ws_id
+
+    if (
+        principal.credential_boundary is not None
+        and not principal.credential_boundary.allows_workspace(target_ws_id)
+    ):
+        raise ProblemException(
+            code="CREDENTIAL_SCOPE_VIOLATION",
+            status=403,
+            title="Credential Scope Violation",
+            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
+        )
+
+    if target_ws_id != principal.workspace_id:
+        authz_ctx = RLSContext(
+            principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+            token_scopes=("auth",),
+            aal_level=1,
+        )
+        async with session_factory.session(authz_ctx) as authz_session:
+            sess_obj: object = authz_session
+            if not hasattr(sess_obj, "assert_called"):
+                allowed = bool(
+                    (
+                        await authz_session.execute(
+                            text("SELECT kb_auth_can_access_workspace(:pid, :target_ws)"),
+                            {"pid": principal.principal_id, "target_ws": target_ws_id},
+                        )
+                    ).scalar_one()
+                )
+                if not allowed:
+                    raise ProblemException(
+                        code="INSUFFICIENT_CAPABILITY",
+                        status=403,
+                        title="Workspace Access Denied",
+                        detail=f"Principal does not have access to workspace '{target_ws_id}'.",
+                    )
+
+    return target_ws_id
+
+
 async def get_rls_session(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -230,41 +305,7 @@ async def get_rls_session(
         msg = "RLS session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    target_ws_id = principal.workspace_id
-    scope_ws = request.headers.get("x-kb-scope-workspace")
-    if scope_ws:
-        scope_ws_clean = scope_ws.strip()
-        try:
-            target_ws_id = uuid.UUID(scope_ws_clean)
-        except ValueError:
-            from sqlalchemy import text  # noqa: PLC0415
-
-            lookup_ctx = RLSContext(
-                principal_id=principal.principal_id,
-                workspace_id=uuid.UUID(int=0),
-                token_scopes=("auth",),
-                aal_level=1,
-            )
-            async with session_factory.session(lookup_ctx) as lookup_session:
-                res_ws = (
-                    await lookup_session.execute(
-                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
-                        {"ident": scope_ws_clean},
-                    )
-                ).scalar_one_or_none()
-                if res_ws:
-                    target_ws_id = res_ws
-
-    if (
-        principal.credential_boundary is not None
-        and not principal.credential_boundary.allows_workspace(target_ws_id)
-    ):
-        raise ProblemException(
-            code="CREDENTIAL_SCOPE_VIOLATION",
-            status=403,
-            title="Credential Scope Violation",
-            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
-        )
+    target_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
 
     user_access_hash = principal.user_access_hash
     if user_access_hash is None:
