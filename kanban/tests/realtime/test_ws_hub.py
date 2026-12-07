@@ -80,7 +80,7 @@ async def test_handshake_unauthenticated_rejects_with_4401(
     factory = RLSSessionFactory(pg_worker_db)
     app, _ = _build_test_app(factory, session_service)
 
-    client = AsyncWebSocketTestClient(app)
+    client = AsyncWebSocketTestClient(app, headers={"Origin": "https://kanban.example"})
     with pytest.raises(WebSocketDisconnect) as exc_info:
         await client.connect()
     assert exc_info.value.code == WS_CLOSE_UNAUTHENTICATED

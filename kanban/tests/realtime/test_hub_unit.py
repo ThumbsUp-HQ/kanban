@@ -596,16 +596,18 @@ def test_ws_origin_allowed_unit() -> None:
         deployment_mode="production",
     )
 
-    # 1. No origin header -> True
-    assert is_origin_allowed(None, settings) is True
-    assert is_origin_allowed("", settings) is True
+    # 1. Missing/empty origin rejected in production, allowed in standalone
+    assert is_origin_allowed(None, settings) is False
+    assert is_origin_allowed("", settings) is False
 
-    # 2. Localhost / testserver / cleartext hosts -> True
-    assert is_origin_allowed("http://localhost:3000", settings) is True
-    assert is_origin_allowed("http://testserver", settings) is True
+    # 2. Localhost / testserver / cleartext hosts rejected in production, allowed in standalone
+    assert is_origin_allowed("http://localhost:3000", settings) is False
+    assert is_origin_allowed("http://testserver", settings) is False
 
-    # 3. Exact host match with correct scheme in production -> True
+    # 3. Exact host, scheme, and normalized port match in production -> True
     assert is_origin_allowed("https://kb.example.com", settings) is True
+    assert is_origin_allowed("https://kb.example.com:443", settings) is True
+    assert is_origin_allowed("https://kb.example.com:8443", settings) is False
 
     # 4. Scheme mismatch in production -> False
     assert is_origin_allowed("http://kb.example.com", settings) is False
@@ -616,11 +618,18 @@ def test_ws_origin_allowed_unit() -> None:
     # 6. Malformed origin
     assert is_origin_allowed("file:///local/path", settings) is False
 
-    # 7. TypeError on non-string origin (hits urlsplit exception)
+    # 7. TypeError on non-string origin
     assert is_origin_allowed(12345, settings) is False  # type: ignore[arg-type]
 
-    # 8. Standalone same-host origin allowed when block_cleartext_http is False
-    standalone_settings = Settings(deployment_mode="standalone")
+    # 8. Standalone same-host origin requires explicit allowlist membership
+    standalone_settings = Settings(
+        deployment_mode="standalone",
+        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "192.168.1.101"}),
+        public_base_url="https://k.hackedyour.info",
+    )
+    assert is_origin_allowed(None, standalone_settings) is True
+    assert is_origin_allowed("http://localhost:3000", standalone_settings) is True
+    assert is_origin_allowed("http://testserver", standalone_settings) is True
     assert (
         is_origin_allowed(
             "https://k.hackedyour.info",
@@ -636,6 +645,14 @@ def test_ws_origin_allowed_unit() -> None:
             request_host="192.168.1.101:8921",
         )
         is True
+    )
+    assert (
+        is_origin_allowed(
+            "http://evil.attacker.com",
+            standalone_settings,
+            request_host="evil.attacker.com",
+        )
+        is False
     )
 
 
@@ -705,7 +722,10 @@ async def test_ws_frame_parsing_and_error_handling(
         principal_id=fixtures["admin_id"],
         workspace_id=fixtures["ws_id"],
     )
-    headers = {"Cookie": f"__Host-kb_session={session_obj.cookie_val}"}
+    headers = {
+        "Cookie": f"__Host-kb_session={session_obj.cookie_val}",
+        "Origin": "https://kanban.example",
+    }
 
     client = AsyncWebSocketTestClient(app, path="/ws", headers=headers)
     await client.connect()
@@ -1098,7 +1118,10 @@ async def test_ws_and_sse_auto_init_and_mfa_pending(
     )
     client = AsyncWebSocketTestClient(
         app,
-        headers={"Cookie": f"__Host-kb_session={valid_session.cookie_val}"},
+        headers={
+            "Cookie": f"__Host-kb_session={valid_session.cookie_val}",
+            "Origin": "https://kanban.example",
+        },
     )
     await client.connect()
     assert app.state.realtime_hub is not None
@@ -1240,7 +1263,10 @@ async def test_ws_additional_frame_handling(
     )
     client = AsyncWebSocketTestClient(
         app,
-        headers={"Cookie": f"__Host-kb_session={valid_session.cookie_val}"},
+        headers={
+            "Cookie": f"__Host-kb_session={valid_session.cookie_val}",
+            "Origin": "https://kanban.example",
+        },
     )
     await client.connect()
 
