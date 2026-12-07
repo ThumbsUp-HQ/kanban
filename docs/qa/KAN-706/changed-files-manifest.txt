@@ -1,4 +1,4 @@
-94e4e124752a1db0d456b77bf0eba409d298450b20e45fc4e34fbc52c3c1ebcd  kanban/auth/sessions/resolver.py
+f391731dbb9120e29b0d5e875d163a90c00c5cdcf7062990be6e6b1548ccec4c  kanban/auth/sessions/resolver.py
 1ef00dbbeec049405096fbeada7b18a437b1714e74806d450b4df6f6ffd671b1  kanban/security/mcp_keys.py
 17a634fc979a388dd3dbccd5540ff3b9cda75819d66567f5f280bcf4e6cd16c8  kanban/security/ephemeral_mcp_tokens.py
 ede9c3cdef1dbb483216fee0ec62f5a4200efc56ae0ada87a44510e166ac8a12  kanban/tests/api/test_sec_auth_013.py
@@ -8,3 +8,5 @@ e993cbf90facfdc6bfa7206273ac4c9f0217441202b734037c77afbf89bf92b0  docs/qa/KAN-70
 c22dd221bd664f36f76532b7e2bc95402947a7156926ca68edceacbaaa2f4dfb  docs/qa/KAN-706/git-diff.patch
 db3a2c6c483490d8b72f12b4901c56459f148a5a4ec6673041f1f346299a112e  docs/qa/KAN-706/message-to-reality-checker.md
 3305118d2dfc831a8e11255be51c0394988023b551557ad46d4e762607516472  docs/qa/KAN-706/unit-test-results.txt
+204308a9cf871676cc8640bc399ececc834ef7ec2295121d954bef18f4fe1322  docs/qa/KAN-706/api-specialist-review.md
+d361133ae66ef450c2c1fc33fd69f1a7954ad54c2828c1c2e953574eebf5effd  docs/qa/KAN-706/ui-specialist-review.md
