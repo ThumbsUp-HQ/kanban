@@ -18,10 +18,11 @@ import time
 import uuid  # Runtime import required for Pydantic / dataclass type annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import Any, Final, Literal
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models.mcp_api_key import McpApiKey
 from database.models.principals import Principal
@@ -34,9 +35,6 @@ from kanban.security.keys import derive_subkey, load_key_material
 from kanban.security.permissions import Capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.settings import get_settings
-
-if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = [
     "ALLOWED_SURFACES",
@@ -847,7 +845,10 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         # Check surface match and audience origin/surface integrity
         token_surface = claims.get("surface")
         token_aud = str(claims.get("aud") or "").strip().rstrip("/")
-        from kanban.oauth.server import parse_surface_from_resource  # noqa: PLC0415
+        from kanban.oauth.server import (  # noqa: PLC0415
+            parse_resource_target,
+            parse_surface_from_resource,
+        )
 
         aud_surface = None
         with contextlib.suppress(Exception):
@@ -1031,7 +1032,11 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if grant_revoked or jti_revoked or not principal_active:
             return McpIntrospectionResult(active=False)
 
+        tier_ranks: dict[str, int] = {"project": 1, "workspace": 2, "server": 3}
         scope_tier = str(claims.get("scope_tier") or "workspace")
+        if scope_tier not in tier_ranks:
+            return McpIntrospectionResult(active=False)
+
         ws_id_str = claims.get("ws")
         ws_uuid = None
         if ws_id_str:
@@ -1042,6 +1047,17 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         elif scope_tier != "server":
             return McpIntrospectionResult(active=False)
 
+        # Verify audience path cannot contradict scope_tier
+        if token_aud:
+            try:
+                _, aud_ws_slug, aud_proj_key = parse_resource_target(token_aud)
+            except Exception:  # noqa: BLE001
+                aud_ws_slug, aud_proj_key = None, None
+            if scope_tier == "server" and aud_ws_slug is not None:
+                return McpIntrospectionResult(active=False)
+            if scope_tier == "workspace" and aud_proj_key is not None:
+                return McpIntrospectionResult(active=False)
+
         scope_str = claims.get("scope", "")
         scopes_list = scope_str.split() if scope_str else []
         allowed_projects_raw = claims.get("allowed_projects")
@@ -1049,6 +1065,35 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if allowed_projects_raw and isinstance(allowed_projects_raw, list):
             with contextlib.suppress(ValueError):
                 allowed_projects = [uuid.UUID(str(p)) for p in allowed_projects_raw]
+
+        # Enforce authoritative grant scope_tier/workspace/projects when backed by DB AsyncSession
+        if grant_uuid is not None and isinstance(session, AsyncSession):
+            grant_row = (
+                await session.execute(
+                    text(
+                        "SELECT scope_tier, workspace_id, surface, allowed_projects "
+                        "FROM oauth_grants WHERE id = :gid"
+                    ),
+                    {"gid": grant_uuid},
+                )
+            ).first()
+            if grant_row is not None:
+                g_tier, g_ws_id, g_surface, g_allowed_projects = grant_row
+                if str(g_surface) != str(token_surface):
+                    return McpIntrospectionResult(active=False)
+                g_tier_str = str(g_tier or "workspace")
+                if g_tier_str in tier_ranks and tier_ranks[scope_tier] > tier_ranks[g_tier_str]:
+                    return McpIntrospectionResult(active=False)
+                if g_tier_str != "server" and (
+                    ws_uuid is None or (g_ws_id is not None and str(ws_uuid) != str(g_ws_id))
+                ):
+                    return McpIntrospectionResult(active=False)
+                if g_allowed_projects:
+                    g_proj_set = {str(p) for p in g_allowed_projects}
+                    if allowed_projects is None or any(
+                        str(p) not in g_proj_set for p in allowed_projects
+                    ):
+                        return McpIntrospectionResult(active=False)
 
         ws_slug: str | None = None
         if ws_uuid is not None:

@@ -1,0 +1,49 @@
+{
+  "ticket": "KAN-658",
+  "invariant": "SEC-AUTH-004",
+  "endpoint": "POST /oauth/token (grant_type=refresh_token)",
+  "authorized_happy_path": {
+    "omitted_or_matching_resource": {
+      "grant_scope_tier": "workspace",
+      "request_resource": "http://test/mcp/agent/w/{ws_slug}/",
+      "response_status": 200,
+      "access_token_claims": {
+        "scope_tier": "workspace",
+        "ws": "workspace_uuid"
+      }
+    },
+    "legitimate_narrowing_to_project": {
+      "grant_scope_tier": "workspace",
+      "request_resource": "http://test/mcp/agent/w/{ws_slug}/p/S4A",
+      "response_status": 200,
+      "access_token_claims": {
+        "scope_tier": "project",
+        "allowed_projects": ["project_uuid"]
+      }
+    }
+  },
+  "exploit_and_bypass_rejections": {
+    "workspace_to_server_escalation": {
+      "grant_scope_tier": "workspace",
+      "request_resource": "https:///mcp/agent",
+      "response_status": 400,
+      "error": "invalid_target",
+      "error_description": "Requested resource cannot escalate grant scope tier"
+    },
+    "cross_workspace_or_cross_project": {
+      "response_status": 400,
+      "error": "invalid_target"
+    },
+    "disabled_or_revoked_client": {
+      "client_status": "disabled",
+      "response_status": 401,
+      "error": "invalid_client",
+      "error_description": "Client is invalid or inactive"
+    },
+    "introspect_spoofed_server_claim": {
+      "db_grant_scope_tier": "workspace",
+      "jwt_claim_scope_tier": "server",
+      "introspection_active": false
+    }
+  }
+}

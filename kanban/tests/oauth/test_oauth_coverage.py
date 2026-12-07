@@ -1041,6 +1041,7 @@ async def test_oauth_token_refresh_token_client_mismatch_and_revoked_parent() ->
     mock_cli_rt.id = mock_rt_valid.client_id
     mock_cli_rt.client_id = "real_client"
     mock_cli_rt.client_type = "public"
+    mock_cli_rt.status = "active"
     mock_res_cli_rt = MagicMock()
     mock_res_cli_rt.scalar_one_or_none.return_value = mock_cli_rt
 
@@ -1091,6 +1092,7 @@ async def test_oauth_token_refresh_token_confidential_client_error() -> None:
     mock_cli_conf.client_id = "conf_client"
     mock_cli_conf.client_type = "confidential"
     mock_cli_conf.client_secret_hash = "h"
+    mock_cli_conf.status = "active"
     mock_res_cli_conf = MagicMock()
     mock_res_cli_conf.scalar_one_or_none.return_value = mock_cli_conf
 
@@ -1136,6 +1138,7 @@ async def test_oauth_token_refresh_token_success() -> None:
     mock_cli_rt.id = mock_rt_valid.client_id
     mock_cli_rt.client_id = "real_client"
     mock_cli_rt.client_type = "public"
+    mock_cli_rt.status = "active"
     mock_res_cli_rt = MagicMock()
     mock_res_cli_rt.scalar_one_or_none.return_value = mock_cli_rt
 
