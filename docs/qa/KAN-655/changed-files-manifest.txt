@@ -8,3 +8,5 @@ b4020e8b3c92eb9253e58818d4647d2be0c062ab2f799701832e1a960ebda996  kanban/tests/a
 5a0ecefb171994e2419ac119a1b94b706dda3959b5d17819b555eabfb7927af5  docs/qa/KAN-655/git-diff.patch
 d2ee373d3395d5bddc899c1b9aeb1e0e89a220279a3064e209744436be8f8780  docs/qa/KAN-655/message-to-reality-checker.md
 1605641bd1b53fc1d722346e42322e2d78f02fc17f6c2168d4c0e9f919b5f5e8  docs/qa/KAN-655/unit-test-results.txt
+d1b893e8f9ac01ca44cb0645095ad3043f292832c4e824fa5eaa4b038db61cb9  docs/qa/KAN-655/api-specialist-review.md
+2dfc8ae84b8d3b7b8f6f01df696e1d8ec6c748f6a5f7a151429b535efcb29a21  docs/qa/KAN-655/ui-specialist-review.md
