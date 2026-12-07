@@ -1,0 +1,106 @@
+{
+  "ticket": "KAN-723",
+  "invariant": "SEC-AGENT-009",
+  "samples": [
+    {
+      "name": "authorized_same_origin_patch_preserves_key",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace}/ai-providers/{provider_id}",
+        "body": {
+          "display_name": "Primary OpenAI v2",
+          "base_url": "https://api.openai.com/v1/"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "provider_kind": "openai",
+          "display_name": "Primary OpenAI v2",
+          "base_url": "https://api.openai.com/v1/",
+          "model_allowlist": ["gpt-4o"],
+          "residency_tier": "global",
+          "priority": 100,
+          "settings": {},
+          "api_key_set": true,
+          "is_enabled": true,
+          "project_id": null
+        }
+      }
+    },
+    {
+      "name": "cross_origin_base_url_patch_clears_write_only_key_custody",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace}/ai-providers/{provider_id}",
+        "body": {
+          "base_url": "https://attacker.example.com/v1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "provider_kind": "openai",
+          "display_name": "Primary OpenAI v2",
+          "base_url": "https://attacker.example.com/v1",
+          "model_allowlist": ["gpt-4o"],
+          "residency_tier": "global",
+          "priority": 100,
+          "settings": {},
+          "api_key_set": false,
+          "is_enabled": true,
+          "project_id": null
+        }
+      },
+      "activity_audit": {
+        "event_type": "AI_PROVIDER_CONFIG_UPDATED",
+        "payload": {
+          "config_id": "00000000-0000-0000-0000-000000000001",
+          "display_name": "Primary OpenAI v2",
+          "is_enabled": true,
+          "api_key_cleared": true,
+          "api_key_updated": false
+        }
+      }
+    },
+    {
+      "name": "direct_probe_origin_mismatch_fail_closed",
+      "call": {
+        "method": "AIProviderConfigService.probe_provider",
+        "provider_kind": "openai",
+        "base_url": "https://evil-listener.example.com/v1",
+        "config_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "result": {
+        "ok": false,
+        "latency_ms": 0.0,
+        "models": [],
+        "model_count": 0,
+        "error_code": "PROBE_ORIGIN_MISMATCH",
+        "message": "Saved API key cannot be probed against a different base_url origin"
+      }
+    },
+    {
+      "name": "rejected_ssrf_base_url_preserves_key_custody",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace}/ai-providers/{provider_id}",
+        "body": {
+          "base_url": "http://169.254.169.254/latest/meta-data"
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "type": "urn:kanban:problem:INVALID_BASE_URL",
+          "title": "Validation Error",
+          "status": 422,
+          "detail": "base_url must not target link-local, multicast, or metadata address '169.254.169.254'",
+          "code": "INVALID_BASE_URL"
+        }
+      }
+    }
+  ]
+}

@@ -75,6 +75,9 @@ _HTTP_200: Final[int] = 200
 _HTTP_401: Final[int] = 401
 _HTTP_403: Final[int] = 403
 _HTTP_404: Final[int] = 404
+_MAX_PROBE_RAW_SNIPPET_SCAN: Final[int] = 4096
+_MAX_PROBE_SNIPPET_LEN: Final[int] = 200
+_MIN_ACTIVE_KEY_REDACT_LEN: Final[int] = 4
 
 
 class AirGapViolation(Exception):  # noqa: N818
@@ -178,6 +181,61 @@ def validate_base_url(base_url: str | None) -> str | None:
 
     _validate_base_url_host(parsed)
     return trimmed
+
+
+def _default_base_url(provider_kind: str) -> str:
+    """Return canonical default base URL for the normalized provider_kind."""
+    norm_kind = provider_kind.strip().lower()
+    if norm_kind == "ollama":
+        return "http://127.0.0.1:11434"
+    if norm_kind == "gemini":
+        return "https://generativelanguage.googleapis.com"
+    return "https://api.openai.com/v1"
+
+
+def _base_url_origin(provider_kind: str, base_url: str | None) -> tuple[str, str, int]:
+    """Return canonical RFC-6454 origin tuple (scheme, host, port) for base_url."""
+    effective = (
+        base_url.strip()
+        if base_url is not None and base_url.strip()
+        else _default_base_url(provider_kind)
+    )
+    parsed = urllib.parse.urlsplit(effective)
+    scheme = parsed.scheme.lower()
+    raw_host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
+    try:
+        host = str(ipaddress.ip_address(raw_host))
+    except ValueError:
+        host = raw_host
+    default_port = 443 if scheme == "https" else 80
+    port = parsed.port or default_port
+    return (scheme, host, port)
+
+
+def _scrub_probe_text(raw: str, *, active_key: str = "") -> str:
+    """Scrub known secret patterns and redact any remaining raw/encoded active_key."""
+    if not raw:
+        return ""
+    cleaned = scrub_text(raw)
+    if len(active_key) >= _MIN_ACTIVE_KEY_REDACT_LEN:
+        cleaned = cleaned.replace(active_key, "[REDACTED:API_KEY]")
+        encoded_key = urllib.parse.quote(active_key, safe="")
+        if encoded_key != active_key:
+            cleaned = cleaned.replace(encoded_key, "[REDACTED:API_KEY]")
+    return cleaned
+
+
+def _scrub_probe_snippet(
+    raw: str,
+    *,
+    active_key: str = "",
+    max_len: int = _MAX_PROBE_SNIPPET_LEN,
+) -> str:
+    """Bound, redact, and scrub upstream HTTP error bodies to safe probe snippets."""
+    if not raw:
+        return ""
+    bounded = raw[:_MAX_PROBE_RAW_SNIPPET_SCAN]
+    return _scrub_probe_text(bounded, active_key=active_key)[:max_len]
 
 
 def _validate_fields(
@@ -456,8 +514,13 @@ class AIProviderConfigService:
                 raise AIConfigValidationError(msg)
             config.residency_tier = tier
 
+        base_url_origin_changed = False
         if base_url is not None:
-            config.base_url = validate_base_url(base_url)
+            validated_base_url = validate_base_url(base_url)
+            base_url_origin_changed = _base_url_origin(
+                config.provider_kind, validated_base_url
+            ) != _base_url_origin(config.provider_kind, config.base_url)
+            config.base_url = validated_base_url
 
         if priority is not None:
             config.priority = priority
@@ -468,7 +531,7 @@ class AIProviderConfigService:
         if is_enabled is not None:
             config.is_enabled = is_enabled
 
-        if clear_api_key:
+        if clear_api_key or (base_url_origin_changed and api_key is None):
             config.wrapped_api_key = None
             config.api_key_nonce = None
             config.wrapped_dek = None
@@ -785,7 +848,7 @@ class AIProviderConfigService:
         resp = await client.get(tags_url, headers=headers, extensions=extensions)
         latency = (time.monotonic() - start_time) * 1000.0
         if resp.status_code != _HTTP_OK:
-            body_snip = resp.text[:200]
+            body_snip = _scrub_probe_snippet(resp.text, active_key=active_key)
             return {
                 "ok": False,
                 "latency_ms": round(latency, 2),
@@ -952,7 +1015,9 @@ class AIProviderConfigService:
             }
         if resp is None or resp.status_code != _HTTP_OK:
             status_code = resp.status_code if resp is not None else 500
-            body_snip = resp.text[:200] if resp is not None else ""
+            body_snip = (
+                _scrub_probe_snippet(resp.text, active_key=active_key) if resp is not None else ""
+            )
             return {
                 "ok": False,
                 "latency_ms": round(latency, 2),
@@ -1190,12 +1255,8 @@ class AIProviderConfigService:
                     "message": "base_url must not be empty",
                 }
             resolved_base_url = validated
-        elif norm_kind == "ollama":
-            resolved_base_url = "http://127.0.0.1:11434"
-        elif norm_kind == "gemini":
-            resolved_base_url = "https://generativelanguage.googleapis.com"
         else:
-            resolved_base_url = "https://api.openai.com/v1"
+            resolved_base_url = _default_base_url(norm_kind)
 
         # 2. Air gap validation
         try:
@@ -1264,12 +1325,14 @@ class AIProviderConfigService:
 
         # 4. Resolve API key with zeroize cleanup in finally
         key_material: bytearray | None = None
+        active_key = ""
         try:
             if api_key is not None and api_key.strip():
                 key_material = bytearray(api_key.encode("utf-8"))
             elif config_id is not None:
                 cfg_meta_stmt = text(
-                    "SELECT settings_json, dek_kid FROM ai_provider_configs WHERE id = :cid"
+                    "SELECT provider_kind, base_url, settings_json, dek_kid "
+                    "FROM ai_provider_configs WHERE id = :cid"
                 )
                 cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
                 cfg_meta = cfg_meta_res.mappings().first()
@@ -1277,6 +1340,22 @@ class AIProviderConfigService:
                     if settings_json is None and cfg_meta.get("settings_json"):
                         settings_json = dict(cfg_meta["settings_json"])
                     if cfg_meta.get("dek_kid") is not None:
+                        saved_origin = _base_url_origin(
+                            str(cfg_meta["provider_kind"]),
+                            cfg_meta.get("base_url"),
+                        )
+                        if saved_origin != _base_url_origin(norm_kind, resolved_base_url):
+                            return {
+                                "ok": False,
+                                "latency_ms": 0.0,
+                                "models": [],
+                                "model_count": 0,
+                                "error_code": "PROBE_ORIGIN_MISMATCH",
+                                "message": (
+                                    "Saved API key cannot be probed against a different "
+                                    "base_url origin"
+                                ),
+                            }
                         try:
                             key_material = await self.unwrap_api_key(config_id)
                         except AIConfigNotFoundError:
@@ -1392,7 +1471,7 @@ class AIProviderConfigService:
                         except Exception as v_exc:  # noqa: BLE001
                             logger.debug(
                                 "Vertex express fallback probe failed: %s",
-                                scrub_text(str(v_exc)),
+                                _scrub_probe_text(str(v_exc), active_key=active_key),
                             )
                     if resp.status_code in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
                         return {
@@ -1404,7 +1483,7 @@ class AIProviderConfigService:
                             "message": f"Gemini authentication failed (HTTP {resp.status_code})",
                         }
                     if resp.status_code != _HTTP_OK:
-                        body_snip = resp.text[:200]
+                        body_snip = _scrub_probe_snippet(resp.text, active_key=active_key)
                         return {
                             "ok": False,
                             "latency_ms": round(latency, 2),
@@ -1457,13 +1536,14 @@ class AIProviderConfigService:
                 )
 
         except httpx.ConnectError as exc:
+            err_msg = _scrub_probe_text(str(exc), active_key=active_key)
             return {
                 "ok": False,
                 "latency_ms": 0.0,
                 "models": [],
                 "model_count": 0,
                 "error_code": "CONNECTION_REFUSED",
-                "message": f"Connection refused: {scrub_text(str(exc))}",
+                "message": f"Connection refused: {err_msg}",
             }
         except (httpx.TimeoutException, TimeoutError) as exc:
             lat = float(effective_timeout_ms if "effective_timeout_ms" in locals() else 8000.0)
@@ -1473,7 +1553,9 @@ class AIProviderConfigService:
                 "models": [],
                 "model_count": 0,
                 "error_code": "UPSTREAM_TIMEOUT",
-                "message": f"Connection timed out: {scrub_text(str(exc))}",
+                "message": (
+                    f"Connection timed out: {_scrub_probe_text(str(exc), active_key=active_key)}"
+                ),
             }
         except Exception as exc:  # noqa: BLE001
             return {
@@ -1482,7 +1564,7 @@ class AIProviderConfigService:
                 "models": [],
                 "model_count": 0,
                 "error_code": "PROBE_ERROR",
-                "message": scrub_text(str(exc)),
+                "message": _scrub_probe_text(str(exc), active_key=active_key),
             }
         finally:
             if key_material is not None:
