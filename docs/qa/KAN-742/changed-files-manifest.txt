@@ -7,3 +7,5 @@ eccc54e01ae0b917bb0c8d7151955017e1f944c9f30c3cbf7a4f7010e71e0a47  kanban/api/dep
 05491fa3a85a93f6c357de1a2ad2746488a32094ba041e36056c07747f399acb  kanban/api/v1/admin/link_auditor.py
 0238705d53d4e8ee24f23d7d32082c3d2be5be28e3a883da76f76e589fdc09b7  kanban/api/v1/admin/workspace_settings.py
 6f2bc16ee5d68d7cfd11128fc6b15f08147fbe99375f94ffd9f90130f9c8f6bd  kanban/tests/api/test_sec_rbac_009.py
+72094c0b2b5badadd855d4ea5d50c500fc9a27ee4bae137312a4c8bee7482980  docs/qa/KAN-742/api-specialist-review.md
+98256509e4ab0f98c6dccae8409da6e5785134b855f44607de877eacb2268ee1  docs/qa/KAN-742/ui-specialist-review.md

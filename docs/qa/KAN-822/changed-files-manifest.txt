@@ -1,4 +1,4 @@
-eace3e104087688e4623d3388a86bebfe244076b0e456e4efaf63c60906d9088  kanban/api/deps.py
+eccc54e01ae0b917bb0c8d7151955017e1f944c9f30c3cbf7a4f7010e71e0a47  kanban/api/deps.py
 d8ec2011aee80d881d53313aa4b456512f760ff764bee1116bfbc499136c22a9  kanban/auth/mfa/policy.py
 57eced4928d9137217b034513fb0a2134e8daa17b2fd324d5b491f8237b7e411  kanban/tests/auth/test_websudo_sliding_aal2.py
 56e85ab5c2c2e6a434e03898e5998a128e43ad4af3087b120f306133b237101b  kanban/tests/api/test_sec_auth_007.py
@@ -8,3 +8,5 @@ af5020529d22e9ebd80950dc5b0d4364d785785560fddfd6d440f18f45f0b87d  docs/qa/KAN-82
 73067cf7a05e9b437a4471f8d9c563fe7cfdb9d90baf92ef570bd9ab89e10fd7  docs/qa/KAN-822/git-diff.patch
 4b079d3d1c8f3636904e1e810f9d6a3932fab9c1614fe7380ed360b7fa8789cc  docs/qa/KAN-822/message-to-reality-checker.md
 5576d28efee9e54398497fb3f368800530c525adfd7e8bdd2bd3482f962701d0  docs/qa/KAN-822/unit-test-results.txt
+f0a4db8b9b7c2059c8fe57138aba5b4aa43068109f57f76cc6c8982d312e2220  docs/qa/KAN-822/api-specialist-review.md
+ceea90a8ede6ee036cf7d85fa9fffd7103f6b997a39e43da9d43690880d92352  docs/qa/KAN-822/ui-specialist-review.md

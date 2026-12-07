@@ -12,3 +12,4 @@ e45238f5a05e2051609f395d5e228f6fc287d59e1ca96ec2a64e2b20c7d03930  docs/qa/KAN-69
 fe545b38bdb1fe0f02fd35d37996569c3eaacbfbb611db8f92537ed203e83978  docs/qa/KAN-694/screenshots/02-fenced-svg-cycle-rejected-desktop.png
 ddd8c00291460020f9105e336c7d1b072c195f9887119d192659e4222f4b0713  docs/qa/KAN-694/screenshots/02-fenced-svg-cycle-rejected-mobile.png
 17dfbabc034050ce9c1769eb8b831c944765072047011b013c0241059cccfa35  docs/qa/KAN-694/screenshots/02-fenced-svg-cycle-rejected-tablet.png
+f58f1303df1c79a8f88de884ce1890cfcd983785c90ce5a28348c824b7e81c8d  docs/qa/KAN-694/ui-specialist-review.md

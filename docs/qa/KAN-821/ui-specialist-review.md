@@ -1,5 +1,9 @@
-# UI Specialist Review - KAN-821 (SEC-DBRLS-011)
+# UI Specialist Review: KAN-821 (SEC-DBRLS-011)
 
-N/A - Non-UI / Non-API Internal Ticket.
+- **Commit:** `bc4c7bf5` (`main`)
+- **Scope:** Backend DB/RLS session lifecycle and startup check (`database/rls/context.py`, `database/session.py`, `database/repositories.py`, `kanban/app.py`)
+- **Verdict:** **APPROVED**
 
-KAN-821 hardens database RLS session context ordering (`SET LOCAL TRANSACTION READ ONLY` before `set_config`), removes managed-session `rls_bound` short-circuiting in `_do_orm_execute`, strengthens `BaseRepository` session/transaction assertions, and tightens `RLSSessionFactory.verify_non_bypass_role` startup verification with zero UI changes.
+## Frontend, DTO & UX Compatibility Audit
+- Zero frontend (`kanban/web/`), CSS, or component files modified.
+- Internal transaction read-only ordering, session rebinding, and startup `verify_non_bypass_role()` checks have zero impact on HTTP DTO schemas, UI workflows, or client ergonomics.

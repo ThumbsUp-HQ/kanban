@@ -8,3 +8,5 @@
 88513e5dfbac28dc007470f2b08d84a383da4169467c75d7cf3190e02f6aadd3  docs/qa/KAN-781/git-diff.patch
 3b079347f022dd0599dcf46a30cd90d75ca887a3821a146726848f8781beb14f  docs/qa/KAN-781/message-to-reality-checker.md
 c91fa81347865980b55e17a63178ca29e61b76bec8e9edddef832a3f67a15f00  docs/qa/KAN-781/unit-test-results.txt
+56a51c57086349f7685897703c2fc5ad8759886f022550de9a0e54cced40aaa2  docs/qa/KAN-781/api-specialist-review.md
+323cf2f632823c8a1d05493261aa5e6c87d087bae067996d1fb635e4170c9888  docs/qa/KAN-781/ui-specialist-review.md

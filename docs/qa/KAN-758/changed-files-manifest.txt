@@ -1,8 +1,10 @@
 f98d2676f2ea8df2a40e94a23b47ef9d9b6730b32db32014837b4880740ba5c3  kanban/api/middleware/script_depth.py
-230f3f825d5d5eef4ccae19f9c0b88af1e0cfd54591099604e1710280f845fb3  kanban/api/v1/issue_workflow.py
+961012f25dca922288ee8c965c73b4f7e91427c8508e647ddd038ecf0771e031  kanban/api/v1/issue_workflow.py
 132cc44d7891890b2e0802c52ff4418427cb04ffa08fb8600ea2f8960ef009ba  kanban/tests/workflows/test_sec_sndbx_007.py
 ed4615669d129c5cc69e3061ca59551b6b0064c8287fec4095f818781574ca6a  docs/qa/KAN-758/git-diff.patch
 b48db6d95a2f5eed7fb613be3757d11e17c2b800a45883b6b08998d6bfdd1c7b  docs/qa/KAN-758/unit-test-results.txt
 0260479249840e91b4eed1a888d06a2201ce69a01d6366db8fada5b000f55312  docs/qa/KAN-758/build-check.txt
 650015fa4733764eebd7982da5423b0ad1fd403ebadf553897dbfe92585611e2  docs/qa/KAN-758/contract-sample.json
 c75280835cee5b18e2959b201978145eb7f3bdc6e813ed79c22d9ce159592154  docs/qa/KAN-758/message-to-reality-checker.md
+e35e1c9174a8352eac7e0fa00d6643536fc24c1056dcf71e4166f61c4420e478  docs/qa/KAN-758/api-specialist-review.md
+5b944ab3e368cdaad7448e21e6764fdd3721b5e8ffc79cc0ef9ee0a9bdacc503  docs/qa/KAN-758/ui-specialist-review.md
