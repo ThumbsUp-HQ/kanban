@@ -10,7 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
 
-from database.models import EffectiveResourceAccess, ObjectRecord, Principal, ResourceAclEntry
+from database.models import (
+    EffectiveResourceAccess,
+    ObjectRecord,
+    Principal,
+    PrincipalGroupClosure,
+    ResourceAclEntry,
+    RoleBinding,
+)
 from kanban.admin import acl_service, principal_service
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
@@ -302,10 +309,30 @@ async def list_object_acl_principals(  # noqa: PLR0913, PLR0917
                 title="Insufficient Capability",
                 detail="Operation requires SHARE or ADMIN capability on the target object.",
             )
+        ancestor_subq = select(PrincipalGroupClosure.ancestor_group_id).where(
+            PrincipalGroupClosure.member_id == caller.principal_id
+        )
+        guest_stmt = (
+            select(RoleBinding.id)
+            .where(
+                RoleBinding.workspace_id == caller.workspace_id,
+                RoleBinding.role == "WORKSPACE_GUEST",
+                (RoleBinding.principal_id == caller.principal_id)
+                | RoleBinding.principal_id.in_(ancestor_subq),
+            )
+            .limit(1)
+        )
+        if (await session.execute(guest_stmt)).scalar_one_or_none() is not None:
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Insufficient Capability",
+                detail="Workspace guests cannot enumerate workspace principals.",
+            )
         clean_filter = type_filter.strip() if type_filter and type_filter.strip() else None
         if clean_filter and clean_filter.upper() == "ALL":
             clean_filter = None
-        all_principals = await principal_service.list_principals(
+        all_principals = await principal_service.list_shareable_principals(
             session,
             caller.workspace_id,
             filter_type=clean_filter,

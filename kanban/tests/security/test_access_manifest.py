@@ -11,7 +11,14 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import ObjectKind, Principal, ResourceAclEntry, User, View, ViewLayout
+from database.models import (
+    ObjectKind,
+    ObjectRecord,
+    Principal,
+    ResourceAclEntry,
+    View,
+    ViewLayout,
+)
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.security.access_manifest import (
@@ -477,26 +484,24 @@ async def test_access_manifest_edge_cases(db_session: AsyncSession) -> None:
     overrides = await _collect_deny_overrides(db_session, [fake_acl], manifest_ctx)
     assert overrides == []
 
-    # 3. User with email fallback (no ObjectRecord)
+    # 3. User without ObjectRecord falls back to principal UUID prefix (never email local-part)
     mock_session = AsyncMock(spec=AsyncSession)
-    mock_session.get.side_effect = [
-        None,
-        User(
-            id=cross_p.id,
-            object_type=ObjectKind.USER,
-            principal_type="USER",
-            workspace_id=ws_id,
-            email="fallback@example.com",
-        ),
-    ]
+    mock_session.get.return_value = None
     m_user = await _create_manifest_user(mock_session, cross_p, 1, manifest_ctx)
-    assert m_user.handle == "@fallback"
+    assert m_user.handle == f"@{cross_p.id.hex[:8]}"
     assert m_user.grant_source == "workspace_role"
 
-    # User with neither ObjectRecord nor email
-    mock_session.get.side_effect = [None, None]
-    bare_m_user = await _create_manifest_user(mock_session, cross_p, 1, manifest_ctx)
-    assert bare_m_user.handle.startswith("@")
+    # User with ObjectRecord canonical_key uses canonical handle
+    mock_session.get.side_effect = None
+    mock_session.get.return_value = ObjectRecord(
+        id=cross_p.id,
+        workspace_id=ws_id,
+        object_type=ObjectKind.USER,
+        canonical_key="@canonical_u",
+        display_title="Cross User",
+    )
+    canon_m_user = await _create_manifest_user(mock_session, cross_p, 1, manifest_ctx)
+    assert canon_m_user.handle == "@canonical_u"
 
     # 4. Agent with workspace scope (not in direct_allow and not in project_roles)
     ag_p = Principal(

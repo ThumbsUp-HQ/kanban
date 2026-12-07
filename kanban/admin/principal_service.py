@@ -550,16 +550,74 @@ def _validate_principal_filter(filter_type: str | None) -> str | None:
     return ft
 
 
+async def _resolve_user_handle_only(
+    session: AsyncSession,
+    p: Principal,
+) -> str:
+    """Resolve user handle from ObjectRecord without querying email or role tables."""
+    ck_stmt = select(ObjectRecord.canonical_key).where(
+        ObjectRecord.id == p.id,
+        ObjectRecord.object_type == "user",
+    )
+    ck = (await session.execute(ck_stmt)).scalar_one_or_none()
+    return ck or f"@{p.display_name.lower().replace(' ', '')}"
+
+
+def _compute_principal_handle(p: Principal, raw_principal: str) -> str:
+    """Derive canonical @handle from principal type, resolved key, or display name."""
+    if p.principal_type == "GROUP":
+        slug = _slugify_or_default(raw_principal, "")
+        if not slug and p.display_name:
+            slug = _slugify_or_default(p.display_name, "")
+        return f"@{slug or 'group'}"
+    if raw_principal and not _RFC4122_UUID_REGEX.match(raw_principal.strip().lstrip("@")):
+        return f"@{raw_principal.lstrip('@')}"
+    if p.display_name and not _RFC4122_UUID_REGEX.match(p.display_name.strip().lstrip("@")):
+        slug = _slugify_or_default(p.display_name, "user")
+        return f"@{slug}"
+    return f"@{p.principal_type.lower() if p.principal_type else 'user'}"
+
+
+async def _resolve_raw_principal_label(
+    session: AsyncSession,
+    p: Principal,
+) -> str:
+    """Resolve non-PII canonical handle or slug for a principal."""
+    if p.principal_type == "USER":
+        return await _resolve_user_handle_only(session, p)
+    if p.principal_type == "AGENT":
+        a_stmt = select(AgentDefinition.slug).where(AgentDefinition.principal_id == p.id)
+        slug = (await session.execute(a_stmt)).scalar_one_or_none()
+        return f"@{slug.lstrip('@')}" if slug else p.display_name
+    if p.principal_type == "GROUP":
+        g_stmt = select(Group.name).where(Group.id == p.id)
+        g_name = (await session.execute(g_stmt)).scalar_one_or_none()
+        return g_name or p.display_name
+    return p.display_name
+
+
 async def _format_principal_entry(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     p: Principal,
+    *,
+    include_pii: bool = True,
 ) -> dict[str, Any]:
-    raw_principal = p.display_name
+    if not include_pii:
+        raw_principal = await _resolve_raw_principal_label(session, p)
+        return {
+            "id": str(p.id),
+            "principal": raw_principal,
+            "handle": _compute_principal_handle(p, raw_principal),
+            "display_name": p.display_name,
+            "name": raw_principal if p.principal_type == "GROUP" else None,
+            "type": p.principal_type,
+            "principal_type": p.principal_type,
+        }
+
     email: str | None = None
     role: str = "WORKSPACE_MEMBER"
     provider: str = "LOCAL"
-
     if p.principal_type == "USER":
         (
             raw_principal,
@@ -567,33 +625,13 @@ async def _format_principal_entry(
             role,
             provider,
         ) = await _enrich_user_principal(session, workspace_id, p)
-    elif p.principal_type == "AGENT":
-        a_stmt = select(AgentDefinition.slug).where(AgentDefinition.principal_id == p.id)
-        slug = (await session.execute(a_stmt)).scalar_one_or_none()
-        if slug:
-            raw_principal = f"@{slug.lstrip('@')}"
-    elif p.principal_type == "GROUP":
-        g_stmt = select(Group.name).where(Group.id == p.id)
-        g_name = (await session.execute(g_stmt)).scalar_one_or_none()
-        raw_principal = g_name or p.display_name
-
-    if p.principal_type == "GROUP":
-        slug = _slugify_or_default(raw_principal, "")
-        if not slug and p.display_name:
-            slug = _slugify_or_default(p.display_name, "")
-        handle = f"@{slug or 'group'}"
-    elif raw_principal and not _RFC4122_UUID_REGEX.match(raw_principal.strip().lstrip("@")):
-        handle = f"@{raw_principal.lstrip('@')}"
-    elif p.display_name and not _RFC4122_UUID_REGEX.match(p.display_name.strip().lstrip("@")):
-        slug = _slugify_or_default(p.display_name, "user")
-        handle = f"@{slug}"
     else:
-        handle = f"@{p.principal_type.lower() if p.principal_type else 'user'}"
+        raw_principal = await _resolve_raw_principal_label(session, p)
 
     return {
         "id": str(p.id),
         "principal": raw_principal,
-        "handle": handle,
+        "handle": _compute_principal_handle(p, raw_principal),
         "display_name": p.display_name,
         "type": p.principal_type,
         "status": "active" if p.status == "ACTIVE" else "deactivated",
@@ -603,14 +641,15 @@ async def _format_principal_entry(
     }
 
 
-async def list_principals(
+async def _query_principals(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    filter_type: str | None,
+    limit: int,
     *,
-    filter_type: str | None = None,
-    limit: int = 50,
-) -> list[dict[str, Any]]:
-    """List principals in the workspace, omitting SCRIPT_EPHEMERAL."""
+    active_only: bool,
+) -> list[Principal]:
+    """Query bounded workspace principals excluding SCRIPT_EPHEMERAL."""
     if limit < 1 or limit > MAX_PRINCIPALS_LIMIT:
         msg = f"Limit must be between 1 and {MAX_PRINCIPALS_LIMIT} (got {limit})"
         raise ProblemException(
@@ -621,22 +660,54 @@ async def list_principals(
             errors=[FieldError(path="limit", message=msg)],
         )
 
-    stmt = (
-        select(Principal)
-        .where(
-            Principal.workspace_id == workspace_id,
-            Principal.principal_type != "SCRIPT_EPHEMERAL",
-        )
-        .order_by(Principal.display_name)
-        .limit(limit)
+    stmt = select(Principal).where(
+        Principal.workspace_id == workspace_id,
+        Principal.principal_type != "SCRIPT_EPHEMERAL",
     )
+    if active_only:
+        stmt = stmt.where(Principal.status == "ACTIVE")
+
+    stmt = stmt.order_by(Principal.display_name).limit(limit)
 
     ft = _validate_principal_filter(filter_type)
     if ft is not None:
         stmt = stmt.where(Principal.principal_type == ft)
 
-    principals = list((await session.execute(stmt)).scalars().all())
-    return [await _format_principal_entry(session, workspace_id, p) for p in principals]
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def list_principals(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    filter_type: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List principals with full admin metadata, omitting SCRIPT_EPHEMERAL."""
+    principals = await _query_principals(
+        session, workspace_id, filter_type, limit, active_only=False
+    )
+    return [
+        await _format_principal_entry(session, workspace_id, p, include_pii=True)
+        for p in principals
+    ]
+
+
+async def list_shareable_principals(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    filter_type: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List active workspace principals with minimal non-PII fields for ACL sharing."""
+    principals = await _query_principals(
+        session, workspace_id, filter_type, limit, active_only=True
+    )
+    return [
+        await _format_principal_entry(session, workspace_id, p, include_pii=False)
+        for p in principals
+    ]
 
 
 async def provision_user(  # noqa: PLR0913, PLR0917

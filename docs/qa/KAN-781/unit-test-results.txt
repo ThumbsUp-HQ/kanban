@@ -1,0 +1,17 @@
+=== Standalone SEC-RBAC-013 Gate (-q -W error) ===
+.....                                                                    [100%]
+5 passed in 1.37s
+
+=== Combined AccessManifest, ObjectsAccess, SEC-RBAC-001/004/005, Admin Principals, and Auth RBAC Regression + Branch Coverage (-q -W error) ===
+.................................................                        [100%]
+49 passed in 47.91s
+
+=== Coverage Report (Branch + Statement) ===
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+kanban/admin/principal_service.py         503     10    188     10    97%   94, 386, 412->422, 575-578, 823, 964, 1043, 1120->1198, 1179->1198, 1273
+kanban/api/v1/objects_access.py           112      0     40      0   100%
+kanban/security/access_manifest.py        258      7    108      9    95%   321->308, 341->335, 359->354, 463, 484->488, 500, 507, 508->505, 525-528
+kanban/tests/api/test_sec_rbac_013.py     175      1     10      1    99%   338
+-----------------------------------------------------------------------------------
+TOTAL                                    1048     18    346     20    97%
