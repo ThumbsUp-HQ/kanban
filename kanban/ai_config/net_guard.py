@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ __all__ = [
     "EgressDeniedError",
     "Resolver",
     "SSRFBlockedError",
+    "enforce_local_private_egress",
     "is_hard_denied",
     "is_local_base_url",
     "is_local_or_private_ip",
@@ -139,36 +141,87 @@ def is_local_or_private_ip(ip: IPv4Address | IPv6Address) -> bool:
     return False
 
 
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+_MAX_DNS_HOSTNAME_LEN: int = 253
+_INTEGER_BASE_PREFIXES: dict[str, int] = {"0x": 16, "0o": 8, "0b": 2}
+_PREFIX_LEN: int = 2
+
+
+def _is_integer_ip_encoding(label: str) -> bool:
+    """Detect decimal, octal, or hex integer IP forms (e.g. 134744072, 0x08080808)."""
+    if label.isdigit():
+        return True
+    prefix = label[:_PREFIX_LEN]
+    base = _INTEGER_BASE_PREFIXES.get(prefix)
+    if base is not None and len(label) > _PREFIX_LEN:
+        try:
+            int(label[_PREFIX_LEN:], base)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
 def is_private_lan_hostname(host: str) -> bool:
-    """Check if a hostname represents loopback, single-label name, or private LAN domain."""
-    cleaned = host.strip("[]").lower()
-    if not cleaned:
-        return False
+    """Syntactic classification hint for loopback, single-label service, or private LAN hosts.
+
+    SECURITY WARNING: This helper performs syntactic hostname classification ONLY (for example,
+    deciding whether plain HTTP may be configured for an unrouted LAN endpoint). It MUST NOT be
+    relied upon alone as an air-gap or SSRF security boundary because hostile DNS, split-horizon
+    records, or integer IP representations can spoof syntactic checks; always pair with
+    ``resolve_and_pin`` or ``enforce_local_private_egress`` against ``LOCAL_AND_PRIVATE_CIDRS``.
+    """
+    raw = host.strip()
+    cleaned = raw.strip("[]").lower()
     if cleaned in _LOOPBACK_HOSTS:
         return True
-    if any(cleaned.endswith(tld) for tld in PRIVATE_LAN_TLDS):
+    if not raw or raw.startswith("[") or raw.endswith("]") or ":" in cleaned:
+        return False
+    cleaned = cleaned.removesuffix(".")
+    if cleaned in _LOOPBACK_HOSTS:
         return True
-    return "." not in cleaned
+    valid_syntax = (
+        bool(cleaned)
+        and len(cleaned) <= _MAX_DNS_HOSTNAME_LEN
+        and ".." not in cleaned
+        and not cleaned.startswith(".")
+    )
+    labels = cleaned.split(".") if valid_syntax else []
+    if not valid_syntax or any(not _DNS_LABEL_RE.fullmatch(label) for label in labels):
+        return False
+    if len(labels) == 1 and _is_integer_ip_encoding(labels[0]):
+        return False
+    return any(cleaned.endswith(tld) for tld in PRIVATE_LAN_TLDS) or "." not in cleaned
 
 
 def is_local_base_url(url: str | None) -> bool:
-    """Check if a base URL targets loopback, RFC1918, ULA, or private LAN host."""
-    if url is None:
-        return False
-    trimmed = url.strip()
+    """Syntactic check whether a base URL targets loopback, RFC1918, ULA, or private LAN host.
+
+    Note: Caller must still invoke ``enforce_local_private_egress`` or ``resolve_and_pin``
+    before network transport to verify resolved DNS IPs match ``LOCAL_AND_PRIVATE_CIDRS``.
+    """
+    trimmed = (url or "").strip()
     if not trimmed:
         return False
-    parsed = urllib.parse.urlsplit(trimmed)
+    try:
+        parsed = urllib.parse.urlsplit(trimmed)
+    except ValueError:
+        return False
     host = (parsed.hostname or "").strip("[]").lower()
-    if not host:
+    if (
+        parsed.scheme.lower() not in ("http", "https")
+        or parsed.username is not None
+        or parsed.password is not None
+        or not host
+    ):
         return False
     if host in _LOOPBACK_HOSTS:
         return True
     try:
         ip = ipaddress.ip_address(host)
-        return is_local_or_private_ip(ip)
     except ValueError:
         return is_private_lan_hostname(host)
+    return is_local_or_private_ip(ip)
 
 
 def _is_in_allowed_cidrs(
@@ -273,3 +326,50 @@ async def resolve_and_pin(
                 raise EgressDeniedError(msg, code="OLLAMA_CIDR_DENIED")
 
     return parsed_ips[0]
+
+
+async def enforce_local_private_egress(
+    base_url: str | None,
+    *,
+    resolver: Resolver | None = None,
+) -> IPv4Address | IPv6Address:
+    """Enforce air-gap egress policy by resolving base_url and verifying LOCAL_AND_PRIVATE_CIDRS.
+
+    Rejects missing, malformed, non-HTTP(S), userinfo-containing, metadata, or public-IP targets
+    with ``EgressDeniedError(..., code='AIR_GAP_EGRESS_DENIED')`` even when a hostname matches a
+    syntactic LAN suffix such as ``.local`` or ``.internal``.
+    """
+    if base_url is None or not base_url.strip():
+        msg = "Air-gap egress denied: provider base_url is missing"
+        raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+    trimmed = base_url.strip()
+    try:
+        parsed = urllib.parse.urlsplit(trimmed)
+        port = parsed.port
+    except ValueError as err:
+        msg = f"Air-gap egress denied: invalid provider base_url '{trimmed}'"
+        raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED") from err
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        msg = f"Air-gap egress denied: unsupported URL scheme '{parsed.scheme}'"
+        raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+    if parsed.username is not None or parsed.password is not None:
+        msg = "Air-gap egress denied: base_url must not contain userinfo"
+        raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+
+    host = (parsed.hostname or "").strip("[]").lower()
+    if not host:
+        msg = "Air-gap egress denied: provider base_url lacks hostname"
+        raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+
+    resolved_port = port if port is not None else (443 if scheme == "https" else 80)
+    try:
+        return await resolve_and_pin(
+            host,
+            resolved_port,
+            LOCAL_AND_PRIVATE_CIDRS,
+            resolver=resolver,
+        )
+    except EgressDeniedError as err:
+        raise EgressDeniedError(str(err), code="AIR_GAP_EGRESS_DENIED") from err

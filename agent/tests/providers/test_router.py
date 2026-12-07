@@ -644,7 +644,7 @@ async def test_kind_detection_and_residency_fallback() -> None:
     router = ProviderRouter(uuid4(), [c1, c2, c3], air_gap_mode=False)
     assert router._get_candidate_kind(c1) == "gemini"  # noqa: SLF001
     assert router._get_candidate_kind(c2) == "openai"  # noqa: SLF001
-    assert router._get_candidate_kind(c3) == "custom-tier"  # noqa: SLF001
+    assert router._get_candidate_kind(c3) == "unknown"  # noqa: SLF001
 
 
 @pytest.mark.asyncio

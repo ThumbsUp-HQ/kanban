@@ -1,0 +1,122 @@
+{
+  "ticket_id": "KAN-810",
+  "finding_id": "SEC-AGENT-001",
+  "severity": "CRITICAL",
+  "cwe": "CWE-863",
+  "title": "Multi-Vector Air-Gap and CIDR Egress Bypasses Closure",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path": {
+    "sticky_promote_preview": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/stickies/01a251a3-0000-0000-0000-000000000001/promote-preview",
+        "workspace_settings_air_gap_mode": true,
+        "provider_candidate": {
+          "kind": "ollama",
+          "base_url": "http://ollama.local:11434",
+          "dns_resolved_ip": "10.10.0.42",
+          "allowed_ollama_cidrs": ["127.0.0.0/8", "::1/128", "10.0.0.0/8"]
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "proposal": {
+            "schema": "kb-sticky-doc-proposal/v1",
+            "proposed_title": "Auth Notes",
+            "summary_markdown": "Structured summary from local air-gap compliant provider.",
+            "sections": [
+              {
+                "heading": "Notes",
+                "level": 2,
+                "body_markdown": "- Verify air-gap enforcement"
+              }
+            ],
+            "extracted_action_items": []
+          },
+          "acl_preview": {
+            "direct_entries_count": 0,
+            "will_copy_verbatim": true
+          }
+        }
+      }
+    },
+    "air_gap_fallback_when_cloud_blocked": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/stickies/371718b5-8aa6-41cb-8e4a-6c6b36abb375/promote-preview",
+        "workspace_settings_air_gap_mode": true,
+        "app_state_provider_router_air_gap_mode": false,
+        "candidate_kind": "openai",
+        "candidate_base_url": "https://api.openai.com/v1"
+      },
+      "response": {
+        "status_code": 200,
+        "cloud_transport_calls": 0,
+        "body": {
+          "proposal": {
+            "schema": "kb-sticky-doc-proposal/v1",
+            "proposed_title": "Auth Notes",
+            "summary_markdown": "Scratchpad notes promoted to document (deterministic offline preview)."
+          }
+        }
+      }
+    }
+  },
+  "rejected_hostile_inputs": [
+    {
+      "vector": "OllamaSettings public IP auto-whitelist",
+      "input": {
+        "base_url": "https://8.8.8.8:11434",
+        "model_allowlist": ["llama3"]
+      },
+      "result": {
+        "allowed_ollama_cidrs": [],
+        "resolve_target_error": "EgressDenied",
+        "code": "OLLAMA_CIDR_DENIED",
+        "transport_calls": 0
+      }
+    },
+    {
+      "vector": "OllamaSettings link-local metadata IP",
+      "input": {
+        "base_url": "http://169.254.169.254:11434",
+        "model_allowlist": ["llama3"]
+      },
+      "result": {
+        "validation_error": "ValueError",
+        "message": "base_url must not target link-local, multicast, or metadata address '169.254.169.254'"
+      }
+    },
+    {
+      "vector": "ProviderRouter residency_tier spoofing",
+      "input": {
+        "provider_class": "GeminiProvider",
+        "tampered_kind_attr": "ollama",
+        "candidate_residency_tier": "local",
+        "air_gap_mode": true
+      },
+      "result": {
+        "resolved_kind": "gemini",
+        "error": "AllProvidersUnavailable",
+        "code": "NO_PROVIDER_IN_RESIDENCY_TIER",
+        "guard_reason": "AIR_GAP_EGRESS_DENIED",
+        "transport_calls": 0
+      }
+    },
+    {
+      "vector": "Syntactic LAN hostname integer IP and DNS rebinding",
+      "input": {
+        "syntactic_host_spoof": ["134744072", "0x08080808", ".local", "2001:db8::1"],
+        "rebinding_url": "http://evil.local:8000/v1",
+        "dns_resolved_ips": ["127.0.0.1", "8.8.8.8"]
+      },
+      "result": {
+        "is_private_lan_hostname": false,
+        "enforce_local_private_egress_error": "EgressDeniedError",
+        "code": "AIR_GAP_EGRESS_DENIED",
+        "transport_calls": 0
+      }
+    }
+  ]
+}
