@@ -196,7 +196,7 @@ export function AppShell({
   const isAuthReady =
     sessionGuard.status === 'authenticated' &&
     !sessionGuard.mfaPending &&
-    sessionGuard.authenticated !== false;
+    sessionGuard.authenticated === true;
 
   const location = useLocation();
   const navigate = useNavigate();

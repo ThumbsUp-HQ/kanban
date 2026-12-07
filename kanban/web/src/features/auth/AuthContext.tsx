@@ -17,6 +17,7 @@ import React, {
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { setCsrfToken } from '../../api/client';
+import { isStoryEnabled } from '../../config/storyMode';
 import { resetSessionGuardCache } from './useSessionGuard';
 
 export interface SessionData {
@@ -50,10 +51,18 @@ const PUBLIC_PATH_PREFIXES: readonly string[] = [
   '/setup',
   '/activate',
   '/oauth/device',
-  '/__dev',
 ];
 
-export function isPublicAuthPath(pathname: string): boolean {
+export function isPublicAuthPath(
+  pathname: string,
+  storyEnabled: boolean = isStoryEnabled(
+    import.meta.env.DEV,
+    import.meta.env.VITE_ENABLE_STORY,
+  ),
+): boolean {
+  if (storyEnabled && (pathname === '/__dev' || pathname.startsWith('/__dev/'))) {
+    return true;
+  }
   return PUBLIC_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
