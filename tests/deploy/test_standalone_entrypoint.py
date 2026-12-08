@@ -5,6 +5,7 @@ from __future__ import annotations
 import runpy
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -113,10 +114,15 @@ def test_case_1_first_boot(  # noqa: PLR0915
 
     orig_mkdir = Path.mkdir
 
-    def mock_mkdir(self: Path, *args: object, **kwargs: object) -> None:
+    def mock_mkdir(
+        self: Path,
+        mode: int = 0o777,
+        parents: bool = False,  # noqa: FBT001, FBT002
+        exist_ok: bool = False,  # noqa: FBT001, FBT002
+    ) -> None:
         if str(self) == "/run/kanban":
             return
-        orig_mkdir(self, *args, **kwargs)
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
 
     monkeypatch.setattr("shutil.chown", mock_chown)
     monkeypatch.setattr(Path, "chmod", mock_chmod)
@@ -877,11 +883,16 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
 
     orig_mkdir = Path.mkdir
 
-    def mock_mkdir(self: Path, *args: object, **kwargs: object) -> None:
+    def mock_mkdir(
+        self: Path,
+        mode: int = 0o777,
+        parents: bool = False,  # noqa: FBT001, FBT002
+        exist_ok: bool = False,  # noqa: FBT001, FBT002
+    ) -> None:
         if str(self) == "/run/kanban":
             msg = "Read-only filesystem"
             raise OSError(msg)
-        orig_mkdir(self, *args, **kwargs)
+        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
 
     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
     monkeypatch.setattr(
@@ -1106,6 +1117,7 @@ def test_entrypoint_dunder_main(
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://remote-db:5432/kanban")
     monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
     monkeypatch.setattr("os.execve", mock_execve)
+    monkeypatch.delitem(sys.modules, "deploy.standalone.entrypoint", raising=False)
     with pytest.raises(SystemExit) as exc_info:
         runpy.run_module("deploy.standalone.entrypoint", run_name="__main__")
     assert exc_info.value.code == 0
