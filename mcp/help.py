@@ -175,10 +175,13 @@ async def build_help(  # noqa: PLR0913
     help_doc: dict[str, Any] = {"tool": tool_name}
     meta: dict[str, Any] = {}
 
+    if project:
+        encode_path_segment(project, field_name="project", allow_slash=False)
+
     if project_metadata is not None:
         meta = project_metadata
         help_doc["project"] = project or str(meta.get("key") or "KAN")
-    elif project is not None:
+    elif project:
         if client is not None:
             proj_key, meta = await _resolve_live_metadata(
                 client, project, subject_token, mcp_session_id

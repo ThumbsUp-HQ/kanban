@@ -977,8 +977,35 @@ index fb3a0642..f373a6ae 100644
              capability_mask=cap_mask,
              allowed_tools=allowed_tools_set,
              allowed_cidrs=allowed_cidrs_tuple,
+diff --git a/mcp/cli/schema_cli.py b/mcp/cli/schema_cli.py
+index a3618378..39d803cc 100644
+--- a/mcp/cli/schema_cli.py
++++ b/mcp/cli/schema_cli.py
+@@ -838,12 +838,16 @@ async def execute_tool_action(
+     )
+     if is_help_requested:
+         project_arg = arguments.get("project")
+-        help_data = await build_help(
+-            tool_name=spec.name,
+-            project=str(project_arg) if project_arg is not None else None,
+-            client=internal_client,
+-            subject_token=config.token,
+-        )
++        try:
++            help_data = await build_help(
++                tool_name=spec.name,
++                project=str(project_arg) if project_arg is not None else None,
++                client=internal_client,
++                subject_token=config.token,
++            )
++        except KbMcpError as err:
++            print(err.to_yaml(), file=sys.stderr)
++            return 2
+         print(dump_yaml(help_data))
+         # Negative / self-correcting test case requires exit code 2 for --project help
+         return 2
 diff --git a/mcp/help.py b/mcp/help.py
-index f86dae2d..1fd37299 100644
+index f86dae2d..144b55f3 100644
 --- a/mcp/help.py
 +++ b/mcp/help.py
 @@ -6,7 +6,8 @@ from __future__ import annotations
@@ -1031,8 +1058,23 @@ index f86dae2d..1fd37299 100644
          _logger.debug("Upstream project metadata unavailable for %s: %s", proj_key, exc)
  
      return proj_key, meta
+@@ -164,10 +175,13 @@ async def build_help(  # noqa: PLR0913
+     help_doc: dict[str, Any] = {"tool": tool_name}
+     meta: dict[str, Any] = {}
+ 
++    if project:
++        encode_path_segment(project, field_name="project", allow_slash=False)
++
+     if project_metadata is not None:
+         meta = project_metadata
+         help_doc["project"] = project or str(meta.get("key") or "KAN")
+-    elif project is not None:
++    elif project:
+         if client is not None:
+             proj_key, meta = await _resolve_live_metadata(
+                 client, project, subject_token, mcp_session_id
 diff --git a/mcp/internal_client.py b/mcp/internal_client.py
-index 8090423f..4836fed3 100644
+index 8090423f..d20a0dc6 100644
 --- a/mcp/internal_client.py
 +++ b/mcp/internal_client.py
 @@ -7,6 +7,7 @@ import asyncio
@@ -1121,7 +1163,7 @@ index 8090423f..4836fed3 100644
  _CONNECT_TIMEOUT_S: Final[float] = 2.0
  _READ_TIMEOUT_S: Final[float] = 10.0
  _WRITE_TIMEOUT_S: Final[float] = 10.0
-@@ -250,7 +320,115 @@ class KanbanApiClient:
+@@ -250,7 +320,95 @@ class KanbanApiClient:
          if self._csrf_token:
              req_headers["X-CSRF-Token"] = self._csrf_token
  
@@ -1163,6 +1205,9 @@ index 8090423f..4836fed3 100644
 +        elif _is_internal_service_path(path):
 +            msg = "Internal service endpoints cannot be invoked via public API request()"
 +            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++        elif not path.startswith("/api/v1/"):
++            msg = "Public API request() paths must start with '/api/v1/'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 +
 +    def _verify_built_request(
 +        self,
@@ -1203,24 +1248,23 @@ index 8090423f..4836fed3 100644
 +            if base_path and req.url.path.startswith(base_path)
 +            else req.url.path
 +        )
-+        if not allow_internal and (
-+            _is_internal_service_path(rel_path) or _is_internal_service_path(req.url.path)
-+        ):
-+            msg = "Internal service path is forbidden on public API request()"
-+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++        if not allow_internal:
++            if _is_internal_service_path(rel_path) or _is_internal_service_path(req.url.path):
++                msg = "Internal service path is forbidden on public API request()"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
++            if not rel_path.startswith("/api/v1/"):
++                msg = "Constructed public API request path must start with '/api/v1/'"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 +
 +    async def request(  # noqa: PLR0913
-+        self,
-+        method: str,
-+        path: str,
-+        *,
-+        subject_token: str | None = None,
-+        mcp_session_id: str | None = None,
-+        json_data: object = None,
-+        params: dict[str, Any] | None = None,
-+        headers: dict[str, str] | None = None,
-+        timeout_s: float | None = None,
-+    ) -> object:
+         self,
+         method: str,
+         path: str,
+@@ -262,7 +420,76 @@ class KanbanApiClient:
+         headers: dict[str, str] | None = None,
+         timeout_s: float | None = None,
+     ) -> object:
+-        """Send authenticated internal request with identity forwarding and error mapping."""
 +        """Send authenticated request to /api/v1/* endpoints (never /internal/*)."""
 +        return await self._execute_request(
 +            method,
@@ -1235,14 +1279,17 @@ index 8090423f..4836fed3 100644
 +        )
 +
 +    async def internal_request(  # noqa: PLR0913
-         self,
-         method: str,
-         path: str,
-@@ -262,7 +440,51 @@ class KanbanApiClient:
-         headers: dict[str, str] | None = None,
-         timeout_s: float | None = None,
-     ) -> object:
--        """Send authenticated internal request with identity forwarding and error mapping."""
++        self,
++        method: str,
++        path: str,
++        *,
++        subject_token: str | None = None,
++        mcp_session_id: str | None = None,
++        json_data: object = None,
++        params: dict[str, Any] | None = None,
++        headers: dict[str, str] | None = None,
++        timeout_s: float | None = None,
++    ) -> object:
 +        """Send authenticated request strictly to allowlisted /internal/v1/* endpoints."""
 +        return await self._execute_request(
 +            method,
@@ -1291,7 +1338,7 @@ index 8090423f..4836fed3 100644
          req_headers = dict(headers or {})
          if subject_token:
              req_headers["X-KB-Subject-Token"] = subject_token
-@@ -280,26 +502,31 @@ class KanbanApiClient:
+@@ -280,26 +507,31 @@ class KanbanApiClient:
              req_headers["X-KB-MCP-Session"] = mcp_session_id
  
          await self._ensure_csrf_token(req_headers, method, path)
@@ -1342,7 +1389,7 @@ index 8090423f..4836fed3 100644
  
          try:
              req = self._client.build_request(
-@@ -319,6 +546,7 @@ class KanbanApiClient:
+@@ -319,6 +551,7 @@ class KanbanApiClient:
                      else httpx.USE_CLIENT_DEFAULT
                  ),
              )
@@ -1351,7 +1398,7 @@ index 8090423f..4836fed3 100644
                  req.headers["X-KB-Internal-Auth"] = create_internal_service_auth_header(
                      principal="mcp-gateway",
 diff --git a/mcp/protocol.py b/mcp/protocol.py
-index b1625732..934a5be6 100644
+index b1625732..085191f7 100644
 --- a/mcp/protocol.py
 +++ b/mcp/protocol.py
 @@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
@@ -2026,6 +2073,39 @@ index b1625732..934a5be6 100644
                          "POST",
                          "/internal/v1/mcp/introspect",
                          json_data={
+@@ -1672,13 +1892,25 @@ class McpProtocolHandler:
+     ) -> JSONResponse:
+         """Render progressive disclosure JIT help document for a tool."""
+         project_arg = arguments.get("project")
+-        help_data = await build_help(
+-            tool_name=tool_name,
+-            project=str(project_arg) if project_arg is not None else None,
+-            client=self.internal_client,
+-            subject_token=subject_token,
+-            mcp_session_id=session_id,
+-        )
++        try:
++            help_data = await build_help(
++                tool_name=tool_name,
++                project=str(project_arg) if project_arg is not None else None,
++                client=self.internal_client,
++                subject_token=subject_token,
++                mcp_session_id=session_id,
++            )
++        except KbMcpError as err:
++            return JSONResponse(
++                {
++                    "jsonrpc": "2.0",
++                    "id": req_id,
++                    "result": {
++                        "content": [{"type": "text", "text": err.to_yaml()}],
++                        "isError": True,
++                    },
++                }
++            )
+         return JSONResponse(
+             {
+                 "jsonrpc": "2.0",
 diff --git a/mcp/surfaces/admin/architect_project.py b/mcp/surfaces/admin/architect_project.py
 index 7ca20438..c4920ba5 100644
 --- a/mcp/surfaces/admin/architect_project.py
@@ -4235,10 +4315,10 @@ index 7f47bdb3..3da375b5 100644
          "PATCH",
 diff --git a/mcp/tests/agent/test_sec_mcp_001.py b/mcp/tests/agent/test_sec_mcp_001.py
 new file mode 100644
-index 00000000..29a6103c
+index 00000000..e05ad6e2
 --- /dev/null
 +++ b/mcp/tests/agent/test_sec_mcp_001.py
-@@ -0,0 +1,1305 @@
+@@ -0,0 +1,1435 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security & non-regression tests for KAN-808 (SEC-MCP-001: MCP path traversal & injection)."""
@@ -4265,7 +4345,10 @@ index 00000000..29a6103c
 +from mcp.admin.tools.manage_ai_and_agent_runners import manage_ai_and_agent_runners
 +from mcp.admin.tools.manage_custom_fields_and_scripts import manage_custom_fields_and_scripts
 +from mcp.admin.tools.manage_workflow_interceptors import manage_workflow_interceptors
++from mcp.app import create_mcp_app
 +from mcp.auth import McpAuthMiddleware
++from mcp.cli.auth import ResolvedConfig
++from mcp.cli.schema_cli import execute_tool_action
 +from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
 +from mcp.errors import KbMcpError, McpErrorCode
 +from mcp.help import build_help
@@ -4283,6 +4366,7 @@ index 00000000..29a6103c
 +from mcp.surfaces.admin.manage_cycles_and_modules import manage_cycles_and_modules
 +from mcp.surfaces.admin.manage_principals_and_groups import manage_principals_and_groups_tool
 +from mcp.surfaces.admin.override_ticket_provenance import override_ticket_provenance
++from mcp.surfaces.agent import create_agent_registry
 +from mcp.surfaces.agent.begin_work import begin_work
 +from mcp.surfaces.agent.create_ticket import create_ticket
 +from mcp.surfaces.agent.read_ticket import read_ticket
@@ -4474,11 +4558,26 @@ index 00000000..29a6103c
 +        "/internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke",
 +        "/internal",
 +        "/%69nternal/v1/mcp/introspect",
++        "/oauth/token",
++        "/mcp/admin",
++        "/api/v2/issues/KAN-1",
 +    ]
 +    for bad_path in hostile_paths:
 +        with pytest.raises(KbMcpError) as exc_info:
 +            await client.request("POST", bad_path, json_data={})
 +        assert exc_info.value.code == McpErrorCode.VALIDATION_FAILED, f"Failed for {bad_path!r}"
++
++    for non_v1_built in ("/oauth/token", "/mcp/admin", "/api/v2/issues"):
++        built_non_v1 = httpx.Request("POST", f"http://localhost{non_v1_built}")
++        with pytest.raises(KbMcpError) as exc_non_v1:
++            client._verify_built_request(  # noqa: SLF001
++                built_non_v1,
++                non_v1_built,
++                allow_internal=False,
++            )
++        assert exc_non_v1.value.code == McpErrorCode.VALIDATION_FAILED
++
++    assert recorded == []
 +
 +    for disallowed_internal in (
 +        "/internal/v1/mcp/ephemeral-tokens",
@@ -5544,6 +5643,117 @@ index 00000000..29a6103c
 +            assert exc_h.value.code == McpErrorCode.VALIDATION_FAILED
 +        finally:
 +            await h_client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_case_8d_jit_help_asgi_jsonrpc_and_cli_fail_closed(
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Case 8d: Hostile project in JIT help fails closed in build_help, ASGI JSON-RPC, and CLI."""
++    for bad_proj in ("../../internal/v1/mcp/introspect", "KAN/members"):
++        with pytest.raises(KbMcpError) as exc_none:
++            await build_help("create_ticket", project=bad_proj, client=None)
++        assert exc_none.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_meta:
++            await build_help(
++                "create_ticket",
++                project=bad_proj,
++                client=None,
++                project_metadata={"key": "KAN"},
++            )
++        assert exc_meta.value.code == McpErrorCode.VALIDATION_FAILED
++
++    rec_client, recorded = _make_recording_client()
++    mcp_app = create_mcp_app(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        agent_registry=create_agent_registry(),
++        internal_client=rec_client,
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=mcp_app),
++        base_url="http://test",
++    ) as asgi_client:
++        init_resp = await asgi_client.post(
++            "/mcp/agent",
++            headers={"MCP-Protocol-Version": "2025-06-18"},
++            json={
++                "jsonrpc": "2.0",
++                "id": 1,
++                "method": "initialize",
++                "params": {
++                    "protocolVersion": "2025-06-18",
++                    "capabilities": {},
++                    "clientInfo": {"name": "sec-mcp-001", "version": "1.0"},
++                },
++            },
++        )
++        assert init_resp.status_code == 200
++        session_id = init_resp.headers["mcp-session-id"]
++        rpc_headers = {
++            "MCP-Protocol-Version": "2025-06-18",
++            "mcp-session-id": session_id,
++        }
++
++        for req_idx, bad_proj in enumerate(
++            ("../../internal/v1/mcp/introspect", "KAN/members"),
++            start=2,
++        ):
++            rpc_resp = await asgi_client.post(
++                "/mcp/agent",
++                headers=rpc_headers,
++                json={
++                    "jsonrpc": "2.0",
++                    "id": req_idx,
++                    "method": "tools/call",
++                    "params": {
++                        "name": "create_ticket",
++                        "arguments": {"project": bad_proj, "summary": "help"},
++                    },
++                },
++            )
++            assert rpc_resp.status_code == 200
++            rpc_body = rpc_resp.json()
++            assert rpc_body["result"]["isError"] is True
++            err_yaml = rpc_body["result"]["content"][0]["text"]
++            assert "VALIDATION_FAILED" in err_yaml
++
++    agent_reg = create_agent_registry()
++    create_spec = agent_reg.get("create_ticket")
++    assert create_spec is not None
++    cli_cfg = ResolvedConfig(
++        url="http://localhost:8080",
++        workspace="ws",
++        project="KAN",
++        token="kb_cli_test",  # noqa: S106
++    )
++
++    for bad_proj in ("../../internal/v1/mcp/introspect", "KAN/members"):
++        capsys.readouterr()
++        rc = await execute_tool_action(
++            Surface.AGENT,
++            create_spec,
++            {"project": bad_proj, "summary": "help"},
++            cli_cfg,
++            internal_client=rec_client,
++        )
++        assert rc == 2
++        captured = capsys.readouterr()
++        assert "VALIDATION_FAILED" in captured.err
++
++    capsys.readouterr()
++    rc_none = await execute_tool_action(
++        Surface.AGENT,
++        create_spec,
++        {"project": "../../internal/v1/mcp/introspect", "summary": "help"},
++        cli_cfg,
++        internal_client=None,
++    )
++    assert rc_none == 2
++    assert "VALIDATION_FAILED" in capsys.readouterr().err
++
++    assert recorded == []
++    await rec_client.aclose()
 diff --git a/mcp/tests/test_auth.py b/mcp/tests/test_auth.py
 index a3ab3d71..3e9f3077 100644
 --- a/mcp/tests/test_auth.py
@@ -5566,6 +5776,1281 @@ index a3ab3d71..3e9f3077 100644
      mw2 = McpAuthMiddleware(
          app, surface=Surface.AGENT, internal_client=client_exc, settings=settings
      )
+diff --git a/mcp/tests/test_ephemeral_auth.py b/mcp/tests/test_ephemeral_auth.py
+index e8037025..df737f45 100644
+--- a/mcp/tests/test_ephemeral_auth.py
++++ b/mcp/tests/test_ephemeral_auth.py
+@@ -1216,9 +1216,9 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+ 
+     responses: dict[str, tuple[int, dict[str, Any] | bytes]] = {
+         "/api/v1/auth/session": (200, {"csrf_token": "csrf-tok-123"}),
+-        "/api/empty": (204, b""),
+-        "/api/text": (200, b"\xff\xfeinvalid-utf8"),
+-        "/api/err-409": (
++        "/api/v1/empty": (204, b""),
++        "/api/v1/text": (200, b"\xff\xfeinvalid-utf8"),
++        "/api/v1/err-409": (
+             409,
+             {
+                 "type": "urn:kanban:problem:etag-mismatch",
+@@ -1230,11 +1230,11 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+                 "unauthorized_mentions": ["@bob"],
+             },
+         ),
+-        "/api/err-promoted": (
++        "/api/v1/err-promoted": (
+             409,
+             {"code": "ALREADY_PROMOTED", "detail": "Promoted", "target_doc_key": "DOC-1"},
+         ),
+-        "/api/err-transition": (
++        "/api/v1/err-transition": (
+             409,
+             {
+                 "code": "INVALID_TRANSITION",
+@@ -1242,16 +1242,16 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+                 "valid_states": ["In Progress", "Done"],
+             },
+         ),
+-        "/api/err-section": (
++        "/api/v1/err-section": (
+             404,
+             {"code": "SECTION_NOT_FOUND", "detail": "No section", "doc_id": "DOC-9"},
+         ),
+-        "/api/err-nf": (
++        "/api/v1/err-nf": (
+             404,
+             {"type": "urn:kanban:problem:not-found", "detail": "Missing", "key": "KAN-9"},
+         ),
+-        "/api/err-503": (503, b"unavailable"),
+-        "/api/err-429": (429, {"title": "Rate Limited"}),
++        "/api/v1/err-503": (503, b"unavailable"),
++        "/api/v1/err-429": (429, {"title": "Rate Limited"}),
+     }
+ 
+     def _mock_handler(req: httpx.Request) -> httpx.Response:
+@@ -1271,7 +1271,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+         client_key_path=key_file,
+     )
+     async with KanbanApiClient(mtls_settings, transport=mock_trans) as mtls_client:
+-        res_ok = await mtls_client.request("POST", "/api/ok", json_data={"a": 1})
++        res_ok = await mtls_client.request("POST", "/api/v1/ok", json_data={"a": 1})
+         assert res_ok == {"signed": False}
+ 
+     real_mtls_client = KanbanApiClient(
+@@ -1295,17 +1295,17 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+     )
+     try:
+         async with KanbanApiClient(inproc_settings, transport=mock_trans) as client:
+-            assert await client.request("GET", "/api/empty") is None
+-            assert isinstance(await client.request("POST", "/api/text"), str)
++            assert await client.request("GET", "/api/v1/empty") is None
++            assert isinstance(await client.request("POST", "/api/v1/text"), str)
+ 
+             for err_path, expected_code in (
+-                ("/api/err-409", McpErrorCode.CONFLICT_ETAG),
+-                ("/api/err-promoted", McpErrorCode.ALREADY_PROMOTED),
+-                ("/api/err-transition", McpErrorCode.INVALID_TRANSITION),
+-                ("/api/err-section", McpErrorCode.SECTION_NOT_FOUND),
+-                ("/api/err-nf", McpErrorCode.NOT_FOUND),
+-                ("/api/err-503", McpErrorCode.UPSTREAM_UNAVAILABLE),
+-                ("/api/err-429", McpErrorCode.RATE_LIMITED),
++                ("/api/v1/err-409", McpErrorCode.CONFLICT_ETAG),
++                ("/api/v1/err-promoted", McpErrorCode.ALREADY_PROMOTED),
++                ("/api/v1/err-transition", McpErrorCode.INVALID_TRANSITION),
++                ("/api/v1/err-section", McpErrorCode.SECTION_NOT_FOUND),
++                ("/api/v1/err-nf", McpErrorCode.NOT_FOUND),
++                ("/api/v1/err-503", McpErrorCode.UPSTREAM_UNAVAILABLE),
++                ("/api/v1/err-429", McpErrorCode.RATE_LIMITED),
+             ):
+                 with pytest.raises(KbMcpError) as exc_err:
+                     await client.request("POST", err_path)
+@@ -1321,7 +1321,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+         transport=httpx.MockTransport(_big_handler),
+     ) as c_big:
+         with pytest.raises(KbMcpError) as exc_big:
+-            await c_big.request("GET", "/api/big")
++            await c_big.request("GET", "/api/v1/big")
+         assert exc_big.value.code == McpErrorCode.UPSTREAM_ERROR
+ 
+     def _err_handler(_req: httpx.Request) -> httpx.Response:
+@@ -1332,7 +1332,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
+         inproc_settings, transport=httpx.MockTransport(_err_handler)
+     ) as c_err:
+         with pytest.raises(KbMcpError) as exc_conn:
+-            await c_err.request("GET", "/api/down")
++            await c_err.request("GET", "/api/v1/down")
+         assert exc_conn.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
+ 
+     assert (
+diff --git a/mcp/tests/test_internal_client.py b/mcp/tests/test_internal_client.py
+index cb618819..b042dc5c 100644
+--- a/mcp/tests/test_internal_client.py
++++ b/mcp/tests/test_internal_client.py
+@@ -62,7 +62,7 @@ async def test_case_5_upstream_problem_status_mapping() -> None:
+         with pytest.raises(KbMcpError) as exc_info:
+             await client.request(
+                 "GET",
+-                "/api/test",
++                "/api/v1/test",
+                 subject_token="kb_usr_12345",  # noqa: S106
+                 mcp_session_id="sess_abcde",
+             )
+@@ -112,7 +112,7 @@ async def test_case_5_oversized_response_stream_aborts() -> None:
+     client = KanbanApiClient(settings, transport=transport)
+ 
+     with pytest.raises(KbMcpError) as exc_info:
+-        await client.request("GET", "/api/big-stream")
++        await client.request("GET", "/api/v1/big-stream")
+ 
+     assert exc_info.value.code == McpErrorCode.UPSTREAM_ERROR
+     assert "exceeds limit" in exc_info.value.message
+@@ -124,9 +124,9 @@ async def test_successful_request_and_context_manager() -> None:
+     """Verify successful response parsing and async context manager support."""
+ 
+     def _ok_handler(request: httpx.Request) -> httpx.Response:
+-        if request.url.path == "/api/json":
++        if request.url.path == "/api/v1/json":
+             return httpx.Response(200, json={"status": "ok", "items": [1, 2, 3]})
+-        if request.url.path == "/api/empty":
++        if request.url.path == "/api/v1/empty":
+             return httpx.Response(204)
+         return httpx.Response(200, text="plain string text")
+ 
+@@ -135,15 +135,15 @@ async def test_successful_request_and_context_manager() -> None:
+ 
+     async with KanbanApiClient(settings, transport=transport) as client:
+         # JSON response
+-        data = await client.request("GET", "/api/json")
++        data = await client.request("GET", "/api/v1/json")
+         assert data == {"status": "ok", "items": [1, 2, 3]}
+ 
+         # Empty 204
+-        empty = await client.request("GET", "/api/empty")
++        empty = await client.request("GET", "/api/v1/empty")
+         assert empty is None
+ 
+         # Text response
+-        text_resp = await client.request("GET", "/api/text")
++        text_resp = await client.request("GET", "/api/v1/text")
+         assert text_resp == "plain string text"
+ 
+ 
+@@ -160,7 +160,7 @@ async def test_network_transport_error_maps_to_upstream_unavailable() -> None:
+     client = KanbanApiClient(settings, transport=transport)
+ 
+     with pytest.raises(KbMcpError) as exc_info:
+-        await client.request("GET", "/api/down")
++        await client.request("GET", "/api/v1/down")
+ 
+     assert exc_info.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
+     assert "Upstream communication failure" in exc_info.value.message
+@@ -220,11 +220,11 @@ async def test_upstream_fallback_error_mapping() -> None:
+     """Verify non-standard HTTP 400 and unparseable body fallback to UPSTREAM_ERROR."""
+ 
+     def _bad_body_handler(request: httpx.Request) -> httpx.Response:
+-        if request.url.path == "/api/not-json":
++        if request.url.path == "/api/v1/not-json":
+             return httpx.Response(404, content=b"Raw text 404")
+-        if request.url.path == "/api/empty-503":
++        if request.url.path == "/api/v1/empty-503":
+             return httpx.Response(503, content=b"")
+-        if request.url.path == "/api/json-list":
++        if request.url.path == "/api/v1/json-list":
+             return httpx.Response(400, content=b"[1, 2, 3]")
+         return httpx.Response(400, content=b"{not valid json")
+ 
+@@ -233,24 +233,24 @@ async def test_upstream_fallback_error_mapping() -> None:
+     async with KanbanApiClient(settings, transport=transport) as client:
+         # Non-JSON 404
+         with pytest.raises(KbMcpError) as exc_404:
+-            await client.request("GET", "/api/not-json")
++            await client.request("GET", "/api/v1/not-json")
+         assert exc_404.value.code == McpErrorCode.NOT_FOUND
+         assert "404" in exc_404.value.message
+ 
+         # Empty 503
+         with pytest.raises(KbMcpError) as exc_503:
+-            await client.request("GET", "/api/empty-503")
++            await client.request("GET", "/api/v1/empty-503")
+         assert exc_503.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
+         assert "503" in exc_503.value.message
+ 
+         # JSON list 400
+         with pytest.raises(KbMcpError) as exc_list:
+-            await client.request("GET", "/api/json-list")
++            await client.request("GET", "/api/v1/json-list")
+         assert exc_list.value.code == McpErrorCode.UPSTREAM_ERROR
+ 
+         # Fallback 400
+         with pytest.raises(KbMcpError) as exc_400:
+-            await client.request("GET", "/api/fallback-400")
++            await client.request("GET", "/api/v1/fallback-400")
+         assert exc_400.value.code == McpErrorCode.UPSTREAM_ERROR
+         assert "400" in exc_400.value.message
+ 
+@@ -261,5 +261,5 @@ async def test_upstream_fallback_error_mapping() -> None:
+     )
+     async with KanbanApiClient(mtls_settings, transport=transport) as mtls_client:
+         with pytest.raises(KbMcpError) as exc_mtls:
+-            await mtls_client.request("GET", "/api/empty-503")
++            await mtls_client.request("GET", "/api/v1/empty-503")
+         assert exc_mtls.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
+diff --git a/mcp/tests/test_kan808_coverage.py b/mcp/tests/test_kan808_coverage.py
+new file mode 100644
+index 00000000..ad1772a9
+--- /dev/null
++++ b/mcp/tests/test_kan808_coverage.py
+@@ -0,0 +1,1050 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Targeted branch & statement coverage tests for KAN-808 touched MCP modules."""
++
++from __future__ import annotations
++
++import argparse
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++
++from mcp.admin.tools.manage_ai_and_agent_runners import manage_ai_and_agent_runners
++from mcp.cli.auth import ResolvedConfig
++from mcp.cli.schema_cli import (
++    _add_global_flags,
++    _add_tool_arguments_to_parser,
++    _apply_predicate_filter,
++    _normalize_parsed_arguments,
++    execute_tool_action,
++    parse_and_execute_cli,
++)
++from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.registry import Surface, ToolSpec
++from mcp.settings import McpSettings
++from mcp.surfaces.admin.architect_project import (
++    _map_api_error_to_mcp_error,
++    architect_project,
++)
++from mcp.surfaces.admin.manage_auth_cards import manage_auth_cards
++from mcp.surfaces.admin.manage_principals_and_groups import manage_principals_and_groups_tool
++from mcp.surfaces.agent.begin_work import begin_work
++from mcp.surfaces.agent.link_objects import link_objects
++from mcp.surfaces.agent.update_ticket import update_ticket
++from mcp.surfaces.docs.link_knowledge import link_knowledge_handler
++from mcp.surfaces.docs.promote_sticky_to_doc import promote_sticky_to_doc_handler
++from mcp.surfaces.docs.read_doc import read_doc_handler
++from mcp.surfaces.docs.update import update_handler
++from mcp.surfaces.docs.upsert_doc import upsert_doc_handler
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
++
++def _make_client(handler: Callable[[httpx.Request], httpx.Response]) -> KanbanApiClient:
++    """Create a standalone_inprocess KanbanApiClient backed by a custom MockTransport."""
++    return KanbanApiClient(
++        McpSettings(mode="standalone_inprocess"),
++        transport=httpx.MockTransport(handler),
++        mode="standalone_inprocess",
++    )
++
++
++def _make_table_client(
++    routes: dict[tuple[str, str], httpx.Response | Callable[[httpx.Request], httpx.Response]],
++    *,
++    default_status: int = 404,
++) -> KanbanApiClient:
++    """Create a KanbanApiClient backed by a (method, path) lookup table."""
++
++    def _handler(req: httpx.Request) -> httpx.Response:
++        if req.url.path == "/api/v1/auth/session":
++            return httpx.Response(200, json={"csrf_token": "csrf_tok"})
++        entry = routes.get((req.method, req.url.path))
++        if callable(entry):
++            return entry(req)
++        if entry is not None:
++            return entry
++        if default_status == 200:
++            return httpx.Response(200, json={"ok": True})
++        return httpx.Response(default_status, json={"detail": "missing"})
++
++    return _make_client(_handler)
++
++
++@pytest.mark.asyncio
++async def test_upsert_doc_coverage_branches() -> None:
++    """Cover upsert_doc create/update/error branches including doc canonical updates."""
++    etag_val = "a" * 64
++    client = _make_table_client(
++        {
++            (
++                "GET",
++                "/api/v1/docs/doc-a",
++            ): httpx.Response(
++                200,
++                json={
++                    "id": "d-1",
++                    "canonical_key": "docs/doc-a",
++                    "body_markdown": "## Intro\n\nOld text",
++                    "etag": etag_val,
++                    "version_seq": 1,
++                },
++            ),
++            (
++                "PATCH",
++                "/api/v1/docs/doc-a",
++            ): httpx.Response(
++                200,
++                json={"canonical_key": "docs/doc-a", "etag": "b" * 64, "version_seq": 2},
++            ),
++            (
++                "GET",
++                "/api/v1/docs/doc-val",
++            ): httpx.Response(422, json={"code": "VALIDATION_FAILED", "detail": "bad doc"}),
++            (
++                "POST",
++                "/api/v1/docs/parent-doc/pages",
++            ): httpx.Response(
++                200, json={"canonical_key": "docs/parent-doc/child", "etag": etag_val}
++            ),
++            (
++                "GET",
++                "/api/v1/docs/doc-bad-patch",
++            ): httpx.Response(
++                200,
++                json={
++                    "id": "d-2",
++                    "canonical_key": "docs/doc-bad-patch",
++                    "body_markdown": "hi",
++                    "etag": etag_val,
++                },
++            ),
++            ("PATCH", "/api/v1/docs/doc-bad-patch"): httpx.Response(200, json=["not-a-dict"]),
++        }
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_title:
++            await upsert_doc_handler({"body_markdown": 123}, client=client)
++        assert exc_title.value.code == McpErrorCode.VALIDATION_FAILED
++
++        created = await upsert_doc_handler(
++            {"title": "Child", "parent": "docs/parent-doc", "body_markdown": 123},
++            client=client,
++        )
++        assert created["status"] == "created"
++        assert created["key"] == "docs/parent-doc/child"
++
++        with pytest.raises(KbMcpError) as exc_val:
++            await upsert_doc_handler(
++                {"identifier": "doc-val", "if_match": etag_val, "body_markdown": "x"},
++                client=client,
++            )
++        assert exc_val.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_etag:
++            await upsert_doc_handler(
++                {"identifier": "doc-a", "if_match": "c" * 64, "body_markdown": "x"},
++                client=client,
++            )
++        assert exc_etag.value.code == McpErrorCode.CONFLICT_ETAG
++
++        with pytest.raises(KbMcpError) as exc_mode:
++            await upsert_doc_handler(
++                {
++                    "identifier": "doc-a",
++                    "if_match": etag_val,
++                    "mode": "bogus",
++                    "body_markdown": "x",
++                },
++                client=client,
++            )
++        assert exc_mode.value.code == McpErrorCode.VALIDATION_FAILED
++
++        upd_append = await upsert_doc_handler(
++            {
++                "identifier": "doc-a",
++                "if_match": etag_val,
++                "mode": "append",
++                "title": "New Title",
++                "body_markdown": "More",
++            },
++            client=client,
++        )
++        assert upd_append["status"] == "updated"
++
++        upd_sec = await upsert_doc_handler(
++            {
++                "identifier": "doc-a",
++                "if_match": etag_val,
++                "mode": "section_patch",
++                "section_heading": "## Intro",
++                "body_markdown": "Patched",
++            },
++            client=client,
++        )
++        assert upd_sec["status"] == "updated"
++
++        with pytest.raises(KbMcpError) as exc_patch_bad:
++            await upsert_doc_handler(
++                {"identifier": "doc-bad-patch", "if_match": etag_val, "body_markdown": "x"},
++                client=client,
++            )
++        assert exc_patch_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++    finally:
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_link_knowledge_coverage_branches() -> None:
++    """Cover remaining link_knowledge validation, sticky check, and remove branches."""
++    sticky_id = str(uuid.uuid4())
++    sticky_404 = "00000000-0000-0000-0000-000000000404"
++    sticky_422 = "00000000-0000-0000-0000-000000000422"
++    client = _make_table_client(
++        {
++            ("GET", "/api/v1/pages/val-parent"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad"}
++            ),
++            ("GET", "/api/v1/pages/lk-val"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad page"}
++            ),
++            ("GET", f"/api/v1/stickies/{sticky_id}"): httpx.Response(
++                200, json={"id": sticky_id, "body_markdown": "S"}
++            ),
++            ("GET", f"/api/v1/stickies/{sticky_422}"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad sticky"}
++            ),
++            ("POST", f"/api/v1/objects/{sticky_id}/links"): httpx.Response(200, json={"ok": True}),
++            ("POST", f"/api/v1/objects/{sticky_404}/links"): httpx.Response(200, json={"ok": True}),
++            ("GET", "/api/v1/objects/non-dict-links/links"): httpx.Response(200, json=["not-dict"]),
++            ("GET", "/api/v1/objects/bad-outbound/links"): httpx.Response(
++                200, json={"outbound": "not-a-list"}
++            ),
++            ("GET", "/api/v1/objects/edge-list/links"): httpx.Response(
++                200,
++                json={
++                    "outbound": [
++                        "not-a-dict",
++                        {"id": "l-1", "type": "RELATES_TO", "target": {"key": "OTHER"}},
++                        {"id": "l-2", "type": "RELATES_TO", "target": {"key": "KAN-1"}},
++                    ]
++                },
++            ),
++            ("DELETE", "/api/v1/links/l-2"): httpx.Response(204),
++        }
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_lt:
++            await link_knowledge_handler(
++                {
++                    "source": "docs/arch",
++                    "target": "KAN-1",
++                    "target_kind": "issue",
++                    "link_type": "BOGUS",
++                },
++                client=client,
++            )
++        assert exc_lt.value.code == McpErrorCode.LINK_TYPE_NOT_ALLOWED
++
++        with pytest.raises(KbMcpError) as exc_act:
++            await link_knowledge_handler(
++                {
++                    "source": "docs/arch",
++                    "target": "KAN-1",
++                    "target_kind": "issue",
++                    "action": "invalid",
++                },
++                client=client,
++            )
++        assert exc_act.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError):
++            await link_knowledge_handler(
++                {
++                    "source": "val-parent",
++                    "target": "KAN-1",
++                    "target_kind": "issue",
++                    "link_type": "VERIFIED_BY_DOC",
++                },
++                client=client,
++            )
++
++        res_verified = await link_knowledge_handler(
++            {
++                "source": sticky_id,
++                "target": "KAN-1",
++                "target_kind": "issue",
++                "link_type": "VERIFIED_BY_DOC",
++            },
++            client=client,
++        )
++        assert res_verified["status"] == "linked"
++
++        res_404_sticky = await link_knowledge_handler(
++            {
++                "source": sticky_404,
++                "target": "KAN-1",
++                "target_kind": "issue",
++                "link_type": "VERIFIED_BY_DOC",
++            },
++            client=client,
++        )
++        assert res_404_sticky["status"] == "linked"
++
++        for bad_src, ltype in ((sticky_422, "VERIFIED_BY_DOC"), ("pages/lk-val", "RELATES_TO")):
++            with pytest.raises(KbMcpError) as exc_lk:
++                await link_knowledge_handler(
++                    {
++                        "source": bad_src,
++                        "target": "KAN-1",
++                        "target_kind": "issue",
++                        "link_type": ltype,
++                    },
++                    client=client,
++                )
++            assert exc_lk.value.code == McpErrorCode.VALIDATION_FAILED
++
++        for src in ("non-dict-links", "bad-outbound", "edge-list"):
++            rem_res = await link_knowledge_handler(
++                {
++                    "source": src,
++                    "target": "KAN-1",
++                    "target_kind": "issue",
++                    "action": "remove",
++                },
++                client=client,
++            )
++            assert rem_res["status"] == "unlinked"
++    finally:
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_promote_sticky_and_read_doc_branches() -> None:
++    """Cover remaining branches in promote_sticky_to_doc and read_doc."""
++    sticky_id = str(uuid.uuid4())
++    doc_uuid = str(uuid.uuid4())
++    client = _make_table_client(
++        {
++            ("GET", "/api/v1/pages/val-parent"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad"}
++            ),
++            ("GET", "/api/v1/pages/doc-val"): httpx.Response(200, json=["not-dict"]),
++            ("GET", "/api/v1/docs/doc-val"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad doc"}
++            ),
++            ("GET", f"/api/v1/stickies/{sticky_id}"): httpx.Response(
++                200, json={"id": sticky_id, "body_markdown": "S"}
++            ),
++            ("POST", f"/api/v1/stickies/{sticky_id}/promote-to-doc"): httpx.Response(
++                200, json={"promoted_to_doc_id": doc_uuid}
++            ),
++            ("GET", "/api/v1/docs/arch"): httpx.Response(200, json=["not-a-dict"]),
++            ("GET", "/api/v1/pages/arch"): httpx.Response(
++                200, json={"canonical_key": "pages/arch", "title": "Arch"}
++            ),
++            ("GET", "/api/v1/docs/arch-links"): httpx.Response(
++                200, json={"id": doc_uuid, "canonical_key": "docs/arch-links"}
++            ),
++            ("GET", f"/api/v1/objects/{doc_uuid}/links"): httpx.Response(
++                200, json={"outbound": ["a"], "inbound": ["b"]}
++            ),
++            ("GET", "/api/v1/docs/bad-links"): httpx.Response(
++                200, json={"id": "bad-links-id", "canonical_key": "docs/bad-links"}
++            ),
++            ("GET", "/api/v1/objects/bad-links-id/links"): httpx.Response(200, json=["not-dict"]),
++            ("GET", "/api/v1/docs/val-links"): httpx.Response(
++                200, json={"id": "val-links-id", "canonical_key": "docs/val-links"}
++            ),
++            ("GET", "/api/v1/objects/val-links-id/links"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad links"}
++            ),
++        }
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_no_sticky:
++            await promote_sticky_to_doc_handler({}, client=client)
++        assert exc_no_sticky.value.code == McpErrorCode.VALIDATION_FAILED
++
++        for bad_parent in ("val-parent", "doc-val"):
++            with pytest.raises(KbMcpError) as exc_p:
++                await promote_sticky_to_doc_handler(
++                    {"sticky": sticky_id, "parent": bad_parent},
++                    client=client,
++                )
++            assert exc_p.value.code == McpErrorCode.VALIDATION_FAILED
++
++        prom_ok = await promote_sticky_to_doc_handler(
++            {"sticky": sticky_id, "parent": "missing-parent"},
++            client=client,
++        )
++        assert prom_ok["doc"] == f"docs/{doc_uuid}"
++
++        with pytest.raises(KbMcpError) as exc_rd_nf:
++            await read_doc_handler({"identifier": str(uuid.uuid4())}, client=client)
++        assert exc_rd_nf.value.code == McpErrorCode.NOT_FOUND
++
++        rd_no_id = await read_doc_handler({"identifier": "arch", "lod": "full"}, client=client)
++        assert rd_no_id["links"] == []
++
++        rd_links = await read_doc_handler(
++            {"identifier": "arch-links", "lod": "full"}, client=client
++        )
++        assert rd_links["links"] == ["a", "b"]
++
++        rd_bad_links = await read_doc_handler(
++            {"identifier": "bad-links", "lod": "full"}, client=client
++        )
++        assert rd_bad_links["links"] == []
++
++        with pytest.raises(KbMcpError) as exc_rd_val:
++            await read_doc_handler({"identifier": "val-links", "lod": "full"}, client=client)
++        assert exc_rd_val.value.code == McpErrorCode.VALIDATION_FAILED
++    finally:
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_docs_update_extra_branches() -> None:
++    """Cover remaining validation and fallback branches in mcp/surfaces/docs/update.py."""
++    etag = "e" * 64
++    sticky_uuid = str(uuid.uuid4())
++    val_422 = httpx.Response(422, json={"code": "VALIDATION_FAILED", "detail": "bad"})
++    client = _make_table_client(
++        {
++            ("GET", f"/api/v1/stickies/{sticky_uuid}"): httpx.Response(
++                200,
++                json={"id": sticky_uuid, "body_markdown": "Sticky", "body_sha256": etag},
++            ),
++            ("GET", "/api/v1/pages/p-val"): val_422,
++            ("GET", "/api/v1/docs/d-val"): val_422,
++            ("GET", "/api/v1/pages/a/b/c"): val_422,
++            ("GET", "/api/v1/pages/doc-404"): val_422,
++            ("GET", "/api/v1/pages/docs/doc-only"): val_422,
++            ("GET", "/api/v1/docs/ok-doc"): httpx.Response(
++                200,
++                json={
++                    "id": "doc-ok-1",
++                    "canonical_key": "docs/ok-doc",
++                    "body_markdown": "body",
++                    "etag": etag,
++                },
++            ),
++            ("PATCH", "/api/v1/docs/ok-doc"): httpx.Response(
++                200, json={"canonical_key": "docs/ok-doc", "etag": etag, "version_seq": 2}
++            ),
++            ("GET", "/api/v1/objects/doc-ok-1/links"): httpx.Response(
++                200,
++                json={
++                    "outbound": [
++                        {"id": "lnk-del", "type": "RELATES_TO", "target": {"key": "KAN-9"}},
++                    ]
++                },
++            ),
++            ("DELETE", "/api/v1/links/lnk-del"): val_422,
++        }
++    )
++    try:
++        canary = "ghp_" + "A" * 36
++        with pytest.raises(KbMcpError) as exc_sec_title:
++            await update_handler({"id": "ok-doc", "title": canary}, client=client)
++        assert exc_sec_title.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
++
++        with pytest.raises(KbMcpError) as exc_sec_rep:
++            await update_handler(
++                {"id": "ok-doc", "original_text": "body", "replacement_text": canary},
++                client=client,
++            )
++        assert exc_sec_rep.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
++
++        for bad_parent in ("p-val", "d-val"):
++            with pytest.raises(KbMcpError) as exc_par:
++                await update_handler(
++                    {"id": sticky_uuid, "type": "DOC", "parent": bad_parent, "content": "x"},
++                    client=client,
++                )
++            assert exc_par.value.code == McpErrorCode.VALIDATION_FAILED
++
++        for bad_id, extra in (
++            ("a/b/c", {}),
++            ("docs/doc-only", {"type": "DOC"}),
++            ("doc-404", {}),
++            ("d-val", {}),
++        ):
++            with pytest.raises(KbMcpError) as exc_ent:
++                await update_handler({"id": bad_id, "content": "x", **extra}, client=client)
++            assert exc_ent.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_nf:
++            await update_handler({"id": "a/b/d", "content": "x"}, client=client)
++        assert exc_nf.value.code == McpErrorCode.NOT_FOUND
++
++        with pytest.raises(KbMcpError) as exc_del_val:
++            await update_handler(
++                {
++                    "id": "ok-doc",
++                    "content": "new",
++                    "if_match": etag,
++                    "links": [123, "-KAN-MISSING", "-KAN-9"],
++                },
++                client=client,
++            )
++        assert exc_del_val.value.code == McpErrorCode.VALIDATION_FAILED
++    finally:
++        await client.aclose()
++
++
++def _make_admin_test_client() -> KanbanApiClient:
++    """Create shared mock client for admin coverage tests."""
++    return _make_table_client(
++        {
++            ("GET", "/api/v1/admin/agent-definitions/val-slug"): httpx.Response(
++                422, json={"code": "VALIDATION_FAILED", "detail": "bad slug"}
++            ),
++            ("GET", "/api/v1/admin/agent-definitions/new-slug"): httpx.Response(
++                404, json={"detail": "missing"}
++            ),
++            ("POST", "/api/v1/admin/agent-definitions"): httpx.Response(200, json=["not-dict"]),
++            ("GET", "/api/v1/admin/agent-definitions"): httpx.Response(200, json={"not": "list"}),
++            ("POST", "/api/v1/admin/agent-runners/enrollment-tokens"): httpx.Response(
++                200, json=["not-dict"]
++            ),
++            ("GET", "/api/v1/admin/agent-runners"): lambda req: (
++                httpx.Response(200, json={"not": "list"})
++                if req.url.params.get("status") == "bad"
++                else httpx.Response(
++                    200,
++                    json=[
++                        {"id": "r1", "pool_slug": "default", "hostname": "h1", "status": "online"}
++                    ],
++                )
++            ),
++            ("POST", "/api/v1/admin/agent-runners/r-bad:revoke"): httpx.Response(
++                200, json=["not-dict"]
++            ),
++            ("GET", "/api/v1/admin/ai/budgets"): httpx.Response(
++                200,
++                json=[
++                    {"scope_type": "workspace", "period_kind": "monthly", "token_cap": 100},
++                    {"scope_type": "project", "period_kind": "daily", "token_cap": 10},
++                ],
++            ),
++            ("GET", "/api/v1/admin/auth-cards"): httpx.Response(200, json=["not-dict"]),
++            ("POST", "/api/v1/admin/auth-cards"): httpx.Response(200, json={"slug": "oidc-1"}),
++            ("PATCH", "/api/v1/admin/auth-cards/oidc-1"): httpx.Response(
++                200, json={"slug": "oidc-1"}
++            ),
++            ("GET", "/api/v1/admin/principals"): httpx.Response(200, json={"not": "list"}),
++            ("GET", "/api/v1/admin/principals/ghost"): httpx.Response(200, json=["not-dict"]),
++        },
++        default_status=200,
++    )
++
++
++@pytest.mark.asyncio
++async def test_ai_and_agent_runners_coverage_branches() -> None:
++    """Cover remaining branches in manage_ai_and_agent_runners."""
++    client = _make_admin_test_client()
++    help_yaml = await manage_ai_and_agent_runners({"action": "help"})
++    assert "manage_ai_and_agent_runners" in help_yaml
++
++    agt_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_agt_should_fail",  # noqa: S106
++            session_id="s1",
++            caller_scopes=frozenset({"admin:read", "admin:write", "admin:destructive"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_mismatch:
++            await manage_ai_and_agent_runners({"action": "list_providers"})
++        assert exc_mismatch.value.code == McpErrorCode.SURFACE_KEY_MISMATCH
++    finally:
++        reset_current_mcp_context(agt_tok)
++
++    ro_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_ro",  # noqa: S106
++            session_id="s2",
++            caller_scopes=frozenset({"admin:read"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_del_scope:
++            await manage_ai_and_agent_runners({"action": "delete_agent_definition", "slug": "x"})
++        assert exc_del_scope.value.code == McpErrorCode.INSUFFICIENT_SCOPE
++
++        budget_multi = await manage_ai_and_agent_runners(
++            {"action": "get_budget_usage", "provider_config_id": "cfg-1", "lod": "full"}
++        )
++        assert "monthly" in budget_multi
++        assert "daily" in budget_multi
++
++        runners_std = await manage_ai_and_agent_runners(
++            {
++                "action": "list_remote_runners",
++                "pool_slug": "default",
++                "status": "online",
++                "lod": "standard",
++            }
++        )
++        assert "pool_slug: default" in runners_std
++
++        runners_full = await manage_ai_and_agent_runners(
++            {"action": "list_remote_runners", "lod": "full"}
++        )
++        assert "pool_slug: default" in runners_full
++
++        with pytest.raises(KbMcpError) as exc_runners_bad:
++            await manage_ai_and_agent_runners({"action": "list_remote_runners", "status": "bad"})
++        assert exc_runners_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++
++        with pytest.raises(KbMcpError) as exc_defs_bad:
++            await manage_ai_and_agent_runners({"action": "list_agent_definitions"})
++        assert exc_defs_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++    finally:
++        reset_current_mcp_context(ro_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_ai_and_agent_runners_admin_write_branches() -> None:
++    """Cover admin write and validation error branches in manage_ai_and_agent_runners."""
++    client = _make_admin_test_client()
++    adm_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_rw",  # noqa: S106
++            session_id="s3",
++            caller_scopes=frozenset({"admin:read", "admin:write", "admin:destructive"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_val_slug:
++            await manage_ai_and_agent_runners(
++                {
++                    "action": "upsert_agent_definition",
++                    "slug": "val-slug",
++                    "cli_args": ["--safe", 123],
++                }
++            )
++        assert exc_val_slug.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_post_bad:
++            await manage_ai_and_agent_runners(
++                {"action": "upsert_agent_definition", "slug": "new-slug"}
++            )
++        assert exc_post_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++
++        for missing_action in ("delete_agent_definition", "revoke_remote_runner"):
++            with pytest.raises(KbMcpError) as exc_miss:
++                await manage_ai_and_agent_runners({"action": missing_action})
++            assert exc_miss.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_mint_bad:
++            await manage_ai_and_agent_runners(
++                {"action": "mint_runner_enrollment_token", "pool_slug": "default"}
++            )
++        assert exc_mint_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++
++        with pytest.raises(KbMcpError) as exc_rev_bad:
++            await manage_ai_and_agent_runners(
++                {"action": "revoke_remote_runner", "id": "r-bad", "confirm": True}
++            )
++        assert exc_rev_bad.value.code == McpErrorCode.UPSTREAM_ERROR
++    finally:
++        reset_current_mcp_context(adm_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_admin_surface_tools_coverage_branches() -> None:
++    """Cover remaining branches in auth_cards, architect_project, and principals."""
++    client = _make_admin_test_client()
++    ro_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_ro",  # noqa: S106
++            session_id="s2",
++            caller_scopes=frozenset({"admin:read"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_card_scope:
++            await manage_auth_cards({"action": "list"})
++        assert exc_card_scope.value.code == McpErrorCode.UPSTREAM_ERROR
++
++        with pytest.raises(KbMcpError) as exc_arch_scope:
++            await architect_project({"action": "plan", "project": "KAN", "blueprint": {}})
++        assert exc_arch_scope.value.code == McpErrorCode.INSUFFICIENT_SCOPE
++    finally:
++        reset_current_mcp_context(ro_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_admin_surface_write_branches() -> None:
++    """Cover admin write and validation error branches on auth_cards, architect, and principals."""
++    client = _make_admin_test_client()
++    adm_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_rw",  # noqa: S106
++            session_id="s3",
++            caller_scopes=frozenset({"admin:read", "admin:write", "admin:destructive"}),
++        )
++    )
++    try:
++        for bad_card_args in (
++            {"unknown": 1},
++            {"action": 123},
++            {"action": "create", "provider_kind": "BOGUS", "display_name": "X"},
++            {"action": "bogus"},
++        ):
++            with pytest.raises(KbMcpError) as exc_mc:
++                await manage_auth_cards(bad_card_args)
++            assert exc_mc.value.code == McpErrorCode.VALIDATION_FAILED
++
++        created_card = await manage_auth_cards(
++            {"action": "create", "provider_kind": "OIDC", "display_name": "Corp SSO"}
++        )
++        assert "oidc-1" in created_card
++
++        upd_card = await manage_auth_cards(
++            {"action": "update", "card": "oidc-1", "allowed_email_domains": ["example.com"]}
++        )
++        assert "oidc-1" in upd_card
++
++        with pytest.raises(KbMcpError) as exc_arch_unk:
++            await architect_project({"unknown": 1})
++        assert exc_arch_unk.value.code == McpErrorCode.VALIDATION_FAILED
++
++        assert "architect_project" in await architect_project({"action": "help"})
++        orig_err = KbMcpError(McpErrorCode.UPSTREAM_ERROR, "boom")
++        assert _map_api_error_to_mcp_error(orig_err) is orig_err
++
++        for bad_pg in ({}, {"action": "unknown_act"}, {"action": "provision_user", "handle": "a"}):
++            with pytest.raises(KbMcpError) as exc_pg:
++                await manage_principals_and_groups_tool(bad_pg)
++            assert exc_pg.value.code == McpErrorCode.VALIDATION_FAILED
++
++        assert await manage_principals_and_groups_tool({"action": "list"}) == {"principals": []}
++        get_empty = await manage_principals_and_groups_tool({"action": "get", "principal": "ghost"})
++        assert get_empty == {}
++    finally:
++        reset_current_mcp_context(adm_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_admin_surface_scope_fallback_branches() -> None:
++    """Cover None/insufficient scope fallback branches on admin surface tools."""
++    client = _make_admin_test_client()
++    none_scope_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_none",  # noqa: S106
++            session_id="s4",
++            caller_scopes=None,
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError):
++            await manage_auth_cards({"action": "list"})
++        assert "ok: true" in await architect_project({"action": "get", "project": "KAN"})
++    finally:
++        reset_current_mcp_context(none_scope_tok)
++
++    no_admin_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=client,
++            subject_token="kb_adm_empty",  # noqa: S106
++            session_id="s5",
++            caller_scopes=frozenset({"agent:read"}),
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_pg_scope:
++            await manage_principals_and_groups_tool({"action": "list"})
++        assert exc_pg_scope.value.code == McpErrorCode.INSUFFICIENT_SCOPE
++    finally:
++        reset_current_mcp_context(no_admin_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_agent_tools_coverage_branches() -> None:
++    """Cover remaining branches in begin_work, update_ticket, and link_objects."""
++    etag_cur = "1" * 64
++    canary = "ghp_" + "B" * 36
++    client = _make_table_client(
++        {
++            ("POST", "/api/v1/issues/KAN-1/begin-work"): httpx.Response(
++                200,
++                json={
++                    "key": "KAN-1",
++                    "execution_id": "exec-1",
++                    "active_agent": "claude",
++                    "from_state": {"name": "Todo"},
++                    "to_state": {"name": "In Progress"},
++                    "lease_id": "lease-1",
++                    "fencing_token": 7,
++                    "lease_expires_at": "2026-12-08T16:00:00Z",
++                },
++            ),
++            ("POST", "/api/v1/issues/KAN-2/begin-work"): httpx.Response(
++                200,
++                json={
++                    "key": "KAN-2",
++                    "state": {"name": "In Progress"},
++                    "assignees": [],
++                    "cycle": {"name": "Cycle 1"},
++                },
++            ),
++            ("GET", "/api/v1/issues/KAN-500"): httpx.Response(
++                500, json={"detail": "upstream down"}
++            ),
++            ("GET", "/api/v1/issues/KAN-10"): httpx.Response(
++                200,
++                json={
++                    "key": "KAN-10",
++                    "summary": "S",
++                    "description_markdown": "Old",
++                    "description_sha256": etag_cur,
++                    "module_ids": ["m1"],
++                    "labels": [{"id": "l1"}],
++                    "assignees": [],
++                    "state": {"name": "Todo"},
++                    "priority": {"slug": "medium"},
++                },
++            ),
++            ("PATCH", "/api/v1/issues/KAN-10"): lambda req: (
++                httpx.Response(
++                    409, json={"type": "urn:problem-type:etag-mismatch", "detail": "etag conflict"}
++                )
++                if req.headers.get("x-fencing-token") == "99"
++                else httpx.Response(500, json={"detail": "patch failed"})
++            ),
++            ("DELETE", "/api/v1/issues/KAN-10/lease"): httpx.Response(204),
++            ("GET", "/api/v1/resolve"): lambda req: httpx.Response(
++                200,
++                json={
++                    "id": f"id-{req.url.params.get('ref', '')}",
++                    "kind": "issue",
++                    "key": req.url.params.get("ref", ""),
++                    "title": req.url.params.get("ref", ""),
++                },
++            ),
++            ("GET", "/api/v1/objects/id-KAN-1/links"): httpx.Response(
++                200,
++                json={
++                    "outbound": [
++                        "not-dict",
++                        {"id": "l-o1", "link_type": "BLOCKS", "target": "str-target"},
++                        {
++                            "id": "l-o2",
++                            "link_type": "BLOCKS",
++                            "target": {"id": "other", "key": "KAN-99"},
++                        },
++                    ],
++                    "inbound": [
++                        "not-dict",
++                        {"id": "l-i1", "link_type": "RELATES_TO", "source": {"id": "x"}},
++                        {"id": "l-i2", "link_type": "BLOCKS", "source": "str-src"},
++                        {
++                            "id": "l-i3",
++                            "link_type": "BLOCKS",
++                            "source": {"id": "other", "key": "KAN-99"},
++                        },
++                        {
++                            "id": "l-i4",
++                            "link_type": "BLOCKS",
++                            "source": {"id": "id-KAN-2", "key": "KAN-2"},
++                        },
++                    ],
++                },
++            ),
++            ("DELETE", "/api/v1/links/l-i4"): httpx.Response(204),
++        },
++        default_status=200,
++    )
++    ctx_tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=client,
++            subject_token="kb_agt_test",  # noqa: S106
++            session_id="sess-agt",
++            caller_scopes=frozenset({"agent:read", "agent:write"}),
++        )
++    )
++    try:
++        bw_help = await begin_work({"identifier": "help", "plan_markdown": "p"})
++        assert bw_help["tool"] == "begin_work"
++
++        with pytest.raises(KbMcpError) as exc_ft:
++            await begin_work({"identifier": "KAN-1", "plan_markdown": "p", "fencing_token": "bad"})
++        assert exc_ft.value.code == McpErrorCode.VALIDATION_FAILED
++
++        bw_gate = await begin_work(
++            {"identifier": "KAN-1", "plan_markdown": "p", "use_workpad": False}
++        )
++        assert bw_gate["status"] == "pending_agent_gate"
++        assert bw_gate["lease_id"] == "lease-1"
++        assert bw_gate["fencing_token"] == 7
++
++        bw_cycle = await begin_work({"identifier": "KAN-2", "plan_markdown": "p"})
++        assert bw_cycle["cycle"] == "Cycle 1"
++
++        for bad_ut in (
++            {"identifier": "KAN-10", "summary": "S", "fencing_token": "bad"},
++            {"identifier": "KAN-10", "summary": "S", "lease_action": "bogus"},
++            {"identifier": "KAN-500", "summary": "S"},
++        ):
++            with pytest.raises(KbMcpError):
++                await update_ticket(bad_ut)
++
++        with pytest.raises(KbMcpError) as exc_sec_sum:
++            await update_ticket({"identifier": "KAN-10", "summary": canary})
++        assert exc_sec_sum.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
++
++        with pytest.raises(KbMcpError) as exc_sec_desc:
++            await update_ticket(
++                {"identifier": "KAN-10", "description_markdown": canary, "if_match": etag_cur}
++            )
++        assert exc_sec_desc.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
++
++        rel_res = await update_ticket(
++            {
++                "identifier": "KAN-10",
++                "modules_add": "not-list",
++                "modules_remove": "not-list",
++                "labels_add": "not-list",
++                "labels_remove": "not-list",
++                "lease_action": "release",
++                "fencing_token": 7,
++            }
++        )
++        assert rel_res["key"] == "KAN-10"
++
++        with pytest.raises(KbMcpError) as exc_conf:
++            await update_ticket({"identifier": "KAN-10", "summary": "New", "fencing_token": 99})
++        assert exc_conf.value.code == McpErrorCode.CONFLICT_ETAG
++
++        with pytest.raises(KbMcpError) as exc_patch_500:
++            await update_ticket({"identifier": "KAN-10", "summary": "New"})
++        assert exc_patch_500.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
++
++        lo_rem = await link_objects(
++            {"source": "KAN-1", "target": "KAN-2", "link_type": "blocks", "action": "remove"}
++        )
++        assert lo_rem["status"] == "unlinked"
++    finally:
++        reset_current_mcp_context(ctx_tok)
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_schema_cli_coverage_branches(capsys: pytest.CaptureFixture[str]) -> None:
++    """Cover remaining parser, predicate, array normalization, and streaming branches."""
++    parser = argparse.ArgumentParser()
++    _add_global_flags(parser, is_subparser=False)
++    _add_global_flags(parser, is_subparser=True)
++
++    bad_spec = ToolSpec(
++        name="custom_tool",
++        description="desc",
++        surface=Surface.AGENT,
++        input_schema={
++            "type": "object",
++            "properties": {
++                "skip_me": "not-a-dict",
++                "tags": {"type": "array"},
++                "count": {"type": "integer"},
++            },
++        },
++        handler=lambda _args: {"ok": True},
++    )
++    _add_tool_arguments_to_parser(parser, bad_spec)
++
++    norm = _normalize_parsed_arguments(bad_spec, {"tags": ["a,b", '["c"]', "d"], "count": 5})
++    assert norm["tags"] == ["a", "b", "c", "d"]
++    assert norm["count"] == 5
++
++    norm_str_arr = _normalize_parsed_arguments(bad_spec, {"tags": '["x", "y"]'})
++    assert norm_str_arr["tags"] == ["x", "y"]
++
++    pred_args: dict[str, Any] = {}
++    _apply_predicate_filter(
++        pred_args,
++        (
++            "assignee:@alice gate:pending unknown_field>=foo "
++            "state:Todo assignee:@bob cycle:C1 module:Core label:sec "
++            "blocked:true gate_status:passed priority:high bareword"
++        ),
++    )
++    assert "Todo" in pred_args["states"]
++    assert "@alice" in pred_args["assignees"]
++    assert "@bob" in pred_args["assignees"]
++    assert pred_args["cycle"] == "C1"
++    assert pred_args["modules"] == ["Core"]
++    assert pred_args["labels"] == ["sec"]
++    assert pred_args["blocked"] is True
++    assert pred_args["gate_status"] == "passed"
++    assert pred_args["_filter_priority"] == "high"
++    assert "bareword" in pred_args["query"]
++
++    page_calls = 0
++
++    def _sync_paged(args: dict[str, Any]) -> dict[str, Any]:
++        nonlocal page_calls
++        page_calls += 1
++        if "cursor" not in args:
++            return {"items": [{"k": 1}], "next_cursor": "c2"}
++        return {"unexpected": "no_items"}
++
++    paged_spec = ToolSpec(
++        name="paged_tool",
++        description="desc",
++        surface=Surface.AGENT,
++        input_schema={"type": "object", "properties": {}},
++        handler=_sync_paged,
++    )
++    rec_client = _make_table_client({}, default_status=200)
++    cfg = ResolvedConfig(
++        url="http://localhost:8080",
++        workspace="ws",
++        project="KAN",
++        token="kb_cli_tok",  # noqa: S106
++    )
++    try:
++        rc = await execute_tool_action(
++            Surface.AGENT,
++            paged_spec,
++            {},
++            cfg,
++            jsonl_mode=True,
++            internal_client=rec_client,
++        )
++        assert rc == 0
++        assert page_calls == 2
++        assert '{"k": 1}' in capsys.readouterr().out
++
++        rc_unk = await parse_and_execute_cli(["--bogus-flag"], client=rec_client)
++        assert rc_unk == 2
++        assert "VALIDATION_FAILED" in capsys.readouterr().err
++    finally:
++        await rec_client.aclose()
 diff --git a/mcp/tests/test_protocol.py b/mcp/tests/test_protocol.py
 index 87e2b514..f9540386 100644
 --- a/mcp/tests/test_protocol.py

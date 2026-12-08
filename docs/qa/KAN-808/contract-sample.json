@@ -37,24 +37,66 @@
     },
     "upstream_request": {
       "method": "GET",
-      "raw_path": "/api/v1/admin/acl-entries/docs%2Farch%2Fauth/manifest",
+      "raw_path": "/api/v1/admin/acl-entries/docs/arch/auth/manifest",
       "asgi_decoded_object_id": "docs/arch/auth",
       "query": "",
       "fragment": ""
     },
     "response_status": 200
   },
-  "encoded_special_characters": {
+  "rejected_hierarchical_query_fragment_chars": {
     "tool": "manage_access_policies",
     "arguments": {
       "action": "inspect",
       "object": "docs/arch/auth?x=1#y"
     },
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "object",
+      "message": "Invalid object: unsafe path characters are forbidden"
+    }
+  },
+  "encoded_single_segment_special_characters": {
+    "tool": "manage_access_policies",
+    "arguments": {
+      "action": "inspect",
+      "object": "KAN-1?x=1#y"
+    },
     "upstream_request": {
       "method": "GET",
-      "raw_path": "/api/v1/admin/acl-entries/docs%2Farch%2Fauth%3Fx%3D1%23y/manifest",
+      "raw_path": "/api/v1/admin/acl-entries/KAN-1%3Fx%3D1%23y/manifest",
       "query": "",
       "fragment": ""
+    }
+  },
+  "rejected_jit_help_hostile_project_jsonrpc": {
+    "transport": "POST /mcp/agent",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/call",
+      "params": {
+        "name": "create_ticket",
+        "arguments": {
+          "project": "../../internal/v1/mcp/introspect",
+          "summary": "help"
+        }
+      }
+    },
+    "http_status": 200,
+    "upstream_requests_sent": 0,
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "isError": true,
+        "error": {
+          "code": "VALIDATION_FAILED",
+          "field": "project",
+          "message": "Invalid project: path traversal or control characters are forbidden"
+        }
+      }
     }
   },
   "rejected_hostile_traversal": {
@@ -78,6 +120,24 @@
       "code": "VALIDATION_FAILED",
       "field": "path",
       "message": "Internal service endpoints cannot be invoked via public API request()"
+    }
+  },
+  "rejected_non_v1_public_request": {
+    "methods": [
+      {
+        "method": "POST",
+        "path": "/oauth/token"
+      },
+      {
+        "method": "POST",
+        "path": "/mcp/admin"
+      }
+    ],
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "path",
+      "message": "Public API request() paths must start with '/api/v1/'"
     }
   },
   "rejected_search_project_slash_not_swallowed": {

@@ -1,10 +1,11 @@
-$ ruff check mcp/
+=== Static Gates Inside kanban-ci-base ===
+[1/7] ruff check .
 All checks passed!
-$ ruff format --check mcp/
-140 files already formatted
-$ mypy mcp/
-Success: no issues found in 138 source files
-$ lint-imports --no-cache
+[2/7] ruff format --check .
+4169 files already formatted
+[3/7] mypy
+Success: no issues found in 1694 source files
+[4/7] lint-imports --no-cache
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -20,12 +21,16 @@ $ lint-imports --no-cache
 Contracts
 ---------
 
-Analyzed 1502 files, 6340 dependencies.
+Analyzed 1503 files, 6363 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-$ python -m scripts.check_no_dashes docs/qa/KAN-808/message-to-reality-checker.md mcp/internal_client.py mcp/help.py mcp/surfaces/admin/manage_access_policies.py mcp/surfaces/agent/read_ticket.py mcp/surfaces/docs/link_knowledge.py mcp/tests/agent/test_sec_mcp_001.py
-EXIT_CODE=0
+[5/7] check_no_dashes --all
+[6/7] check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/subagent-KAN-808-Branch-Remediator-self-d31e491d/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+[7/7] check-migrations --static-only
+OK: All 117 migrations valid. Single head: p6_50_agent_kill_switch_era_rpc
