@@ -105,10 +105,17 @@ class ScriptedProvider:
     ) -> None:
         self.script = script
         self.verdict = verdict or {
-            "decision": "approve",
-            "reason_markdown": "verified",
-            "grade": "A-",
             "cited_files": ["src/main.py"],
+            "dod_checks": ["PASS: src/main.py implements the expected entrypoint logic"],
+            "adversarial_checks": [
+                "Inspected src/main.py directly to confirm non-mocked primary behavior"
+            ],
+            "grade": "A-",
+            "decision": "approve",
+            "reason_markdown": (
+                "Verified primary source file src/main.py directly via repo_read_file "
+                "and confirmed all Definition of Done requirements and adversarial checks pass."
+            ),
         }
         self.requests: list[ChatTurnRequest] = []
 

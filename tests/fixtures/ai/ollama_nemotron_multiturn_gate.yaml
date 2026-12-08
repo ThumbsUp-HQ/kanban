@@ -247,12 +247,17 @@ http_exchanges:
       created_at: '2026-11-28T02:32:17.989875771Z'
       message:
         role: assistant
-        content: "{\n  \"decision\": \"approve\",\n  \"reason_markdown\": \"The ticket\
-          \ evidence shows that src/ratelimit/limiter.py defines TokenBucket.allow()\
-          \ which enforces capacity and refills tokens over time, and tests/test_limiter.py\
-          \ covers burst blocking and refill. Both Definition of Done criteria are\
-          \ satisfied.\",\n  \"cited_files\": [\n    \"src/ratelimit/limiter.py\"\
-          ,\n    \"tests/test_limiter.py\"\n  ],\n  \"grade\": \"A-\"\n}"
+        content: "{\n  \"cited_files\": [\n    \"src/ratelimit/limiter.py\"\
+          ,\n    \"tests/test_limiter.py\"\n  ],\n  \"dod_checks\": [\n    \"PASS:\
+          \ src/ratelimit/limiter.py defines TokenBucket.allow() enforcing capacity\
+          \ and refilling tokens over time\",\n    \"PASS: tests/test_limiter.py\
+          \ verifies burst blocking and refill over time\"\n  ],\n  \"adversarial_checks\"\
+          : [\n    \"Verified test_limiter.py asserts real monotonic refill math without\
+          \ mock-masking TokenBucket.allow()\"\n  ],\n  \"grade\": \"A-\",\n  \"decision\"\
+          : \"approve\",\n  \"reason_markdown\": \"The ticket evidence shows that\
+          \ src/ratelimit/limiter.py defines TokenBucket.allow() which enforces capacity\
+          \ and refills tokens over time, and tests/test_limiter.py covers burst blocking\
+          \ and refill. Both Definition of Done criteria are satisfied.\"\n}"
       done: true
       done_reason: stop
       total_duration: 10272369068
