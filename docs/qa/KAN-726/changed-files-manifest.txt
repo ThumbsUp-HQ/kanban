@@ -1,4 +1,4 @@
-a523ad390bb972b52ae0964a9046a591afd7a7c5f35eb49a5126ac601361feef  kanban/security/scrubber.py
+a2c6a5649e0b0f12d2084e159286865aaff03b4ac417f8ffb80aeff4bbc98757  kanban/security/scrubber.py
 390c483c56ecff9d3f6fb9256663beac419191fb9bb6aa6957d35d60182f0304  kanban/tests/security/test_sec_perim_003.py
 499c74ee0702de36eb4c87481124273e9dc352c1396cad92cafe20283f763dc9  docs/qa/KAN-726/git-diff.patch
 f4ff9d9727720023316b826b03a465985a02627dc8f5540a8967ab31365ab9ec  docs/qa/KAN-726/unit-test-results.txt

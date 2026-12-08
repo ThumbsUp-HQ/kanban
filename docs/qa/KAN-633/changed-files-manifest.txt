@@ -1,6 +1,6 @@
 2de8ec2ea138f4e91c25bb99358d1a933f4650ae961dac78073f1ec241684324  kanban/web/src/app/AppShell.css
 2882d35c7466a203e5d2455b0a58daf40db473707732bdd1902c8d60f3d11ba5  kanban/web/src/app/WorkspaceProjectCard.tsx
-c99d734e19f25c6ef265dfa230cd630e9ae2aad25c212dc272f7fd7e062ed955  kanban/web/src/app/routes.tsx
+96fa333bccf209b48fcdca1040d51bda2df24bd593ea0e0f9241b8089f656f70  kanban/web/src/app/routes.tsx
 c5b2ce9eadde6640e4c67a5356af27dbb5de3e9eac89712391420cd9f8ffce32  kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
 65717bb3ae9b26013d16899ffcc2c627e012e1cb80b8e24a9c9a9277900b2b55  kanban/web/e2e/qa/kan-633-mobile-project-reorder.spec.ts
 60901401bf09a9c5d448aacc3f4cda8737671e3d1ed48ea0bdde7315af0f7e84  docs/qa/KAN-633/api-specialist-review.md

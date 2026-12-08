@@ -1,5 +1,5 @@
 b44d89bede82485b28b614cae4f4c4ceb17e0fe755ecb7fa272a6703bdd4ad16  kanban/ai_config/service.py
-30cf401b9e7eaa92dd6ddd157980f385a3299ed6378e9be55ef9345858a01f40  kanban/api/v1/admin/ai_providers.py
+ae96f7bfa13a0f18c0e9fb8b87b21c0583731fffa70b64844a12ecb2a6624d68  kanban/api/v1/admin/ai_providers.py
 01f9d6962f5a5b19c84bf46e10dafb35a9980a3f5c75d2a8d9c7ec6a9bc8ea43  kanban/tests/api/test_sec_agent_009.py
 d04a2e7ae6bbeab390f1d6bd9c8bdedda944ede36b6b5f879f5658f8217cfa82  docs/qa/KAN-723/git-diff.patch
 5b75c602a8811aa70b1d246e5e5d9069b682dfb7fcc5572d0f990a261021373d  docs/qa/KAN-723/unit-test-results.txt

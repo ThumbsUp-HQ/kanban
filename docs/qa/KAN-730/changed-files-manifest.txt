@@ -1,4 +1,4 @@
-8f00d6cf5813a96da61fc151ce0e6f2018d345179ecb15f57bd81fe95d933b2d  kanban/api/v1/user_settings.py
+96b1daa646fd9f44b8b999d9b7b961bb6ed4554a99cdd4812ee86ed6b0ca3feb  kanban/api/v1/user_settings.py
 66e37ea3e61155ef6b7eee877b0d28fb7133d2c197a1598e4a1c8e9a429424f4  kanban/tests/api/test_sec_domain_001.py
 d202a5f2201891c0c4145cadfe3e0360fd9a7bf30284f76575300fdc9f7ea3f7  docs/qa/KAN-730/api-specialist-review.md
 8c87a36e9305fd0555af7aede11d2aa57895c8661ad0ec98ecae8d32d9137bcf  docs/qa/KAN-730/build-check.txt

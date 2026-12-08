@@ -1,6 +1,6 @@
-8c48af8c42ccbc6af03becb411856797201ca289f3e4057388f11824622754e3  kanban/api/v1/auth_mfa.py
+827b2ac13ec4916c0bdc3ff2f3cfb6a6fdb63eab0da79f2c752571b419ad82a6  kanban/api/v1/auth_mfa.py
 cfac16b45b3dba1e0510e26c78c4bbfaf99b23e8c3654de3f38afc1f424d7960  kanban/auth/mfa/webauthn.py
-d8486102b6859380b70cebf7689e9a37d89a5ee2890082e70bd411ca784ecb25  kanban/tests/api/test_sec_auth_008.py
+1e96f014f18d25afd3d95e348979f5a43588d5d1e7e406bc3ddccb2e924821d5  kanban/tests/api/test_sec_auth_008.py
 d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-check.txt
 d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-or-typecheck.txt
 99a537746a1ea2e3060137fe96f721d5d31280ce2b09ff5260dbed764fb759d7  docs/qa/KAN-823/contract-sample.json

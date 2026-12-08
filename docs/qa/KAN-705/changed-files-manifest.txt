@@ -1,5 +1,5 @@
-b76fbf2ddf586772615f197caae323654034e51d85b90b0413f2c18ad33781da  kanban/api/v1/oauth.py
-6ca84a26ec2a7b4dba5804f848312ece55e7ccbb528148fe5d0d2c888e5caffb  kanban/security/mcp_keys.py
+94df0c6f121285388c03221d6c523f63cbffff84d68b30706cb1c2fa79a689a6  kanban/api/v1/oauth.py
+57b70f1e79b58b8032d5dd0124e4efbc134be26bf04aefbabf506253dbc65fa3  kanban/security/mcp_keys.py
 e0699deb8a84b6681b6465274c864aaf14a1247d0e8a2c7176bb5b3b071be4ce  kanban/tests/api/test_sec_auth_012.py
 f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-705/build-check.txt
 f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-705/build-or-typecheck.txt

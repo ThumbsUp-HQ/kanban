@@ -1,5 +1,5 @@
 0e9c9d47dff91a61b948803b6ca8348559335b5328969cc90a618c15fb013708  kanban/content/hidden_dom.py
-14492371e4b2abe75d61940d8aaf7d5f0779c277ec554a0075e8d21c110ef321  kanban/content/normalize.py
+0d39de462030c81a02998564afa71803a0b6763b2de7b3b532610993f9348184  kanban/content/normalize.py
 b2fee0a281809a5944ac8e1f1e1045bd56e4067db9f07a8f4efaa230bf0cf834  kanban/tests/content/test_sec_cntweb_010.py
 7b788799065995b04e866b3a0187cae284c740e88857ce18ab3d126dee423a88  docs/qa/KAN-684/git-diff.patch
 de4dc46b38a40539dbeddd730c5f144739c9823bfb696986ce95cfb83af34529  docs/qa/KAN-684/unit-test-results.txt
