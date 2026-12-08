@@ -1,15 +1,40 @@
-$ ruff check Dockerfile deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
+=== Static Gates Inside kanban-ci-base + Host ===
+[1/8] ruff check .
 All checks passed!
-$ ruff format --check deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
-8 files already formatted
-$ mypy deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
-tests/deploy/test_standalone_entrypoint.py:119: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "int"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:119: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "bool"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:119: error: Argument 3 has incompatible type "**dict[str, object]"; expected "int"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:119: error: Argument 3 has incompatible type "**dict[str, object]"; expected "bool"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:884: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "int"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:884: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "bool"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:884: error: Argument 3 has incompatible type "**dict[str, object]"; expected "int"  [arg-type]
-tests/deploy/test_standalone_entrypoint.py:884: error: Argument 3 has incompatible type "**dict[str, object]"; expected "bool"  [arg-type]
-Found 8 errors in 1 file (checked 8 source files)
+[2/8] ruff format --check .
+4168 files already formatted
+[3/8] mypy (full repo + deploy tests)
+Success: no issues found in 1693 source files
+Success: no issues found in 2 source files
+[4/8] lint-imports --no-cache
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1502 files, 6340 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+[5/8] python -m scripts.check_no_dashes --all
+[6/8] python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/subagent-KAN-700-Branch-Remediator-self-206d5207/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+[7/8] python -m database.migrations.cli check-migrations --static-only
+OK: All 117 migrations valid. Single head: p6_50_agent_kill_switch_era_rpc
+[8/8] host python3 -m scripts.check_compose_networks
+PASS: Docker Compose network isolation and hardening policies verified.
 EXIT_CODE=0

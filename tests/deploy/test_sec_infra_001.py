@@ -1163,6 +1163,66 @@ def test_sec_infra_001_restore_edge_eloop_and_nondir_guards(
             _restore_files_as_root({"archive_path": str(arc_ok), "passphrase": "pw"})
 
 
+def test_sec_infra_001_backup_index_attachments_rejects_symlinks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CWE-59: Backup attachment indexing rejects symlinks and opens sources with O_NOFOLLOW."""
+    from kanban.ops.backup_service import (  # noqa: PLC0415
+        BackupError,
+        _copy_and_hash_attachment_nofollow,
+        _index_attachments,
+    )
+
+    secret_file = tmp_path / "pgdata_secret"
+    secret_file.write_text("POSTGRES_SECRET", encoding="utf-8")
+
+    # 1. Symlinked attachments_dir root rejected
+    sym_att_root = tmp_path / "sym_att_root"
+    sym_att_root.symlink_to(tmp_path)
+    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+        _index_attachments(sym_att_root, tmp_path / "work1")
+
+    # 2. Top-level symlink inside attachments_dir rejected
+    att_dir = tmp_path / "attachments"
+    att_dir.mkdir()
+    top_link = att_dir / "leak"
+    top_link.symlink_to(secret_file)
+    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+        _index_attachments(att_dir, tmp_path / "work2")
+    top_link.unlink()
+
+    # 3. Nested symlinked subdirectory and nested symlinked file rejected
+    nested = att_dir / "sha256" / "aa"
+    nested.mkdir(parents=True)
+    nested_link = nested / "bb"
+    nested_link.symlink_to(tmp_path)
+    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+        _index_attachments(att_dir, tmp_path / "work3")
+    nested_link.unlink()
+    nested_file_link = nested / "secret_blob"
+    nested_file_link.symlink_to(secret_file)
+    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+        _index_attachments(att_dir, tmp_path / "work4")
+    nested_file_link.unlink()
+
+    # 4. Direct _copy_and_hash_attachment_nofollow rejects symlinks and ELOOP
+    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+        _copy_and_hash_attachment_nofollow(sym_att_root, tmp_path / "out_sym")
+    orig_open = os.open
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "os.open",
+            lambda p, f, *a: (
+                (_ for _ in ()).throw(OSError(errno.ELOOP, "eloop"))
+                if str(p).endswith("eloop_src")
+                else orig_open(p, f, *a)
+            ),
+        )
+        with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
+            _copy_and_hash_attachment_nofollow(tmp_path / "eloop_src", tmp_path / "out_eloop")
+
+
 def test_sec_infra_001_standalone_custom_keyring_parent_hardened(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

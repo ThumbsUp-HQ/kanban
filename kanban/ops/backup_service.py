@@ -289,27 +289,62 @@ def _read_secrets_carryover(
     }
 
 
+def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
+    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
+    if src_item.is_symlink():
+        msg = f"Refusing to archive symlinked attachment path: {src_item}"
+        raise BackupError(msg)
+    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        src_fd = os.open(str(src_item), read_flags)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Refusing to archive symlinked attachment path: {src_item}"
+            raise BackupError(msg) from err
+        raise
+    hasher = hashlib.sha256()
+    try:
+        with target.open("wb") as dst_f:
+            while chunk := os.read(src_fd, 65536):
+                hasher.update(chunk)
+                dst_f.write(chunk)
+    finally:
+        os.close(src_fd)
+    return hasher.hexdigest()
+
+
 def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[str, int]:
-    """Copy attachments into work directory and compute index SHA-256."""
+    """Copy attachments into work directory without following symlinks and compute index SHA-256."""
     # CASCADING CONTRACT [STOR-02]: Archive nested sha256/... and icons/... blobs with SHA-256.
-    if attachments_dir is None or not attachments_dir.is_dir():
+    if attachments_dir is None:
+        return hashlib.sha256(b"{}").hexdigest(), 0
+    if attachments_dir.is_symlink():
+        msg = f"Refusing to archive symlinked attachment path: {attachments_dir}"
+        raise BackupError(msg)
+    if not attachments_dir.is_dir():
         empty_hash = hashlib.sha256(b"{}").hexdigest()
         return empty_hash, 0
 
+    _validate_no_symlinks_in_tree(attachments_dir, error_cls=BackupError, action="archive")
     dest_dir = work_dir / "attachments"
     dest_dir.mkdir(parents=True, exist_ok=True)
     index: dict[str, str] = {}
     count = 0
 
-    for item in sorted(attachments_dir.rglob("*")):
-        if item.is_file():
-            rel_name = item.relative_to(attachments_dir).as_posix()
-            item_hash = _compute_file_sha256(item)
-            index[rel_name] = item_hash
-            target = dest_dir / rel_name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, target)
-            count += 1
+    for root_str, dirnames, filenames in os.walk(attachments_dir, followlinks=False):
+        dirnames.sort()
+        root_path = Path(root_str)
+        for name in sorted(filenames):
+            item = root_path / name
+            if item.is_symlink():
+                msg = f"Refusing to archive symlinked attachment path: {item}"
+                raise BackupError(msg)
+            if item.is_file():
+                rel_name = item.relative_to(attachments_dir).as_posix()
+                target = dest_dir / rel_name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
+                count += 1
 
     index_json = json.dumps(index, sort_keys=True).encode("utf-8")
     index_sha256 = hashlib.sha256(index_json).hexdigest()
@@ -801,15 +836,23 @@ def _restore_secrets(
         return True
 
 
-def _validate_no_symlinks_in_tree(dest_dir: Path) -> None:
-    """Reject symlinks anywhere inside dest_dir's existing directory tree."""
+def _validate_no_symlinks_in_tree(
+    dest_dir: Path,
+    *,
+    error_cls: type[BackupError] = RestoreError,
+    action: str = "restore into",
+) -> None:
+    """Reject symlinks at dest_dir or anywhere inside its existing directory tree."""
+    if dest_dir.is_symlink():
+        msg = f"Refusing to {action} symlinked attachment path: {dest_dir}"
+        raise error_cls(msg)
     for root_str, dirnames, filenames in os.walk(dest_dir, followlinks=False):
         root_path = Path(root_str)
         for name in (*dirnames, *filenames):
             candidate = root_path / name
             if candidate.is_symlink():
-                msg = f"Refusing to restore into symlinked attachment path: {candidate}"
-                raise RestoreError(msg)
+                msg = f"Refusing to {action} symlinked attachment path: {candidate}"
+                raise error_cls(msg)
 
 
 def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:

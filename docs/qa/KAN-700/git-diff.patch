@@ -1137,7 +1137,7 @@ index ee4d62f1..63a83d01 100644
              os.fsync(dfd)
          finally:
 diff --git a/kanban/ops/backup_service.py b/kanban/ops/backup_service.py
-index 8ce65e54..4e1b5425 100644
+index 8ce65e54..8f7cf8c0 100644
 --- a/kanban/ops/backup_service.py
 +++ b/kanban/ops/backup_service.py
 @@ -11,6 +11,7 @@ import base64
@@ -1211,7 +1211,81 @@ index 8ce65e54..4e1b5425 100644
  
      if not master_kek_b64:
          master_kek_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
-@@ -683,6 +711,54 @@ async def _verify_post_restore_invariants(
+@@ -261,27 +289,62 @@ def _read_secrets_carryover(
+     }
+ 
+ 
++def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
++    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
++    if src_item.is_symlink():
++        msg = f"Refusing to archive symlinked attachment path: {src_item}"
++        raise BackupError(msg)
++    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        src_fd = os.open(str(src_item), read_flags)
++    except OSError as err:
++        if err.errno == errno.ELOOP:
++            msg = f"Refusing to archive symlinked attachment path: {src_item}"
++            raise BackupError(msg) from err
++        raise
++    hasher = hashlib.sha256()
++    try:
++        with target.open("wb") as dst_f:
++            while chunk := os.read(src_fd, 65536):
++                hasher.update(chunk)
++                dst_f.write(chunk)
++    finally:
++        os.close(src_fd)
++    return hasher.hexdigest()
++
++
+ def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[str, int]:
+-    """Copy attachments into work directory and compute index SHA-256."""
++    """Copy attachments into work directory without following symlinks and compute index SHA-256."""
+     # CASCADING CONTRACT [STOR-02]: Archive nested sha256/... and icons/... blobs with SHA-256.
+-    if attachments_dir is None or not attachments_dir.is_dir():
++    if attachments_dir is None:
++        return hashlib.sha256(b"{}").hexdigest(), 0
++    if attachments_dir.is_symlink():
++        msg = f"Refusing to archive symlinked attachment path: {attachments_dir}"
++        raise BackupError(msg)
++    if not attachments_dir.is_dir():
+         empty_hash = hashlib.sha256(b"{}").hexdigest()
+         return empty_hash, 0
+ 
++    _validate_no_symlinks_in_tree(attachments_dir, error_cls=BackupError, action="archive")
+     dest_dir = work_dir / "attachments"
+     dest_dir.mkdir(parents=True, exist_ok=True)
+     index: dict[str, str] = {}
+     count = 0
+ 
+-    for item in sorted(attachments_dir.rglob("*")):
+-        if item.is_file():
+-            rel_name = item.relative_to(attachments_dir).as_posix()
+-            item_hash = _compute_file_sha256(item)
+-            index[rel_name] = item_hash
+-            target = dest_dir / rel_name
+-            target.parent.mkdir(parents=True, exist_ok=True)
+-            shutil.copy2(item, target)
+-            count += 1
++    for root_str, dirnames, filenames in os.walk(attachments_dir, followlinks=False):
++        dirnames.sort()
++        root_path = Path(root_str)
++        for name in sorted(filenames):
++            item = root_path / name
++            if item.is_symlink():
++                msg = f"Refusing to archive symlinked attachment path: {item}"
++                raise BackupError(msg)
++            if item.is_file():
++                rel_name = item.relative_to(attachments_dir).as_posix()
++                target = dest_dir / rel_name
++                target.parent.mkdir(parents=True, exist_ok=True)
++                index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
++                count += 1
+ 
+     index_json = json.dumps(index, sort_keys=True).encode("utf-8")
+     index_sha256 = hashlib.sha256(index_json).hexdigest()
+@@ -683,6 +746,54 @@ async def _verify_post_restore_invariants(
          await engine.dispose()
  
  
@@ -1266,7 +1340,7 @@ index 8ce65e54..4e1b5425 100644
  def _restore_secrets(
      extract_dir: Path,
      target_keyring_path: Path | None,
-@@ -692,47 +768,32 @@ def _restore_secrets(
+@@ -692,47 +803,32 @@ def _restore_secrets(
      if not secrets_file.is_file() or target_keyring_path is None:
          return False
  
@@ -1326,19 +1400,27 @@ index 8ce65e54..4e1b5425 100644
      except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
          logger.warning("Failed to restore secrets carryover: %s", err)
          return False
-@@ -740,23 +801,80 @@ def _restore_secrets(
+@@ -740,23 +836,88 @@ def _restore_secrets(
          return True
  
  
-+def _validate_no_symlinks_in_tree(dest_dir: Path) -> None:
-+    """Reject symlinks anywhere inside dest_dir's existing directory tree."""
++def _validate_no_symlinks_in_tree(
++    dest_dir: Path,
++    *,
++    error_cls: type[BackupError] = RestoreError,
++    action: str = "restore into",
++) -> None:
++    """Reject symlinks at dest_dir or anywhere inside its existing directory tree."""
++    if dest_dir.is_symlink():
++        msg = f"Refusing to {action} symlinked attachment path: {dest_dir}"
++        raise error_cls(msg)
 +    for root_str, dirnames, filenames in os.walk(dest_dir, followlinks=False):
 +        root_path = Path(root_str)
 +        for name in (*dirnames, *filenames):
 +            candidate = root_path / name
 +            if candidate.is_symlink():
-+                msg = f"Refusing to restore into symlinked attachment path: {candidate}"
-+                raise RestoreError(msg)
++                msg = f"Refusing to {action} symlinked attachment path: {candidate}"
++                raise error_cls(msg)
 +
 +
 +def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:
@@ -1523,10 +1605,10 @@ index aa219215..e771eadc 100644
      assert len(none_secrets["MASTER_KEK"]) > 10
 diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
 new file mode 100644
-index 00000000..7325d196
+index 00000000..774c6361
 --- /dev/null
 +++ b/tests/deploy/test_sec_infra_001.py
-@@ -0,0 +1,1276 @@
+@@ -0,0 +1,1336 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression & contract tests for KAN-700 (SEC-INFRA-001).
@@ -2692,6 +2774,66 @@ index 00000000..7325d196
 +            _restore_files_as_root({"archive_path": str(arc_ok), "passphrase": "pw"})
 +
 +
++def test_sec_infra_001_backup_index_attachments_rejects_symlinks(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """CWE-59: Backup attachment indexing rejects symlinks and opens sources with O_NOFOLLOW."""
++    from kanban.ops.backup_service import (  # noqa: PLC0415
++        BackupError,
++        _copy_and_hash_attachment_nofollow,
++        _index_attachments,
++    )
++
++    secret_file = tmp_path / "pgdata_secret"
++    secret_file.write_text("POSTGRES_SECRET", encoding="utf-8")
++
++    # 1. Symlinked attachments_dir root rejected
++    sym_att_root = tmp_path / "sym_att_root"
++    sym_att_root.symlink_to(tmp_path)
++    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++        _index_attachments(sym_att_root, tmp_path / "work1")
++
++    # 2. Top-level symlink inside attachments_dir rejected
++    att_dir = tmp_path / "attachments"
++    att_dir.mkdir()
++    top_link = att_dir / "leak"
++    top_link.symlink_to(secret_file)
++    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++        _index_attachments(att_dir, tmp_path / "work2")
++    top_link.unlink()
++
++    # 3. Nested symlinked subdirectory and nested symlinked file rejected
++    nested = att_dir / "sha256" / "aa"
++    nested.mkdir(parents=True)
++    nested_link = nested / "bb"
++    nested_link.symlink_to(tmp_path)
++    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++        _index_attachments(att_dir, tmp_path / "work3")
++    nested_link.unlink()
++    nested_file_link = nested / "secret_blob"
++    nested_file_link.symlink_to(secret_file)
++    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++        _index_attachments(att_dir, tmp_path / "work4")
++    nested_file_link.unlink()
++
++    # 4. Direct _copy_and_hash_attachment_nofollow rejects symlinks and ELOOP
++    with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++        _copy_and_hash_attachment_nofollow(sym_att_root, tmp_path / "out_sym")
++    orig_open = os.open
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "os.open",
++            lambda p, f, *a: (
++                (_ for _ in ()).throw(OSError(errno.ELOOP, "eloop"))
++                if str(p).endswith("eloop_src")
++                else orig_open(p, f, *a)
++            ),
++        )
++        with pytest.raises(BackupError, match="Refusing to archive symlinked attachment path"):
++            _copy_and_hash_attachment_nofollow(tmp_path / "eloop_src", tmp_path / "out_eloop")
++
++
 +def test_sec_infra_001_standalone_custom_keyring_parent_hardened(
 +    tmp_path: Path,
 +    monkeypatch: pytest.MonkeyPatch,
@@ -2804,10 +2946,18 @@ index 00000000..7325d196
 +            with pytest.raises(PermissionError):
 +                load_key_material(keyring_file=custom_kr)
 diff --git a/tests/deploy/test_standalone_entrypoint.py b/tests/deploy/test_standalone_entrypoint.py
-index 5a3f8530..dceabf67 100644
+index 5a3f8530..c1d3e2fc 100644
 --- a/tests/deploy/test_standalone_entrypoint.py
 +++ b/tests/deploy/test_standalone_entrypoint.py
-@@ -37,6 +37,18 @@ from deploy.standalone.keyring import Keyring, KeyringError
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import runpy
+ import signal
+ import subprocess
++import sys
+ from pathlib import Path
+ from typing import Any
+ from unittest.mock import MagicMock
+@@ -37,6 +38,18 @@ from deploy.standalone.keyring import Keyring, KeyringError
  from deploy.standalone.pg_config import configure_postgres
  
  
@@ -2826,7 +2976,24 @@ index 5a3f8530..dceabf67 100644
  # -----------------------------------------------------------------------------
  # Case 1: Positive First Boot
  # -----------------------------------------------------------------------------
-@@ -111,6 +123,9 @@ def test_case_1_first_boot(  # noqa: PLR0915
+@@ -101,16 +114,24 @@ def test_case_1_first_boot(  # noqa: PLR0915
+ 
+     orig_mkdir = Path.mkdir
+ 
+-    def mock_mkdir(self: Path, *args: object, **kwargs: object) -> None:
++    def mock_mkdir(
++        self: Path,
++        mode: int = 0o777,
++        parents: bool = False,  # noqa: FBT001, FBT002
++        exist_ok: bool = False,  # noqa: FBT001, FBT002
++    ) -> None:
+         if str(self) == "/run/kanban":
+             return
+-        orig_mkdir(self, *args, **kwargs)
++        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+ 
+     monkeypatch.setattr("shutil.chown", mock_chown)
+     monkeypatch.setattr(Path, "chmod", mock_chmod)
      monkeypatch.setattr(Path, "is_dir", mock_is_dir)
      monkeypatch.setattr(Path, "mkdir", mock_mkdir)
      monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
@@ -2836,7 +3003,7 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr(subprocess, "Popen", mock_popen)
      monkeypatch.setattr("os.getuid", lambda: 0)
  
-@@ -122,11 +137,13 @@ def test_case_1_first_boot(  # noqa: PLR0915
+@@ -122,11 +143,13 @@ def test_case_1_first_boot(  # noqa: PLR0915
      rc = main([])
      assert rc == 0
  
@@ -2853,7 +3020,7 @@ index 5a3f8530..dceabf67 100644
      assert (str(tmp_path / "backups"), 0o775) in chmod_calls
      assert ("/run/kanban", 0o775) in chmod_calls
  
-@@ -191,6 +208,9 @@ def test_case_2_warm_boot_skips_initdb(
+@@ -191,6 +214,9 @@ def test_case_2_warm_boot_skips_initdb(
      mock_proc.returncode = 0
  
      monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
@@ -2863,7 +3030,7 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
      monkeypatch.setattr("os.getuid", lambda: 0)
  
-@@ -558,6 +578,9 @@ def test_signal_handler_clean_exit(
+@@ -558,6 +584,9 @@ def test_signal_handler_clean_exit(
      monkeypatch.setattr("deploy.standalone.entrypoint.bootstrap_database", MagicMock())
      monkeypatch.setattr("deploy.standalone.entrypoint.run_migrations", MagicMock())
      monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", MagicMock())
@@ -2873,7 +3040,7 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr(subprocess, "Popen", MagicMock())
      monkeypatch.setattr("os.getuid", lambda: 0)
  
-@@ -759,6 +782,9 @@ def test_warm_boot_stale_alembic_digest_runs_migrations(
+@@ -759,6 +788,9 @@ def test_warm_boot_stale_alembic_digest_runs_migrations(
      mock_proc.returncode = 0
  
      monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", mock_run)
@@ -2883,7 +3050,7 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=mock_proc))
      monkeypatch.setattr("os.getuid", lambda: 0)
  
-@@ -817,6 +843,9 @@ def test_first_boot_chown_oserror_handled(
+@@ -817,6 +849,9 @@ def test_first_boot_chown_oserror_handled(
          lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
      )
      monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
@@ -2893,7 +3060,26 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr("os.getuid", lambda: 0)
      msg = "Permission denied"
      monkeypatch.setattr("shutil.chown", MagicMock(side_effect=OSError(msg)))
-@@ -860,6 +889,9 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
+@@ -848,11 +883,16 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
+ 
+     orig_mkdir = Path.mkdir
+ 
+-    def mock_mkdir(self: Path, *args: object, **kwargs: object) -> None:
++    def mock_mkdir(
++        self: Path,
++        mode: int = 0o777,
++        parents: bool = False,  # noqa: FBT001, FBT002
++        exist_ok: bool = False,  # noqa: FBT001, FBT002
++    ) -> None:
+         if str(self) == "/run/kanban":
+             msg = "Read-only filesystem"
+             raise OSError(msg)
+-        orig_mkdir(self, *args, **kwargs)
++        orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+ 
+     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
+     monkeypatch.setattr(
+@@ -860,6 +900,9 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
          lambda *_a, **_k: subprocess.CompletedProcess([], 0, "1", ""),
      )
      monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
@@ -2903,3 +3089,11 @@ index 5a3f8530..dceabf67 100644
      monkeypatch.setattr("os.getuid", lambda: 0)
      monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
  
+@@ -1074,6 +1117,7 @@ def test_entrypoint_dunder_main(
+     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://remote-db:5432/kanban")
+     monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
+     monkeypatch.setattr("os.execve", mock_execve)
++    monkeypatch.delitem(sys.modules, "deploy.standalone.entrypoint", raising=False)
+     with pytest.raises(SystemExit) as exc_info:
+         runpy.run_module("deploy.standalone.entrypoint", run_name="__main__")
+     assert exc_info.value.code == 0
