@@ -182,7 +182,9 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
                 raise KbMcpError(McpErrorCode.LINK_TYPE_NOT_ALLOWED, msg)
 
     source_id = await _resolve_source_id(active_client, clean_source, active_token)
-    encoded_source_id = encode_path_segment(source_id, field_name="source")
+    # _resolve_source_id already validated slash-delimited keys via encode_hierarchical_path;
+    # keep allow_slash=True so unresolved doc/page fallbacks encode '/' as %2F inside one segment.
+    encoded_source_id = encode_path_segment(source_id, field_name="source", allow_slash=True)
 
     if action == "add":
         payload = {

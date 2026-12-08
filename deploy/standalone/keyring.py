@@ -123,8 +123,13 @@ def _encode_b64url_secret(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def _validate_parent_directory(parent: Path, *, enforce_mode: bool = True) -> None:
-    """Open parent directory with O_NOFOLLOW and verify ownership and mode via fstat()."""
+def _validate_parent_directory(
+    parent: Path,
+    *,
+    enforce_mode: bool = True,
+    chmod_mode: int | None = None,
+) -> None:
+    """Open parent directory with O_NOFOLLOW, optionally fchmod, and verify ownership/mode."""
     if parent.is_symlink():
         msg = f"Keyring parent directory {parent} must not be a symlink"
         raise KeyringError(msg)
@@ -141,19 +146,23 @@ def _validate_parent_directory(parent: Path, *, enforce_mode: bool = True) -> No
 
     try:
         parent_st = os.fstat(dir_fd)
+        if not stat.S_ISDIR(parent_st.st_mode):
+            msg = f"Keyring parent directory {parent} is not a directory"
+            raise KeyringError(msg)
+
+        if os.getuid() == 0 and parent_st.st_uid != 0:
+            msg = (
+                f"Keyring parent directory {parent} must be owned by UID 0 (root), "
+                f"got {parent_st.st_uid}"
+            )
+            raise KeyringError(msg)
+
+        if chmod_mode is not None:
+            with contextlib.suppress(OSError):
+                os.fchmod(dir_fd, chmod_mode)
+            parent_st = os.fstat(dir_fd)
     finally:
         os.close(dir_fd)
-
-    if not stat.S_ISDIR(parent_st.st_mode):
-        msg = f"Keyring parent directory {parent} is not a directory"
-        raise KeyringError(msg)
-
-    if os.getuid() == 0 and parent_st.st_uid != 0:
-        msg = (
-            f"Keyring parent directory {parent} must be owned by UID 0 (root), "
-            f"got {parent_st.st_uid}"
-        )
-        raise KeyringError(msg)
 
     if enforce_mode:
         parent_mode = stat.S_IMODE(parent_st.st_mode)
@@ -283,27 +292,45 @@ def _validate_and_load_keyring(path: Path) -> Keyring:
     )
 
 
+def _inspect_keyring_path(path: Path) -> bool:
+    """Return True if path exists or is a symlink, raising KeyringError on OSError."""
+    try:
+        return path.exists() or path.is_symlink()
+    except OSError as exc:
+        msg = f"Keyring path {path} cannot be inspected safely: {exc}"
+        raise KeyringError(msg) from exc
+
+
+def _prepare_keyring_parent(parent: Path) -> None:
+    """Ensure parent directory exists, is not a symlink, and is fchmodded to 0700."""
+    try:
+        parent_is_symlink = parent.is_symlink()
+        parent_exists = parent.exists()
+    except OSError as exc:
+        msg = f"Keyring parent directory {parent} cannot be inspected safely: {exc}"
+        raise KeyringError(msg) from exc
+
+    if parent_is_symlink:
+        msg = f"Keyring parent directory {parent} must not be a symlink"
+        raise KeyringError(msg)
+
+    if not parent_exists:
+        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
+
+    _validate_parent_directory(parent, enforce_mode=True, chmod_mode=KEYRING_DIR_MODE)
+
+
 def load_or_create_keyring(
     path: Path,
     *,
     _before_replace_hook: Callable[[], None] | None = None,
 ) -> Keyring:
     """Load existing keyring or atomically create a new one with mode 0600."""
-    if path.exists() or path.is_symlink():
+    if _inspect_keyring_path(path):
         return _validate_and_load_keyring(path)
 
     parent = path.parent
-    if parent.is_symlink():
-        msg = f"Keyring parent directory {parent} must not be a symlink"
-        raise KeyringError(msg)
-
-    if not parent.exists():
-        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
-
-    _validate_parent_directory(parent, enforce_mode=False)
-    with contextlib.suppress(OSError):
-        parent.chmod(KEYRING_DIR_MODE)
-    _validate_parent_directory(parent, enforce_mode=True)
+    _prepare_keyring_parent(parent)
 
     kek = os.urandom(SECRET_BYTE_LENGTH)
     pepper = os.urandom(SECRET_BYTE_LENGTH)

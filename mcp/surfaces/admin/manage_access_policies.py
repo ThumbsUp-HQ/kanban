@@ -9,7 +9,7 @@ from typing import Any
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
-from mcp.internal_client import encode_path_segment
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -162,6 +162,20 @@ def _format_inspect_summary(object_ref: str, manifest: dict[str, Any]) -> dict[s
     return out
 
 
+def _encode_inspect_object_ref(object_ref: object) -> str:
+    """Encode an ACL inspect target as either hierarchical path or single segment."""
+    obj_str = str(object_ref).strip()
+    if "/" in obj_str:
+        if obj_str.startswith("//"):
+            raise KbMcpError(
+                code=McpErrorCode.VALIDATION_FAILED,
+                message="Invalid object: empty or traversal path segment is forbidden",
+                field="object",
+            )
+        return encode_hierarchical_path(obj_str.removeprefix("/"), field_name="object")
+    return encode_path_segment(obj_str, field_name="object", allow_slash=False)
+
+
 async def manage_access_policies_tool(  # noqa: C901
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
@@ -205,7 +219,7 @@ async def manage_access_policies_tool(  # noqa: C901
 
     # 1. inspect
     if action == "inspect":
-        encoded_object_ref = encode_path_segment(object_ref, field_name="object")
+        encoded_object_ref = _encode_inspect_object_ref(object_ref)
         manifest_data = await client.request(
             "GET", f"/api/v1/admin/acl-entries/{encoded_object_ref}/manifest"
         )

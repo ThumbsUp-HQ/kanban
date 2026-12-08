@@ -1,31 +1,34 @@
 # API Specialist Review - KAN-655 (SEC-AUTH-001)
 
 - **Reviewer:** `backend-architect` (API Specialist Gate)
-- **Ticket:** `KAN-655` (`SEC-AUTH-001` - Workload Identity Admin Authorization, LDAP Test Guard, Non-Blank String Validation, and Non-Nullable PATCH Enforcement)
+- **Ticket:** `KAN-655` (`SEC-AUTH-001` - Workload Identity Admin Authorization, Cross-Workspace RLS/Boundary Parity, Input Bounds, and LDAP Test Guard)
 - **Files Audited:**
   - `kanban/api/v1/admin/workload_identities.py`
+  - `kanban/auth/ldap/router.py`
   - `kanban/auth/mfa/policy.py`
-  - `kanban/api/v1/auth_ldap.py` (re-exporting `kanban/auth/ldap/router.py`)
   - `kanban/tests/api/test_sec_auth_001.py`
 - **Verdict:** **APPROVED**
 
 ## Scope & Contract Verification
 
-1. **Non-Blank `.strip()` String Validation (`kanban/api/v1/admin/workload_identities.py`):**
-   - `_validate_non_blank_str(v, field_label)` strips surrounding whitespace and rejects blank/whitespace-only values across `name` (`"Policy name"`) and `client_id` (`"Client ID"`), and `_validate_glob_pattern(v)` delegates to `_validate_non_blank_str(v, "Subject pattern")` before compiling `fnmatch.translate(v_strip)`.
-   - Enforced symmetrically on both `WorkloadPolicyCreateRequest` (`POST /api/v1/admin/workload-identities`) and `WorkloadPolicyUpdateRequest` (`PATCH /api/v1/admin/workload-identities/{policy_id}`), returning deterministic HTTP `422` on whitespace-only inputs without persisting padded or empty values.
+1. **Cross-Workspace `?workspace_id=` Boundary, Role, and RLS Rebinding (`kanban/api/v1/admin/workload_identities.py:L361-L400`):**
+   - In `list_workload_policies`, whenever `workspace_id is not None and workspace_id != effective_ws`:
+     - Enforces `caller.credential_boundary.allows_workspace(workspace_id)` first, failing closed with RFC 7807 `403 CREDENTIAL_SCOPE_VIOLATION` if a bounded headless `SERVER_ADMIN` credential attempts to query an out-of-boundary workspace via `?workspace_id=`.
+     - Verifies `await _caller_is_server_admin(session)`, failing closed with RFC 7807 `403 INSUFFICIENT_CAPABILITY` for `WORKSPACE_ADMIN` or lower callers.
+     - Rebinds transaction-local `app.workspace_id` via `SELECT set_config('app.workspace_id', :ws, true)` so PostgreSQL `FORCE ROW LEVEL SECURITY` evaluates against `workspace_id` and returns the target workspace's policies accurately.
 
-2. **Explicit `null` Rejection on Non-Nullable `PATCH` Fields (`kanban/api/v1/admin/workload_identities.py`):**
-   - `WorkloadPolicyUpdateRequest.reject_explicit_null_on_non_nullable_fields` (`@model_validator(mode="after")`) inspects `self.model_fields_set` against `_NON_NULLABLE_POLICY_FIELDS` (`name`, `issuer`, `client_id`, `subject_pattern`, `required_claims_json`, `surface`, `scopes`, `capability_mask`, `max_ttl_seconds`, `is_enabled`) and raises `ValueError` (HTTP `422`) whenever a client sends explicit JSON `null` on a non-nullable database column, eliminating PostgreSQL `NOT NULL` `IntegrityError` `500`s.
-   - Nullable columns (`description`, `allowed_project_ids`, `allowed_cidrs`) remain explicitly clearable to `null` via `PATCH`, preserving expected REST semantics.
+2. **Input Bounds, Non-Blank `.strip()` Validation, and Non-Nullable `PATCH` Enforcement (`kanban/api/v1/admin/workload_identities.py:L56-L306`):**
+   - `description` is bounded to `Field(default=None, max_length=2000)` on both `WorkloadPolicyCreateRequest` and `WorkloadPolicyUpdateRequest`, returning deterministic HTTP `422` on oversized payloads while remaining explicitly clearable to `null` on `PATCH`.
+   - `_validate_non_blank_str` and `_validate_glob_pattern` trim and reject whitespace-only `name`, `client_id`, and `subject_pattern` on both `POST` and `PATCH`.
+   - `WorkloadPolicyUpdateRequest.reject_explicit_null_on_non_nullable_fields` rejects explicit JSON `null` on all 10 non-nullable columns (`_NON_NULLABLE_POLICY_FIELDS`) with HTTP `422`.
+   - `_validate_policy_scopes` enforces allowed surfaces (`agent`, `docs`), count (`<= 16`), length (`<= 64`), and `SURFACE_ALLOWED_SCOPES` membership on both `POST` and `PATCH`.
 
-3. **RBAC, AAL2, and Scope Boundary Integrity (`kanban/auth/mfa/policy.py`, `kanban/api/v1/admin/workload_identities.py`, `kanban/api/v1/auth_ldap.py` / `kanban/auth/ldap/router.py`):**
-   - `/api/v1/admin/workload-identities` enforces `Depends(require_admin_aal2)` and `Depends(require_workspace_or_server_admin_aal2)` at router level, blocking `PROJECT_ADMIN` (`403 INSUFFICIENT_CAPABILITY`) and enforcing workspace isolation (`_resolve_effective_workspace_id`, `_caller_is_server_admin`, and `X-KB-Scope-Workspace` via `resolve_scoped_workspace_id`).
-   - `_validate_policy_scopes` enforces allowed surfaces (`agent`, `docs`), count (`<= 16`), length (`<= 64`), and `SURFACE_ALLOWED_SCOPES` membership on both `POST` and `PATCH` (including surface-only updates validated against existing `policy.scopes`).
-   - `POST /api/v1/admin/auth-cards/{card_id}/ldap-test` enforces `Depends(require_server_admin_aal2)` (transitively depending on `require_admin_aal2` for `assert_admin_routes_protected` parity), failing closed with `403 INSUFFICIENT_CAPABILITY` for `PROJECT_ADMIN` and `WORKSPACE_ADMIN` prior to card lookup or LDAP network I/O (zero card-existence oracle).
+3. **RBAC / AAL2 & LDAP Guard Integrity (`kanban/auth/mfa/policy.py`, `kanban/auth/ldap/router.py`):**
+   - `/api/v1/admin/workload-identities` enforces router-level `Depends(require_admin_aal2)` and `Depends(require_workspace_or_server_admin_aal2)`, blocking `PROJECT_ADMIN` (`403 INSUFFICIENT_CAPABILITY`).
+   - `POST /api/v1/admin/auth-cards/{card_id}/ldap-test` enforces `Depends(require_server_admin_aal2)` (transitively depending on `require_admin_aal2`), blocking `PROJECT_ADMIN` and `WORKSPACE_ADMIN` (`403 INSUFFICIENT_CAPABILITY`) prior to card lookup or LDAP network I/O.
 
 4. **Test Coverage (`kanban/tests/api/test_sec_auth_001.py`):**
-   - Comprehensive 4-category security and boundary suite covers authorized CRUD/LDAP happy paths, `PROJECT_ADMIN` / `WORKSPACE_ADMIN` / cross-workspace / cross-surface exploit closure, headless MCP credential boundary parity, whitespace-only rejection on `POST` and `PATCH` (`name`, `client_id`, `subject_pattern`), explicit `null` `422` rejection across all 10 non-nullable columns on `PATCH`, and explicit `null` `200` clearing on all 3 nullable columns.
+   - Verifies cross-workspace `SERVER_ADMIN` `?workspace_id=` listing returns actual target-workspace rows (`L561-L566`), bounded headless `SERVER_ADMIN` `?workspace_id=` fails with `403 CREDENTIAL_SCOPE_VIOLATION` (`L596-L602`), `2001`-char `description` fails with `422` on both `POST` (`L643`) and `PATCH` (`L673`), alongside full whitespace, explicit-`null`, RBAC, and LDAP test coverage.
 
 ## Security & Architecture Findings
 - **Critical / High / Medium / Low:** None.

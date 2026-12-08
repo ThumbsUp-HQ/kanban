@@ -181,9 +181,12 @@ def test_read_secrets_carryover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     bad_keyring.write_text("invalid json content", encoding="utf-8")
     monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
     monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
-    fallback_secrets = _read_secrets_carryover(bad_keyring)
-    assert len(fallback_secrets["MASTER_KEK"]) > 10
-    assert len(fallback_secrets["KB_AUTH_PEPPER"]) > 10
+    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+        _read_secrets_carryover(bad_keyring)
+
+    missing_secrets = _read_secrets_carryover(tmp_path / "missing_keyring.json")
+    assert len(missing_secrets["MASTER_KEK"]) > 10
+    assert len(missing_secrets["KB_AUTH_PEPPER"]) > 10
 
     none_secrets = _read_secrets_carryover(None)
     assert len(none_secrets["MASTER_KEK"]) > 10

@@ -1,23 +1,61 @@
 diff --git a/Dockerfile b/Dockerfile
-index 78757cbf..ce055297 100644
+index 2183995e..ce055297 100644
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -56,7 +56,9 @@ COPY --chown=0:0 database/ /opt/kanban/database/
- COPY --chown=0:0 kanban/ /opt/kanban/kanban/
- COPY --chown=0:0 mcp/ /opt/kanban/mcp/
- COPY --chown=0:0 agent/ /opt/kanban/agent/
--COPY --chown=0:0 deploy/ /opt/kanban/deploy/
+@@ -44,23 +44,26 @@ RUN apt-get update && \
+     rm -f /usr/local/bin/pip*
+ RUN groupadd -r -g 65532 kanban && \
+     useradd -r -u 65532 -g 65532 -s /usr/sbin/nologin -M -d /nonexistent kanban && \
+-    install -d -o 65532 -g 65532 -m 0775 /var/lib/kanban/data && \
++    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/attachments && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/git-mirrors && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/backups && \
+     install -d -o 65532 -g 65532 -m 0750 /var/lib/kanban/data/imports && \
+-    install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban/data/secrets && \
++    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
+     install -d -o 65532 -g 65532 -m 0755 /run/kanban
+-COPY --chown=65532:65532 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
+-COPY --chown=65532:65532 database/ /opt/kanban/database/
+-COPY --chown=65532:65532 kanban/ /opt/kanban/kanban/
+-COPY --chown=65532:65532 mcp/ /opt/kanban/mcp/
+-COPY --chown=65532:65532 agent/ /opt/kanban/agent/
+-COPY --chown=65532:65532 deploy/ /opt/kanban/deploy/
+-COPY --chown=65532:65532 alembic.ini /opt/kanban/alembic.ini
+-COPY --chown=65532:65532 LICENSE NOTICE license-allowlist.toml /opt/kanban/
+-COPY --chown=65532:65532 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
+-RUN printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m kanban.cli.ctl "$@"\n' > /usr/local/bin/kanban-ctl && \
++COPY --chown=0:0 --from=py-builder /opt/kanban/.venv /opt/kanban/.venv
++COPY --chown=0:0 database/ /opt/kanban/database/
++COPY --chown=0:0 kanban/ /opt/kanban/kanban/
++COPY --chown=0:0 mcp/ /opt/kanban/mcp/
++COPY --chown=0:0 agent/ /opt/kanban/agent/
 +COPY --chown=0:0 deploy/__init__.py /opt/kanban/deploy/__init__.py
 +COPY --chown=0:0 deploy/standalone/ /opt/kanban/deploy/standalone/
 +COPY --chown=0:0 deploy/seccomp/ /opt/kanban/deploy/seccomp/
- COPY --chown=0:0 alembic.ini /opt/kanban/alembic.ini
- COPY --chown=0:0 LICENSE NOTICE license-allowlist.toml /opt/kanban/
- COPY --chown=0:0 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
++COPY --chown=0:0 alembic.ini /opt/kanban/alembic.ini
++COPY --chown=0:0 LICENSE NOTICE license-allowlist.toml /opt/kanban/
++COPY --chown=0:0 --from=web-builder /app/kanban/web/dist /opt/kanban/web/dist
++RUN chmod -R u=rwX,go=rX /opt/kanban && \
++    printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m kanban.cli.ctl "$@"\n' > /usr/local/bin/kanban-ctl && \
+     chmod 0755 /usr/local/bin/kanban-ctl && \
+     printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.cli "$@"\n' > /usr/local/bin/kanban-agent && \
+     chmod 0755 /usr/local/bin/kanban-agent && \
+@@ -133,7 +136,8 @@ RUN apt-get update && \
+     apt-get purge -y --auto-remove curl gnupg && \
+     rm -rf /var/lib/apt/lists/*
+ RUN usermod -aG kanban postgres && \
+-    install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data && \
++    install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \
++    install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets && \
+     install -d -o postgres -g postgres -m 0700 /var/lib/kanban/data/pgdata && \
+     install -d -o kanban -g kanban -m 0775 /var/lib/kanban/data/backups && \
+     install -d -o postgres -g kanban -m 2775 /run/postgresql
 diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
-index 5b3f9de2..abbbbcdc 100644
+index 1b0c7ddb..4bee2715 100644
 --- a/deploy/standalone/entrypoint.py
 +++ b/deploy/standalone/entrypoint.py
-@@ -10,16 +10,21 @@ from __future__ import annotations
+@@ -10,16 +10,22 @@ from __future__ import annotations
  import base64
  import contextlib
  import hashlib
@@ -33,13 +71,29 @@ index 5b3f9de2..abbbbcdc 100644
 +import struct
  import subprocess
  import sys
++import tempfile
  import threading
  import time
 +from concurrent.futures import ThreadPoolExecutor
  from datetime import UTC, datetime
  from pathlib import Path
  from typing import TYPE_CHECKING, Any
-@@ -81,6 +86,7 @@ def run_as_postgres(
+@@ -39,7 +45,13 @@ from deploy.standalone.storage_probe import (
+     write_standalone_status,
+ )
+ from kanban.ops.backup_crypto import KeySource, PassphraseKeySource, RawKeySource
+-from kanban.ops.backup_service import create_backup, restore_backup
++from kanban.ops.backup_service import (
++    _restore_attachments,
++    _restore_secrets,
++    _unpack_archive_for_restore,
++    create_backup,
++    restore_backup,
++)
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -81,6 +93,7 @@ def run_as_postgres(
      timeout: float = 30.0,
      check: bool = True,
      env: dict[str, str] | None = None,
@@ -47,7 +101,7 @@ index 5b3f9de2..abbbbcdc 100644
  ) -> subprocess.CompletedProcess[str]:
      """Execute a command as OS user 'postgres' via setpriv."""
      full_cmd = [
-@@ -95,6 +101,7 @@ def run_as_postgres(
+@@ -95,6 +108,7 @@ def run_as_postgres(
      ]
      return subprocess.run(  # noqa: S603
          full_cmd,
@@ -55,7 +109,7 @@ index 5b3f9de2..abbbbcdc 100644
          capture_output=True,
          text=True,
          timeout=timeout,
-@@ -396,6 +403,12 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
+@@ -396,15 +410,28 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
  
  
  MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
@@ -65,10 +119,15 @@ index 5b3f9de2..abbbbcdc 100644
 +_UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
 +    {"backup_dir", "keyring_path", "attachments_dir"}
 +)
++_ENV_LOCK = threading.Lock()
  
  
- def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
-@@ -404,7 +417,11 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+-def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
++def _resolve_validated_restore_params(
++    req: dict[str, Any],
++) -> tuple[Path, Path, Path, KeySource]:
+     from kanban.storage_contracts import (  # noqa: PLC0415
+         resolve_attachments_dir,
          resolve_keyring_path,
      )
  
@@ -81,7 +140,7 @@ index 5b3f9de2..abbbbcdc 100644
      allowed = ("/var/lib/kanban/", "/tmp/")  # noqa: S108
      if not any(str(archive_path).startswith(p) for p in allowed):
          msg = f"Restricted archive path: {archive_path}"
-@@ -413,8 +430,9 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+@@ -413,8 +440,9 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
          msg = f"Archive not found: {archive_path}"
          raise FileNotFoundError(msg)
  
@@ -93,7 +152,64 @@ index 5b3f9de2..abbbbcdc 100644
      passphrase = req.get("passphrase")
      raw_key_b64 = req.get("raw_key_b64")
      key_source: KeySource
-@@ -462,10 +480,11 @@ def _op_scheduled_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+@@ -426,19 +454,50 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+         keyring = load_or_create_keyring(keyring_path)
+         key_source = RawKeySource(keyring.master_kek)
+ 
++    return archive_path, keyring_path, attachments_dir, key_source
++
++
++def _chown_attachments_tree(attachments_dir: Path) -> None:
++    if attachments_dir.is_dir():
++        with contextlib.suppress(OSError):
++            for item in [attachments_dir, *attachments_dir.rglob("*")]:
++                if not item.is_symlink():
++                    os.chown(item, 65532, 65532)
++
++
++def _restore_files_as_root(req: dict[str, Any]) -> tuple[bool, int]:
++    """Restore root-owned keyring secrets and 65532-owned attachments in PID-1 (UID 0)."""
++    archive_path, keyring_path, attachments_dir, key_source = _resolve_validated_restore_params(req)
++    with tempfile.TemporaryDirectory(prefix="kb_restore_root_") as tmp_dir_str:
++        tmp_dir = Path(tmp_dir_str)
++        tmp_dir.chmod(0o700)
++        extract_dir, _manifest = _unpack_archive_for_restore(archive_path, key_source, tmp_dir)
++        secrets_restored = _restore_secrets(extract_dir, keyring_path)
++        if secrets_restored and os.geteuid() == 0:
++            with contextlib.suppress(OSError):
++                os.chown(keyring_path.parent, 0, 0)
++                keyring_path.parent.chmod(0o700)
++                os.chown(keyring_path, 0, 0)
++                keyring_path.chmod(0o600)
++        att_restored = _restore_attachments(extract_dir, attachments_dir)
++        _chown_attachments_tree(attachments_dir)
++    return secrets_restored, att_restored
++
++
++def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
++    archive_path, keyring_path, attachments_dir, key_source = _resolve_validated_restore_params(req)
++    db_only = bool(req.get("_db_only"))
+     target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
+     restore_report = restore_backup(
+         archive_path=archive_path,
+         target_db_url=target_db_url,
+         key_source=key_source,
+         confirm_overwrite=req.get("confirm_overwrite", True),
+-        target_keyring_path=keyring_path,
+-        restore_attachments_dir=attachments_dir,
++        target_keyring_path=None if db_only else keyring_path,
++        restore_attachments_dir=None if db_only else attachments_dir,
+     )
+-    if attachments_dir.is_dir():
+-        with contextlib.suppress(OSError):
+-            for item in [attachments_dir, *attachments_dir.rglob("*")]:
+-                os.chown(item, 65532, 65532)
++    if not db_only:
++        _chown_attachments_tree(attachments_dir)
+     raw_att_restored = getattr(restore_report, "attachments_restored", 0)
+     att_restored = raw_att_restored if isinstance(raw_att_restored, int) else 0
+     raw_sec_restored = getattr(restore_report, "secrets_restored", False)
+@@ -462,10 +521,11 @@ def _op_scheduled_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
          resolve_keyring_path,
      )
  
@@ -108,7 +224,7 @@ index 5b3f9de2..abbbbcdc 100644
      ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
      dest = backup_dir / f"kanban-backup-{ts}.kbbak"
      raw_key_b64 = req.get("raw_key_b64")
-@@ -506,15 +525,20 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
+@@ -506,15 +566,20 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
          cmd = [
              dump_bin,
              "-U",
@@ -131,7 +247,7 @@ index 5b3f9de2..abbbbcdc 100644
          return {
              "status": "ok",
              "data_b64": base64.b64encode(proc.stdout).decode("ascii"),
-@@ -531,10 +555,24 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
+@@ -531,10 +596,24 @@ def _execute_op_inner(req: dict[str, Any]) -> dict[str, Any]:
      raise ValueError(msg)
  
  
@@ -158,7 +274,7 @@ index 5b3f9de2..abbbbcdc 100644
          out = _execute_op_inner(req)
          sys.stdout.write(json.dumps(out) + "\n")
      except Exception as exc:  # noqa: BLE001
-@@ -556,43 +594,73 @@ class OpsSocketServer:
+@@ -556,43 +635,73 @@ class OpsSocketServer:
          self,
          run_dir: str = DEFAULT_RUN_DIR,
          keyring: Keyring | None = None,
@@ -241,7 +357,7 @@ index 5b3f9de2..abbbbcdc 100644
  
      def _serve(self) -> None:
          while self._running:
-@@ -602,83 +670,134 @@ class OpsSocketServer:
+@@ -602,83 +711,182 @@ class OpsSocketServer:
                  conn, _ = self._server_sock.accept()
              except OSError:
                  break
@@ -313,6 +429,7 @@ index 5b3f9de2..abbbbcdc 100644
 +                msg = f"Untrusted path parameter not permitted on ops socket: {bad_key}"
 +                raise ValueError(msg)
 +
++        req.pop("_db_only", None)
 +        req["run_dir"] = self.run_dir
 +        if self.keyring:
 +            if "raw_key_b64" not in req and not req.get("passphrase"):
@@ -321,7 +438,22 @@ index 5b3f9de2..abbbbcdc 100644
 +                req["db_password"] = self.keyring.kanban_app_password_str
 +        return json.dumps(req)
 +
++    def _worker_secrets_env(self) -> dict[str, str]:
++        secrets_env: dict[str, str] = {}
++        if self.keyring is not None:
++            kek_b64 = getattr(self.keyring, "master_kek_b64", None)
++            pepper_b64 = getattr(self.keyring, "auth_pepper_b64", None)
++            if isinstance(kek_b64, str) and kek_b64:
++                secrets_env["KB_MASTER_KEK_B64"] = kek_b64
++            if isinstance(pepper_b64, str) and pepper_b64:
++                secrets_env["KB_AUTH_PEPPER_B64"] = pepper_b64
++        return secrets_env
++
 +    def _dispatch_privileged_op(self, req_json_str: str) -> str:
++        req_obj: dict[str, Any] = json.loads(req_json_str)
++        op_name = req_obj.get("op")
++        secrets_env = self._worker_secrets_env()
++
 +        if os.geteuid() == 0:
 +            python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
 +            cmd = [
@@ -333,19 +465,28 @@ index 5b3f9de2..abbbbcdc 100644
 +                    "sys.exit(execute_privileged_op())"
 +                ),
 +            ]
++            pg_payload = req_json_str
++            if op_name == "restore_backup":
++                pg_req = dict(req_obj)
++                pg_req["_db_only"] = True
++                pg_payload = json.dumps(pg_req)
++
++            worker_env = dict(os.environ)
++            worker_env.update(secrets_env)
 +            proc = run_as_postgres(
 +                cmd,
 +                timeout=300.0,
 +                check=False,
-+                input_data=req_json_str,
-             )
--            client_thread.start()
++                env=worker_env,
++                input_data=pg_payload,
++            )
 +            raw_stdout: str | bytes = proc.stdout or ""
 +            out_text = (
 +                raw_stdout.decode("utf-8", errors="replace").strip()
 +                if isinstance(raw_stdout, bytes)
 +                else raw_stdout.strip()
-+            )
+             )
+-            client_thread.start()
 +            if not out_text:
 +                raw_stderr: str | bytes = proc.stderr or ""
 +                err_msg = (
@@ -354,16 +495,39 @@ index 5b3f9de2..abbbbcdc 100644
 +                    else str(raw_stderr).strip()
 +                ) or "Empty response from privileged op"
 +                return json.dumps({"status": "error", "message": err_msg})
++
++            if op_name == "restore_backup":
++                out_obj = json.loads(out_text)
++                if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
++                    secrets_restored, att_restored = _restore_files_as_root(req_obj)
++                    report = out_obj.setdefault("report", {})
++                    if isinstance(report, dict):
++                        report["secrets_restored"] = secrets_restored
++                        report["attachments_restored"] = att_restored
++                    if secrets_restored:
++                        from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
++
++                        with contextlib.suppress(KeyringError, OSError):
++                            self.keyring = load_or_create_keyring(resolve_keyring_path())
++                    return json.dumps(out_obj)
 +            return out_text
 +
-+        old_stdout = sys.stdout
-+        try:
-+            buf = io.StringIO()
-+            sys.stdout = buf
-+            execute_privileged_op(req_json_str)
-+            return buf.getvalue().strip()
-+        finally:
-+            sys.stdout = old_stdout
++        with _ENV_LOCK:
++            prev_env = {k: os.environ.get(k) for k in secrets_env}
++            os.environ.update(secrets_env)
++            old_stdout = sys.stdout
++            try:
++                buf = io.StringIO()
++                sys.stdout = buf
++                execute_privileged_op(req_json_str)
++                return buf.getvalue().strip()
++            finally:
++                sys.stdout = old_stdout
++                for k, prev_val in prev_env.items():
++                    if prev_val is None:
++                        os.environ.pop(k, None)
++                    else:
++                        os.environ[k] = prev_val
  
      def _handle_client(self, conn: socket.socket) -> None:
          with conn:
@@ -445,7 +609,7 @@ index 5b3f9de2..abbbbcdc 100644
  
  
  def build_uvicorn_command() -> list[str]:
-@@ -776,6 +895,8 @@ def build_child_env(
+@@ -776,6 +984,8 @@ def build_child_env(
      keyring: Keyring | None = None,
      db_url: str | None = None,
      run_dir: str = DEFAULT_RUN_DIR,
@@ -454,7 +618,7 @@ index 5b3f9de2..abbbbcdc 100644
  ) -> dict[str, str]:
      """Build the explicit allowlist child environment for Uvicorn."""
      from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
-@@ -810,6 +931,8 @@ def build_child_env(
+@@ -810,18 +1020,27 @@ def build_child_env(
          env["KB_SESSION_HMAC_KEY_B64"] = keyring.session_hmac_key_b64
  
      env["KB_OPS_SOCK"] = str(Path(run_dir) / ".kb_ops.sock")
@@ -463,7 +627,197 @@ index 5b3f9de2..abbbbcdc 100644
  
      return env
  
-@@ -1014,6 +1137,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+ 
+-def ensure_attachments_dir(data_dir: Path) -> Path:
+-    """Ensure attachments directory exists with 65532:65532 ownership and 0750 permissions."""
++def _resolve_attachments_dir_for_init(data_dir: Path) -> Path:
+     raw_override = (
+         os.environ.get("KANBAN_ATTACHMENT_DIR")
+         or os.environ.get("KANBAN_ATTACHMENTS_DIR")
+         or os.environ.get("KB_ATTACHMENT_DIR")
+     )
+-    attachments_dir = Path(raw_override) if raw_override else (data_dir / "attachments")
++    return Path(raw_override) if raw_override else (data_dir / "attachments")
++
++
++def ensure_attachments_dir(data_dir: Path) -> Path:
++    """Ensure attachments directory exists with 65532:65532 ownership and 0750 permissions."""
++    attachments_dir = _resolve_attachments_dir_for_init(data_dir)
++    if attachments_dir.is_symlink():
++        msg = f"Attachments directory {attachments_dir} must not be a symlink"
++        raise OSError(msg)
+     attachments_dir.mkdir(parents=True, exist_ok=True)
+     if os.getuid() == 0:
+         try:
+@@ -907,7 +1126,119 @@ def _compute_migrations_digest() -> str:
+     return ""
+ 
+ 
+-def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR0915
++def _verify_root_dir_hardened(dir_path: Path, *, is_secrets: bool) -> bool:
++    """Verify 0:0 ownership and non-65532-writable mode when running as effective root."""
++    if os.geteuid() != 0:
++        return True
++    st = dir_path.lstat()
++    mode = stat.S_IMODE(st.st_mode)
++    if (
++        stat.S_ISLNK(st.st_mode)
++        or not stat.S_ISDIR(st.st_mode)
++        or st.st_uid != 0
++        or st.st_gid != 0
++        or (mode & 0o022) != 0
++        or (is_secrets and (mode & 0o077) != 0)
++    ):
++        sys.stderr.write(
++            f"❌ KEYRING_INVALID: Directory {dir_path} failed 0:0 non-65532-writable check\n"
++        )
++        return False
++    return True
++
++
++def _harden_app_owned_dirs(
++    data_dir: Path,
++    backups_dir: Path,
++    git_mirrors_dir: Path,
++    imports_dir: Path,
++    run_kanban_dir: Path,
++) -> None:
++    """Apply 65532:65532 ownership and modes on app-writable standalone directories."""
++    try:
++        for app_dir, app_mode in (
++            (backups_dir, 0o775),
++            (git_mirrors_dir, 0o750),
++            (imports_dir, 0o750),
++        ):
++            shutil.chown(str(app_dir), user=65532, group=65532)
++            app_dir.chmod(app_mode)
++        schedule_file = data_dir / "backup_schedule.json"
++        if not schedule_file.exists() and not schedule_file.is_symlink():
++            sched_fd = os.open(
++                str(schedule_file),
++                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
++                0o640,
++            )
++            try:
++                os.write(sched_fd, b"{}\n")
++            finally:
++                os.close(sched_fd)
++        if schedule_file.is_file() and not schedule_file.is_symlink():
++            shutil.chown(str(schedule_file), user=65532, group=65532)
++            schedule_file.chmod(0o640)
++        if run_kanban_dir.is_dir() and not run_kanban_dir.is_symlink():
++            shutil.chown(str(run_kanban_dir), user=65532, group=65532)
++            run_kanban_dir.chmod(0o775)
++    except OSError as exc:
++        log_phase("init_dirs", f"Warning: chown failed: {exc}")
++
++
++def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool:
++    """Create and harden standalone data, secrets, and runtime directories; False on error."""
++    backups_dir = data_dir / "backups"
++    git_mirrors_dir = data_dir / "git-mirrors"
++    imports_dir = data_dir / "imports"
++    attachments_dir = _resolve_attachments_dir_for_init(data_dir)
++    run_kanban_dir = Path("/run/kanban")
++    secrets_dir = data_dir / "secrets"
++
++    for candidate in (
++        data_dir,
++        backups_dir,
++        git_mirrors_dir,
++        imports_dir,
++        attachments_dir,
++        run_kanban_dir,
++        secrets_dir,
++        keyring_path.parent,
++        keyring_path,
++    ):
++        if candidate.is_symlink():
++            sys.stderr.write(f"❌ KEYRING_INVALID: Path {candidate} must not be a symlink\n")
++            return False
++
++    for d in (data_dir, backups_dir, git_mirrors_dir, imports_dir):
++        d.mkdir(parents=True, exist_ok=True)
++    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
++    ensure_attachments_dir(data_dir)
++    try:
++        run_kanban_dir.mkdir(parents=True, exist_ok=True)
++    except OSError as exc:
++        log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
++
++    if os.getuid() != 0:
++        return True
++
++    # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
++    # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
++    for crit_dir, crit_mode in ((data_dir, 0o755), (secrets_dir, 0o700)):
++        try:
++            shutil.chown(str(crit_dir), user=0, group=0)
++        except OSError as exc:
++            log_phase("init_dirs", f"Warning: chown failed: {exc}")
++        try:
++            crit_dir.chmod(crit_mode)
++        except OSError as exc:
++            log_phase("init_dirs", f"Warning: chmod failed: {exc}")
++        if not _verify_root_dir_hardened(crit_dir, is_secrets=(crit_dir == secrets_dir)):
++            return False
++
++    _harden_app_owned_dirs(data_dir, backups_dir, git_mirrors_dir, imports_dir, run_kanban_dir)
++    return True
++
++
++def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+     """Coordinate standalone single-container startup."""
+     # 1. Mode selection
+     database_url = os.environ.get("DATABASE_URL")
+@@ -935,43 +1266,14 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+     run_dir = os.environ.get("KB_RUN_DIR", DEFAULT_RUN_DIR)
+     alembic_ini = Path(os.environ.get("KB_ALEMBIC_INI", str(DEFAULT_ALEMBIC_INI)))
+ 
+-    # Ensure data, backups, git-mirrors, imports, and attachments directories exist
+     data_dir = pgdata.parent
+-    data_dir.mkdir(parents=True, exist_ok=True)
+-    backups_dir = data_dir / "backups"
+-    backups_dir.mkdir(parents=True, exist_ok=True)
+-    git_mirrors_dir = data_dir / "git-mirrors"
+-    git_mirrors_dir.mkdir(parents=True, exist_ok=True)
+-    imports_dir = data_dir / "imports"
+-    imports_dir.mkdir(parents=True, exist_ok=True)
+-    ensure_attachments_dir(data_dir)
+-    run_kanban_dir = Path("/run/kanban")
+-    try:
+-        run_kanban_dir.mkdir(parents=True, exist_ok=True)
+-    except OSError as exc:
+-        log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
+-
+-    if os.getuid() == 0:
+-        try:
+-            shutil.chown(str(data_dir), user=65532, group=65532)
+-            shutil.chown(str(backups_dir), user=65532, group=65532)
+-            shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
+-            shutil.chown(str(imports_dir), user=65532, group=65532)
+-            data_dir.chmod(0o775)
+-            backups_dir.chmod(0o775)
+-            git_mirrors_dir.chmod(0o750)
+-            imports_dir.chmod(0o750)
+-            if run_kanban_dir.is_dir():
+-                shutil.chown(str(run_kanban_dir), user=65532, group=65532)
+-                run_kanban_dir.chmod(0o775)
+-        except OSError as exc:
+-            log_phase("init_dirs", f"Warning: chown failed: {exc}")
+-
+     keyring_path = Path(
+         os.environ.get("KANBAN_KEYRING_FILE")
+         or os.environ.get("KB_KEYRING_PATH")
+-        or str(pgdata.parent / "secrets" / "keyring.json")
++        or str(data_dir / "secrets" / "keyring.json")
+     )
++    if not _init_and_harden_standalone_dirs(data_dir, keyring_path):
++        return 78
+ 
+     current_digest = _compute_migrations_digest()
+     mig_digest_file = pgdata / ".alembic_head"
+@@ -982,6 +1284,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
          mig_digest_file.is_file() and (not current_digest or stored_digest == current_digest)
      )
      is_warm = (pgdata / "PG_VERSION").is_file() and migrations_current and keyring_path.is_file()
@@ -471,7 +825,7 @@ index 5b3f9de2..abbbbcdc 100644
  
      if is_warm:
          # Storage probe & status write before spawning Uvicorn to avoid race condition
-@@ -1037,7 +1161,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+@@ -1005,7 +1308,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
          # Spawn Uvicorn concurrently as early as possible
          log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532 concurrently")
          uvicorn_cmd = build_uvicorn_command()
@@ -480,7 +834,7 @@ index 5b3f9de2..abbbbcdc 100644
          uvicorn_proc = subprocess.Popen(  # noqa: S603
              uvicorn_cmd,
              env=child_env,
-@@ -1050,7 +1174,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+@@ -1018,7 +1321,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
              configure_postgres(pgdata, run_dir=run_dir)
          start_postgres(pgdata, run_dir=run_dir)
          ensure_backup_grants(run_dir=run_dir)
@@ -489,7 +843,7 @@ index 5b3f9de2..abbbbcdc 100644
          ops_server.start()
      else:
          # Storage probe & ephemeral warning
-@@ -1080,7 +1204,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+@@ -1048,7 +1351,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
          bootstrap_database(run_dir=run_dir, keyring=keyring)
          run_migrations(pgdata, alembic_ini, run_dir=run_dir)
          ensure_backup_grants(run_dir=run_dir)
@@ -498,7 +852,7 @@ index 5b3f9de2..abbbbcdc 100644
          ops_server.start()
          if current_digest:
              mig_digest_file.parent.mkdir(parents=True, exist_ok=True)
-@@ -1089,7 +1213,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
+@@ -1057,7 +1360,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
          # Spawn Uvicorn as UID 65532
          log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
          uvicorn_cmd = build_uvicorn_command()
@@ -508,10 +862,219 @@ index 5b3f9de2..abbbbcdc 100644
              uvicorn_cmd,
              env=child_env,
 diff --git a/deploy/standalone/keyring.py b/deploy/standalone/keyring.py
-index e245434f..5018b227 100644
+index ee4d62f1..63a83d01 100644
 --- a/deploy/standalone/keyring.py
 +++ b/deploy/standalone/keyring.py
-@@ -346,8 +346,9 @@ def load_or_create_keyring(
+@@ -8,6 +8,7 @@ from __future__ import annotations
+ 
+ import base64
+ import contextlib
++import errno
+ import hashlib
+ import hmac
+ import json
+@@ -122,20 +123,60 @@ def _encode_b64url_secret(raw: bytes) -> str:
+     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+ 
+ 
+-def _validate_file_attributes(path: Path) -> None:
+-    """Verify symlink status, owner UID, permission bits, and file size."""
+-    if path.is_symlink():
+-        msg = f"Keyring file {path} must not be a symlink"
++def _validate_parent_directory(
++    parent: Path,
++    *,
++    enforce_mode: bool = True,
++    chmod_mode: int | None = None,
++) -> None:
++    """Open parent directory with O_NOFOLLOW, optionally fchmod, and verify ownership/mode."""
++    if parent.is_symlink():
++        msg = f"Keyring parent directory {parent} must not be a symlink"
+         raise KeyringError(msg)
+ 
+-    parent = path.parent
+-    if parent.exists():
+-        parent_mode = stat.S_IMODE(parent.stat().st_mode)
++    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        dir_fd = os.open(str(parent), dir_flags)
++    except OSError as err:
++        if err.errno == errno.ELOOP:
++            msg = f"Keyring parent directory {parent} must not be a symlink"
++            raise KeyringError(msg) from err
++        msg = f"Keyring parent directory {parent} cannot be opened safely: {err}"
++        raise KeyringError(msg) from err
++
++    try:
++        parent_st = os.fstat(dir_fd)
++        if not stat.S_ISDIR(parent_st.st_mode):
++            msg = f"Keyring parent directory {parent} is not a directory"
++            raise KeyringError(msg)
++
++        if os.getuid() == 0 and parent_st.st_uid != 0:
++            msg = (
++                f"Keyring parent directory {parent} must be owned by UID 0 (root), "
++                f"got {parent_st.st_uid}"
++            )
++            raise KeyringError(msg)
++
++        if chmod_mode is not None:
++            with contextlib.suppress(OSError):
++                os.fchmod(dir_fd, chmod_mode)
++            parent_st = os.fstat(dir_fd)
++    finally:
++        os.close(dir_fd)
++
++    if enforce_mode:
++        parent_mode = stat.S_IMODE(parent_st.st_mode)
+         if (parent_mode & 0o077) != 0:
+             msg = f"Keyring parent directory {parent} must have mode 0700, got {oct(parent_mode)}"
+             raise KeyringError(msg)
+ 
+-    st = path.stat()
++
++def _validate_open_keyring_stat(path: Path, st: os.stat_result) -> None:
++    """Validate fstat attributes of an already-opened keyring file descriptor."""
++    if not stat.S_ISREG(st.st_mode):
++        msg = f"Keyring file {path} must be a regular file"
++        raise KeyringError(msg)
++
+     if os.getuid() == 0 and st.st_uid != 0:
+         msg = f"Keyring file {path} must be owned by UID 0 (root), got {st.st_uid}"
+         raise KeyringError(msg)
+@@ -150,16 +191,70 @@ def _validate_file_attributes(path: Path) -> None:
+         raise KeyringError(msg)
+ 
+ 
++def _open_validated_keyring_fd(path: Path) -> int:
++    """Validate parent directory and open keyring file with O_NOFOLLOW, verifying fstat."""
++    if path.is_symlink():
++        msg = f"Keyring file {path} must not be a symlink"
++        raise KeyringError(msg)
++
++    _validate_parent_directory(path.parent)
++
++    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        file_fd = os.open(str(path), file_flags)
++    except OSError as err:
++        if err.errno == errno.ELOOP:
++            msg = f"Keyring file {path} must not be a symlink"
++            raise KeyringError(msg) from err
++        msg = f"Keyring file {path} cannot be opened safely: {err}"
++        raise KeyringError(msg) from err
++
++    try:
++        _validate_open_keyring_stat(path, os.fstat(file_fd))
++    except Exception:
++        os.close(file_fd)
++        raise
++
++    return file_fd
++
++
++def _read_keyring_bytes_from_fd(file_fd: int, path: Path) -> str:
++    """Read bounded UTF-8 text from a validated file descriptor."""
++    chunks: list[bytes] = []
++    total = 0
++    while True:
++        chunk = os.read(file_fd, 8192)
++        if not chunk:
++            break
++        total += len(chunk)
++        if total > KEYRING_MAX_SIZE_BYTES:
++            msg = (
++                f"Keyring file {path} exceeds maximum size of 64 KiB: "
++                f">{KEYRING_MAX_SIZE_BYTES} bytes"
++            )
++            raise KeyringError(msg)
++        chunks.append(chunk)
++    return b"".join(chunks).decode("utf-8")
++
++
++def _validate_file_attributes(path: Path) -> None:
++    """Verify symlink status, owner UID, permission bits, and file size."""
++    os.close(_open_validated_keyring_fd(path))
++
++
+ def _validate_and_load_keyring(path: Path) -> Keyring:
+     """Validate existing keyring file against all security constraints and load it."""
+-    _validate_file_attributes(path)
+-
++    file_fd = _open_validated_keyring_fd(path)
+     try:
+-        content = path.read_text(encoding="utf-8")
++        content = _read_keyring_bytes_from_fd(file_fd, path)
+         data: Any = json.loads(content)
++    except KeyringError:
++        raise
+     except Exception as err:
+         msg = f"Keyring file {path} contains invalid JSON: {err}"
+         raise KeyringError(msg) from err
++    finally:
++        os.close(file_fd)
+ 
+     if not isinstance(data, dict):
+         msg = "Keyring JSON root must be an object"
+@@ -197,19 +292,45 @@ def _validate_and_load_keyring(path: Path) -> Keyring:
+     )
+ 
+ 
++def _inspect_keyring_path(path: Path) -> bool:
++    """Return True if path exists or is a symlink, raising KeyringError on OSError."""
++    try:
++        return path.exists() or path.is_symlink()
++    except OSError as exc:
++        msg = f"Keyring path {path} cannot be inspected safely: {exc}"
++        raise KeyringError(msg) from exc
++
++
++def _prepare_keyring_parent(parent: Path) -> None:
++    """Ensure parent directory exists, is not a symlink, and is fchmodded to 0700."""
++    try:
++        parent_is_symlink = parent.is_symlink()
++        parent_exists = parent.exists()
++    except OSError as exc:
++        msg = f"Keyring parent directory {parent} cannot be inspected safely: {exc}"
++        raise KeyringError(msg) from exc
++
++    if parent_is_symlink:
++        msg = f"Keyring parent directory {parent} must not be a symlink"
++        raise KeyringError(msg)
++
++    if not parent_exists:
++        parent.mkdir(parents=True, mode=KEYRING_DIR_MODE, exist_ok=True)
++
++    _validate_parent_directory(parent, enforce_mode=True, chmod_mode=KEYRING_DIR_MODE)
++
++
+ def load_or_create_keyring(
+     path: Path,
+     *,
+     _before_replace_hook: Callable[[], None] | None = None,
+ ) -> Keyring:
+     """Load existing keyring or atomically create a new one with mode 0600."""
+-    if path.exists() or path.is_symlink():
++    if _inspect_keyring_path(path):
+         return _validate_and_load_keyring(path)
+ 
+     parent = path.parent
+-    parent.mkdir(parents=True, exist_ok=True)
+-    with contextlib.suppress(OSError):
+-        parent.chmod(KEYRING_DIR_MODE)
++    _prepare_keyring_parent(parent)
+ 
+     kek = os.urandom(SECRET_BYTE_LENGTH)
+     pepper = os.urandom(SECRET_BYTE_LENGTH)
+@@ -245,15 +366,16 @@ def load_or_create_keyring(
+     if _before_replace_hook is not None:
+         _before_replace_hook()
+ 
+-    if path.exists():
++    if path.exists() or path.is_symlink():
+         with contextlib.suppress(OSError):
+             tmp_path.unlink(missing_ok=True)
+         return _validate_and_load_keyring(path)
  
      tmp_path.replace(path)
  
@@ -523,47 +1086,45 @@ index e245434f..5018b227 100644
              os.fsync(dfd)
          finally:
 diff --git a/kanban/ops/backup_service.py b/kanban/ops/backup_service.py
-index 8ce65e54..3e2bb4f9 100644
+index 8ce65e54..7ed48d25 100644
 --- a/kanban/ops/backup_service.py
 +++ b/kanban/ops/backup_service.py
-@@ -230,6 +230,36 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
+@@ -230,6 +230,34 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
          await engine.dispose()
  
  
-+def _try_load_keyring_secrets(
++def _load_keyring_secrets_strict(
 +    keyring_path: Path,
 +    master_kek_b64: str | None,
 +    pepper_b64: str | None,
 +) -> tuple[str | None, str | None]:
-+    """Best-effort read of MASTER_KEK and KB_AUTH_PEPPER from keyring_path without EACCES crash."""
++    """Read MASTER_KEK and KB_AUTH_PEPPER from keyring_path; fail closed unless ENOENT."""
 +    try:
-+        if keyring_path.is_file():
-+            data = json.loads(keyring_path.read_text(encoding="utf-8"))
-+            if isinstance(data, dict):
-+                master_kek_b64 = master_kek_b64 or (
-+                    str(data["MASTER_KEK"]) if "MASTER_KEK" in data else None
-+                )
-+                pepper_b64 = pepper_b64 or (
-+                    str(data["KB_AUTH_PEPPER"]) if "KB_AUTH_PEPPER" in data else None
-+                )
-+    except PermissionError as err:
-+        if master_kek_b64 and pepper_b64:
-+            logger.debug(
-+                "Skipping root-owned keyring at %s (secrets already loaded from env): %s",
-+                keyring_path,
-+                err,
-+            )
-+        else:
-+            logger.warning("Permission denied reading keyring at %s: %s", keyring_path, err)
-+    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
-+        logger.warning("Failed to parse keyring at %s: %s", keyring_path, err)
++        if not keyring_path.is_file():
++            return master_kek_b64, pepper_b64
++        data = json.loads(keyring_path.read_text(encoding="utf-8"))
++    except FileNotFoundError:
++        return master_kek_b64, pepper_b64
++    except (OSError, json.JSONDecodeError, ValueError) as err:
++        msg = f"Failed to read secrets carryover keyring at {keyring_path}: {err}"
++        raise BackupError(msg) from err
++
++    if not isinstance(data, dict):
++        msg = (
++            f"Failed to read secrets carryover keyring at {keyring_path}: "
++            "keyring JSON root must be an object"
++        )
++        raise BackupError(msg)
++
++    master_kek_b64 = master_kek_b64 or (str(data["MASTER_KEK"]) if "MASTER_KEK" in data else None)
++    pepper_b64 = pepper_b64 or (str(data["KB_AUTH_PEPPER"]) if "KB_AUTH_PEPPER" in data else None)
 +    return master_kek_b64, pepper_b64
 +
 +
  def _read_secrets_carryover(
      keyring_path: Path | None,
  ) -> dict[str, str]:
-@@ -238,17 +268,10 @@ def _read_secrets_carryover(
+@@ -238,17 +266,16 @@ def _read_secrets_carryover(
      master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
      pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
  
@@ -578,15 +1139,21 @@ index 8ce65e54..3e2bb4f9 100644
 -                    pepper_b64 = str(data["KB_AUTH_PEPPER"])
 -        except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
 -            logger.warning("Failed to parse keyring at %s: %s", keyring_path, err)
++    if master_kek_b64 and pepper_b64:
++        return {
++            "MASTER_KEK": master_kek_b64,
++            "KB_AUTH_PEPPER": pepper_b64,
++        }
++
 +    if keyring_path is not None:
-+        master_kek_b64, pepper_b64 = _try_load_keyring_secrets(
++        master_kek_b64, pepper_b64 = _load_keyring_secrets_strict(
 +            keyring_path, master_kek_b64, pepper_b64
 +        )
  
      if not master_kek_b64:
          master_kek_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
 diff --git a/kanban/ops/storage_audit.py b/kanban/ops/storage_audit.py
-index 0b504e0f..f3e7e9d3 100644
+index 0b504e0f..2d8584e7 100644
 --- a/kanban/ops/storage_audit.py
 +++ b/kanban/ops/storage_audit.py
 @@ -126,6 +126,14 @@ def _read_proc_file(path: Path) -> str:
@@ -613,26 +1180,490 @@ index 0b504e0f..f3e7e9d3 100644
          or _is_tmp_path(str(keyring_path))
      ):
          targets.append(("STOR-06", keyring_path))
+@@ -176,13 +184,16 @@ def _collect_targets_to_audit(
+ 
+ 
+ def _normalize_target_path(target: Path) -> str:
+-    try:
+-        if target.exists():
++    if _safe_path_exists(target):
++        try:
+             return str(target.resolve())
+-        if target.parent.exists():
++        except OSError:
++            pass
++    if _safe_path_exists(target.parent):
++        try:
+             return str(target.parent.resolve() / target.name)
+-    except OSError:
+-        pass
++        except OSError:
++            pass
+     return str(target)
+ 
+ 
+diff --git a/kanban/tests/ops/test_ops_coverage.py b/kanban/tests/ops/test_ops_coverage.py
+index aa219215..e771eadc 100644
+--- a/kanban/tests/ops/test_ops_coverage.py
++++ b/kanban/tests/ops/test_ops_coverage.py
+@@ -181,9 +181,12 @@ def test_read_secrets_carryover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
+     bad_keyring.write_text("invalid json content", encoding="utf-8")
+     monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
+     monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
+-    fallback_secrets = _read_secrets_carryover(bad_keyring)
+-    assert len(fallback_secrets["MASTER_KEK"]) > 10
+-    assert len(fallback_secrets["KB_AUTH_PEPPER"]) > 10
++    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++        _read_secrets_carryover(bad_keyring)
++
++    missing_secrets = _read_secrets_carryover(tmp_path / "missing_keyring.json")
++    assert len(missing_secrets["MASTER_KEK"]) > 10
++    assert len(missing_secrets["KB_AUTH_PEPPER"]) > 10
+ 
+     none_secrets = _read_secrets_carryover(None)
+     assert len(none_secrets["MASTER_KEK"]) > 10
 diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
-index f53df0d7..bb49b88e 100644
---- a/tests/deploy/test_sec_infra_001.py
+new file mode 100644
+index 00000000..63c04567
+--- /dev/null
 +++ b/tests/deploy/test_sec_infra_001.py
-@@ -391,3 +391,57 @@ def test_sec_infra_001_size_race_and_create_mode_boundaries(
-     )
-     with pytest.raises(KeyringError, match="must have mode 0700"):
-         load_or_create_keyring(bad_dir / "keyring.json")
+@@ -0,0 +1,912 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-700 (SEC-INFRA-001).
++
++Covers CWE-732 closure for standalone keyring parent directory ownership (0:0, 0700),
++non-writable /var/lib/kanban/data against directory-swap attacks, O_NOFOLLOW + fstat()
++symlink rejection, entrypoint enforcement, and full non-regression across modes.
++"""
++
++from __future__ import annotations
++
++import base64
++import errno
++import hashlib
++import io
++import json
++import os
++import re
++import socket
++import stat
++import struct
++import subprocess
++import tarfile
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import MagicMock
++
++import pytest
++
++from deploy.standalone.entrypoint import (
++    MAX_OPS_PAYLOAD_SIZE,
++    OpsSocketServer,
++    ensure_attachments_dir,
++    execute_privileged_op,
++)
++from deploy.standalone.entrypoint import main as entrypoint_main
++from deploy.standalone.keyring import (
++    KEYRING_DIR_MODE,
++    KEYRING_FILE_MODE,
++    KEYRING_MAX_SIZE_BYTES,
++    KeyringError,
++    _validate_file_attributes,
++    load_or_create_keyring,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
++
++
++def _mock_stat(*, mode: int, uid: int = 0, size: int = 256) -> SimpleNamespace:
++    return SimpleNamespace(st_mode=mode, st_uid=uid, st_size=size)
++
++
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++def test_sec_infra_001_dockerfile_and_root_keyring_happy_path(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Dockerfile & keyring enforce 0:0 0755 data_dir and 0:0 0700 secrets dir."""
++    df_text = DOCKERFILE_PATH.read_text(encoding="utf-8")
++
++    assert "install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data" in df_text
++    assert "install -d -o 0 -g 0 -m 0700 /var/lib/kanban/data/secrets" in df_text
++    assert re.search(
++        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/attachments",
++        df_text,
++    )
++    assert re.search(
++        r"install\s+-d\s+-o\s+65532\s+-g\s+65532\s+-m\s+0750\s+/var/lib/kanban/data/backups",
++        df_text,
++    )
++    assert not re.search(
++        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data/secrets\b",
++        df_text,
++    )
++    assert not re.search(
++        r"install\s+-d\s+.*-o\s+(?:65532|kanban)\b[^\n]*/var/lib/kanban/data(?:\s|$|\\)",
++        df_text,
++    )
++
++    secrets_dir = tmp_path / "secrets"
++    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
++    kr_existing = load_or_create_keyring(secrets_dir / "keyring.json")
++
++    real_fstat = os.fstat
++
++    def _fake_fstat(fd: int) -> SimpleNamespace:
++        st = real_fstat(fd)
++        return _mock_stat(mode=st.st_mode, uid=0, size=st.st_size)
++
++    monkeypatch.setattr("os.getuid", lambda: 0)
++    monkeypatch.setattr("os.fstat", _fake_fstat)
++
++    _validate_file_attributes(secrets_dir / "keyring.json")
++    kr_reloaded = load_or_create_keyring(secrets_dir / "keyring.json")
++    assert kr_reloaded.master_kek == kr_existing.master_kek
++    assert kr_reloaded.auth_pepper == kr_existing.auth_pepper
++
++    fresh_path = tmp_path / "fresh_secrets" / "keyring.json"
++    kr_fresh = load_or_create_keyring(fresh_path)
++    assert len(kr_fresh.master_kek) == 32
++
++
++def test_sec_infra_001_entrypoint_hardens_data_and_secrets_ownership(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Entrypoint sets 0:0 0755 data_dir, 0:0 0700 secrets, and 65532 schedule file."""
++    kr_existing = load_or_create_keyring(tmp_path / "seed" / "keyring.json")
++    pgdata = tmp_path / "ep_data" / "pgdata"
++    alembic_ini = tmp_path / "alembic.ini"
++    alembic_ini.write_text("[alembic]\n", encoding="utf-8")
++
++    chown_calls: list[tuple[str, int | str, int | str]] = []
++    chmod_calls: list[tuple[str, int]] = []
++    mock_proc = MagicMock()
++    mock_proc.poll.return_value = 0
++    mock_proc.returncode = 0
++
++    monkeypatch.setattr("os.getuid", lambda: 0)
++    monkeypatch.setattr(
++        "shutil.chown",
++        lambda p, user, group: chown_calls.append((p, user, group)),
++    )
++    orig_chmod = Path.chmod
++
++    def _record_chmod(self: Path, mode: int) -> None:
++        chmod_calls.append((str(self), mode))
++        orig_chmod(self, mode)
++
++    monkeypatch.setattr(Path, "chmod", _record_chmod)
++    monkeypatch.setattr(
++        "deploy.standalone.entrypoint.run_as_postgres",
++        lambda cmd, **_k: subprocess.CompletedProcess(
++            cmd,
++            0,
++            "1" if "-tAc" in cmd else "",
++            "",
++        ),
++    )
++    monkeypatch.setattr(
++        "deploy.standalone.entrypoint.load_or_create_keyring",
++        lambda _p: kr_existing,
++    )
++    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: mock_proc)
++    orig_is_dir = Path.is_dir
++    monkeypatch.setattr(
++        Path,
++        "is_dir",
++        lambda self: True if str(self) == "/run/kanban" else orig_is_dir(self),
++    )
++    orig_mkdir = Path.mkdir
++    monkeypatch.setattr(
++        Path,
++        "mkdir",
++        lambda self, *a, **kw: None if str(self) == "/run/kanban" else orig_mkdir(self, *a, **kw),
++    )
++    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
++    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run"))
++    monkeypatch.setenv("KB_ALEMBIC_INI", str(alembic_ini))
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++
++    assert entrypoint_main([]) == 0
++    assert (str(pgdata.parent), 0, 0) in chown_calls
++    assert (str(pgdata.parent / "secrets"), 0, 0) in chown_calls
++    assert (str(pgdata.parent / "backup_schedule.json"), 65532, 65532) in chown_calls
++    assert (str(pgdata.parent), 0o755) in chmod_calls
++    assert (str(pgdata.parent / "secrets"), 0o700) in chmod_calls
++    assert (pgdata.parent / "backup_schedule.json").is_file()
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-001 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_001_rejects_uid_65532_parent_and_file_fail_closed(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Reject UID 65532-owned parent directory and UID 65532-owned keyring when UID == 0."""
++    secrets_dir = tmp_path / "secrets_65532"
++    secrets_dir.mkdir(mode=KEYRING_DIR_MODE)
++    kr_path = secrets_dir / "keyring.json"
++    load_or_create_keyring(kr_path)
++
++    real_fstat = os.fstat
++
++    def _fstat_parent_65532(fd: int) -> SimpleNamespace:
++        st = real_fstat(fd)
++        uid = 65532 if stat.S_ISDIR(st.st_mode) else 0
++        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
++
++    monkeypatch.setattr("os.getuid", lambda: 0)
++    monkeypatch.setattr("os.fstat", _fstat_parent_65532)
++
++    with pytest.raises(KeyringError, match="must be owned by UID 0"):
++        _validate_file_attributes(kr_path)
++    with pytest.raises(KeyringError, match="must be owned by UID 0"):
++        load_or_create_keyring(kr_path)
++
++    new_kr_path = secrets_dir / "new_keyring.json"
++    with pytest.raises(KeyringError, match="must be owned by UID 0"):
++        load_or_create_keyring(new_kr_path)
++    assert not new_kr_path.exists()
++
++    def _fstat_file_65532(fd: int) -> SimpleNamespace:
++        st = real_fstat(fd)
++        uid = 0 if stat.S_ISDIR(st.st_mode) else 65532
++        return _mock_stat(mode=st.st_mode, uid=uid, size=st.st_size)
++
++    monkeypatch.setattr("os.fstat", _fstat_file_65532)
++    with pytest.raises(KeyringError, match=r"Keyring file .* must be owned by UID 0"):
++        load_or_create_keyring(kr_path)
++
++
++def test_sec_infra_001_rejects_symlinked_parent_in_keyring_and_entrypoint(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Symlinked parent directory is rejected by keyring loader and entrypoint."""
++    real_target_dir = tmp_path / "real_target"
++    real_target_dir.mkdir(mode=0o755)
++    target_kr = real_target_dir / "keyring.json"
++    target_kr.write_text("{}", encoding="utf-8")
++    target_kr.chmod(0o600)
++
++    sym_parent = tmp_path / "sym_secrets"
++    sym_parent.symlink_to(real_target_dir)
++
++    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
++        load_or_create_keyring(sym_parent / "keyring.json")
++    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
++        load_or_create_keyring(sym_parent / "brand_new.json")
++    assert stat.S_IMODE(real_target_dir.stat().st_mode) == 0o755
++
++    pgdata = tmp_path / "ep_sym" / "pgdata"
++    pgdata.parent.mkdir(parents=True)
++    (pgdata.parent / "secrets").symlink_to(real_target_dir)
++    monkeypatch.setattr("os.getuid", lambda: 0)
++    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata))
++    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run_sym"))
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++
++    assert entrypoint_main([]) == 78
++    assert "KEYRING_INVALID" in capsys.readouterr().err
++
++    pgdata2 = tmp_path / "ep_sym2" / "pgdata"
++    monkeypatch.setenv("KB_PGDATA_DIR", str(pgdata2))
++    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(sym_parent / "keyring.json"))
++    assert entrypoint_main([]) == 78
++    assert "KEYRING_INVALID" in capsys.readouterr().err
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_001_non_root_and_external_db_mode_parity(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Local non-root dev mode and external_db mode preserve full compatibility."""
++    dev_kr = tmp_path / "dev_secrets" / "keyring.json"
++    monkeypatch.setattr("os.getuid", lambda: os.geteuid() or 1000)
++    kr1 = load_or_create_keyring(dev_kr)
++    kr2 = load_or_create_keyring(dev_kr)
++    assert kr1.master_kek == kr2.master_kek
++    assert stat.S_IMODE(dev_kr.parent.stat().st_mode) == KEYRING_DIR_MODE
++    assert stat.S_IMODE(dev_kr.stat().st_mode) == KEYRING_FILE_MODE
++
++    recorded_exec: list[tuple[str, list[str], dict[str, str]]] = []
++
++    def _record_execve(p: str, a: list[str], e: dict[str, str]) -> None:
++        recorded_exec.append((p, a, e))
++        raise SystemExit(0)
++
++    monkeypatch.setattr("os.execve", _record_execve)
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@db:5432/kanban")
++    monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
++    with pytest.raises(SystemExit) as exc:
++        entrypoint_main([])
++    assert exc.value.code == 0
++    assert len(recorded_exec) == 1
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Resource, Concurrency & Boundary Limits
++# -----------------------------------------------------------------------------
++def test_sec_infra_001_nofollow_fstat_toctou_and_non_dir_guards(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exercise O_NOFOLLOW ELOOP/ENOTDIR and non-directory/non-regular file guards."""
++    file_as_parent = tmp_path / "not_a_dir"
++    file_as_parent.write_text("x", encoding="utf-8")
++    with pytest.raises(KeyringError, match="cannot be opened safely"):
++        _validate_file_attributes(file_as_parent / "keyring.json")
++
++    valid_dir = tmp_path / "valid_dir"
++    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
++    valid_kr = valid_dir / "keyring.json"
++    load_or_create_keyring(valid_kr)
++
++    orig_open = os.open
++
++    def _eloop_on_parent(path_str: str, flags: int, *args: int) -> int:
++        if path_str == str(valid_dir):
++            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
++        return orig_open(path_str, flags, *args)
++
++    monkeypatch.setattr("os.open", _eloop_on_parent)
++    with pytest.raises(KeyringError, match=r"parent directory .* must not be a symlink"):
++        _validate_file_attributes(valid_kr)
++
++    def _eloop_on_file(path_str: str, flags: int, *args: int) -> int:
++        if path_str == str(valid_kr):
++            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
++        return orig_open(path_str, flags, *args)
++
++    monkeypatch.setattr("os.open", _eloop_on_file)
++    with pytest.raises(KeyringError, match=r"Keyring file .* must not be a symlink"):
++        _validate_file_attributes(valid_kr)
++
++    monkeypatch.setattr("os.open", orig_open)
++    with pytest.raises(KeyringError, match="cannot be opened safely"):
++        _validate_file_attributes(valid_dir / "missing.json")
++
++    dir_as_file = valid_dir / "subdir_keyring"
++    dir_as_file.mkdir(mode=KEYRING_FILE_MODE)
++    with pytest.raises(KeyringError, match="must be a regular file"):
++        _validate_file_attributes(dir_as_file)
++
++    monkeypatch.setattr(
++        "os.fstat",
++        lambda _fd: _mock_stat(mode=stat.S_IFREG | 0o700, uid=0, size=0),
++    )
++    with pytest.raises(KeyringError, match="is not a directory"):
++        _validate_file_attributes(valid_kr)
++
++
++def test_sec_infra_001_size_race_and_create_mode_boundaries(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exercise 64 KiB boundary, symlink race hook, and failed chmod on creation."""
++    valid_dir = tmp_path / "valid_dir"
++    valid_dir.mkdir(mode=KEYRING_DIR_MODE)
++
++    border_kr = valid_dir / "border_keyring.json"
++    border_kr.write_bytes(b"{" + b" " * (KEYRING_MAX_SIZE_BYTES - 1))
++    border_kr.chmod(KEYRING_FILE_MODE)
++    with pytest.raises(KeyringError, match="contains invalid JSON"):
++        load_or_create_keyring(border_kr)
++
++    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
++    border_kr.chmod(KEYRING_FILE_MODE)
++    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
++        load_or_create_keyring(border_kr)
++
++    # Also test streaming read cap when fstat lies about size
++    real_fstat = os.fstat
++    border_kr.write_bytes(b" " * (KEYRING_MAX_SIZE_BYTES + 1))
++    border_kr.chmod(KEYRING_FILE_MODE)
++    monkeypatch.setattr(
++        "os.fstat",
++        lambda fd: _mock_stat(
++            mode=real_fstat(fd).st_mode,
++            uid=real_fstat(fd).st_uid,
++            size=1024,
++        ),
++    )
++    with pytest.raises(KeyringError, match="exceeds maximum size of 64 KiB"):
++        load_or_create_keyring(border_kr)
++    monkeypatch.undo()
++
++    race_dir = tmp_path / "race_dir"
++    race_target = tmp_path / "race_target.json"
++    load_or_create_keyring(race_target)
++    race_kr = race_dir / "keyring.json"
++
++    with pytest.raises(KeyringError, match="must not be a symlink"):
++        load_or_create_keyring(
++            race_kr,
++            _before_replace_hook=lambda: race_kr.symlink_to(race_target),
++        )
++    assert list(race_dir.glob("*.tmp")) == []
++
++    non_dir_create = tmp_path / "non_dir_create"
++    non_dir_create.write_text("file", encoding="utf-8")
++    with pytest.raises(KeyringError, match="cannot be opened safely"):
++        load_or_create_keyring(non_dir_create / "keyring.json")
++
++    bad_dir = tmp_path / "bad_mode_dir"
++    bad_dir.mkdir(mode=0o755)
++    monkeypatch.setattr(
++        "os.fchmod",
++        lambda _fd, _mode: (_ for _ in ()).throw(OSError("denied")),
++    )
++    with pytest.raises(KeyringError, match="must have mode 0700"):
++        load_or_create_keyring(bad_dir / "keyring.json")
++
++
++def _rpc_call(sock_path: Path, payload: dict[str, object]) -> dict[str, object]:
++    raw_req = json.dumps(payload).encode("utf-8") + b"\n"
++    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
++        client.settimeout(5.0)
++        client.connect(str(sock_path))
++        client.sendall(raw_req)
++        raw = b""
++        while not raw.endswith(b"\n"):
++            chunk = client.recv(4096)
++            if not chunk:
++                break
++            raw += chunk
++    result: dict[str, object] = json.loads(raw.decode("utf-8"))
++    return result
 +
 +
 +def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
 +    tmp_path: Path,
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Unmocked kernel EACCES on 0700 root secrets/ does not crash audit or backup."""
++    """Unmocked kernel EACCES on 0700 root secrets/ fails closed on backup, safe on audit."""
 +    if os.geteuid() == 0:
 +        pytest.skip("Kernel EACCES directory traversal denial requires non-root UID")
 +
-+    from kanban.ops.backup_service import _read_secrets_carryover  # noqa: PLC0415
-+    from kanban.ops.storage_audit import audit_storage_persistence  # noqa: PLC0415
++    from kanban.ops.backup_service import BackupError, _read_secrets_carryover  # noqa: PLC0415
++    from kanban.ops.storage_audit import (  # noqa: PLC0415
++        _normalize_target_path,
++        audit_storage_persistence,
++    )
 +
 +    data_dir = tmp_path / "data"
 +    for sub in ("attachments", "git-mirrors", "backups", "imports", "secrets"):
@@ -656,22 +1687,456 @@ index f53df0d7..bb49b88e 100644
 +            keyring_path.is_file()
 +
 +        # 1. Startup storage audit (Compose UID 65532 mode) must not raise PermissionError
++        #    and still normalizes keyring_path via its readable parent directory
 +        findings = audit_storage_persistence(force=True)
 +        assert isinstance(findings, list)
++        assert _normalize_target_path(keyring_path) == str(secrets_dir.resolve() / "keyring.json")
 +
-+        # 2. Scheduled/direct backup secrets carryover with env keys set succeeds silently
++        # 2. Backup carryover with env keys set returns immediately without touching disk
 +        monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
 +        monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pep_b64")
 +        carry_env = _read_secrets_carryover(keyring_path)
 +        assert carry_env == {"MASTER_KEK": "env_kek_b64", "KB_AUTH_PEPPER": "env_pep_b64"}
 +
-+        # 3. Even without env keys, _read_secrets_carryover degrades gracefully without crashing
++        # 3. Without env keys, unreadable keyring_path MUST fail closed with BackupError
 +        monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
 +        monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
 +        monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
 +        monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
-+        carry_fallback = _read_secrets_carryover(keyring_path)
-+        assert len(carry_fallback["MASTER_KEK"]) >= 32
-+        assert len(carry_fallback["KB_AUTH_PEPPER"]) >= 32
++        with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++            _read_secrets_carryover(keyring_path)
 +    finally:
 +        secrets_dir.chmod(0o700)
++
++    # 4. Invalid JSON or non-dict JSON fails closed; absent keyring allows fallback
++    keyring_path.write_text("{not-json", encoding="utf-8")
++    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++        _read_secrets_carryover(keyring_path)
++    keyring_path.write_text("[]", encoding="utf-8")
++    with pytest.raises(BackupError, match="keyring JSON root must be an object"):
++        _read_secrets_carryover(keyring_path)
++    absent_carry = _read_secrets_carryover(secrets_dir / "absent_keyring.json")
++    assert len(absent_carry["MASTER_KEK"]) >= 32
++    assert len(absent_carry["KB_AUTH_PEPPER"]) >= 32
++
++
++def test_sec_infra_001_ops_socket_scheduled_backup_carryover(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """OpsSocketServer preserves MASTER_KEK and KB_AUTH_PEPPER even with 0000 secrets/."""
++    data_dir = tmp_path / "data"
++    for sub in ("attachments", "backups", "secrets"):
++        (data_dir / sub).mkdir(parents=True, exist_ok=True)
++    secrets_dir = data_dir / "secrets"
++    kr_path = secrets_dir / "keyring.json"
++    kr = load_or_create_keyring(kr_path)
++
++    run_dir = tmp_path / "run"
++    run_dir.mkdir(parents=True)
++    server = OpsSocketServer(run_dir=str(run_dir), keyring=kr)
++
++    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
++    monkeypatch.setenv("KB_KEYRING_PATH", str(kr_path))
++    monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
++    monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
++
++    # 1. Verify worker_env includes real MASTER_KEK and KB_AUTH_PEPPER when os.geteuid() == 0
++    captured_worker_envs: list[dict[str, str]] = []
++
++    def _mock_run_as_pg_backup(
++        cmd: list[str],
++        *,
++        timeout: float = 30.0,
++        check: bool = True,
++        env: dict[str, str] | None = None,
++        input_data: str | None = None,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (timeout, check, input_data)
++        captured_worker_envs.append(dict(env or {}))
++        return subprocess.CompletedProcess(
++            cmd, 0, stdout=json.dumps({"status": "ok", "filename": "x.kbbak"}), stderr=""
++        )
++
++    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
++    server.start()
++    try:
++        with (
++            monkeypatch.context() as mp,
++        ):
++            mp.setattr("os.geteuid", lambda: 0)
++            mp.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
++            mp.setattr("deploy.standalone.entrypoint.run_as_postgres", _mock_run_as_pg_backup)
++            out_root = _rpc_call(
++                server.sock_path,
++                {"op": "scheduled_backup", "auth_token": server.auth_token},
++            )
++            assert out_root["status"] == "ok"
++            assert captured_worker_envs[0]["KB_MASTER_KEK_B64"] == kr.master_kek_b64
++            assert captured_worker_envs[0]["KB_AUTH_PEPPER_B64"] == kr.auth_pepper_b64
++
++        # 2. Verify non-root dispatch with 0000 secrets/ preserves MASTER_KEK and KB_AUTH_PEPPER
++        if os.geteuid() != 0:
++            captured_carry: dict[str, str] = {}
++
++            def _fake_create_backup(**kwargs: object) -> SimpleNamespace:
++                from kanban.ops.backup_service import _read_secrets_carryover  # noqa: PLC0415
++
++                carry = _read_secrets_carryover(kwargs["keyring_path"])  # type: ignore[arg-type]
++                captured_carry.update(carry)
++                return SimpleNamespace(size_bytes=512, duration_seconds=0.1)
++
++            peer_self = struct.pack("3i", 1234, os.geteuid(), os.getegid())
++            monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_self)
++            monkeypatch.setattr("deploy.standalone.entrypoint.create_backup", _fake_create_backup)
++            secrets_dir.chmod(0o000)
++            try:
++                out_local = _rpc_call(
++                    server.sock_path,
++                    {"op": "scheduled_backup", "auth_token": server.auth_token},
++                )
++                assert out_local["status"] == "ok"
++                assert captured_carry == {
++                    "MASTER_KEK": kr.master_kek_b64,
++                    "KB_AUTH_PEPPER": kr.auth_pepper_b64,
++                }
++            finally:
++                secrets_dir.chmod(0o700)
++    finally:
++        server.stop()
++
++
++def _build_test_restore_archive(
++    tmp_path: Path,
++    arc_path: Path,
++    master_kek: bytes,
++    restored_kek: str,
++    restored_pep: str,
++) -> None:
++    from kanban.ops.backup_crypto import RawKeySource, encrypt_stream  # noqa: PLC0415
++    from kanban.ops.backup_service import MANIFEST_FORMAT_VERSION, BackupManifest  # noqa: PLC0415
++
++    archive_work = tmp_path / "arc_work"
++    archive_work.mkdir()
++    (archive_work / "database.pgdump").write_bytes(b"PGDMP")
++    (archive_work / "attachments" / "sha256" / "aa" / "bb").mkdir(parents=True)
++    (archive_work / "attachments" / "sha256" / "aa" / "bb" / "blob").write_bytes(b"hello-att")
++    (archive_work / "secrets_carryover.json").write_text(
++        json.dumps({"MASTER_KEK": restored_kek, "KB_AUTH_PEPPER": restored_pep}),
++        encoding="utf-8",
++    )
++
++    att_sha = hashlib.sha256(
++        json.dumps(
++            {"sha256/aa/bb/blob": hashlib.sha256(b"hello-att").hexdigest()}, sort_keys=True
++        ).encode("utf-8")
++    ).hexdigest()
++    manifest = BackupManifest(
++        format_version=MANIFEST_FORMAT_VERSION,
++        created_at="2026-01-01T00:00:00Z",
++        alembic_revision="head",
++        pg_server_version="16",
++        sha256_pgdump=hashlib.sha256(b"PGDMP").hexdigest(),
++        sha256_attachments_index=att_sha,
++        includes_keyring_secrets=True,
++        attachments_count=1,
++    )
++    (archive_work / "manifest.json").write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
++    tar_file = tmp_path / "arc.tar"
++    with tarfile.open(tar_file, "w") as tar:
++        for entry in sorted(archive_work.iterdir(), key=lambda p: p.name):
++            tar.add(entry, arcname=entry.name, recursive=True)
++    with tar_file.open("rb") as tf, arc_path.open("wb") as out_f:
++        encrypt_stream(tf, out_f, RawKeySource(master_kek))
++
++
++def test_sec_infra_001_ops_socket_restore_splits_root_and_postgres(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Restore delegates DB-only to UID postgres and restores secrets/attachments in PID-1."""
++    data_dir = tmp_path / "data"
++    for sub in ("attachments", "backups", "secrets"):
++        (data_dir / sub).mkdir(parents=True, exist_ok=True)
++    secrets_dir = data_dir / "secrets"
++    kr_path = secrets_dir / "keyring.json"
++    kr = load_or_create_keyring(kr_path)
++
++    run_dir = tmp_path / "run"
++    run_dir.mkdir(parents=True)
++    server = OpsSocketServer(run_dir=str(run_dir), keyring=kr)
++
++    restored_kek = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
++    restored_pep = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
++    arc_path = data_dir / "backups" / "test_restore.kbbak"
++    _build_test_restore_archive(tmp_path, arc_path, kr.master_kek, restored_kek, restored_pep)
++
++    pg_restore_inputs: list[dict[str, object]] = []
++
++    def _mock_run_as_pg_restore(
++        cmd: list[str],
++        *,
++        timeout: float = 30.0,
++        check: bool = True,
++        env: dict[str, str] | None = None,
++        input_data: str | None = None,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (timeout, check, env)
++        pg_restore_inputs.append(json.loads(input_data or "{}"))
++        return subprocess.CompletedProcess(
++            cmd,
++            0,
++            stdout=json.dumps(
++                {
++                    "status": "ok",
++                    "report": {
++                        "workspaces_verified": 1,
++                        "links_audited": 0,
++                        "attachments_restored": 0,
++                        "secrets_restored": False,
++                        "duration_seconds": 0.05,
++                    },
++                }
++            ),
++            stderr="",
++        )
++
++    chown_records: list[tuple[str, int, int]] = []
++    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
++    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
++    monkeypatch.setenv("KB_KEYRING_PATH", str(kr_path))
++    monkeypatch.setattr("os.geteuid", lambda: 0)
++    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
++    monkeypatch.setattr("os.chown", lambda p, u, g: chown_records.append((str(p), u, g)))
++    monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", _mock_run_as_pg_restore)
++
++    server.start()
++    try:
++        restore_out = _rpc_call(
++            server.sock_path,
++            {
++                "op": "restore_backup",
++                "archive_path": str(arc_path),
++                "auth_token": server.auth_token,
++                "_db_only": True,
++            },
++        )
++    finally:
++        server.stop()
++
++    assert restore_out["status"] == "ok"
++    assert pg_restore_inputs[0]["_db_only"] is True
++    report = restore_out["report"]
++    assert isinstance(report, dict)
++    assert report["secrets_restored"] is True
++    assert report["attachments_restored"] == 1
++    assert (data_dir / "attachments" / "sha256" / "aa" / "bb" / "blob").read_bytes() == b"hello-att"
++    reloaded_kr = json.loads(kr_path.read_text(encoding="utf-8"))
++    assert reloaded_kr["MASTER_KEK"] == restored_kek
++    assert reloaded_kr["KB_AUTH_PEPPER"] == restored_pep
++    assert (str(kr_path), 0, 0) in chown_records
++    assert (str(secrets_dir), 0, 0) in chown_records
++
++
++def test_sec_infra_001_keyring_and_entrypoint_edge_error_paths(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exercise ensure_attachments_dir symlink rejection and keyring OSError inspection guards."""
++    att_sym = tmp_path / "att_sym"
++    att_sym.symlink_to(tmp_path)
++    monkeypatch.setenv("KANBAN_ATTACHMENT_DIR", str(att_sym))
++    with pytest.raises(OSError, match="must not be a symlink"):
++        ensure_attachments_dir(tmp_path)
++
++    kr_file = tmp_path / "uninspectable" / "keyring.json"
++    monkeypatch.setattr(
++        Path,
++        "exists",
++        lambda self: (
++            (_ for _ in ()).throw(PermissionError("denied"))
++            if self == kr_file
++            else Path.is_dir(self) or Path.is_file(self)
++        ),
++    )
++    with pytest.raises(KeyringError, match="cannot be inspected safely"):
++        load_or_create_keyring(kr_file)
++
++
++def test_sec_infra_001_ops_socket_security_guards_and_stdin_limits(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify OpsSocketServer start, peer UID, token, payload limits, and pg_dump_raw."""
++    monkeypatch.setattr("sys.stdin", io.StringIO("x" * (MAX_OPS_PAYLOAD_SIZE + 1)))
++    assert execute_privileged_op() == 1
++    monkeypatch.setattr("sys.stdin", io.StringIO("[1, 2, 3]"))
++    assert execute_privileged_op() == 1
++
++    sym_dir = tmp_path / "sym_sock_dir"
++    sym_dir.mkdir()
++    (sym_dir / ".kb_ops.sock").symlink_to(tmp_path / "missing")
++    with pytest.raises(OSError, match="must not be a symlink"):
++        OpsSocketServer(run_dir=str(sym_dir)).start()
++
++    bad_mode_dir = tmp_path / "bad_mode_sock"
++    with monkeypatch.context() as mp:
++        mp.setattr("os.chmod", lambda *_a, **_k: None)
++        with pytest.raises(OSError, match="Ops socket permissions must be 0660"):
++            OpsSocketServer(run_dir=str(bad_mode_dir)).start()
++
++    kr = load_or_create_keyring(tmp_path / "kr_guards" / "keyring.json")
++    server = OpsSocketServer(run_dir=str(tmp_path / "sock_guards"), keyring=kr)
++    monkeypatch.setattr("os.geteuid", lambda: 1000)
++    peer_self = struct.pack("3i", 1234, 1000, 1000)
++    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_self)
++    server.start()
++    try:
++        bad_tok = _rpc_call(server.sock_path, {"op": "pg_dump_raw", "auth_token": "wrong"})
++        assert bad_tok["error_type"] == "PermissionError"
++        bad_path = _rpc_call(
++            server.sock_path,
++            {"op": "scheduled_backup", "auth_token": server.auth_token, "backup_dir": "/tmp"},
++        )
++        assert bad_path["error_type"] == "ValueError"
++        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
++            cli.connect(str(server.sock_path))
++            cli.sendall(b"[1, 2]\n")
++            resp_list = json.loads(cli.recv(4096).decode("utf-8"))
++            assert resp_list["error_type"] == "TypeError"
++        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
++            cli.connect(str(server.sock_path))
++            cli.sendall(b"a" * (MAX_OPS_PAYLOAD_SIZE + 1))
++            resp_big = json.loads(cli.recv(4096).decode("utf-8"))
++            assert resp_big["error_type"] == "ValueError"
++        monkeypatch.setattr(
++            "deploy.standalone.entrypoint.subprocess.run",
++            lambda *_a, **_k: SimpleNamespace(stdout=b"DUMP", returncode=0),
++        )
++        dump_ok = _rpc_call(
++            server.sock_path,
++            {"op": "pg_dump_raw", "auth_token": server.auth_token},
++        )
++        assert dump_ok["status"] == "ok"
++        monkeypatch.setattr("os.geteuid", lambda: 0)
++        monkeypatch.setattr(
++            "socket.socket.getsockopt", lambda *_a, **_k: struct.pack("3i", 1, 9999, 9999)
++        )
++        bad_uid = _rpc_call(
++            server.sock_path,
++            {"op": "pg_dump_raw", "auth_token": server.auth_token},
++        )
++        assert bad_uid["error_type"] == "PermissionError"
++    finally:
++        server.stop()
++
++
++def test_sec_infra_001_restore_param_validation_and_db_only_mode(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify restore archive validation (symlink, restricted prefix, missing) and _db_only."""
++    real_arc = tmp_path / "real.kbbak"
++    real_arc.write_bytes(b"KBBAK")
++    sym_arc = tmp_path / "sym.kbbak"
++    sym_arc.symlink_to(real_arc)
++    assert (
++        execute_privileged_op(json.dumps({"op": "restore_backup", "archive_path": str(sym_arc)}))
++        == 1
++    )
++    assert (
++        execute_privileged_op(json.dumps({"op": "restore_backup", "archive_path": "/etc/passwd"}))
++        == 1
++    )
++    assert (
++        execute_privileged_op(
++            json.dumps({"op": "restore_backup", "archive_path": str(tmp_path / "missing.kbbak")})
++        )
++        == 1
++    )
++
++    captured_restore: dict[str, object] = {}
++
++    def _fake_restore(**kwargs: object) -> SimpleNamespace:
++        captured_restore.update(kwargs)
++        return SimpleNamespace(
++            workspaces_verified=1,
++            links_audited=0,
++            attachments_restored=0,
++            secrets_restored=False,
++            duration_seconds=0.01,
++        )
++
++    monkeypatch.setattr("deploy.standalone.entrypoint.restore_backup", _fake_restore)
++    rc = execute_privileged_op(
++        json.dumps(
++            {
++                "op": "restore_backup",
++                "archive_path": str(real_arc),
++                "passphrase": "pw",
++                "_db_only": True,
++                "run_dir": str(tmp_path),
++            }
++        )
++    )
++    assert rc == 0
++    assert captured_restore["target_keyring_path"] is None
++    assert captured_restore["restore_attachments_dir"] is None
++
++
++def test_sec_infra_001_entrypoint_rejects_symlinks_and_writable_data_dir(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Entrypoint rejects symlinked subdirs and exits 78 if data/secrets fail 0:0 check as root."""
++    real_target = tmp_path / "real_target"
++    real_target.mkdir()
++
++    # 1. Symlinked attachments / backups / imports / git-mirrors / data_dir rejected with exit 78
++    for sub in ("backups", "git-mirrors", "imports", "attachments"):
++        d = tmp_path / f"case_{sub}"
++        d.mkdir()
++        (d / sub).symlink_to(real_target)
++        monkeypatch.setattr("os.getuid", lambda: 0)
++        monkeypatch.setenv("KB_PGDATA_DIR", str(d / "pgdata"))
++        monkeypatch.delenv("DATABASE_URL", raising=False)
++        monkeypatch.delenv("KANBAN_ATTACHMENT_DIR", raising=False)
++        assert entrypoint_main([]) == 78
++        assert "must not be a symlink" in capsys.readouterr().err
++
++    # 2. When os.geteuid() == 0 and data_dir chown/chmod fails leaving writable mode, exit 78
++    d_err = tmp_path / "chown_err"
++    d_err.mkdir(mode=0o777)
++    d_err.chmod(0o777)
++    with monkeypatch.context() as mp:
++        mp.setattr("os.getuid", lambda: 0)
++        mp.setattr("os.geteuid", lambda: 0)
++        mp.setattr(
++            "shutil.chown", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("denied"))
++        )
++        mp.setattr(
++            Path, "chmod", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("chmod denied"))
++        )
++        mp.setenv("KB_PGDATA_DIR", str(d_err / "pgdata"))
++        assert entrypoint_main([]) == 78
++        assert "KEYRING_INVALID" in capsys.readouterr().err
++
++    # 3. When os.geteuid() == 0 and lstat reports UID 65532 on data_dir, fail closed with exit 78
++    d_bad_uid = tmp_path / "bad_uid"
++    monkeypatch.setattr("os.getuid", lambda: 0)
++    monkeypatch.setattr("os.geteuid", lambda: 0)
++    monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
++    orig_lstat = Path.lstat
++    monkeypatch.setattr(
++        Path,
++        "lstat",
++        lambda self: (
++            SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65532, st_gid=0, st_size=0)
++            if self == d_bad_uid
++            else orig_lstat(self)
++        ),
++    )
++    monkeypatch.setenv("KB_PGDATA_DIR", str(d_bad_uid / "pgdata"))
++    assert entrypoint_main([]) == 78
++    assert "non-65532-writable check" in capsys.readouterr().err

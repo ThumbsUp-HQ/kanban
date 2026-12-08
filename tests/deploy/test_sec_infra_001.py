@@ -9,17 +9,30 @@ symlink rejection, entrypoint enforcement, and full non-regression across modes.
 
 from __future__ import annotations
 
+import base64
 import errno
+import hashlib
+import io
+import json
 import os
 import re
+import socket
 import stat
+import struct
 import subprocess
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from deploy.standalone.entrypoint import (
+    MAX_OPS_PAYLOAD_SIZE,
+    OpsSocketServer,
+    ensure_attachments_dir,
+    execute_privileged_op,
+)
 from deploy.standalone.entrypoint import main as entrypoint_main
 from deploy.standalone.keyring import (
     KEYRING_DIR_MODE,
@@ -112,11 +125,12 @@ def test_sec_infra_001_entrypoint_hardens_data_and_secrets_ownership(
         lambda p, user, group: chown_calls.append((p, user, group)),
     )
     orig_chmod = Path.chmod
-    monkeypatch.setattr(
-        Path,
-        "chmod",
-        lambda self, mode: (chmod_calls.append((str(self), mode)), orig_chmod(self, mode))[0],
-    )
+
+    def _record_chmod(self: Path, mode: int) -> None:
+        chmod_calls.append((str(self), mode))
+        orig_chmod(self, mode)
+
+    monkeypatch.setattr(Path, "chmod", _record_chmod)
     monkeypatch.setattr(
         "deploy.standalone.entrypoint.run_as_postgres",
         lambda cmd, **_k: subprocess.CompletedProcess(
@@ -260,13 +274,12 @@ def test_sec_infra_001_non_root_and_external_db_mode_parity(
     assert stat.S_IMODE(dev_kr.stat().st_mode) == KEYRING_FILE_MODE
 
     recorded_exec: list[tuple[str, list[str], dict[str, str]]] = []
-    monkeypatch.setattr(
-        "os.execve",
-        lambda p, a, e: (
-            recorded_exec.append((p, a, e)),
-            (_ for _ in ()).throw(SystemExit(0)),
-        ),
-    )
+
+    def _record_execve(p: str, a: list[str], e: dict[str, str]) -> None:
+        recorded_exec.append((p, a, e))
+        raise SystemExit(0)
+
+    monkeypatch.setattr("os.execve", _record_execve)
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@db:5432/kanban")
     monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "status.json"))
     with pytest.raises(SystemExit) as exc:
@@ -385,24 +398,42 @@ def test_sec_infra_001_size_race_and_create_mode_boundaries(
     bad_dir = tmp_path / "bad_mode_dir"
     bad_dir.mkdir(mode=0o755)
     monkeypatch.setattr(
-        Path,
-        "chmod",
-        lambda _self, _mode: (_ for _ in ()).throw(OSError("denied")),
+        "os.fchmod",
+        lambda _fd, _mode: (_ for _ in ()).throw(OSError("denied")),
     )
     with pytest.raises(KeyringError, match="must have mode 0700"):
         load_or_create_keyring(bad_dir / "keyring.json")
+
+
+def _rpc_call(sock_path: Path, payload: dict[str, object]) -> dict[str, object]:
+    raw_req = json.dumps(payload).encode("utf-8") + b"\n"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(5.0)
+        client.connect(str(sock_path))
+        client.sendall(raw_req)
+        raw = b""
+        while not raw.endswith(b"\n"):
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            raw += chunk
+    result: dict[str, object] = json.loads(raw.decode("utf-8"))
+    return result
 
 
 def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Unmocked kernel EACCES on 0700 root secrets/ does not crash audit or backup."""
+    """Unmocked kernel EACCES on 0700 root secrets/ fails closed on backup, safe on audit."""
     if os.geteuid() == 0:
         pytest.skip("Kernel EACCES directory traversal denial requires non-root UID")
 
-    from kanban.ops.backup_service import _read_secrets_carryover  # noqa: PLC0415
-    from kanban.ops.storage_audit import audit_storage_persistence  # noqa: PLC0415
+    from kanban.ops.backup_service import BackupError, _read_secrets_carryover  # noqa: PLC0415
+    from kanban.ops.storage_audit import (  # noqa: PLC0415
+        _normalize_target_path,
+        audit_storage_persistence,
+    )
 
     data_dir = tmp_path / "data"
     for sub in ("attachments", "git-mirrors", "backups", "imports", "secrets"):
@@ -426,22 +457,456 @@ def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
             keyring_path.is_file()
 
         # 1. Startup storage audit (Compose UID 65532 mode) must not raise PermissionError
+        #    and still normalizes keyring_path via its readable parent directory
         findings = audit_storage_persistence(force=True)
         assert isinstance(findings, list)
+        assert _normalize_target_path(keyring_path) == str(secrets_dir.resolve() / "keyring.json")
 
-        # 2. Scheduled/direct backup secrets carryover with env keys set succeeds silently
+        # 2. Backup carryover with env keys set returns immediately without touching disk
         monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
         monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pep_b64")
         carry_env = _read_secrets_carryover(keyring_path)
         assert carry_env == {"MASTER_KEK": "env_kek_b64", "KB_AUTH_PEPPER": "env_pep_b64"}
 
-        # 3. Even without env keys, _read_secrets_carryover degrades gracefully without crashing
+        # 3. Without env keys, unreadable keyring_path MUST fail closed with BackupError
         monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
         monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
         monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
         monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
-        carry_fallback = _read_secrets_carryover(keyring_path)
-        assert len(carry_fallback["MASTER_KEK"]) >= 32
-        assert len(carry_fallback["KB_AUTH_PEPPER"]) >= 32
+        with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+            _read_secrets_carryover(keyring_path)
     finally:
         secrets_dir.chmod(0o700)
+
+    # 4. Invalid JSON or non-dict JSON fails closed; absent keyring allows fallback
+    keyring_path.write_text("{not-json", encoding="utf-8")
+    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+        _read_secrets_carryover(keyring_path)
+    keyring_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(BackupError, match="keyring JSON root must be an object"):
+        _read_secrets_carryover(keyring_path)
+    absent_carry = _read_secrets_carryover(secrets_dir / "absent_keyring.json")
+    assert len(absent_carry["MASTER_KEK"]) >= 32
+    assert len(absent_carry["KB_AUTH_PEPPER"]) >= 32
+
+
+def test_sec_infra_001_ops_socket_scheduled_backup_carryover(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpsSocketServer preserves MASTER_KEK and KB_AUTH_PEPPER even with 0000 secrets/."""
+    data_dir = tmp_path / "data"
+    for sub in ("attachments", "backups", "secrets"):
+        (data_dir / sub).mkdir(parents=True, exist_ok=True)
+    secrets_dir = data_dir / "secrets"
+    kr_path = secrets_dir / "keyring.json"
+    kr = load_or_create_keyring(kr_path)
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    server = OpsSocketServer(run_dir=str(run_dir), keyring=kr)
+
+    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("KB_KEYRING_PATH", str(kr_path))
+    monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
+    monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
+
+    # 1. Verify worker_env includes real MASTER_KEK and KB_AUTH_PEPPER when os.geteuid() == 0
+    captured_worker_envs: list[dict[str, str]] = []
+
+    def _mock_run_as_pg_backup(
+        cmd: list[str],
+        *,
+        timeout: float = 30.0,
+        check: bool = True,
+        env: dict[str, str] | None = None,
+        input_data: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (timeout, check, input_data)
+        captured_worker_envs.append(dict(env or {}))
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=json.dumps({"status": "ok", "filename": "x.kbbak"}), stderr=""
+        )
+
+    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
+    server.start()
+    try:
+        with (
+            monkeypatch.context() as mp,
+        ):
+            mp.setattr("os.geteuid", lambda: 0)
+            mp.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
+            mp.setattr("deploy.standalone.entrypoint.run_as_postgres", _mock_run_as_pg_backup)
+            out_root = _rpc_call(
+                server.sock_path,
+                {"op": "scheduled_backup", "auth_token": server.auth_token},
+            )
+            assert out_root["status"] == "ok"
+            assert captured_worker_envs[0]["KB_MASTER_KEK_B64"] == kr.master_kek_b64
+            assert captured_worker_envs[0]["KB_AUTH_PEPPER_B64"] == kr.auth_pepper_b64
+
+        # 2. Verify non-root dispatch with 0000 secrets/ preserves MASTER_KEK and KB_AUTH_PEPPER
+        if os.geteuid() != 0:
+            captured_carry: dict[str, str] = {}
+
+            def _fake_create_backup(**kwargs: object) -> SimpleNamespace:
+                from kanban.ops.backup_service import _read_secrets_carryover  # noqa: PLC0415
+
+                carry = _read_secrets_carryover(kwargs["keyring_path"])  # type: ignore[arg-type]
+                captured_carry.update(carry)
+                return SimpleNamespace(size_bytes=512, duration_seconds=0.1)
+
+            peer_self = struct.pack("3i", 1234, os.geteuid(), os.getegid())
+            monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_self)
+            monkeypatch.setattr("deploy.standalone.entrypoint.create_backup", _fake_create_backup)
+            secrets_dir.chmod(0o000)
+            try:
+                out_local = _rpc_call(
+                    server.sock_path,
+                    {"op": "scheduled_backup", "auth_token": server.auth_token},
+                )
+                assert out_local["status"] == "ok"
+                assert captured_carry == {
+                    "MASTER_KEK": kr.master_kek_b64,
+                    "KB_AUTH_PEPPER": kr.auth_pepper_b64,
+                }
+            finally:
+                secrets_dir.chmod(0o700)
+    finally:
+        server.stop()
+
+
+def _build_test_restore_archive(
+    tmp_path: Path,
+    arc_path: Path,
+    master_kek: bytes,
+    restored_kek: str,
+    restored_pep: str,
+) -> None:
+    from kanban.ops.backup_crypto import RawKeySource, encrypt_stream  # noqa: PLC0415
+    from kanban.ops.backup_service import MANIFEST_FORMAT_VERSION, BackupManifest  # noqa: PLC0415
+
+    archive_work = tmp_path / "arc_work"
+    archive_work.mkdir()
+    (archive_work / "database.pgdump").write_bytes(b"PGDMP")
+    (archive_work / "attachments" / "sha256" / "aa" / "bb").mkdir(parents=True)
+    (archive_work / "attachments" / "sha256" / "aa" / "bb" / "blob").write_bytes(b"hello-att")
+    (archive_work / "secrets_carryover.json").write_text(
+        json.dumps({"MASTER_KEK": restored_kek, "KB_AUTH_PEPPER": restored_pep}),
+        encoding="utf-8",
+    )
+
+    att_sha = hashlib.sha256(
+        json.dumps(
+            {"sha256/aa/bb/blob": hashlib.sha256(b"hello-att").hexdigest()}, sort_keys=True
+        ).encode("utf-8")
+    ).hexdigest()
+    manifest = BackupManifest(
+        format_version=MANIFEST_FORMAT_VERSION,
+        created_at="2026-01-01T00:00:00Z",
+        alembic_revision="head",
+        pg_server_version="16",
+        sha256_pgdump=hashlib.sha256(b"PGDMP").hexdigest(),
+        sha256_attachments_index=att_sha,
+        includes_keyring_secrets=True,
+        attachments_count=1,
+    )
+    (archive_work / "manifest.json").write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
+    tar_file = tmp_path / "arc.tar"
+    with tarfile.open(tar_file, "w") as tar:
+        for entry in sorted(archive_work.iterdir(), key=lambda p: p.name):
+            tar.add(entry, arcname=entry.name, recursive=True)
+    with tar_file.open("rb") as tf, arc_path.open("wb") as out_f:
+        encrypt_stream(tf, out_f, RawKeySource(master_kek))
+
+
+def test_sec_infra_001_ops_socket_restore_splits_root_and_postgres(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Restore delegates DB-only to UID postgres and restores secrets/attachments in PID-1."""
+    data_dir = tmp_path / "data"
+    for sub in ("attachments", "backups", "secrets"):
+        (data_dir / sub).mkdir(parents=True, exist_ok=True)
+    secrets_dir = data_dir / "secrets"
+    kr_path = secrets_dir / "keyring.json"
+    kr = load_or_create_keyring(kr_path)
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    server = OpsSocketServer(run_dir=str(run_dir), keyring=kr)
+
+    restored_kek = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
+    restored_pep = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
+    arc_path = data_dir / "backups" / "test_restore.kbbak"
+    _build_test_restore_archive(tmp_path, arc_path, kr.master_kek, restored_kek, restored_pep)
+
+    pg_restore_inputs: list[dict[str, object]] = []
+
+    def _mock_run_as_pg_restore(
+        cmd: list[str],
+        *,
+        timeout: float = 30.0,
+        check: bool = True,
+        env: dict[str, str] | None = None,
+        input_data: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (timeout, check, env)
+        pg_restore_inputs.append(json.loads(input_data or "{}"))
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps(
+                {
+                    "status": "ok",
+                    "report": {
+                        "workspaces_verified": 1,
+                        "links_audited": 0,
+                        "attachments_restored": 0,
+                        "secrets_restored": False,
+                        "duration_seconds": 0.05,
+                    },
+                }
+            ),
+            stderr="",
+        )
+
+    chown_records: list[tuple[str, int, int]] = []
+    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
+    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("KB_KEYRING_PATH", str(kr_path))
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
+    monkeypatch.setattr("os.chown", lambda p, u, g: chown_records.append((str(p), u, g)))
+    monkeypatch.setattr("deploy.standalone.entrypoint.run_as_postgres", _mock_run_as_pg_restore)
+
+    server.start()
+    try:
+        restore_out = _rpc_call(
+            server.sock_path,
+            {
+                "op": "restore_backup",
+                "archive_path": str(arc_path),
+                "auth_token": server.auth_token,
+                "_db_only": True,
+            },
+        )
+    finally:
+        server.stop()
+
+    assert restore_out["status"] == "ok"
+    assert pg_restore_inputs[0]["_db_only"] is True
+    report = restore_out["report"]
+    assert isinstance(report, dict)
+    assert report["secrets_restored"] is True
+    assert report["attachments_restored"] == 1
+    assert (data_dir / "attachments" / "sha256" / "aa" / "bb" / "blob").read_bytes() == b"hello-att"
+    reloaded_kr = json.loads(kr_path.read_text(encoding="utf-8"))
+    assert reloaded_kr["MASTER_KEK"] == restored_kek
+    assert reloaded_kr["KB_AUTH_PEPPER"] == restored_pep
+    assert (str(kr_path), 0, 0) in chown_records
+    assert (str(secrets_dir), 0, 0) in chown_records
+
+
+def test_sec_infra_001_keyring_and_entrypoint_edge_error_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise ensure_attachments_dir symlink rejection and keyring OSError inspection guards."""
+    att_sym = tmp_path / "att_sym"
+    att_sym.symlink_to(tmp_path)
+    monkeypatch.setenv("KANBAN_ATTACHMENT_DIR", str(att_sym))
+    with pytest.raises(OSError, match="must not be a symlink"):
+        ensure_attachments_dir(tmp_path)
+
+    kr_file = tmp_path / "uninspectable" / "keyring.json"
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda self: (
+            (_ for _ in ()).throw(PermissionError("denied"))
+            if self == kr_file
+            else Path.is_dir(self) or Path.is_file(self)
+        ),
+    )
+    with pytest.raises(KeyringError, match="cannot be inspected safely"):
+        load_or_create_keyring(kr_file)
+
+
+def test_sec_infra_001_ops_socket_security_guards_and_stdin_limits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify OpsSocketServer start, peer UID, token, payload limits, and pg_dump_raw."""
+    monkeypatch.setattr("sys.stdin", io.StringIO("x" * (MAX_OPS_PAYLOAD_SIZE + 1)))
+    assert execute_privileged_op() == 1
+    monkeypatch.setattr("sys.stdin", io.StringIO("[1, 2, 3]"))
+    assert execute_privileged_op() == 1
+
+    sym_dir = tmp_path / "sym_sock_dir"
+    sym_dir.mkdir()
+    (sym_dir / ".kb_ops.sock").symlink_to(tmp_path / "missing")
+    with pytest.raises(OSError, match="must not be a symlink"):
+        OpsSocketServer(run_dir=str(sym_dir)).start()
+
+    bad_mode_dir = tmp_path / "bad_mode_sock"
+    with monkeypatch.context() as mp:
+        mp.setattr("os.chmod", lambda *_a, **_k: None)
+        with pytest.raises(OSError, match="Ops socket permissions must be 0660"):
+            OpsSocketServer(run_dir=str(bad_mode_dir)).start()
+
+    kr = load_or_create_keyring(tmp_path / "kr_guards" / "keyring.json")
+    server = OpsSocketServer(run_dir=str(tmp_path / "sock_guards"), keyring=kr)
+    monkeypatch.setattr("os.geteuid", lambda: 1000)
+    peer_self = struct.pack("3i", 1234, 1000, 1000)
+    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_self)
+    server.start()
+    try:
+        bad_tok = _rpc_call(server.sock_path, {"op": "pg_dump_raw", "auth_token": "wrong"})
+        assert bad_tok["error_type"] == "PermissionError"
+        bad_path = _rpc_call(
+            server.sock_path,
+            {"op": "scheduled_backup", "auth_token": server.auth_token, "backup_dir": "/tmp"},
+        )
+        assert bad_path["error_type"] == "ValueError"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+            cli.connect(str(server.sock_path))
+            cli.sendall(b"[1, 2]\n")
+            resp_list = json.loads(cli.recv(4096).decode("utf-8"))
+            assert resp_list["error_type"] == "TypeError"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+            cli.connect(str(server.sock_path))
+            cli.sendall(b"a" * (MAX_OPS_PAYLOAD_SIZE + 1))
+            resp_big = json.loads(cli.recv(4096).decode("utf-8"))
+            assert resp_big["error_type"] == "ValueError"
+        monkeypatch.setattr(
+            "deploy.standalone.entrypoint.subprocess.run",
+            lambda *_a, **_k: SimpleNamespace(stdout=b"DUMP", returncode=0),
+        )
+        dump_ok = _rpc_call(
+            server.sock_path,
+            {"op": "pg_dump_raw", "auth_token": server.auth_token},
+        )
+        assert dump_ok["status"] == "ok"
+        monkeypatch.setattr("os.geteuid", lambda: 0)
+        monkeypatch.setattr(
+            "socket.socket.getsockopt", lambda *_a, **_k: struct.pack("3i", 1, 9999, 9999)
+        )
+        bad_uid = _rpc_call(
+            server.sock_path,
+            {"op": "pg_dump_raw", "auth_token": server.auth_token},
+        )
+        assert bad_uid["error_type"] == "PermissionError"
+    finally:
+        server.stop()
+
+
+def test_sec_infra_001_restore_param_validation_and_db_only_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify restore archive validation (symlink, restricted prefix, missing) and _db_only."""
+    real_arc = tmp_path / "real.kbbak"
+    real_arc.write_bytes(b"KBBAK")
+    sym_arc = tmp_path / "sym.kbbak"
+    sym_arc.symlink_to(real_arc)
+    assert (
+        execute_privileged_op(json.dumps({"op": "restore_backup", "archive_path": str(sym_arc)}))
+        == 1
+    )
+    assert (
+        execute_privileged_op(json.dumps({"op": "restore_backup", "archive_path": "/etc/passwd"}))
+        == 1
+    )
+    assert (
+        execute_privileged_op(
+            json.dumps({"op": "restore_backup", "archive_path": str(tmp_path / "missing.kbbak")})
+        )
+        == 1
+    )
+
+    captured_restore: dict[str, object] = {}
+
+    def _fake_restore(**kwargs: object) -> SimpleNamespace:
+        captured_restore.update(kwargs)
+        return SimpleNamespace(
+            workspaces_verified=1,
+            links_audited=0,
+            attachments_restored=0,
+            secrets_restored=False,
+            duration_seconds=0.01,
+        )
+
+    monkeypatch.setattr("deploy.standalone.entrypoint.restore_backup", _fake_restore)
+    rc = execute_privileged_op(
+        json.dumps(
+            {
+                "op": "restore_backup",
+                "archive_path": str(real_arc),
+                "passphrase": "pw",
+                "_db_only": True,
+                "run_dir": str(tmp_path),
+            }
+        )
+    )
+    assert rc == 0
+    assert captured_restore["target_keyring_path"] is None
+    assert captured_restore["restore_attachments_dir"] is None
+
+
+def test_sec_infra_001_entrypoint_rejects_symlinks_and_writable_data_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Entrypoint rejects symlinked subdirs and exits 78 if data/secrets fail 0:0 check as root."""
+    real_target = tmp_path / "real_target"
+    real_target.mkdir()
+
+    # 1. Symlinked attachments / backups / imports / git-mirrors / data_dir rejected with exit 78
+    for sub in ("backups", "git-mirrors", "imports", "attachments"):
+        d = tmp_path / f"case_{sub}"
+        d.mkdir()
+        (d / sub).symlink_to(real_target)
+        monkeypatch.setattr("os.getuid", lambda: 0)
+        monkeypatch.setenv("KB_PGDATA_DIR", str(d / "pgdata"))
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("KANBAN_ATTACHMENT_DIR", raising=False)
+        assert entrypoint_main([]) == 78
+        assert "must not be a symlink" in capsys.readouterr().err
+
+    # 2. When os.geteuid() == 0 and data_dir chown/chmod fails leaving writable mode, exit 78
+    d_err = tmp_path / "chown_err"
+    d_err.mkdir(mode=0o777)
+    d_err.chmod(0o777)
+    with monkeypatch.context() as mp:
+        mp.setattr("os.getuid", lambda: 0)
+        mp.setattr("os.geteuid", lambda: 0)
+        mp.setattr(
+            "shutil.chown", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("denied"))
+        )
+        mp.setattr(
+            Path, "chmod", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("chmod denied"))
+        )
+        mp.setenv("KB_PGDATA_DIR", str(d_err / "pgdata"))
+        assert entrypoint_main([]) == 78
+        assert "KEYRING_INVALID" in capsys.readouterr().err
+
+    # 3. When os.geteuid() == 0 and lstat reports UID 65532 on data_dir, fail closed with exit 78
+    d_bad_uid = tmp_path / "bad_uid"
+    monkeypatch.setattr("os.getuid", lambda: 0)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
+    orig_lstat = Path.lstat
+    monkeypatch.setattr(
+        Path,
+        "lstat",
+        lambda self: (
+            SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65532, st_gid=0, st_size=0)
+            if self == d_bad_uid
+            else orig_lstat(self)
+        ),
+    )
+    monkeypatch.setenv("KB_PGDATA_DIR", str(d_bad_uid / "pgdata"))
+    assert entrypoint_main([]) == 78
+    assert "non-65532-writable check" in capsys.readouterr().err

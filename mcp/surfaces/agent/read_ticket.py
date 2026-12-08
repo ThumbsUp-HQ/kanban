@@ -172,23 +172,8 @@ def _project_compact_link_entries(
     return compact_entries
 
 
-async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] | None:
-    """Load object links for an issue, returning None when empty or on failure."""
-    if ctx.client is None:
-        return None
-    try:
-        encoded_key = encode_path_segment(issue_key, field_name="identifier")
-        links_res = await ctx.client.request(
-            "GET",
-            f"/api/v1/objects/{encoded_key}/links",
-            subject_token=ctx.subject_token,
-            mcp_session_id=ctx.session_id,
-        )
-        if not isinstance(links_res, dict):
-            return None
-    except (KbMcpError, StopAsyncIteration):
-        return None
-
+def _project_links_payload(links_res: dict[str, Any]) -> dict[str, Any] | None:
+    """Project compact outbound/inbound links payload, returning None when empty."""
     raw_outbound = links_res.get("outbound")
     raw_inbound = links_res.get("inbound")
     outbound_list = raw_outbound if isinstance(raw_outbound, list) else []
@@ -212,6 +197,30 @@ async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] 
         projected["truncated"] = True
 
     return projected or None
+
+
+async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] | None:
+    """Load object links for an issue, returning None when empty or on failure."""
+    if ctx.client is None:
+        return None
+    try:
+        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+        links_res = await ctx.client.request(
+            "GET",
+            f"/api/v1/objects/{encoded_key}/links",
+            subject_token=ctx.subject_token,
+            mcp_session_id=ctx.session_id,
+        )
+        if not isinstance(links_res, dict):
+            return None
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+        return None
+    except StopAsyncIteration:
+        return None
+
+    return _project_links_payload(links_res)
 
 
 def _format_comment_author(author: object) -> str:
@@ -258,7 +267,9 @@ async def _load_comments(
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
-    except KbMcpError:
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
         return []
 
     if not isinstance(comm_res, dict):
@@ -319,7 +330,9 @@ async def _load_activity(issue_key: str, ctx: McpRequestContext) -> list[dict[st
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
-    except KbMcpError:
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
         return []
 
     if not isinstance(act_res, dict):
@@ -342,7 +355,11 @@ async def _load_workpad(issue_key: str, ctx: McpRequestContext) -> dict[str, Any
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
-    except (KbMcpError, StopAsyncIteration):
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+        return None
+    except StopAsyncIteration:
         return None
     if not isinstance(res, dict):
         return None

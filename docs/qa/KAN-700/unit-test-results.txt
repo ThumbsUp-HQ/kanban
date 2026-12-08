@@ -1,14 +1,27 @@
-=== Command 1: KAN-700 + Storage & URL Contracts (-q -W error) ===
-...................                                                      [100%]
-19 passed in 4.79s
-=== Command 2: Deploy/Keyring/StorageAudit/Backup Coverage ===
-........................................................................ [ 85%]
-............                                                             [100%]
-84 passed in 14.45s
-Name                           Stmts   Miss Branch BrPart  Cover   Missing
---------------------------------------------------------------------------
-deploy/standalone/keyring.py     230      5     56      1    98%   102-103, 110-112
-kanban/ops/storage_audit.py      131      0     40      0   100%
---------------------------------------------------------------------------
-TOTAL                            361      5     96      1    99%
-EXIT_CODE=0
+=== Strict KAN-700 Gate Suite (-q -W error) ===
+.........................                                                [100%]
+25 passed in 4.65s
+
+=== Pass 1: Standalone / Keyring / Storage Contract Coverage (-q) ===
+........................................................................ [ 69%]
+...............................                                          [100%]
+=============================== warnings summary ===============================
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+103 passed, 1 warning in 24.77s
+
+=== Pass 2: Backup / Restore / Ops Service Coverage (-q) ===
+..........................................                               [100%]
+42 passed in 4.49s
+
+=== Combined 4-Module Branch + Statement Coverage Report ===
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+deploy/standalone/entrypoint.py     699     16    208     20    96%   354, 464->463, 476->482, 551, 679->681, 695->698, 703->exit, 707->exit, 709, 712-713, 716-718, 721-724, 728, 781->783, 846->858, 849->852, 852->857, 875, 1147, 1167->1177, 1177->1180, 1221, 1356->1361
+deploy/standalone/keyring.py        245      8     58      2    97%   102-103, 110-112, 167->exit, 309-311
+kanban/ops/backup_service.py        512     13    132      7    97%   144, 162, 244, 321, 325-329, 339-343, 592-593, 740->745, 834-837
+kanban/ops/storage_audit.py         134      4     40      0    98%   190-191, 195-196
+-----------------------------------------------------------------------------
+TOTAL                              1590     41    438     29    96%

@@ -6,9 +6,9 @@
 69423a320a3ec63163fabf319321ebb58d5f8f8eeb3193ec688f5c875c9ae6de  kanban/tests/auth/test_admin_auth_cards_access.py
 331ad03fadecf81e0cfc70881ac6d094a8c345463b0e9f91efdea89170e019c9  database/rls/context.py
 a50d427b729b9204d6c031cf98e5c53849d9fa0e8c8dfa4d05e360a3e58ec348  docs/qa/KAN-654/api-specialist-review.md
-f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-654/build-check.txt
+2ff009df87f96387e0dae97b36b02efd73ee8a00879f2dd90ab812ea9b06af60  docs/qa/KAN-654/build-check.txt
 f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-654/build-or-typecheck.txt
-d573217baa72bb1912fc94cc71a2dce888af6356404a08b0b85e5340c4691d07  docs/qa/KAN-654/git-diff.patch
+5f8ad822717712d0f513fdc9c9bbf955234758bc472f53aebf1b6f13874e883c  docs/qa/KAN-654/git-diff.patch
 7499e47ffe0caaf52d7a03717927385e28cafd31f8e30b60d8a2f7c23e576a6c  docs/qa/KAN-654/message-to-reality-checker.md
 90c80658bb1af74c1a4c3e53bacb55ab1ed9526c29b4c009c601ffa7344c5283  docs/qa/KAN-654/ui-specialist-review.md
-98e87cf7781cb8366a4e9e83f7f0f03a53ecc8d1cb6a40fbb595944b0e2f30aa  docs/qa/KAN-654/unit-test-results.txt
+28aa37bdd2ca80d67684fbd9f91fc5e4d7b68ea3a051be1c19e3ef800e246ed3  docs/qa/KAN-654/unit-test-results.txt

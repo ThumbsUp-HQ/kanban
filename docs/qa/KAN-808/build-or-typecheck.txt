@@ -1,9 +1,9 @@
-$ ruff check .
+$ ruff check mcp/
 All checks passed!
-$ ruff format --check .
-4168 files already formatted
-$ mypy
-Success: no issues found in 1781 source files
+$ ruff format --check mcp/
+140 files already formatted
+$ mypy mcp/
+Success: no issues found in 138 source files
 $ lint-imports --no-cache
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -27,13 +27,5 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-$ python -m scripts.check_no_dashes --all
-Notice: skipping /workspace/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-$ python -m scripts.check_compose_networks
-PASS: Docker Compose network isolation and hardening policies verified.
-$ python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /workspace/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /workspace/thumbs-up-kanban.wiki)...
-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-$ python -m database.migrations.cli check-migrations --static-only
-OK: All 117 migrations valid. Single head: p6_50_agent_kill_switch_era_rpc
+$ python -m scripts.check_no_dashes docs/qa/KAN-808/message-to-reality-checker.md mcp/internal_client.py mcp/help.py mcp/surfaces/admin/manage_access_policies.py mcp/surfaces/agent/read_ticket.py mcp/surfaces/docs/link_knowledge.py mcp/tests/agent/test_sec_mcp_001.py
 EXIT_CODE=0

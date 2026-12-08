@@ -184,13 +184,16 @@ def _collect_targets_to_audit(
 
 
 def _normalize_target_path(target: Path) -> str:
-    try:
-        if target.exists():
+    if _safe_path_exists(target):
+        try:
             return str(target.resolve())
-        if target.parent.exists():
+        except OSError:
+            pass
+    if _safe_path_exists(target.parent):
+        try:
             return str(target.parent.resolve() / target.name)
-    except OSError:
-        pass
+        except OSError:
+            pass
     return str(target)
 
 

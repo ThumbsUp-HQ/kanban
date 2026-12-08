@@ -18,6 +18,10 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CADDYFILE_PATH = REPO_ROOT / "deploy" / "caddy" / "Caddyfile"
 EXPECTED_PATTERN = r"(?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)"
+EXPECTED_NORM_PATTERN = (
+    r"(?i)(^/+|/(\.\.?|%2e(%2e)?)/+)(api/+(v[0-9]+/+)?)*internal($|/|%2f)"
+    r"|^/+api/+(v[0-9]+/+)?internal($|/|%2f)"
+)
 
 
 def _extract_internal_regex(caddyfile_text: str) -> re.Pattern[str]:
@@ -26,6 +30,15 @@ def _extract_internal_regex(caddyfile_text: str) -> re.Pattern[str]:
     assert match is not None, "Missing @internal_routes path_regexp matcher in Caddyfile"
     raw_pattern = match.group(1)
     assert raw_pattern == EXPECTED_PATTERN
+    return re.compile(raw_pattern)
+
+
+def _extract_internal_norm_regex(caddyfile_text: str) -> re.Pattern[str]:
+    """Extract and compile the @internal_routes_norm path_regexp pattern from Caddyfile."""
+    match = re.search(r"@internal_routes_norm\s+path_regexp\s+(\S+)", caddyfile_text)
+    assert match is not None, "Missing @internal_routes_norm path_regexp matcher in Caddyfile"
+    raw_pattern = match.group(1)
+    assert raw_pattern == EXPECTED_NORM_PATTERN
     return re.compile(raw_pattern)
 
 
@@ -45,6 +58,7 @@ def _extract_internal_regex(caddyfile_text: str) -> re.Pattern[str]:
         "/oauth/token",
         "/api/v1/workspaces",
         "/api/v1/projects/internal-tools/issues",
+        "/api/v1/projects/internal/issues",
         "/api/v1/internal_public",
         "/api/v1/internal-status",
         "/api/v1/internalized/items",
@@ -61,8 +75,12 @@ def test_sec_infra_003_legitimate_paths_not_blocked_and_handlers_preserved(
     """Authorized public, API, OAuth, MCP, WS, SSE, and SPA routes remain unblocked."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
     pattern = _extract_internal_regex(content)
+    norm_pattern = _extract_internal_norm_regex(content)
     assert pattern.search(allowed_path) is None, (
         f"Legitimate path {allowed_path!r} erroneously matched @internal_routes"
+    )
+    assert norm_pattern.search(allowed_path) is None, (
+        f"Legitimate path {allowed_path!r} erroneously matched @internal_routes_norm"
     )
 
     for required_block in (
@@ -110,17 +128,28 @@ def test_sec_infra_003_legitimate_paths_not_blocked_and_handlers_preserved(
         "/api/v1/internal%2fping",
         "/api/v1/internal%2Fping",
         "/api/v1/Internal%2Fping",
+        "//internal",
+        "//api/v1/internal",
+        "/api//v1/internal",
+        "/api/v1//internal",
+        "/api/v1/./internal",
+        "/api/v1/x/../internal",
+        "/api/v1/x/%2e%2e/internal",
+        "/api/v1/x/%2e/internal",
+        "/api/v1/x/%2E%2E/internal",
+        "/api/v1/x/../api/v1/internal",
     ],
 )
 def test_sec_infra_003_blocks_exact_mixed_case_and_encoded_slash_bypasses(
     bypass_path: str,
 ) -> None:
-    """Exact, non-v1, mixed-case, and %2f/%2F encoded internal paths match @internal_routes."""
+    """Exact, non-v1, mixed-case, multi-slash, dot-segment, and %2f bypasses match early 404."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
     pattern = _extract_internal_regex(content)
-    assert pattern.search(bypass_path) is not None, (
-        f"Bypass vector {bypass_path!r} evaded @internal_routes pattern"
-    )
+    norm_pattern = _extract_internal_norm_regex(content)
+    assert (
+        pattern.search(bypass_path) is not None or norm_pattern.search(bypass_path) is not None
+    ), f"Bypass vector {bypass_path!r} evaded @internal_routes and @internal_routes_norm patterns"
 
 
 def test_sec_infra_003_internal_handle_precedes_all_other_handles() -> None:
@@ -140,10 +169,27 @@ def test_sec_infra_003_internal_handle_precedes_all_other_handles() -> None:
         "Bare `respond @internal_routes 404` outside `handle` sorts after `handle /api/*` in Caddy"
     )
 
-    # Confirm handle @internal_routes appears strictly before every other handle block
+    # Confirm handle @internal_routes appears strictly before every other handle block,
+    # and handle @internal_routes_norm appears immediately after it ahead of /llms* and /api/*
     first_handle = re.search(r"^\s*(handle(?:\s+|\s*\{))", content, re.MULTILINE)
     assert first_handle is not None
     assert internal_handle.start() == first_handle.start(1)
+
+    norm_handle = re.search(
+        r"handle\s+@internal_routes_norm\s*\{\s*respond\s+404\s*\}",
+        content,
+    )
+    assert norm_handle is not None, (
+        "Caddyfile must wrap respond 404 inside `handle @internal_routes_norm` ahead of `/api/*`"
+    )
+    assert not re.search(r"^\s*respond\s+@internal_routes_norm\s+404\b", content, re.MULTILINE), (
+        "Bare `respond @internal_routes_norm 404` outside `handle` sorts after `handle /api/*`"
+    )
+    llms_handle = re.search(r"^\s*handle\s+/llms\*", content, re.MULTILINE)
+    api_handle = re.search(r"^\s*handle\s+/api/\*", content, re.MULTILINE)
+    assert llms_handle is not None
+    assert api_handle is not None
+    assert internal_handle.end() < norm_handle.start() < llms_handle.start() < api_handle.start()
 
 
 # -----------------------------------------------------------------------------
@@ -186,18 +232,22 @@ def test_sec_infra_003_version_boundaries_and_redos_resistance() -> None:
     """Version segment boundaries (v0..v99 vs v) and oversized paths evaluate fast."""
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
     pattern = _extract_internal_regex(content)
+    norm_pattern = _extract_internal_norm_regex(content)
 
     # Multi-digit API versions match; malformed non-numeric version or unanchored prefixes do not
     assert pattern.search("/api/v0/internal") is not None
     assert pattern.search("/api/v12/internal/audit") is not None
     assert pattern.search("/api/v/internal") is None
+    assert norm_pattern.search("/api/v/internal") is None
     assert pattern.search("/v1/internal") is None
+    assert norm_pattern.search("/v1/internal") is None
 
-    # Long adversarial path evaluates linearly without backtracking stall (< 10ms)
+    # Long adversarial path evaluates linearly without backtracking stall (< 25ms)
     long_attack = "/api/v1/internal/" + ("a/" * 2048)
     long_benign = "/api/v1/" + ("a/" * 2048) + "internal"
     t0 = time.perf_counter()
     assert pattern.search(long_attack) is not None
     assert pattern.search(long_benign) is None
+    assert norm_pattern.search(long_benign) is None
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert elapsed_ms < 25.0, f"Regex evaluation took too long: {elapsed_ms:.2f}ms"

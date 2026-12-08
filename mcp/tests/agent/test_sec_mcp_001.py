@@ -301,7 +301,7 @@ async def test_case_2a_internal_client_path_validation_blocks_traversal() -> Non
 
 @pytest.mark.asyncio
 async def test_case_2b_tool_handlers_encode_and_reject_traversal() -> None:
-    """Case 2b: Tool handlers reject traversal fail-closed and encode ?, #, / with safe=''."""
+    """Case 2b: Tool handlers reject traversal/slash fail-closed and encode ?, # with safe=''."""
     client, recorded = _make_recording_client()
     ctx_token = set_current_mcp_context(
         McpRequestContext(
@@ -318,34 +318,47 @@ async def test_case_2b_tool_handlers_encode_and_reject_traversal() -> None:
             "..",
             ".",
             "KAN\x00evil",
+            "KAN/members",
         ):
             with pytest.raises(KbMcpError) as exc_ct:
                 await create_ticket({"project": bad_proj, "summary": "Exploit"})
             assert exc_ct.value.code == McpErrorCode.VALIDATION_FAILED
 
-        for bad_id in ("../../internal/v1/mcp/introspect", "..", "KAN\x7f"):
+        for bad_id in (
+            "../../internal/v1/mcp/introspect",
+            "..",
+            "KAN\x7f",
+            "KAN-1/comments",
+            "KAN-1%2fcomments",
+            "KAN-1\\comments",
+        ):
             with pytest.raises(KbMcpError) as exc_rt:
-                await read_ticket({"identifier": bad_id})
+                await read_ticket({"identifier": bad_id, "lod": "summary"})
             assert exc_rt.value.code == McpErrorCode.VALIDATION_FAILED
 
-        with pytest.raises(KbMcpError) as exc_acl:
-            await manage_access_policies_tool(
-                {"action": "inspect", "object": "../../internal/v1/mcp/introspect"}
-            )
-        assert exc_acl.value.code == McpErrorCode.VALIDATION_FAILED
+        for bad_help_proj in ("../../internal/v1/mcp/introspect", "KAN/members"):
+            with pytest.raises(KbMcpError) as exc_help:
+                await build_help("create_ticket", project=bad_help_proj, client=client)
+            assert exc_help.value.code == McpErrorCode.VALIDATION_FAILED
+
+        for bad_acl_obj in (
+            "../../internal/v1/mcp/introspect",
+            "docs/arch/auth?x=1#y",
+            "/",
+            "//",
+            "//docs/arch",
+        ):
+            with pytest.raises(KbMcpError) as exc_acl:
+                await manage_access_policies_tool({"action": "inspect", "object": bad_acl_obj})
+            assert exc_acl.value.code == McpErrorCode.VALIDATION_FAILED
+
         assert recorded == []
 
         ct_enc = await create_ticket({"project": "KAN?admin=1#frag", "summary": "Encoded test"})
         assert ct_enc["created"] == 1
         await read_ticket({"identifier": "KAN-1?secret=1#frag", "lod": "summary"})
-        await read_ticket({"identifier": "KAN-1/comments", "lod": "summary"})
-        await manage_access_policies_tool({"action": "inspect", "object": "docs/arch/auth?x=1#y"})
-        help_bad = await build_help(
-            "create_ticket",
-            project="../../internal/v1/mcp/introspect",
-            client=client,
-        )
-        assert help_bad["tool"] == "create_ticket"
+        await manage_access_policies_tool({"action": "inspect", "object": "docs/arch/auth"})
+        await manage_access_policies_tool({"action": "inspect", "object": "KAN-1?x=1#y"})
     finally:
         reset_current_mcp_context(ctx_token)
         await client.aclose()
@@ -353,8 +366,8 @@ async def test_case_2b_tool_handlers_encode_and_reject_traversal() -> None:
     raw_paths = [req.url.raw_path for req in recorded]
     assert b"/api/v1/projects/KAN%3Fadmin%3D1%23frag/issue-trees" in raw_paths
     assert b"/api/v1/issues/KAN-1%3Fsecret%3D1%23frag" in raw_paths
-    assert b"/api/v1/issues/KAN-1%2Fcomments" in raw_paths
-    assert b"/api/v1/admin/acl-entries/docs%2Farch%2Fauth%3Fx%3D1%23y/manifest" in raw_paths
+    assert b"/api/v1/admin/acl-entries/docs/arch/auth/manifest" in raw_paths
+    assert b"/api/v1/admin/acl-entries/KAN-1%3Fx%3D1%23y/manifest" in raw_paths
     assert all(req.url.query == b"" or req.url.path == "/api/v1/resolve" for req in recorded)
     assert all(req.url.fragment == "" for req in recorded)
     assert not any("/internal/" in req.url.path for req in recorded)
@@ -1041,3 +1054,252 @@ async def test_case_7b_validation_propagation_and_extra_branches() -> None:
     finally:
         reset_current_mcp_context(ctx_token)
         await client_422.aclose()
+
+
+@pytest.mark.asyncio
+async def test_case_8a_real_asgi_blocks_slash_segment_sibling_routes() -> None:
+    """Case 8a: Real ASGITransport rejects slash inputs fail-closed before sibling routes."""
+    dispatched_hits: list[str] = []
+    asgi_app = FastAPI()
+
+    @asgi_app.get("/api/v1/issues/{issue_id}/workpad")
+    async def _sibling_workpad(issue_id: str) -> dict[str, str]:
+        dispatched_hits.append(f"workpad:{issue_id}")
+        return {"issue_id": issue_id}
+
+    @asgi_app.post("/api/v1/projects/{project_id}/members/issue-trees")
+    async def _sibling_members_tree(project_id: str) -> dict[str, str]:
+        dispatched_hits.append(f"members_tree:{project_id}")
+        return {"project_id": project_id}
+
+    @asgi_app.get("/api/v1/projects/{project_id}/members")
+    async def _sibling_members(project_id: str) -> dict[str, str]:
+        dispatched_hits.append(f"members:{project_id}")
+        return {"project_id": project_id}
+
+    @asgi_app.get("/api/v1/issues/{issue_id}")
+    async def _sibling_issue(issue_id: str) -> dict[str, str]:
+        dispatched_hits.append(f"issue:{issue_id}")
+        return {"issue_id": issue_id}
+
+    @asgi_app.post("/api/v1/projects/{project_id}/issue-trees")
+    async def _sibling_issue_trees(project_id: str) -> dict[str, str]:
+        dispatched_hits.append(f"issue_trees:{project_id}")
+        return {"project_id": project_id}
+
+    asgi_client = KanbanApiClient(
+        McpSettings(mode="standalone_inprocess"),
+        kanban_app=asgi_app,
+        mode="standalone_inprocess",
+    )
+    ctx_token = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT,
+            client=asgi_client,
+            subject_token="kb_agt_test",  # noqa: S106
+            session_id="sess-asgi-neg",
+            caller_scopes=frozenset({"agent:read", "agent:write"}),
+        )
+    )
+    try:
+        with pytest.raises(KbMcpError) as exc_rt_slash:
+            await read_ticket({"identifier": "KAN-1/workpad"})
+        assert exc_rt_slash.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as exc_ct_slash:
+            await create_ticket({"project": "KAN/members", "summary": "help"})
+        assert exc_ct_slash.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as exc_help_slash:
+            await build_help("create_ticket", project="KAN/members", client=asgi_client)
+        assert exc_help_slash.value.code == McpErrorCode.VALIDATION_FAILED
+
+        assert dispatched_hits == []
+    finally:
+        reset_current_mcp_context(ctx_token)
+        await asgi_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_case_8b_read_ticket_subloaders_and_help_propagation() -> None:
+    """Case 8b: Verify read_ticket sub-loaders and help propagate VALIDATION_FAILED."""
+    val_422 = httpx.Response(
+        422, json={"code": "VALIDATION_FAILED", "detail": "Upstream validation rejected"}
+    )
+    base_issue_resp = httpx.Response(
+        200,
+        json={
+            "key": "KAN-99",
+            "summary": "S",
+            "state": {"name": "Backlog", "state_group": "backlog"},
+            "priority": {"slug": "medium"},
+            "description_markdown": "Body",
+            "labels": [],
+            "assignees": [],
+            "etag": "e99",
+        },
+    )
+    for sub_path in (
+        "/api/v1/objects/KAN-99/links",
+        "/api/v1/issues/KAN-99/comments",
+        "/api/v1/issues/KAN-99/activity",
+        "/api/v1/issues/KAN-99/workpad",
+    ):
+        resp_map: dict[str, httpx.Response] = {
+            "/api/v1/issues/KAN-99": base_issue_resp,
+            "/api/v1/objects/KAN-99/links": httpx.Response(
+                200, json={"outbound": [], "inbound": []}
+            ),
+            "/api/v1/issues/KAN-99/comments": httpx.Response(200, json={"items": []}),
+            "/api/v1/issues/KAN-99/activity": httpx.Response(200, json={"items": []}),
+            "/api/v1/issues/KAN-99/workpad": httpx.Response(200, json={"body_markdown": "ok"}),
+        }
+        resp_map[sub_path] = val_422
+        sub_client, _ = _make_recording_client(resp_map)
+        sub_tok = set_current_mcp_context(
+            McpRequestContext(
+                surface=Surface.AGENT,
+                client=sub_client,
+                subject_token="kb_agt_test",  # noqa: S106
+                session_id="sess-sub",
+                caller_scopes=frozenset({"agent:read"}),
+            )
+        )
+        try:
+            with pytest.raises(KbMcpError) as exc_sub:
+                await read_ticket({"identifier": "KAN-99", "lod": "full"})
+            assert exc_sub.value.code == McpErrorCode.VALIDATION_FAILED
+        finally:
+            reset_current_mcp_context(sub_tok)
+            await sub_client.aclose()
+
+    # Non-VALIDATION_FAILED upstream errors on read_ticket sub-loaders still degrade gracefully
+    err_500 = httpx.Response(500, json={"detail": "transient upstream error"})
+    degrade_client, _ = _make_recording_client(
+        {
+            "/api/v1/issues/KAN-99": base_issue_resp,
+            "/api/v1/objects/KAN-99/links": err_500,
+            "/api/v1/issues/KAN-99/comments": err_500,
+            "/api/v1/issues/KAN-99/activity": err_500,
+            "/api/v1/issues/KAN-99/workpad": err_500,
+        }
+    )
+    deg_tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT,
+            client=degrade_client,
+            subject_token="kb_agt_test",  # noqa: S106
+            session_id="sess-deg",
+            caller_scopes=frozenset({"agent:read"}),
+        )
+    )
+    try:
+        deg_res = await read_ticket({"identifier": "KAN-99", "lod": "full"})
+        assert deg_res["key"] == "KAN-99"
+        assert deg_res["links"] is None
+        assert deg_res["comments"] == []
+        assert deg_res["activity"] == []
+        assert deg_res["workpad"] is None
+    finally:
+        reset_current_mcp_context(deg_tok)
+        await degrade_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_case_8c_search_validation_and_fallback_branches() -> None:
+    """Case 8c: Cover remaining search.py VALIDATION_FAILED propagation and fallback branches."""
+    val_422 = httpx.Response(
+        422, json={"code": "VALIDATION_FAILED", "detail": "Upstream validation rejected"}
+    )
+    sticky_id = "00000000-0000-0000-0000-000000000099"
+    dummy_client, _ = _make_recording_client()
+    with pytest.raises(KbMcpError) as exc_bad_type:
+        await search_handler({"type": "BOGUS"}, client=dummy_client)
+    assert exc_bad_type.value.code == McpErrorCode.VALIDATION_FAILED
+    await dummy_client.aclose()
+
+    search_page_fb_client, _ = _make_recording_client(
+        {
+            "/api/v1/docs/slug": httpx.Response(404, json={"detail": "missing"}),
+            "/api/v1/pages/docs/slug": httpx.Response(
+                200,
+                json={
+                    "id": "p1",
+                    "canonical_key": "docs/slug",
+                    "title": "Page Fallback",
+                },
+            ),
+            "/api/v1/projects/KAN/stickies": httpx.Response(404, json={"detail": "missing"}),
+        }
+    )
+    fb_page = await search_handler({"id": "docs/slug"}, client=search_page_fb_client)
+    assert fb_page["kind"] == "page"
+    fb_stickies = await search_handler(
+        {"project": "KAN", "type": "STICKY"}, client=search_page_fb_client
+    )
+    assert fb_stickies["stickies"] == []
+    await search_page_fb_client.aclose()
+
+    for search_err_map, search_args in (
+        (
+            {
+                "/api/v1/docs/slug": httpx.Response(404, json={"detail": "missing"}),
+                "/api/v1/pages/docs/slug": val_422,
+            },
+            {"id": "docs/slug"},
+        ),
+        (
+            {
+                f"/api/v1/stickies/{sticky_id}": httpx.Response(
+                    200,
+                    json={"id": sticky_id, "body_markdown": "# S", "color_token": "amber"},
+                ),
+                f"/api/v1/objects/{sticky_id}/links": val_422,
+            },
+            {"id": sticky_id, "lod": "full"},
+        ),
+        (
+            {
+                "/api/v1/docs/arch": httpx.Response(
+                    200,
+                    json={"id": "doc-1", "canonical_key": "docs/arch", "title": "Arch"},
+                ),
+                "/api/v1/docs/doc-1/tree": val_422,
+            },
+            {"id": "docs/arch", "include_tree": True},
+        ),
+        (
+            {
+                "/api/v1/docs/arch": httpx.Response(
+                    200,
+                    json={"id": "doc-1", "canonical_key": "docs/arch", "title": "Arch"},
+                ),
+                "/api/v1/docs/doc-1/tree": httpx.Response(200, json=[]),
+                "/api/v1/objects/doc-1/links": val_422,
+            },
+            {"id": "docs/arch", "lod": "full"},
+        ),
+    ):
+        s_client, _ = _make_recording_client(search_err_map)
+        try:
+            with pytest.raises(KbMcpError) as exc_s_err:
+                await search_handler(search_args, client=s_client)
+            assert exc_s_err.value.code == McpErrorCode.VALIDATION_FAILED
+        finally:
+            await s_client.aclose()
+
+    for help_map in (
+        {"/api/v1/resolve": val_422},
+        {"/api/v1/resolve": httpx.Response(200, json={"key": "KAN/bad"})},
+        {
+            "/api/v1/resolve": httpx.Response(200, json={"key": "KAN"}),
+            "/api/v1/projects/KAN": val_422,
+        },
+    ):
+        h_client, _ = _make_recording_client(help_map)
+        try:
+            with pytest.raises(KbMcpError) as exc_h:
+                await build_help("create_ticket", project="KAN", client=h_client)
+            assert exc_h.value.code == McpErrorCode.VALIDATION_FAILED
+        finally:
+            await h_client.aclose()

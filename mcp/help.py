@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from mcp.errors import KbMcpError
+from mcp.errors import KbMcpError, McpErrorCode
 from mcp.internal_client import encode_path_segment
 
 if TYPE_CHECKING:
@@ -107,6 +107,7 @@ async def _resolve_live_metadata(
     mcp_session_id: str | None,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve project key and query live project metadata if available."""
+    encode_path_segment(project, field_name="project", allow_slash=False)
     proj_key = project
     meta: dict[str, Any] = {}
     try:
@@ -119,11 +120,15 @@ async def _resolve_live_metadata(
         )
         if isinstance(resolved, dict) and "key" in resolved:
             proj_key = str(resolved["key"])
-    except (KbMcpError, RuntimeError, ValueError, OSError, TimeoutError, KeyError) as exc:
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+        _logger.debug("Failed to resolve project key for JIT help: %s", exc)
+    except (RuntimeError, ValueError, OSError, TimeoutError, KeyError) as exc:
         _logger.debug("Failed to resolve project key for JIT help: %s", exc)
 
     try:
-        encoded_proj_key = encode_path_segment(proj_key, field_name="project")
+        encoded_proj_key = encode_path_segment(proj_key, field_name="project", allow_slash=False)
         fetched = await client.request(
             "GET",
             f"/api/v1/projects/{encoded_proj_key}",
@@ -132,7 +137,11 @@ async def _resolve_live_metadata(
         )
         if isinstance(fetched, dict):
             meta = fetched
-    except (KbMcpError, RuntimeError, ValueError, OSError, TimeoutError, KeyError) as exc:
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+        _logger.debug("Upstream project metadata unavailable for %s: %s", proj_key, exc)
+    except (RuntimeError, ValueError, OSError, TimeoutError, KeyError) as exc:
         _logger.debug("Upstream project metadata unavailable for %s: %s", proj_key, exc)
 
     return proj_key, meta

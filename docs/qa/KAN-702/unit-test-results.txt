@@ -1,9 +1,12 @@
-=== KAN-702 Caddy Perimeter & Contract Tests (-q -W error) ===
-................................................................         [100%]
-64 passed in 13.27s
+$ caddy validate --config /etc/caddy/Caddyfile (caddy:2.8-alpine)
+Valid configuration
+
+$ docker run --rm -v "$(pwd):/workspace" -v /tmp/kb-pgsock:/tmp/kb-pgsock -e KB_TEST_DB_PREFIX=kanban_test_kan702 -w /workspace kanban-ci-base:9c7b9991851b546f /bin/bash -lc '/opt/ci-venv/bin/coverage run --branch -m pytest -q -W error tests/deploy/test_sec_infra_003.py tests/deploy/test_sec_infra_004.py tests/deploy/test_caddyfile.py && /opt/ci-venv/bin/coverage report -m --include="tests/deploy/test_sec_infra_003.py"'
+....................................................................     [100%]
+68 passed in 2.21s
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
-tests/deploy/test_sec_infra_003.py      64      0      6      0   100%
+tests/deploy/test_sec_infra_003.py      86      0      6      0   100%
 --------------------------------------------------------------------------------
-TOTAL                                   64      0      6      0   100%
+TOTAL                                   86      0      6      0   100%
 EXIT_CODE=0

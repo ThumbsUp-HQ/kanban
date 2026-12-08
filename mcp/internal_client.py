@@ -60,7 +60,7 @@ def encode_path_segment(
     value: object,
     *,
     field_name: str = "identifier",
-    allow_slash: bool = True,
+    allow_slash: bool = False,
 ) -> str:
     """Validate and percent-encode a single dynamic URL path segment using safe=''."""
     raw = str(value).strip() if value is not None else ""

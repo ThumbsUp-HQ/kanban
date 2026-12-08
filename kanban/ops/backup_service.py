@@ -230,33 +230,31 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
         await engine.dispose()
 
 
-def _try_load_keyring_secrets(
+def _load_keyring_secrets_strict(
     keyring_path: Path,
     master_kek_b64: str | None,
     pepper_b64: str | None,
 ) -> tuple[str | None, str | None]:
-    """Best-effort read of MASTER_KEK and KB_AUTH_PEPPER from keyring_path without EACCES crash."""
+    """Read MASTER_KEK and KB_AUTH_PEPPER from keyring_path; fail closed unless ENOENT."""
     try:
-        if keyring_path.is_file():
-            data = json.loads(keyring_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                master_kek_b64 = master_kek_b64 or (
-                    str(data["MASTER_KEK"]) if "MASTER_KEK" in data else None
-                )
-                pepper_b64 = pepper_b64 or (
-                    str(data["KB_AUTH_PEPPER"]) if "KB_AUTH_PEPPER" in data else None
-                )
-    except PermissionError as err:
-        if master_kek_b64 and pepper_b64:
-            logger.debug(
-                "Skipping root-owned keyring at %s (secrets already loaded from env): %s",
-                keyring_path,
-                err,
-            )
-        else:
-            logger.warning("Permission denied reading keyring at %s: %s", keyring_path, err)
-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
-        logger.warning("Failed to parse keyring at %s: %s", keyring_path, err)
+        if not keyring_path.is_file():
+            return master_kek_b64, pepper_b64
+        data = json.loads(keyring_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return master_kek_b64, pepper_b64
+    except (OSError, json.JSONDecodeError, ValueError) as err:
+        msg = f"Failed to read secrets carryover keyring at {keyring_path}: {err}"
+        raise BackupError(msg) from err
+
+    if not isinstance(data, dict):
+        msg = (
+            f"Failed to read secrets carryover keyring at {keyring_path}: "
+            "keyring JSON root must be an object"
+        )
+        raise BackupError(msg)
+
+    master_kek_b64 = master_kek_b64 or (str(data["MASTER_KEK"]) if "MASTER_KEK" in data else None)
+    pepper_b64 = pepper_b64 or (str(data["KB_AUTH_PEPPER"]) if "KB_AUTH_PEPPER" in data else None)
     return master_kek_b64, pepper_b64
 
 
@@ -268,8 +266,14 @@ def _read_secrets_carryover(
     master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
     pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
 
+    if master_kek_b64 and pepper_b64:
+        return {
+            "MASTER_KEK": master_kek_b64,
+            "KB_AUTH_PEPPER": pepper_b64,
+        }
+
     if keyring_path is not None:
-        master_kek_b64, pepper_b64 = _try_load_keyring_secrets(
+        master_kek_b64, pepper_b64 = _load_keyring_secrets_strict(
             keyring_path, master_kek_b64, pepper_b64
         )
 

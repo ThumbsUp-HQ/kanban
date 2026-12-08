@@ -1,16 +1,16 @@
-# UI Specialist Review: KAN-655 (SEC-AUTH-001)
+# UI Specialist Review (Refreshed): KAN-655 (SEC-AUTH-001)
 
-- **Scope:** Backend Workload Identity Admin API validation & authorization (`kanban/api/v1/admin/workload_identities.py`, `kanban/auth/mfa/policy.py`, `kanban/auth/ldap/router.py`) verified against frontend consumer (`kanban/web/src/features/settings/McpUnifiedStudio.tsx`)
+- **Scope:** Backend Workload Identity Admin API (`kanban/api/v1/admin/workload_identities.py`, including `description` `max_length=2000` and `?workspace_id=` `CredentialBoundary`/RLS alignment) verified against frontend consumer (`kanban/web/src/features/settings/McpUnifiedStudio.tsx`)
 - **Verdict:** **APPROVED**
 
 ## Frontend, DTO & Validation Contract Audit
-- **Zero Frontend / CSS Regressions:** `KAN-655` modifies zero files under `kanban/web/`. All React components, CSS tokens, modal layouts, 1-click presets (`GitHub Actions`, `GitLab CI`, `Kubernetes`), and `useAal2DirtyKeepalive` behavior remain untouched.
-- **`POST /api/v1/admin/workload-identities` Compatibility (`McpUnifiedStudio.tsx#L188-L203`):**
-  - UI trims `name`, `issuer`, `client_id`, and `subject_pattern`, omits `description` when blank (`formDesc.trim() || undefined`), omits `scopes` (defaulting to `[]`, explicitly permitted by `_validate_policy_scopes`), and sends `capability_mask` (`0..255`), `allowed_cidrs` (`string[]`), and `max_ttl_seconds` (`60..86400`).
-  - Blank/whitespace-only submissions on `name`, `client_id`, or `subject_pattern` now return deterministic RFC 7807 `422` validation errors (`"Policy name must not be blank."`, `"Client ID must not be blank."`, `"Subject pattern must not be blank."`) rather than persisting malformed values or raising `500` errors.
-- **`PATCH /api/v1/admin/workload-identities/{policy_id}` Compatibility (`McpUnifiedStudio.tsx#L173-L186`, `L218-L231`):**
-  - Edit form sends trimmed non-null fields (`name`, `subject_pattern`, `capability_mask`, `allowed_cidrs`, `max_ttl_seconds`) and omits empty `description` (`undefined`); toggle sends `{ is_enabled: !pol.is_enabled }`.
-  - None of the UI flows send explicit JSON `null` on `_NON_NULLABLE_POLICY_FIELDS` (`name`, `issuer`, `client_id`, `subject_pattern`, `required_claims_json`, `surface`, `scopes`, `capability_mask`, `max_ttl_seconds`, `is_enabled`), while explicit `null` payloads from hostile/malformed API clients fail closed with deterministic RFC 7807 `422` (`"Field '...' cannot be null."`) instead of unhandled DB `NOT NULL` `500` errors.
-- **Role-Scoped AAL2 & Error UX:**
-  - `WorkloadFederationSection` checks `isAdmin`, handles `isAal2StepUpCancelled(err)` gracefully, and surfaces `403 INSUFFICIENT_CAPABILITY` / `422` RFC 7807 error details cleanly via `apiFetch` into `[data-testid="workload-error-banner"]`.
-  - Non-blocking UX note (pre-existing, outside `KAN-655` scope): `[data-testid="workload-error-banner"]` renders in the parent section behind the open create/edit modal; mirroring inline submit errors inside `kb-snippet-modal-card` can be tracked as a minor future UX enhancement.
+- **Zero Frontend / CSS Regressions:** Zero files under `kanban/web/` are modified. `WorkloadFederationSection` layout, 1-click presets (`GitHub Actions`, `GitLab CI`, `Kubernetes`), modal form controls, table columns, and `useAal2DirtyKeepalive` remain completely intact.
+- **`description` `max_length=2000` Compatibility (`workload_identities.py#L166`, `L243` vs. `McpUnifiedStudio.tsx#L176`, `L190`, `L478-L485`):**
+  - `McpUnifiedStudio.tsx` renders a single-line text input (`#wl-policy-desc`) and sends `description: formDesc.trim() || undefined` on both `POST` and `PATCH` (omitting empty values cleanly).
+  - Normal human policy descriptions fit comfortably within `2000` characters, while oversized payloads fail closed deterministically with RFC 7807 `422` validation errors surfaced via `apiFetch` into `[data-testid="workload-error-banner"]`.
+- **Blank-String & Explicit `null` `PATCH` Guard Compatibility (`workload_identities.py#L179-L202`, `L256-L275`):**
+  - `McpUnifiedStudio.tsx` trims `name`, `issuer`, `client_id`, and `subject_pattern`, defaults `scopes` to omitted (`[]`), sends boolean `is_enabled` on toggle, and never sends explicit JSON `null` on `_NON_NULLABLE_POLICY_FIELDS`.
+- **`?workspace_id=` `CredentialBoundary` & RLS Alignment (`workload_identities.py#L368-L390` vs. `McpUnifiedStudio.tsx#L105-L108`):**
+  - Standard browser UI loads `GET /api/v1/admin/workload-identities` without `?workspace_id=`, resolving `effective_ws` transparently.
+  - Explicit cross-workspace `?workspace_id=` queries enforce `caller.credential_boundary.allows_workspace(workspace_id)` (`403 CREDENTIAL_SCOPE_VIOLATION`) and `SERVER_ADMIN` role (`403 INSUFFICIENT_CAPABILITY`), then rebind `app.workspace_id` via `set_config(..., true)` so authorized `SERVER_ADMIN` cross-workspace queries return accurate rows under `FORCE RLS` instead of empty results.
+- **Non-Blocking UX Note (Pre-Existing, Outside `KAN-655`):** `[data-testid="workload-error-banner"]` renders in the parent section behind the open create/edit modal; mirroring submit errors inside `kb-snippet-modal-card` and adding `maxLength={2000}` on `#wl-policy-desc` can be tracked as minor future UX polish.

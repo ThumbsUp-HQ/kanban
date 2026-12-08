@@ -35,6 +35,11 @@
 		respond 404
 	}
 
+	@internal_routes_norm path_regexp (?i)(^/+|/(\.\.?|%2e(%2e)?)/+)(api/+(v[0-9]+/+)?)*internal($|/|%2f)|^/+api/+(v[0-9]+/+)?internal($|/|%2f)
+	handle @internal_routes_norm {
+		respond 404
+	}
+
 	handle /llms* {
 		reverse_proxy kanban-api:8000 {
 			import strip_internal_headers

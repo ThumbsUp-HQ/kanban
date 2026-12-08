@@ -455,6 +455,66 @@ async def test_sec_auth_001_exploit_and_bypass_closure(  # noqa: PLR0915
     assert r_verify.json()["scopes"] == ["agent:read", "agent:write"]
 
 
+async def _assert_missing_session_factory_and_boundary_guards(
+    app: Any,  # noqa: ANN401
+    server_admin_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    ws_b_id: uuid.UUID,
+    boundary_ok: CredentialBoundary,
+) -> None:
+    """Assert missing session_factory RuntimeErrors and direct boundary violations."""
+    req_no_factory = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/admin/workload-identities",
+            "headers": [],
+            "app": FastAPI(),
+        }
+    )
+    principal_ctx = PrincipalContext(
+        principal_id=server_admin_id,
+        workspace_id=workspace_id,
+        aal_level=2,
+    )
+    with pytest.raises(RuntimeError, match="Session factory is not configured"):
+        await require_workspace_or_server_admin_aal2(req_no_factory, principal_ctx)
+    with pytest.raises(RuntimeError, match="Session factory is not configured"):
+        await require_server_admin_aal2(req_no_factory, principal_ctx)
+    with pytest.raises(RuntimeError, match="No session_factory configured"):
+        await ldap_test_connection(uuid.uuid4(), req_no_factory, principal_ctx)
+
+    fresh_req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/auth/ldap/test/login",
+            "headers": [],
+            "app": FastAPI(),
+        }
+    )
+    assert get_ldap_service(fresh_req) is not None
+
+    req_with_factory = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/admin/workload-identities",
+            "headers": [(b"x-kb-scope-workspace", str(ws_b_id).encode("ascii"))],
+            "app": app,
+        }
+    )
+    principal_bounded = PrincipalContext(
+        principal_id=server_admin_id,
+        workspace_id=workspace_id,
+        aal_level=2,
+        credential_boundary=boundary_ok,
+    )
+    with pytest.raises(ProblemException) as exc_bound:
+        await require_workspace_or_server_admin_aal2(req_with_factory, principal_bounded)
+    assert exc_bound.value.code == "CREDENTIAL_SCOPE_VIOLATION"
+
+
 @pytest.mark.asyncio
 async def test_sec_auth_001_environment_and_mode_compatibility(
     api_env: ApiEnv,
@@ -497,12 +557,13 @@ async def test_sec_auth_001_environment_and_mode_compatibility(
     assert r_srv_ws_b.status_code == 201, r_srv_ws_b.text
     assert r_srv_ws_b.json()["workspace_id"] == str(ws_b_id)
 
-    # SERVER_ADMIN querying ?workspace_id=ws_b_id passes authorization check
+    # SERVER_ADMIN querying ?workspace_id=ws_b_id passes authorization check and returns WS B rows
     r_srv_list_b = await srv_client.get(
         "/api/v1/admin/workload-identities",
         params={"workspace_id": str(ws_b_id)},
     )
     assert r_srv_list_b.status_code == 200
+    assert any(p["id"] == r_srv_ws_b.json()["id"] for p in r_srv_list_b.json())
 
     # 3. Headless admin credential boundary + missing session_factory unit checks
     app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
@@ -524,13 +585,21 @@ async def test_sec_auth_001_environment_and_mode_compatibility(
     r_headless_ok = await api_env.client.get("/api/v1/admin/workload-identities")
     assert r_headless_ok.status_code == 200
 
-    # Headless admin credential targeting out-of-boundary workspace -> 403
+    # Headless admin credential targeting out-of-boundary workspace via header -> 403
     r_headless_oob = await api_env.client.get(
         "/api/v1/admin/workload-identities",
         headers={"X-KB-Scope-Workspace": str(ws_b_id)},
     )
     assert r_headless_oob.status_code == 403
     assert r_headless_oob.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
+
+    # Headless SERVER_ADMIN bounded to api_env.workspace_id targeting ?workspace_id=ws_b_id -> 403
+    r_headless_oob_query = await api_env.client.get(
+        "/api/v1/admin/workload-identities",
+        params={"workspace_id": str(ws_b_id)},
+    )
+    assert r_headless_oob_query.status_code == 403
+    assert r_headless_oob_query.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
 
     # Unknown non-UUID workspace slug falls back to principal.workspace_id cleanly
     r_unknown_slug = await api_env.client.get(
@@ -539,59 +608,9 @@ async def test_sec_auth_001_environment_and_mode_compatibility(
     )
     assert r_unknown_slug.status_code == 200
 
-    # Direct unit test: missing session_factory raises RuntimeError on role-scoped AAL2 guards
-    req_no_factory = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/v1/admin/workload-identities",
-            "headers": [],
-            "app": FastAPI(),
-        }
+    await _assert_missing_session_factory_and_boundary_guards(
+        app, server_admin.id, api_env.workspace_id, ws_b_id, boundary_ok
     )
-    principal_ctx = PrincipalContext(
-        principal_id=server_admin.id,
-        workspace_id=api_env.workspace_id,
-        aal_level=2,
-    )
-    with pytest.raises(RuntimeError, match="Session factory is not configured"):
-        await require_workspace_or_server_admin_aal2(req_no_factory, principal_ctx)
-    with pytest.raises(RuntimeError, match="Session factory is not configured"):
-        await require_server_admin_aal2(req_no_factory, principal_ctx)
-    with pytest.raises(RuntimeError, match="No session_factory configured"):
-        await ldap_test_connection(uuid.uuid4(), req_no_factory, principal_ctx)
-
-    # Construct LdapAuthService from fresh app.state without cached key_material
-    fresh_req = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/v1/auth/ldap/test/login",
-            "headers": [],
-            "app": FastAPI(),
-        }
-    )
-    assert get_ldap_service(fresh_req) is not None
-
-    # Direct unit test: credential boundary violation inside policy helper
-    req_with_factory = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/v1/admin/workload-identities",
-            "headers": [(b"x-kb-scope-workspace", str(ws_b_id).encode("ascii"))],
-            "app": app,
-        }
-    )
-    principal_bounded = PrincipalContext(
-        principal_id=server_admin.id,
-        workspace_id=api_env.workspace_id,
-        aal_level=2,
-        credential_boundary=boundary_ok,
-    )
-    with pytest.raises(ProblemException) as exc_bound:
-        await require_workspace_or_server_admin_aal2(req_with_factory, principal_bounded)
-    assert exc_bound.value.code == "CREDENTIAL_SCOPE_VIOLATION"
 
 
 @pytest.mark.asyncio
@@ -621,6 +640,7 @@ async def test_sec_auth_001_resource_and_boundary_limits(
         _valid_policy_payload(name="   "),
         _valid_policy_payload(client_id="\t  \n"),
         _valid_policy_payload(subject_pattern="   "),
+        _valid_policy_payload(description="x" * 2001),
     ]
     for bad_payload in invalid_payloads:
         resp = await client.post("/api/v1/admin/workload-identities", json=bad_payload)
@@ -650,6 +670,7 @@ async def test_sec_auth_001_resource_and_boundary_limits(
         {"name": "   "},
         {"client_id": " \t "},
         {"subject_pattern": "   "},
+        {"description": "x" * 2001},
         {"name": None},
         {"issuer": None},
         {"client_id": None},

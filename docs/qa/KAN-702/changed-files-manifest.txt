@@ -1,9 +1,9 @@
-9c6ae13ab33b60d1af097d72e3df347dcbc9035a62980d0f700de51beed12547  deploy/caddy/Caddyfile
-5db09ae6b1739fe1627920149d293f593979314abe9e8016b55cf448ca7607a5  tests/deploy/test_sec_infra_003.py
+b45d733ebda34a76ba829aa95207650784e459973bcd9ee5517ad8bd223579b9  deploy/caddy/Caddyfile
+6ec83b567b21856faa37d43f7e7b20aba717531d97a3861374ffa67bad19fb37  tests/deploy/test_sec_infra_003.py
 16fdcfcb99185dddff6dadbe892236f5b5dea6916754703d85677a1be77c9e23  docs/qa/KAN-702/api-specialist-review.md
-f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-702/build-check.txt
-f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-702/build-or-typecheck.txt
-ef1b226454cee52c97e3a01ed380324ad33d6ca698dcc90370bbf6b4f0ba6e16  docs/qa/KAN-702/git-diff.patch
-6f2654e94be21ce34ed70618cc6c8bb4542c961be4f0cd5f72bd9aa1c09a41bc  docs/qa/KAN-702/message-to-reality-checker.md
+2ff009df87f96387e0dae97b36b02efd73ee8a00879f2dd90ab812ea9b06af60  docs/qa/KAN-702/build-check.txt
+240370bbd2b5192b238600cebf2f539b1e2d4c590c1b00acef08de135a1ca2a3  docs/qa/KAN-702/build-or-typecheck.txt
+858fbe9d0d737968d660e033a0c6fe06945a6272f8cfb8b09b8bf31ffbf3d1b6  docs/qa/KAN-702/git-diff.patch
+db8b5ee5ac4022cb8febf7d6b809a86651ca9231c0ca3fecb838147a720efe05  docs/qa/KAN-702/message-to-reality-checker.md
 5f4a9d4badb215b55a0393f37bb0f80648f40b7d36bf6489a38146608221b603  docs/qa/KAN-702/ui-specialist-review.md
-6cb84820e19f47c8c56f14422c8328d22190f7c15d16c57490e6b95cdb925694  docs/qa/KAN-702/unit-test-results.txt
+90fb90b19d0ac7fab82d7093b584a2485f0c3822f181ac5a9d3e0c81fb5c5902  docs/qa/KAN-702/unit-test-results.txt

@@ -1,22 +1,188 @@
 diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
-index 2c0d1abf..4c641187 100644
+index cf1c8277..c10de5f2 100644
 --- a/deploy/caddy/Caddyfile
 +++ b/deploy/caddy/Caddyfile
-@@ -104,11 +104,12 @@
+@@ -1,9 +1,21 @@
+ {
++	admin off
+ 	servers {
+ 		protocols h1 h2 h3
+ 	}
+ }
+ 
++(strip_internal_headers) {
++	header_up -X-Client-Cert-Pem
++	header_up -X-Client-Cert-Der-B64
++	header_up -X-Client-Cert-CN
++	header_up -X-SSL-Client-Cert
++	header_up -X-KB-Service-Principal
++	header_up -X-KB-Internal-Auth
++	header_up -X-KB-Internal-Timestamp
++	header_up -X-KB-Internal-Signature
++}
++
+ {$KB_DOMAIN:localhost} {
+ 	tls {
+ 		protocols tls1.3
+@@ -23,87 +35,52 @@
+ 		respond 404
+ 	}
+ 
++	@internal_routes_norm path_regexp (?i)(^/+|/(\.\.?|%2e(%2e)?)/+)(api/+(v[0-9]+/+)?)*internal($|/|%2f)|^/+api/+(v[0-9]+/+)?internal($|/|%2f)
++	handle @internal_routes_norm {
++		respond 404
++	}
++
+ 	handle /llms* {
+-		reverse_proxy kanban-api:8000
++		reverse_proxy kanban-api:8000 {
++			import strip_internal_headers
++		}
+ 	}
+ 
+ 	handle /.well-known/oauth-* {
+ 		reverse_proxy kanban-api:8000 {
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+ 	handle /.well-known/openid-configuration* {
+ 		reverse_proxy kanban-api:8000 {
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+ 	handle /oauth/* {
+ 		reverse_proxy kanban-api:8000 {
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+ 	handle /api/* {
+ 		reverse_proxy kanban-api:8000 {
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+ 	handle /ws {
+ 		reverse_proxy kanban-api:8000 {
+ 			flush_interval -1
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+ 	handle /sse* {
+ 		reverse_proxy kanban-api:8000 {
+ 			flush_interval -1
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+@@ -111,14 +88,7 @@
+ 	handle @mcp {
+ 		reverse_proxy mcp-server:8000 {
+ 			flush_interval -1
+-			header_up -X-Client-Cert-Pem
+-			header_up -X-Client-Cert-Der-B64
+-			header_up -X-Client-Cert-CN
+-			header_up -X-SSL-Client-Cert
+-			header_up -X-KB-Service-Principal
+-			header_up -X-KB-Internal-Auth
+-			header_up -X-KB-Internal-Timestamp
+-			header_up -X-KB-Internal-Signature
++			import strip_internal_headers
+ 		}
+ 	}
+ 
+@@ -135,24 +105,39 @@
+ 	}
+ }
+ 
+-:8444 {
++{$KB_DOMAIN:localhost}:8444 {
  	tls {
  		protocols tls1.3
  		client_auth {
--			mode require_and_verify
--			# To pin a shared runner root CA bundle at the edge, mount the PEM and uncomment:
--			# trust_pool file {
--			# 	pem_file /etc/caddy/runner-ca.pem
--			# }
+-			mode require
 +			# Zero-touch default uses `require` so per-workspace HKDF runner CAs are
 +			# verified upstream by kanban-api. To enforce a shared root CA at the edge,
 +			# mount deploy/caddy/runner-ca.d/trust_pool.caddy.example as
 +			# /etc/caddy/runner-ca.d/trust_pool.caddy and set KB_RUNNER_TLS_CLIENT_AUTH_MODE=require_and_verify.
 +			mode {$KB_RUNNER_TLS_CLIENT_AUTH_MODE:require}
 +			import {$KB_RUNNER_TLS_TRUST_POOL_GLOB:/etc/caddy/runner-ca.d/*.caddy}
+ 		}
+ 	}
+ 
++	header {
++		Strict-Transport-Security "max-age=63072000; includeSubDomains"
++		X-Content-Type-Options "nosniff"
++		Referrer-Policy "no-referrer"
++		X-Frame-Options "DENY"
++		-Server
++	}
++
+ 	@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*
+ 	handle @runner_ws {
+ 		reverse_proxy kanban-api:8000 {
+ 			flush_interval -1
+-			header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}
+-			header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}
++			header_up -X-Client-Cert-CN
++			header_up -X-SSL-Client-Cert
+ 			header_up -X-KB-Service-Principal
+ 			header_up -X-KB-Internal-Auth
+ 			header_up -X-KB-Internal-Timestamp
+ 			header_up -X-KB-Internal-Signature
++			header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}
++			header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}
  		}
  	}
  
@@ -32,10 +198,10 @@ index 00000000..2b7cba53
 +	pem_file {$KB_RUNNER_CA_PEM:/etc/caddy/runner-ca.pem}
 +}
 diff --git a/kanban/tests/security/test_caddy_and_trusted_proxies.py b/kanban/tests/security/test_caddy_and_trusted_proxies.py
-index 46f19f3f..4c32adf8 100644
+index 080df0ac..4c32adf8 100644
 --- a/kanban/tests/security/test_caddy_and_trusted_proxies.py
 +++ b/kanban/tests/security/test_caddy_and_trusted_proxies.py
-@@ -34,10 +34,15 @@ COMPOSE_PATH = REPO_ROOT / "deploy" / "compose" / "docker-compose.yml"
+@@ -34,25 +34,31 @@ COMPOSE_PATH = REPO_ROOT / "deploy" / "compose" / "docker-compose.yml"
  # ============================================================================
  
  
@@ -50,9 +216,24 @@ index 46f19f3f..4c32adf8 100644
 -    content = CADDYFILE_PATH.read_text(encoding="utf-8")
 +    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
  
-     # Verify hardened case-insensitive path_regexp matcher and early handle block
-     assert "@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)" in content, (
-@@ -53,7 +58,7 @@ def test_caddyfile_blocks_internal_routes_with_404() -> None:
+-    # Verify named matcher and response
+-    matcher_pattern = re.compile(
+-        r"@internal_routes\s+path\s+/internal/\*\s+/api/v1/internal/\*",
+-        re.MULTILINE,
++    # Verify hardened case-insensitive path_regexp matcher and early handle block
++    assert "@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)" in content, (
++        "Missing hardened @internal_routes path_regexp matcher for /internal/*"
+     )
+-    assert matcher_pattern.search(content), "Missing @internal_routes matcher for /internal/*"
+ 
+-    respond_pattern = re.compile(r"respond\s+@internal_routes\s+404", re.MULTILINE)
+-    assert respond_pattern.search(content), "Missing respond @internal_routes 404 directive"
++    respond_pattern = re.compile(
++        r"handle\s+@internal_routes\s*\{\s*respond\s+404\s*\}",
++        re.MULTILINE,
++    )
++    assert respond_pattern.search(content), "Missing handle @internal_routes { respond 404 }"
+ 
  
  def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
      """Action 1: Verify client-supplied internal and cert headers are stripped."""
@@ -61,7 +242,7 @@ index 46f19f3f..4c32adf8 100644
  
      spoofed_headers = [
          "-X-Client-Cert-Pem",
-@@ -74,26 +79,31 @@ def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
+@@ -73,26 +79,31 @@ def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
  
  def test_caddyfile_dedicated_8444_runner_mtls_listener() -> None:
      """Action 2: Verify dedicated :8444 runner mTLS block requiring client auth."""
@@ -101,99 +282,76 @@ index 46f19f3f..4c32adf8 100644
      assert "respond 404" in mtls_block, "Missing respond 404 fallback on :8444 listener"
  
  
-diff --git a/tests/deploy/test_sec_infra_003.py b/tests/deploy/test_sec_infra_003.py
-index 51366b89..29542122 100644
---- a/tests/deploy/test_sec_infra_003.py
-+++ b/tests/deploy/test_sec_infra_003.py
-@@ -154,19 +154,29 @@ def test_sec_infra_003_mtls_port_and_internal_header_stripping_parity() -> None:
-     content = CADDYFILE_PATH.read_text(encoding="utf-8")
- 
-     # :8444 listener only permits @runner_ws and responds 404 everywhere else (incl. /internal*)
--    mtls_section = content.split(":8444 {", maxsplit=1)[1]
-+    public_section, mtls_section = content.split(":8444 {", maxsplit=1)
-     assert "@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*" in mtls_section
-     assert "\trespond 404\n" in mtls_section
- 
-+    snippet_match = re.search(r"\(strip_internal_headers\)\s*\{([^}]*)\}", content)
-+    assert snippet_match is not None, "Missing (strip_internal_headers) snippet definition"
-+    strip_snippet = snippet_match.group(1)
-+
-     for hdr in (
-         "header_up -X-KB-Service-Principal",
-         "header_up -X-KB-Internal-Auth",
-         "header_up -X-KB-Internal-Timestamp",
-         "header_up -X-KB-Internal-Signature",
-     ):
--        assert hdr in content, f"Missing {hdr!r} in (strip_internal_headers)"
-+        assert hdr in strip_snippet, f"Missing {hdr!r} in (strip_internal_headers)"
-         assert hdr in mtls_section, f"Missing {hdr!r} on :8444 reverse_proxy"
--    assert content.count("import strip_internal_headers") >= 8
-+
-+    public_proxy_blocks = re.findall(r"reverse_proxy\s+[^\n{]+\{([^}]*)\}", public_section)
-+    assert len(public_proxy_blocks) >= 8
-+    for idx, proxy_body in enumerate(public_proxy_blocks):
-+        assert "import strip_internal_headers" in proxy_body, (
-+            f"Public reverse_proxy block #{idx + 1} missing `import strip_internal_headers`"
-+        )
- 
- 
- # -----------------------------------------------------------------------------
 diff --git a/tests/deploy/test_sec_infra_004.py b/tests/deploy/test_sec_infra_004.py
-index 02654d91..555e0b14 100644
---- a/tests/deploy/test_sec_infra_004.py
+new file mode 100644
+index 00000000..555e0b14
+--- /dev/null
 +++ b/tests/deploy/test_sec_infra_004.py
-@@ -5,7 +5,9 @@
- Covers CWE-290 closure for Caddy edge perimeter header stripping on /llms*
- and :8444 via (strip_internal_headers), explicit X-Client-Cert-CN and
- X-SSL-Client-Cert stripping on :8444, {$KB_DOMAIN:localhost}:8444 host
--binding + security headers, client_auth mode require_and_verify, and admin off.
+@@ -0,0 +1,252 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression & contract tests for KAN-703 (SEC-INFRA-004).
++
++Covers CWE-290 closure for Caddy edge perimeter header stripping on /llms*
++and :8444 via (strip_internal_headers), explicit X-Client-Cert-CN and
++X-SSL-Client-Cert stripping on :8444, {$KB_DOMAIN:localhost}:8444 host
 +binding + security headers, zero-touch mode {$KB_RUNNER_TLS_CLIENT_AUTH_MODE:require}
 +with {$KB_RUNNER_TLS_TRUST_POOL_GLOB:/etc/caddy/runner-ca.d/*.caddy} drop-in
 +(never naked mode require_and_verify without an active trust_pool), and admin off.
- """
- 
- from __future__ import annotations
-@@ -18,6 +20,9 @@ from kanban.settings import Settings
- 
- REPO_ROOT = Path(__file__).resolve().parents[2]
- CADDYFILE_PATH = REPO_ROOT / "deploy" / "caddy" / "Caddyfile"
++"""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++from kanban.security.headers import build_csp_policy
++from kanban.settings import Settings
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++CADDYFILE_PATH = REPO_ROOT / "deploy" / "caddy" / "Caddyfile"
 +TRUST_POOL_EXAMPLE_PATH = (
 +    REPO_ROOT / "deploy" / "caddy" / "runner-ca.d" / "trust_pool.caddy.example"
 +)
- 
- ALL_EIGHT_STRIPPED_HEADERS: tuple[str, ...] = (
-     "header_up -X-Client-Cert-Pem",
-@@ -31,18 +36,22 @@ ALL_EIGHT_STRIPPED_HEADERS: tuple[str, ...] = (
- )
- 
- 
++
++ALL_EIGHT_STRIPPED_HEADERS: tuple[str, ...] = (
++    "header_up -X-Client-Cert-Pem",
++    "header_up -X-Client-Cert-Der-B64",
++    "header_up -X-Client-Cert-CN",
++    "header_up -X-SSL-Client-Cert",
++    "header_up -X-KB-Service-Principal",
++    "header_up -X-KB-Internal-Auth",
++    "header_up -X-KB-Internal-Timestamp",
++    "header_up -X-KB-Internal-Signature",
++)
++
++
 +def _strip_caddy_comments(text: str) -> str:
 +    """Strip Caddyfile `#` comment lines so commented directives never satisfy assertions."""
 +    return re.sub(r"^\s*#.*$", "", text, flags=re.MULTILINE)
 +
 +
- def _extract_snippet_body(content: str, snippet_name: str) -> str:
-     match = re.search(rf"\({re.escape(snippet_name)}\)\s*\{{([^}}]*)\}}", content, re.DOTALL)
-     assert match is not None, f"Missing snippet ({snippet_name}) in Caddyfile"
-     return match.group(1)
- 
- 
--def _extract_reverse_proxy_blocks(section: str) -> list[str]:
++def _extract_snippet_body(content: str, snippet_name: str) -> str:
++    match = re.search(rf"\({re.escape(snippet_name)}\)\s*\{{([^}}]*)\}}", content, re.DOTALL)
++    assert match is not None, f"Missing snippet ({snippet_name}) in Caddyfile"
++    return match.group(1)
++
++
 +def _extract_brace_blocks(section: str, start_pattern: str) -> list[str]:
-     blocks: list[str] = []
--    for match in re.finditer(r"reverse_proxy\s+\S+\s*\{", section):
--        start = match.end()
++    blocks: list[str] = []
 +    for match in re.finditer(start_pattern, section):
-         depth = 1
--        idx = start
++        depth = 1
 +        idx = match.end()
-         while idx < len(section) and depth > 0:
-             if section[idx] == "{":
-                 depth += 1
-@@ -53,22 +62,34 @@ def _extract_reverse_proxy_blocks(section: str) -> list[str]:
-     return blocks
- 
- 
++        while idx < len(section) and depth > 0:
++            if section[idx] == "{":
++                depth += 1
++            elif section[idx] == "}":
++                depth -= 1
++            idx += 1
++        blocks.append(section[match.start() : idx])
++    return blocks
++
++
 +def _has_naked_require_and_verify(client_auth_block: str) -> bool:
 +    """Return True if active `mode require_and_verify` lacks an active `trust_pool`."""
 +    active = _strip_caddy_comments(client_auth_block)
@@ -204,71 +362,68 @@ index 02654d91..555e0b14 100644
 +    return has_require_and_verify and not has_trust_pool
 +
 +
- # -----------------------------------------------------------------------------
- # Case 1: Authorized Happy-Path Non-Regression (Positive)
- # -----------------------------------------------------------------------------
- def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
--    """Shared strip_internal_headers snippet covers all 8 headers across public blocks."""
--    content = CADDYFILE_PATH.read_text(encoding="utf-8")
++# -----------------------------------------------------------------------------
++# Case 1: Authorized Happy-Path Non-Regression (Positive)
++# -----------------------------------------------------------------------------
++def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
 +    """Shared strip_internal_headers snippet covers all 8 active headers across public blocks."""
 +    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
-     snippet = _extract_snippet_body(content, "strip_internal_headers")
-     for hdr in ALL_EIGHT_STRIPPED_HEADERS:
--        assert hdr in snippet, f"Missing {hdr!r} in (strip_internal_headers)"
++    snippet = _extract_snippet_body(content, "strip_internal_headers")
++    for hdr in ALL_EIGHT_STRIPPED_HEADERS:
 +        assert re.search(rf"^\s*{re.escape(hdr)}\s*$", snippet, re.MULTILINE), (
 +            f"Missing active {hdr!r} in (strip_internal_headers)"
 +        )
- 
-     public_site, mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)
--    public_rp_blocks = _extract_reverse_proxy_blocks(public_site)
++
++    public_site, mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)
 +    public_rp_blocks = _extract_brace_blocks(public_site, r"reverse_proxy\s+\S+\s*\{")
-     assert len(public_rp_blocks) == 8
-     for block in public_rp_blocks:
--        assert "import strip_internal_headers" in block, (
--            f"Public reverse_proxy missing `import strip_internal_headers`: {block}"
++    assert len(public_rp_blocks) == 8
++    for block in public_rp_blocks:
 +        assert re.search(r"^\s*import\s+strip_internal_headers\s*$", block, re.MULTILINE), (
 +            f"Public reverse_proxy missing active `import strip_internal_headers`: {block}"
-         )
- 
-     assert "header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}" in mtls_site
-@@ -84,22 +105,26 @@ def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
- # -----------------------------------------------------------------------------
- def test_sec_infra_004_closes_llms_8444_headers_ca_mode_and_admin_api() -> None:
-     """Verify admin off, /llms* header stripping, and :8444 mTLS/header/CA hardening."""
--    content = CADDYFILE_PATH.read_text(encoding="utf-8")
++        )
++
++    assert "header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}" in mtls_site
++    assert (
++        "header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}"
++        in mtls_site
++    )
++    assert "@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*" in mtls_site
++
++
++# -----------------------------------------------------------------------------
++# Case 2: Exploit / Bypass Closure (SEC-INFRA-004 Negative Security Invariant)
++# -----------------------------------------------------------------------------
++def test_sec_infra_004_closes_llms_8444_headers_ca_mode_and_admin_api() -> None:
++    """Verify admin off, /llms* header stripping, and :8444 mTLS/header/CA hardening."""
 +    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
- 
-     # 1. Global admin off closes 127.0.0.1:2019 Admin API
-     global_block = content.split("(strip_internal_headers)", maxsplit=1)[0]
-     assert re.search(r"^\s*admin\s+off\b", global_block, re.MULTILINE), (
--        "Global Caddy options must include `admin off`"
++
++    # 1. Global admin off closes 127.0.0.1:2019 Admin API
++    global_block = content.split("(strip_internal_headers)", maxsplit=1)[0]
++    assert re.search(r"^\s*admin\s+off\b", global_block, re.MULTILINE), (
 +        "Global Caddy options must include active `admin off`"
-     )
- 
--    # 2. /llms* reverse_proxy MUST sanitize all internal/mTLS headers
++    )
++
 +    # 2. /llms* reverse_proxy MUST actively sanitize all internal/mTLS headers
-     llms_match = re.search(
-         r"handle\s+/llms\*\s*\{(.*?)\n\t\}",
-         content,
-         re.DOTALL,
-     )
-     assert llms_match is not None
--    assert "import strip_internal_headers" in llms_match.group(1)
++    llms_match = re.search(
++        r"handle\s+/llms\*\s*\{(.*?)\n\t\}",
++        content,
++        re.DOTALL,
++    )
++    assert llms_match is not None
 +    assert re.search(
 +        r"^\s*import\s+strip_internal_headers\s*$",
 +        llms_match.group(1),
 +        re.MULTILINE,
 +    )
- 
-     # 3. :8444 listener binds to {$KB_DOMAIN:localhost}:8444 (never wildcard :8444)
-     assert not re.search(r"^\s*:8444\s*\{", content, re.MULTILINE), (
-@@ -109,13 +134,44 @@ def test_sec_infra_004_closes_llms_8444_headers_ca_mode_and_admin_api() -> None:
- 
-     mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)[1]
- 
--    # 4. Enforce require_and_verify (never unverified `mode require` alone)
--    assert re.search(r"mode\s+require_and_verify\b", mtls_site), (
--        ":8444 client_auth must enforce `mode require_and_verify`"
++
++    # 3. :8444 listener binds to {$KB_DOMAIN:localhost}:8444 (never wildcard :8444)
++    assert not re.search(r"^\s*:8444\s*\{", content, re.MULTILINE), (
++        "Unbound `:8444 {` listener must be bound to `{$KB_DOMAIN:localhost}:8444 {`"
++    )
++    assert "{$KB_DOMAIN:localhost}:8444 {" in content
++
++    mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)[1]
++
 +    # 4. Enforce zero-touch mode + optional trust_pool glob; forbid naked require_and_verify
 +    client_auth_blocks = _extract_brace_blocks(mtls_site, r"client_auth\s*\{")
 +    assert len(client_auth_blocks) == 1
@@ -301,40 +456,45 @@ index 02654d91..555e0b14 100644
 +    )
 +    assert "header_up -X-KB-Internal-Auth" not in _strip_caddy_comments(
 +        "# header_up -X-KB-Internal-Auth\n"
-     )
--    assert not re.search(r"mode\s+require\s*$", mtls_site, re.MULTILINE)
- 
-     # 5. Explicitly strip spoofable CN, SSL-Client-Cert, and KB internal headers on :8444
++    )
++
++    # 5. Explicitly strip spoofable CN, SSL-Client-Cert, and KB internal headers on :8444
 +    mtls_rp_blocks = _extract_brace_blocks(mtls_site, r"reverse_proxy\s+\S+\s*\{")
 +    assert len(mtls_rp_blocks) == 1
 +    mtls_rp = mtls_rp_blocks[0]
-     for hdr in (
-         "header_up -X-Client-Cert-CN",
-         "header_up -X-SSL-Client-Cert",
-@@ -124,7 +180,9 @@ def test_sec_infra_004_closes_llms_8444_headers_ca_mode_and_admin_api() -> None:
-         "header_up -X-KB-Internal-Timestamp",
-         "header_up -X-KB-Internal-Signature",
-     ):
--        assert hdr in mtls_site, f":8444 reverse_proxy missing {hdr!r}"
++    for hdr in (
++        "header_up -X-Client-Cert-CN",
++        "header_up -X-SSL-Client-Cert",
++        "header_up -X-KB-Service-Principal",
++        "header_up -X-KB-Internal-Auth",
++        "header_up -X-KB-Internal-Timestamp",
++        "header_up -X-KB-Internal-Signature",
++    ):
 +        assert re.search(rf"^\s*{re.escape(hdr)}\s*$", mtls_rp, re.MULTILINE), (
 +            f":8444 reverse_proxy missing active {hdr!r}"
 +        )
- 
-     # 6. Security headers (-Server, HSTS, nosniff, Referrer-Policy, X-Frame-Options) on :8444
-     for sec_hdr in (
-@@ -141,13 +199,21 @@ def test_sec_infra_004_closes_llms_8444_headers_ca_mode_and_admin_api() -> None:
- # Case 3: Environment & Mode Compatibility Parity
- # -----------------------------------------------------------------------------
- def test_sec_infra_004_domain_templating_tls13_and_csp_parity() -> None:
--    """Domain templating, TLS 1.3, CSP parity, and trust_pool guidance remain intact."""
--    content = CADDYFILE_PATH.read_text(encoding="utf-8")
++
++    # 6. Security headers (-Server, HSTS, nosniff, Referrer-Policy, X-Frame-Options) on :8444
++    for sec_hdr in (
++        'Strict-Transport-Security "max-age=63072000; includeSubDomains"',
++        'X-Content-Type-Options "nosniff"',
++        'Referrer-Policy "no-referrer"',
++        'X-Frame-Options "DENY"',
++        "-Server",
++    ):
++        assert sec_hdr in mtls_site, f":8444 site block missing security header {sec_hdr!r}"
++
++
++# -----------------------------------------------------------------------------
++# Case 3: Environment & Mode Compatibility Parity
++# -----------------------------------------------------------------------------
++def test_sec_infra_004_domain_templating_tls13_and_csp_parity() -> None:
 +    """Domain templating, TLS 1.3, CSP parity, and shared-CA trust_pool example stay intact."""
 +    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
- 
-     assert content.count("protocols tls1.3") == 2
-     assert "{$KB_DOMAIN:localhost} {" in content
-     assert "{$KB_DOMAIN:localhost}:8444 {" in content
--    assert "trust_pool" in content
++
++    assert content.count("protocols tls1.3") == 2
++    assert "{$KB_DOMAIN:localhost} {" in content
++    assert "{$KB_DOMAIN:localhost}:8444 {" in content
 +
 +    assert TRUST_POOL_EXAMPLE_PATH.is_file(), f"Missing {TRUST_POOL_EXAMPLE_PATH}"
 +    trust_pool_active = _strip_caddy_comments(TRUST_POOL_EXAMPLE_PATH.read_text(encoding="utf-8"))
@@ -344,32 +504,23 @@ index 02654d91..555e0b14 100644
 +        trust_pool_active,
 +        re.MULTILINE,
 +    )
- 
-     csp_match = re.search(r'Content-Security-Policy\s+"([^"]+)"', content)
-     assert csp_match is not None
-@@ -159,22 +225,27 @@ def test_sec_infra_004_domain_templating_tls13_and_csp_parity() -> None:
- # Case 4: Resource, Concurrency & Boundary Limits
- # -----------------------------------------------------------------------------
- def test_sec_infra_004_every_reverse_proxy_audited_and_streaming_preserved() -> None:
--    """Every reverse_proxy block in Caddyfile strips headers and keeps streaming flush."""
--    content = CADDYFILE_PATH.read_text(encoding="utf-8")
--    all_rp_blocks = _extract_reverse_proxy_blocks(content)
++
++    csp_match = re.search(r'Content-Security-Policy\s+"([^"]+)"', content)
++    assert csp_match is not None
++    expected_csp = build_csp_policy(Settings(public_origin="https://localhost"))
++    assert csp_match.group(1).replace("{$KB_DOMAIN:localhost}", "localhost") == expected_csp
++
++
++# -----------------------------------------------------------------------------
++# Case 4: Resource, Concurrency & Boundary Limits
++# -----------------------------------------------------------------------------
++def test_sec_infra_004_every_reverse_proxy_audited_and_streaming_preserved() -> None:
 +    """Every active reverse_proxy block in Caddyfile strips headers and keeps streaming flush."""
 +    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
 +    all_rp_blocks = _extract_brace_blocks(content, r"reverse_proxy\s+\S+\s*\{")
-     assert len(all_rp_blocks) == 9
- 
-     for block in all_rp_blocks:
--        has_snippet = "import strip_internal_headers" in block
--        has_explicit_mtls = (
--            "header_up -X-Client-Cert-CN" in block
--            and "header_up -X-SSL-Client-Cert" in block
--            and "header_up -X-KB-Service-Principal" in block
--            and "header_up -X-KB-Internal-Auth" in block
--            and "header_up -X-KB-Internal-Timestamp" in block
--            and "header_up -X-KB-Internal-Signature" in block
--            and "header_up X-Client-Cert-Pem" in block
--            and "header_up X-Client-Cert-Der-B64" in block
++    assert len(all_rp_blocks) == 9
++
++    for block in all_rp_blocks:
 +        has_snippet = bool(
 +            re.search(r"^\s*import\s+strip_internal_headers\s*$", block, re.MULTILINE)
 +        )
@@ -385,6 +536,7 @@ index 02654d91..555e0b14 100644
 +                "header_up X-Client-Cert-Pem",
 +                "header_up X-Client-Cert-Der-B64",
 +            )
-         )
-         assert has_snippet or has_explicit_mtls, f"Unsanitized reverse_proxy block: {block}"
- 
++        )
++        assert has_snippet or has_explicit_mtls, f"Unsanitized reverse_proxy block: {block}"
++
++    assert content.count("flush_interval -1") == 4

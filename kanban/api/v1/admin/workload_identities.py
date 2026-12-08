@@ -163,7 +163,7 @@ class WorkloadPolicyCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
     issuer: str = Field(min_length=1, max_length=500)
     client_id: str = Field(min_length=1, max_length=255)
     subject_pattern: str = Field(min_length=1, max_length=500)
@@ -240,7 +240,7 @@ class WorkloadPolicyUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
     issuer: str | None = Field(default=None, min_length=1, max_length=500)
     client_id: str | None = Field(default=None, min_length=1, max_length=255)
     subject_pattern: str | None = Field(default=None, min_length=1, max_length=500)
@@ -365,16 +365,27 @@ async def list_workload_policies(
 ) -> list[WorkloadPolicyResponse]:
     """Retrieve workload federation policies visible to administrator."""
     effective_ws = await _resolve_effective_workspace_id(session, caller)
-    if (
-        workspace_id is not None
-        and workspace_id != effective_ws
-        and not await _caller_is_server_admin(session)
-    ):
-        raise ProblemException(
-            code="INSUFFICIENT_CAPABILITY",
-            status=403,
-            title="Insufficient Capability",
-            detail="Operation requires SERVER_ADMIN role to query another workspace.",
+    if workspace_id is not None and workspace_id != effective_ws:
+        if (
+            caller.credential_boundary is not None
+            and not caller.credential_boundary.allows_workspace(workspace_id)
+        ):
+            raise ProblemException(
+                code="CREDENTIAL_SCOPE_VIOLATION",
+                status=403,
+                title="Credential Scope Violation",
+                detail="Credential boundary does not allow target workspace.",
+            )
+        if not await _caller_is_server_admin(session):
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Insufficient Capability",
+                detail="Operation requires SERVER_ADMIN role to query another workspace.",
+            )
+        await session.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": str(workspace_id)},
         )
 
     ws = workspace_id or effective_ws

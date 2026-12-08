@@ -22,6 +22,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +45,13 @@ from deploy.standalone.storage_probe import (
     write_standalone_status,
 )
 from kanban.ops.backup_crypto import KeySource, PassphraseKeySource, RawKeySource
-from kanban.ops.backup_service import create_backup, restore_backup
+from kanban.ops.backup_service import (
+    _restore_attachments,
+    _restore_secrets,
+    _unpack_archive_for_restore,
+    create_backup,
+    restore_backup,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -409,9 +416,12 @@ OPS_SOCKET_MODE: int = 0o660
 _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
     {"backup_dir", "keyring_path", "attachments_dir"}
 )
+_ENV_LOCK = threading.Lock()
 
 
-def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+def _resolve_validated_restore_params(
+    req: dict[str, Any],
+) -> tuple[Path, Path, Path, KeySource]:
     from kanban.storage_contracts import (  # noqa: PLC0415
         resolve_attachments_dir,
         resolve_keyring_path,
@@ -444,19 +454,50 @@ def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
         keyring = load_or_create_keyring(keyring_path)
         key_source = RawKeySource(keyring.master_kek)
 
+    return archive_path, keyring_path, attachments_dir, key_source
+
+
+def _chown_attachments_tree(attachments_dir: Path) -> None:
+    if attachments_dir.is_dir():
+        with contextlib.suppress(OSError):
+            for item in [attachments_dir, *attachments_dir.rglob("*")]:
+                if not item.is_symlink():
+                    os.chown(item, 65532, 65532)
+
+
+def _restore_files_as_root(req: dict[str, Any]) -> tuple[bool, int]:
+    """Restore root-owned keyring secrets and 65532-owned attachments in PID-1 (UID 0)."""
+    archive_path, keyring_path, attachments_dir, key_source = _resolve_validated_restore_params(req)
+    with tempfile.TemporaryDirectory(prefix="kb_restore_root_") as tmp_dir_str:
+        tmp_dir = Path(tmp_dir_str)
+        tmp_dir.chmod(0o700)
+        extract_dir, _manifest = _unpack_archive_for_restore(archive_path, key_source, tmp_dir)
+        secrets_restored = _restore_secrets(extract_dir, keyring_path)
+        if secrets_restored and os.geteuid() == 0:
+            with contextlib.suppress(OSError):
+                os.chown(keyring_path.parent, 0, 0)
+                keyring_path.parent.chmod(0o700)
+                os.chown(keyring_path, 0, 0)
+                keyring_path.chmod(0o600)
+        att_restored = _restore_attachments(extract_dir, attachments_dir)
+        _chown_attachments_tree(attachments_dir)
+    return secrets_restored, att_restored
+
+
+def _op_restore_backup(req: dict[str, Any], run_dir: str) -> dict[str, Any]:
+    archive_path, keyring_path, attachments_dir, key_source = _resolve_validated_restore_params(req)
+    db_only = bool(req.get("_db_only"))
     target_db_url = f"postgresql+asyncpg://postgres@/kanban?host={run_dir}"
     restore_report = restore_backup(
         archive_path=archive_path,
         target_db_url=target_db_url,
         key_source=key_source,
         confirm_overwrite=req.get("confirm_overwrite", True),
-        target_keyring_path=keyring_path,
-        restore_attachments_dir=attachments_dir,
+        target_keyring_path=None if db_only else keyring_path,
+        restore_attachments_dir=None if db_only else attachments_dir,
     )
-    if attachments_dir.is_dir():
-        with contextlib.suppress(OSError):
-            for item in [attachments_dir, *attachments_dir.rglob("*")]:
-                os.chown(item, 65532, 65532)
+    if not db_only:
+        _chown_attachments_tree(attachments_dir)
     raw_att_restored = getattr(restore_report, "attachments_restored", 0)
     att_restored = raw_att_restored if isinstance(raw_att_restored, int) else 0
     raw_sec_restored = getattr(restore_report, "secrets_restored", False)
@@ -734,6 +775,7 @@ class OpsSocketServer:
                 msg = f"Untrusted path parameter not permitted on ops socket: {bad_key}"
                 raise ValueError(msg)
 
+        req.pop("_db_only", None)
         req["run_dir"] = self.run_dir
         if self.keyring:
             if "raw_key_b64" not in req and not req.get("passphrase"):
@@ -742,7 +784,22 @@ class OpsSocketServer:
                 req["db_password"] = self.keyring.kanban_app_password_str
         return json.dumps(req)
 
+    def _worker_secrets_env(self) -> dict[str, str]:
+        secrets_env: dict[str, str] = {}
+        if self.keyring is not None:
+            kek_b64 = getattr(self.keyring, "master_kek_b64", None)
+            pepper_b64 = getattr(self.keyring, "auth_pepper_b64", None)
+            if isinstance(kek_b64, str) and kek_b64:
+                secrets_env["KB_MASTER_KEK_B64"] = kek_b64
+            if isinstance(pepper_b64, str) and pepper_b64:
+                secrets_env["KB_AUTH_PEPPER_B64"] = pepper_b64
+        return secrets_env
+
     def _dispatch_privileged_op(self, req_json_str: str) -> str:
+        req_obj: dict[str, Any] = json.loads(req_json_str)
+        op_name = req_obj.get("op")
+        secrets_env = self._worker_secrets_env()
+
         if os.geteuid() == 0:
             python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
             cmd = [
@@ -754,11 +811,20 @@ class OpsSocketServer:
                     "sys.exit(execute_privileged_op())"
                 ),
             ]
+            pg_payload = req_json_str
+            if op_name == "restore_backup":
+                pg_req = dict(req_obj)
+                pg_req["_db_only"] = True
+                pg_payload = json.dumps(pg_req)
+
+            worker_env = dict(os.environ)
+            worker_env.update(secrets_env)
             proc = run_as_postgres(
                 cmd,
                 timeout=300.0,
                 check=False,
-                input_data=req_json_str,
+                env=worker_env,
+                input_data=pg_payload,
             )
             raw_stdout: str | bytes = proc.stdout or ""
             out_text = (
@@ -774,16 +840,39 @@ class OpsSocketServer:
                     else str(raw_stderr).strip()
                 ) or "Empty response from privileged op"
                 return json.dumps({"status": "error", "message": err_msg})
+
+            if op_name == "restore_backup":
+                out_obj = json.loads(out_text)
+                if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
+                    secrets_restored, att_restored = _restore_files_as_root(req_obj)
+                    report = out_obj.setdefault("report", {})
+                    if isinstance(report, dict):
+                        report["secrets_restored"] = secrets_restored
+                        report["attachments_restored"] = att_restored
+                    if secrets_restored:
+                        from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
+
+                        with contextlib.suppress(KeyringError, OSError):
+                            self.keyring = load_or_create_keyring(resolve_keyring_path())
+                    return json.dumps(out_obj)
             return out_text
 
-        old_stdout = sys.stdout
-        try:
-            buf = io.StringIO()
-            sys.stdout = buf
-            execute_privileged_op(req_json_str)
-            return buf.getvalue().strip()
-        finally:
-            sys.stdout = old_stdout
+        with _ENV_LOCK:
+            prev_env = {k: os.environ.get(k) for k in secrets_env}
+            os.environ.update(secrets_env)
+            old_stdout = sys.stdout
+            try:
+                buf = io.StringIO()
+                sys.stdout = buf
+                execute_privileged_op(req_json_str)
+                return buf.getvalue().strip()
+            finally:
+                sys.stdout = old_stdout
+                for k, prev_val in prev_env.items():
+                    if prev_val is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = prev_val
 
     def _handle_client(self, conn: socket.socket) -> None:
         with conn:
@@ -937,14 +1026,21 @@ def build_child_env(
     return env
 
 
-def ensure_attachments_dir(data_dir: Path) -> Path:
-    """Ensure attachments directory exists with 65532:65532 ownership and 0750 permissions."""
+def _resolve_attachments_dir_for_init(data_dir: Path) -> Path:
     raw_override = (
         os.environ.get("KANBAN_ATTACHMENT_DIR")
         or os.environ.get("KANBAN_ATTACHMENTS_DIR")
         or os.environ.get("KB_ATTACHMENT_DIR")
     )
-    attachments_dir = Path(raw_override) if raw_override else (data_dir / "attachments")
+    return Path(raw_override) if raw_override else (data_dir / "attachments")
+
+
+def ensure_attachments_dir(data_dir: Path) -> Path:
+    """Ensure attachments directory exists with 65532:65532 ownership and 0750 permissions."""
+    attachments_dir = _resolve_attachments_dir_for_init(data_dir)
+    if attachments_dir.is_symlink():
+        msg = f"Attachments directory {attachments_dir} must not be a symlink"
+        raise OSError(msg)
     attachments_dir.mkdir(parents=True, exist_ok=True)
     if os.getuid() == 0:
         try:
@@ -1030,7 +1126,119 @@ def _compute_migrations_digest() -> str:
     return ""
 
 
-def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR0915
+def _verify_root_dir_hardened(dir_path: Path, *, is_secrets: bool) -> bool:
+    """Verify 0:0 ownership and non-65532-writable mode when running as effective root."""
+    if os.geteuid() != 0:
+        return True
+    st = dir_path.lstat()
+    mode = stat.S_IMODE(st.st_mode)
+    if (
+        stat.S_ISLNK(st.st_mode)
+        or not stat.S_ISDIR(st.st_mode)
+        or st.st_uid != 0
+        or st.st_gid != 0
+        or (mode & 0o022) != 0
+        or (is_secrets and (mode & 0o077) != 0)
+    ):
+        sys.stderr.write(
+            f"❌ KEYRING_INVALID: Directory {dir_path} failed 0:0 non-65532-writable check\n"
+        )
+        return False
+    return True
+
+
+def _harden_app_owned_dirs(
+    data_dir: Path,
+    backups_dir: Path,
+    git_mirrors_dir: Path,
+    imports_dir: Path,
+    run_kanban_dir: Path,
+) -> None:
+    """Apply 65532:65532 ownership and modes on app-writable standalone directories."""
+    try:
+        for app_dir, app_mode in (
+            (backups_dir, 0o775),
+            (git_mirrors_dir, 0o750),
+            (imports_dir, 0o750),
+        ):
+            shutil.chown(str(app_dir), user=65532, group=65532)
+            app_dir.chmod(app_mode)
+        schedule_file = data_dir / "backup_schedule.json"
+        if not schedule_file.exists() and not schedule_file.is_symlink():
+            sched_fd = os.open(
+                str(schedule_file),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o640,
+            )
+            try:
+                os.write(sched_fd, b"{}\n")
+            finally:
+                os.close(sched_fd)
+        if schedule_file.is_file() and not schedule_file.is_symlink():
+            shutil.chown(str(schedule_file), user=65532, group=65532)
+            schedule_file.chmod(0o640)
+        if run_kanban_dir.is_dir() and not run_kanban_dir.is_symlink():
+            shutil.chown(str(run_kanban_dir), user=65532, group=65532)
+            run_kanban_dir.chmod(0o775)
+    except OSError as exc:
+        log_phase("init_dirs", f"Warning: chown failed: {exc}")
+
+
+def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool:
+    """Create and harden standalone data, secrets, and runtime directories; False on error."""
+    backups_dir = data_dir / "backups"
+    git_mirrors_dir = data_dir / "git-mirrors"
+    imports_dir = data_dir / "imports"
+    attachments_dir = _resolve_attachments_dir_for_init(data_dir)
+    run_kanban_dir = Path("/run/kanban")
+    secrets_dir = data_dir / "secrets"
+
+    for candidate in (
+        data_dir,
+        backups_dir,
+        git_mirrors_dir,
+        imports_dir,
+        attachments_dir,
+        run_kanban_dir,
+        secrets_dir,
+        keyring_path.parent,
+        keyring_path,
+    ):
+        if candidate.is_symlink():
+            sys.stderr.write(f"❌ KEYRING_INVALID: Path {candidate} must not be a symlink\n")
+            return False
+
+    for d in (data_dir, backups_dir, git_mirrors_dir, imports_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ensure_attachments_dir(data_dir)
+    try:
+        run_kanban_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
+
+    if os.getuid() != 0:
+        return True
+
+    # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
+    # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
+    for crit_dir, crit_mode in ((data_dir, 0o755), (secrets_dir, 0o700)):
+        try:
+            shutil.chown(str(crit_dir), user=0, group=0)
+        except OSError as exc:
+            log_phase("init_dirs", f"Warning: chown failed: {exc}")
+        try:
+            crit_dir.chmod(crit_mode)
+        except OSError as exc:
+            log_phase("init_dirs", f"Warning: chmod failed: {exc}")
+        if not _verify_root_dir_hardened(crit_dir, is_secrets=(crit_dir == secrets_dir)):
+            return False
+
+    _harden_app_owned_dirs(data_dir, backups_dir, git_mirrors_dir, imports_dir, run_kanban_dir)
+    return True
+
+
+def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
     """Coordinate standalone single-container startup."""
     # 1. Mode selection
     database_url = os.environ.get("DATABASE_URL")
@@ -1058,74 +1266,13 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0912, PLR
     run_dir = os.environ.get("KB_RUN_DIR", DEFAULT_RUN_DIR)
     alembic_ini = Path(os.environ.get("KB_ALEMBIC_INI", str(DEFAULT_ALEMBIC_INI)))
 
-    # Ensure data, backups, git-mirrors, imports, and attachments directories exist
     data_dir = pgdata.parent
-    data_dir.mkdir(parents=True, exist_ok=True)
-    backups_dir = data_dir / "backups"
-    backups_dir.mkdir(parents=True, exist_ok=True)
-    git_mirrors_dir = data_dir / "git-mirrors"
-    git_mirrors_dir.mkdir(parents=True, exist_ok=True)
-    imports_dir = data_dir / "imports"
-    imports_dir.mkdir(parents=True, exist_ok=True)
-    ensure_attachments_dir(data_dir)
-    run_kanban_dir = Path("/run/kanban")
-    try:
-        run_kanban_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        log_phase("init_dirs", f"Warning: mkdir /run/kanban failed: {exc}")
-
-    secrets_dir = data_dir / "secrets"
-    if secrets_dir.is_symlink():
-        sys.stderr.write(
-            f"❌ KEYRING_INVALID: Keyring parent directory {secrets_dir} must not be a symlink\n"
-        )
-        return 78
-    secrets_dir.mkdir(parents=True, exist_ok=True)
-
-    if os.getuid() == 0:
-        try:
-            # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
-            # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
-            shutil.chown(str(data_dir), user=0, group=0)
-            shutil.chown(str(secrets_dir), user=0, group=0)
-            shutil.chown(str(backups_dir), user=65532, group=65532)
-            shutil.chown(str(git_mirrors_dir), user=65532, group=65532)
-            shutil.chown(str(imports_dir), user=65532, group=65532)
-            data_dir.chmod(0o755)
-            secrets_dir.chmod(0o700)
-            backups_dir.chmod(0o775)
-            git_mirrors_dir.chmod(0o750)
-            imports_dir.chmod(0o750)
-            schedule_file = data_dir / "backup_schedule.json"
-            if not schedule_file.exists() and not schedule_file.is_symlink():
-                sched_fd = os.open(
-                    str(schedule_file),
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                    0o640,
-                )
-                try:
-                    os.write(sched_fd, b"{}\n")
-                finally:
-                    os.close(sched_fd)
-            if schedule_file.is_file() and not schedule_file.is_symlink():
-                shutil.chown(str(schedule_file), user=65532, group=65532)
-                schedule_file.chmod(0o640)
-            if run_kanban_dir.is_dir():
-                shutil.chown(str(run_kanban_dir), user=65532, group=65532)
-                run_kanban_dir.chmod(0o775)
-        except OSError as exc:
-            log_phase("init_dirs", f"Warning: chown failed: {exc}")
-
     keyring_path = Path(
         os.environ.get("KANBAN_KEYRING_FILE")
         or os.environ.get("KB_KEYRING_PATH")
-        or str(pgdata.parent / "secrets" / "keyring.json")
+        or str(data_dir / "secrets" / "keyring.json")
     )
-    if keyring_path.parent.is_symlink():
-        sys.stderr.write(
-            f"❌ KEYRING_INVALID: Keyring parent directory {keyring_path.parent} "
-            "must not be a symlink\n"
-        )
+    if not _init_and_harden_standalone_dirs(data_dir, keyring_path):
         return 78
 
     current_digest = _compute_migrations_digest()

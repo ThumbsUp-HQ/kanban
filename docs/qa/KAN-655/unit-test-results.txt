@@ -1,10 +1,22 @@
-=== KAN-655 Workload Identity, AAL2 Policy & LDAP Admin Auth Tests (-q -W error) ===
-.........................                                                [100%]
-25 passed in 36.55s
+=== KAN-655 Strict -W error API & Security Suite ===
+$ docker run --rm -v "$(pwd):/workspace" -v /tmp/kb-pgsock:/tmp/kb-pgsock -e KB_TEST_DB_PREFIX=kanban_test_kan655 -w /workspace kanban-ci-base:9c7b9991851b546f /opt/ci-venv/bin/pytest -q -W error kanban/tests/api/test_sec_auth_001.py kanban/tests/api/test_sec_auth_007.py kanban/tests/security/test_admin_routes_protected.py
+..........                                                               [100%]
+10 passed in 7.72s
+
+=== KAN-655 Full Workload Identity, AAL2 Policy & LDAP Admin Auth Coverage Suite ===
+$ docker run --rm -v "$(pwd):/workspace" -v /tmp/kb-pgsock:/tmp/kb-pgsock -e KB_TEST_DB_PREFIX=kanban_test_kan655 -w /workspace kanban-ci-base:9c7b9991851b546f /bin/bash -lc '/opt/ci-venv/bin/coverage run --branch -m pytest -q -W error -W "ignore:Setting per-request cookies=<...> is being deprecated:DeprecationWarning" kanban/tests/api/test_sec_auth_001.py kanban/tests/api/test_sec_auth_007.py kanban/tests/auth/ kanban/tests/security/test_admin_routes_protected.py && /opt/ci-venv/bin/coverage report -m --include="kanban/api/v1/admin/workload_identities.py,kanban/auth/ldap/router.py,kanban/auth/mfa/policy.py"'
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 77%]
+........................................................................ [ 96%]
+.............                                                            [100%]
+373 passed in 127.08s (0:02:07)
 Name                                         Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------------------
-kanban/api/v1/admin/workload_identities.py     263      3     40      0    99%   70-72
-kanban/auth/mfa/policy.py                      183      1     82      7    97%   62->64, 145->229, 185->187, 188->229, 209, 211->229, 401->403
+kanban/api/v1/admin/workload_identities.py     267      3     44      0    99%   70-72
+kanban/auth/ldap/router.py                     166      0     42      2    99%   93->95, 306->327
+kanban/auth/mfa/policy.py                      183      1     82      5    98%   185->187, 188->229, 209, 211->229, 401->403
 ----------------------------------------------------------------------------------------
-TOTAL                                          446      4    122      7    98%
+TOTAL                                          616      4    168      7    99%
 EXIT_CODE=0
