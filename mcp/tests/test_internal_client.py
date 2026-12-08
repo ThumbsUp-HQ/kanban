@@ -62,7 +62,7 @@ async def test_case_5_upstream_problem_status_mapping() -> None:
         with pytest.raises(KbMcpError) as exc_info:
             await client.request(
                 "GET",
-                "/api/test",
+                "/api/v1/test",
                 subject_token="kb_usr_12345",  # noqa: S106
                 mcp_session_id="sess_abcde",
             )
@@ -112,7 +112,7 @@ async def test_case_5_oversized_response_stream_aborts() -> None:
     client = KanbanApiClient(settings, transport=transport)
 
     with pytest.raises(KbMcpError) as exc_info:
-        await client.request("GET", "/api/big-stream")
+        await client.request("GET", "/api/v1/big-stream")
 
     assert exc_info.value.code == McpErrorCode.UPSTREAM_ERROR
     assert "exceeds limit" in exc_info.value.message
@@ -124,9 +124,9 @@ async def test_successful_request_and_context_manager() -> None:
     """Verify successful response parsing and async context manager support."""
 
     def _ok_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/json":
+        if request.url.path == "/api/v1/json":
             return httpx.Response(200, json={"status": "ok", "items": [1, 2, 3]})
-        if request.url.path == "/api/empty":
+        if request.url.path == "/api/v1/empty":
             return httpx.Response(204)
         return httpx.Response(200, text="plain string text")
 
@@ -135,15 +135,15 @@ async def test_successful_request_and_context_manager() -> None:
 
     async with KanbanApiClient(settings, transport=transport) as client:
         # JSON response
-        data = await client.request("GET", "/api/json")
+        data = await client.request("GET", "/api/v1/json")
         assert data == {"status": "ok", "items": [1, 2, 3]}
 
         # Empty 204
-        empty = await client.request("GET", "/api/empty")
+        empty = await client.request("GET", "/api/v1/empty")
         assert empty is None
 
         # Text response
-        text_resp = await client.request("GET", "/api/text")
+        text_resp = await client.request("GET", "/api/v1/text")
         assert text_resp == "plain string text"
 
 
@@ -160,7 +160,7 @@ async def test_network_transport_error_maps_to_upstream_unavailable() -> None:
     client = KanbanApiClient(settings, transport=transport)
 
     with pytest.raises(KbMcpError) as exc_info:
-        await client.request("GET", "/api/down")
+        await client.request("GET", "/api/v1/down")
 
     assert exc_info.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
     assert "Upstream communication failure" in exc_info.value.message
@@ -220,11 +220,11 @@ async def test_upstream_fallback_error_mapping() -> None:
     """Verify non-standard HTTP 400 and unparseable body fallback to UPSTREAM_ERROR."""
 
     def _bad_body_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/not-json":
+        if request.url.path == "/api/v1/not-json":
             return httpx.Response(404, content=b"Raw text 404")
-        if request.url.path == "/api/empty-503":
+        if request.url.path == "/api/v1/empty-503":
             return httpx.Response(503, content=b"")
-        if request.url.path == "/api/json-list":
+        if request.url.path == "/api/v1/json-list":
             return httpx.Response(400, content=b"[1, 2, 3]")
         return httpx.Response(400, content=b"{not valid json")
 
@@ -233,24 +233,24 @@ async def test_upstream_fallback_error_mapping() -> None:
     async with KanbanApiClient(settings, transport=transport) as client:
         # Non-JSON 404
         with pytest.raises(KbMcpError) as exc_404:
-            await client.request("GET", "/api/not-json")
+            await client.request("GET", "/api/v1/not-json")
         assert exc_404.value.code == McpErrorCode.NOT_FOUND
         assert "404" in exc_404.value.message
 
         # Empty 503
         with pytest.raises(KbMcpError) as exc_503:
-            await client.request("GET", "/api/empty-503")
+            await client.request("GET", "/api/v1/empty-503")
         assert exc_503.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
         assert "503" in exc_503.value.message
 
         # JSON list 400
         with pytest.raises(KbMcpError) as exc_list:
-            await client.request("GET", "/api/json-list")
+            await client.request("GET", "/api/v1/json-list")
         assert exc_list.value.code == McpErrorCode.UPSTREAM_ERROR
 
         # Fallback 400
         with pytest.raises(KbMcpError) as exc_400:
-            await client.request("GET", "/api/fallback-400")
+            await client.request("GET", "/api/v1/fallback-400")
         assert exc_400.value.code == McpErrorCode.UPSTREAM_ERROR
         assert "400" in exc_400.value.message
 
@@ -261,5 +261,5 @@ async def test_upstream_fallback_error_mapping() -> None:
     )
     async with KanbanApiClient(mtls_settings, transport=transport) as mtls_client:
         with pytest.raises(KbMcpError) as exc_mtls:
-            await mtls_client.request("GET", "/api/empty-503")
+            await mtls_client.request("GET", "/api/v1/empty-503")
         assert exc_mtls.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE

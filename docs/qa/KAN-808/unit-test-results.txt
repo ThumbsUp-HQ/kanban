@@ -1,189 +1,62 @@
-=== 1. Feature & Security Tests (test_sec_mcp_001.py + test_admin_acl.py + test_internal_route_isolation.py, -n 4 -q -W error) ===
+=== 1. Feature & Security Tests (test_sec_mcp_001.py + test_kan808_coverage.py + test_internal_client.py + test_ephemeral_auth.py + test_admin_acl.py + test_internal_route_isolation.py + test_ephemeral_mcp_tokens.py, -n 4 -q -W error) ===
 bringing up nodes...
 bringing up nodes...
 
-........................                                                 [100%]
-24 passed in 7.00s
+........................................................................ [100%]
+72 passed in 7.06s
 
-=== 2. Full MCP Suite + test_admin_acl.py + test_internal_route_isolation.py + Coverage (-n 4 -q -W error) ===
+=== 2. Full MCP Suite + ACL + Internal Route Isolation + Ephemeral MCP Tokens (-n 4 -q -W error) ===
 bringing up nodes...
 bringing up nodes...
 
-........................................................................ [ 13%]
-........................................................................ [ 26%]
-........................................................................ [ 40%]
-........................................................................ [ 53%]
-........................................................................ [ 66%]
-........................................................................ [ 80%]
-........................................................................ [ 93%]
-....................................                                     [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.16-final-0 _______________
+........................................................................ [ 12%]
+........................................................................ [ 25%]
+........................................................................ [ 38%]
+........................................................................ [ 51%]
+........................................................................ [ 64%]
+........................................................................ [ 77%]
+........................................................................ [ 90%]
+........................................................                 [100%]
+560 passed in 64.54s (0:01:04)
 
-Name                                                       Stmts   Miss Branch BrPart  Cover   Missing
-------------------------------------------------------------------------------------------------------
-kanban/api/internal/__init__.py                                1      0      0      0   100%
-kanban/api/internal/gate_worker.py                           271    148     58      0    37%   64-65, 210-211, 219-236, 240-267, 281-302, 316-554, 568-595, 609-644, 658-678, 692-717
-kanban/api/internal/mcp_ephemeral.py                          50      1      2      1    96%   93
-kanban/api/internal/mcp_introspect.py                         74      2     10      2    95%   85-86, 134->137
-kanban/api/v1/admin/__init__.py                                4      0      0      0   100%
-kanban/api/v1/admin/acl.py                                    35      0      0      0   100%
-kanban/api/v1/admin/ai_providers.py                          486    310     90     12    33%   61-87, 121, 145-154, 191-204, 211, 223-229, 239, 261-282, 297, 341-399, 414-426, 441-453, 469-477, 499-507, 527-534, 573-582, 626, 656, 690-715, 735, 773, 780, 797-798, 844-856, 874-883, 901-956, 971-1031, 1047-1060, 1076-1089, 1105-1120, 1145-1192, 1212-1215, 1230-1238, 1255-1265, 1287-1313, 1336-1361, 1378-1387, 1410-1419
-kanban/api/v1/admin/ai_schemas.py                            166     31     22      2    73%   22-46, 120-121, 127, 162-163, 169, 232-235, 240, 258-261, 266
-kanban/api/v1/admin/audit_shred.py                            55      4      0      0    93%   106-114, 139-149
-kanban/api/v1/admin/auth_cards.py                             87     20      6      2    74%   46, 71-81, 138-149, 202-203, 285-286, 332-333
-kanban/api/v1/admin/default_workflow_hooks.py                465    343    192      0    19%   85-89, 95-99, 105-110, 137-143, 149-155, 161-166, 196-203, 212-214, 238-254, 264-273, 291-328, 359-380, 398-615, 633-911, 925-957, 968-982, 997-1027, 1043-1047, 1063-1068, 1083-1088
-kanban/api/v1/admin/destructive.py                           135     50     26      0    53%   257-363, 379-390
-kanban/api/v1/admin/diagnostics.py                           599    352     74      0    37%   370-379, 387-396, 401-412, 417-455, 460-502, 516-551, 556-577, 584-762, 782-1287, 1315-1357, 1372-1422
-kanban/api/v1/admin/exports.py                                40     21      6      0    41%   62-107
-kanban/api/v1/admin/imports.py                               163    115     40      0    24%   66-99, 108-147, 175-229, 263-291, 310-340, 354-384, 398-428
-kanban/api/v1/admin/link_auditor.py                           29     10      0      0    66%   43, 60-62, 94-96, 118-120
-kanban/api/v1/admin/mcp_keys.py                              201     93     58      1    43%   62->69, 145-210, 250-256, 263-268, 283-344, 385-421
-kanban/api/v1/admin/principals.py                            207     81     52      9    54%   138-139, 167, 188-202, 206-207, 215-216, 245, 286, 314, 333, 392, 422, 476-484, 488-495, 501-537, 557-575, 605-628, 654-735, 752-770
-kanban/api/v1/admin/project_blueprint.py                      43      0      0      0   100%
-kanban/api/v1/admin/rbac.py                                  220    145     74      0    26%   123-124, 128-135, 139-144, 148, 162-210, 230-326, 356-393, 421-455, 468-485, 499-583, 600-682
-kanban/api/v1/admin/system_settings.py                        35     10      4      0    64%   56-57, 75-82
-kanban/api/v1/admin/webhooks.py                              173     95     32      0    38%   43-55, 128-169, 188-197, 226-252, 277-286, 312-348, 373-384, 399-419
-kanban/api/v1/admin/workload_identities.py                   267    102     44      1    55%   60-61, 78-92, 97-100, 105-108, 113-139, 147-151, 156-157, 207, 213, 219-220, 260, 266, 293, 299, 305, 334, 367-400, 415-437, 451-459, 474-500, 514-525
-kanban/api/v1/admin/workspace_settings.py                    224     65     76     23    65%   155-178, 268, 278, 304-336, 368->385, 377-383, 389, 395->399, 400-423, 429-430, 443-444, 450-454, 460-461, 470-471, 477-478, 484-485, 491-492, 498-499, 505-506, 513->521, 521->606, 559-564, 585-591
-mcp/__init__.py                                                8      0      0      0   100%
-mcp/admin/__init__.py                                          1      0      0      0   100%
-mcp/admin/registry.py                                          3      3      0      0     0%   5-13
-mcp/admin/tools/__init__.py                                    3      0      0      0   100%
-mcp/admin/tools/manage_ai_and_agent_runners.py               249     34    148     26    84%   304, 310, 336, 338, 368-380, 389-390, 419-423, 591->603, 592->591, 594->591, 612->621, 616, 618-619, 666, 668, 670, 681-682, 694-695, 703-704, 742->745, 753-754, 760->762, 763, 773-774, 782-783, 809-810, 814-815
-mcp/admin/tools/manage_custom_fields_and_scripts.py          154      0     86      2    99%   269->268, 456->462
-mcp/admin/tools/manage_cycles_and_modules.py                   2      2      0      0     0%   5-11
-mcp/admin/tools/manage_workflow_interceptors.py              240     10    114      8    95%   179-181, 215->234, 227->234, 230->234, 232-233, 245-246, 296->311, 345->344, 349->348, 378-379, 593-594
-mcp/app.py                                                   123      1     38      2    98%   58, 132->139
-mcp/auth.py                                                  478      8    170      9    97%   377, 476->493, 484->493, 501->503, 589-593, 717->719, 727->734, 736->765, 756-762, 937->939
-mcp/bench/__init__.py                                          0      0      0      0   100%
-mcp/bench/token_benchmark.py                                  42      1      8      1    96%   73
-mcp/cli/__init__.py                                            3      0      0      0   100%
-mcp/cli/auth.py                                              201      7     50      4    96%   128->123, 233->242, 251-252, 268-269, 295-296, 299
-mcp/cli/main.py                                               24      0      2      0   100%
-mcp/cli/schema_cli.py                                        543     17    264     27    94%   141, 298->304, 338->345, 345->352, 352->exit, 401, 410, 423->405, 425->405, 428->430, 430->432, 432->434, 434->436, 436->exit, 492, 499->505, 506->505, 534, 610->602, 617->623, 633-635, 647->641, 929-931, 939, 997, 1054-1060, 1080
-mcp/context.py                                                40      2      0      0    95%   84-85
-mcp/errors.py                                                 89      0      2      0   100%
-mcp/help.py                                                   59      0     22      0   100%
-mcp/internal_client.py                                       369     12    170      5    97%   49->56, 186, 216, 276-282, 318-319, 629, 726->748
-mcp/lod.py                                                   303      3    198     11    97%   38->45, 209->211, 211->199, 224->223, 240, 244, 246->251, 248->251, 256, 312->315, 333->exit
-mcp/markdown_sections.py                                      73      0     30      2    98%   50->53, 148->150
-mcp/metadata.py                                              114     14     58     11    84%   36, 42, 51, 54-55, 59, 61->56, 63-65, 94->96, 102-103, 150, 177, 194
-mcp/protocol.py                                              825     32    384     25    95%   163->162, 345-346, 348, 353, 355, 358-359, 361, 379-380, 393, 402->exit, 404->exit, 415, 488-490, 567, 688, 720, 753, 810-811, 854, 934, 1188->1225, 1295-1300, 1345-1351, 1593->1718, 1605, 1975->1971, 1978, 2016->exit, 2080, 2096->2098
-mcp/registry.py                                               42      0      4      0   100%
-mcp/resolver.py                                               41      1      8      1    96%   69
-mcp/scoping.py                                               386      7    194      7    98%   305, 493, 601, 789, 825, 828, 923
-mcp/settings.py                                               19      0      0      0   100%
-mcp/surfaces/__init__.py                                       0      0      0      0   100%
-mcp/surfaces/admin/__init__.py                                33      0      0      0   100%
-mcp/surfaces/admin/architect_project.py                       99      7     48      5    92%   90, 98-99, 107-116, 124->135, 132-133
-mcp/surfaces/admin/audit_and_purge_object_links.py            72      3     42      4    94%   144, 192, 250->249, 282
-mcp/surfaces/admin/configure_workspace.py                    127      2     78      4    97%   160->164, 213->224, 279-280, 308->311
-mcp/surfaces/admin/destructive_lifecycle.py                   90      0     38      0   100%
-mcp/surfaces/admin/manage_access_policies.py                  98      1     48      1    99%   285
-mcp/surfaces/admin/manage_ai_and_agent_runners.py              3      0      0      0   100%
-mcp/surfaces/admin/manage_auth_cards.py                      143     12     78     11    90%   161-162, 166-167, 188->204, 193-194, 220-221, 231->233, 277-278, 298->301, 321->324, 325->328, 391-392
-mcp/surfaces/admin/manage_custom_fields_and_scripts.py         2      0      0      0   100%
-mcp/surfaces/admin/manage_cycles_and_modules.py              361      4    180     11    97%   230->234, 265->269, 267->266, 303->306, 307->306, 378->389, 465->467, 629->632, 719->721, 824-825, 853-854
-mcp/surfaces/admin/manage_principals_and_groups.py           134      7     52      7    92%   122, 134, 147, 172, 198, 219, 401
-mcp/surfaces/admin/manage_workflow_interceptors.py             3      0      0      0   100%
-mcp/surfaces/admin/override_ticket_provenance.py             102      2     60      2    98%   151, 158
-mcp/surfaces/agent/__init__.py                                26      0      0      0   100%
-mcp/surfaces/agent/add_comment.py                             92      0     38      0   100%
-mcp/surfaces/agent/begin_work.py                             114      8     60      7    91%   108-109, 137, 153, 191, 193, 195, 223
-mcp/surfaces/agent/complete_work.py                          185      3     90      1    99%   151-152, 298
-mcp/surfaces/agent/create_ticket.py                          135      2     66      2    98%   334->341, 364-365
-mcp/surfaces/agent/link_objects.py                           127      3     68      9    94%   205->222, 208, 212->206, 215->206, 224->241, 227, 229, 231->225, 234->225
-mcp/surfaces/agent/proof.py                                    5      0      0      0   100%
-mcp/surfaces/agent/read_ticket.py                            303      9    152     14    95%   130->128, 169->171, 188->191, 193->196, 220-221, 239->241, 243->245, 245->248, 279, 302->304, 308->317, 342, 349, 362-363, 376->373, 406-407
-mcp/surfaces/agent/search_tickets.py                         213      0    110      0   100%
-mcp/surfaces/agent/transition_ticket.py                      131      1     62      2    98%   145->147, 169
-mcp/surfaces/agent/update_ticket.py                          287     12    182     17    93%   206, 211, 252, 286-287, 324-325, 379->384, 384->389, 401->406, 406->411, 433->468, 445->451, 465, 471->529, 531->575, 586->590, 593->595, 603-606
-mcp/surfaces/agent/workpad.py                                 62      2     28      1    97%   91-92
-mcp/surfaces/docs/__init__.py                                 16      0      0      0   100%
-mcp/surfaces/docs/create.py                                  180      3     82      5    97%   110->125, 115->117, 118->111, 130->127, 347-349
-mcp/surfaces/docs/link_knowledge.py                          121     10     46     11    86%   78->83, 82, 103->106, 140-141, 145-146, 163-164, 165->184, 174-176, 177->184, 214->228, 216->228, 217->228, 224->217
-mcp/surfaces/docs/manage_stickies.py                         111      0     50      2    99%   135->150, 197->203
-mcp/surfaces/docs/promote_sticky_to_doc.py                    90      4     30      5    92%   72->81, 78, 87->93, 91, 105-106
-mcp/surfaces/docs/read_doc.py                                165      6     60      6    94%   102, 114->119, 178->214, 287-290, 293, 296
-mcp/surfaces/docs/search.py                                  382      3    182     13    97%   177->184, 180->184, 189->197, 203->208, 212->219, 222->228, 232->238, 236, 295, 397, 487->503, 651->663, 704->716
-mcp/surfaces/docs/search_knowledge.py                         70      5     26      2    91%   74-75, 79-81
-mcp/surfaces/docs/update.py                                  410     18    200     21    93%   130, 143, 169->174, 199->206, 211->219, 215, 225->230, 229, 234->241, 238, 246-247, 250, 257->263, 261, 300->315, 412->432, 420->413, 442->449, 444-447, 464->450, 487, 516-517, 569-570
-mcp/surfaces/docs/upsert_doc.py                              136     20     46     11    82%   93->97, 104-107, 151, 162-163, 183->185, 196-199, 250-251, 260, 262, 266-267, 280-282
-mcp/tests/__init__.py                                          0      0      0      0   100%
-mcp/tests/admin/__init__.py                                    0      0      0      0   100%
-mcp/tests/admin/conftest.py                                  113      0      6      1    99%   171->157
-mcp/tests/admin/test_architect_project.py                    182      0      8      1    99%   43->61
-mcp/tests/admin/test_audit_and_purge_links.py                243      5     26      7    96%   37, 72->74, 103->105, 154, 213, 276, 308
-mcp/tests/admin/test_bind_project_repo.py                     97      1     10      5    94%   35->53, 54->56, 56->58, 58->61, 295
-mcp/tests/admin/test_configure_workspace.py                  272      0     12      2    99%   54->72, 474->480
-mcp/tests/admin/test_destructive_lifecycle.py                294      0      6      1    99%   48->66
-mcp/tests/admin/test_manage_access_policies.py               157      4     14      5    95%   50->75, 53, 57, 77, 81
-mcp/tests/admin/test_manage_ai_and_agent_runners.py          213      2      8      4    97%   47->65, 66->68, 69, 71
-mcp/tests/admin/test_manage_ai_and_agent_runners_full.py     145      0      0      0   100%
-mcp/tests/admin/test_manage_auth_cards.py                    190      2     10      3    98%   46->64, 66, 70
-mcp/tests/admin/test_manage_custom_fields_and_scripts.py     228      0      0      0   100%
-mcp/tests/admin/test_manage_cycles_and_modules.py            371      2     24      3    99%   49->67, 984, 987
-mcp/tests/admin/test_manage_principals.py                    156      4     14      5    95%   38->63, 41, 45, 65, 69
-mcp/tests/admin/test_manage_workflow_interceptors.py         293      0      0      0   100%
-mcp/tests/admin/test_override_ticket_provenance.py           294      8     52     10    95%   72->74, 103->105, 155, 214, 251, 284, 523, 746, 775, 801
-mcp/tests/agent/__init__.py                                    0      0      0      0   100%
-mcp/tests/agent/conftest.py                                  125      0      6      0   100%
-mcp/tests/agent/test_add_comment.py                          171      0      4      1    99%   32->50
-mcp/tests/agent/test_complete_work.py                         51      0      0      0   100%
-mcp/tests/agent/test_create_ticket.py                        299      0      6      1    99%   30->48
-mcp/tests/agent/test_gate_wait_seam.py                        35      0      2      0   100%
-mcp/tests/agent/test_kan537_low_context.py                   107      0      8      0   100%
-mcp/tests/agent/test_link_objects.py                         167      0      4      1    99%   31->49
-mcp/tests/agent/test_pending_gate_contract.py                 76      0      2      0   100%
-mcp/tests/agent/test_read_ticket.py                          391      2     20      7    98%   51->69, 444->453, 449->445, 454->468, 458->464, 464->455, 469-470
-mcp/tests/agent/test_search_tickets.py                       389      0     12      0   100%
-mcp/tests/agent/test_sec_mcp_001.py                          528     10     44      0    98%   1067-1068, 1072-1073, 1077-1078, 1082-1083, 1087-1088
-mcp/tests/agent/test_sec_mcp_002.py                          196      0      8      0   100%
-mcp/tests/agent/test_sec_mcp_003.py                          282      5     26      0    98%   201-205
-mcp/tests/agent/test_sec_mcp_006.py                          137      4     12      0    97%   80-81, 84-85
-mcp/tests/agent/test_transition_ticket_gate.py                47      0      2      0   100%
-mcp/tests/agent/test_update_ticket.py                        365      7     34      7    96%   37->55, 84->86, 714, 805, 810, 831, 902-904
-mcp/tests/agent/test_workflow_argument_validation.py         141      0      0      0   100%
-mcp/tests/agent/test_workflow_tools.py                       119      0      4      1    99%   83->101
-mcp/tests/cli/__init__.py                                      0      0      0      0   100%
-mcp/tests/cli/test_kanban_cli_auth_and_io.py                 443      2     12      2    99%   312, 362
-mcp/tests/cli/test_kanban_cli_parity.py                      325      3     32      3    98%   88, 144, 174
-mcp/tests/conftest.py                                         70     13     12      2    77%   47-50, 98-115
-mcp/tests/docs/__init__.py                                     0      0      0      0   100%
-mcp/tests/docs/conftest.py                                    63      0      2      1    98%   109->117
-mcp/tests/docs/test_docs_surfaces_unit.py                    968     37    206     32    94%   176, 240, 432, 435, 483, 560, 637, 645, 655, 669-671, 781, 826, 980, 1003, 1036, 1153, 1226, 1253, 1339, 1454-1456, 1571, 1668, 1712, 1737, 1771, 1778, 1816, 1841, 1856, 1874, 1946, 1969, 1995
-mcp/tests/docs/test_docs_tools.py                            490      1      2      1    99%   63
-mcp/tests/surfaces/__init__.py                                 0      0      0      0   100%
-mcp/tests/surfaces/test_agent_lease_fencing.py                97      0      0      0   100%
-mcp/tests/surfaces/test_mcp_secret_push_protection.py         92      0      0      0   100%
-mcp/tests/test_admin_scope_requirements_all_12.py             23      0      2      0   100%
-mcp/tests/test_app.py                                        225      0     10      1    99%   273->exit
-mcp/tests/test_auth.py                                       335     12     10      3    94%   53, 71-74, 145-146, 350, 411, 538, 541, 564
-mcp/tests/test_connection_scoping.py                         352     11     30      3    94%   158-193, 237->272, 273, 300
-mcp/tests/test_docs_kan18_coverage.py                        113      1      8      1    98%   45
-mcp/tests/test_ephemeral_auth.py                             433      7     28      3    98%   100, 155, 158, 192, 244, 286, 852
-mcp/tests/test_internal_client.py                            143      0     14      1    99%   104->exit
-mcp/tests/test_kan586_stateless_and_catalog.py                75      0      4      0   100%
-mcp/tests/test_key_narrowing.py                               92      4      4      1    93%   36, 54-57
-mcp/tests/test_lod_help.py                                   310      1      8      2    99%   419, 526->530
-mcp/tests/test_markdown_sections.py                           53      0      0      0   100%
-mcp/tests/test_mcp_capability_mask_and_cidr.py               218      4      0      0    98%   245, 296, 299, 393
-mcp/tests/test_mcp_rate_limits.py                             45      1      2      0    98%   40
-mcp/tests/test_metadata.py                                    71      0      0      0   100%
-mcp/tests/test_progressive_disclosure_errors.py              368     10     10      2    97%   115, 163, 209, 256, 307, 373, 561, 598, 679, 751, 752->754
-mcp/tests/test_protocol.py                                   442      0      6      0   100%
-mcp/tests/test_registry_isolation.py                          76      0      0      0   100%
-mcp/tests/test_resolver.py                                    67      1      4      1    97%   46
-mcp/tests/test_schema_budget.py                               27      0      0      0   100%
-mcp/tests/test_sec_mcp_004.py                                174      2     12      3    97%   90-91, 267->278
-mcp/tests/test_sec_mcp_005.py                                200      5     14      3    96%   86-87, 251->262, 409, 412, 415
-mcp/tests/test_smoke.py                                        3      0      0      0   100%
-mcp/tests/test_token_benchmark.py                             36      0      0      0   100%
-mcp/tests/test_validation_canary_token.py                    187      2      2      0    99%   41, 282
-mcp/tests/test_workload_jwt_auth.py                          172      4     12      2    97%   102, 105, 143, 167, 174->177
-mcp/tests/test_yaml_out.py                                    67      0      0      0   100%
-mcp/yaml_out.py                                               82      1     40      1    98%   41
-------------------------------------------------------------------------------------------------------
-TOTAL                                                      26903   2477   5888    501    89%
-540 passed in 64.13s (0:01:04)
+=== 3. Per-File Branch+Statement Coverage Across All 36 Touched Production Modules ===
+Name                                                  Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------------------
+kanban/api/internal/mcp_ephemeral.py                     50      1      2      1    96%   93
+kanban/api/v1/admin/acl.py                               35      0      0      0   100%
+mcp/admin/tools/manage_ai_and_agent_runners.py          249      7    148      5    97%   304, 310, 612->621, 618-619, 666, 814-815
+mcp/admin/tools/manage_custom_fields_and_scripts.py     154      0     86      2    99%   269->268, 456->462
+mcp/admin/tools/manage_workflow_interceptors.py         240     10    114      8    95%   179-181, 215->234, 227->234, 230->234, 232-233, 245-246, 296->311, 345->344, 349->348, 378-379, 593-594
+mcp/app.py                                              123      1     38      2    98%   58, 132->139
+mcp/auth.py                                             478      8    170      9    97%   377, 476->493, 484->493, 501->503, 589-593, 717->719, 727->734, 736->765, 756-762, 937->939
+mcp/cli/schema_cli.py                                   547     11    264     19    96%   401, 423->405, 425->405, 428->430, 430->432, 432->434, 434->436, 436->exit, 499->505, 506->505, 534, 610->602, 617->623, 633-635, 647->641, 935, 1001, 1058-1064, 1084
+mcp/help.py                                              61      0     24      0   100%
+mcp/internal_client.py                                  376     12    176      5    97%   49->56, 186, 216, 276-282, 318-319, 634, 731->753
+mcp/protocol.py                                         828     32    384     25    95%   163->162, 345-346, 348, 353, 355, 358-359, 361, 379-380, 393, 402->exit, 404->exit, 415, 488-490, 567, 688, 720, 753, 810-811, 854, 934, 1188->1225, 1295-1300, 1345-1351, 1593->1718, 1605, 1987->1983, 1990, 2028->exit, 2092, 2108->2110
+mcp/scoping.py                                          386      7    194      7    98%   305, 493, 601, 789, 825, 828, 923
+mcp/settings.py                                          19      0      0      0   100%
+mcp/surfaces/admin/architect_project.py                  99      0     48      0   100%
+mcp/surfaces/admin/manage_access_policies.py             98      1     48      1    99%   285
+mcp/surfaces/admin/manage_auth_cards.py                 143      2     78      3    98%   193-194, 231->233, 321->324
+mcp/surfaces/admin/manage_cycles_and_modules.py         361      4    180     11    97%   230->234, 265->269, 267->266, 303->306, 307->306, 378->389, 465->467, 629->632, 719->721, 824-825, 853-854
+mcp/surfaces/admin/manage_principals_and_groups.py      134      1     52      1    99%   401
+mcp/surfaces/admin/override_ticket_provenance.py        102      2     60      2    98%   151, 158
+mcp/surfaces/agent/add_comment.py                        92      0     38      0   100%
+mcp/surfaces/agent/begin_work.py                        114      0     60      0   100%
+mcp/surfaces/agent/complete_work.py                     185      3     90      1    99%   151-152, 298
+mcp/surfaces/agent/create_ticket.py                     135      2     66      2    98%   334->341, 364-365
+mcp/surfaces/agent/link_objects.py                      127      0     68      2    99%   205->222, 224->241
+mcp/surfaces/agent/read_ticket.py                       303      9    152     14    95%   130->128, 169->171, 188->191, 193->196, 220-221, 239->241, 243->245, 245->248, 279, 302->304, 308->317, 342, 349, 362-363, 376->373, 406-407
+mcp/surfaces/agent/transition_ticket.py                 131      1     62      2    98%   145->147, 169
+mcp/surfaces/agent/update_ticket.py                     287      0    182     11    98%   379->384, 384->389, 401->406, 406->411, 433->468, 445->451, 471->529, 531->575, 586->590, 593->595, 604->606
+mcp/surfaces/agent/workpad.py                            62      2     28      1    97%   91-92
+mcp/surfaces/docs/create.py                             180      3     82      5    97%   110->125, 115->117, 118->111, 130->127, 347-349
+mcp/surfaces/docs/link_knowledge.py                     121      0     46      2    99%   78->83, 217->228
+mcp/surfaces/docs/manage_stickies.py                    111      0     50      2    99%   135->150, 197->203
+mcp/surfaces/docs/promote_sticky_to_doc.py               90      0     30      1    99%   87->93
+mcp/surfaces/docs/read_doc.py                           165      0     60      1    99%   97->102
+mcp/surfaces/docs/search.py                             382      3    182     13    97%   177->184, 180->184, 189->197, 203->208, 212->219, 222->228, 232->238, 236, 295, 397, 487->503, 651->663, 704->716
+mcp/surfaces/docs/update.py                             410      5    200     12    97%   169->174, 199->206, 211->219, 225->230, 229, 234->241, 246->252, 257->263, 300->315, 412->432, 442->449, 444-447, 464->450
+mcp/surfaces/docs/upsert_doc.py                         136      0     46      2    99%   106->109, 183->185
+-------------------------------------------------------------------------------------------------
+TOTAL                                                  7514    127   3508    172    97%

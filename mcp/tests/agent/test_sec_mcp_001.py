@@ -24,7 +24,10 @@ from kanban.security.service_auth import create_internal_service_auth_header
 from mcp.admin.tools.manage_ai_and_agent_runners import manage_ai_and_agent_runners
 from mcp.admin.tools.manage_custom_fields_and_scripts import manage_custom_fields_and_scripts
 from mcp.admin.tools.manage_workflow_interceptors import manage_workflow_interceptors
+from mcp.app import create_mcp_app
 from mcp.auth import McpAuthMiddleware
+from mcp.cli.auth import ResolvedConfig
+from mcp.cli.schema_cli import execute_tool_action
 from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
@@ -42,6 +45,7 @@ from mcp.surfaces.admin.manage_auth_cards import manage_auth_cards
 from mcp.surfaces.admin.manage_cycles_and_modules import manage_cycles_and_modules
 from mcp.surfaces.admin.manage_principals_and_groups import manage_principals_and_groups_tool
 from mcp.surfaces.admin.override_ticket_provenance import override_ticket_provenance
+from mcp.surfaces.agent import create_agent_registry
 from mcp.surfaces.agent.begin_work import begin_work
 from mcp.surfaces.agent.create_ticket import create_ticket
 from mcp.surfaces.agent.read_ticket import read_ticket
@@ -233,11 +237,26 @@ async def test_case_2a_internal_client_path_validation_blocks_traversal() -> Non
         "/internal/v1/mcp/ephemeral-tokens/by-execution/123/revoke",
         "/internal",
         "/%69nternal/v1/mcp/introspect",
+        "/oauth/token",
+        "/mcp/admin",
+        "/api/v2/issues/KAN-1",
     ]
     for bad_path in hostile_paths:
         with pytest.raises(KbMcpError) as exc_info:
             await client.request("POST", bad_path, json_data={})
         assert exc_info.value.code == McpErrorCode.VALIDATION_FAILED, f"Failed for {bad_path!r}"
+
+    for non_v1_built in ("/oauth/token", "/mcp/admin", "/api/v2/issues"):
+        built_non_v1 = httpx.Request("POST", f"http://localhost{non_v1_built}")
+        with pytest.raises(KbMcpError) as exc_non_v1:
+            client._verify_built_request(  # noqa: SLF001
+                built_non_v1,
+                non_v1_built,
+                allow_internal=False,
+            )
+        assert exc_non_v1.value.code == McpErrorCode.VALIDATION_FAILED
+
+    assert recorded == []
 
     for disallowed_internal in (
         "/internal/v1/mcp/ephemeral-tokens",
@@ -1303,3 +1322,114 @@ async def test_case_8c_search_validation_and_fallback_branches() -> None:
             assert exc_h.value.code == McpErrorCode.VALIDATION_FAILED
         finally:
             await h_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_case_8d_jit_help_asgi_jsonrpc_and_cli_fail_closed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Case 8d: Hostile project in JIT help fails closed in build_help, ASGI JSON-RPC, and CLI."""
+    for bad_proj in ("../../internal/v1/mcp/introspect", "KAN/members"):
+        with pytest.raises(KbMcpError) as exc_none:
+            await build_help("create_ticket", project=bad_proj, client=None)
+        assert exc_none.value.code == McpErrorCode.VALIDATION_FAILED
+
+        with pytest.raises(KbMcpError) as exc_meta:
+            await build_help(
+                "create_ticket",
+                project=bad_proj,
+                client=None,
+                project_metadata={"key": "KAN"},
+            )
+        assert exc_meta.value.code == McpErrorCode.VALIDATION_FAILED
+
+    rec_client, recorded = _make_recording_client()
+    mcp_app = create_mcp_app(
+        McpSettings(mode="standalone_inprocess", auth_enabled=False),
+        agent_registry=create_agent_registry(),
+        internal_client=rec_client,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app),
+        base_url="http://test",
+    ) as asgi_client:
+        init_resp = await asgi_client.post(
+            "/mcp/agent",
+            headers={"MCP-Protocol-Version": "2025-06-18"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "sec-mcp-001", "version": "1.0"},
+                },
+            },
+        )
+        assert init_resp.status_code == 200
+        session_id = init_resp.headers["mcp-session-id"]
+        rpc_headers = {
+            "MCP-Protocol-Version": "2025-06-18",
+            "mcp-session-id": session_id,
+        }
+
+        for req_idx, bad_proj in enumerate(
+            ("../../internal/v1/mcp/introspect", "KAN/members"),
+            start=2,
+        ):
+            rpc_resp = await asgi_client.post(
+                "/mcp/agent",
+                headers=rpc_headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": req_idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_ticket",
+                        "arguments": {"project": bad_proj, "summary": "help"},
+                    },
+                },
+            )
+            assert rpc_resp.status_code == 200
+            rpc_body = rpc_resp.json()
+            assert rpc_body["result"]["isError"] is True
+            err_yaml = rpc_body["result"]["content"][0]["text"]
+            assert "VALIDATION_FAILED" in err_yaml
+
+    agent_reg = create_agent_registry()
+    create_spec = agent_reg.get("create_ticket")
+    assert create_spec is not None
+    cli_cfg = ResolvedConfig(
+        url="http://localhost:8080",
+        workspace="ws",
+        project="KAN",
+        token="kb_cli_test",  # noqa: S106
+    )
+
+    for bad_proj in ("../../internal/v1/mcp/introspect", "KAN/members"):
+        capsys.readouterr()
+        rc = await execute_tool_action(
+            Surface.AGENT,
+            create_spec,
+            {"project": bad_proj, "summary": "help"},
+            cli_cfg,
+            internal_client=rec_client,
+        )
+        assert rc == 2
+        captured = capsys.readouterr()
+        assert "VALIDATION_FAILED" in captured.err
+
+    capsys.readouterr()
+    rc_none = await execute_tool_action(
+        Surface.AGENT,
+        create_spec,
+        {"project": "../../internal/v1/mcp/introspect", "summary": "help"},
+        cli_cfg,
+        internal_client=None,
+    )
+    assert rc_none == 2
+    assert "VALIDATION_FAILED" in capsys.readouterr().err
+
+    assert recorded == []
+    await rec_client.aclose()

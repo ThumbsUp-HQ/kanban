@@ -1216,9 +1216,9 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
 
     responses: dict[str, tuple[int, dict[str, Any] | bytes]] = {
         "/api/v1/auth/session": (200, {"csrf_token": "csrf-tok-123"}),
-        "/api/empty": (204, b""),
-        "/api/text": (200, b"\xff\xfeinvalid-utf8"),
-        "/api/err-409": (
+        "/api/v1/empty": (204, b""),
+        "/api/v1/text": (200, b"\xff\xfeinvalid-utf8"),
+        "/api/v1/err-409": (
             409,
             {
                 "type": "urn:kanban:problem:etag-mismatch",
@@ -1230,11 +1230,11 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
                 "unauthorized_mentions": ["@bob"],
             },
         ),
-        "/api/err-promoted": (
+        "/api/v1/err-promoted": (
             409,
             {"code": "ALREADY_PROMOTED", "detail": "Promoted", "target_doc_key": "DOC-1"},
         ),
-        "/api/err-transition": (
+        "/api/v1/err-transition": (
             409,
             {
                 "code": "INVALID_TRANSITION",
@@ -1242,16 +1242,16 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
                 "valid_states": ["In Progress", "Done"],
             },
         ),
-        "/api/err-section": (
+        "/api/v1/err-section": (
             404,
             {"code": "SECTION_NOT_FOUND", "detail": "No section", "doc_id": "DOC-9"},
         ),
-        "/api/err-nf": (
+        "/api/v1/err-nf": (
             404,
             {"type": "urn:kanban:problem:not-found", "detail": "Missing", "key": "KAN-9"},
         ),
-        "/api/err-503": (503, b"unavailable"),
-        "/api/err-429": (429, {"title": "Rate Limited"}),
+        "/api/v1/err-503": (503, b"unavailable"),
+        "/api/v1/err-429": (429, {"title": "Rate Limited"}),
     }
 
     def _mock_handler(req: httpx.Request) -> httpx.Response:
@@ -1271,7 +1271,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
         client_key_path=key_file,
     )
     async with KanbanApiClient(mtls_settings, transport=mock_trans) as mtls_client:
-        res_ok = await mtls_client.request("POST", "/api/ok", json_data={"a": 1})
+        res_ok = await mtls_client.request("POST", "/api/v1/ok", json_data={"a": 1})
         assert res_ok == {"signed": False}
 
     real_mtls_client = KanbanApiClient(
@@ -1295,17 +1295,17 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
     )
     try:
         async with KanbanApiClient(inproc_settings, transport=mock_trans) as client:
-            assert await client.request("GET", "/api/empty") is None
-            assert isinstance(await client.request("POST", "/api/text"), str)
+            assert await client.request("GET", "/api/v1/empty") is None
+            assert isinstance(await client.request("POST", "/api/v1/text"), str)
 
             for err_path, expected_code in (
-                ("/api/err-409", McpErrorCode.CONFLICT_ETAG),
-                ("/api/err-promoted", McpErrorCode.ALREADY_PROMOTED),
-                ("/api/err-transition", McpErrorCode.INVALID_TRANSITION),
-                ("/api/err-section", McpErrorCode.SECTION_NOT_FOUND),
-                ("/api/err-nf", McpErrorCode.NOT_FOUND),
-                ("/api/err-503", McpErrorCode.UPSTREAM_UNAVAILABLE),
-                ("/api/err-429", McpErrorCode.RATE_LIMITED),
+                ("/api/v1/err-409", McpErrorCode.CONFLICT_ETAG),
+                ("/api/v1/err-promoted", McpErrorCode.ALREADY_PROMOTED),
+                ("/api/v1/err-transition", McpErrorCode.INVALID_TRANSITION),
+                ("/api/v1/err-section", McpErrorCode.SECTION_NOT_FOUND),
+                ("/api/v1/err-nf", McpErrorCode.NOT_FOUND),
+                ("/api/v1/err-503", McpErrorCode.UPSTREAM_UNAVAILABLE),
+                ("/api/v1/err-429", McpErrorCode.RATE_LIMITED),
             ):
                 with pytest.raises(KbMcpError) as exc_err:
                     await client.request("POST", err_path)
@@ -1321,7 +1321,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
         transport=httpx.MockTransport(_big_handler),
     ) as c_big:
         with pytest.raises(KbMcpError) as exc_big:
-            await c_big.request("GET", "/api/big")
+            await c_big.request("GET", "/api/v1/big")
         assert exc_big.value.code == McpErrorCode.UPSTREAM_ERROR
 
     def _err_handler(_req: httpx.Request) -> httpx.Response:
@@ -1332,7 +1332,7 @@ async def test_case_7_internal_client_hmac_and_error_mapping_coverage(
         inproc_settings, transport=httpx.MockTransport(_err_handler)
     ) as c_err:
         with pytest.raises(KbMcpError) as exc_conn:
-            await c_err.request("GET", "/api/down")
+            await c_err.request("GET", "/api/v1/down")
         assert exc_conn.value.code == McpErrorCode.UPSTREAM_UNAVAILABLE
 
     assert (

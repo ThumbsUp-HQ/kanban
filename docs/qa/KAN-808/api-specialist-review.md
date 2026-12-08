@@ -1,33 +1,41 @@
 # API Specialist Review - KAN-808 (SEC-MCP-001)
 
 - **Reviewer:** `backend-architect` (API Specialist Gate)
-- **Ticket:** `KAN-808` (`SEC-MCP-001` - Default-Deny Slash Encoding, MCP Path Traversal & Sibling-Route Smuggling Closure, and Non-Swallowing Validation)
+- **Commit Reviewed:** `22120a88ab1690425f592b322c81ddbafa8b9287`
+- **Ticket:** `KAN-808` (`SEC-MCP-001` - Internal API Path Traversal, Sibling-Route Smuggling, `/api/v1/` Public Prefix Enforcement, and Fail-Closed JIT Help Error Handling)
 - **Files Audited:**
   - `mcp/internal_client.py`
+  - `mcp/protocol.py`
+  - `mcp/cli/schema_cli.py`
   - `mcp/help.py`
   - `mcp/surfaces/agent/read_ticket.py`
   - `mcp/surfaces/admin/manage_access_policies.py`
   - `mcp/surfaces/docs/link_knowledge.py`
-  - `mcp/tests/agent/test_sec_mcp_001.py`
+  - `kanban/api/v1/admin/acl.py`
+  - `kanban/api/internal/mcp_ephemeral.py`
+  - `docs/qa/KAN-808/contract-sample.json` & `docs/qa/KAN-808/git-diff.patch`
 - **Verdict:** **APPROVED**
 
 ## Scope & Contract Verification
 
-1. **Default-Deny `allow_slash=False` on `encode_path_segment()` (`mcp/internal_client.py:L59-L78`):**
-   - `encode_path_segment()` now defaults to `allow_slash: bool = False`, rejecting `/`, `\`, `%2f`, and `%5c` (case-insensitively) in addition to empty inputs, ASCII control/DEL characters, and `.`/`..` traversal across all single-segment callers (`read_ticket`, `create_ticket`, `help`, `add_comment`, `transition_ticket`, `complete_work`, and admin/docs single-segment tools).
-   - Closes ASGI `%2F` sibling-route smuggling fail-closed with `McpErrorCode.VALIDATION_FAILED` and zero dispatched upstream requests.
-   - `mcp/surfaces/docs/link_knowledge.py:L187` explicitly opts into `allow_slash=True` only after `_resolve_source_id` has validated slash-delimited keys via `encode_hierarchical_path`, preserving safe fallback behavior for unresolved doc/page references.
-   - `_is_internal_service_path()` continues to block `/internal/*`, `/api/v[0-9]+/internal/*`, and iteratively percent-decoded forms across both `_validate_request_path` and `_verify_built_request` when `allow_internal=False`.
+1. **JIT Help Error Handling Across MCP Protocol & CLI (`mcp/protocol.py`, `mcp/cli/schema_cli.py`, `mcp/help.py`):**
+   - `mcp/protocol.py:_handle_jit_help` (`L1903-L1913`) catches `KbMcpError` raised by `build_help(...)` and returns a structured JSON-RPC 2.0 HTTP `200` response with `isError: True` and `err.to_yaml()` (`VALIDATION_FAILED`), preventing unhandled HTTP `500` responses when callers invoke JIT help with a hostile `project` parameter.
+   - `mcp/help.py:build_help` (`L178-L179`) validates any non-empty `project` argument via `encode_path_segment(project, field_name="project", allow_slash=False)` unconditionally before branching on `project_metadata` or `client is None`, closing offline/no-client validation bypasses.
+   - `mcp/cli/schema_cli.py:execute_tool_action` (`L841-L850`) wraps `build_help(...)` in `try ... except KbMcpError as err:`, emitting `err.to_yaml()` to `sys.stderr` and exiting with status code `2` cleanly.
 
-2. **Pre-Validation & Non-Swallowing `VALIDATION_FAILED` (`mcp/help.py`, `mcp/surfaces/agent/read_ticket.py`):**
-   - `mcp/help.py:_resolve_live_metadata` validates `project` via `encode_path_segment(project, field_name="project", allow_slash=False)` before invoking `/api/v1/resolve`, re-validates the resolved `proj_key` before `/api/v1/projects/{encoded_proj_key}`, and explicitly re-raises `McpErrorCode.VALIDATION_FAILED` in both `except KbMcpError` blocks.
-   - `mcp/surfaces/agent/read_ticket.py` sub-loaders (`_load_links`, `_load_comments`, etc.) call `encode_path_segment(issue_key, field_name="identifier")` (default `allow_slash=False`) and explicitly re-raise `McpErrorCode.VALIDATION_FAILED` instead of swallowing validation rejections.
+2. **Strict `/api/v1/` Public Prefix & Internal Path Isolation (`mcp/internal_client.py`, `kanban/api/internal/mcp_ephemeral.py`):**
+   - Both `_validate_request_path(..., allow_internal=False)` (`L357-L362`) and `_verify_built_request(..., allow_internal=False)` (`L403-L409`) enforce that every public API `request()` path starts with `"/api/v1/"` (rejecting `/oauth/token`, `/mcp/admin`, etc. with `McpErrorCode.VALIDATION_FAILED` and zero dispatched requests), while `_is_internal_service_path()` blocks `/internal/*`, `/api/v[0-9]+/internal/*`, and iteratively percent-decoded forms.
+   - `internal_request()` (`allow_internal=True`) restricts paths strictly to `_ALLOWED_INTERNAL_PATHS = frozenset({"/internal/v1/mcp/introspect"})`.
+   - Server-side defense-in-depth in `kanban/api/internal/mcp_ephemeral.py` (`verify_mint_service_principal`, `verify_revoke_auth`) limits `allowed_principals=("agent-runtime", "kanban-api")`, rejecting `mcp-gateway` with HTTP `403`.
 
-3. **Hierarchical vs Single-Segment Dispatch (`mcp/surfaces/admin/manage_access_policies.py:L165-L176`):**
-   - `_encode_inspect_object_ref` rejects leading `//` with `McpErrorCode.VALIDATION_FAILED`, delegates slash-delimited canonical paths (`docs/arch/auth`) to `encode_hierarchical_path(obj_str.removeprefix("/"), field_name="object")` (matching `/{object_id:path}/manifest` cleanly on real ASGI), and delegates non-slash identifiers to `encode_path_segment(obj_str, field_name="object", allow_slash=False)`.
+3. **Default-Deny Segment Encoding & Hierarchical Path Routing (`mcp/internal_client.py`, `mcp/surfaces/*`, `kanban/api/v1/admin/acl.py`):**
+   - `encode_path_segment()` defaults to `allow_slash=False`, closing ASGI `%2F` sibling-route smuggling across all single-segment callers (`read_ticket`, `create_ticket`, `help`, `update_ticket`, `begin_work`, `update_workpad`, and admin/docs single-segment tools).
+   - `mcp/surfaces/admin/manage_access_policies.py:_encode_inspect_object_ref` rejects leading `//`, uses `encode_hierarchical_path` for slash-delimited canonical paths (`docs/arch/auth`), and uses `encode_path_segment(..., allow_slash=False)` otherwise, matching `kanban/api/v1/admin/acl.py` `/{object_id:path}/manifest` cleanly on real ASGI.
+   - All `except KbMcpError as exc:` fallback blocks across `mcp/help.py`, `mcp/surfaces/agent/read_ticket.py`, and sibling handlers explicitly re-raise `McpErrorCode.VALIDATION_FAILED` without swallowing validation errors.
 
-4. **Test Coverage (`mcp/tests/agent/test_sec_mcp_001.py`):**
-   - Verifies fail-closed `McpErrorCode.VALIDATION_FAILED` with zero dispatched requests for `KAN/members`, `KAN-1/comments`, `KAN-1%2fcomments`, `KAN-1\comments`, `docs/arch/auth?x=1#y`, `/`, `//`, and `//docs/arch` across `create_ticket`, `read_ticket`, `build_help`, and `manage_access_policies_tool`, alongside real ASGI `/{object_id:path}/manifest` routing and `/api/v1/internal/*` blocking.
+4. **QA Artifacts (`docs/qa/KAN-808/contract-sample.json`, `docs/qa/KAN-808/git-diff.patch`):**
+   - `contract-sample.json` accurately captures all positive and negative contracts, including `rejected_jit_help_hostile_project_jsonrpc`, `rejected_non_v1_public_request`, `rejected_api_v1_internal_request`, and `real_asgi_hierarchical_acl_manifest`.
+   - `git-diff.patch` matches the audited worktree implementation cleanly.
 
 ## Security & Architecture Findings
 - **Critical / High / Medium / Low:** None.

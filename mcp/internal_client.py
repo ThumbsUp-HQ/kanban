@@ -357,6 +357,9 @@ class KanbanApiClient:
         elif _is_internal_service_path(path):
             msg = "Internal service endpoints cannot be invoked via public API request()"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+        elif not path.startswith("/api/v1/"):
+            msg = "Public API request() paths must start with '/api/v1/'"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 
     def _verify_built_request(
         self,
@@ -397,11 +400,13 @@ class KanbanApiClient:
             if base_path and req.url.path.startswith(base_path)
             else req.url.path
         )
-        if not allow_internal and (
-            _is_internal_service_path(rel_path) or _is_internal_service_path(req.url.path)
-        ):
-            msg = "Internal service path is forbidden on public API request()"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+        if not allow_internal:
+            if _is_internal_service_path(rel_path) or _is_internal_service_path(req.url.path):
+                msg = "Internal service path is forbidden on public API request()"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
+            if not rel_path.startswith("/api/v1/"):
+                msg = "Constructed public API request path must start with '/api/v1/'"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 
     async def request(  # noqa: PLR0913
         self,

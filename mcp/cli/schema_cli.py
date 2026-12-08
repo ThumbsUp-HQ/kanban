@@ -838,12 +838,16 @@ async def execute_tool_action(
     )
     if is_help_requested:
         project_arg = arguments.get("project")
-        help_data = await build_help(
-            tool_name=spec.name,
-            project=str(project_arg) if project_arg is not None else None,
-            client=internal_client,
-            subject_token=config.token,
-        )
+        try:
+            help_data = await build_help(
+                tool_name=spec.name,
+                project=str(project_arg) if project_arg is not None else None,
+                client=internal_client,
+                subject_token=config.token,
+            )
+        except KbMcpError as err:
+            print(err.to_yaml(), file=sys.stderr)
+            return 2
         print(dump_yaml(help_data))
         # Negative / self-correcting test case requires exit code 2 for --project help
         return 2

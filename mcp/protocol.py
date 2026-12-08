@@ -1892,13 +1892,25 @@ class McpProtocolHandler:
     ) -> JSONResponse:
         """Render progressive disclosure JIT help document for a tool."""
         project_arg = arguments.get("project")
-        help_data = await build_help(
-            tool_name=tool_name,
-            project=str(project_arg) if project_arg is not None else None,
-            client=self.internal_client,
-            subject_token=subject_token,
-            mcp_session_id=session_id,
-        )
+        try:
+            help_data = await build_help(
+                tool_name=tool_name,
+                project=str(project_arg) if project_arg is not None else None,
+                client=self.internal_client,
+                subject_token=subject_token,
+                mcp_session_id=session_id,
+            )
+        except KbMcpError as err:
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": err.to_yaml()}],
+                        "isError": True,
+                    },
+                }
+            )
         return JSONResponse(
             {
                 "jsonrpc": "2.0",
