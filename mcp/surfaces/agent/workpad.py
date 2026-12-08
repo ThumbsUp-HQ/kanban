@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 
 if TYPE_CHECKING:
     from mcp.internal_client import KanbanApiClient
@@ -111,9 +112,10 @@ async def update_workpad(
     if "revision" in arguments and arguments["revision"] is not None:
         headers["If-Match"] = str(arguments["revision"])
 
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier", allow_slash=False)
     resp_data = await active_client.request(
         "PUT",
-        f"/api/v1/issues/{identifier}/workpad",
+        f"/api/v1/issues/{encoded_identifier}/workpad",
         json_data=payload,
         headers=headers or None,
         subject_token=subject_token,

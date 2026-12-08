@@ -9,6 +9,7 @@ from typing import Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -139,10 +140,13 @@ async def architect_project(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
             msg = "project parameter is required for action 'get'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
+        encoded_project_ref = encode_path_segment(
+            project_ref, field_name="project", allow_slash=False
+        )
         try:
             res = await ctx.client.request(
                 "GET",
-                f"/api/v1/admin/projects/{project_ref.strip()}/blueprint",
+                f"/api/v1/admin/projects/{encoded_project_ref}/blueprint",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )

@@ -29,8 +29,12 @@ from starlette.requests import Request
 
 from database.session import RLSContext
 from kanban.api.deps import (
+    DenyAllResolver,
     PrincipalContext,
+    _resolve_session_rls_workspace_id,
     ensure_verified_workspace_id,
+    get_optional_principal,
+    get_principal,
     get_rls_session,
     require_verified_workspace_admin,
 )
@@ -531,3 +535,152 @@ async def test_cat4_boundaries_headers_pg_drift_and_session_cleanup(
         await require_verified_workspace_admin(replace(principal, workspace_id=ws_b_id), mock_sess)
     assert exc_drift.value.status == 403
     assert exc_drift.value.code == "WORKSPACE_SCOPE_MISMATCH"
+
+
+@pytest.mark.asyncio
+async def test_cat5_deps_optional_principal_and_bound_workspace_fallback() -> None:  # noqa: PLR0915
+    """Cover _resolve_session_rls_workspace_id bound_ws fallback and deps principal branches."""
+    ws_id = uuid.uuid4()
+    pid = uuid.uuid4()
+
+    # 1. _resolve_session_rls_workspace_id returns bound_ws when app_current_workspace_id() is None
+    mock_sess = MagicMock()
+    mock_sess.info = {"scoped_workspace_id": ws_id}
+    mock_res = MagicMock()
+    mock_res.scalar_one_or_none.return_value = None
+    mock_sess.execute = AsyncMock(return_value=mock_res)
+    caller = PrincipalContext(principal_id=pid, workspace_id=uuid.uuid4(), aal_level=2)
+    assert await _resolve_session_rls_workspace_id(caller, mock_sess) == ws_id
+
+    # 2. PrincipalContext actor_channel & is_agent_or_mcp_caller branches
+    bot = PrincipalContext(
+        principal_id=pid,
+        workspace_id=ws_id,
+        owner_kind="service_bot",
+        is_mcp_credential=True,
+    )
+    assert bot.actor_channel == "human"
+    assert bot.is_agent_or_mcp_caller is True
+    oauth_caller = PrincipalContext(
+        principal_id=pid,
+        workspace_id=ws_id,
+        token_kind="oauth",  # noqa: S106
+    )
+    assert oauth_caller.actor_channel == "agent_delegated"
+    mcp_caller = PrincipalContext(principal_id=pid, workspace_id=ws_id, is_mcp_credential=True)
+    assert mcp_caller.actor_channel == "agent_delegated"
+    delegated = PrincipalContext(
+        principal_id=pid,
+        workspace_id=ws_id,
+        agent_principal_id=uuid.uuid4(),
+        owner_kind="human",
+    )
+    assert delegated.actor_channel == "agent_delegated"
+    assert delegated.is_agent_or_mcp_caller is True
+
+    # 3. DenyAllResolver + get_optional_principal & get_principal branches
+    class _StubResolver:
+        def __init__(self, ctx: PrincipalContext | None) -> None:
+            self._ctx = ctx
+
+        async def resolve(self, request: Request) -> PrincipalContext | None:
+            del request
+            return self._ctx
+
+    def _make_req(
+        path: str,
+        resolver: object,
+        *,
+        endpoint: object | None = None,
+    ) -> MagicMock:
+        req = MagicMock()
+        req.state = MagicMock()
+        req.state.optional_principal_resolved = False
+        req.state.allow_mfa_pending = False
+        req.scope = {"endpoint": endpoint} if endpoint is not None else {}
+        req.url.path = path
+        req.app.state.principal_resolver = resolver
+        return req
+
+    # DenyAllResolver returns None -> get_optional_principal caches None
+    empty_req = _make_req("/api/v1/workspaces", DenyAllResolver())
+    assert await get_optional_principal(empty_req) is None
+    empty_req.state.optional_principal_resolved = True
+    empty_req.state.caller_principal = None
+    assert await get_optional_principal(empty_req) is None
+
+    # mfa_pending without allow_mfa_pending fails closed in get_optional_principal & get_principal
+    mfa_ctx = PrincipalContext(principal_id=pid, workspace_id=ws_id, mfa_pending=True)
+    mfa_req = _make_req("/api/v1/issues", _StubResolver(mfa_ctx))
+    assert await get_optional_principal(mfa_req) is None
+    with pytest.raises(ProblemException) as exc_mfa:
+        await get_principal(mfa_req)
+    assert exc_mfa.value.status == 401
+    assert exc_mfa.value.code == "MFA_REQUIRED"
+
+    # endpoint.allow_mfa_pending=True + credential_boundary passes both deps cleanly
+    boundary = MagicMock()
+    bounded_mfa_ctx = replace(mfa_ctx, credential_boundary=boundary)
+
+    def _mfa_ep() -> None:
+        return None
+
+    _mfa_ep.allow_mfa_pending = True  # type: ignore[attr-defined]
+    ep_req = _make_req("/api/v1/custom-mfa", _StubResolver(bounded_mfa_ctx), endpoint=_mfa_ep)
+    assert await get_optional_principal(ep_req) is bounded_mfa_ctx
+    assert await get_principal(ep_req) is bounded_mfa_ctx
+    assert boundary.validate_request.call_count == 2
+
+    # /api/v1/auth/session allows mfa_pending via path allowlist
+    sess_req = _make_req("/api/v1/auth/session", _StubResolver(mfa_ctx))
+    assert await get_principal(sess_req) is mfa_ctx
+
+    # 4. PrincipalContext validation, agent/scope classification, and get_principal 401
+    from kanban.api.deps import _extract_scope_workspace_header, get_settings  # noqa: PLC0415
+    from kanban.settings import Settings  # noqa: PLC0415
+
+    with pytest.raises(ValueError, match="Invalid aal_level"):
+        PrincipalContext(principal_id=pid, workspace_id=ws_id, aal_level=9)
+    with pytest.raises(TypeError, match="Token scopes must be an iterable"):
+        PrincipalContext(principal_id=pid, workspace_id=ws_id, token_scopes=42)  # type: ignore[arg-type]
+    list_scoped = PrincipalContext(
+        principal_id=pid,
+        workspace_id=ws_id,
+        token_scopes=["agent:read"],  # type: ignore[arg-type]
+    )
+    assert list_scoped.token_scopes == ("agent:read",)
+    assert list_scoped.is_agent_or_mcp_caller is True
+    human_only = PrincipalContext(principal_id=pid, workspace_id=ws_id)
+    assert human_only.is_agent_or_mcp_caller is False
+    agent_typed = PrincipalContext(principal_id=pid, workspace_id=ws_id, principal_type="AGENT")
+    assert agent_typed.is_agent_or_mcp_caller is True
+
+    with pytest.raises(ProblemException) as exc_401:
+        await get_principal(empty_req)
+    assert exc_401.value.status == 401
+    assert exc_401.value.code == "AUTHENTICATION_REQUIRED"
+
+    # Unbounded optional principal branch (213->216) + _extract_scope_workspace_header edge cases
+    unbounded_req = _make_req("/api/v1/issues", _StubResolver(human_only))
+    assert await get_optional_principal(unbounded_req) is human_only
+
+    no_hdr_scope_req = MagicMock()
+    no_hdr_scope_req.scope = {"type": "http"}
+    assert _extract_scope_workspace_header(no_hdr_scope_req) is None
+    none_headers_req = MagicMock()
+    none_headers_req.scope = {"headers": []}
+    none_headers_req.headers = None
+    assert _extract_scope_workspace_header(none_headers_req) is None
+
+    # get_rls_session without session_factory raises RuntimeError, and get_settings branches
+    bare_app_req = MagicMock()
+    bare_app_req.app.state = MagicMock(spec=[])
+    with pytest.raises(RuntimeError, match="RLS session factory is not configured"):
+        async for _ in get_rls_session(bare_app_req, human_only):
+            pass
+
+    default_settings = get_settings(bare_app_req)
+    assert isinstance(default_settings, Settings)
+    custom_settings = Settings()
+    bare_app_req.app.state = MagicMock(settings=custom_settings)
+    assert get_settings(bare_app_req) is custom_settings

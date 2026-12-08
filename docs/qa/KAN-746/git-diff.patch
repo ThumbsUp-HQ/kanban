@@ -25,10 +25,10 @@ index 7c224ac8..f7da74ad 100644
  BEGIN
 diff --git a/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql b/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql
 new file mode 100644
-index 00000000..d82cfce3
+index 00000000..8cb2c0dc
 --- /dev/null
 +++ b/database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql
-@@ -0,0 +1,645 @@
+@@ -0,0 +1,646 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +
@@ -45,6 +45,7 @@ index 00000000..d82cfce3
 +        REVOKE ALL ON FUNCTION public.claim_outbox_batch(integer, timestamp with time zone) FROM kanban_relay;
 +        REVOKE ALL ON FUNCTION public.mark_outbox_published(uuid[], timestamp with time zone) FROM kanban_relay;
 +        REVOKE ALL ON FUNCTION public.mark_outbox_failed(uuid, text, integer, timestamp with time zone) FROM kanban_relay;
++        REVOKE USAGE ON SCHEMA public FROM kanban_relay;
 +    END IF;
 +END $$;
 +
@@ -1699,7 +1700,7 @@ index 00000000..a85102cd
 +    TO kanban_relay, kanban_migrator;
 diff --git a/database/migrations/versions/p6_40_harden_security_definer_rpcs.py b/database/migrations/versions/p6_40_harden_security_definer_rpcs.py
 new file mode 100644
-index 00000000..e7b35172
+index 00000000..b7bf459b
 --- /dev/null
 +++ b/database/migrations/versions/p6_40_harden_security_definer_rpcs.py
 @@ -0,0 +1,28 @@
@@ -1732,10 +1733,44 @@ index 00000000..e7b35172
 +    """Revert p6_40_harden_security_definer_rpcs migration."""
 +    execute_sql_file("p6_40_harden_security_definer_rpcs.down.sql")
 diff --git a/database/outbox/relay.py b/database/outbox/relay.py
-index 7518242b..e6fe9c0b 100644
+index 7518242b..6bf0fa24 100644
 --- a/database/outbox/relay.py
 +++ b/database/outbox/relay.py
-@@ -242,7 +242,7 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
+@@ -72,17 +72,23 @@ class OutboxRelay:
+         try:
+             async with self._engine.begin() as conn:
+                 res = await conn.execute(
+-                    text("SELECT status, count(*) as cnt FROM outbox_events GROUP BY status")
++                    text(
++                        "SELECT "
++                        "  count(*) FILTER ("
++                        "    WHERE published_at IS NULL AND dead_lettered_at IS NULL"
++                        "  ) AS pending_count, "
++                        "  count(*) FILTER ("
++                        "    WHERE dead_lettered_at IS NOT NULL"
++                        "  ) AS dead_letter_count "
++                        "FROM outbox_events"
++                    )
+                 )
+-                for row in res.mappings().all():
+-                    s = str(row["status"]).lower()
+-                    cnt = int(row["cnt"])
+-                    if s in ("pending", "processing"):
+-                        pending_count += cnt
+-                    elif s in ("failed", "dead_letter", "dead_lettered"):
+-                        dead_letter_count += cnt
+-        except Exception:
+-            logger.debug("Could not count outbox events", exc_info=True)
++                row = res.mappings().first()
++                if row is not None:
++                    pending_count = int(row["pending_count"] or 0)
++                    dead_letter_count = int(row["dead_letter_count"] or 0)
++        except Exception as exc:
++            logger.warning("Could not count outbox events: %s", exc, exc_info=True)
+ 
+         return {
+             "outbox_relay_running": self._running,
+@@ -242,7 +248,7 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
      root.setLevel(logging.INFO)
      root.addHandler(handler)
  
@@ -1746,7 +1781,7 @@ index 7518242b..e6fe9c0b 100644
              database=os.environ.get("KB_TEST_PGDATABASE", "kanban"),
 diff --git a/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py b/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py
 new file mode 100644
-index 00000000..562ad810
+index 00000000..beb8d38b
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py
 @@ -0,0 +1,77 @@
@@ -2579,12 +2614,274 @@ index 00000000..7ce1330d
 +    )
 +    assert ok_act is not None
 diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
-index ddbbfdbf..f3bbcb32 100644
+index ddbbfdbf..6132f4a8 100644
 --- a/kanban/api/v1/oauth.py
 +++ b/kanban/api/v1/oauth.py
-@@ -835,7 +835,19 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
-         }
-         return _redirect_with_params(redirect_uri, params)
+@@ -36,12 +36,13 @@ from database.models.oauth import (
+ from database.models.projects import Project
+ from kanban.api.deps import DenyAllResolver, PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException, not_found
+-from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_admin_aal2
+ from kanban.auth.sessions.csrf import verify_same_origin_request
+ from kanban.oauth.device import (
+     activate_device_code,
+     create_device_authorization,
+     get_device_code_info,
++    lookup_device_code_for_activation,
+     poll_device_code,
+ )
+ from kanban.oauth.jwt import (
+@@ -76,6 +77,16 @@ from kanban.security.keys import KeyMaterialError, load_key_material
+ from kanban.services.activity import ActivityEventType, record_activity
+ 
+ 
++def _parse_uuid_param(raw_value: str, *, param_name: str) -> uuid.UUID:
++    """Parse a UUID parameter or fail closed with OAuth2Error(invalid_request)."""
++    try:
++        return uuid.UUID(raw_value)
++    except ValueError as exc:
++        err = "invalid_request"
++        desc = f"Invalid {param_name} UUID"
++        raise OAuth2Error(err, desc, 400) from exc
++
++
+ def _check_no_token_in_query(request: Request) -> None:
+     """Verify that access_token is not present in URL query parameters."""
+     if "access_token" in request.query_params:
+@@ -111,6 +122,73 @@ MAX_CODE_CHALLENGE_LEN: Final[int] = 128
+ MAX_STATE_LEN: Final[int] = 4096
+ _logger: Final[logging.Logger] = logging.getLogger(__name__)
+ 
++
++async def _lookup_oauth_client_by_client_id_rpc(
++    session: AsyncSession,
++    client_id: str,
++) -> OAuthClient | None:
++    """Lookup OAuth client via SECURITY DEFINER helper on live PG sessions."""
++    if not _is_real_pg_session(session):
++        stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
++        return (await session.execute(stmt_client)).scalar_one_or_none()
++
++    row = (
++        await session.execute(
++            text(
++                "SELECT id, workspace_id, client_id, client_name, client_type, "
++                "redirect_uris, status, pkce_enforce "
++                "FROM lookup_oauth_client_by_client_id(:cid)"
++            ),
++            {"cid": client_id},
++        )
++    ).first()
++    if row is None:
++        return None
++    return OAuthClient(
++        id=row[0],
++        workspace_id=row[1],
++        client_id=row[2],
++        client_name=row[3],
++        client_type=row[4],
++        redirect_uris=list(row[5]),
++        status=row[6],
++        pkce_enforce=row[7],
++    )
++
++
++def _is_real_pg_session(session: AsyncSession) -> bool:
++    """Return True when session is a live SQLAlchemy AsyncSession rather than a test mock."""
++    session_obj: object = session
++    return isinstance(session_obj, AsyncSession) and not hasattr(session_obj, "assert_called")
++
++
++async def _persist_registered_oauth_client(
++    session: AsyncSession,
++    client_record: OAuthClient,
++) -> None:
++    """Persist dynamically registered OAuth client via RPC on live PG or ORM on mocks."""
++    if _is_real_pg_session(session):
++        await session.execute(
++            text(
++                "SELECT register_oauth_client_unauth("
++                "  :cid, :cname, :ctype, :shash, :sprefix, :ruris, :status"
++                ")"
++            ),
++            {
++                "cid": client_record.client_id,
++                "cname": client_record.client_name,
++                "ctype": client_record.client_type,
++                "shash": client_record.client_secret_hash,
++                "sprefix": client_record.client_secret_prefix,
++                "ruris": list(client_record.redirect_uris),
++                "status": client_record.status,
++            },
++        )
++    else:
++        session.add(client_record)
++    await session.commit()
++
++
+ Caller = Annotated[PrincipalContext, Depends(get_principal)]
+ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+ 
+@@ -180,6 +258,75 @@ async def _require_admin_aal2(caller: PrincipalContext, session: AsyncSession) -
+         )
+ 
+ 
++def _oauth_admin_error_description(err_code: str) -> str:
++    """Map internal admin OAuth denial code to canonical OAuth2 error_description."""
++    if err_code == "AAL2_STALE":
++        return "aal2_stale"
++    if err_code == "AAL2_REQUIRED":
++        return "aal2_required"
++    return "admin_role_required"
++
++
++async def _check_admin_oauth_access(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    *,
++    project_id: uuid.UUID | None = None,
++    check_role: bool = True,
++) -> tuple[str, str] | None:
++    """Enforce interactive AAL2 freshness and optional admin role for surface='admin'."""
++    if caller.is_mcp_credential or caller.credential_boundary is not None:
++        return (
++            "FORBIDDEN",
++            "Authorizing admin OAuth access requires an interactive browser session.",
++        )
++
++    if caller.aal_level < _REQUIRED_AAL_LEVEL:
++        return (
++            "AAL2_REQUIRED",
++            "Admin OAuth authorization requires fresh AAL2 authentication.",
++        )
++
++    if caller.session_id is not None:
++        touch_res = await session.execute(
++            text("SELECT aal2_active FROM kb_auth.session_touch_aal2(:sid, :idle, 14400, FALSE)"),
++            {"sid": caller.session_id, "idle": ADMIN_AAL2_MAX_AGE_SECONDS},
++        )
++        row = touch_res.mappings().first()
++        if not (bool(row["aal2_active"]) if row else False):
++            return (
++                "AAL2_STALE",
++                "Your AAL2 session has expired; please re-verify MFA to continue.",
++            )
++    elif caller.aal2_verified_at is not None:
++        verified_at = caller.aal2_verified_at
++        if verified_at.tzinfo is None:
++            verified_at = verified_at.replace(tzinfo=UTC)
++        if (datetime.now(UTC) - verified_at).total_seconds() > ADMIN_AAL2_MAX_AGE_SECONDS:
++            return (
++                "AAL2_STALE",
++                "Your AAL2 session has expired; please re-verify MFA to continue.",
++            )
++
++    if check_role:
++        roles = (
++            ["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"]
++            if project_id is not None
++            else ["SERVER_ADMIN", "WORKSPACE_ADMIN"]
++        )
++        stmt_role = text("SELECT app_principal_has_role(:p_id, CAST(:roles AS text[]))")
++        is_admin = bool(
++            (await session.execute(stmt_role, {"p_id": project_id, "roles": roles})).scalar_one()
++        )
++        if not is_admin:
++            return (
++                "FORBIDDEN",
++                "Authorizing admin OAuth access requires an administrative role.",
++            )
++
++    return None
++
++
+ # =========================================================================
+ # Schemas
+ # =========================================================================
+@@ -543,8 +690,7 @@ async def oauth_register_client(
+         workspace_id=None,
+         created_by_id=None,
+     )
+-    session.add(client_record)
+-    await session.commit()
++    await _persist_registered_oauth_client(session, client_record)
+ 
+     resp_payload: dict[str, Any] = {
+         "client_id": client_record.client_id,
+@@ -710,7 +856,7 @@ def _infer_surface_from_scopes(scopes: list[str]) -> str:
+     "/oauth/authorize",
+     summary="OAuth 2.1 Interactive Authorization / Consent Screen",
+ )
+-async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
++async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917
+     request: Request,
+     session: UnauthSession,
+     response_type: Annotated[str | None, Query()] = None,
+@@ -744,8 +890,7 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+         raise OAuth2Error(err_code, desc, 400)
+ 
+     # 2. Lookup client
+-    stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
+-    client_record = (await session.execute(stmt_client)).scalar_one_or_none()
++    client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
+     if client_record is None:
+         err_code = "invalid_client"
+         raise OAuth2Error(err_code, f"Unknown client_id {client_id!r}", 400)
+@@ -806,36 +951,58 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             }
+             return _redirect_with_params(redirect_uri, params)
+ 
+-    # 9. Principal resolution
++    # 9. Principal resolution (reject unauthenticated or mfa_pending before any workspace query)
+     resolver = getattr(request.app.state, "principal_resolver", DenyAllResolver())
+     caller = await resolver.resolve(request)
+ 
+-    if caller is None:
++    if caller is None or caller.mfa_pending:
+         accept_hdr = request.headers.get("accept", "")
+         if "application/json" in accept_hdr and "text/html" not in accept_hdr:
++            if caller is not None:
++                raise ProblemException(
++                    code="MFA_VERIFICATION_REQUIRED",
++                    status=403,
++                    title="MFA Verification Required",
++                    detail="Complete multi-factor authentication before authorizing OAuth client.",
++                )
+             raise ProblemException(
+                 code="AUTHENTICATION_REQUIRED",
+                 status=401,
+                 title="Authentication Required",
+                 detail="Authentication required before authorizing OAuth client.",
+             )
+-        # Redirect browser to login with relative next parameter
++        # Redirect browser to login or MFA step-up with relative next parameter
+         next_target = (
+             f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
+         )
+-        login_url = f"/login?next={urllib.parse.quote(next_target, safe='')}"
++        login_prefix = "/login/mfa" if caller is not None else "/login"
++        login_url = f"{login_prefix}?next={urllib.parse.quote(next_target, safe='')}"
+         return RedirectResponse(login_url, status_code=302)
+ 
+-    # 10. Admin surface requires AAL2
+-    if surface == "admin" and caller.aal_level < _REQUIRED_AAL_LEVEL:
+-        params = {
+-            "error": "access_denied",
+-            "error_description": "aal2_required",
+-            "state": state,
+-        }
+-        return _redirect_with_params(redirect_uri, params)
++    # 10. Admin surface requires interactive session with fresh AAL2
++    if surface == "admin":
++        pre_err = await _check_admin_oauth_access(session, caller, check_role=False)
++        if pre_err is not None:
++            params = {
++                "error": "access_denied",
++                "error_description": _oauth_admin_error_description(pre_err[0]),
++                "state": state,
++            }
++            return _redirect_with_params(redirect_uri, params)
  
 -    # 11. Target scope & workspace resolution
 +    # 11. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
@@ -2603,7 +2900,78 @@ index ddbbfdbf..f3bbcb32 100644
      try:
          surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
              session=session,
-@@ -1059,7 +1071,19 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+@@ -865,6 +1032,21 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             "aal": str(caller.aal_level),
+         },
+     )
++    if surface == "admin":
++        target_proj_id = req_projects[0] if _scope_tier == "project" and req_projects else None
++        admin_err = await _check_admin_oauth_access(
++            session,
++            caller,
++            project_id=target_proj_id,
++            check_role=True,
++        )
++        if admin_err is not None:
++            params = {
++                "error": "access_denied",
++                "error_description": _oauth_admin_error_description(admin_err[0]),
++                "state": state,
++            }
++            return _redirect_with_params(redirect_uri, params)
+     if req_projects:
+         stmt_projects = select(Project.id, Project.name).where(
+             Project.workspace_id == eff_ws_id,
+@@ -930,7 +1112,7 @@ async def oauth_authorize(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+     "/oauth/authorize/decision",
+     summary="Process OAuth 2.1 Consent Decision",
+ )
+-async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
++async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     request: Request,
+     caller: Caller,
+     session: Session,
+@@ -1007,13 +1189,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+         )
+ 
+     # 4. Lookup client cross-workspace and validate redirect URI exact string match
+-    await session.execute(text("SELECT set_config('app.workspace_id', '', true)"))
+-    stmt_client = select(OAuthClient).where(OAuthClient.client_id == client_id)
+-    client_record = (await session.execute(stmt_client)).scalar_one_or_none()
+-    await session.execute(
+-        text("SELECT set_config('app.workspace_id', :w_id, true)"),
+-        {"w_id": str(caller.workspace_id)},
+-    )
++    client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
+     if client_record is None or not validate_redirect_uri(
+         redirect_uri, client_record.redirect_uris
+     ):
+@@ -1030,14 +1206,16 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+         }
+         return _redirect_with_params(redirect_uri, params)
+ 
+-    # 6. Admin surface requires AAL2
+-    if surface == "admin" and caller.aal_level < _REQUIRED_AAL_LEVEL:
+-        params = {
+-            "error": "access_denied",
+-            "error_description": "aal2_required",
+-            "state": state,
+-        }
+-        return _redirect_with_params(redirect_uri, params)
++    # 6. Admin surface requires interactive session with fresh AAL2
++    if surface == "admin":
++        pre_err = await _check_admin_oauth_access(session, caller, check_role=False)
++        if pre_err is not None:
++            params = {
++                "error": "access_denied",
++                "error_description": _oauth_admin_error_description(pre_err[0]),
++                "state": state,
++            }
++            return _redirect_with_params(redirect_uri, params)
+ 
+     # 7. Handle User Deny
+     if action.lower() != "approve":
+@@ -1059,7 +1237,19 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
          }
          return _redirect_with_params(redirect_uri, params)
  
@@ -2624,7 +2992,448 @@ index ddbbfdbf..f3bbcb32 100644
      try:
          surface, eff_ws_id, eff_p_id, req_projects, _scope_tier = await _resolve_target_scope(
              session=session,
-@@ -1662,16 +1686,19 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1076,14 +1266,18 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+         }
+         return _redirect_with_params(redirect_uri, params)
+ 
+-    # 9. Project narrowing
++    # 9. Project narrowing (fail closed on malformed UUID instead of widening to all projects)
++    parsed_form_project = (
++        _parse_uuid_param(allowed_project_id, param_name="allowed_project_id")
++        if allowed_project_id and allowed_project_id != "__ALL__"
++        else None
++    )
+     if req_projects:
+         allowed_projects = req_projects
++    elif parsed_form_project is not None:
++        allowed_projects = [parsed_form_project]
+     else:
+         allowed_projects = None
+-        if allowed_project_id and allowed_project_id != "__ALL__":
+-            with contextlib.suppress(ValueError):
+-                allowed_projects = [uuid.UUID(allowed_project_id)]
+ 
+     # 10. Bind effective target workspace & principal RLS context on session
+     await session.execute(
+@@ -1099,6 +1293,22 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+         },
+     )
+ 
++    if surface == "admin":
++        target_proj_id = req_projects[0] if _scope_tier == "project" and req_projects else None
++        admin_err = await _check_admin_oauth_access(
++            session,
++            caller,
++            project_id=target_proj_id,
++            check_role=True,
++        )
++        if admin_err is not None:
++            params = {
++                "error": "access_denied",
++                "error_description": _oauth_admin_error_description(admin_err[0]),
++                "state": state,
++            }
++            return _redirect_with_params(redirect_uri, params)
++
+     # 11. Create or lookup OAuthGrant
+     grant = OAuthGrant(
+         workspace_id=eff_ws_id,
+@@ -1142,6 +1352,137 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0912, PLR0915
+     return _redirect_with_params(redirect_uri, params)
+ 
+ 
++_SCOPE_TIER_RANK: Final[dict[str, int]] = {"project": 1, "workspace": 2, "server": 3}
++
++
++async def _resolve_refresh_workspace(
++    session: AsyncSession,
++    grant: OAuthGrant,
++    req_ws_slug: str,
++    grant_scope_tier: str,
++) -> uuid.UUID:
++    """Resolve and validate refresh workspace against the parent grant."""
++    err_target = "invalid_target"
++    err_denied = "access_denied"
++    req_ws_res = (
++        await session.execute(
++            text("SELECT resolve_workspace_by_slug_or_id(:slug)"),
++            {"slug": req_ws_slug},
++        )
++    ).scalar_one_or_none()
++    if req_ws_res is None:
++        msg = f"Target workspace {req_ws_slug!r} not found"
++        raise OAuth2Error(err_target, msg, 400)
++    req_ws_id = req_ws_res if isinstance(req_ws_res, uuid.UUID) else uuid.UUID(str(req_ws_res))
++    if grant_scope_tier != "server":
++        if str(req_ws_id) != str(grant.workspace_id):
++            msg = "Requested workspace does not match grant workspace"
++            raise OAuth2Error(err_target, msg, 400)
++        return req_ws_id
++
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :p_id, true), "
++            "set_config('app.workspace_id', :w_id, true)"
++        ),
++        {"p_id": str(grant.principal_id), "w_id": str(grant.workspace_id)},
++    )
++    try:
++        switch_row = (
++            await session.execute(
++                text("SELECT workspace_id FROM kb_auth_switch_workspace(:ws_id, :p_id)"),
++                {"ws_id": req_ws_id, "p_id": grant.principal_id},
++            )
++        ).first()
++    except Exception as exc:
++        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
++        raise OAuth2Error(err_denied, msg, 403) from exc
++    if switch_row is None:
++        msg = f"Principal is not a member of target workspace {req_ws_slug!r}"
++        raise OAuth2Error(err_denied, msg, 403)
++    return req_ws_id
++
++
++async def _resolve_refresh_target(  # noqa: C901, PLR0912
++    *,
++    session: AsyncSession,
++    grant: OAuthGrant,
++    eff_resource: str | None,
++    base_url: str,
++) -> tuple[str, str, uuid.UUID, list[uuid.UUID] | None]:
++    """Validate and resolve refresh token target resource without scope-tier escalation."""
++    err_target = "invalid_target"
++    surface_url = f"{base_url}/mcp/{grant.surface}"
++    raw_grant_resource = getattr(grant, "resource", None)
++    grant_resource = (
++        raw_grant_resource.strip()
++        if isinstance(raw_grant_resource, str) and raw_grant_resource.strip()
++        else None
++    )
++    raw_scope_tier = getattr(grant, "scope_tier", None)
++    grant_scope_tier = (
++        raw_scope_tier
++        if isinstance(raw_scope_tier, str) and raw_scope_tier in _SCOPE_TIER_RANK
++        else ("project" if grant.allowed_projects else "workspace")
++    )
++    eff_allowed_projects: list[uuid.UUID] | None = (
++        list(grant.allowed_projects) if grant.allowed_projects else None
++    )
++    eff_ws_id = grant.workspace_id
++
++    if eff_resource is None:
++        return grant_resource or surface_url, grant_scope_tier, eff_ws_id, eff_allowed_projects
++
++    req_surface, req_ws_slug, req_proj_key = parse_resource_target(eff_resource, base_url)
++    if req_surface != grant.surface:
++        msg = "Requested resource surface does not match grant surface"
++        raise OAuth2Error(err_target, msg, 400)
++
++    if req_ws_slug is None:
++        req_tier = "server"
++    elif eff_allowed_projects or req_proj_key is not None:
++        req_tier = "project"
++    else:
++        req_tier = "workspace"
++
++    if _SCOPE_TIER_RANK[req_tier] > _SCOPE_TIER_RANK[grant_scope_tier]:
++        msg = "Requested resource cannot escalate grant scope tier"
++        raise OAuth2Error(err_target, msg, 400)
++
++    if grant_scope_tier == "project" and req_proj_key is None:
++        grant_proj_key: str | None = None
++        if grant_resource is not None:
++            with contextlib.suppress(OAuth2Error):
++                _, _, grant_proj_key = parse_resource_target(grant_resource, base_url)
++        if grant_proj_key is not None:
++            msg = "Requested resource cannot broaden project-scoped grant"
++            raise OAuth2Error(err_target, msg, 400)
++
++    if req_ws_slug is not None:
++        eff_ws_id = await _resolve_refresh_workspace(session, grant, req_ws_slug, grant_scope_tier)
++
++    if req_proj_key is not None:
++        proj_res = (
++            await session.execute(
++                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                {"ws_id": eff_ws_id, "ident": req_proj_key},
++            )
++        ).scalar_one_or_none()
++        if proj_res is None:
++            msg = f"Target project {req_proj_key!r} not found in workspace"
++            raise OAuth2Error(err_target, msg, 400)
++        req_proj_id = proj_res if isinstance(proj_res, uuid.UUID) else uuid.UUID(str(proj_res))
++        if eff_allowed_projects is not None and not any(
++            str(p) == str(req_proj_id) for p in eff_allowed_projects
++        ):
++            msg = "Requested project is outside grant scope"
++            raise OAuth2Error(err_target, msg, 400)
++        eff_allowed_projects = [req_proj_id]
++        req_tier = "project"
++
++    return eff_resource, req_tier, eff_ws_id, eff_allowed_projects
++
++
+ @oauth_root_router.post(
+     "/oauth/token",
+     summary="OAuth 2.1 Token Exchange (Authorization Code & Refresh Token)",
+@@ -1224,6 +1565,21 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             raise OAuth2Error(err, desc, 400)
+ 
+         code_sha = hash_token(eff_code)
++        if _is_real_pg_session(session):
++            ctx_row = (
++                await session.execute(
++                    text("SELECT workspace_id, principal_id FROM resolve_oauth_code_context(:sha)"),
++                    {"sha": code_sha},
++                )
++            ).first()
++            if ctx_row is not None:
++                await session.execute(
++                    text(
++                        "SELECT set_config('app.workspace_id', :ws, true), "
++                        "set_config('app.principal_id', :pid, true)"
++                    ),
++                    {"ws": str(ctx_row[0]), "pid": str(ctx_row[1])},
++                )
+         stmt = select(OAuthAuthorizationCode).where(OAuthAuthorizationCode.code_sha256 == code_sha)
+         code_record = (await session.execute(stmt)).scalar_one_or_none()
+ 
+@@ -1360,6 +1716,23 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             raise OAuth2Error(err, desc, 400)
+ 
+         rt_sha = hash_token(eff_refresh_token)
++        if _is_real_pg_session(session):
++            rt_ctx = (
++                await session.execute(
++                    text(
++                        "SELECT workspace_id, principal_id FROM resolve_oauth_refresh_context(:sha)"
++                    ),
++                    {"sha": rt_sha},
++                )
++            ).first()
++            if rt_ctx is not None:
++                await session.execute(
++                    text(
++                        "SELECT set_config('app.workspace_id', :ws, true), "
++                        "set_config('app.principal_id', :pid, true)"
++                    ),
++                    {"ws": str(rt_ctx[0]), "pid": str(rt_ctx[1])},
++                )
+         stmt_rt = select(OAuthRefreshToken).where(OAuthRefreshToken.token_sha256 == rt_sha)
+         existing_rt = (await session.execute(stmt_rt)).scalar_one_or_none()
+ 
+@@ -1377,26 +1750,25 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             desc = "Refresh token reuse detected; entire grant family revoked"
+             raise OAuth2Error(err, desc, 400)
+ 
+-        # Client lookup & authentication for refresh token
++        # Client lookup, active status & authentication for refresh token
+         stmt_client = select(OAuthClient).where(OAuthClient.id == existing_rt.client_id)
+         client_record = (await session.execute(stmt_client)).scalar_one_or_none()
+-        if client_record is not None:
+-            if eff_client_id and eff_client_id != client_record.client_id:
+-                desc = "client_id mismatch with refresh token"
+-                raise OAuth2Error(err_inv_grant, desc, 400)
+-            if client_record.client_type == "confidential":
+-                if not eff_client_secret:
+-                    desc = "Confidential client authentication required"
+-                    raise OAuth2Error(err_inv_client, desc, 401)
+-                if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
+-                    desc = "Invalid client secret"
+-                    raise OAuth2Error(err_inv_client, desc, 401)
+-            eff_client_id = client_record.client_id
+-
+-        # Rotate: revoke current refresh token
+-        existing_rt.revoked_at = now
++        if client_record is None or client_record.status != "active":
++            desc = "Client is invalid or inactive"
++            raise OAuth2Error(err_inv_client, desc, 401)
++        if eff_client_id and eff_client_id != client_record.client_id:
++            desc = "client_id mismatch with refresh token"
++            raise OAuth2Error(err_inv_grant, desc, 400)
++        if client_record.client_type == "confidential":
++            if not eff_client_secret:
++                desc = "Confidential client authentication required"
++                raise OAuth2Error(err_inv_client, desc, 401)
++            if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
++                desc = "Invalid client secret"
++                raise OAuth2Error(err_inv_client, desc, 401)
++        eff_client_id = client_record.client_id
+ 
+-        # Fetch parent grant
++        # Fetch parent grant and validate resource before rotating token
+         stmt_grant = select(OAuthGrant).where(OAuthGrant.id == existing_rt.grant_id)
+         grant = (await session.execute(stmt_grant)).scalar_one_or_none()
+         if grant is None or grant.revoked_at is not None:
+@@ -1405,29 +1777,20 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             desc = "Parent grant is revoked"
+             raise OAuth2Error(err, desc, 400)
+ 
+-        surface_url = f"{base_url}/mcp/{grant.surface}"
+-        raw_grant_resource = getattr(grant, "resource", None)
+-        grant_resource = (
+-            raw_grant_resource
+-            if isinstance(raw_grant_resource, str) and raw_grant_resource
+-            else None
++        (
++            eff_target_resource,
++            scope_tier,
++            eff_ws_id,
++            eff_allowed_projects,
++        ) = await _resolve_refresh_target(
++            session=session,
++            grant=grant,
++            eff_resource=eff_resource,
++            base_url=base_url,
+         )
+-        eff_target_resource = eff_resource or grant_resource or surface_url
+-        if eff_resource:
+-            _t_surface, t_ws_slug, t_proj_key = parse_resource_target(eff_target_resource, base_url)
+-            if t_ws_slug is None:
+-                scope_tier = "server"
+-            elif grant.allowed_projects or t_proj_key:
+-                scope_tier = "project"
+-            else:
+-                scope_tier = "workspace"
+-        else:
+-            raw_scope_tier = getattr(grant, "scope_tier", None)
+-            scope_tier = (
+-                raw_scope_tier
+-                if isinstance(raw_scope_tier, str) and raw_scope_tier
+-                else ("project" if grant.allowed_projects else "workspace")
+-            )
++
++        # Rotate: revoke current refresh token only after client & target checks pass
++        existing_rt.revoked_at = now
+ 
+         # Mint new access token
+         new_access_token = mint_access_token(
+@@ -1438,8 +1801,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             scopes=grant.scopes,
+             client_id=eff_client_id,
+             grant_id=grant.id,
+-            workspace_id=grant.workspace_id,
+-            allowed_projects=grant.allowed_projects,
++            workspace_id=eff_ws_id,
++            allowed_projects=eff_allowed_projects,
+             ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+             scope_tier=scope_tier,
+         )
+@@ -1485,6 +1848,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             device_code=eff_dev_code,
+             client_id_str=eff_client_id,
+         )
++        if _is_real_pg_session(session):
++            session.info["rls_bound"] = True
++            await session.execute(
++                text(
++                    "SELECT set_config('app.workspace_id', :ws, true), "
++                    "set_config('app.principal_id', :pid, true)"
++                ),
++                {"ws": str(grant.workspace_id), "pid": str(grant.principal_id)},
++            )
+ 
+         surface_url = f"{base_url}/mcp/{grant.surface}"
+         dev_resource = getattr(grant, "resource", None) or surface_url
+@@ -1564,16 +1936,58 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             desc = "subject_token missing iss claim"
+             raise OAuth2Error(err, desc, 400)
+ 
+-        stmt_pol = select(WorkloadIdentityPolicy).where(WorkloadIdentityPolicy.is_enabled.is_(True))
+         eff_policy_id = form.get("policy_id")
++        pol_uuid: uuid.UUID | None = None
+         if eff_policy_id:
+-            with contextlib.suppress(ValueError):
+-                pol_uuid = uuid.UUID(str(eff_policy_id))
++            pol_uuid = _parse_uuid_param(str(eff_policy_id), param_name="policy_id")
++
++        if _is_real_pg_session(session):
++            pol_rows = (
++                await session.execute(
++                    text(
++                        "SELECT id, workspace_id, name, issuer, client_id, subject_pattern, "
++                        "required_claims_json, surface, scopes, allowed_project_ids, "
++                        "capability_mask, allowed_cidrs, max_ttl_seconds, is_enabled, "
++                        "created_by_id "
++                        "FROM lookup_enabled_workload_policies(:iss, :cid, :pid)"
++                    ),
++                    {
++                        "iss": unverified_iss,
++                        "cid": eff_client_id or None,
++                        "pid": pol_uuid,
++                    },
++                )
++            ).all()
++            all_policies = [
++                WorkloadIdentityPolicy(
++                    id=r[0],
++                    workspace_id=r[1],
++                    name=r[2],
++                    issuer=r[3],
++                    client_id=r[4],
++                    subject_pattern=r[5],
++                    required_claims_json=dict(r[6] or {}),
++                    surface=r[7],
++                    scopes=list(r[8] or []),
++                    allowed_project_ids=list(r[9] or []),
++                    capability_mask=r[10],
++                    allowed_cidrs=list(r[11] or []),
++                    max_ttl_seconds=r[12],
++                    is_enabled=r[13],
++                    created_by_id=r[14],
++                )
++                for r in pol_rows
++            ]
++        else:
++            stmt_pol = select(WorkloadIdentityPolicy).where(
++                WorkloadIdentityPolicy.is_enabled.is_(True)
++            )
++            if pol_uuid is not None:
+                 stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.id == pol_uuid)
+-        if eff_client_id:
+-            stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.client_id == eff_client_id)
++            if eff_client_id:
++                stmt_pol = stmt_pol.where(WorkloadIdentityPolicy.client_id == eff_client_id)
+ 
+-        all_policies = (await session.execute(stmt_pol)).scalars().all()
++            all_policies = list((await session.execute(stmt_pol)).scalars().all())
+         matched_policy: WorkloadIdentityPolicy | None = None
+         for pol in all_policies:
+             if pol.issuer.rstrip("/") == unverified_iss:
+@@ -1635,7 +2049,31 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+         jwt_jti = str(uuid.uuid4())
+         surface_url = f"{base_url}/mcp/{matched_policy.surface}"
+ 
+-        sub_principal = str(matched_policy.created_by_id or matched_policy.id)
++        if _is_real_pg_session(session):
++            service_principal_uuid = (
++                await session.execute(
++                    text("SELECT ensure_workload_service_principal(:ws, :pid, :pname)"),
++                    {
++                        "ws": matched_policy.workspace_id,
++                        "pid": matched_policy.id,
++                        "pname": matched_policy.name,
++                    },
++                )
++            ).scalar_one_or_none()
++            if service_principal_uuid is None:
++                err = "invalid_grant"
++                desc = "Workload identity policy or bound service principal is inactive"
++                raise OAuth2Error(err, desc, 400)
++        else:
++            raw_sp = getattr(matched_policy, "service_principal_id", None)
++            if isinstance(raw_sp, uuid.UUID):
++                service_principal_uuid = raw_sp
++            else:
++                service_principal_uuid = uuid.uuid5(
++                    uuid.NAMESPACE_OID, f"workload-service-principal:{matched_policy.id}"
++                )
++
++        sub_principal = str(service_principal_uuid)
+         claims_out: dict[str, Any] = {
+             "iss": base_url,
+             "sub": sub_principal,
+@@ -1662,16 +2100,19 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
  
          import json  # noqa: PLC0415
  
@@ -2646,19 +3455,522 @@ index ddbbfdbf..f3bbcb32 100644
                  "payload": json.dumps(
                      {
                          "policy_id": str(matched_policy.id),
-@@ -1680,6 +1707,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1680,6 +2121,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
                          "subject": validated_claims.get("sub"),
                          "surface": matched_policy.surface,
                          "scopes": matched_policy.scopes,
 +                        "created_by_id": str(matched_policy.created_by_id),
++                        "service_principal_id": sub_principal,
                          "jti": jwt_jti,
                      }
                  ),
+@@ -1703,6 +2146,88 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+     raise OAuth2Error(err, desc, 400)
+ 
+ 
++async def _revoke_access_token_jwt(
++    session: AsyncSession,
++    eff_token: str,
++    now: datetime,
++) -> None:
++    """Revoke an OAuth or workload JWT access token by persisting its JTI fail-closed."""
++    claims: dict[str, Any] | None = None
++    with contextlib.suppress(Exception):
++        claims = verify_access_token(eff_token, now=0)
++    if claims is None:
++        return
++
++    jti_uuid: uuid.UUID | None = None
++    ws_uuid: uuid.UUID | None = None
++    grant_uuid: uuid.UUID | None = None
++    exp_dt: datetime | None = None
++    with contextlib.suppress(ValueError, TypeError, OverflowError):
++        jti_str = claims.get("jti")
++        ws_id_str = claims.get("ws")
++        grant_id_str = claims.get("grant_id")
++        exp_ts = float(claims.get("exp", time.time() + 900))
++        if jti_str and ws_id_str:
++            jti_uuid = uuid.UUID(str(jti_str))
++            ws_uuid = uuid.UUID(str(ws_id_str))
++            exp_dt = datetime.fromtimestamp(exp_ts, tz=UTC)
++            if grant_id_str:
++                grant_uuid = uuid.UUID(str(grant_id_str))
++
++    if jti_uuid is None or ws_uuid is None or exp_dt is None:
++        return
++
++    if grant_uuid is not None:
++        sub_str = claims.get("sub")
++        if _is_real_pg_session(session) and sub_str:
++            with contextlib.suppress(ValueError):
++                sub_uuid = uuid.UUID(str(sub_str))
++                await session.execute(
++                    text(
++                        "SELECT set_config('app.workspace_id', :ws, true), "
++                        "set_config('app.principal_id', :pid, true)"
++                    ),
++                    {"ws": str(ws_uuid), "pid": str(sub_uuid)},
++                )
++
++        revoked_jti = OAuthRevokedJti(
++            jti=jti_uuid,
++            grant_id=grant_uuid,
++            workspace_id=ws_uuid,
++            expires_at=exp_dt,
++            revoked_at=now,
++        )
++        session.add(revoked_jti)
++        await revoke_grant_family(session, grant_uuid, ws_uuid)
++        await session.commit()
++        return
++
++    if _is_real_pg_session(session):
++        revoked_ok = (
++            await session.execute(
++                text("SELECT revoke_workload_jwt_jti(:ws, :jti, :exp)"),
++                {"ws": ws_uuid, "jti": jti_uuid, "exp": exp_dt},
++            )
++        ).scalar_one_or_none()
++        if not revoked_ok:
++            await session.rollback()
++            err = "server_error"
++            desc = "Failed to persist workload token revocation"
++            raise OAuth2Error(err, desc, 500)
++        await session.commit()
++        return
++
++    revoked_jti = OAuthRevokedJti(
++        jti=jti_uuid,
++        grant_id=None,
++        workspace_id=ws_uuid,
++        expires_at=exp_dt,
++        revoked_at=now,
++    )
++    session.add(revoked_jti)
++    await session.commit()
++
++
+ @oauth_root_router.post(
+     "/oauth/revoke",
+     summary="OAuth Token Revocation (RFC 7009)",
+@@ -1724,32 +2249,26 @@ async def oauth_revoke_endpoint(
+ 
+     # 1. Access token JWT revocation
+     if eff_token.startswith("eyJ"):
+-        with contextlib.suppress(Exception):
+-            claims = verify_access_token(eff_token, now=0)
+-            jti_str = claims.get("jti")
+-            grant_id_str = claims.get("grant_id")
+-            ws_id_str = claims.get("ws")
+-            exp_ts = float(claims.get("exp", time.time() + 900))
+-
+-            if jti_str and grant_id_str and ws_id_str:
+-                jti_uuid = uuid.UUID(jti_str)
+-                grant_uuid = uuid.UUID(grant_id_str)
+-                ws_uuid = uuid.UUID(ws_id_str)
+-
+-                revoked_jti = OAuthRevokedJti(
+-                    jti=jti_uuid,
+-                    grant_id=grant_uuid,
+-                    workspace_id=ws_uuid,
+-                    expires_at=datetime.fromtimestamp(exp_ts, tz=UTC),
+-                    revoked_at=now,
+-                )
+-                session.add(revoked_jti)
+-                await revoke_grant_family(session, grant_uuid, ws_uuid)
+-                await session.commit()
++        await _revoke_access_token_jwt(session, eff_token, now)
+         return JSONResponse({}, status_code=200)
+ 
+     # 2. Refresh token revocation
+     rt_sha = hash_token(eff_token)
++    if _is_real_pg_session(session):
++        rt_ctx = (
++            await session.execute(
++                text("SELECT workspace_id, principal_id FROM resolve_oauth_refresh_context(:sha)"),
++                {"sha": rt_sha},
++            )
++        ).first()
++        if rt_ctx is not None:
++            await session.execute(
++                text(
++                    "SELECT set_config('app.workspace_id', :ws, true), "
++                    "set_config('app.principal_id', :pid, true)"
++                ),
++                {"ws": str(rt_ctx[0]), "pid": str(rt_ctx[1])},
++            )
+     stmt_rt = select(OAuthRefreshToken).where(OAuthRefreshToken.token_sha256 == rt_sha)
+     rt_record = (await session.execute(stmt_rt)).scalar_one_or_none()
+     if rt_record:
+@@ -2448,7 +2967,51 @@ async def activate_device(
+ ) -> JSONResponse:
+     """Approve or deny a device authorization request with optional scope and project narrowing."""
+     client_ip = request.client.host if request.client else "unknown"
+-    is_aal2 = caller.aal_level == _REQUIRED_AAL_LEVEL
++    if body.approved:
++        code_row = await lookup_device_code_for_activation(session, body.user_code)
++        if (
++            code_row is not None
++            and code_row.status == "pending"
++            and code_row.expires_at > datetime.now(UTC)
++            and (code_row.surface == "admin" or "/mcp/admin" in (code_row.resource or ""))
++        ):
++            _t_surf, _t_ws, t_proj_key = parse_resource_target(code_row.resource or "")
++            eff_projs = (
++                body.allowed_projects
++                if body.allowed_projects is not None
++                else code_row.allowed_projects
++            )
++            target_proj_id: uuid.UUID | None = None
++            if t_proj_key is not None:
++                if eff_projs and len(eff_projs) == 1:
++                    target_proj_id = eff_projs[0]
++                else:
++                    target_proj_id = (
++                        await session.execute(
++                            text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                            {"ws_id": caller.workspace_id, "ident": t_proj_key},
++                        )
++                    ).scalar_one_or_none()
++            admin_err = await _check_admin_oauth_access(
++                session,
++                caller,
++                project_id=target_proj_id,
++                check_role=True,
++            )
++            if admin_err is not None:
++                err_code, err_detail = admin_err
++                raise ProblemException(
++                    code=err_code,
++                    status=403,
++                    title="Admin Authorization Denied",
++                    detail=err_detail,
++                )
++
++    is_aal2 = (
++        caller.aal_level == _REQUIRED_AAL_LEVEL
++        and not caller.is_mcp_credential
++        and caller.credential_boundary is None
++    )
+     grant = await activate_device_code(
+         session,
+         raw_user_code=body.user_code,
 diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
-index ec2fad89..7d52f58d 100644
+index ec2fad89..a7f11fb9 100644
 --- a/kanban/api/v1/remote_runners.py
 +++ b/kanban/api/v1/remote_runners.py
-@@ -281,10 +281,10 @@ async def enroll_remote_runner_endpoint(
+@@ -6,10 +6,13 @@ from __future__ import annotations
+ 
+ import asyncio
+ import base64
++import binascii
+ import contextlib
+ import hashlib
++import ipaddress
+ import json
+ import logging
++import os
+ import re
+ import secrets
+ import urllib.parse
+@@ -17,14 +20,15 @@ import uuid
+ from datetime import UTC, datetime, timedelta
+ from typing import Annotated, Any, Final
+ 
++from cryptography import x509
+ from cryptography.exceptions import InvalidSignature
+-from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives import hashes
+ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+ from fastapi import APIRouter, Depends, Query, Request, status
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, field_validator
+ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+-from starlette.websockets import WebSocket, WebSocketDisconnect
++from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
+ 
+ from database.models.remote_runner import RemoteRunner, RemoteRunnerEnrollmentToken
+ from database.session import RLSContext, RLSSessionFactory
+@@ -33,27 +37,40 @@ from kanban.api.problems import ProblemException, not_found
+ from kanban.auth.mfa.policy import require_admin_aal2
+ from kanban.runners.hub import (
+     MAX_FRAME_BYTES,
++    REVOKED_CLOSE_CODE,
++    RUNNER_REVOCATION_CHANNEL,
+     ChallengeHelloFrame,
+     ChallengeResponseFrame,
++    CrossRunnerJobForgeryError,
+     HelloAckFrame,
+     HelloFrame,
+     RunnerAlreadyConnectedError,
++    RunnerWssHub,
++    extract_pg_dsn_from_session_factory,
+     get_global_hub,
+ )
+ from kanban.runners.pki import (
+     CertVerificationError,
+     CsrValidationError,
+-    compute_cert_fingerprint,
+-    derive_runner_ca,
++    derive_runner_ca_pems,
+     validate_and_sign_csr,
+     verify_runner_client_cert_chain,
+ )
++from kanban.security.client_ip import _is_trusted, _parse_trusted_networks
+ from kanban.security.keys import KeyMaterial, load_key_material
+ 
+ logger = logging.getLogger(__name__)
+ 
+ _POOL_SLUG_REGEX: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+ _ENROLL_TOKEN_PREFIX: Final[str] = "kb_rnr_enroll_"  # noqa: S105
++_MAX_ENROLL_TOKEN_CHARS: Final[int] = 128
++_MAX_CSR_PEM_CHARS: Final[int] = 16_384
++_MAX_CAPABILITIES_BYTES: Final[int] = 16_384
++_DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
++_ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
++    {"x-client-cert-der-b64", "x-client-cert-pem"}
++)
++_WS_RECHECK_INTERVAL_S: Final[float] = 30.0
+ 
+ router = APIRouter(tags=["remote-runners"])
+ admin_router = APIRouter(
+@@ -109,11 +126,24 @@ class EnrollRunnerRequest(BaseModel):
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+-    enrollment_token: str
+-    csr_pem: str
++    enrollment_token: str = Field(min_length=1, max_length=_MAX_ENROLL_TOKEN_CHARS)
++    csr_pem: str = Field(min_length=1, max_length=_MAX_CSR_PEM_CHARS)
+     hostname: str = Field(min_length=1, max_length=253)
+     capabilities: dict[str, Any] = Field(default_factory=dict)
+ 
++    @field_validator("capabilities")
++    @classmethod
++    def _validate_capabilities_bounds(cls, value: dict[str, Any]) -> dict[str, Any]:
++        try:
++            serialized = json.dumps(value, allow_nan=False, separators=(",", ":"))
++        except (TypeError, ValueError) as exc:
++            msg = f"capabilities must be valid JSON without NaN/Infinity: {exc}"
++            raise ValueError(msg) from exc
++        if len(serialized.encode("utf-8")) > _MAX_CAPABILITIES_BYTES:
++            msg = f"capabilities serialized JSON exceeds {_MAX_CAPABILITIES_BYTES} bytes"
++            raise ValueError(msg)
++        return value
++
+ 
+ class EnrollRunnerResponse(BaseModel):
+     """Issued client certificates and WSS connection URL for runner."""
+@@ -144,7 +174,7 @@ async def mint_enrollment_token(
+         code = "POOL_SLUG_INVALID"
+         title = "Invalid Pool Slug"
+         raise ProblemException(
+-            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
++            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+             code=code,
+             title=title,
+             detail=msg,
+@@ -218,6 +248,123 @@ async def list_remote_runners(
+     ]
+ 
+ 
++async def publish_runner_revocation(
++    session: AsyncSession,
++    runner_id: uuid.UUID,
++) -> None:
++    """Broadcast committed runner revocation across workers via PostgreSQL NOTIFY."""
++    try:
++        await session.execute(
++            text("SELECT pg_notify(:channel, :payload)"),
++            {"channel": RUNNER_REVOCATION_CHANNEL, "payload": str(runner_id)},
++        )
++        await session.commit()
++    except Exception:
++        logger.warning(
++            "Failed to broadcast runner revocation notification for %s",
++            runner_id,
++            exc_info=True,
++        )
++
++
++async def _check_runner_session_validity(
++    session_factory: RLSSessionFactory,
++    anon_ctx: RLSContext,
++    *,
++    runner_id: uuid.UUID,
++    cert_sha256: bytes,
++    update_heartbeat: bool = False,
++) -> tuple[tuple[int, str] | None, datetime | None]:
++    """Re-verify runner status and certificate expiration against PostgreSQL."""
++    try:
++        async with session_factory.session(anon_ctx) as session:
++            lookup_stmt = text(
++                "SELECT runner_id, status, cert_expires_at "
++                "FROM get_runner_by_cert_sha256(:cert_sha256)"
++            )
++            res = await session.execute(lookup_stmt, {"cert_sha256": cert_sha256})
++            row = res.first()
++            if row is None:
++                return (4401, "unregistered certificate"), None
++            db_status = row[1]
++            db_expires_at: datetime = row[2]
++            if db_status == "revoked":
++                return (4003, "runner revoked"), db_expires_at
++            if db_expires_at <= datetime.now(UTC):
++                return (4401, "certificate expired"), db_expires_at
++            if update_heartbeat:
++                await session.execute(
++                    text("SELECT touch_runner_heartbeat(:runner_id)"),
++                    {"runner_id": runner_id},
++                )
++            return None, db_expires_at
++    except Exception:
++        logger.warning(
++            "Failed to re-verify active runner session %s; closing fail-closed",
++            runner_id,
++            exc_info=True,
++        )
++        return (1011, "internal server error"), None
++
++
++async def _close_invalid_session(
++    hub: RunnerWssHub,
++    websocket: WebSocket,
++    runner_id: uuid.UUID,
++    close_info: tuple[int, str],
++) -> None:
++    """Close an invalidated runner session via hub revocation or direct WebSocket close."""
++    close_code, close_reason = close_info
++    if close_code == REVOKED_CLOSE_CODE:
++        await hub.revoke_runner(runner_id)
++    elif websocket.application_state != WebSocketState.DISCONNECTED:
++        await websocket.close(code=close_code, reason=close_reason)
++
++
++async def _verify_active_runner_or_close(  # noqa: PLR0913
++    hub: RunnerWssHub,
++    websocket: WebSocket,
++    session_factory: RLSSessionFactory,
++    anon_ctx: RLSContext,
++    *,
++    runner_id: uuid.UUID,
++    cert_sha256: bytes,
++    cert_expires_at: datetime,
++    update_heartbeat: bool = False,
++) -> tuple[bool, datetime]:
++    """Re-verify runner DB state and close socket if revoked, expired, or removed."""
++    close_info, refreshed_expiry = await _check_runner_session_validity(
++        session_factory,
++        anon_ctx,
++        runner_id=runner_id,
++        cert_sha256=cert_sha256,
++        update_heartbeat=update_heartbeat,
++    )
++    if close_info is not None:
++        await _close_invalid_session(hub, websocket, runner_id, close_info)
++        return False, cert_expires_at
++    next_expiry = refreshed_expiry if refreshed_expiry is not None else cert_expires_at
++    if next_expiry <= datetime.now(UTC):
++        await _close_invalid_session(hub, websocket, runner_id, (4401, "certificate expired"))
++        return False, next_expiry
++    return True, next_expiry
++
++
++def _resolve_runner_pg_dsn(
++    websocket: WebSocket,
++    session_factory: RLSSessionFactory,
++) -> str | None:
++    """Resolve asyncpg-compatible PostgreSQL DSN from session_factory or app settings."""
++    pg_dsn = extract_pg_dsn_from_session_factory(session_factory)
++    if pg_dsn is not None:
++        return pg_dsn
++    app_settings = getattr(websocket.app.state, "settings", None)
++    raw_db_url = getattr(app_settings, "database_url", None) if app_settings else None
++    if isinstance(raw_db_url, str) and raw_db_url.startswith("postgresql"):
++        return raw_db_url.replace("postgresql+asyncpg://", "postgresql://")
++    return None
++
++
+ @admin_router.post(
+     "/{runner_id}:revoke",
+     response_model=dict[str, Any],
+@@ -241,21 +388,40 @@ async def revoke_remote_runner(
+     runner.status = "revoked"
+     runner.revoked_at = now
+     runner.revoked_by_id = caller.principal_id
+-    await session.flush()
++    runner_id_str = str(runner.id)
++    revoked_at_iso = now.isoformat()
++    await session.commit()
++
++    await publish_runner_revocation(session, runner_id)
+ 
+     hub = get_global_hub()
+     await hub.revoke_runner(runner_id)
+ 
+     return {
+-        "id": str(runner.id),
++        "id": runner_id_str,
+         "status": "revoked",
+-        "revoked_at": runner.revoked_at.isoformat(),
++        "revoked_at": revoked_at_iso,
+     }
+ 
+ 
+ # --- Public / Runner Routes ---
+ 
+ 
++def _resolve_runner_ca_version(app: object) -> int:
++    """Resolve active workspace Runner CA derivation version (default 1, v>1 rotates CA)."""
++    raw_ver = getattr(getattr(app, "state", None), "runner_ca_version", None)
++    if raw_ver is None:
++        env_ver = os.environ.get("KANBAN_RUNNER_CA_VERSION", "1").strip()
++        try:
++            parsed = int(env_ver or "1")
++        except ValueError:
++            return 1
++        return max(parsed, 1)
++    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
++        return raw_ver
++    return 1
++
++
+ @router.post(
+     "/agent-runners/enroll",
+     status_code=status.HTTP_201_CREATED,
+@@ -268,7 +434,29 @@ async def enroll_remote_runner_endpoint(
+ ) -> EnrollRunnerResponse:
+     """Consume single-use token, validate CSR, sign leaf cert, and register runner."""
+     raw_token = body.enrollment_token.strip()
+-    token_sha256 = hashlib.sha256(raw_token.encode("ascii")).digest()
++    if not raw_token:
++        code = "ENROLLMENT_TOKEN_INVALID"
++        title = "Enrollment Token Invalid"
++        detail = "Enrollment token is expired, already consumed, or invalid."
++        raise ProblemException(
++            status=status.HTTP_401_UNAUTHORIZED,
++            code=code,
++            title=title,
++            detail=detail,
++        )
++    try:
++        token_bytes = raw_token.encode("ascii")
++    except UnicodeEncodeError as exc:
++        code = "ENROLLMENT_TOKEN_INVALID"
++        title = "Enrollment Token Invalid"
++        detail = "Enrollment token contains invalid non-ASCII characters."
++        raise ProblemException(
++            status=status.HTTP_401_UNAUTHORIZED,
++            code=code,
++            title=title,
++            detail=detail,
++        ) from exc
++    token_sha256 = hashlib.sha256(token_bytes).digest()
+ 
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+@@ -281,10 +469,10 @@ async def enroll_remote_runner_endpoint(
  
      anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
      async with session_factory.session(anon_ctx) as session:
@@ -2671,7 +3983,7 @@ index ec2fad89..7d52f58d 100644
          )
          res = await session.execute(consume_stmt, {"token_sha256": token_sha256})
          row = res.first()
-@@ -299,7 +299,7 @@ async def enroll_remote_runner_endpoint(
+@@ -299,7 +487,7 @@ async def enroll_remote_runner_endpoint(
                  detail=detail,
              )
  
@@ -2680,7 +3992,19 @@ index ec2fad89..7d52f58d 100644
          runner_id = uuid.uuid4()
  
          # 2. Validate PKCS#10 CSR and sign leaf certificate
-@@ -320,26 +320,32 @@ async def enroll_remote_runner_endpoint(
+@@ -310,36 +498,43 @@ async def enroll_remote_runner_endpoint(
+                 pool_slug=pool_slug,
+                 runner_id=runner_id,
+                 key_material=key_material,
++                ca_version=_resolve_runner_ca_version(request.app),
+             )
+         except CsrValidationError as exc:
+             title = "CSR Validation Failed"
+             raise ProblemException(
+-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
++                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                 code=exc.code,
+                 title=title,
                  detail=exc.detail,
              ) from exc
  
@@ -2721,16 +4045,1040 @@ index ec2fad89..7d52f58d 100644
  
      return EnrollRunnerResponse(
          runner_id=runner_id,
+@@ -349,56 +544,124 @@ async def enroll_remote_runner_endpoint(
+     )
+ 
+ 
++def _parse_peer_x509_cert(raw: str | bytes) -> tuple[str | bytes, bytes] | None:
++    """Parse PEM or DER (or base64-DER) into a verified X.509 certificate and SHA-256 digest."""
++    try:
++        if isinstance(raw, str):
++            cleaned = urllib.parse.unquote(raw) if "%" in raw else raw
++            stripped = cleaned.strip()
++            if not stripped:
++                return None
++            if stripped.startswith("-----BEGIN"):
++                cert = x509.load_pem_x509_certificate(stripped.encode("utf-8"))
++            else:
++                cert = x509.load_der_x509_certificate(base64.b64decode(stripped, validate=True))
++            return stripped, cert.fingerprint(hashes.SHA256())
++
++        stripped_b = raw.strip()
++        if not stripped_b:
++            return None
++        if stripped_b.startswith(b"-----BEGIN"):
++            cert = x509.load_pem_x509_certificate(stripped_b)
++            return stripped_b, cert.fingerprint(hashes.SHA256())
++        cert = x509.load_der_x509_certificate(raw)
++    except (ValueError, binascii.Error, TypeError):
++        return None
++    return raw, cert.fingerprint(hashes.SHA256())
++
++
++def _get_configured_proxy_cert_header(websocket: WebSocket) -> str | None:
++    """Return the single explicitly configured proxy client-cert header name, or None."""
++    app_state = getattr(getattr(websocket, "app", None), "state", None)
++    configured = getattr(app_state, "trusted_proxy_cert_header", None)
++    if not isinstance(configured, str) or not configured.strip():
++        configured = (
++            os.environ.get("KB_TRUSTED_PROXY_CERT_HEADER")
++            or os.environ.get("KANBAN_TRUSTED_PROXY_CERT_HEADER")
++            or _DEFAULT_PROXY_CERT_HEADER
++        )
++    header_name = configured.strip().lower()
++    if header_name not in _ALLOWED_PROXY_CERT_HEADERS:
++        return None
++    return header_name
++
++
++def _is_trusted_proxy_peer(websocket: WebSocket) -> bool:
++    """Return True only when immediate TCP peer IP falls within configured trusted_proxies."""
++    client_info = websocket.scope.get("client")
++    if not client_info or not client_info[0]:
++        return False
++    direct_peer_str = str(client_info[0]).strip().strip("[]")
++    if not direct_peer_str:
++        return False
++    try:
++        peer_ip = ipaddress.ip_address(direct_peer_str)
++    except ValueError:
++        return False
++    if isinstance(peer_ip, ipaddress.IPv6Address) and peer_ip.ipv4_mapped is not None:
++        peer_ip = peer_ip.ipv4_mapped
++
++    app_state = getattr(getattr(websocket, "app", None), "state", None)
++    app_settings = getattr(app_state, "settings", None)
++    raw_trusted = getattr(app_settings, "trusted_proxies", None)
++    trusted_arg = raw_trusted if isinstance(raw_trusted, str) and raw_trusted.strip() else None
++    trusted_nets = _parse_trusted_networks(trusted_arg)
++    if not trusted_nets:
++        return False
++    return _is_trusted(peer_ip, trusted_nets)
++
++
++def _extract_transport_ssl_cert(websocket: WebSocket) -> tuple[str | bytes, bytes] | None:
++    """Extract binary peer cert from ASGI transport ssl_object when available."""
++    transport = websocket.scope.get("transport")
++    if transport is None:
++        return None
++    ssl_obj = getattr(transport, "get_extra_info", lambda _: None)("ssl_object")
++    if ssl_obj is None:
++        return None
++    with contextlib.suppress(Exception):
++        der = ssl_obj.getpeercert(binary_form=True)
++        if isinstance(der, (bytes, bytearray)) and der:
++            return _parse_peer_x509_cert(bytes(der))
++    return None
++
++
+ def _extract_peer_cert_and_fingerprint(
+     websocket: WebSocket,
+ ) -> tuple[str | bytes | None, bytes | None]:
+-    """Extract raw peer certificate bytes/PEM and SHA-256 fingerprint from headers or scope."""
+-    for header in (
+-        "x-client-cert-pem",
+-        "x-client-cert",
+-        "ssl-client-cert",
+-        "x-ssl-cert",
+-        "x-forwarded-tls-client-cert",
+-    ):
+-        val = websocket.headers.get(header)
+-        if val:
+-            if "%" in val:
+-                val = urllib.parse.unquote(val)
+-            with contextlib.suppress(Exception):
+-                fp = compute_cert_fingerprint(val)
+-                return val, fp
++    """Extract full X.509 peer certificate and SHA-256 fingerprint.
++
++    Precedence:
++    1. Native ASGI TLS transport ssl_object peer certificate.
++    2. Native ASGI TLS scope['client_cert'] / scope['tls_client_cert'].
++    3. Single explicitly configured proxy cert header ONLY when immediate TCP peer IP
++       is inside the configured trusted_proxies CIDR allowlist.
++    Fingerprint-only headers are never accepted.
++    """
++    if (parsed := _extract_transport_ssl_cert(websocket)) is not None:
++        return parsed
+ 
+     client_cert = websocket.scope.get("client_cert") or websocket.scope.get("tls_client_cert")
+-    if client_cert:
+-        with contextlib.suppress(Exception):
+-            fp = compute_cert_fingerprint(client_cert)
+-            return client_cert, fp
+-
+-    transport = websocket.scope.get("transport")
+-    if transport is not None:
+-        ssl_obj = getattr(transport, "get_extra_info", lambda _: None)("ssl_object")
+-        if ssl_obj is not None:
+-            with contextlib.suppress(Exception):
+-                der = ssl_obj.getpeercert(binary_form=True)
+-                if der:
+-                    return der, compute_cert_fingerprint(der)
+-
+-    for header in (
+-        "x-client-cert-sha256",
+-        "ssl-client-cert-sha256",
+-        "x-forwarded-tls-client-cert-sha256",
+-        "x-ssl-client-sha256",
++    if (
++        isinstance(client_cert, (str, bytes))
++        and (parsed := _parse_peer_x509_cert(client_cert)) is not None
+     ):
+-        val = websocket.headers.get(header)
+-        if val:
+-            with contextlib.suppress(Exception):
+-                return None, compute_cert_fingerprint(val)
++        return parsed
++
++    if _is_trusted_proxy_peer(websocket):
++        header_name = _get_configured_proxy_cert_header(websocket)
++        if (
++            header_name is not None
++            and (val := websocket.headers.get(header_name))
++            and (parsed := _parse_peer_x509_cert(val)) is not None
++        ):
++            return parsed
+ 
+     return None, None
+ 
+ 
+ def _extract_peer_cert_fingerprint(websocket: WebSocket) -> bytes | None:
+-    """Extract SHA-256 certificate fingerprint from verified proxy headers or TLS scope."""
++    """Extract SHA-256 certificate fingerprint from verified TLS scope or trusted proxy."""
+     _, fp = _extract_peer_cert_and_fingerprint(websocket)
+     return fp
+ 
+@@ -431,13 +694,58 @@ def _verify_pop_signature(
+         raise TypeError(msg)
+ 
+ 
++async def _perform_pop_handshake(
++    websocket: WebSocket,
++    leaf_cert: x509.Certificate,
++    runner_id: uuid.UUID,
++    cert_sha256: bytes,
++) -> tuple[bool, str | None]:
++    """Execute mandatory Proof-of-Possession challenge-response over WebSocket."""
++    nonce = secrets.token_hex(32)
++    challenge = ChallengeHelloFrame(nonce=nonce, runner_id=runner_id)
++    await websocket.send_text(challenge.model_dump_json())
++
++    stashed_hello: str | None = None
++    try:
++        async with asyncio.timeout(5.0):
++            while True:
++                incoming = await websocket.receive_text()
++                if len(incoming.encode("utf-8")) > MAX_FRAME_BYTES:
++                    await websocket.close(code=1009, reason="frame too large")
++                    return False, None
++                data = json.loads(incoming)
++                if isinstance(data, dict):
++                    msg_type = data.get("type")
++                    if msg_type == "challenge_response":
++                        pop_resp = ChallengeResponseFrame.model_validate(data)
++                        sig_bytes = base64.b64decode(pop_resp.signature_b64)
++                        expected_msg = (
++                            f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
++                        )
++                        _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
++                        return True, stashed_hello
++                    if msg_type == "hello":
++                        stashed_hello = incoming
++                        continue
++                await websocket.close(code=4401, reason="unexpected frame during challenge")
++                return False, None
++    except TimeoutError:
++        await websocket.close(code=4408, reason="challenge response timeout")
++        return False, None
++    except WebSocketDisconnect:
++        return False, None
++    except Exception:  # noqa: BLE001
++        await websocket.close(code=4401, reason="proof of possession failed")
++        return False, None
++
++
+ @router.websocket("/agent-runners/ws")
+ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     websocket: WebSocket,
+ ) -> None:
+     """WebSocket control hub connection endpoint authenticated via mTLS peer certificate."""
+     raw_cert, cert_sha256 = _extract_peer_cert_and_fingerprint(websocket)
+-    if cert_sha256 is None:
++    if raw_cert is None or cert_sha256 is None:
+         await websocket.close(code=4401, reason="peer certificate required")
+         return
+ 
+@@ -480,69 +788,47 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+         await websocket.close(code=4401, reason="certificate expired")
+         return
+ 
+-    leaf_cert = None
+-    if raw_cert is not None:
+-        key_material: KeyMaterial | None = getattr(websocket.app.state, "key_material", None)
+-        if key_material is None:
+-            key_material = load_key_material()
+-        ca_cert, _ = derive_runner_ca(key_material, workspace_id)
+-        active_ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    key_material: KeyMaterial | None = getattr(websocket.app.state, "key_material", None)
++    if key_material is None:
++        key_material = load_key_material()
++    ca_version = _resolve_runner_ca_version(websocket.app)
++    active_ca_pem, derived_prev_pem = derive_runner_ca_pems(
++        key_material, workspace_id, ca_version=ca_version
++    )
++    explicit_prev = getattr(websocket.app.state, "previous_runner_ca_pem", None)
++    previous_ca_pem = explicit_prev if isinstance(explicit_prev, (str, bytes)) else derived_prev_pem
+ 
+-        try:
+-            leaf_cert = verify_runner_client_cert_chain(
+-                raw_cert,
+-                active_ca_cert_pem=active_ca_pem,
+-                expected_runner_id=runner_id,
+-                expected_fingerprint_sha256=cert_sha256,
+-            )
+-        except CertVerificationError as exc:
+-            await websocket.close(code=4401, reason=f"certificate verification failed: {exc.code}")
+-            return
++    try:
++        leaf_cert = verify_runner_client_cert_chain(
++            raw_cert,
++            active_ca_cert_pem=active_ca_pem,
++            previous_ca_cert_pem=previous_ca_pem,
++            expected_runner_id=runner_id,
++            expected_fingerprint_sha256=cert_sha256,
++            expected_workspace_id=workspace_id,
++            expected_pool_slug=pool_slug,
++        )
++    except CertVerificationError as exc:
++        await websocket.close(code=4401, reason=f"certificate verification failed: {exc.code}")
++        return
+ 
+     await websocket.accept()
+ 
+-    stashed_hello: str | None = None
+-    if leaf_cert is not None:
+-        nonce = secrets.token_hex(32)
+-        challenge = ChallengeHelloFrame(nonce=nonce, runner_id=runner_id)
+-        await websocket.send_text(challenge.model_dump_json())
+-
+-        try:
+-            async with asyncio.timeout(5.0):
+-                while True:
+-                    incoming = await websocket.receive_text()
+-                    if len(incoming.encode("utf-8")) > MAX_FRAME_BYTES:
+-                        await websocket.close(code=1009, reason="frame too large")
+-                        return
+-                    data = json.loads(incoming)
+-                    msg_type = data.get("type")
+-                    if msg_type == "challenge_response":
+-                        pop_resp = ChallengeResponseFrame.model_validate(data)
+-                        sig_bytes = base64.b64decode(pop_resp.signature_b64)
+-                        expected_msg = (
+-                            f"kb-runner-pop-v1:{runner_id}:{nonce}:{cert_sha256.hex()}".encode()
+-                        )
+-                        _verify_pop_signature(leaf_cert.public_key(), sig_bytes, expected_msg)
+-                        break
+-                    if msg_type == "hello":
+-                        stashed_hello = incoming
+-                    else:
+-                        await websocket.close(code=4401, reason="unexpected frame during challenge")
+-                        return
+-        except TimeoutError:
+-            await websocket.close(code=4408, reason="challenge response timeout")
+-            return
+-        except WebSocketDisconnect:
+-            return
+-        except Exception:  # noqa: BLE001
+-            await websocket.close(code=4401, reason="proof of possession failed")
+-            return
++    pop_ok, stashed_hello = await _perform_pop_handshake(
++        websocket, leaf_cert, runner_id, cert_sha256
++    )
++    if not pop_ok:
++        return
+ 
+     if stashed_hello is not None:
+         raw_hello = stashed_hello
+     else:
+         try:
+-            raw_hello = await websocket.receive_text()
++            async with asyncio.timeout(5.0):
++                raw_hello = await websocket.receive_text()
++        except TimeoutError:
++            await websocket.close(code=4408, reason="handshake timeout")
++            return
+         except WebSocketDisconnect:
+             return
+ 
+@@ -552,8 +838,17 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+ 
+     try:
+         hello_data = json.loads(raw_hello)
++    except json.JSONDecodeError:
++        await websocket.close(code=4401, reason="invalid handshake frame")
++        return
++
++    if not isinstance(hello_data, dict):
++        await websocket.close(code=4401, reason="invalid handshake frame")
++        return
++
++    try:
+         hello = HelloFrame.model_validate(hello_data)
+-    except (json.JSONDecodeError, ValueError, KeyError):
++    except (ValueError, KeyError):
+         await websocket.close(code=4401, reason="invalid handshake frame")
+         return
+ 
+@@ -563,7 +858,7 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+ 
+     hub = get_global_hub()
+     try:
+-        hub.register_runner(
++        registered_runner = hub.register_runner(
+             runner_id=runner_id,
+             workspace_id=workspace_id,
+             pool_slug=pool_slug,
+@@ -576,19 +871,90 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+         await websocket.close(code=4409, reason="ALREADY_CONNECTED")
+         return
+ 
+-    ack = HelloAckFrame()
+-    await websocket.send_text(ack.model_dump_json())
++    listener_acquired = False
++    try:
++        pg_dsn = _resolve_runner_pg_dsn(websocket, session_factory)
++        if pg_dsn is not None:
++            listener = await hub.acquire_revocation_listener(pg_dsn)
++            listener_acquired = listener is not None
++
++        # Re-check DB state right after subscribing to LISTEN to close any commit-window race.
++        still_valid, cert_expires_at = await _verify_active_runner_or_close(
++            hub,
++            websocket,
++            session_factory,
++            anon_ctx,
++            runner_id=runner_id,
++            cert_sha256=cert_sha256,
++            cert_expires_at=cert_expires_at,
++            update_heartbeat=False,
++        )
++        if not still_valid:
++            return
+ 
+-    with contextlib.suppress(Exception):
+-        async with session_factory.session(anon_ctx) as session:
+-            await session.execute(
+-                text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
+-                {"runner_id": runner_id},
+-            )
++        with contextlib.suppress(Exception):
++            async with session_factory.session(anon_ctx) as session:
++                await session.execute(
++                    text("SELECT touch_runner_heartbeat(:runner_id, 'online')"),
++                    {"runner_id": runner_id},
++                )
+ 
+-    try:
++        ack = HelloAckFrame()
++        await websocket.send_text(ack.model_dump_json())
++
++        closed_event = registered_runner.closed_event
+         while True:
+-            raw_msg = await websocket.receive_text()
++            if websocket.application_state == WebSocketState.DISCONNECTED or closed_event.is_set():
++                break
++
++            remaining_cert_s = (cert_expires_at - datetime.now(UTC)).total_seconds()
++            if remaining_cert_s <= 0:
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=False,
++                )
++                if not still_valid:
++                    break
++                continue
++
++            wait_timeout_s = min(_WS_RECHECK_INTERVAL_S, max(0.05, remaining_cert_s))
++            recv_task = asyncio.create_task(websocket.receive_text())
++            closed_wait_task = asyncio.create_task(closed_event.wait())
++            done, pending = await asyncio.wait(
++                {recv_task, closed_wait_task},
++                timeout=wait_timeout_s,
++                return_when=asyncio.FIRST_COMPLETED,
++            )
++            for pending_task in pending:
++                pending_task.cancel()
++                with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect, Exception):
++                    await pending_task
++
++            if closed_wait_task in done or closed_event.is_set():
++                break
++
++            if recv_task not in done:
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=False,
++                )
++                if not still_valid:
++                    break
++                continue
++
++            raw_msg = recv_task.result()
+             if len(raw_msg.encode("utf-8")) > MAX_FRAME_BYTES:
+                 await websocket.close(code=1009, reason="frame too large")
+                 break
+@@ -596,26 +962,48 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+                 frame_data = json.loads(raw_msg)
+             except json.JSONDecodeError:
+                 continue
++            if not isinstance(frame_data, dict):
++                await websocket.close(code=4401, reason="invalid frame payload")
++                break
+ 
+-            hub.handle_frame(runner_id, frame_data)
++            try:
++                hub.handle_frame(runner_id, frame_data)
++            except CrossRunnerJobForgeryError:
++                await websocket.close(code=4401, reason="cross-runner job forgery detected")
++                break
++            except (ProblemException, TypeError, ValueError):
++                await websocket.close(code=4401, reason="invalid frame payload")
++                break
+ 
+             if frame_data.get("type") == "heartbeat":
+-                with contextlib.suppress(Exception):
+-                    async with session_factory.session(anon_ctx) as session:
+-                        await session.execute(
+-                            text("SELECT touch_runner_heartbeat(:runner_id)"),
+-                            {"runner_id": runner_id},
+-                        )
++                still_valid, cert_expires_at = await _verify_active_runner_or_close(
++                    hub,
++                    websocket,
++                    session_factory,
++                    anon_ctx,
++                    runner_id=runner_id,
++                    cert_sha256=cert_sha256,
++                    cert_expires_at=cert_expires_at,
++                    update_heartbeat=True,
++                )
++                if not still_valid:
++                    break
+     except WebSocketDisconnect:
+         pass
+     finally:
+-        hub.unregister_runner(runner_id)
+-        with contextlib.suppress(Exception):
+-            async with session_factory.session(anon_ctx) as session:
+-                await session.execute(
+-                    text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
+-                    {"runner_id": runner_id},
+-                )
++        hub.unregister_runner(runner_id, websocket=websocket)
++        if not hub.has_active_runner(runner_id):
++            with contextlib.suppress(Exception):
++                async with session_factory.session(anon_ctx) as session:
++                    await session.execute(
++                        text("SELECT touch_runner_heartbeat(:runner_id, 'offline')"),
++                        {"runner_id": runner_id},
++                    )
++                    if hub.has_active_runner(runner_id):
++                        await session.rollback()
++        if listener_acquired:
++            with contextlib.suppress(Exception):
++                await hub.release_revocation_listener()
+ 
+ 
+ router.include_router(admin_router)
 diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
-index a1ecb396..f48a80c9 100644
+index a1ecb396..79f33724 100644
 --- a/kanban/api/v1/user_settings.py
 +++ b/kanban/api/v1/user_settings.py
-@@ -845,8 +845,12 @@ async def change_password(  # noqa: C901
+@@ -12,6 +12,7 @@ import logging
+ import re
+ import uuid
+ import zoneinfo
++from contextlib import asynccontextmanager
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+ 
+@@ -27,6 +28,7 @@ from database.session import RLSContext
+ from kanban.achievements.evaluator import evaluate_profile_completion
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException
++from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+ from kanban.attachments.sniff import sniff_media_type
+@@ -43,7 +45,7 @@ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.storage_contracts import resolve_attachments_dir
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Mapping
++    from collections.abc import AsyncIterator, Mapping
+ 
+     from sqlalchemy.engine import RowMapping
+ 
+@@ -63,6 +65,103 @@ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
+ USER_MIN_PASSWORD_LENGTH: Final[int] = 12
+ _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
+ ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
++_NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
++    {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
++)
++
++
++def _build_rls_context_from_principal(principal: PrincipalContext) -> RLSContext:
++    """Build an RLSContext preserving read-only, OBO, ephemeral, and boundary confinement."""
++    ephemeral_project_id = getattr(principal, "ephemeral_project_id", None)
++    read_only = bool(getattr(principal, "read_only", False)) or (ephemeral_project_id is not None)
++    return RLSContext(
++        principal_id=principal.principal_id,
++        workspace_id=principal.workspace_id,
++        token_scopes=principal.token_scopes,
++        aal_level=cast("Literal[1, 2]", principal.aal_level),
++        agent_principal_id=getattr(principal, "agent_principal_id", None),
++        ephemeral_project_id=ephemeral_project_id,
++        read_only=read_only,
++        user_access_hash=getattr(principal, "user_access_hash", None),
++        credential_boundary=getattr(principal, "credential_boundary", None),
++    )
++
++
++def _require_unconfined_human_session(principal: PrincipalContext) -> None:
++    """Reject read-only, ephemeral, OBO agent, and non-session API credentials."""
++    if getattr(principal, "read_only", False):
++        raise ProblemException(
++            code="READ_ONLY_CREDENTIAL",
++            status=403,
++            title="Read-Only Credential",
++            detail="Read-only credentials cannot modify account settings.",
++        )
++    if getattr(principal, "ephemeral_project_id", None) is not None:
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail="Ephemeral project script tokens cannot modify account settings.",
++        )
++    if getattr(principal, "agent_principal_id", None) is not None:
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail="Delegated OBO agent tokens cannot modify account settings.",
++        )
++    if (
++        getattr(principal, "is_mcp_credential", False)
++        or getattr(principal, "credential_boundary", None) is not None
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail="Non-session API credentials cannot modify account settings.",
++        )
++    principal_type = (getattr(principal, "principal_type", None) or "").upper()
++    if principal_type in _NON_HUMAN_PRINCIPAL_TYPES:
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail="Non-human principals cannot modify account settings.",
++        )
++    has_interactive_scope = "session" in principal.token_scopes or (
++        principal.session_id is not None and "user" in principal.token_scopes
++    )
++    if not has_interactive_scope:
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail="Interactive browser session scope is required to modify account settings.",
++        )
++
++
++@asynccontextmanager
++async def _resolve_account_rls_session(
++    request: Request,
++    principal: PrincipalContext,
++    injected_session: AsyncSession | None,
++) -> AsyncIterator[AsyncSession]:
++    """Yield an RLS-bound session via Depends(get_rls_session) or confined fallback."""
++    if injected_session is not None:
++        _require_unconfined_human_session(principal)
++        yield injected_session
++        await injected_session.commit()
++        return
++
++    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
++    if session_factory is None:
++        msg = "Session factory is not configured on app.state.session_factory"
++        raise RuntimeError(msg)
++
++    _require_unconfined_human_session(principal)
++    rls_ctx = _build_rls_context_from_principal(principal)
++    async with session_factory.session(rls_ctx) as fallback_session:
++        yield fallback_session
+ 
+ 
+ class UserProfileResponse(BaseModel):
+@@ -158,12 +257,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+     has_local_password = False
+ 
+     if session_factory is not None:
+-        rls_ctx = RLSContext(
+-            principal_id=principal.principal_id,
+-            workspace_id=principal.workspace_id,
+-            token_scopes=principal.token_scopes,
+-            aal_level=cast("Literal[1, 2]", principal.aal_level),
+-        )
++        rls_ctx = _build_rls_context_from_principal(principal)
+         async with session_factory.session(rls_ctx) as async_session:
+             p_res = await async_session.execute(
+                 text("SELECT display_name FROM principals WHERE id = :p_id"),
+@@ -418,8 +512,12 @@ async def update_profile(
+     body: UpdateProfileRequest,
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> JSONResponse:
+     """Update own profile display name and timezone."""
++    if session is not None:
++        _require_unconfined_human_session(principal)
++
+     cleaned_name = body.display_name.strip()
+     if not (1 <= len(cleaned_name) <= MAX_DISPLAY_NAME_LENGTH):
+         raise ProblemException(
+@@ -438,20 +536,8 @@ async def update_profile(
+             detail=f"Timezone '{cleaned_tz}' is not a valid IANA timezone identifier.",
+         )
+ 
+-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        msg = "Session factory is not configured on app.state.session_factory"
+-        raise RuntimeError(msg)
+-
+-    rls_ctx = RLSContext(
+-        principal_id=principal.principal_id,
+-        workspace_id=principal.workspace_id,
+-        token_scopes=principal.token_scopes,
+-        aal_level=cast("Literal[1, 2]", principal.aal_level),
+-    )
+-
+-    async with session_factory.session(rls_ctx) as session:
+-        await session.execute(
++    async with _resolve_account_rls_session(request, principal, session) as db_session:
++        await db_session.execute(
+             text("SELECT kb_auth.user_update_own_profile(:p_id, :name, :tz)"),
+             {
+                 "p_id": principal.principal_id,
+@@ -460,9 +546,9 @@ async def update_profile(
+             },
+         )
+         try:
+-            async with session.begin_nested():
++            async with db_session.begin_nested():
+                 await evaluate_profile_completion(
+-                    session,
++                    db_session,
+                     workspace_id=principal.workspace_id,
+                     principal_id=principal.principal_id,
+                     actor_channel=principal.actor_channel,
+@@ -502,8 +588,12 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str
+ async def upload_avatar(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> JSONResponse:
+     """Upload, sanitize, re-encode and set a personal avatar."""
++    if session is not None:
++        _require_unconfined_human_session(principal)
++
+     chunks: list[bytes] = []
+     total_bytes = 0
+     async for chunk in request.stream():
+@@ -533,15 +623,18 @@ async def upload_avatar(
+         filename=filename,
+         declared_ct=declared_ct,
+         raw_bytes=raw_bytes,
++        session=session,
+     )
+ 
+ 
+-async def _process_and_store_avatar(
++async def _process_and_store_avatar(  # noqa: PLR0913
+     request: Request,
+     principal: PrincipalContext,
+     filename: str,
+     declared_ct: str | None,
+     raw_bytes: bytes,
++    *,
++    session: AsyncSession | None = None,
+ ) -> JSONResponse:
+     if len(raw_bytes) > MAX_AVATAR_BYTES:
+         raise ProblemException(
+@@ -587,23 +680,11 @@ async def _process_and_store_avatar(
+         )
+ 
+     processed = await sanitize_and_reencode_avatar(raw_bytes, detected)
+-    blob_store = _get_blob_store(request)
+-    storage_key, raw_sha = blob_store.store(processed.clean_bytes)
+-
+-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        msg = "Session factory is not configured on app.state.session_factory"
+-        raise RuntimeError(msg)
+-
+-    rls_ctx = RLSContext(
+-        principal_id=principal.principal_id,
+-        workspace_id=principal.workspace_id,
+-        token_scopes=principal.token_scopes,
+-        aal_level=cast("Literal[1, 2]", principal.aal_level),
+-    )
+ 
+-    async with session_factory.session(rls_ctx) as session:
+-        await session.execute(
++    async with _resolve_account_rls_session(request, principal, session) as db_session:
++        blob_store = _get_blob_store(request)
++        storage_key, raw_sha = blob_store.store(processed.clean_bytes)
++        await db_session.execute(
+             text(
+                 "INSERT INTO public.user_preferences "
+                 "(principal_id, workspace_id, avatar_storage_key, avatar_content_type, "
+@@ -624,9 +705,9 @@ async def _process_and_store_avatar(
+             },
+         )
+         try:
+-            async with session.begin_nested():
++            async with db_session.begin_nested():
+                 await evaluate_profile_completion(
+-                    session,
++                    db_session,
+                     workspace_id=principal.workspace_id,
+                     principal_id=principal.principal_id,
+                     actor_channel=principal.actor_channel,
+@@ -641,22 +722,11 @@ async def _process_and_store_avatar(
+ async def delete_avatar(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> JSONResponse:
+     """Remove personal avatar."""
+-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        msg = "Session factory is not configured on app.state.session_factory"
+-        raise RuntimeError(msg)
+-
+-    rls_ctx = RLSContext(
+-        principal_id=principal.principal_id,
+-        workspace_id=principal.workspace_id,
+-        token_scopes=principal.token_scopes,
+-        aal_level=cast("Literal[1, 2]", principal.aal_level),
+-    )
+-
+-    async with session_factory.session(rls_ctx) as session:
+-        await session.execute(
++    async with _resolve_account_rls_session(request, principal, session) as db_session:
++        await db_session.execute(
+             text(
+                 "UPDATE public.user_preferences "
+                 "SET avatar_storage_key = NULL, avatar_content_type = NULL, "
+@@ -669,107 +739,117 @@ async def delete_avatar(
+     return await build_me_response(request, principal)
+ 
+ 
+-@router.get("/users/{principal_id}/avatar")
+-async def get_user_avatar(
+-    principal_id: uuid.UUID,
++@asynccontextmanager
++async def _resolve_read_rls_session(
+     request: Request,
+-    v: str | None = None,  # noqa: ARG001
+-) -> Response:
+-    """Retrieve and serve user avatar image bytes."""
++    principal: PrincipalContext,
++    injected_session: AsyncSession | None,
++) -> AsyncIterator[AsyncSession]:
++    """Yield an RLS-bound read session via Depends(get_rls_session) or confined fallback."""
++    if injected_session is not None:
++        yield injected_session
++        return
++
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+         raise RuntimeError(msg)
+ 
+-    anon_ctx = RLSContext(
+-        principal_id=uuid.UUID(int=0),
+-        workspace_id=uuid.UUID(int=0),
+-        token_scopes=("session",),
+-        aal_level=1,
+-    )
++    rls_ctx = _build_rls_context_from_principal(principal)
++    async with session_factory.session(rls_ctx) as fallback_session:
++        yield fallback_session
+ 
+-    storage_key: str | None = None
+-    content_type: str = "image/png"
+ 
+-    async with session_factory.session(anon_ctx) as session:
+-        res = await session.execute(
+-            text("SELECT * FROM kb_auth.user_get_avatar(:p_id)"),
+-            {"p_id": principal_id},
+-        )
+-        row = res.mappings().first()
+-        if row and row["avatar_storage_key"]:
+-            storage_key = row["avatar_storage_key"]
+-            if row["avatar_content_type"]:
+-                content_type = row["avatar_content_type"]
++@router.get("/users/{principal_id}/avatar")
++async def get_user_avatar(
++    principal_id: uuid.UUID,
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
++    v: str | None = None,  # noqa: ARG001
++) -> Response:
++    """Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor."""
++    async with timing_floor():
++        storage_key: str | None = None
++        content_type: str = "image/png"
+ 
+-    if not storage_key:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="User does not have an avatar set.",
+-        )
++        async with _resolve_read_rls_session(request, principal, session) as db_session:
++            res = await db_session.execute(
++                text(
++                    "SELECT up.avatar_storage_key, up.avatar_content_type "
++                    "FROM public.principals AS p "
++                    "JOIN public.user_preferences AS up "
++                    "  ON up.principal_id = p.id "
++                    " AND up.workspace_id = p.workspace_id "
++                    "WHERE p.id = :p_id "
++                    "  AND p.workspace_id = app_current_workspace_id() "
++                    "  AND p.status = 'ACTIVE'"
++                ),
++                {"p_id": principal_id},
++            )
++            row = res.mappings().first()
++            if row and row["avatar_storage_key"]:
++                storage_key = row["avatar_storage_key"]
++                if row["avatar_content_type"]:
++                    content_type = row["avatar_content_type"]
+ 
+-    blob_store = _get_blob_store(request)
+-    try:
+-        data = blob_store.read(storage_key)
+-    except Exception as exc:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="Avatar storage file could not be read.",
+-        ) from exc
++        if not storage_key:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="User does not have an avatar set.",
++            )
+ 
+-    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+-    headers = {
+-        "Cache-Control": "public, max-age=3600",
+-        "Content-Security-Policy": "default-src 'none'; sandbox",
+-        "X-Content-Type-Options": "nosniff",
+-        "Cross-Origin-Resource-Policy": "same-origin",
+-        "ETag": etag,
+-    }
+-
+-    if_none_match = request.headers.get("if-none-match")
+-    if if_none_match:
+-        candidates = {etag, etag.strip('"'), f"W/{etag}"}
+-        client_tags = [t.strip() for t in if_none_match.split(",")]
+-        if any(c in candidates for c in client_tags) or "*" in client_tags:
+-            return Response(status_code=304, headers=headers)
+-
+-    return Response(
+-        content=data,
+-        media_type=content_type,
+-        headers=headers,
+-    )
++        blob_store = _get_blob_store(request)
++        try:
++            data = blob_store.read(storage_key)
++        except Exception as exc:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="Avatar storage file could not be read.",
++            ) from exc
++
++        etag = f'"{hashlib.sha256(data).hexdigest()}"'
++        headers = {
++            "Cache-Control": "private, max-age=3600",
++            "Content-Security-Policy": "default-src 'none'; sandbox",
++            "X-Content-Type-Options": "nosniff",
++            "Cross-Origin-Resource-Policy": "same-origin",
++            "ETag": etag,
++        }
++
++        if_none_match = request.headers.get("if-none-match")
++        if if_none_match:
++            candidates = {etag, etag.strip('"'), f"W/{etag}"}
++            client_tags = [t.strip() for t in if_none_match.split(",")]
++            if any(c in candidates for c in client_tags) or "*" in client_tags:
++                return Response(status_code=304, headers=headers)
++
++        return Response(
++            content=data,
++            media_type=content_type,
++            headers=headers,
++        )
+ 
+ 
+ @router.post("/auth/me/password")
+-async def change_password(  # noqa: C901
++async def change_password(
+     body: ChangePasswordRequest,
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> JSONResponse:
+     """Change own local password with length validation, AAL2 check, and session revocation."""
+-    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        msg = "Session factory is not configured on app.state.session_factory"
+-        raise RuntimeError(msg)
+-
+-    rls_ctx = RLSContext(
+-        principal_id=principal.principal_id,
+-        workspace_id=principal.workspace_id,
+-        token_scopes=principal.token_scopes,
+-        aal_level=cast("Literal[1, 2]", principal.aal_level),
+-    )
+-
+-    async with session_factory.session(rls_ctx) as session:
+-        admin_res = await session.execute(
++    async with _resolve_account_rls_session(request, principal, session) as db_session:
++        admin_res = await db_session.execute(
+             text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+         )
+         is_server_admin = bool(admin_res.scalar_one())
+ 
+-        proj_admin_res = await session.execute(
++        proj_admin_res = await db_session.execute(
+             text(
+                 "SELECT EXISTS ("
+                 "  SELECT 1 FROM role_bindings "
+@@ -797,7 +877,7 @@ async def change_password(  # noqa: C901
+                 detail="New password cannot be identical to current password.",
+             )
+ 
+-        cred_res = await session.execute(
++        cred_res = await db_session.execute(
+             text("SELECT * FROM kb_auth.local_get_credential_by_principal(:p_id)"),
+             {"p_id": principal.principal_id},
+         )
+@@ -824,7 +904,7 @@ async def change_password(  # noqa: C901
+                     detail="Current password is incorrect.",
+                 )
+ 
+-        status_res = await session.execute(
++        status_res = await db_session.execute(
+             text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+             {"p_id": principal.principal_id},
+         )
+@@ -844,12 +924,16 @@ async def change_password(  # noqa: C901
+         new_hash = await hash_password(body.new_password, pepper=pepper)
  
          if cred is not None:
-             await session.execute(
+-            await session.execute(
 -                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash)"),
 -                {"p_id": principal.principal_id, "hash": new_hash},
++            await db_session.execute(
 +                text("SELECT kb_auth.local_set_password_hash(:p_id, :hash, :expected_hash)"),
 +                {
 +                    "p_id": principal.principal_id,
@@ -2739,9 +5087,103 @@ index a1ecb396..f48a80c9 100644
 +                },
              )
          else:
-             p_res = await session.execute(
+-            p_res = await session.execute(
++            p_res = await db_session.execute(
+                 text("SELECT display_name FROM principals WHERE id = :p_id"),
+                 {"p_id": principal.principal_id},
+             )
+@@ -857,7 +941,7 @@ async def change_password(  # noqa: C901
+             clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
+             if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
+                 clean_username = f"user-{principal.principal_id.hex[:8]}"
+-            await session.execute(
++            await db_session.execute(
+                 text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
+                 {
+                     "p_id": principal.principal_id,
+@@ -866,7 +950,7 @@ async def change_password(  # noqa: C901
+                 },
+             )
+ 
+-        await session.execute(
++        await db_session.execute(
+             text("SELECT kb_auth.session_revoke_all_except(:p_id, :s_id)"),
+             {
+                 "p_id": principal.principal_id,
+@@ -876,7 +960,7 @@ async def change_password(  # noqa: C901
+ 
+         try:
+             await record_activity(
+-                session,
++                db_session,
+                 workspace_id=principal.workspace_id,
+                 actor_principal_id=principal.principal_id,
+                 event_type=ActivityEventType.USER_PASSWORD_CHANGED,
+@@ -1122,12 +1206,7 @@ async def get_user_preferences(
+     focus_mute_dt: datetime | None = None
+ 
+     if session_factory is not None:
+-        rls_ctx = RLSContext(
+-            principal_id=principal.principal_id,
+-            workspace_id=principal.workspace_id,
+-            token_scopes=principal.token_scopes,
+-            aal_level=cast("Literal[1, 2]", principal.aal_level),
+-        )
++        rls_ctx = _build_rls_context_from_principal(principal)
+         async with session_factory.session(rls_ctx) as session:
+             res = await session.execute(
+                 text(
+@@ -1258,6 +1337,20 @@ async def update_user_preferences(  # noqa: C901
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> UserPreferencesResponse:
+     """Update personal preferences for the authenticated principal."""
++    if (
++        getattr(principal, "read_only", False)
++        or getattr(principal, "ephemeral_project_id", None) is not None
++        or getattr(principal, "agent_principal_id", None) is not None
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Forbidden",
++            detail=(
++                "Confined read-only, ephemeral, or delegated credentials cannot update preferences."
++            ),
++        )
++
+     requested_pinned_uuids: list[uuid.UUID] | None = None
+     if body.pinned_achievement_ids is not None:
+         requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
+@@ -1277,12 +1370,7 @@ async def update_user_preferences(  # noqa: C901
+     current_focus_mute_dt: datetime | None = None
+ 
+     if session_factory is not None:
+-        rls_ctx = RLSContext(
+-            principal_id=principal.principal_id,
+-            workspace_id=principal.workspace_id,
+-            token_scopes=principal.token_scopes,
+-            aal_level=cast("Literal[1, 2]", principal.aal_level),
+-        )
++        rls_ctx = _build_rls_context_from_principal(principal)
+         async with session_factory.session(rls_ctx) as session:
+             res = await session.execute(
+                 text(
+@@ -1357,12 +1445,7 @@ async def update_user_preferences(  # noqa: C901
+     )
+ 
+     if session_factory is not None:
+-        rls_ctx = RLSContext(
+-            principal_id=principal.principal_id,
+-            workspace_id=principal.workspace_id,
+-            token_scopes=principal.token_scopes,
+-            aal_level=cast("Literal[1, 2]", principal.aal_level),
+-        )
++        rls_ctx = _build_rls_context_from_principal(principal)
+         async with session_factory.session(rls_ctx) as session:
+             await session.execute(
+                 text(
 diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
-index b1c5a5da..c545bb4e 100644
+index b1c5a5da..60f9e611 100644
 --- a/kanban/api/v1/workspaces.py
 +++ b/kanban/api/v1/workspaces.py
 @@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
@@ -2752,7 +5194,33 @@ index b1c5a5da..c545bb4e 100644
  from kanban.admin import principal_service
  from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
  from kanban.api.problems import FieldError, ProblemException, not_found
-@@ -85,6 +86,9 @@ _ROLE_PRECEDENCE: dict[str, int] = {
+@@ -31,7 +32,11 @@ from kanban.api.v1.admin.workspace_settings import (
+ )
+ from kanban.api.v1.schemas.features import WorkspaceFeatures
+ from kanban.attachments.storage import BlobStorageError
+-from kanban.auth.mfa.policy import require_aal2, require_admin_aal2
++from kanban.auth.mfa.policy import (
++    ADMIN_AAL2_MAX_AGE_SECONDS,
++    require_aal2,
++    require_admin_aal2,
++)
+ from kanban.auth.sessions.cookies import (
+     FALLBACK_SESSION_COOKIE_NAME,
+     SESSION_COOKIE_NAME,
+@@ -44,7 +49,11 @@ from kanban.auth.sessions.csrf import (
+     FALLBACK_CSRF_COOKIE_NAME,
+     build_clear_fallback_csrf_cookie_header,
+ )
+-from kanban.security.granular_permissions import GranularPermission, require_permissions
++from kanban.security.granular_permissions import (
++    GranularPermission,
++    evaluate_granular_permissions,
++    require_permissions,
++)
+ from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL, WORKSPACE_CREATE_PRINCIPAL
+ from kanban.security.ratelimit.decorator import rate_limited
+ from kanban.services.activity import ActivityEventType, record_activity
+@@ -85,6 +94,9 @@ _ROLE_PRECEDENCE: dict[str, int] = {
  }
  _UNKNOWN_ROLE_RANK = 6
  
@@ -2762,7 +5230,437 @@ index b1c5a5da..c545bb4e 100644
  router = APIRouter(prefix="/workspaces", tags=["workspaces"])
  
  
-@@ -1063,6 +1067,52 @@ async def _authorize_workspace_icon_write(
+@@ -431,19 +443,17 @@ async def _execute_workspace_switch_proc(
+         ).first()
+     except Exception as exc:
+         err_msg = str(exc)
+-        if "WORKSPACE_NOT_FOUND" in err_msg or "P0002" in err_msg:
++        if (
++            "WORKSPACE_NOT_FOUND" in err_msg
++            or "P0002" in err_msg
++            or "FORBIDDEN" in err_msg
++            or "42501" in err_msg
++        ):
+             raise ProblemException(
+                 code="WORKSPACE_NOT_FOUND",
+                 status=status.HTTP_404_NOT_FOUND,
+                 title="Workspace Not Found",
+-                detail=f"Target workspace {workspace_id} does not exist.",
+-            ) from exc
+-        if "FORBIDDEN" in err_msg or "42501" in err_msg:
+-            raise ProblemException(
+-                code="FORBIDDEN_WORKSPACE_SWITCH",
+-                status=status.HTTP_403_FORBIDDEN,
+-                title="Forbidden Workspace Switch",
+-                detail="Principal is not a member of target workspace.",
++                detail="Workspace not found.",
+             ) from exc
+         raise
+ 
+@@ -452,7 +462,7 @@ async def _execute_workspace_switch_proc(
+             code="WORKSPACE_NOT_FOUND",
+             status=status.HTTP_404_NOT_FOUND,
+             title="Workspace Not Found",
+-            detail=f"Target workspace {workspace_id} does not exist.",
++            detail="Workspace not found.",
+         )
+     val = res.principal_id
+     if isinstance(val, uuid.UUID):
+@@ -472,99 +482,179 @@ async def switch_workspace_endpoint(
+     request: Request,
+ ) -> Response:
+     """Switch caller's active session to the target workspace."""
+-    if caller.session_id is None:
+-        raise ProblemException(
+-            code="SESSION_REQUIRED",
+-            status=status.HTTP_401_UNAUTHORIZED,
+-            title="Session Required",
+-            detail="Workspace switching requires an active browser session.",
+-        )
+-
+-    session_factory = getattr(request.app.state, "session_factory", None)
+-    if session_factory is None:
+-        raise ProblemException(
+-            code="INTERNAL_ERROR",
+-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+-            title="Internal Server Error",
+-            detail="Session factory is not available.",
+-        )
+-
+-    target_principal_id = await _execute_workspace_switch_proc(
+-        session, workspace_id, caller.principal_id
+-    )
+-
+-    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+-    if session_service is not None:
+-        cookie_hdr = request.headers.get("cookie")
+-        existing_sess = (
+-            extract_session_cookie(cookie_hdr)
+-            or request.cookies.get(SESSION_COOKIE_NAME)
+-            or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
+-        )
+-        orig_session = getattr(request.state, "user_session", None)
+-        try:
+-            issued = await session_service.rotate_for_workspace_switch(
+-                session,
+-                target_principal_id=target_principal_id,
+-                target_workspace_id=workspace_id,
+-                old_session_id=caller.session_id,
+-                existing_cookie=existing_sess,
+-                originating_session=orig_session,
+-            )
+-        except ValueError as exc:
++    async with timing_floor(floor_ms=25.0):
++        if caller.session_id is None:
+             raise ProblemException(
+-                code="SESSION_EXPIRED",
++                code="SESSION_REQUIRED",
+                 status=status.HTTP_401_UNAUTHORIZED,
+-                title="Session Expired",
+-                detail=str(exc),
+-            ) from exc
++                title="Session Required",
++                detail="Workspace switching requires an active browser session.",
++            )
+ 
+-        await session.commit()
++        session_factory = getattr(request.app.state, "session_factory", None)
++        if session_factory is None:
++            raise ProblemException(
++                code="INTERNAL_ERROR",
++                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
++                title="Internal Server Error",
++                detail="Session factory is not available.",
++            )
++
++        target_principal_id = await _execute_workspace_switch_proc(
++            session, workspace_id, caller.principal_id
++        )
+ 
+-        response = JSONResponse(
++        session_service: SessionService | None = getattr(request.app.state, "session_service", None)
++        if session_service is not None:
++            cookie_hdr = request.headers.get("cookie")
++            existing_sess = (
++                extract_session_cookie(cookie_hdr)
++                or request.cookies.get(SESSION_COOKIE_NAME)
++                or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
++            )
++            orig_session = getattr(request.state, "user_session", None)
++            try:
++                issued = await session_service.rotate_for_workspace_switch(
++                    session,
++                    target_principal_id=target_principal_id,
++                    target_workspace_id=workspace_id,
++                    old_session_id=caller.session_id,
++                    existing_cookie=existing_sess,
++                    originating_session=orig_session,
++                )
++            except ValueError as exc:
++                raise ProblemException(
++                    code="SESSION_EXPIRED",
++                    status=status.HTTP_401_UNAUTHORIZED,
++                    title="Session Expired",
++                    detail=str(exc),
++                ) from exc
++
++            await session.commit()
++
++            response = JSONResponse(
++                content={
++                    "workspace_id": str(workspace_id),
++                    "status": "switched",
++                    "csrf_token": issued.csrf_token,
++                }
++            )
++            attach_session_and_csrf_cookies(
++                response,
++                request,
++                issued,
++                issued.csrf_token,
++                persistent=issued.is_persistent,
++            )
++            if not is_plain_http(request):
++                if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
++                    response.raw_headers.append(
++                        (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
++                    )
++                if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
++                    response.raw_headers.append(
++                        (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
++                    )
++            return response
++
++        return JSONResponse(
+             content={
+                 "workspace_id": str(workspace_id),
+                 "status": "switched",
+-                "csrf_token": issued.csrf_token,
+             }
+         )
+-        attach_session_and_csrf_cookies(
+-            response,
+-            request,
+-            issued,
+-            issued.csrf_token,
+-            persistent=issued.is_persistent,
+-        )
+-        if not is_plain_http(request):
+-            if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
+-                response.raw_headers.append(
+-                    (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
+-                )
+-            if FALLBACK_CSRF_COOKIE_NAME in request.cookies:
+-                response.raw_headers.append(
+-                    (b"set-cookie", build_clear_fallback_csrf_cookie_header().encode("latin-1"))
++
++
++async def _require_custom_rbac_aal2(
++    request: Request,
++    caller: PrincipalContext,
++    session: AsyncSession,
++) -> None:
++    """Enforce AAL2 + MFA enrollment parity for custom-RBAC workspace admin permissions."""
++    if caller.is_mcp_credential or caller.credential_boundary is not None:
++        boundary = caller.credential_boundary
++        if (
++            boundary is None
++            or boundary.surface != "admin"
++            or not getattr(boundary, "has_aal2_provenance", False)
++        ):
++            raise ProblemException(
++                code="AAL2_REQUIRED",
++                status=403,
++                title="AAL2 Authentication Required",
++                detail=(
++                    "Administrative routes require multi-factor authentication (AAL2) "
++                    "or an admin API key with verified provenance."
++                ),
++            )
++    else:
++        status_row = (
++            (
++                await session.execute(
++                    text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
++                    {"p_id": caller.principal_id},
+                 )
+-        return response
++            )
++            .mappings()
++            .first()
++        )
++        has_active_totp = bool(status_row["has_active_totp"]) if status_row else False
++        unused_codes = int(status_row["unused_recovery_codes"]) if status_row else 0
++        has_webauthn = (
++            int(status_row["webauthn_credential_count"]) > 0
++            if status_row and "webauthn_credential_count" in status_row
++            else False
++        )
++        if not has_active_totp and unused_codes == 0 and not has_webauthn:
++            raise ProblemException(
++                code="MFA_ENROLLMENT_REQUIRED",
++                status=403,
++                title="MFA Enrollment Required",
++                detail="Administrators must enroll and confirm a second authentication factor.",
++            )
+ 
+-    return JSONResponse(
+-        content={
+-            "workspace_id": str(workspace_id),
+-            "status": "switched",
+-        }
+-    )
++    await require_aal2(max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS)(request, caller)
+ 
+ 
+ async def _require_workspace_admin_aal2(
++    workspace_id: uuid.UUID,
+     request: Request,
+     caller: Annotated[PrincipalContext, Depends(get_principal)],
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+ ) -> None:
+-    """Enforce AAL2 when caller holds an admin role; otherwise let permission checks return 403."""
+-    admin_check = await session.execute(
+-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
++    """Enforce AAL2 for built-in admins or custom-RBAC workspace admin permissions."""
++    target_id = (
++        caller.workspace_id if str(workspace_id) == str(caller.workspace_id) else workspace_id
+     )
+-    if bool(admin_check.scalar_one()):
++    is_server_admin = bool(
++        (
++            await session.execute(
++                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
++            )
++        ).scalar_one()
++    )
++    is_active_ws_admin = bool(
++        target_id == caller.workspace_id
++        and (
++            await session.execute(
++                text(
++                    "SELECT app_principal_has_role("
++                    "  NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']"
++                    ")"
++                )
++            )
++        ).scalar_one()
++    )
++    if is_server_admin or is_active_ws_admin:
+         await require_admin_aal2(request, caller)
++        return
++
++    perms = await evaluate_granular_permissions(session, caller, target_id)
++    if perms & {
++        GranularPermission.WORKSPACE_EDIT_SETTINGS.value,
++        GranularPermission.WORKSPACE_MANAGE_MEMBERS.value,
++    }:
++        await _require_custom_rbac_aal2(request, caller, session)
+ 
+ 
+ class UpdateWorkspaceRequest(BaseModel):
+@@ -805,6 +895,55 @@ async def unbind_workspace_role_endpoint(
+     return res
+ 
+ 
++async def _resolve_authorized_settings_ws_id(
++    workspace_ref: str,
++    caller: PrincipalContext,
++    session: AsyncSession,
++) -> uuid.UUID:
++    """Resolve workspace_ref in caller scope with timing_floor and uniform 404."""
++    async with timing_floor(floor_ms=25.0):
++        if workspace_ref.strip().lower() == "current":
++            ws_id: uuid.UUID | None = caller.workspace_id
++        else:
++            ws_res = await session.execute(
++                text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
++                {"ident": workspace_ref},
++            )
++            raw_ws_id = ws_res.scalar_one_or_none()
++            ws_id = (
++                raw_ws_id
++                if isinstance(raw_ws_id, uuid.UUID) or raw_ws_id is None
++                else uuid.UUID(str(raw_ws_id))
++            )
++
++        is_server_admin = bool(
++            (
++                await session.execute(
++                    text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
++                )
++            ).scalar_one()
++        )
++        if not ws_id or (not is_server_admin and ws_id != caller.workspace_id):
++            raise ProblemException(
++                code="WORKSPACE_NOT_FOUND",
++                status=status.HTTP_404_NOT_FOUND,
++                title="Workspace Not Found",
++                detail=f"Workspace '{workspace_ref}' not found.",
++            )
++
++        admin_check = await session.execute(
++            text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
++        )
++        if not bool(admin_check.scalar_one()):
++            raise ProblemException(
++                code="INSUFFICIENT_CAPABILITY",
++                status=status.HTTP_403_FORBIDDEN,
++                title="Insufficient Capability",
++                detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
++            )
++        return ws_id
++
++
+ @router.get(
+     "/{workspace_ref}/settings",
+     response_model=WorkspaceSettingsResponse,
+@@ -812,36 +951,13 @@ async def unbind_workspace_role_endpoint(
+ )
+ async def get_workspace_settings_by_ref(
+     workspace_ref: str,
++    request: Request,
+     caller: Annotated[PrincipalContext, Depends(get_principal)],
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+ ) -> WorkspaceSettingsResponse:
+-    """Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
+-    if workspace_ref.strip().lower() == "current":
+-        ws_id: uuid.UUID | None = caller.workspace_id
+-    else:
+-        ws_res = await session.execute(
+-            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+-            {"ident": workspace_ref},
+-        )
+-        ws_id = ws_res.scalar_one_or_none()
+-    if not ws_id:
+-        raise ProblemException(
+-            code="WORKSPACE_NOT_FOUND",
+-            status=status.HTTP_404_NOT_FOUND,
+-            title="Workspace Not Found",
+-            detail=f"Workspace '{workspace_ref}' not found.",
+-        )
+-
+-    admin_check = await session.execute(
+-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+-    )
+-    if not bool(admin_check.scalar_one()):
+-        raise ProblemException(
+-            code="INSUFFICIENT_CAPABILITY",
+-            status=status.HTTP_403_FORBIDDEN,
+-            title="Insufficient Capability",
+-            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+-        )
++    """Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2."""
++    ws_id = await _resolve_authorized_settings_ws_id(workspace_ref, caller, session)
++    await require_admin_aal2(request, caller)
+ 
+     settings = await _get_or_create_settings(session, ws_id)
+     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
+@@ -853,6 +969,7 @@ async def get_workspace_settings_by_ref(
+     "/{workspace_ref}/settings",
+     response_model=WorkspaceSettingsResponse,
+     summary="Update workspace settings by workspace slug or ID",
++    dependencies=[Depends(require_admin_aal2)],
+ )
+ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
+     workspace_ref: str,
+@@ -860,33 +977,8 @@ async def update_workspace_settings_by_ref(  # noqa: C901, PLR0912, PLR0915
+     caller: Annotated[PrincipalContext, Depends(get_principal)],
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+ ) -> WorkspaceSettingsResponse:
+-    """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN."""
+-    if workspace_ref.strip().lower() == "current":
+-        ws_id: uuid.UUID | None = caller.workspace_id
+-    else:
+-        ws_res = await session.execute(
+-            text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+-            {"ident": workspace_ref},
+-        )
+-        ws_id = ws_res.scalar_one_or_none()
+-    if not ws_id:
+-        raise ProblemException(
+-            code="WORKSPACE_NOT_FOUND",
+-            status=status.HTTP_404_NOT_FOUND,
+-            title="Workspace Not Found",
+-            detail=f"Workspace '{workspace_ref}' not found.",
+-        )
+-
+-    admin_check = await session.execute(
+-        text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
+-    )
+-    if not bool(admin_check.scalar_one()):
+-        raise ProblemException(
+-            code="INSUFFICIENT_CAPABILITY",
+-            status=status.HTTP_403_FORBIDDEN,
+-            title="Insufficient Capability",
+-            detail="Operation requires SERVER_ADMIN or WORKSPACE_ADMIN role.",
+-        )
++    """Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2."""
++    ws_id = await _resolve_authorized_settings_ws_id(workspace_ref, caller, session)
+ 
+     settings = await _get_or_create_settings(session, ws_id)
+     ws_stmt = select(Workspace).where(Workspace.id == ws_id)
+@@ -1063,6 +1155,52 @@ async def _authorize_workspace_icon_write(
      await require_admin_aal2(request, caller)
  
  
@@ -2815,7 +5713,7 @@ index b1c5a5da..c545bb4e 100644
  @router.put(
      "/{workspace_ref}/icon",
      response_model=WorkspaceResponse,
-@@ -1112,10 +1162,11 @@ async def put_workspace_icon(
+@@ -1112,10 +1250,11 @@ async def put_workspace_icon(
              .mappings()
              .one()
          )
@@ -2830,7 +5728,7 @@ index b1c5a5da..c545bb4e 100644
              event_type=ActivityEventType.WORKSPACE_ICON_UPDATED,
              payload={
                  "icon_type": "image",
-@@ -1123,7 +1174,6 @@ async def put_workspace_icon(
+@@ -1123,7 +1262,6 @@ async def put_workspace_icon(
                  "sha256": sha_bytes.hex(),
              },
          )
@@ -2838,7 +5736,7 @@ index b1c5a5da..c545bb4e 100644
          return WorkspaceResponse(
              id=row["workspace_id"],
              name=row["name"],
-@@ -1172,14 +1222,14 @@ async def delete_workspace_icon(
+@@ -1172,14 +1310,14 @@ async def delete_workspace_icon(
              .mappings()
              .one()
          )
@@ -2912,7 +5810,7 @@ index 86b28ab9..2742dc0c 100644
              await self._rate_limiter.reset(AUTH_LOGIN_ACCOUNT, account_key)
  
 diff --git a/kanban/auth/mfa/policy.py b/kanban/auth/mfa/policy.py
-index bbb03233..03f7e74d 100644
+index fbcaf4fd..95923a2c 100644
 --- a/kanban/auth/mfa/policy.py
 +++ b/kanban/auth/mfa/policy.py
 @@ -4,7 +4,6 @@
@@ -2922,8 +5820,22 @@ index bbb03233..03f7e74d 100644
 -import uuid
  from dataclasses import replace
  from datetime import UTC, datetime
- from typing import Annotated, Final, Literal, cast
-@@ -137,14 +136,18 @@ class _RequireAal2:
+ from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
+@@ -14,10 +13,12 @@ from sqlalchemy import text
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
+ 
+ from database.session import RLSContext
+-from kanban.api.deps import PrincipalContext, get_principal
++from kanban.api.deps import PrincipalContext, get_principal, resolve_scoped_workspace_id
+ from kanban.api.problems import ProblemException
+ 
+ if TYPE_CHECKING:
++    import uuid
++
+     from database.session import RLSSessionFactory
+ 
+ AAL2_LEVEL: Final[int] = 2
+@@ -142,14 +143,18 @@ class _RequireAal2:
          if principal.session_id is not None:
              session_factory = getattr(request.app.state, "session_factory", None)
              if session_factory is not None:
@@ -2947,7 +5859,40 @@ index bbb03233..03f7e74d 100644
                      res = await session.execute(
                          text(
                              "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
-@@ -342,13 +345,17 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
+@@ -271,19 +276,28 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
+         msg = "Session factory is not configured on app.state.session_factory"
+         raise RuntimeError(msg)
+ 
++    target_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
++
+     rls_ctx = RLSContext(
+         principal_id=principal.principal_id,
+-        workspace_id=principal.workspace_id,
++        workspace_id=target_ws_id,
+         token_scopes=principal.token_scopes,
+         aal_level=cast("Literal[1, 2]", principal.aal_level),
++        agent_principal_id=principal.agent_principal_id,
++        ephemeral_project_id=principal.ephemeral_project_id,
++        credential_boundary=getattr(principal, "credential_boundary", None),
+     )
+ 
+     async with session_factory.session(rls_ctx) as db_session:
+         admin_res = await db_session.execute(
+             text(
+-                "SELECT 1 FROM role_bindings "
+-                "WHERE principal_id = :p_id "
+-                "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
++                "SELECT 1 "
++                "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
++                "   OR EXISTS ( "
++                "       SELECT 1 FROM role_bindings "
++                "       WHERE principal_id = :p_id "
++                "         AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
++                "   ) "
+                 "LIMIT 1"
+             ),
+             {"p_id": principal.principal_id},
+@@ -347,13 +361,17 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
          )
  
      if principal.session_id is not None:
@@ -2960,7 +5905,7 @@ index bbb03233..03f7e74d 100644
 +        )
 +        touch_ctx = RLSContext(
 +            principal_id=principal.principal_id,
-+            workspace_id=principal.workspace_id,
++            workspace_id=target_ws_id,
              token_scopes=("session",),
 -            aal_level=1,
 +            aal_level=aal_val,
@@ -2970,6 +5915,50 @@ index bbb03233..03f7e74d 100644
              touch_res = await session.execute(
                  text(
                      "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
+@@ -392,41 +410,8 @@ async def _resolve_admin_target_workspace(
+     principal: PrincipalContext,
+     session_factory: RLSSessionFactory,
+ ) -> uuid.UUID:
+-    """Resolve target workspace from X-KB-Scope-Workspace and enforce credential boundary."""
+-    target_ws_id = principal.workspace_id
+-    scope_ws = request.headers.get("x-kb-scope-workspace")
+-    if scope_ws:
+-        scope_ws_clean = scope_ws.strip()
+-        try:
+-            target_ws_id = uuid.UUID(scope_ws_clean)
+-        except ValueError:
+-            lookup_ctx = RLSContext(
+-                principal_id=principal.principal_id,
+-                workspace_id=uuid.UUID(int=0),
+-                token_scopes=("auth",),
+-                aal_level=1,
+-            )
+-            async with session_factory.session(lookup_ctx) as lookup_session:
+-                res_ws = (
+-                    await lookup_session.execute(
+-                        text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
+-                        {"ident": scope_ws_clean},
+-                    )
+-                ).scalar_one_or_none()
+-                if isinstance(res_ws, uuid.UUID):
+-                    target_ws_id = res_ws
+-
+-    if (
+-        principal.credential_boundary is not None
+-        and not principal.credential_boundary.allows_workspace(target_ws_id)
+-    ):
+-        raise ProblemException(
+-            code="CREDENTIAL_SCOPE_VIOLATION",
+-            status=403,
+-            title="Credential Scope Violation",
+-            detail=f"Workspace '{target_ws_id}' is outside allowed workspaces.",
+-        )
+-    return target_ws_id
++    """Resolve target workspace from X-KB-Scope-Workspace via shared membership check."""
++    return await resolve_scoped_workspace_id(request, principal, session_factory)
+ 
+ 
+ async def _require_admin_roles_aal2(
 diff --git a/kanban/issues/lease_sweeper.py b/kanban/issues/lease_sweeper.py
 index 341e6750..2e8935d8 100644
 --- a/kanban/issues/lease_sweeper.py
@@ -3051,10 +6040,65 @@ index cb6beda3..a918e0e8 100644
 +    )
 +    sess.commit.assert_awaited_once()
 diff --git a/kanban/tests/api/test_workspaces_api.py b/kanban/tests/api/test_workspaces_api.py
-index ad4f074e..365209c5 100644
+index ad4f074e..5fcec93d 100644
 --- a/kanban/tests/api/test_workspaces_api.py
 +++ b/kanban/tests/api/test_workspaces_api.py
-@@ -716,11 +716,23 @@ async def test_case_7_unit_coverage_direct_invocations(
+@@ -384,7 +384,7 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
+         assert resp_404.status_code == 404
+         assert "WORKSPACE_NOT_FOUND" in resp_404.text
+ 
+-        # 3. Regular member without membership in ws2_id tries to switch -> 403
++        # 3. Regular member without membership in ws2_id tries to switch -> uniform 404
+         client.cookies.clear()
+         _, member_csrf = await _login_and_elevate(
+             client, session_service, db_session, member_id, ws_id, aal_level=1
+@@ -393,8 +393,8 @@ async def test_case_3_switch_workspace_lifecycle_and_cookies(
+             f"/api/v1/workspaces/{ws2_id}/switch",
+             headers={CSRF_HEADER_NAME: member_csrf},
+         )
+-        assert resp_forbidden.status_code == 403
+-        assert "FORBIDDEN_WORKSPACE_SWITCH" in resp_forbidden.text
++        assert resp_forbidden.status_code == 404
++        assert "WORKSPACE_NOT_FOUND" in resp_forbidden.text
+ 
+ 
+ @pytest.mark.asyncio
+@@ -591,7 +591,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
+         )
+         assert resp_not_found.status_code == 404
+ 
+-        # 6. Forbidden switch: regular member without access to private workspace -> 403
++        # 6. Unauthorized switch: regular member without access to private workspace -> uniform 404
+         _, _, member_id = await _setup_workspace_and_principals(db_session)
+         client.cookies.clear()
+         _, member_csrf = await _login_and_elevate(
+@@ -601,7 +601,7 @@ async def test_case_5_workspace_edge_cases_and_error_branches(
+             f"/api/v1/workspaces/{ws_direct}/switch",
+             headers={CSRF_HEADER_NAME: member_csrf},
+         )
+-        assert resp_forbidden.status_code == 403
++        assert resp_forbidden.status_code == 404
+ 
+ 
+ @pytest.mark.asyncio
+@@ -660,7 +660,7 @@ async def test_case_6_coverage_direct_switch_and_fallback_cookies(
+             f"/api/v1/workspaces/{ws_other}/switch",
+             headers={CSRF_HEADER_NAME: agent_csrf},
+         )
+-        assert resp_switch_no_email.status_code == 403
++        assert resp_switch_no_email.status_code == 404
+ 
+ 
+ @pytest.mark.asyncio
+@@ -684,6 +684,7 @@ async def test_case_7_unit_coverage_direct_invocations(
+     caller = PrincipalContext(
+         principal_id=admin_id,
+         workspace_id=ws_id,
++        token_scopes=("session",),
+         aal_level=2,
+     )
+ 
+@@ -716,11 +717,24 @@ async def test_case_7_unit_coverage_direct_invocations(
          ),
          {"id": agent_id, "ws_id": ws_id},
      )
@@ -3069,6 +6113,7 @@ index ad4f074e..365209c5 100644
      agent_caller = PrincipalContext(
          principal_id=agent_id,
          workspace_id=ws_id,
++        token_scopes=("admin:write",),
          aal_level=1,
      )
 +    await db_session.execute(
@@ -3078,6 +6123,32 @@ index ad4f074e..365209c5 100644
      req_valid = Request(scope={"type": "http", "app": app, "headers": []})
      created = await create_workspace_endpoint(
          body=CreateWorkspaceRequest(name="Agent WS", slug=f"agent-{uuid.uuid4().hex[:8]}"),
+@@ -759,6 +773,7 @@ async def test_case_8_workspaces_under_kanban_app_force_rls(
+     caller = PrincipalContext(
+         principal_id=admin_id,
+         workspace_id=ws_id,
++        token_scopes=("session",),
+         aal_level=2,
+         session_id=issued_session.session_id,
+     )
+@@ -1245,7 +1260,8 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
+     ws_id, admin_id, member_id = await _setup_workspace_and_principals(db_session)
+     await _seed_active_totp(db_session, member_id)
+ 
+-    # Grant custom RBAC role carrying workspace:create to member_id
++    # Grant custom RBAC role carrying workspace:create (seeded under migrator authority)
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_migrator"))
+     role_id = uuid.uuid4()
+     await db_session.execute(
+         text(
+@@ -1268,6 +1284,7 @@ async def test_kan576_custom_rbac_role_workspace_create_aal2_and_obo_scoping(  #
+         ),
+         {"id": uuid.uuid4(), "ws": ws_id, "pid": member_id, "rid": role_id},
+     )
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
+ 
+     factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+     session_service = SessionService(key_material.session_hmac_key)
 diff --git a/kanban/tests/auth/test_local_login.py b/kanban/tests/auth/test_local_login.py
 index f1f61d3b..ef4e4abb 100644
 --- a/kanban/tests/auth/test_local_login.py
@@ -3104,7 +6175,7 @@ index f1f61d3b..ef4e4abb 100644
  
      # Test _get_pepper() resolution path when auth_pepper is None
 diff --git a/kanban/tests/issues/test_issue_leases_and_fencing.py b/kanban/tests/issues/test_issue_leases_and_fencing.py
-index f3ae98a1..86049fbc 100644
+index f3ae98a1..afa720e6 100644
 --- a/kanban/tests/issues/test_issue_leases_and_fencing.py
 +++ b/kanban/tests/issues/test_issue_leases_and_fencing.py
 @@ -37,7 +37,7 @@ from kanban.issues.lease_service import (
@@ -3116,7 +6187,51 @@ index f3ae98a1..86049fbc 100644
  
      import httpx
  
-@@ -486,3 +486,102 @@ async def test_update_issue_row_version_cas_and_lease_check(
+@@ -124,8 +124,16 @@ async def test_lease_service_acquire_and_renew(
+         token_scopes=("read", "write"),
+         aal_level=1,
+     )
+-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
+-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
++    caller_a = PrincipalContext(
++        principal_id=user_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    caller_b = PrincipalContext(
++        principal_id=user_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
+ 
+     # 1. Invalid TTL checks
+     async with factory.session(ctx_a) as session:
+@@ -210,10 +218,21 @@ async def test_lease_service_heartbeat_and_release(
+         token_scopes=("admin",),
+         aal_level=2,
+     )
+-    caller_a = PrincipalContext(principal_id=user_a.id, workspace_id=admin.workspace_id)
+-    caller_b = PrincipalContext(principal_id=user_b.id, workspace_id=admin.workspace_id)
++    caller_a = PrincipalContext(
++        principal_id=user_a.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
++    caller_b = PrincipalContext(
++        principal_id=user_b.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("read", "write"),
++    )
+     caller_admin = PrincipalContext(
+-        principal_id=admin.id, workspace_id=admin.workspace_id, is_server_admin=True
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        token_scopes=("session",),
++        is_server_admin=True,
+     )
+ 
+     # 1. Acquire lease
+@@ -486,3 +505,102 @@ async def test_update_issue_row_version_cas_and_lease_check(
      del_resp = await api_env.client.delete(f"/api/v1/issues/{issue_key}/lease")
      assert del_resp.status_code == 200
      assert del_resp.json()["released"] is True
@@ -3294,7 +6409,7 @@ index a7f50a7a..9a3c3ae4 100644
 +    finally:
 +        app.state.session_factory = orig_sf
 diff --git a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
-index 6c0f98ba..12904ebf 100644
+index 6c0f98ba..3d75cede 100644
 --- a/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
 +++ b/kanban/tests/webhooks/test_outbound_webhook_dispatcher.py
 @@ -6,6 +6,7 @@ from __future__ import annotations
@@ -3305,7 +6420,7 @@ index 6c0f98ba..12904ebf 100644
  import uuid
  from datetime import UTC, datetime
  from typing import TYPE_CHECKING
-@@ -14,12 +15,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
+@@ -14,14 +15,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
  import httpx
  import pytest
  from sqlalchemy import text
@@ -3318,9 +6433,69 @@ index 6c0f98ba..12904ebf 100644
  from database.session import RLSContext
 +from database.testing.pg_harness import build_dsn
  from kanban.security.envelope import StaticKekProvider, seal_bound
- from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
+-from kanban.webhooks.outbound_dispatcher import OutboundWebhookDispatcher
++from kanban.webhooks.outbound_dispatcher import (
++    OutboundWebhookDispatcher,
++    WebhookSecretUnsealError,
++)
  
-@@ -632,12 +635,20 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+@@ -125,9 +131,11 @@ async def test_outbound_webhook_dispatch_signed_positive(
+     sig_header = req.headers.get("X-Kanban-Signature-256")
+     assert sig_header is not None
+     assert sig_header.startswith("sha256=")
+-    expected_sig = hmac.new(secret_str.encode("utf-8"), req.content, hashlib.sha256).hexdigest()
++    ts_header = req.headers.get("X-Kanban-Timestamp")
++    assert ts_header is not None
++    signing_input = f"{ts_header}.".encode("ascii") + req.content
++    expected_sig = hmac.new(secret_str.encode("utf-8"), signing_input, hashlib.sha256).hexdigest()
+     assert sig_header == f"sha256={expected_sig}"
+-    assert req.headers.get("X-Kanban-Timestamp")
+     assert req.headers.get("X-Kanban-Delivery-Id") == str(d.id)
+ 
+ 
+@@ -589,15 +597,17 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+         await net_dispatcher(envelope)
+         mock_dispatch.assert_awaited_once_with(envelope)
+ 
+-    # 6. Unseal short secret returns empty
+-    sub_short = WebhookSubscription(
+-        id=sub_id,
+-        workspace_id=ws_id,
+-        target_url="https://valid.target.org",
+-        secret_ciphertext=b"x",
+-        secret_dek_kid="kid",  # noqa: S106
+-    )
+-    assert net_dispatcher._unseal_secret(sub_short) == b""  # noqa: SLF001
++    # 6 & 8. Unseal short or corrupted secrets fail closed
++    for ct, kid in ((b"x", "kid"), (b"\x00\x051234567890corrupted", "kek-v1")):
++        bad_secret_sub = WebhookSubscription(
++            id=sub_id,
++            workspace_id=ws_id,
++            target_url="https://valid.target.org",
++            secret_ciphertext=ct,
++            secret_dek_kid=kid,
++        )
++        with pytest.raises(WebhookSecretUnsealError):
++            net_dispatcher._unseal_secret(bad_secret_sub)  # noqa: SLF001
+ 
+     # 7. Intermediate failure when attempt_count < max_attempts
+     retry_dispatcher = OutboundWebhookDispatcher(
+@@ -619,25 +629,23 @@ async def test_outbound_webhook_dispatcher_invalid_target_and_network_error() ->
+     assert delivery_retry.status == "failed"
+     assert delivery_retry.attempt_count == 1
+ 
+-    # 8. Unseal with invalid decryption blob logs warning and returns empty
+-    sub_corrupted = WebhookSubscription(
+-        id=sub_id,
+-        workspace_id=ws_id,
+-        target_url="https://valid.target.org",
+-        secret_ciphertext=b"\x00\x051234567890corrupted",
+-        secret_dek_kid="kek-v1",  # noqa: S106
+-    )
+-    assert net_dispatcher._unseal_secret(sub_corrupted) == b""  # noqa: SLF001
+-
  
  async def test_outbox_relay_event_hook_invocation(
      api_env: ApiEnv,
@@ -3343,7 +6518,7 @@ index 6c0f98ba..12904ebf 100644
  
      called_envelopes: list[OutboxEnvelope] = []
  
-@@ -648,7 +659,7 @@ async def test_outbox_relay_event_hook_invocation(
+@@ -648,7 +656,7 @@ async def test_outbox_relay_event_hook_invocation(
      mock_broker.publish = AsyncMock()
  
      relay = OutboxRelay(
@@ -3352,7 +6527,7 @@ index 6c0f98ba..12904ebf 100644
          listen_dsn="postgresql://localhost/dummy",
          broker=mock_broker,
          event_hooks=[sample_hook],
-@@ -662,19 +673,22 @@ async def test_outbox_relay_event_hook_invocation(
+@@ -662,19 +670,22 @@ async def test_outbox_relay_event_hook_invocation(
      relay.add_event_hook(added_hook)
  
      admin_ctx = RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id)

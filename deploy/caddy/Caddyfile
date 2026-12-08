@@ -104,11 +104,12 @@
 	tls {
 		protocols tls1.3
 		client_auth {
-			mode require_and_verify
-			# To pin a shared runner root CA bundle at the edge, mount the PEM and uncomment:
-			# trust_pool file {
-			# 	pem_file /etc/caddy/runner-ca.pem
-			# }
+			# Zero-touch default uses `require` so per-workspace HKDF runner CAs are
+			# verified upstream by kanban-api. To enforce a shared root CA at the edge,
+			# mount deploy/caddy/runner-ca.d/trust_pool.caddy.example as
+			# /etc/caddy/runner-ca.d/trust_pool.caddy and set KB_RUNNER_TLS_CLIENT_AUTH_MODE=require_and_verify.
+			mode {$KB_RUNNER_TLS_CLIENT_AUTH_MODE:require}
+			import {$KB_RUNNER_TLS_TRUST_POOL_GLOB:/etc/caddy/runner-ca.d/*.caddy}
 		}
 	}
 

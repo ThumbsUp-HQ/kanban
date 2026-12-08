@@ -10,6 +10,7 @@ from typing import Any, Final
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.resolver import EntityResolver
 from mcp.yaml_out import dump_yaml
@@ -214,14 +215,20 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
             if project_arg:
                 try:
                     proj_id = await _resolve_project(resolver, project_arg)
+                    encoded_proj_id = encode_path_segment(
+                        proj_id, field_name="project", allow_slash=False
+                    )
                     states_res = await ctx.client.request(
                         "GET",
-                        f"/api/v1/projects/{proj_id}/states",
+                        f"/api/v1/projects/{encoded_proj_id}/states",
                         subject_token=ctx.subject_token,
                         mcp_session_id=ctx.session_id,
                     )
                     if isinstance(states_res, list):
                         live_states = [s.get("name", "") for s in states_res if isinstance(s, dict)]
+                except KbMcpError as exc:
+                    if exc.code == McpErrorCode.VALIDATION_FAILED:
+                        raise
                 except Exception:
                     pass
             try:
@@ -319,9 +326,10 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         proj_id = await _resolve_project(resolver, project_arg)
+        encoded_proj_id = encode_path_segment(proj_id, field_name="project", allow_slash=False)
         rules_res = await ctx.client.request(
             "GET",
-            f"/api/v1/projects/{proj_id}/workflow-hooks",
+            f"/api/v1/projects/{encoded_proj_id}/workflow-hooks",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -402,6 +410,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         proj_id = await _resolve_project(resolver, project_arg)
+        encoded_proj_id = encode_path_segment(proj_id, field_name="project", allow_slash=False)
         resolved_from = await _resolve_state(resolver, proj_id, arguments.get("from_state"))
         resolved_to = await _resolve_state(resolver, proj_id, to_state)
 
@@ -421,7 +430,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{proj_id}/workflow-hooks",
+            f"/api/v1/projects/{encoded_proj_id}/workflow-hooks",
             json_data=body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -436,6 +445,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
         if not hook_ref:
             msg = "hook parameter is required for action 'update'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_hook_ref = encode_path_segment(hook_ref, field_name="hook", allow_slash=False)
 
         body = {}
         for prop in (
@@ -450,7 +460,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
 
         res = await ctx.client.request(
             "PATCH",
-            f"/api/v1/workflow-hooks/{hook_ref}",
+            f"/api/v1/workflow-hooks/{encoded_hook_ref}",
             json_data=body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -473,6 +483,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         proj_id = await _resolve_project(resolver, project_arg)
+        encoded_proj_id = encode_path_segment(proj_id, field_name="project", allow_slash=False)
         resolved_from = await _resolve_state(resolver, proj_id, arguments.get("from_state"))
         resolved_to = await _resolve_state(resolver, proj_id, to_state)
 
@@ -485,7 +496,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
         }
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{proj_id}/workflow-hooks/reorder",
+            f"/api/v1/projects/{encoded_proj_id}/workflow-hooks/reorder",
             json_data=reorder_body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -500,10 +511,11 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
         if not hook_ref:
             msg = f"hook parameter is required for action '{action}'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_hook_ref = encode_path_segment(hook_ref, field_name="hook", allow_slash=False)
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/workflow-hooks/{hook_ref}/{action}",
+            f"/api/v1/workflow-hooks/{encoded_hook_ref}/{action}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -517,6 +529,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
         if not hook_ref:
             msg = "hook parameter is required for action 'detach'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_hook_ref = encode_path_segment(hook_ref, field_name="hook", allow_slash=False)
 
         confirm = arguments.get("confirm", False)
         if not confirm:
@@ -532,7 +545,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
 
         res = await ctx.client.request(
             "DELETE",
-            f"/api/v1/workflow-hooks/{hook_ref}",
+            f"/api/v1/workflow-hooks/{encoded_hook_ref}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -555,6 +568,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         proj_id = await _resolve_project(resolver, project_arg)
+        encoded_proj_id = encode_path_segment(proj_id, field_name="project", allow_slash=False)
         resolved_from = await _resolve_state(resolver, proj_id, arguments.get("from_state"))
         resolved_to = await _resolve_state(resolver, proj_id, to_state)
 
@@ -569,7 +583,7 @@ async def manage_workflow_interceptors(arguments: dict[str, Any]) -> str:
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{proj_id}/workflow-hooks/dry-run",
+            f"/api/v1/projects/{encoded_proj_id}/workflow-hooks/dry-run",
             json_data=dry_body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,

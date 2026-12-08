@@ -10,11 +10,11 @@ Running `caddy adapt` against `caddy:2.8-alpine` proved that a bare `respond @in
 
 1. **`deploy/caddy/Caddyfile` (`@internal_routes` Matcher & Early 404 Handle Block)**
    - **Requirement:** Replace `@internal_routes path /internal/* /api/v1/internal/*` with case-insensitive `path_regexp` covering exact, wildcard, non-v1, and percent-encoded variants (`(?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)`), ensuring 404 response executes ahead of all `handle` blocks.
-   - **Code Proof:** `deploy/caddy/Caddyfile` lines 21-24:
+   - **Code Proof:** `deploy/caddy/Caddyfile` lines 33-36:
      - `@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)`
      - `handle @internal_routes { respond 404 }`
    - **Test & Live Caddy Proof:**
-     - `tests/deploy/test_sec_infra_003.py`: all 4 required test cases (`48` parametrized and structural assertions covering legitimate paths, exact/wildcard/non-v1/mixed-case/`%2f` bypasses, `handle @internal_routes` ordering before all `handle` blocks, `:8444` mTLS & internal header stripping parity, and ReDoS/boundary checks).
+     - `tests/deploy/test_sec_infra_003.py`: all 4 required test cases (`48` parametrized and structural assertions covering legitimate paths, exact/wildcard/non-v1/mixed-case/`%2f` bypasses, `handle @internal_routes` ordering before all `handle` blocks, explicit `(strip_internal_headers)` snippet and `:443` `reverse_proxy` import verification, `:8444` mTLS & internal header stripping parity, and ReDoS/boundary checks).
      - `tests/deploy/test_caddyfile.py`: `7 passed` verifying TLS 1.3, `h1 h2 h3`, `flush_interval -1`, `precompressed br gzip`, CSP parity, and security headers.
      - `caddy:2.8-alpine` `caddy validate` exited `0` (`Valid configuration`) and live `caddy:2.8-alpine` requests confirmed HTTP `404` for `/internal`, `/api/v1/internal`, `/api/v1/Internal/x`, `/api/v1/internal%2ffoo`, `//internal`, `/api%2fv1/internal`, `/api/v1%2finternal` while `/api/v1/issues` returned HTTP `200`.
 

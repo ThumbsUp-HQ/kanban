@@ -618,6 +618,9 @@ async def test_sec_auth_001_resource_and_boundary_limits(
         _valid_policy_payload(surface="admin"),
         _valid_policy_payload(capability_mask=256),
         _valid_policy_payload(max_ttl_seconds=59),
+        _valid_policy_payload(name="   "),
+        _valid_policy_payload(client_id="\t  \n"),
+        _valid_policy_payload(subject_pattern="   "),
     ]
     for bad_payload in invalid_payloads:
         resp = await client.post("/api/v1/admin/workload-identities", json=bad_payload)
@@ -629,6 +632,7 @@ async def test_sec_auth_001_resource_and_boundary_limits(
         "/api/v1/admin/workload-identities",
         json=_valid_policy_payload(
             name="Boundary Max Policy",
+            description="Optional description",
             allowed_cidrs=exact_64_cidrs,
             allowed_project_ids=[str(uuid.uuid4())],
             required_claims_json={"env": "prod"},
@@ -639,19 +643,42 @@ async def test_sec_auth_001_resource_and_boundary_limits(
     assert resp_ok_bound.status_code == 201, resp_ok_bound.text
     pol_id = resp_ok_bound.json()["id"]
 
-    # Update with invalid CIDR / invalid issuer -> 422
-    assert (
-        await client.patch(
+    # Invalid CIDR / issuer / whitespace-only / explicit null on non-nullable -> 422
+    for bad_patch in (
+        {"allowed_cidrs": ["bad-cidr"]},
+        {"issuer": "https://"},
+        {"name": "   "},
+        {"client_id": " \t "},
+        {"subject_pattern": "   "},
+        {"name": None},
+        {"issuer": None},
+        {"client_id": None},
+        {"subject_pattern": None},
+        {"required_claims_json": None},
+        {"surface": None},
+        {"scopes": None},
+        {"capability_mask": None},
+        {"max_ttl_seconds": None},
+        {"is_enabled": None},
+    ):
+        r_bad_patch = await client.patch(
             f"/api/v1/admin/workload-identities/{pol_id}",
-            json={"allowed_cidrs": ["bad-cidr"]},
+            json=bad_patch,
         )
-    ).status_code == 422
-    assert (
-        await client.patch(
-            f"/api/v1/admin/workload-identities/{pol_id}",
-            json={"issuer": "https://"},
+        assert r_bad_patch.status_code == 422, (
+            f"Expected 422 for {bad_patch}, got {r_bad_patch.status_code}: {r_bad_patch.text}"
         )
-    ).status_code == 422
+
+    # Explicit null on nullable fields (description, allowed_project_ids, allowed_cidrs) -> 200
+    r_clear_nullables = await client.patch(
+        f"/api/v1/admin/workload-identities/{pol_id}",
+        json={"description": None, "allowed_project_ids": None, "allowed_cidrs": None},
+    )
+    assert r_clear_nullables.status_code == 200, r_clear_nullables.text
+    cleared = r_clear_nullables.json()
+    assert cleared["description"] is None
+    assert cleared["allowed_project_ids"] is None
+    assert cleared["allowed_cidrs"] is None
 
     # 3. Non-existent policy ID returns 404 across GET / PATCH / DELETE
     missing_id = uuid.uuid4()

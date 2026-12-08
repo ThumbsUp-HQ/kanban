@@ -346,8 +346,9 @@ def load_or_create_keyring(
 
     tmp_path.replace(path)
 
+    dir_sync_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with contextlib.suppress(OSError):
-        dfd = os.open(str(parent), os.O_RDONLY)
+        dfd = os.open(str(parent), dir_sync_flags)
         try:
             os.fsync(dfd)
         finally:

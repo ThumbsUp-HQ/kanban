@@ -1,17 +1,13 @@
-=== uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_001.py kanban/tests/api/test_admin_acl.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/security/ -q ===
-........................................................................ [ 20%]
-........................................................................ [ 41%]
-........................................................................ [ 61%]
-........................................................................ [ 82%]
-...............................................................          [100%]
-351 passed in 58.25s
+=== docker run --rm --init --user "$(id -u):$(id -g)" -v "$PWD":/workspace -v /tmp/kb-pgsock:/tmp/kb-pgsock -w /workspace -e HOME=/tmp -e KB_TEST_PGHOST=/tmp/kb-pgsock -e COVERAGE_FILE=/tmp/.coverage kanban-ci-base:9c7b9991851b546f /opt/ci-venv/bin/coverage run -m pytest -q -W error kanban/tests/api/test_sec_rbac_001.py kanban/tests/api/test_sec_rbac_013.py kanban/tests/api/test_admin_acl.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/security/test_access_manifest.py database/tests/test_p1_13_access_control.py database/tests/test_p1_14_rls_policies.py database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py ===
+.......................................                                  [100%]
+39 passed in 21.87s
 PYTEST_EXIT=0
 
-=== uv run coverage report --include='kanban/admin/acl_service.py,kanban/api/v1/objects_access.py' --show-missing ===
+=== /opt/ci-venv/bin/coverage report --include='kanban/admin/acl_service.py,kanban/api/v1/objects_access.py' --show-missing ===
 Name                              Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------
-kanban/admin/acl_service.py         117      0     40      0   100%
-kanban/api/v1/objects_access.py     108      0     38      0   100%
+kanban/admin/acl_service.py         128      0     46      0   100%
+kanban/api/v1/objects_access.py     105      0     36      0   100%
 -----------------------------------------------------------------------------
-TOTAL                               225      0     78      0   100%
+TOTAL                               233      0     82      0   100%
 COVERAGE_EXIT=0

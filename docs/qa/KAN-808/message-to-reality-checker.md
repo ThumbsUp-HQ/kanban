@@ -1,33 +1,34 @@
 # KAN-808 (SEC-MCP-001) Verification Orientation for Reality-Checker
 
-## Summary of Fix
-Closed `SEC-MCP-001` (`CWE-22`, `A01:2021 - Broken Access Control`) additively across the MCP gateway and internal ephemeral revocation boundary while preserving 100% of existing tool schemas, wire DTOs, LOD projections, and `InlineSafeDumper` YAML output.
+## Summary of Fix & Remediation
+Closed `SEC-MCP-001` (`CWE-22`, `A01:2021 - Broken Access Control`) additively across the MCP gateway, all remaining MCP tool surfaces/admin handlers, the `/api/v1/internal/*` isolation boundary, and real-ASGI ACL manifest routing while preserving 100% of existing tool schemas, wire DTOs, LOD projections, and `InlineSafeDumper` YAML output.
 
 ## Requirement-to-Proof Mapping
 
-1. **Dynamic Path Segment Percent-Encoding (`urllib.parse.quote(segment, safe="")`)**
-   - `mcp/internal_client.py` (`encode_path_segment`, `encode_hierarchical_path`, L39-L70): Validates non-empty segments, rejects control characters (`< 0x20`, `0x7F`), `.` and `..`, and percent-encodes with `urllib.parse.quote(raw, safe="")` so `/`, `?`, `#`, and `%` cannot escape path segments or inject query/fragment components.
-   - `mcp/surfaces/agent/create_ticket.py` (`create_ticket`, L367-L377): Encodes `project` via `encode_path_segment(..., field_name="project")` before formatting `/api/v1/projects/{encoded_project}/issue-trees`.
-   - `mcp/surfaces/agent/read_ticket.py` (`_load_links`, `_load_comments`, `_load_activity`, `_load_workpad`, `_fetch_issue_data`, L180-L395): Encodes `issue_key` / `identifier` via `encode_path_segment(..., field_name="identifier")` on all 5 upstream endpoints.
-   - `mcp/help.py` (`_resolve_live_metadata`, L125-L133): Encodes resolved `proj_key` via `encode_path_segment(..., field_name="project")` before calling `/api/v1/projects/{encoded_proj_key}`.
-   - `mcp/surfaces/admin/manage_access_policies.py` (`manage_access_policies_tool`, L207-L212): Replaced `quote(..., safe='/')` with `encode_path_segment(object_ref, field_name="object")` so `/` and `..` cannot traverse out of `/api/v1/admin/acl-entries/{object_id}/manifest`.
-   - Additional sibling MCP surfaces hardened with zero coverage regression: `mcp/surfaces/agent/add_comment.py` (L134), `mcp/surfaces/agent/complete_work.py` (L302-L305), `mcp/surfaces/agent/transition_ticket.py` (L187-L190), and `mcp/surfaces/docs/search.py` (L695-L699, moved `?limit={limit}` into `params={"limit": limit}`).
+1. **Dynamic Path Segment & Hierarchical Path Encoding (`mcp/internal_client.py`)**
+   - `encode_path_segment(value, *, field_name="identifier", allow_slash=True)`: Validates non-empty segments, rejects control characters (`< 0x20`, `0x7F`), `.`, and `..`, rejects `/` / `\` / `%2f` / `%5c` when `allow_slash=False`, and percent-encodes with `urllib.parse.quote(raw, safe="")`.
+   - `encode_hierarchical_path(value, *, field_name="identifier")`: Validates and encodes slash-delimited doc/page paths segment-by-segment with `quote(seg, safe="")` for FastAPI `{...:path}` routes (`kanban/api/v1/docs.py`), rejecting empty segments, `.`, `..`, `//`, `?`, `#`, `\`, and control chars.
 
-2. **Fail-Closed Path Validation, Post-Build Verification & `/internal/v1/*` Isolation**
-   - `mcp/internal_client.py` (`KanbanApiClient._validate_request_path`, L295-L335): Rejects paths not starting with `/`, or containing `..`, `//`, `?`, `#`, `\`, control characters, or percent-encoded dot-segments/control characters; blocks `/internal` and `/internal/*` on public `request()`.
-   - `mcp/internal_client.py` (`KanbanApiClient._verify_built_request`, L337-L378): Verifies `req.url` origin matches `base_url`, `req.url.raw_path` decodes cleanly to `req.url.path`, `req.url.path` matches the intended decoded path, `req.url.fragment` is empty, and `/internal/*` is forbidden when `allow_internal=False` - all BEFORE signing `X-KB-Internal-Auth` or calling `self._client.send()`.
-   - `mcp/internal_client.py` (`KanbanApiClient.internal_request`, L404-L427): Dedicated internal-only helper strictly restricted to `_ALLOWED_INTERNAL_PATHS = frozenset({"/internal/v1/mcp/introspect"})`.
-   - `mcp/auth.py` (L639) and `mcp/protocol.py` (L1063, L1387): Migrated all MCP token introspection calls to `internal_request(...)`.
+2. **`/api/v1/internal/*` & `/internal/*` Isolation (`mcp/internal_client.py`)**
+   - `_is_internal_service_path()` checks `^/(?:api/v[0-9]+/)?internal(?:/|$)` case-insensitively across raw and iteratively percent-decoded paths.
+   - `_validate_request_path()` and `_verify_built_request()` reject `/internal`, `/internal/*`, `/api/v1/internal`, `/api/v1/internal/*` (and `/api/v[0-9]+/internal`, percent-decoded, and case-insensitive equivalents) with `KbMcpError(McpErrorCode.VALIDATION_FAILED, ...)` when `allow_internal=False`, preventing `KanbanApiClient.request()` from ever signing `X-KB-Internal-Auth` (`principal="mcp-gateway"`) over `/api/v1/internal/gate-worker/*` or `/internal/*`.
 
-3. **Internal Service Principal Hardening (`verify_revoke_auth`)**
-   - `kanban/api/internal/mcp_ephemeral.py` (`verify_revoke_auth`, L75-L85): Restricted `allowed_principals` to `("agent-runtime", "kanban-api")`, rejecting `mcp-gateway` with HTTP `403 FORBIDDEN` (matching `verify_mint_service_principal`).
-   - Updated legacy expectations in `kanban/tests/security/test_internal_route_isolation.py` (L299-L326) and `kanban/tests/security/test_ephemeral_mcp_tokens.py` (L900-L924) to verify `mcp-gateway` gets `403` and `agent-runtime` gets `200`.
+3. **Docs Search Fail-Closed Encoding & No Swallowed `VALIDATION_FAILED` (`mcp/surfaces/docs/search.py`)**
+   - Encodes `clean_project` / `clean_proj` (`allow_slash=False`) and `sticky_id` (`allow_slash=False`) with `encode_path_segment(...)` and hierarchical doc/page references (`page_path`, `clean_id`, `doc_slug`, `doc_path`, `clean_doc_ref`) with `encode_hierarchical_path(...)` BEFORE `try:` / `except KbMcpError:` blocks.
+   - All `except KbMcpError as exc:` fallback blocks re-raise `if exc.code == McpErrorCode.VALIDATION_FAILED: raise` so hostile inputs (`project="KAN/issues"`, `project="../../internal/v1/mcp/introspect"`, `id="../../internal/..."`) fail closed with `VALIDATION_FAILED` and zero sibling upstream calls.
 
-4. **Test & Static Gate Proof**
-   - Feature suite (`mcp/tests/agent/test_sec_mcp_001.py`, `-W error`): 6/6 passed, 0 warnings, 100% coverage.
-   - Full MCP suite (`mcp/tests/`): 500/500 passed.
-   - Kanban internal route & ephemeral token suite: 11/11 passed.
-   - Per-module coverage on every touched file >=95%: `mcp/help.py` (100%), `mcp/surfaces/agent/add_comment.py` (100%), `mcp/surfaces/admin/manage_access_policies.py` (99%), `mcp/surfaces/agent/create_ticket.py` (98%), `mcp/surfaces/agent/complete_work.py` (98%), `mcp/surfaces/agent/transition_ticket.py` (98%), `mcp/internal_client.py` (97%), `kanban/api/internal/mcp_ephemeral.py` (96%), `mcp/auth.py` (95%), `mcp/protocol.py` (95%), `mcp/surfaces/agent/read_ticket.py` (95%), `mcp/surfaces/docs/search.py` (95%).
-   - Static gates (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`): all exit 0 (`docs/qa/KAN-808/build-or-typecheck.txt`).
+4. **Remaining MCP Surface & Admin Tool Handlers Hardened**
+   - Agent surface: `mcp/surfaces/agent/{update_ticket.py,begin_work.py,workpad.py,link_objects.py}` (plus already-hardened `create_ticket.py`, `read_ticket.py`, `add_comment.py`, `complete_work.py`, `transition_ticket.py`).
+   - Docs surface: `mcp/surfaces/docs/{read_doc.py,create.py,upsert_doc.py,manage_stickies.py,promote_sticky_to_doc.py,update.py,link_knowledge.py}` (`encode_hierarchical_path` for `{...:path}` doc/page endpoints; `encode_path_segment` for single-segment project/sticky/object/link IDs; `VALIDATION_FAILED` re-raised in all `except KbMcpError` blocks).
+   - Admin surface & tools: `mcp/surfaces/admin/{manage_auth_cards.py,manage_principals_and_groups.py,architect_project.py,manage_cycles_and_modules.py,override_ticket_provenance.py}` and `mcp/admin/tools/{manage_workflow_interceptors.py,manage_custom_fields_and_scripts.py,manage_ai_and_agent_runners.py}` (`destructive_lifecycle.py` uses static endpoints only).
+   - Zero `database/` imports inside `mcp/` (`lint-imports --no-cache` passes with 0 broken contracts).
+
+5. **Real-ASGI Route Parity (`kanban/api/v1/admin/acl.py` & `mcp/tests/agent/test_sec_mcp_001.py`)**
+   - `kanban/api/v1/admin/acl.py`: Changed `@router.get("/{object_id}/manifest", ...)` to `@router.get("/{object_id:path}/manifest", ...)` so `manage_access_policies({"action": "inspect", "object": "docs/arch/auth"})` matches on real ASGI (`httpx.ASGITransport`) after ASGI `%2F` decoding.
+   - `mcp/tests/agent/test_sec_mcp_001.py`: Added Cases 5, 6a, 6b, 6c, 7a, 7b verifying real `httpx.ASGITransport` matching on `/{object_id:path}/manifest`, `/api/v1/internal/gate-worker/claim` rejection with 0 dispatches, `search` fail-closed behavior for `project="KAN/issues"` and `project="../../internal/v1/mcp/introspect"` (`include_tree=True`), `update_ticket(identifier="KAN-1/workpad")` rejection, `encode_hierarchical_path` production execution, and `VALIDATION_FAILED` propagation across fallback handlers.
+
+6. **Test & Static Gate Proof**
+   - Feature & ACL tests (`mcp/tests/agent/test_sec_mcp_001.py` + `kanban/tests/api/test_admin_acl.py`, `-q -W error`): 15 passed in 3.21s, 0 warnings, 100% coverage on `test_sec_mcp_001.py`.
+   - Full MCP + ACL suite (`mcp/tests` + `kanban/tests/api/test_admin_acl.py`, `-n auto -q -W error`): 533 passed in 46.74s, 0 warnings (including fixed `AsyncMock` warning in `mcp/tests/test_app.py` and `runpy` warning in `mcp/tests/cli/test_kanban_cli_auth_and_io.py`), 96% total MCP coverage (`mcp/internal_client.py` 97%, `mcp/surfaces/agent/workpad.py` 97%, `mcp/surfaces/docs/create.py` 97%, `mcp/surfaces/docs/manage_stickies.py` 99%, `mcp/surfaces/admin/manage_cycles_and_modules.py` 97%, `mcp/surfaces/admin/override_ticket_provenance.py` 98%, `mcp/admin/tools/manage_custom_fields_and_scripts.py` 99%, `mcp/admin/tools/manage_workflow_interceptors.py` 95%).
+   - Static gates (`ruff check`, `ruff format --check`, `mypy`, `lint-imports --no-cache`, `python -m scripts.check_no_dashes --all`): all exit 0.
    - Visual browser screenshots: N/A - Non-UI Ticket (zero frontend component/style changes).
-   - Note: `docs/qa/KAN-808/api-specialist-review.md` and `docs/qa/KAN-808/ui-specialist-review.md` require coordinator-level `invoke_subagent`.

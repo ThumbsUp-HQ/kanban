@@ -9,6 +9,7 @@ from typing import Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -452,6 +453,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
     if action == "upsert_provider":
         if arguments.get("id"):
             config_id = arguments["id"]
+            encoded_config_id = encode_path_segment(config_id, field_name="id", allow_slash=False)
             patch_fields = [
                 "display_name",
                 "model_allowlist",
@@ -467,7 +469,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
 
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/admin/ai/providers/{config_id}",
+                f"/api/v1/admin/ai/providers/{encoded_config_id}",
                 json_data=payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -517,10 +519,11 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
         if not config_id:
             msg = "id parameter is required for action 'disable_provider'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_config_id = encode_path_segment(config_id, field_name="id", allow_slash=False)
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/ai/providers/{config_id}:disable",
+            f"/api/v1/admin/ai/providers/{encoded_config_id}:disable",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -597,16 +600,21 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
                         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         # Check if definition already exists
+        encoded_slug = encode_path_segment(slug, field_name="slug", allow_slash=False)
         existing: dict[str, Any] | None = None
         try:
             get_res = await ctx.client.request(
                 "GET",
-                f"/api/v1/admin/agent-definitions/{slug}",
+                f"/api/v1/admin/agent-definitions/{encoded_slug}",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
             if isinstance(get_res, dict):
                 existing = get_res
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
+            existing = None
         except Exception:  # noqa: BLE001
             existing = None
 
@@ -629,7 +637,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
             }
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/admin/agent-definitions/{slug}",
+                f"/api/v1/admin/agent-definitions/{encoded_slug}",
                 json_data=patch_payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -694,6 +702,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
         if not agent_ref:
             msg = "'slug' or 'id' is required for action 'delete_agent_definition'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_agent_ref = encode_path_segment(agent_ref, field_name="slug", allow_slash=False)
 
         confirm = arguments.get("confirm", False)
         if confirm is not True:
@@ -711,7 +720,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
 
         await ctx.client.request(
             "DELETE",
-            f"/api/v1/admin/agent-definitions/{agent_ref}",
+            f"/api/v1/admin/agent-definitions/{encoded_agent_ref}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -772,6 +781,9 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
         if not runner_id:
             msg = "'id' or 'runner_id' is required for action 'revoke_remote_runner'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_runner_id = encode_path_segment(
+            runner_id, field_name="runner_id", allow_slash=False
+        )
 
         confirm = arguments.get("confirm", False)
         if confirm is not True:
@@ -789,7 +801,7 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/agent-runners/{runner_id}:revoke",
+            f"/api/v1/admin/agent-runners/{encoded_runner_id}:revoke",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )

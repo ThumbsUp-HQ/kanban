@@ -34,10 +34,15 @@ COMPOSE_PATH = REPO_ROOT / "deploy" / "compose" / "docker-compose.yml"
 # ============================================================================
 
 
+def _strip_caddy_comments(text: str) -> str:
+    """Strip Caddyfile `#` comment lines before inspecting active directives."""
+    return re.sub(r"^\s*#.*$", "", text, flags=re.MULTILINE)
+
+
 def test_caddyfile_blocks_internal_routes_with_404() -> None:
     """Action 1: Verify /internal/* and /api/v1/internal/* are blocked with 404 at edge."""
     assert CADDYFILE_PATH.is_file(), f"Missing Caddyfile at {CADDYFILE_PATH}"
-    content = CADDYFILE_PATH.read_text(encoding="utf-8")
+    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
 
     # Verify hardened case-insensitive path_regexp matcher and early handle block
     assert "@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)" in content, (
@@ -53,7 +58,7 @@ def test_caddyfile_blocks_internal_routes_with_404() -> None:
 
 def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
     """Action 1: Verify client-supplied internal and cert headers are stripped."""
-    content = CADDYFILE_PATH.read_text(encoding="utf-8")
+    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
 
     spoofed_headers = [
         "-X-Client-Cert-Pem",
@@ -74,26 +79,31 @@ def test_caddyfile_strips_spoofable_headers_on_public_listener() -> None:
 
 def test_caddyfile_dedicated_8444_runner_mtls_listener() -> None:
     """Action 2: Verify dedicated :8444 runner mTLS block requiring client auth."""
-    content = CADDYFILE_PATH.read_text(encoding="utf-8")
+    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
 
     # Match :8444 listener block
     assert ":8444 {" in content, "Missing :8444 site block in Caddyfile"
+    mtls_block = content.split(":8444 {", maxsplit=1)[1]
 
-    # Verify TLS client authentication required
-    assert "mode require" in content, "Missing mode require in client_auth"
+    # Verify TLS client authentication required (explicitly `require` or templated `:require`,
+    # never an accidental prefix match on `mode require_and_verify`).
+    assert re.search(
+        r"^\s*mode\s+(?:require|\{\$KB_RUNNER_TLS_CLIENT_AUTH_MODE:require\})\s*$",
+        mtls_block,
+        re.MULTILINE,
+    ), "Missing mode require or mode {$KB_RUNNER_TLS_CLIENT_AUTH_MODE:require} in client_auth"
 
     # Verify route restriction: forwards /api/v1/agent-runners/ws (KAN-324)
-    assert "@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*" in content
+    assert "@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*" in mtls_block
 
     # Verify reverse_proxy to kanban-api:8000 with client cert headers
-    assert "reverse_proxy kanban-api:8000" in content
-    assert "header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}" in content
+    assert "reverse_proxy kanban-api:8000" in mtls_block
+    assert "header_up X-Client-Cert-Pem {http.request.tls.client.certificate_pem}" in mtls_block
     assert "header_up X-Client-Cert-Der-B64 {http.request.tls.client.certificate_der_base64}" in (
-        content
+        mtls_block
     )
 
     # Verify fallthrough 404 for non-runner routes on :8444
-    mtls_block = content.split(":8444 {")[1]
     assert "respond 404" in mtls_block, "Missing respond 404 fallback on :8444 listener"
 
 

@@ -391,3 +391,57 @@ def test_sec_infra_001_size_race_and_create_mode_boundaries(
     )
     with pytest.raises(KeyringError, match="must have mode 0700"):
         load_or_create_keyring(bad_dir / "keyring.json")
+
+
+def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unmocked kernel EACCES on 0700 root secrets/ does not crash audit or backup."""
+    if os.geteuid() == 0:
+        pytest.skip("Kernel EACCES directory traversal denial requires non-root UID")
+
+    from kanban.ops.backup_service import _read_secrets_carryover  # noqa: PLC0415
+    from kanban.ops.storage_audit import audit_storage_persistence  # noqa: PLC0415
+
+    data_dir = tmp_path / "data"
+    for sub in ("attachments", "git-mirrors", "backups", "imports", "secrets"):
+        (data_dir / sub).mkdir(parents=True, exist_ok=True)
+    secrets_dir = data_dir / "secrets"
+    keyring_path = secrets_dir / "keyring.json"
+    keyring_path.write_text('{"MASTER_KEK": "file_kek", "KB_AUTH_PEPPER": "file_pep"}')
+
+    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+    monkeypatch.delenv("KB_KEYRING_FILE", raising=False)
+    monkeypatch.delenv("KANBAN_STANDALONE", raising=False)
+    monkeypatch.delenv("KB_STANDALONE", raising=False)
+
+    secrets_dir.chmod(0o000)
+    try:
+        # Confirm real kernel EACCES is raised by bare Path.exists() / Path.is_file() in Python 3.12
+        with pytest.raises(PermissionError):
+            keyring_path.exists()
+        with pytest.raises(PermissionError):
+            keyring_path.is_file()
+
+        # 1. Startup storage audit (Compose UID 65532 mode) must not raise PermissionError
+        findings = audit_storage_persistence(force=True)
+        assert isinstance(findings, list)
+
+        # 2. Scheduled/direct backup secrets carryover with env keys set succeeds silently
+        monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
+        monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pep_b64")
+        carry_env = _read_secrets_carryover(keyring_path)
+        assert carry_env == {"MASTER_KEK": "env_kek_b64", "KB_AUTH_PEPPER": "env_pep_b64"}
+
+        # 3. Even without env keys, _read_secrets_carryover degrades gracefully without crashing
+        monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
+        monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
+        monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
+        monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
+        carry_fallback = _read_secrets_carryover(keyring_path)
+        assert len(carry_fallback["MASTER_KEK"]) >= 32
+        assert len(carry_fallback["KB_AUTH_PEPPER"]) >= 32
+    finally:
+        secrets_dir.chmod(0o700)

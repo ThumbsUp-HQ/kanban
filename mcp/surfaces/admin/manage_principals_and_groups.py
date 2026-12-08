@@ -9,6 +9,7 @@ from typing import Any
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -189,7 +190,10 @@ async def manage_principals_and_groups_tool(  # noqa: C901, PLR0911, PLR0912, PL
                 message="principal is required for action='get'",
                 hint="Provide @handle, group name, agent slug, or UUID",
             )
-        data = await client.request("GET", f"/api/v1/admin/principals/{principal_ref}")
+        encoded_principal_ref = encode_path_segment(
+            principal_ref, field_name="principal", allow_slash=False
+        )
+        data = await client.request("GET", f"/api/v1/admin/principals/{encoded_principal_ref}")
         if not isinstance(data, dict):
             return {}
 
@@ -291,14 +295,18 @@ async def manage_principals_and_groups_tool(  # noqa: C901, PLR0911, PLR0912, PL
                 message=f"principal is required for action='{action}'",
             )
         # First resolve principal to UUID if needed
-        p_detail = await client.request("GET", f"/api/v1/admin/principals/{principal_ref}")
+        encoded_principal_ref = encode_path_segment(
+            principal_ref, field_name="principal", allow_slash=False
+        )
+        p_detail = await client.request("GET", f"/api/v1/admin/principals/{encoded_principal_ref}")
         p_dict = p_detail if isinstance(p_detail, dict) else {}
         p_id = p_dict.get("id") or principal_ref
+        encoded_p_id = encode_path_segment(p_id, field_name="principal", allow_slash=False)
 
         target_status = "deactivated" if action == "deactivate" else "active"
         res = await client.request(
             "PATCH",
-            f"/api/v1/admin/principals/{p_id}",
+            f"/api/v1/admin/principals/{encoded_p_id}",
             json_data={"status": target_status},
         )
         res_dict = res if isinstance(res, dict) else {}
@@ -317,17 +325,23 @@ async def manage_principals_and_groups_tool(  # noqa: C901, PLR0911, PLR0912, PL
                 code=McpErrorCode.VALIDATION_FAILED,
                 message=f"group and principal are required for action='{action}'",
             )
-        g_detail = await client.request("GET", f"/api/v1/admin/principals/{group_ref}")
-        m_detail = await client.request("GET", f"/api/v1/admin/principals/{member_ref}")
+        encoded_group_ref = encode_path_segment(group_ref, field_name="group", allow_slash=False)
+        encoded_member_ref = encode_path_segment(
+            member_ref, field_name="principal", allow_slash=False
+        )
+        g_detail = await client.request("GET", f"/api/v1/admin/principals/{encoded_group_ref}")
+        m_detail = await client.request("GET", f"/api/v1/admin/principals/{encoded_member_ref}")
 
         g_dict = g_detail if isinstance(g_detail, dict) else {}
         m_dict = m_detail if isinstance(m_detail, dict) else {}
 
         g_id = g_dict.get("id") or group_ref
         m_id = m_dict.get("id") or member_ref
+        encoded_g_id = encode_path_segment(g_id, field_name="group", allow_slash=False)
+        encoded_m_id = encode_path_segment(m_id, field_name="principal", allow_slash=False)
 
         method = "POST" if action == "add_member" else "DELETE"
-        await client.request(method, f"/api/v1/admin/groups/{g_id}/members/{m_id}")
+        await client.request(method, f"/api/v1/admin/groups/{encoded_g_id}/members/{encoded_m_id}")
         return {
             "status": "member_added" if action == "add_member" else "member_removed",
             "group": g_dict.get("principal", group_ref),
@@ -344,7 +358,10 @@ async def manage_principals_and_groups_tool(  # noqa: C901, PLR0911, PLR0912, PL
                 code=McpErrorCode.VALIDATION_FAILED,
                 message=f"principal and role are required for action='{action}'",
             )
-        p_detail = await client.request("GET", f"/api/v1/admin/principals/{principal_ref}")
+        encoded_principal_ref = encode_path_segment(
+            principal_ref, field_name="principal", allow_slash=False
+        )
+        p_detail = await client.request("GET", f"/api/v1/admin/principals/{encoded_principal_ref}")
         p_dict = p_detail if isinstance(p_detail, dict) else {}
         p_id = p_dict.get("id") or principal_ref
 
@@ -359,7 +376,8 @@ async def manage_principals_and_groups_tool(  # noqa: C901, PLR0911, PLR0912, PL
         else:
             # Assume project key or UUID
             scope_type = "project"
-            proj = await client.request("GET", f"/api/v1/projects/{scope_str}")
+            encoded_scope = encode_path_segment(scope_str, field_name="scope", allow_slash=False)
+            proj = await client.request("GET", f"/api/v1/projects/{encoded_scope}")
             scope_id = proj.get("id") if isinstance(proj, dict) else None
 
         method = "POST" if action == "bind_role" else "DELETE"

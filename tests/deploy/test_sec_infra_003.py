@@ -154,9 +154,13 @@ def test_sec_infra_003_mtls_port_and_internal_header_stripping_parity() -> None:
     content = CADDYFILE_PATH.read_text(encoding="utf-8")
 
     # :8444 listener only permits @runner_ws and responds 404 everywhere else (incl. /internal*)
-    mtls_section = content.split(":8444 {", maxsplit=1)[1]
+    public_section, mtls_section = content.split(":8444 {", maxsplit=1)
     assert "@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*" in mtls_section
     assert "\trespond 404\n" in mtls_section
+
+    snippet_match = re.search(r"\(strip_internal_headers\)\s*\{([^}]*)\}", content)
+    assert snippet_match is not None, "Missing (strip_internal_headers) snippet definition"
+    strip_snippet = snippet_match.group(1)
 
     for hdr in (
         "header_up -X-KB-Service-Principal",
@@ -164,9 +168,15 @@ def test_sec_infra_003_mtls_port_and_internal_header_stripping_parity() -> None:
         "header_up -X-KB-Internal-Timestamp",
         "header_up -X-KB-Internal-Signature",
     ):
-        assert hdr in content, f"Missing {hdr!r} in (strip_internal_headers)"
+        assert hdr in strip_snippet, f"Missing {hdr!r} in (strip_internal_headers)"
         assert hdr in mtls_section, f"Missing {hdr!r} on :8444 reverse_proxy"
-    assert content.count("import strip_internal_headers") >= 8
+
+    public_proxy_blocks = re.findall(r"reverse_proxy\s+[^\n{]+\{([^}]*)\}", public_section)
+    assert len(public_proxy_blocks) >= 8
+    for idx, proxy_body in enumerate(public_proxy_blocks):
+        assert "import strip_internal_headers" in proxy_body, (
+            f"Public reverse_proxy block #{idx + 1} missing `import strip_internal_headers`"
+        )
 
 
 # -----------------------------------------------------------------------------

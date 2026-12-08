@@ -828,6 +828,7 @@ def test_schema_cli_full_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
     # 10. __main__ invocation
     monkeypatch.setattr(sys, "argv", ["kanban-cli", "--help"])
+    monkeypatch.delitem(sys.modules, "mcp.cli.main", raising=False)
     with pytest.raises(SystemExit) as exc:
         runpy.run_module("mcp.cli.main", run_name="__main__")
     assert exc.value.code == 0

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_path_segment
 
 if TYPE_CHECKING:
     from mcp.internal_client import KanbanApiClient
@@ -94,6 +95,7 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
             McpErrorCode.VALIDATION_FAILED,
             "Parameter 'issue' is required for provenance override actions",
         )
+    encoded_issue_ref = encode_path_segment(issue_ref, field_name="issue", allow_slash=False)
 
     reason = str(arguments.get("reason", "")).strip()
     if len(reason) < MIN_REASON_LEN or len(reason) > MAX_REASON_LEN:
@@ -122,7 +124,7 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
 
         resp = await active_client.request(
             "PATCH",
-            f"/api/v1/issues/{issue_ref}/created-by",
+            f"/api/v1/issues/{encoded_issue_ref}/created-by",
             subject_token=subject_token,
             json_data={"created_by": new_creator, "reason": reason},
         )
@@ -174,7 +176,7 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
         # 1. Resolve issue to obtain project identifier/id
         issue_obj = await active_client.request(
             "GET",
-            f"/api/v1/issues/{issue_ref}",
+            f"/api/v1/issues/{encoded_issue_ref}",
             subject_token=subject_token,
         )
         if not isinstance(issue_obj, dict):
@@ -189,11 +191,14 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
                 McpErrorCode.UPSTREAM_ERROR,
                 "Unable to determine project ID for target issue",
             )
+        encoded_project_id = encode_path_segment(
+            project_id, field_name="project", allow_slash=False
+        )
 
         # 2. Query project workflow states to resolve target_state UUID and name
         states_resp = await active_client.request(
             "GET",
-            f"/api/v1/projects/{project_id}/states",
+            f"/api/v1/projects/{encoded_project_id}/states",
             subject_token=subject_token,
         )
         states_list: list[Any]
@@ -246,7 +251,7 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
 
         move_resp = await active_client.request(
             "POST",
-            f"/api/v1/issues/{issue_ref}/move",
+            f"/api/v1/issues/{encoded_issue_ref}/move",
             subject_token=subject_token,
             json_data=move_payload,
         )
@@ -278,7 +283,7 @@ async def override_ticket_provenance(  # noqa: C901, PLR0912, PLR0915
     # Execute unarchive_issue action
     unarchive_resp = await active_client.request(
         "POST",
-        f"/api/v1/issues/{issue_ref}/unarchive",
+        f"/api/v1/issues/{encoded_issue_ref}/unarchive",
         subject_token=subject_token,
         json_data={"reason": reason, "admin_override": True},
     )

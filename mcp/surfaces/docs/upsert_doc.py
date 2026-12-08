@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path
 from mcp.markdown_sections import patch_markdown_section
 from mcp.registry import Surface, ToolSpec
 
@@ -79,27 +80,31 @@ async def _fetch_current_entity(
 ) -> tuple[str, dict[str, Any]]:
     """Fetch current doc or page entity to verify existence, retrieve body and ETag."""
     clean_id = identifier.strip().lstrip("/")
+    encoded_id = encode_hierarchical_path(clean_id, field_name="identifier")
 
     # Try as page
     try:
         page_resp = await client.request(
-            "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
+            "GET", f"/api/v1/pages/{encoded_id}", subject_token=subject_token
         )
         if isinstance(page_resp, dict) and ("canonical_key" in page_resp or "id" in page_resp):
             return "page", page_resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     # Try as doc
     clean_doc = clean_id.removeprefix("docs/")
+    encoded_doc = encode_hierarchical_path(clean_doc, field_name="identifier")
     try:
         doc_resp = await client.request(
-            "GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token
+            "GET", f"/api/v1/docs/{encoded_doc}", subject_token=subject_token
         )
         if isinstance(doc_resp, dict) and ("canonical_key" in doc_resp or "id" in doc_resp):
             return "doc", doc_resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     safe_id = clean_id.replace('"', '\\"')
     msg = f"Document or page '{clean_id}' not found"
@@ -177,9 +182,10 @@ async def upsert_doc_handler(  # noqa: C901, PLR0912, PLR0915
             page_target = clean_parent
             if page_target.startswith("docs/"):
                 page_target = page_target.removeprefix("docs/")
+            encoded_page_target = encode_hierarchical_path(page_target, field_name="parent")
             create_resp = await active_client.request(
                 "POST",
-                f"/api/v1/docs/{page_target}/pages",
+                f"/api/v1/docs/{encoded_page_target}/pages",
                 json_data=create_page_payload,
                 subject_token=active_token,
             )
@@ -268,10 +274,12 @@ async def upsert_doc_handler(  # noqa: C901, PLR0912, PLR0915
     canonical_ref = str(current_entity.get("canonical_key") or identifier).lstrip("/")
 
     if entity_kind == "page":
-        update_endpoint = f"/api/v1/pages/{canonical_ref}"
+        encoded_page_ref = encode_hierarchical_path(canonical_ref, field_name="identifier")
+        update_endpoint = f"/api/v1/pages/{encoded_page_ref}"
     else:
         doc_ref = canonical_ref.removeprefix("docs/")
-        update_endpoint = f"/api/v1/docs/{doc_ref}"
+        encoded_doc_ref = encode_hierarchical_path(doc_ref, field_name="identifier")
+        update_endpoint = f"/api/v1/docs/{encoded_doc_ref}"
 
     update_resp = await active_client.request(
         "PATCH",

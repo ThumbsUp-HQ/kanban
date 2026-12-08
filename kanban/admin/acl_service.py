@@ -174,6 +174,31 @@ def _assert_grant_authority(
         )
 
 
+def _assert_existing_entry_mutable(
+    actor_caps: Capability,
+    entry: ResourceAclEntry,
+    *,
+    verb: str,
+) -> None:
+    """Block non-ADMIN callers from modifying or revoking higher-privileged ACL entries."""
+    if Capability.ADMIN in actor_caps:
+        return
+
+    privileged_mask = int(Capability.ADMIN | Capability.DELETE)
+    if (entry.capability_mask & privileged_mask) != 0 or (
+        entry.capability_mask & ~int(actor_caps)
+    ) != 0:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail=(
+                f"Cannot {verb} an ACL entry holding ADMIN, DELETE, "
+                "or capabilities outside caller authority"
+            ),
+        )
+
+
 async def _get_effective_capabilities(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -230,6 +255,7 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
     )
     entry = (await session.execute(existing_stmt)).scalar_one_or_none()
     if entry is not None:
+        _assert_existing_entry_mutable(actor_caps, entry, verb="modify")
         entry.capability_mask = cap_mask
         entry.created_by_id = actor_ctx.principal_id
     else:
@@ -306,6 +332,15 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
     principal = (await session.execute(p_stmt)).scalar_one_or_none()
     if principal is None:
         not_found()
+
+    existing_stmt = select(ResourceAclEntry).where(
+        ResourceAclEntry.object_id == target_obj_id,
+        ResourceAclEntry.principal_id == target_p_id,
+        ResourceAclEntry.effect == eff,
+    )
+    entry = (await session.execute(existing_stmt)).scalar_one_or_none()
+    if entry is not None:
+        _assert_existing_entry_mutable(actor_caps, entry, verb="revoke")
 
     del_stmt = delete(ResourceAclEntry).where(
         ResourceAclEntry.object_id == target_obj_id,

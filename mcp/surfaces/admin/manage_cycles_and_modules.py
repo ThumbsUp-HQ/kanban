@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.resolver import EntityResolver
 from mcp.yaml_out import dump_yaml
@@ -219,9 +220,10 @@ async def _resolve_cycle_id(ctx: McpRequestContext, project_ref: str, cycle_ref:
     if ctx.client is None:
         raise KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, "Internal API client unavailable")
 
+    encoded_project_ref = encode_path_segment(project_ref, field_name="project", allow_slash=False)
     cycles_res = await ctx.client.request(
         "GET",
-        f"/api/v1/projects/{project_ref}/cycles",
+        f"/api/v1/projects/{encoded_project_ref}/cycles",
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,
     )
@@ -253,9 +255,10 @@ async def _resolve_module_id(ctx: McpRequestContext, project_ref: str, module_re
     if ctx.client is None:
         raise KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, "Internal API client unavailable")
 
+    encoded_project_ref = encode_path_segment(project_ref, field_name="project", allow_slash=False)
     mods_res = await ctx.client.request(
         "GET",
-        f"/api/v1/projects/{project_ref}/modules",
+        f"/api/v1/projects/{encoded_project_ref}/modules",
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,
     )
@@ -287,9 +290,10 @@ async def _resolve_view_id(ctx: McpRequestContext, project_ref: str, view_ref: s
     if ctx.client is None:
         raise KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, "Internal API client unavailable")
 
+    encoded_project_ref = encode_path_segment(project_ref, field_name="project", allow_slash=False)
     views_res = await ctx.client.request(
         "GET",
-        f"/api/v1/projects/{project_ref}/views",
+        f"/api/v1/projects/{encoded_project_ref}/views",
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,
     )
@@ -383,6 +387,11 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.INSUFFICIENT_SCOPE, msg)
 
     lod = arguments.get("lod", "summary")
+    encoded_project_ref = (
+        encode_path_segment(project_ref, field_name="project", allow_slash=False)
+        if project_ref
+        else ""
+    )
 
     # -------------------------------------------------------------------------
     # Cycles Actions
@@ -391,7 +400,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "GET",
-                f"/api/v1/projects/{project_ref}/cycles",
+                f"/api/v1/projects/{encoded_project_ref}/cycles",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -434,7 +443,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/projects/{project_ref}/cycles",
+                f"/api/v1/projects/{encoded_project_ref}/cycles",
                 json_data=payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -451,6 +460,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         cycle_id = await _resolve_cycle_id(ctx, project_ref, cycle_ref.strip())
+        encoded_cycle_id = encode_path_segment(cycle_id, field_name="cycle", allow_slash=False)
         patch_payload: dict[str, Any] = {}
         if arguments.get("name"):
             patch_payload["name"] = arguments["name"].strip()
@@ -462,7 +472,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/cycles/{cycle_id}",
+                f"/api/v1/cycles/{encoded_cycle_id}",
                 json_data=patch_payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -479,10 +489,11 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         cycle_id = await _resolve_cycle_id(ctx, project_ref, cycle_ref.strip())
+        encoded_cycle_id = encode_path_segment(cycle_id, field_name="cycle", allow_slash=False)
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/cycles/{cycle_id}/start",
+                f"/api/v1/cycles/{encoded_cycle_id}/start",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -498,6 +509,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         cycle_id = await _resolve_cycle_id(ctx, project_ref, cycle_ref.strip())
+        encoded_cycle_id = encode_path_segment(cycle_id, field_name="cycle", allow_slash=False)
         complete_payload: dict[str, Any] = {}
         target_ref = arguments.get("target_cycle")
         if target_ref and isinstance(target_ref, str) and target_ref.strip():
@@ -507,7 +519,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/cycles/{cycle_id}/complete",
+                f"/api/v1/cycles/{encoded_cycle_id}/complete",
                 json_data=complete_payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -529,12 +541,13 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         cycle_id = await _resolve_cycle_id(ctx, project_ref, cycle_ref.strip())
+        encoded_cycle_id = encode_path_segment(cycle_id, field_name="cycle", allow_slash=False)
         target_id = await _resolve_cycle_id(ctx, project_ref, target_ref.strip())
 
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/cycles/{cycle_id}/rollover",
+                f"/api/v1/cycles/{encoded_cycle_id}/rollover",
                 json_data={"target_cycle_id": target_id},
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -561,7 +574,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "GET",
-                f"/api/v1/projects/{project_ref}/modules",
+                f"/api/v1/projects/{encoded_project_ref}/modules",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -595,7 +608,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/projects/{project_ref}/modules",
+                f"/api/v1/projects/{encoded_project_ref}/modules",
                 json_data={"name": name.strip()},
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -617,10 +630,11 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             patch_mod["name"] = name.strip()
 
         module_id = await _resolve_module_id(ctx, project_ref, module_ref.strip())
+        encoded_module_id = encode_path_segment(module_id, field_name="module", allow_slash=False)
         try:
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/modules/{module_id}",
+                f"/api/v1/modules/{encoded_module_id}",
                 json_data=patch_mod,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -637,7 +651,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "GET",
-                f"/api/v1/projects/{project_ref}/views",
+                f"/api/v1/projects/{encoded_project_ref}/views",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -683,7 +697,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/projects/{project_ref}/views",
+                f"/api/v1/projects/{encoded_project_ref}/views",
                 json_data=view_create_payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -700,6 +714,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         view_id = await _resolve_view_id(ctx, project_ref, view_ref.strip())
+        encoded_view_id = encode_path_segment(view_id, field_name="view", allow_slash=False)
         view_patch_payload: dict[str, Any] = {}
         if arguments.get("name"):
             view_patch_payload["name"] = arguments["name"].strip()
@@ -715,7 +730,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         try:
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/views/{view_id}",
+                f"/api/v1/views/{encoded_view_id}",
                 json_data=view_patch_payload,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -741,6 +756,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         )
         resolved_proj = await resolver.resolve("project", project_ref)
         proj_key = resolved_proj.key
+        encoded_proj_key = encode_path_segment(proj_key, field_name="project", allow_slash=False)
 
         bind_payload: dict[str, Any] = {
             "slug": slug,
@@ -753,7 +769,7 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{proj_key}/repo-bindings",
+            f"/api/v1/projects/{encoded_proj_key}/repo-bindings",
             json_data=bind_payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -766,10 +782,11 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
         )
         resolved_proj = await resolver.resolve("project", project_ref)
         proj_key = resolved_proj.key
+        encoded_proj_key = encode_path_segment(proj_key, field_name="project", allow_slash=False)
 
         res = await ctx.client.request(
             "GET",
-            f"/api/v1/projects/{proj_key}/repo-bindings",
+            f"/api/v1/projects/{encoded_proj_key}/repo-bindings",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -812,9 +829,12 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
             resolved = await resolver.resolve("repo_binding", str(binding_ref), project=project_ref)
             binding_id = str(resolved.id)
 
+        encoded_binding_id = encode_path_segment(
+            binding_id, field_name="binding", allow_slash=False
+        )
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/repo-bindings/{binding_id}/refresh",
+            f"/api/v1/repo-bindings/{encoded_binding_id}/refresh",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -849,9 +869,12 @@ async def manage_cycles_and_modules(arguments: dict[str, Any]) -> str:  # noqa: 
                 }
             )
 
+        encoded_binding_id = encode_path_segment(
+            binding_id, field_name="binding", allow_slash=False
+        )
         await ctx.client.request(
             "DELETE",
-            f"/api/v1/repo-bindings/{binding_id}",
+            f"/api/v1/repo-bindings/{encoded_binding_id}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )

@@ -61,6 +61,26 @@ def test_sec_perim_006_cross_field_over_redaction_and_redos_blocked() -> None:
     assert "contact=alice@example.com" in out.text
     assert "owner=bob@corp.example" in out.text
 
+    # JSON / CSV / bracket delimiters block cross-field over-redaction without whitespace,
+    # while still allowing '@' inside the password itself.
+    json_payload = '"url":"postgres://u:p@db.local","email":"alice@example.com"'
+    json_out = outbound_secret_scrubber(json_payload)
+    assert json_out.text == (
+        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local","email":"alice@example.com"'
+    )
+
+    at_pw_json = '"url":"postgres://u:p@ssw0rd@db.local/app","email":"alice@example.com"'
+    at_pw_out = outbound_secret_scrubber(at_pw_json)
+    assert at_pw_out.text == (
+        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local/app","email":"alice@example.com"'
+    )
+
+    csv_payload = "postgres://u:p@1.2.3.4:5432/db,alice@example.com;bob@example.org"
+    csv_out = scrub_transcript_text(csv_payload)
+    assert csv_out == (
+        "postgres://u:[REDACTED:CONNECTION_URI]@1.2.3.4:5432/db,alice@example.com;bob@example.org"
+    )
+
     # Logging _RE_DSN_PASSWORD must not bridge spaces/other URIs via [^:\s@]+
     dsn_multi = "user_url=postgres://alice note=ok mail=eve@attacker.example:1"
     sanitized_multi = sanitize_log_text(dsn_multi)
@@ -128,6 +148,12 @@ def test_sec_perim_006_linear_scaling_bounds_at_180kb() -> None:
     assert outbound_secret_scrubber(large).redacted is False
     t_large = time.perf_counter() - t1
 
+    payload_multi_at = "postgres://u:" + ("a@" * 50_000) + "!"
+    t2 = time.perf_counter()
+    assert outbound_secret_scrubber(payload_multi_at).redacted is False
+    t_multi_at = time.perf_counter() - t2
+
     # 10x input growth completes well under 0.5s (vs quadratic >100x growth)
     assert t_small < 0.25
     assert t_large < 0.5
+    assert t_multi_at < 0.5

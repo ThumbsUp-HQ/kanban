@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 if TYPE_CHECKING:
@@ -98,6 +99,7 @@ async def manage_stickies_handler(  # noqa: C901, PLR0912, PLR0915
     if not project or not isinstance(project, str):
         msg = "Parameter 'project' is required"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
 
     color = arguments.get("color")
     if color is not None:
@@ -126,7 +128,7 @@ async def manage_stickies_handler(  # noqa: C901, PLR0912, PLR0915
     if action_lower == "list":
         resp = await active_client.request(
             "GET",
-            f"/api/v1/projects/{project}/stickies",
+            f"/api/v1/projects/{encoded_project}/stickies",
             subject_token=active_token,
         )
         stickies_list: list[dict[str, Any]] = []
@@ -158,7 +160,7 @@ async def manage_stickies_handler(  # noqa: C901, PLR0912, PLR0915
         }
         resp = await active_client.request(
             "POST",
-            f"/api/v1/projects/{project}/stickies",
+            f"/api/v1/projects/{encoded_project}/stickies",
             json_data=create_payload,
             subject_token=active_token,
         )
@@ -182,6 +184,7 @@ async def manage_stickies_handler(  # noqa: C901, PLR0912, PLR0915
     if not sticky_id or not isinstance(sticky_id, str):
         msg = f"Parameter 'sticky' (UUID) is required for action='{action_lower}'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    encoded_sticky_id = encode_path_segment(sticky_id, field_name="sticky", allow_slash=False)
 
     patch_payload: dict[str, Any] = {}
     if action_lower == "edit":
@@ -203,7 +206,7 @@ async def manage_stickies_handler(  # noqa: C901, PLR0912, PLR0915
 
     resp = await active_client.request(
         "PATCH",
-        f"/api/v1/stickies/{sticky_id}",
+        f"/api/v1/stickies/{encoded_sticky_id}",
         json_data=patch_payload,
         headers=req_headers,
         subject_token=active_token,

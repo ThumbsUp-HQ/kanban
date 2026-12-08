@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import current_internal_client, current_subject_token, get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 if TYPE_CHECKING:
@@ -121,6 +122,7 @@ async def _sync_inline_links(  # noqa: C901
                 target_str, link_type = _parse_link_target(s)
                 operations.append(("add", target_str, link_type))
 
+    encoded_source_id = encode_path_segment(source_id, field_name="id", allow_slash=False)
     results: list[dict[str, Any]] = []
     for action, target, link_type in operations:
         if not target:
@@ -129,7 +131,7 @@ async def _sync_inline_links(  # noqa: C901
             try:
                 await client.request(
                     "POST",
-                    f"/api/v1/objects/{source_id}/links",
+                    f"/api/v1/objects/{encoded_source_id}/links",
                     json_data={"target": target, "link_type": link_type},
                     subject_token=subject_token,
                 )
@@ -228,6 +230,9 @@ async def create_handler(  # noqa: C901, PLR0912, PLR0915
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
         clean_project = str(project).strip()
+        encoded_project = encode_path_segment(
+            clean_project, field_name="project", allow_slash=False
+        )
         raw_color = arguments.get("color", "amber")
         color = str(raw_color).strip().lower() if raw_color else "amber"
         if color not in ALLOWED_STICKY_COLORS:
@@ -254,7 +259,7 @@ async def create_handler(  # noqa: C901, PLR0912, PLR0915
         }
         resp = await active_client.request(
             "POST",
-            f"/api/v1/projects/{clean_project}/stickies",
+            f"/api/v1/projects/{encoded_project}/stickies",
             json_data=create_sticky_payload,
             subject_token=active_token,
         )
@@ -308,13 +313,14 @@ async def create_handler(  # noqa: C901, PLR0912, PLR0915
         target_parent = (
             clean_parent.removeprefix("docs/") if clean_parent.startswith("docs/") else clean_parent
         )
+        encoded_target_parent = encode_hierarchical_path(target_parent, field_name="parent")
         page_payload = {
             "title": title,
             "body_markdown": content,
         }
         create_resp = await active_client.request(
             "POST",
-            f"/api/v1/docs/{target_parent}/pages",
+            f"/api/v1/docs/{encoded_target_parent}/pages",
             json_data=page_payload,
             subject_token=active_token,
         )
@@ -329,8 +335,11 @@ async def create_handler(  # noqa: C901, PLR0912, PLR0915
             if _UUID_REGEX.match(clean_proj):
                 doc_payload["project_id"] = clean_proj
             else:
+                encoded_proj = encode_path_segment(
+                    clean_proj, field_name="project", allow_slash=False
+                )
                 proj_resp = await active_client.request(
-                    "GET", f"/api/v1/projects/{clean_proj}", subject_token=active_token
+                    "GET", f"/api/v1/projects/{encoded_proj}", subject_token=active_token
                 )
                 if isinstance(proj_resp, dict) and "id" in proj_resp:
                     doc_payload["project_id"] = str(proj_resp["id"])

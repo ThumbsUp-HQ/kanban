@@ -1,31 +1,11 @@
-=== 1. New KAN-742 Tests (-q -W error) ===
-....                                                                     [100%]
-4 passed in 2.17s
-
-=== 2. Security, Admin & Auth Regression + Coverage Suite (-q) ===
-........................................................................ [ 52%]
-................................................................         [100%]
-=============================== warnings summary ===============================
-kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
-kanban/tests/auth/test_sessions.py::test_case_9_security_logout
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
-
-kanban/tests/auth/test_sessions.py::test_case_9_security_logout
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-136 passed, 5 warnings in 115.58s (0:01:55)
-
-=== 3. Per-Module Branch + Statement Coverage ===
+=== KAN-742 Workspace Scope & Admin RBAC Tests (-q -W error) ===
+.........................                                                [100%]
+25 passed in 30.00s
 Name                                        Stmts   Miss Branch BrPart  Cover   Missing
 ---------------------------------------------------------------------------------------
-kanban/api/deps.py                            222     36     86      9    81%   74-75, 79-83, 89, 91, 110-111, 146, 180-217, 382, 392->417, 437->442, 471
+kanban/api/deps.py                            222      0     86      5    98%   284->287, 287->290, 310->327, 392->417, 437->442
 kanban/api/v1/admin/link_auditor.py            29      0      0      0   100%
 kanban/api/v1/admin/workspace_settings.py     224      3     76      7    97%   296, 305, 326, 368->385, 408->425, 453->456, 513->521
-kanban/tests/api/test_sec_rbac_009.py         232      5     16      3    97%   344, 359, 405, 442, 500
 ---------------------------------------------------------------------------------------
-TOTAL                                         707     44    178     19    92%
+TOTAL                                         475      3    162     12    98%
+EXIT_CODE=0

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.lod import Lod, parse_lod
 from mcp.registry import Surface, ToolSpec
 
@@ -86,66 +87,63 @@ async def _try_get_sticky(
     subject_token: str | None,
 ) -> dict[str, Any] | None:
     """Attempt to fetch sticky note by UUID."""
+    encoded_sticky = encode_path_segment(sticky_uuid, field_name="identifier", allow_slash=False)
     try:
         resp = await client.request(
             "GET",
-            f"/api/v1/stickies/{sticky_uuid}",
+            f"/api/v1/stickies/{encoded_sticky}",
             subject_token=subject_token,
         )
         if isinstance(resp, dict) and "id" in resp:
             return resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
     return None
 
 
-async def _try_get_page_or_doc(  # noqa: C901
+async def _try_fetch_doc_or_page(
+    client: KanbanApiClient,
+    kind: str,
+    endpoint: str,
+    subject_token: str | None,
+) -> tuple[str, dict[str, Any]] | None:
+    """Fetch a single doc or page endpoint, propagating validation errors."""
+    try:
+        resp = await client.request("GET", endpoint, subject_token=subject_token)
+        if isinstance(resp, dict):
+            return kind, resp
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+    return None
+
+
+async def _try_get_page_or_doc(
     client: KanbanApiClient,
     identifier: str,
     subject_token: str | None,
 ) -> tuple[str, dict[str, Any]] | None:
     """Attempt to fetch page or doc by path or UUID."""
     clean_id = identifier.strip().lstrip("/")
+    encoded_clean_id = encode_hierarchical_path(clean_id, field_name="identifier")
 
-    # If starts with pages/ or contains /pages/
+    candidates: list[tuple[str, str]] = []
     if clean_id.startswith("pages/"):
-        page_path = clean_id.removeprefix("pages/")
-        try:
-            resp = await client.request(
-                "GET", f"/api/v1/pages/{page_path}", subject_token=subject_token
-            )
-            if isinstance(resp, dict):
-                return "page", resp
-        except KbMcpError:
-            pass
-
-    # Try as page first if it has a slash (hierarchical path like docs/arch/auth-studio)
+        page_path = encode_hierarchical_path(
+            clean_id.removeprefix("pages/"), field_name="identifier"
+        )
+        candidates.append(("page", f"/api/v1/pages/{page_path}"))
     if "/" in clean_id:
-        try:
-            resp = await client.request(
-                "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
-            )
-            if isinstance(resp, dict):
-                return "page", resp
-        except KbMcpError:
-            pass
+        candidates.append(("page", f"/api/v1/pages/{encoded_clean_id}"))
+    doc_path = encode_hierarchical_path(clean_id.removeprefix("docs/"), field_name="identifier")
+    candidates.append(("doc", f"/api/v1/docs/{doc_path}"))
+    candidates.append(("page", f"/api/v1/pages/{encoded_clean_id}"))
 
-    # Try as doc
-    doc_path = clean_id.removeprefix("docs/")
-    try:
-        resp = await client.request("GET", f"/api/v1/docs/{doc_path}", subject_token=subject_token)
-        if isinstance(resp, dict):
-            return "doc", resp
-    except KbMcpError:
-        pass
-
-    # Try as page directly
-    try:
-        resp = await client.request("GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token)
-        if isinstance(resp, dict):
-            return "page", resp
-    except KbMcpError:
-        pass
+    for kind, endpoint in candidates:
+        found = await _try_fetch_doc_or_page(client, kind, endpoint, subject_token)
+        if found is not None:
+            return found
 
     return None
 
@@ -277,17 +275,22 @@ async def read_doc_handler(  # noqa: C901, PLR0912, PLR0915
     # Fetch object links if available
     entity_id = entity_data.get("id")
     if entity_id:
+        encoded_entity_id = encode_path_segment(
+            entity_id, field_name="identifier", allow_slash=False
+        )
         try:
             links_resp = await active_client.request(
                 "GET",
-                f"/api/v1/objects/{entity_id}/links",
+                f"/api/v1/objects/{encoded_entity_id}/links",
                 subject_token=active_token,
             )
             if isinstance(links_resp, dict):
                 full_doc["links"] = links_resp.get("outbound", []) + links_resp.get("inbound", [])
             else:
                 full_doc["links"] = []
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             full_doc["links"] = []
     else:
         full_doc["links"] = []

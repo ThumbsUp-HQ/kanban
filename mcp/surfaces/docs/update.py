@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Final
 from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 if TYPE_CHECKING:
@@ -115,27 +116,31 @@ async def _resolve_parent_ids(
         return clean_ref, None
 
     # Try as page
+    encoded_ref = encode_hierarchical_path(clean_ref, field_name="parent")
     try:
         page_resp = await client.request(
-            "GET", f"/api/v1/pages/{clean_ref}", subject_token=subject_token
+            "GET", f"/api/v1/pages/{encoded_ref}", subject_token=subject_token
         )
         if isinstance(page_resp, dict) and "id" in page_resp:
             p_id = str(page_resp["id"])
             doc_id = str(page_resp.get("doc_id", "")) or None
             return doc_id, p_id
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     # Try as doc
     clean_doc = clean_ref.removeprefix("docs/")
+    encoded_doc = encode_hierarchical_path(clean_doc, field_name="parent")
     try:
         doc_resp = await client.request(
-            "GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token
+            "GET", f"/api/v1/docs/{encoded_doc}", subject_token=subject_token
         )
         if isinstance(doc_resp, dict) and "id" in doc_resp:
             return str(doc_resp["id"]), None
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     safe_parent = str(parent_ref).replace('"', '\\"')
     msg = f"Parent document or page '{parent_ref}' not found"
@@ -154,16 +159,18 @@ async def _try_get_sticky(
     subject_token: str | None,
 ) -> dict[str, Any] | None:
     """Attempt to fetch sticky note by UUID."""
+    encoded_sticky = encode_path_segment(sticky_uuid, field_name="id", allow_slash=False)
     try:
         resp = await client.request(
             "GET",
-            f"/api/v1/stickies/{sticky_uuid}",
+            f"/api/v1/stickies/{encoded_sticky}",
             subject_token=subject_token,
         )
         if isinstance(resp, dict) and "id" in resp:
             return resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
     return None
 
 
@@ -180,71 +187,78 @@ async def _fetch_current_entity(  # noqa: C901, PLR0912
 ) -> tuple[str, dict[str, Any]]:
     """Fetch current doc or page entity to verify existence, retrieve body and ETag."""
     clean_id = identifier.strip().lstrip("/")
+    encoded_clean_id = encode_hierarchical_path(clean_id, field_name="id")
 
     # If explicitly pages/, resolve Page first
     if clean_id.startswith("pages/"):
-        page_path = clean_id.removeprefix("pages/")
+        page_path = encode_hierarchical_path(clean_id.removeprefix("pages/"), field_name="id")
         try:
             page_resp = await client.request(
                 "GET", f"/api/v1/pages/{page_path}", subject_token=subject_token
             )
             if isinstance(page_resp, dict) and ("canonical_key" in page_resp or "id" in page_resp):
                 return "page", page_resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # Nested page path (docs/<doc-slug>/<page-slug>), resolve Page first
     if clean_id.count("/") >= 2:  # noqa: PLR2004
         try:
             page_resp = await client.request(
-                "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
+                "GET", f"/api/v1/pages/{encoded_clean_id}", subject_token=subject_token
             )
             if isinstance(page_resp, dict) and ("canonical_key" in page_resp or "id" in page_resp):
                 return "page", page_resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # When id starts with "docs/" and has single doc slug (count("/") == 1) or target_type == "DOC",
     # try GET /api/v1/docs/{clean_doc} FIRST before falling back to GET /api/v1/pages/...
     if (clean_id.startswith("docs/") and clean_id.count("/") == 1) or target_type == "DOC":
-        clean_doc = clean_id.removeprefix("docs/")
+        clean_doc = encode_hierarchical_path(clean_id.removeprefix("docs/"), field_name="id")
         try:
             doc_resp = await client.request(
                 "GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token
             )
             if isinstance(doc_resp, dict) and ("canonical_key" in doc_resp or "id" in doc_resp):
                 return "doc", doc_resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
         try:
             page_resp = await client.request(
-                "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
+                "GET", f"/api/v1/pages/{encoded_clean_id}", subject_token=subject_token
             )
             if isinstance(page_resp, dict) and ("canonical_key" in page_resp or "id" in page_resp):
                 return "page", page_resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # Fallback doc then page
-    clean_doc = clean_id.removeprefix("docs/")
+    clean_doc = encode_hierarchical_path(clean_id.removeprefix("docs/"), field_name="id")
     try:
         doc_resp = await client.request(
             "GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token
         )
         if isinstance(doc_resp, dict) and ("canonical_key" in doc_resp or "id" in doc_resp):
             return "doc", doc_resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
-    clean_page = clean_id.removeprefix("pages/")
+    clean_page = encode_hierarchical_path(clean_id.removeprefix("pages/"), field_name="id")
     try:
         page_resp = await client.request(
             "GET", f"/api/v1/pages/{clean_page}", subject_token=subject_token
         )
         if isinstance(page_resp, dict) and ("canonical_key" in page_resp or "id" in page_resp):
             return "page", page_resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     safe_id = str(clean_id).replace('"', '\\"')
     msg = f"Document or page '{clean_id}' not found"
@@ -415,18 +429,21 @@ async def _sync_inline_links(  # noqa: C901, PLR0912, PLR0915
                     target_str, link_type = _parse_link_target(s)
                     operations.append(("add", target_str, link_type))
 
+    encoded_source_id = encode_path_segment(source_id, field_name="id", allow_slash=False)
     has_remove = any(op[0] == "remove" for op in operations)
     existing_outbound: list[dict[str, Any]] = []
     if has_remove:
         try:
             links_resp = await client.request(
                 "GET",
-                f"/api/v1/objects/{source_id}/links",
+                f"/api/v1/objects/{encoded_source_id}/links",
                 subject_token=subject_token,
             )
             if isinstance(links_resp, dict):
                 existing_outbound = links_resp.get("outbound", [])
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             existing_outbound = []
 
     results: list[dict[str, Any]] = []
@@ -437,7 +454,7 @@ async def _sync_inline_links(  # noqa: C901, PLR0912, PLR0915
             try:
                 await client.request(
                     "POST",
-                    f"/api/v1/objects/{source_id}/links",
+                    f"/api/v1/objects/{encoded_source_id}/links",
                     json_data={"target": target, "link_type": link_type},
                     subject_token=subject_token,
                 )
@@ -455,15 +472,19 @@ async def _sync_inline_links(  # noqa: C901, PLR0912, PLR0915
                     link_id_to_delete = str(edge.get("id", ""))
                     break
             if link_id_to_delete:
+                encoded_link_id = encode_path_segment(
+                    link_id_to_delete, field_name="link_id", allow_slash=False
+                )
                 try:
                     await client.request(
                         "DELETE",
-                        f"/api/v1/links/{link_id_to_delete}",
+                        f"/api/v1/links/{encoded_link_id}",
                         subject_token=subject_token,
                     )
                     results.append({"action": "removed", "target": target, "link_type": link_type})
-                except KbMcpError:
-                    pass
+                except KbMcpError as exc:
+                    if exc.code == McpErrorCode.VALIDATION_FAILED:
+                        raise
 
     return results
 
@@ -638,9 +659,10 @@ async def update_handler(  # noqa: C901, PLR0912, PLR0915
         if current_sha:
             promote_payload["expected_sticky_sha256"] = current_sha
 
+        encoded_sticky_id = encode_path_segment(clean_id, field_name="id", allow_slash=False)
         resp = await active_client.request(
             "POST",
-            f"/api/v1/stickies/{clean_id}/promote-to-doc",
+            f"/api/v1/stickies/{encoded_sticky_id}/promote-to-doc",
             json_data=promote_payload,
             subject_token=active_token,
         )
@@ -722,9 +744,10 @@ async def update_handler(  # noqa: C901, PLR0912, PLR0915
 
         headers = {"If-Match": f'"{current_sha}"'} if current_sha else {"If-Match": "*"}
         if patch_payload:
+            encoded_sticky_id = encode_path_segment(clean_id, field_name="id", allow_slash=False)
             resp = await active_client.request(
                 "PATCH",
-                f"/api/v1/stickies/{clean_id}",
+                f"/api/v1/stickies/{encoded_sticky_id}",
                 json_data=patch_payload,
                 headers=headers,
                 subject_token=active_token,
@@ -812,7 +835,9 @@ async def update_handler(  # noqa: C901, PLR0912, PLR0915
 
     if doc_patch_payload:
         if kind == "page":
-            clean_page_ref = clean_id.removeprefix("pages/")
+            clean_page_ref = encode_hierarchical_path(
+                clean_id.removeprefix("pages/"), field_name="id"
+            )
             resp = await active_client.request(
                 "PATCH",
                 f"/api/v1/pages/{clean_page_ref}",
@@ -821,7 +846,9 @@ async def update_handler(  # noqa: C901, PLR0912, PLR0915
                 subject_token=active_token,
             )
         else:
-            clean_doc_ref = clean_id.removeprefix("docs/")
+            clean_doc_ref = encode_hierarchical_path(
+                clean_id.removeprefix("docs/"), field_name="id"
+            )
             resp = await active_client.request(
                 "PATCH",
                 f"/api/v1/docs/{clean_doc_ref}",

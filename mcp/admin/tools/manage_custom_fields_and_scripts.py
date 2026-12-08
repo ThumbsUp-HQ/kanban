@@ -9,6 +9,7 @@ from typing import Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -248,10 +249,11 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project:
             msg = "project parameter is required for list_fields"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
 
         res = await ctx.client.request(
             "GET",
-            f"/api/v1/projects/{project}/custom-fields",
+            f"/api/v1/projects/{encoded_project}/custom-fields",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -286,6 +288,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project:
             msg = "project parameter is required for upsert_field"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
 
         body: dict[str, Any] = {}
         for prop in (
@@ -305,9 +308,12 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
                 body[prop] = arguments[prop]
 
         if field_ref:
+            encoded_field_ref = encode_path_segment(
+                field_ref, field_name="field", allow_slash=False
+            )
             res = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/projects/{project}/custom-fields/{field_ref}",
+                f"/api/v1/projects/{encoded_project}/custom-fields/{encoded_field_ref}",
                 json_data=body,
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
@@ -316,7 +322,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{project}/custom-fields",
+            f"/api/v1/projects/{encoded_project}/custom-fields",
             json_data=body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -328,6 +334,8 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project or not field_ref:
             msg = "project and field parameters are required for delete_field"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
+        encoded_field_ref = encode_path_segment(field_ref, field_name="field", allow_slash=False)
 
         confirm = arguments.get("confirm", False)
         if confirm is not True:
@@ -346,7 +354,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         await ctx.client.request(
             "DELETE",
-            f"/api/v1/projects/{project}/custom-fields/{field_ref}",
+            f"/api/v1/projects/{encoded_project}/custom-fields/{encoded_field_ref}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -357,6 +365,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project:
             msg = "project parameter is required for upload_wasm_module"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
 
         wasm_b64 = arguments.get("wasm_base64")
         mod_name = arguments.get("name", "wasm-module")
@@ -366,7 +375,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{project}/wasm-modules",
+            f"/api/v1/projects/{encoded_project}/wasm-modules",
             json_data={"name": mod_name, "wasm_base64": wasm_b64},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -378,6 +387,8 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project or not field_ref:
             msg = "project and field parameters are required for request_escalation"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
+        encoded_field_ref = encode_path_segment(field_ref, field_name="field", allow_slash=False)
 
         manifest = arguments.get("manifest_sha256")
         justification = arguments.get("justification")
@@ -387,7 +398,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{project}/custom-fields/{field_ref}/approvals",
+            f"/api/v1/projects/{encoded_project}/custom-fields/{encoded_field_ref}/approvals",
             json_data={"manifest_sha256": manifest, "justification": justification},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -399,6 +410,8 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not project or not field_ref:
             msg = "project and field parameters are required for approve_escalation"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_project = encode_path_segment(project, field_name="project", allow_slash=False)
+        encoded_field_ref = encode_path_segment(field_ref, field_name="field", allow_slash=False)
 
         manifest = arguments.get("manifest_sha256")
         sp_warn = arguments.get("sp_warning_acknowledged", False)
@@ -408,7 +421,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/projects/{project}/custom-fields/{field_ref}/approvals/approve",
+            f"/api/v1/projects/{encoded_project}/custom-fields/{encoded_field_ref}/approvals/approve",
             json_data={"manifest_sha256": manifest, "sp_warning_acknowledged": sp_warn},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -421,12 +434,14 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
         if not issue_key or not field_ref:
             msg = "issue and field parameters are required for execute_field"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+        encoded_issue_key = encode_path_segment(issue_key, field_name="issue", allow_slash=False)
+        encoded_field_ref = encode_path_segment(field_ref, field_name="field", allow_slash=False)
 
         force_ref = arguments.get("force_refresh", False)
         if force_ref:
             res = await ctx.client.request(
                 "POST",
-                f"/api/v1/issues/{issue_key}/custom-fields/{field_ref}/execute",
+                f"/api/v1/issues/{encoded_issue_key}/custom-fields/{encoded_field_ref}/execute",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -434,7 +449,7 @@ async def manage_custom_fields_and_scripts(  # noqa: C901, PLR0911, PLR0912, PLR
 
         res_list = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{issue_key}/custom-fields",
+            f"/api/v1/issues/{encoded_issue_key}/custom-fields",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )

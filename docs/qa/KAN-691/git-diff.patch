@@ -1,1211 +1,1262 @@
+diff --git a/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.down.sql b/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.down.sql
+new file mode 100644
+index 00000000..6b9b3d40
+--- /dev/null
++++ b/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.down.sql
+@@ -0,0 +1,207 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++DROP FUNCTION IF EXISTS list_active_object_agents_for_kill_switch(UUID);
++
++-- Restore resource_acl_guard_biu from p1_13_access_control.up.sql
++CREATE OR REPLACE FUNCTION resource_acl_guard_biu()
++RETURNS trigger LANGUAGE plpgsql AS $$
++DECLARE
++    v_obj_ws uuid;
++    v_princ_ws uuid;
++BEGIN
++    SELECT workspace_id INTO v_obj_ws FROM objects WHERE id = NEW.object_id;
++    IF NOT FOUND OR v_obj_ws <> NEW.workspace_id THEN
++        RAISE EXCEPTION 'ACL_WORKSPACE_MISMATCH: object % does not belong to workspace %', NEW.object_id, NEW.workspace_id
++            USING ERRCODE = 'P0001';
++    END IF;
++
++    SELECT workspace_id INTO v_princ_ws FROM principals WHERE id = NEW.principal_id;
++    IF NOT FOUND OR v_princ_ws <> NEW.workspace_id THEN
++        RAISE EXCEPTION 'ACL_WORKSPACE_MISMATCH: principal % does not belong to workspace %', NEW.principal_id, NEW.workspace_id
++            USING ERRCODE = 'P0001';
++    END IF;
++
++    RETURN NEW;
++END;
++$$;
++
++ALTER FUNCTION resource_acl_guard_biu() OWNER TO kanban_migrator;
++
++-- Restore rebuild_effective_access_for_workspace from p6_12_granular_rbac_roles.up.sql
++CREATE OR REPLACE FUNCTION rebuild_effective_access_for_workspace(p_workspace_id uuid)
++RETURNS void
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    PERFORM pg_advisory_xact_lock(hashtextextended('era:' || p_workspace_id::text, 0));
++
++    DELETE FROM effective_resource_access WHERE workspace_id = p_workspace_id;
++
++    WITH
++    concrete_principals AS (
++        SELECT id, workspace_id, principal_type
++        FROM principals
++        WHERE workspace_id = p_workspace_id
++          AND status = 'ACTIVE'
++          AND principal_type IN ('USER', 'AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++    ),
++    q_principals AS (
++        SELECT cp.id AS concrete_id, cp.id AS q_id
++        FROM concrete_principals cp
++        UNION ALL
++        SELECT cp.id AS concrete_id, pgc.ancestor_group_id AS q_id
++        FROM concrete_principals cp
++        JOIN principal_group_closure pgc ON pgc.member_id = cp.id
++        JOIN principals gp ON gp.id = pgc.ancestor_group_id AND gp.status = 'ACTIVE'
++        WHERE gp.workspace_id = p_workspace_id
++    ),
++    principal_flags AS (
++        SELECT
++            cp.id AS concrete_id,
++            cp.principal_type,
++            BOOL_OR(
++                rb.role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN')
++                OR rr.system_role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN')
++                OR rr.slug IN ('system-admin', 'workspace-admin')
++            ) AS is_admin,
++            BOOL_OR(
++                rb.role = 'WORKSPACE_MEMBER'
++                OR rr.system_role = 'WORKSPACE_MEMBER'
++                OR rr.slug IN ('users', 'workspace-member')
++            ) AS is_ws_member,
++            COALESCE(BIT_OR(CASE WHEN prl.project_id IS NULL THEN rr.base_capability_mask ELSE 0 END), 0) AS ws_label_mask
++        FROM concrete_principals cp
++        JOIN q_principals qp ON qp.concrete_id = cp.id
++        LEFT JOIN role_bindings rb ON rb.principal_id = qp.q_id AND rb.workspace_id = p_workspace_id
++        LEFT JOIN principal_role_labels prl ON prl.principal_id = qp.q_id AND prl.workspace_id = p_workspace_id
++        LEFT JOIN rbac_roles rr ON rr.id = prl.role_id
++        GROUP BY cp.id, cp.principal_type
++    ),
++    objs AS (
++        SELECT
++            o.id AS object_id,
++            o.object_type,
++            o.project_id,
++            CASE
++                WHEN o.object_type = 'project' THEN o.id
++                ELSE o.project_id
++            END AS eff_project_id,
++            v.visibility AS view_visibility,
++            v.owner_principal_id AS view_owner_id
++        FROM objects o
++        LEFT JOIN views v ON v.id = o.id
++        WHERE o.workspace_id = p_workspace_id
++    ),
++    pairs AS (
++        SELECT
++            o.object_id,
++            o.object_type,
++            o.project_id,
++            o.eff_project_id,
++            o.view_visibility,
++            o.view_owner_id,
++            pf.concrete_id,
++            pf.principal_type,
++            COALESCE(pf.is_admin, FALSE) AS is_admin,
++            COALESCE(pf.is_ws_member, FALSE) AS is_ws_member,
++            COALESCE(pf.ws_label_mask, 0) AS ws_label_mask
++        FROM objs o
++        CROSS JOIN principal_flags pf
++    ),
++    project_rbac AS (
++        SELECT
++            combined.concrete_id,
++            combined.project_id,
++            BIT_OR(combined.mask) AS prj_mask
++        FROM (
++            SELECT
++                qp.concrete_id,
++                rb.project_id,
++                rbac_role_mask(rb.role) AS mask
++            FROM q_principals qp
++            JOIN role_bindings rb ON rb.principal_id = qp.q_id
++            WHERE rb.workspace_id = p_workspace_id
++              AND rb.scope_type = 'project'
++              AND rb.project_id IS NOT NULL
++            UNION ALL
++            SELECT
++                qp.concrete_id,
++                prl.project_id,
++                rr.base_capability_mask AS mask
++            FROM q_principals qp
++            JOIN principal_role_labels prl ON prl.principal_id = qp.q_id
++            JOIN rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.workspace_id = p_workspace_id
++              AND prl.project_id IS NOT NULL
++        ) combined
++        GROUP BY combined.concrete_id, combined.project_id
++    ),
++    direct_acls AS (
++        SELECT
++            ra.object_id,
++            qp.concrete_id,
++            BIT_OR(CASE WHEN ra.effect = 'ALLOW' THEN ra.capability_mask ELSE 0 END) AS direct_allow,
++            BIT_OR(CASE WHEN ra.effect = 'DENY' THEN ra.capability_mask ELSE 0 END) AS direct_deny
++        FROM resource_acl_entries ra
++        JOIN q_principals qp ON qp.q_id = ra.principal_id
++        WHERE ra.workspace_id = p_workspace_id
++        GROUP BY ra.object_id, qp.concrete_id
++    ),
++    project_denys AS (
++        SELECT
++            ra.object_id AS prj_id,
++            qp.concrete_id,
++            BIT_OR(ra.capability_mask) AS prj_deny
++        FROM resource_acl_entries ra
++        JOIN q_principals qp ON qp.q_id = ra.principal_id
++        WHERE ra.workspace_id = p_workspace_id
++          AND ra.effect = 'DENY'
++        GROUP BY ra.object_id, qp.concrete_id
++    ),
++    calculated AS (
++        SELECT
++            p.object_id,
++            p.concrete_id AS principal_id,
++            (
++                CASE
++                    WHEN p.is_admin THEN 255
++                    WHEN p.principal_type IN ('AGENT', 'SERVICE_PRINCIPAL') THEN
++                        COALESCE(pr.prj_mask, 0) | p.ws_label_mask
++                    WHEN p.eff_project_id IS NOT NULL THEN
++                        COALESCE(pr.prj_mask, 0) | (CASE WHEN p.is_ws_member THEN 31 ELSE 0 END) | p.ws_label_mask
++                    WHEN p.object_type = 'user' THEN
++                        (CASE WHEN p.is_ws_member THEN 1 ELSE 0 END) | (p.ws_label_mask & 1)
++                    WHEN p.object_type IN ('doc', 'page', 'sticky', 'view') THEN
++                        CASE
++                            WHEN p.object_type = 'view' AND p.view_visibility = 'private' THEN
++                                (CASE WHEN p.concrete_id = p.view_owner_id THEN 255 ELSE 0 END)
++                            ELSE
++                                (CASE WHEN p.is_ws_member THEN 31 ELSE 0 END) | p.ws_label_mask
++                        END
++                    ELSE p.ws_label_mask
++                END
++                | COALESCE(da.direct_allow, 0)
++            ) AS allow_mask,
++            COALESCE(da.direct_deny, 0)
++            | (CASE
++                WHEN p.eff_project_id IS NOT NULL AND p.object_id <> p.eff_project_id THEN
++                    COALESCE(pd.prj_deny, 0)
++                ELSE 0
++               END) AS deny_mask
++        FROM pairs p
++        LEFT JOIN project_rbac pr ON pr.concrete_id = p.concrete_id AND pr.project_id = p.eff_project_id
++        LEFT JOIN direct_acls da ON da.object_id = p.object_id AND da.concrete_id = p.concrete_id
++        LEFT JOIN project_denys pd ON pd.prj_id = p.eff_project_id AND pd.concrete_id = p.concrete_id
++    )
++    INSERT INTO effective_resource_access (object_id, principal_id, workspace_id, allow_mask, deny_mask)
++    SELECT object_id, principal_id, p_workspace_id, allow_mask, deny_mask
++    FROM calculated
++    WHERE allow_mask > 0 OR deny_mask > 0;
++END;
++$$;
++
++GRANT EXECUTE ON FUNCTION rebuild_effective_access_for_workspace(uuid) TO kanban_app, kanban_migrator;
++ALTER FUNCTION rebuild_effective_access_for_workspace(uuid) OWNER TO kanban_migrator;
+diff --git a/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.up.sql b/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.up.sql
+new file mode 100644
+index 00000000..b4bd2b4f
+--- /dev/null
++++ b/database/migrations/sql/p6_50_agent_kill_switch_era_rpc.up.sql
+@@ -0,0 +1,341 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-691: Capability-gated agent kill switch RPC and cross-workspace agent DENY support.
++
++-- 1. Capability-gated RPC to resolve active agent principals for agent_kill_switch
++CREATE OR REPLACE FUNCTION list_active_object_agents_for_kill_switch(
++    p_object_id UUID
++)
++RETURNS TABLE (
++    principal_id UUID
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := app_current_workspace_id();
++    v_obj_ws UUID;
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++BEGIN
++    IF p_object_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT o.workspace_id INTO v_obj_ws
++    FROM objects o
++    WHERE o.id = p_object_id;
++
++    IF NOT FOUND THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged THEN
++        IF v_ws IS NULL OR v_obj_ws IS DISTINCT FROM v_ws THEN
++            RETURN;
++        END IF;
++
++        IF NOT (
++            app_has_object_capability(p_object_id, 32)
++            OR app_has_object_capability(p_object_id, 64)
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++        ) THEN
++            RETURN;
++        END IF;
++    ELSIF v_ws IS NOT NULL AND v_obj_ws IS DISTINCT FROM v_ws THEN
++        RETURN;
++    END IF;
++
++    RETURN QUERY
++    SELECT DISTINCT p.id AS principal_id
++    FROM principals p
++    WHERE p.status = 'ACTIVE'
++      AND p.principal_type IN ('AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++      AND (
++          EXISTS (
++              SELECT 1
++              FROM effective_resource_access era
++              WHERE era.object_id = p_object_id
++                AND era.principal_id = p.id
++                AND era.allow_mask > 0
++          )
++          OR EXISTS (
++              SELECT 1
++              FROM resource_acl_entries ra
++              WHERE ra.object_id = p_object_id
++                AND ra.principal_id = p.id
++                AND ra.effect = 'ALLOW'
++          )
++          OR EXISTS (
++              SELECT 1
++              FROM role_bindings rb
++              WHERE rb.principal_id = p.id
++                AND rb.scope_type = 'server'
++                AND rb.role = 'SERVER_ADMIN'
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION list_active_object_agents_for_kill_switch(UUID) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION list_active_object_agents_for_kill_switch(UUID)
++    FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION list_active_object_agents_for_kill_switch(UUID)
++    TO kanban_app, kanban_migrator;
++
++-- 2. Allow emergency cross-workspace agent DENY entries on resource_acl_entries
++CREATE OR REPLACE FUNCTION resource_acl_guard_biu()
++RETURNS trigger
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_obj_ws uuid;
++    v_princ_ws uuid;
++    v_princ_type text;
++BEGIN
++    SELECT workspace_id INTO v_obj_ws FROM objects WHERE id = NEW.object_id;
++    IF NOT FOUND OR v_obj_ws <> NEW.workspace_id THEN
++        RAISE EXCEPTION 'ACL_WORKSPACE_MISMATCH: object % does not belong to workspace %', NEW.object_id, NEW.workspace_id
++            USING ERRCODE = 'P0001';
++    END IF;
++
++    SELECT workspace_id, principal_type::text INTO v_princ_ws, v_princ_type
++    FROM principals
++    WHERE id = NEW.principal_id;
++
++    IF NOT FOUND THEN
++        RAISE EXCEPTION 'ACL_WORKSPACE_MISMATCH: principal % does not belong to workspace %', NEW.principal_id, NEW.workspace_id
++            USING ERRCODE = 'P0001';
++    END IF;
++
++    IF v_princ_ws <> NEW.workspace_id THEN
++        IF NOT (
++            NEW.effect = 'DENY'
++            AND v_princ_type IN ('AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++        ) THEN
++            RAISE EXCEPTION 'ACL_WORKSPACE_MISMATCH: principal % does not belong to workspace %', NEW.principal_id, NEW.workspace_id
++                USING ERRCODE = 'P0001';
++        END IF;
++    END IF;
++
++    RETURN NEW;
++END;
++$$;
++
++ALTER FUNCTION resource_acl_guard_biu() OWNER TO kanban_migrator;
++
++-- 3. Include cross-workspace SERVER_ADMIN / ACL-referenced active agents in ERA rebuild
++CREATE OR REPLACE FUNCTION rebuild_effective_access_for_workspace(p_workspace_id uuid)
++RETURNS void
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    PERFORM pg_advisory_xact_lock(hashtextextended('era:' || p_workspace_id::text, 0));
++
++    DELETE FROM effective_resource_access WHERE workspace_id = p_workspace_id;
++
++    WITH
++    concrete_principals AS (
++        SELECT id, workspace_id, principal_type
++        FROM principals
++        WHERE workspace_id = p_workspace_id
++          AND status = 'ACTIVE'
++          AND principal_type IN ('USER', 'AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++        UNION
++        SELECT p.id, p.workspace_id, p.principal_type
++        FROM principals p
++        WHERE p.workspace_id <> p_workspace_id
++          AND p.status = 'ACTIVE'
++          AND p.principal_type IN ('AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++          AND (
++              EXISTS (
++                  SELECT 1
++                  FROM role_bindings rb
++                  WHERE rb.principal_id = p.id
++                    AND rb.scope_type = 'server'
++                    AND rb.role = 'SERVER_ADMIN'
++              )
++              OR EXISTS (
++                  SELECT 1
++                  FROM resource_acl_entries ra
++                  WHERE ra.workspace_id = p_workspace_id
++                    AND ra.principal_id = p.id
++              )
++          )
++    ),
++    q_principals AS (
++        SELECT cp.id AS concrete_id, cp.id AS q_id
++        FROM concrete_principals cp
++        UNION ALL
++        SELECT cp.id AS concrete_id, pgc.ancestor_group_id AS q_id
++        FROM concrete_principals cp
++        JOIN principal_group_closure pgc ON pgc.member_id = cp.id
++        JOIN principals gp ON gp.id = pgc.ancestor_group_id AND gp.status = 'ACTIVE'
++        WHERE gp.workspace_id = p_workspace_id
++    ),
++    principal_flags AS (
++        SELECT
++            cp.id AS concrete_id,
++            cp.principal_type,
++            BOOL_OR(
++                rb.role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN')
++                OR rr.system_role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN')
++                OR rr.slug IN ('system-admin', 'workspace-admin')
++            ) AS is_admin,
++            BOOL_OR(
++                rb.role = 'WORKSPACE_MEMBER'
++                OR rr.system_role = 'WORKSPACE_MEMBER'
++                OR rr.slug IN ('users', 'workspace-member')
++            ) AS is_ws_member,
++            COALESCE(BIT_OR(CASE WHEN prl.project_id IS NULL THEN rr.base_capability_mask ELSE 0 END), 0) AS ws_label_mask
++        FROM concrete_principals cp
++        JOIN q_principals qp ON qp.concrete_id = cp.id
++        LEFT JOIN role_bindings rb ON rb.principal_id = qp.q_id AND (
++            rb.workspace_id = p_workspace_id
++            OR (
++                cp.principal_type IN ('AGENT', 'SERVICE_PRINCIPAL', 'SCRIPT_EPHEMERAL')
++                AND rb.scope_type = 'server'
++                AND rb.role = 'SERVER_ADMIN'
++            )
++        )
++        LEFT JOIN principal_role_labels prl ON prl.principal_id = qp.q_id AND prl.workspace_id = p_workspace_id
++        LEFT JOIN rbac_roles rr ON rr.id = prl.role_id
++        GROUP BY cp.id, cp.principal_type
++    ),
++    objs AS (
++        SELECT
++            o.id AS object_id,
++            o.object_type,
++            o.project_id,
++            CASE
++                WHEN o.object_type = 'project' THEN o.id
++                ELSE o.project_id
++            END AS eff_project_id,
++            v.visibility AS view_visibility,
++            v.owner_principal_id AS view_owner_id
++        FROM objects o
++        LEFT JOIN views v ON v.id = o.id
++        WHERE o.workspace_id = p_workspace_id
++    ),
++    pairs AS (
++        SELECT
++            o.object_id,
++            o.object_type,
++            o.project_id,
++            o.eff_project_id,
++            o.view_visibility,
++            o.view_owner_id,
++            pf.concrete_id,
++            pf.principal_type,
++            COALESCE(pf.is_admin, FALSE) AS is_admin,
++            COALESCE(pf.is_ws_member, FALSE) AS is_ws_member,
++            COALESCE(pf.ws_label_mask, 0) AS ws_label_mask
++        FROM objs o
++        CROSS JOIN principal_flags pf
++    ),
++    project_rbac AS (
++        SELECT
++            combined.concrete_id,
++            combined.project_id,
++            BIT_OR(combined.mask) AS prj_mask
++        FROM (
++            SELECT
++                qp.concrete_id,
++                rb.project_id,
++                rbac_role_mask(rb.role) AS mask
++            FROM q_principals qp
++            JOIN role_bindings rb ON rb.principal_id = qp.q_id
++            WHERE rb.workspace_id = p_workspace_id
++              AND rb.scope_type = 'project'
++              AND rb.project_id IS NOT NULL
++            UNION ALL
++            SELECT
++                qp.concrete_id,
++                prl.project_id,
++                rr.base_capability_mask AS mask
++            FROM q_principals qp
++            JOIN principal_role_labels prl ON prl.principal_id = qp.q_id
++            JOIN rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.workspace_id = p_workspace_id
++              AND prl.project_id IS NOT NULL
++        ) combined
++        GROUP BY combined.concrete_id, combined.project_id
++    ),
++    direct_acls AS (
++        SELECT
++            ra.object_id,
++            qp.concrete_id,
++            BIT_OR(CASE WHEN ra.effect = 'ALLOW' THEN ra.capability_mask ELSE 0 END) AS direct_allow,
++            BIT_OR(CASE WHEN ra.effect = 'DENY' THEN ra.capability_mask ELSE 0 END) AS direct_deny
++        FROM resource_acl_entries ra
++        JOIN q_principals qp ON qp.q_id = ra.principal_id
++        WHERE ra.workspace_id = p_workspace_id
++        GROUP BY ra.object_id, qp.concrete_id
++    ),
++    project_denys AS (
++        SELECT
++            ra.object_id AS prj_id,
++            qp.concrete_id,
++            BIT_OR(ra.capability_mask) AS prj_deny
++        FROM resource_acl_entries ra
++        JOIN q_principals qp ON qp.q_id = ra.principal_id
++        WHERE ra.workspace_id = p_workspace_id
++          AND ra.effect = 'DENY'
++        GROUP BY ra.object_id, qp.concrete_id
++    ),
++    calculated AS (
++        SELECT
++            p.object_id,
++            p.concrete_id AS principal_id,
++            (
++                CASE
++                    WHEN p.is_admin THEN 255
++                    WHEN p.principal_type IN ('AGENT', 'SERVICE_PRINCIPAL') THEN
++                        COALESCE(pr.prj_mask, 0) | p.ws_label_mask
++                    WHEN p.eff_project_id IS NOT NULL THEN
++                        COALESCE(pr.prj_mask, 0) | (CASE WHEN p.is_ws_member THEN 31 ELSE 0 END) | p.ws_label_mask
++                    WHEN p.object_type = 'user' THEN
++                        (CASE WHEN p.is_ws_member THEN 1 ELSE 0 END) | (p.ws_label_mask & 1)
++                    WHEN p.object_type IN ('doc', 'page', 'sticky', 'view') THEN
++                        CASE
++                            WHEN p.object_type = 'view' AND p.view_visibility = 'private' THEN
++                                (CASE WHEN p.concrete_id = p.view_owner_id THEN 255 ELSE 0 END)
++                            ELSE
++                                (CASE WHEN p.is_ws_member THEN 31 ELSE 0 END) | p.ws_label_mask
++                        END
++                    ELSE p.ws_label_mask
++                END
++                | COALESCE(da.direct_allow, 0)
++            ) AS allow_mask,
++            COALESCE(da.direct_deny, 0)
++            | (CASE
++                WHEN p.eff_project_id IS NOT NULL AND p.object_id <> p.eff_project_id THEN
++                    COALESCE(pd.prj_deny, 0)
++                ELSE 0
++               END) AS deny_mask
++        FROM pairs p
++        LEFT JOIN project_rbac pr ON pr.concrete_id = p.concrete_id AND pr.project_id = p.eff_project_id
++        LEFT JOIN direct_acls da ON da.object_id = p.object_id AND da.concrete_id = p.concrete_id
++        LEFT JOIN project_denys pd ON pd.prj_id = p.eff_project_id AND pd.concrete_id = p.concrete_id
++    )
++    INSERT INTO effective_resource_access (object_id, principal_id, workspace_id, allow_mask, deny_mask)
++    SELECT object_id, principal_id, p_workspace_id, allow_mask, deny_mask
++    FROM calculated
++    WHERE allow_mask > 0 OR deny_mask > 0;
++END;
++$$;
++
++GRANT EXECUTE ON FUNCTION rebuild_effective_access_for_workspace(uuid) TO kanban_app, kanban_migrator;
++ALTER FUNCTION rebuild_effective_access_for_workspace(uuid) OWNER TO kanban_migrator;
+diff --git a/database/migrations/versions/p6_50_agent_kill_switch_era_rpc.py b/database/migrations/versions/p6_50_agent_kill_switch_era_rpc.py
+new file mode 100644
+index 00000000..90a1c515
+--- /dev/null
++++ b/database/migrations/versions/p6_50_agent_kill_switch_era_rpc.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
++
++Revision ID: p6_50_agent_kill_switch_era_rpc
++Revises: p6_49_access_manifest_object_era_rpc
++Create Date: 2026-12-08 13:49:49.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_50_agent_kill_switch_era_rpc"
++down_revision: str | None = "p6_49_access_manifest_object_era_rpc"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_50_agent_kill_switch_era_rpc migration."""
++    execute_sql_file("p6_50_agent_kill_switch_era_rpc.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_50_agent_kill_switch_era_rpc migration."""
++    execute_sql_file("p6_50_agent_kill_switch_era_rpc.down.sql")
+diff --git a/database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py b/database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py
+new file mode 100644
+index 00000000..e5c44795
+--- /dev/null
++++ b/database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py
+@@ -0,0 +1,24 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_50_agent_kill_switch_era_rpc."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_50_agent_kill_switch_era_rpc_migration_lifecycle() -> None:
++    """Verify p6_50_agent_kill_switch_era_rpc upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_50_agent_kill_switch_era_rpc")
++        assert prev_rev == "p6_49_access_manifest_object_era_rpc"
++
++        # 1. Upgrade to p6_50_agent_kill_switch_era_rpc
++        await harness.upgrade("p6_50_agent_kill_switch_era_rpc")
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_50_agent_kill_switch_era_rpc")
 diff --git a/kanban/admin/acl_service.py b/kanban/admin/acl_service.py
-index 2b6b6cfa..e0c08318 100644
+index e0c08318..f69aaca9 100644
 --- a/kanban/admin/acl_service.py
 +++ b/kanban/admin/acl_service.py
-@@ -111,7 +111,7 @@ async def _assert_admin_on_object(
-     session: AsyncSession,
-     actor_ctx: PrincipalContext,
-     object_id: uuid.UUID,
--) -> None:
-+) -> Capability:
-     """Verify caller holds SHARE or ADMIN capability on object; return 404 if not viewable."""
-     caps = await evaluate_capabilities(session, actor_ctx, object_id)
-     if Capability.VIEW not in caps:
-@@ -124,6 +124,54 @@ async def _assert_admin_on_object(
-             title="Insufficient Permission",
-             detail="Caller requires SHARE or ADMIN capability on target object",
+@@ -174,6 +174,31 @@ def _assert_grant_authority(
          )
-+    return caps
-+
-+
-+def _normalize_effect(effect: str) -> str:
-+    """Normalize and validate an ACL effect token ('ALLOW' or 'DENY')."""
-+    eff = effect.strip().upper()
-+    if eff not in ("ALLOW", "DENY"):
-+        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
-+        raise ProblemException(
-+            code="VALIDATION_FAILED",
-+            status=422,
-+            title="Validation Failed",
-+            detail=msg,
-+            errors=[FieldError(path="effect", message=msg)],
-+        )
-+    return eff
-+
-+
-+def _assert_grant_authority(
+ 
+ 
++def _assert_existing_entry_mutable(
 +    actor_caps: Capability,
-+    eff: str,
-+    cap_mask: int,
++    entry: ResourceAclEntry,
++    *,
++    verb: str,
 +) -> None:
-+    """Enforce capability-ceiling and ADMIN-only rules for ACL grants."""
-+    if eff == "DENY" and Capability.ADMIN not in actor_caps:
-+        raise ProblemException(
-+            code="INSUFFICIENT_CAPABILITY",
-+            status=403,
-+            title="Insufficient Capability",
-+            detail="Granting DENY ACL entries requires ADMIN capability on target object",
-+        )
++    """Block non-ADMIN callers from modifying or revoking higher-privileged ACL entries."""
++    if Capability.ADMIN in actor_caps:
++        return
 +
 +    privileged_mask = int(Capability.ADMIN | Capability.DELETE)
-+    if (cap_mask & privileged_mask) != 0 and Capability.ADMIN not in actor_caps:
++    if (entry.capability_mask & privileged_mask) != 0 or (
++        entry.capability_mask & ~int(actor_caps)
++    ) != 0:
 +        raise ProblemException(
 +            code="INSUFFICIENT_CAPABILITY",
 +            status=403,
 +            title="Insufficient Capability",
-+            detail="Granting ADMIN or DELETE capability requires ADMIN capability on target object",
++            detail=(
++                f"Cannot {verb} an ACL entry holding ADMIN, DELETE, "
++                "or capabilities outside caller authority"
++            ),
 +        )
 +
-+    if (cap_mask & int(actor_caps)) != cap_mask:
-+        raise ProblemException(
-+            code="INSUFFICIENT_CAPABILITY",
-+            status=403,
-+            title="Insufficient Capability",
-+            detail="Caller cannot grant capabilities they do not hold on target object",
-+        )
- 
- 
++
  async def _get_effective_capabilities(
-@@ -153,13 +201,17 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
- ) -> dict[str, Any]:
-     """Grant or replace an ALLOW/DENY ACL entry for an object."""
-     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
-+    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
-+
-+    eff = _normalize_effect(effect)
-+    cap_mask = parse_capability_mask(capabilities)
-+    _assert_grant_authority(actor_caps, eff, cap_mask)
-+
-     if isinstance(principal_id, uuid.UUID):
-         target_p_id = principal_id
+     session: AsyncSession,
+     workspace_id: uuid.UUID,
+@@ -230,6 +255,7 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
+     )
+     entry = (await session.execute(existing_stmt)).scalar_one_or_none()
+     if entry is not None:
++        _assert_existing_entry_mutable(actor_caps, entry, verb="modify")
+         entry.capability_mask = cap_mask
+         entry.created_by_id = actor_ctx.principal_id
      else:
-         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
- 
--    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
--
-     # Verify target principal belongs to workspace
-     p_stmt = select(Principal).where(
-         Principal.id == target_p_id,
-@@ -170,19 +222,6 @@ async def grant_acl_entry(  # noqa: PLR0913, PLR0917
+@@ -307,6 +333,15 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
      if principal is None:
          not_found()
  
--    eff = effect.strip().upper()
--    if eff not in ("ALLOW", "DENY"):
--        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
--        raise ProblemException(
--            code="VALIDATION_FAILED",
--            status=422,
--            title="Validation Failed",
--            detail=msg,
--            errors=[FieldError(path="effect", message=msg)],
--        )
--
--    cap_mask = parse_capability_mask(capabilities)
--
-     # Upsert entry
-     existing_stmt = select(ResourceAclEntry).where(
-         ResourceAclEntry.object_id == target_obj_id,
-@@ -242,13 +281,22 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
- ) -> dict[str, Any]:
-     """Revoke an ALLOW/DENY ACL entry for an object."""
-     target_obj_id = await resolve_target_object_id(session, workspace_id, object_id)
-+    actor_caps = await _assert_admin_on_object(session, actor_ctx, target_obj_id)
++    existing_stmt = select(ResourceAclEntry).where(
++        ResourceAclEntry.object_id == target_obj_id,
++        ResourceAclEntry.principal_id == target_p_id,
++        ResourceAclEntry.effect == eff,
++    )
++    entry = (await session.execute(existing_stmt)).scalar_one_or_none()
++    if entry is not None:
++        _assert_existing_entry_mutable(actor_caps, entry, verb="revoke")
 +
-+    eff = _normalize_effect(effect)
-+    if eff == "DENY" and Capability.ADMIN not in actor_caps:
-+        raise ProblemException(
-+            code="INSUFFICIENT_CAPABILITY",
-+            status=403,
-+            title="Insufficient Capability",
-+            detail="Revoking DENY ACL entries requires ADMIN capability on target object",
-+        )
-+
-     if isinstance(principal_id, uuid.UUID):
-         target_p_id = principal_id
-     else:
-         target_p_id = await resolve_principal_id(session, workspace_id, str(principal_id))
- 
--    await _assert_admin_on_object(session, actor_ctx, target_obj_id)
--
-     # Verify target principal belongs to workspace
-     p_stmt = select(Principal).where(
-         Principal.id == target_p_id,
-@@ -259,17 +307,6 @@ async def revoke_acl_entry(  # noqa: PLR0913, PLR0917
-     if principal is None:
-         not_found()
- 
--    eff = effect.strip().upper()
--    if eff not in ("ALLOW", "DENY"):
--        msg = f"Invalid effect '{effect}'. Must be ALLOW or DENY"
--        raise ProblemException(
--            code="VALIDATION_FAILED",
--            status=422,
--            title="Validation Failed",
--            detail=msg,
--            errors=[FieldError(path="effect", message=msg)],
--        )
--
      del_stmt = delete(ResourceAclEntry).where(
          ResourceAclEntry.object_id == target_obj_id,
          ResourceAclEntry.principal_id == target_p_id,
 diff --git a/kanban/api/v1/objects_access.py b/kanban/api/v1/objects_access.py
-index 81ef1de5..c3484671 100644
+index c3484671..572c31e5 100644
 --- a/kanban/api/v1/objects_access.py
 +++ b/kanban/api/v1/objects_access.py
-@@ -56,122 +56,123 @@ async def agent_kill_switch(
-     Appends an immutable AGENT_ACCESS_KILLED entry to the activity ledger and returns
-     the refreshed AccessManifest.
-     """
--    resolved_obj = await resolve_object_ref(session, object_id)
--    if resolved_obj is None:
--        not_found()
--    resolved_id = resolved_obj.id
+@@ -7,10 +7,14 @@ from typing import Annotated, Literal
+ 
+ from fastapi import APIRouter, Depends, Query
+ from pydantic import BaseModel, ConfigDict, Field
+-from sqlalchemy import exists, select, text
++from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
+ 
+-from database.models import EffectiveResourceAccess, ObjectRecord, Principal, ResourceAclEntry
++from database.models import (
++    ObjectRecord,
++    PrincipalGroupClosure,
++    RoleBinding,
++)
+ from kanban.admin import acl_service, principal_service
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException, not_found
+@@ -81,35 +85,20 @@ async def agent_kill_switch(
+         if object_rec is None:
+             not_found()
+ 
+-        # 3. Find all active agents (including SCRIPT_EPHEMERAL and cross-workspace) holding access
+-        agent_types = ("AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL")
+-        era_has_access = exists().where(
+-            EffectiveResourceAccess.object_id == resolved_id,
+-            EffectiveResourceAccess.principal_id == Principal.id,
+-            EffectiveResourceAccess.allow_mask > 0,
+-        )
 -
--    # 1. Require SHARE or ADMIN capability on object
--    caps = await evaluate_capabilities(session, caller, resolved_id)
--    if Capability.VIEW not in caps:
--        not_found()
+-        stmt = select(Principal.id).where(
+-            Principal.status == "ACTIVE",
+-            Principal.principal_type.in_(agent_types),
+-            era_has_access,
+-        )
+-        killed_ids = list((await session.execute(stmt)).scalars().all())
 -
--    has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
--    if not has_kill_privilege:
--        raise ProblemException(
--            code="INSUFFICIENT_CAPABILITY",
--            status=403,
--            title="Insufficient Capability",
--            detail=None,
-+    async with timing_floor(floor_ms=25.0):
-+        resolved_obj = await resolve_object_ref(session, object_id)
-+        if resolved_obj is None:
-+            not_found()
-+        resolved_id = resolved_obj.id
-+
-+        # 1. Require SHARE or ADMIN capability on object
-+        caps = await evaluate_capabilities(session, caller, resolved_id)
-+        if Capability.VIEW not in caps:
-+            not_found()
-+
-+        has_kill_privilege = (Capability.SHARE in caps) or (Capability.ADMIN in caps)
-+        if not has_kill_privilege:
+-        # Include agents with direct ALLOW ACLs on object
+-        acl_stmt = (
+-            select(ResourceAclEntry.principal_id)
+-            .join(Principal, Principal.id == ResourceAclEntry.principal_id)
+-            .where(
+-                ResourceAclEntry.object_id == resolved_id,
+-                ResourceAclEntry.effect == "ALLOW",
+-                Principal.status == "ACTIVE",
+-                Principal.principal_type.in_(agent_types),
++        # 3. Resolve all active agents (including SCRIPT_EPHEMERAL and cross-workspace) via RPC
++        killed_ids = list(
++            (
++                await session.execute(
++                    text(
++                        "SELECT principal_id "
++                        "FROM list_active_object_agents_for_kill_switch(:obj_id)"
++                    ),
++                    {"obj_id": resolved_id},
++                )
+             )
++            .scalars()
++            .all()
+         )
+-        for p_id in (await session.execute(acl_stmt)).scalars().all():
+-            if p_id not in killed_ids:
+-                killed_ids.append(p_id)
+ 
+         # 4. Upsert explicit DENY ALL on object for each agent
+         for agent_id in killed_ids:
+@@ -302,10 +291,30 @@ async def list_object_acl_principals(  # noqa: PLR0913, PLR0917
+                 title="Insufficient Capability",
+                 detail="Operation requires SHARE or ADMIN capability on the target object.",
+             )
++        ancestor_subq = select(PrincipalGroupClosure.ancestor_group_id).where(
++            PrincipalGroupClosure.member_id == caller.principal_id
++        )
++        guest_stmt = (
++            select(RoleBinding.id)
++            .where(
++                RoleBinding.workspace_id == caller.workspace_id,
++                RoleBinding.role == "WORKSPACE_GUEST",
++                (RoleBinding.principal_id == caller.principal_id)
++                | RoleBinding.principal_id.in_(ancestor_subq),
++            )
++            .limit(1)
++        )
++        if (await session.execute(guest_stmt)).scalar_one_or_none() is not None:
 +            raise ProblemException(
 +                code="INSUFFICIENT_CAPABILITY",
 +                status=403,
 +                title="Insufficient Capability",
-+                detail=None,
++                detail="Workspace guests cannot enumerate workspace principals.",
 +            )
-+
-+        # 2. Fetch object record
-+        object_rec = await session.get(ObjectRecord, resolved_id)
-+        if object_rec is None:
-+            not_found()
-+
-+        # 3. Find all active agents (including SCRIPT_EPHEMERAL and cross-workspace) holding access
-+        agent_types = ("AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL")
-+        era_has_access = exists().where(
-+            EffectiveResourceAccess.object_id == resolved_id,
-+            EffectiveResourceAccess.principal_id == Principal.id,
-+            EffectiveResourceAccess.allow_mask > 0,
-         )
- 
--    # 2. Fetch object record
--    object_rec = await session.get(ObjectRecord, resolved_id)
--    if object_rec is None:
--        not_found()
--
--    # 3. Find all active agents holding access on object
--    agent_types = ("AGENT", "SERVICE_PRINCIPAL")
--    era_has_access = exists().where(
--        EffectiveResourceAccess.object_id == resolved_id,
--        EffectiveResourceAccess.principal_id == Principal.id,
--        EffectiveResourceAccess.allow_mask > 0,
--    )
--
--    stmt = select(Principal.id).where(
--        Principal.workspace_id == object_rec.workspace_id,
--        Principal.status == "ACTIVE",
--        Principal.principal_type.in_(agent_types),
--        era_has_access,
--    )
--    killed_ids = list((await session.execute(stmt)).scalars().all())
--
--    # Include agents with direct ALLOW ACLs on object
--    acl_stmt = (
--        select(ResourceAclEntry.principal_id)
--        .join(Principal, Principal.id == ResourceAclEntry.principal_id)
--        .where(
--            ResourceAclEntry.object_id == resolved_id,
--            ResourceAclEntry.effect == "ALLOW",
-+        stmt = select(Principal.id).where(
-             Principal.status == "ACTIVE",
-             Principal.principal_type.in_(agent_types),
-+            era_has_access,
-         )
--    )
--    for p_id in (await session.execute(acl_stmt)).scalars().all():
--        if p_id not in killed_ids:
--            killed_ids.append(p_id)
-+        killed_ids = list((await session.execute(stmt)).scalars().all())
-+
-+        # Include agents with direct ALLOW ACLs on object
-+        acl_stmt = (
-+            select(ResourceAclEntry.principal_id)
-+            .join(Principal, Principal.id == ResourceAclEntry.principal_id)
-+            .where(
-+                ResourceAclEntry.object_id == resolved_id,
-+                ResourceAclEntry.effect == "ALLOW",
-+                Principal.status == "ACTIVE",
-+                Principal.principal_type.in_(agent_types),
-+            )
-+        )
-+        for p_id in (await session.execute(acl_stmt)).scalars().all():
-+            if p_id not in killed_ids:
-+                killed_ids.append(p_id)
-+
-+        # 4. Upsert explicit DENY ALL on object for each agent
-+        for agent_id in killed_ids:
-+            await session.execute(
-+                text("""
-+                    INSERT INTO resource_acl_entries (
-+                        workspace_id, object_id, principal_id,
-+                        effect, capability_mask, created_by_id
-+                    ) VALUES (
-+                        :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
-+                    )
-+                    ON CONFLICT (object_id, principal_id, effect)
-+                    DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
-+                """),
-+                {
-+                    "ws_id": object_rec.workspace_id,
-+                    "obj_id": resolved_id,
-+                    "agent_id": agent_id,
-+                    "caller_id": caller.principal_id,
-+                },
-+            )
- 
--    # 4. Upsert explicit DENY ALL on object for each agent
--    for agent_id in killed_ids:
-+        # 5. Rebuild effective resource access for workspace
-+        await session.execute(
-+            text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
-+            {"ws_id": object_rec.workspace_id},
-+        )
-+
-+        # 6. Append immutable activity ledger record
-+        payload = json.dumps(
-+            {
-+                "killed_agent_ids": [str(a) for a in killed_ids],
-+                "object_id": str(resolved_id),
-+            }
-+        )
-         await session.execute(
-             text("""
--                INSERT INTO resource_acl_entries (
--                    workspace_id, object_id, principal_id, effect, capability_mask, created_by_id
--                ) VALUES (
--                    :ws_id, :obj_id, :agent_id, 'DENY', 255, :caller_id
-+                SELECT append_activity(
-+                    :ws_id,
-+                    :obj_id,
-+                    CAST(:obj_type AS object_kind),
-+                    :caller_id,
-+                    'AGENT_ACCESS_KILLED',
-+                    CAST(:payload AS jsonb)
-                 )
--                ON CONFLICT (object_id, principal_id, effect)
--                DO UPDATE SET capability_mask = 255, created_by_id = :caller_id
-             """),
-             {
-                 "ws_id": object_rec.workspace_id,
-                 "obj_id": resolved_id,
--                "agent_id": agent_id,
-+                "obj_type": (
-+                    object_rec.object_type.value
-+                    if hasattr(object_rec.object_type, "value")
-+                    else str(object_rec.object_type)
-+                ),
-                 "caller_id": caller.principal_id,
-+                "payload": payload,
-             },
-         )
- 
--    # 5. Rebuild effective resource access for workspace
--    await session.execute(
--        text("SELECT rebuild_effective_access_for_workspace(:ws_id)"),
--        {"ws_id": object_rec.workspace_id},
--    )
--
--    # 6. Append immutable activity ledger record
--    payload = json.dumps(
--        {
--            "killed_agent_ids": [str(a) for a in killed_ids],
--            "object_id": str(resolved_id),
--        }
--    )
--    await session.execute(
--        text("""
--            SELECT append_activity(
--                :ws_id,
--                :obj_id,
--                CAST(:obj_type AS object_kind),
--                :caller_id,
--                'AGENT_ACCESS_KILLED',
--                CAST(:payload AS jsonb)
--            )
--        """),
--        {
--            "ws_id": object_rec.workspace_id,
--            "obj_id": resolved_id,
--            "obj_type": (
--                object_rec.object_type.value
--                if hasattr(object_rec.object_type, "value")
--                else str(object_rec.object_type)
--            ),
--            "caller_id": caller.principal_id,
--            "payload": payload,
--        },
--    )
--
--    await session.flush()
--
--    # 7. Return refreshed AccessManifest
--    return await build_access_manifest(session, caller, resolved_id)
-+        await session.flush()
-+
-+        # 7. Return refreshed AccessManifest
-+        return await build_access_manifest(session, caller, resolved_id)
- 
- 
- class ObjectAclGrantRequest(BaseModel):
+         clean_filter = type_filter.strip() if type_filter and type_filter.strip() else None
+         if clean_filter and clean_filter.upper() == "ALL":
+             clean_filter = None
+-        all_principals = await principal_service.list_principals(
++        all_principals = await principal_service.list_shareable_principals(
+             session,
+             caller.workspace_id,
+             filter_type=clean_filter,
 diff --git a/kanban/tests/api/test_sec_rbac_001.py b/kanban/tests/api/test_sec_rbac_001.py
-new file mode 100644
-index 00000000..b9108eb1
---- /dev/null
+index b9108eb1..9f9bad84 100644
+--- a/kanban/tests/api/test_sec_rbac_001.py
 +++ b/kanban/tests/api/test_sec_rbac_001.py
-@@ -0,0 +1,827 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Regression and security tests for SEC-RBAC-001 (KAN-691).
-+
-+Covers:
-+1. Authorized happy-path non-regression for SHARE and ADMIN callers.
-+2. Self-escalation prevention from Capability.SHARE to ADMIN/DELETE or unheld capabilities.
-+3. Restriction of DENY grants and DENY revocations to Capability.ADMIN.
-+4. Elimination of the principal-existence oracle (403 vs 404) before object authorization.
-+5. Complete agent_kill_switch coverage for SCRIPT_EPHEMERAL, cross-workspace agents,
-+   and 25.0ms timing_floor enforcement.
-+6. Mode/token-scope parity and boundary limits.
-+"""
-+
-+from __future__ import annotations
-+
-+import time
-+import uuid
-+from typing import TYPE_CHECKING, Any
-+from unittest.mock import AsyncMock, MagicMock, patch
-+
-+import pytest
-+from sqlalchemy import select, text
-+
-+from database.models.principals import ResourceAclEntry
-+from kanban.admin.acl_service import grant_acl_entry, inspect_access_manifest, revoke_acl_entry
-+from kanban.api.deps import PrincipalContext
-+from kanban.api.problems import ProblemException
-+from kanban.api.v1.objects_access import (
-+    ObjectAclGrantRequest,
-+    ObjectAclRevokeRequest,
-+    agent_kill_switch,
-+    grant_object_acl_entry,
-+    list_object_acl_principals,
-+    revoke_object_acl_entry,
-+)
-+from kanban.security.permissions import Capability, evaluate_capabilities
-+from kanban.tests.security.helpers import (
-+    add_acl_entry,
-+    add_role_binding,
-+    create_agent,
-+    create_registered_object,
-+    rebuild_era,
-+)
-+
-+if TYPE_CHECKING:
-+    from collections.abc import Awaitable, Callable
-+
-+    import httpx
-+
-+    from kanban.tests.api.conftest import ApiEnv, SeededUser
-+
-+pytestmark = pytest.mark.committed_db
-+
-+
-+async def _seed_rbac_scenario(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+) -> dict[str, Any]:
-+    """Seed admin, share-holder, viewer-only, outsider, target user, and agents."""
-+    admin = await make_user("sec_admin", workspace_role="WORKSPACE_ADMIN")
-+    share_user = await make_user("sec_share")
-+    viewer = await make_user("sec_viewer")
-+    outsider = await make_user("sec_outsider")
-+    target = await make_user("sec_target")
-+
-+    proj_id = await make_project(
-+        "SEC",
-+        created_by=admin,
-+        roles={admin: "PROJECT_ADMIN", viewer: "VIEWER"},
-+    )
-+    issue_id = await create_registered_object(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        kind="issue",
-+        key="SEC-101",
-+        title="RBAC Target Issue",
-+        project_id=proj_id,
-+        created_by_id=admin.id,
-+    )
-+
-+    # share_user holds VIEW | COMMENT | SHARE (no EDIT/ADMIN/DELETE) on issue_id
-+    await add_acl_entry(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        issue_id,
-+        share_user.id,
-+        effect="ALLOW",
-+        capability_mask=int(Capability.VIEW | Capability.COMMENT | Capability.SHARE),
-+        created_by_id=admin.id,
-+    )
-+
-+    # Standard AGENT, SERVICE_PRINCIPAL, and SCRIPT_EPHEMERAL active on issue_id
-+    agent_std = await create_agent(
-+        api_env.seed, api_env.workspace_id, "Std Agent (codex)", principal_type="AGENT"
-+    )
-+    agent_svc = await create_agent(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        "Svc Agent (runner)",
-+        principal_type="SERVICE_PRINCIPAL",
-+    )
-+    agent_eph = await create_agent(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        "Ephemeral Script Agent",
-+        principal_type="SCRIPT_EPHEMERAL",
-+    )
-+    for aid in (agent_std, agent_svc, agent_eph):
-+        await add_acl_entry(
-+            api_env.seed,
-+            api_env.workspace_id,
-+            issue_id,
-+            aid,
-+            effect="ALLOW",
-+            capability_mask=int(Capability.VIEW | Capability.EDIT),
-+            created_by_id=admin.id,
-+        )
-+
-+    await rebuild_era(api_env.seed, api_env.workspace_id)
-+    await api_env.seed.commit()
-+
-+    return {
-+        "admin": admin,
-+        "share_user": share_user,
-+        "viewer": viewer,
-+        "outsider": outsider,
-+        "target": target,
-+        "proj_id": proj_id,
-+        "issue_id": issue_id,
-+        "agent_std": agent_std,
-+        "agent_svc": agent_svc,
-+        "agent_eph": agent_eph,
-+    }
-+
-+
-+@pytest.mark.asyncio
-+async def test_1_authorized_happy_path_non_regression(
+@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
+ 
+ import pytest
+ from sqlalchemy import select, text
++from sqlalchemy.exc import DBAPIError
+ 
+ from database.models.principals import ResourceAclEntry
+ from kanban.admin.acl_service import grant_acl_entry, inspect_access_manifest, revoke_acl_entry
+@@ -40,6 +41,8 @@ from kanban.tests.security.helpers import (
+     add_role_binding,
+     create_agent,
+     create_registered_object,
++    create_user,
++    create_workspace,
+     rebuild_era,
+ )
+ 
+@@ -497,62 +500,398 @@ async def test_2c_sec_rbac_001_kill_switch_ephemeral_cross_ws_and_timing(
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_2d_kill_switch_includes_cross_workspace_agents_unit() -> None:
+-    """Case 2d: Verify agent_kill_switch queries cross-workspace agents without workspace filter."""
+-    ws_id = uuid.uuid4()
+-    obj_id = uuid.uuid4()
+-    caller_id = uuid.uuid4()
+-    cross_ws_agent_id = uuid.uuid4()
+-    direct_acl_agent_id = uuid.uuid4()
+-
+-    mock_obj = MagicMock(id=obj_id, workspace_id=ws_id, object_type="issue")
+-    era_result = MagicMock()
+-    era_result.scalars.return_value.all.return_value = [cross_ws_agent_id]
+-    acl_result = MagicMock()
+-    acl_result.scalars.return_value.all.return_value = [cross_ws_agent_id, direct_acl_agent_id]
++async def test_2d_kill_switch_role_bound_and_cross_workspace_agents_real_rls(
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
 +    as_principal: Callable[..., httpx.AsyncClient],
 +) -> None:
-+    """Case 1: Legitimate SHARE and ADMIN workflows retain full HTTP and service parity."""
++    """Case 2d: Real PostgreSQL RLS tests for role-bound and cross-workspace agent kill-switch."""
 +    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    proj_id: uuid.UUID = s["proj_id"]
 +    issue_id: uuid.UUID = s["issue_id"]
 +    share_user: SeededUser = s["share_user"]
-+    target: SeededUser = s["target"]
-+    admin: SeededUser = s["admin"]
-+
-+    # 1a. SHARE holder CAN grant capabilities within their own capability mask
-+    client = as_principal(share_user)
-+    resp_grant = await client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": f"@{target.handle}",
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW", "COMMENT"],
-+        },
-+    )
-+    assert resp_grant.status_code == 200
-+    manifest = resp_grant.json()
-+    assert any(
-+        u["principal_id"] == str(target.id) and set(u["capabilities"]) == {"VIEW", "COMMENT"}
-+        for u in manifest["users"]
-+    )
-+
-+    # 1b. SHARE holder CAN revoke an ALLOW entry
-+    resp_revoke = await client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "ALLOW"},
-+    )
-+    assert resp_revoke.status_code == 200
-+    assert not any(u["principal_id"] == str(target.id) for u in resp_revoke.json()["users"])
-+
-+    # 1c. ADMIN holder CAN grant ADMIN/DELETE, grant DENY, and revoke DENY
-+    admin_client = as_principal(admin, aal_level=2)
-+    resp_admin_grant = await admin_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW", "ADMIN", "DELETE"],
-+        },
-+    )
-+    assert resp_admin_grant.status_code == 200
-+    assert any(
-+        u["principal_id"] == str(target.id)
-+        and {"VIEW", "ADMIN", "DELETE"}.issubset(set(u["capabilities"]))
-+        for u in resp_admin_grant.json()["users"]
-+    )
-+
-+    resp_admin_deny = await admin_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "DENY",
-+            "capabilities": ["ADMIN", "DELETE"],
-+        },
-+    )
-+    assert resp_admin_deny.status_code == 200
-+    assert any(
-+        d["principal_id"] == str(target.id) and set(d["denied_capabilities"]) == {"ADMIN", "DELETE"}
-+        for d in resp_admin_deny.json()["deny_overrides"]
-+    )
-+
-+    resp_admin_revoke_deny = await admin_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "DENY"},
-+    )
-+    assert resp_admin_revoke_deny.status_code == 200
-+    assert not any(
-+        d["principal_id"] == str(target.id) for d in resp_admin_revoke_deny.json()["deny_overrides"]
-+    )
-+
-+    # 1d. inspect_access_manifest works for authorized callers
-+    admin_ctx = PrincipalContext(
-+        principal_id=admin.id,
-+        workspace_id=admin.workspace_id,
-+        token_scopes=("session",),
-+        aal_level=2,
-+    )
-+    inspected = await inspect_access_manifest(api_env.seed, admin_ctx, issue_id)
-+    assert inspected.canonical_key == "SEC-101"
-+
-+
-+@pytest.mark.asyncio
-+async def test_2_sec_rbac_001_share_escalation_and_deny_bypass_closed(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Case 2: Block SHARE->ADMIN/DELETE escalation, unheld cap grants, and DENY mutations."""
-+    s = await _seed_rbac_scenario(api_env, make_user, make_project)
-+    issue_id: uuid.UUID = s["issue_id"]
-+    share_user: SeededUser = s["share_user"]
-+    target: SeededUser = s["target"]
-+    admin: SeededUser = s["admin"]
-+
-+    # Admin installs an explicit DENY [VIEW] on target (simulating admin lockdown)
-+    admin_client = as_principal(admin, aal_level=2)
-+    r_deny = await admin_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "DENY", "capabilities": ["VIEW"]},
-+    )
-+    assert r_deny.status_code == 200
-+
-+    # Switch to AAL1 SHARE holder (holds VIEW | COMMENT | SHARE only)
-+    share_client = as_principal(share_user)
-+
-+    # 2a. Self-escalation exploit: SHARE -> VIEW, ADMIN, DELETE
-+    r_self_esc = await share_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(share_user.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW", "ADMIN", "DELETE"],
-+        },
-+    )
-+    assert r_self_esc.status_code == 403
-+    assert r_self_esc.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 2b. Single privileged capability grant (ADMIN only / DELETE only)
-+    for priv_cap in ("ADMIN", "DELETE"):
-+        r_priv = await share_client.post(
-+            f"/api/v1/objects/{issue_id}/access/entries",
-+            json={
-+                "principal_id": str(target.id),
-+                "effect": "ALLOW",
-+                "capabilities": [priv_cap],
-+            },
-+        )
-+        assert r_priv.status_code == 403
-+        assert r_priv.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 2c. Granting unheld capability (EDIT) -> rejected by (cap_mask & actor_caps) == cap_mask
-+    r_unheld = await share_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["EDIT"],
-+        },
-+    )
-+    assert r_unheld.status_code == 403
-+    assert r_unheld.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 2d. Even if a user holds DELETE + SHARE without ADMIN, granting DELETE is blocked
-+    deleter = await make_user("sec_deleter", workspace_role="WORKSPACE_GUEST")
-+    await add_acl_entry(
-+        api_env.seed,
-+        api_env.workspace_id,
-+        issue_id,
-+        deleter.id,
-+        effect="ALLOW",
-+        capability_mask=int(Capability.VIEW | Capability.SHARE | Capability.DELETE),
-+        created_by_id=admin.id,
-+    )
-+    await rebuild_era(api_env.seed, api_env.workspace_id)
-+    await api_env.seed.commit()
-+
-+    deleter_client = as_principal(deleter)
-+    r_del_no_admin = await deleter_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["DELETE"],
-+        },
-+    )
-+    assert r_del_no_admin.status_code == 403
-+    assert r_del_no_admin.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 2e. SHARE holder cannot grant a DENY entry (even for capabilities they hold like VIEW)
-+    r_grant_deny = await share_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(admin.id),
-+            "effect": "DENY",
-+            "capabilities": ["VIEW"],
-+        },
-+    )
-+    assert r_grant_deny.status_code == 403
-+    assert r_grant_deny.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 2f. SHARE holder cannot revoke an existing DENY entry
-+    r_revoke_deny = await share_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "DENY"},
-+    )
-+    assert r_revoke_deny.status_code == 403
-+    assert r_revoke_deny.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # Verify share_user did not escalate and target's DENY remains intact
-+    share_ctx = PrincipalContext(
-+        principal_id=share_user.id, workspace_id=share_user.workspace_id, token_scopes=("session",)
-+    )
-+    share_caps = await evaluate_capabilities(api_env.seed, share_ctx, issue_id)
-+    assert Capability.ADMIN not in share_caps
-+    assert Capability.DELETE not in share_caps
-+
-+    target_ctx = PrincipalContext(
-+        principal_id=target.id, workspace_id=target.workspace_id, token_scopes=("session",)
-+    )
-+    assert Capability.VIEW not in await evaluate_capabilities(api_env.seed, target_ctx, issue_id)
-+
-+
-+@pytest.mark.asyncio
-+async def test_2b_sec_rbac_001_principal_oracle_closed(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+) -> None:
-+    """Case 2b: _assert_admin_on_object runs before resolve_principal_id (zero 403/404 oracle)."""
-+    s = await _seed_rbac_scenario(api_env, make_user, make_project)
-+    issue_id: uuid.UUID = s["issue_id"]
 +    viewer: SeededUser = s["viewer"]
 +    outsider: SeededUser = s["outsider"]
-+    share_user: SeededUser = s["share_user"]
-+    target: SeededUser = s["target"]
-+
-+    viewer_ctx = PrincipalContext(
-+        principal_id=viewer.id, workspace_id=viewer.workspace_id, token_scopes=("session",)
+ 
+-    mock_session = AsyncMock()
+-    mock_session.get.return_value = mock_obj
+-    mock_session.execute.side_effect = [
+-        era_result,
+-        acl_result,
+-        MagicMock(),
+-        MagicMock(),
+-        MagicMock(),
+-        MagicMock(),
+-    ]
++    # (a) Project-role-bound AGENT, SERVICE_PRINCIPAL, and SCRIPT_EPHEMERAL (no direct ACL)
++    role_agent_std = await create_agent(
++        api_env.seed, api_env.workspace_id, "Role Agent Std", principal_type="AGENT"
 +    )
-+    outsider_ctx = PrincipalContext(
-+        principal_id=outsider.id, workspace_id=outsider.workspace_id, token_scopes=("session",)
++    role_agent_svc = await create_agent(
++        api_env.seed,
++        api_env.workspace_id,
++        "Role Agent Svc",
++        principal_type="SERVICE_PRINCIPAL",
 +    )
-+    share_ctx = PrincipalContext(
-+        principal_id=share_user.id, workspace_id=share_user.workspace_id, token_scopes=("session",)
++    role_agent_eph = await create_agent(
++        api_env.seed,
++        api_env.workspace_id,
++        "Role Agent Eph",
++        principal_type="SCRIPT_EPHEMERAL",
 +    )
-+
-+    existing_refs: list[str | uuid.UUID] = [f"@{target.handle}", target.id, str(target.id)]
-+    missing_refs: list[str | uuid.UUID] = [
-+        "@no_such_principal_xyz",
-+        uuid.uuid4(),
-+        str(uuid.uuid4()),
-+    ]
-+
-+    # 1. VIEW-only caller gets identical 403 INSUFFICIENT_PERMISSION for existing & missing targets
-+    for ref in [*existing_refs, *missing_refs]:
-+        with pytest.raises(ProblemException) as exc_g:
-+            await grant_acl_entry(
-+                api_env.seed, api_env.workspace_id, viewer_ctx, issue_id, ref, "ALLOW", ["VIEW"]
-+            )
-+        assert exc_g.value.status == 403
-+        assert exc_g.value.code == "INSUFFICIENT_PERMISSION"
-+
-+        with pytest.raises(ProblemException) as exc_r:
-+            await revoke_acl_entry(
-+                api_env.seed, api_env.workspace_id, viewer_ctx, issue_id, ref, "ALLOW"
-+            )
-+        assert exc_r.value.status == 403
-+        assert exc_r.value.code == "INSUFFICIENT_PERMISSION"
-+
-+    # 2. Outsider (no VIEW) gets identical 404 NOT_FOUND for existing & missing targets
-+    for ref in [*existing_refs, *missing_refs]:
-+        with pytest.raises(ProblemException) as exc_out_g:
-+            await grant_acl_entry(
-+                api_env.seed, api_env.workspace_id, outsider_ctx, issue_id, ref, "ALLOW", ["VIEW"]
-+            )
-+        assert exc_out_g.value.status == 404
-+
-+        with pytest.raises(ProblemException) as exc_out_r:
-+            await revoke_acl_entry(
-+                api_env.seed, api_env.workspace_id, outsider_ctx, issue_id, ref, "ALLOW"
-+            )
-+        assert exc_out_r.value.status == 404
-+
-+    # 3. SHARE holder attempting ADMIN/DELETE/DENY gets identical 403 regardless of principal
-+    for ref in [*existing_refs, *missing_refs]:
-+        with pytest.raises(ProblemException) as exc_sh_g:
-+            await grant_acl_entry(
-+                api_env.seed, api_env.workspace_id, share_ctx, issue_id, ref, "ALLOW", ["ADMIN"]
-+            )
-+        assert exc_sh_g.value.status == 403
-+        assert exc_sh_g.value.code == "INSUFFICIENT_CAPABILITY"
-+
-+        with pytest.raises(ProblemException) as exc_sh_r:
-+            await revoke_acl_entry(
-+                api_env.seed, api_env.workspace_id, share_ctx, issue_id, ref, "DENY"
-+            )
-+        assert exc_sh_r.value.status == 403
-+        assert exc_sh_r.value.code == "INSUFFICIENT_CAPABILITY"
-+
-+
-+@pytest.mark.asyncio
-+async def test_2c_sec_rbac_001_kill_switch_ephemeral_cross_ws_and_timing(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Case 2c: agent_kill_switch revokes SCRIPT_EPHEMERAL, cross-ws agents, and enforces 25ms."""
-+    s = await _seed_rbac_scenario(api_env, make_user, make_project)
-+    issue_id: uuid.UUID = s["issue_id"]
-+    share_user: SeededUser = s["share_user"]
-+    agent_std: uuid.UUID = s["agent_std"]
-+    agent_svc: uuid.UUID = s["agent_svc"]
-+    agent_eph: uuid.UUID = s["agent_eph"]
-+
-+    # Pre-check: SCRIPT_EPHEMERAL currently holds VIEW | EDIT
-+    eph_ctx = PrincipalContext(
-+        principal_id=agent_eph, workspace_id=api_env.workspace_id, token_scopes=("session",)
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        role_agent_std,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_id,
 +    )
-+    assert Capability.VIEW in await evaluate_capabilities(api_env.seed, eph_ctx, issue_id)
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        role_agent_svc,
++        role="VIEWER",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        role_agent_eph,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_id,
++    )
+ 
+-    caller_ctx = PrincipalContext(
+-        principal_id=caller_id, workspace_id=ws_id, token_scopes=("session",)
++    # (b) Second workspace active AGENT with global SERVER_ADMIN role binding
++    ws2_id = await create_workspace(api_env.seed, name="Foreign Workspace")
++    cross_ws_agent = await create_agent(
++        api_env.seed, ws2_id, "Foreign Server Admin Agent", principal_type="AGENT"
++    )
++    await add_role_binding(
++        api_env.seed,
++        ws2_id,
++        cross_ws_agent,
++        role="SERVER_ADMIN",
++        scope_type="server",
++        project_id=None,
+     )
+ 
+-    with (
+-        patch("kanban.api.v1.objects_access.resolve_object_ref", return_value=mock_obj),
+-        patch(
+-            "kanban.api.v1.objects_access.evaluate_capabilities",
+-            return_value=Capability.VIEW | Capability.SHARE,
+-        ),
+-        patch(
+-            "kanban.api.v1.objects_access.build_access_manifest",
+-            return_value=MagicMock(agents=[]),
+-        ),
+-        patch("kanban.api.v1.objects_access.timing_floor") as tf_mock,
++    await rebuild_era(api_env.seed, ws2_id)
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
 +
-+    # Invoke kill-switch via HTTP as SHARE holder and verify timing_floor >= 25ms
++    # Pre-check: cross-workspace SERVER_ADMIN agent materializes in ws1 ERA with allow_mask=255
++    pre_era = (
++        await api_env.seed.execute(
++            text(
++                "SELECT allow_mask, deny_mask, effective_mask "
++                "FROM effective_resource_access "
++                "WHERE object_id = :obj_id AND principal_id = :pid"
++            ),
++            {"obj_id": issue_id, "pid": cross_ws_agent},
++        )
++    ).one()
++    assert pre_era.allow_mask == 255
++    assert pre_era.deny_mask == 0
++    assert pre_era.effective_mask == 255
++
++    # Unauthorized callers (viewer / outsider) cannot invoke kill-switch over HTTP
++    r_viewer_kill = await as_principal(viewer).post(
++        f"/api/v1/objects/{issue_id}/access/agent-kill-switch"
++    )
++    assert r_viewer_kill.status_code == 403
++
++    r_outsider_kill = await as_principal(outsider).post(
++        f"/api/v1/objects/{issue_id}/access/agent-kill-switch"
++    )
++    assert r_outsider_kill.status_code == 404
++
++    # Invoke kill-switch over HTTP as non-admin Capability.SHARE caller under kanban_app RLS
 +    share_client = as_principal(share_user)
-+    t0 = time.perf_counter()
 +    resp_kill = await share_client.post(f"/api/v1/objects/{issue_id}/access/agent-kill-switch")
-+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
 +    assert resp_kill.status_code == 200
-+    assert elapsed_ms >= 20.0  # timing_floor(25.0) active
++    assert resp_kill.json()["agents"] == []
 +
-+    manifest = resp_kill.json()
-+    assert manifest["agents"] == []
-+
-+    # Verify DENY 255 entries exist for AGENT, SERVICE_PRINCIPAL, and SCRIPT_EPHEMERAL
-+    deny_rows = (
-+        (
++    # Verify DENY 255 persisted in resource_acl_entries and effective_mask == 0 in ERA
++    expected_killed = (role_agent_std, role_agent_svc, role_agent_eph, cross_ws_agent)
++    for pid in expected_killed:
++        deny_mask = (
 +            await api_env.seed.execute(
-+                select(ResourceAclEntry).where(
-+                    ResourceAclEntry.object_id == issue_id,
-+                    ResourceAclEntry.effect == "DENY",
-+                )
++                text(
++                    "SELECT capability_mask FROM resource_acl_entries "
++                    "WHERE object_id = :obj_id AND workspace_id = :ws_id "
++                    "AND principal_id = :pid AND effect = 'DENY'"
++                ),
++                {"obj_id": issue_id, "ws_id": api_env.workspace_id, "pid": pid},
 +            )
++        ).scalar_one()
++        assert deny_mask == 255
++
++        era_eff = (
++            await api_env.seed.execute(
++                text(
++                    "SELECT effective_mask FROM effective_resource_access "
++                    "WHERE object_id = :obj_id AND workspace_id = :ws_id AND principal_id = :pid"
++                ),
++                {"obj_id": issue_id, "ws_id": api_env.workspace_id, "pid": pid},
++            )
++        ).scalar_one()
++        assert era_eff == 0
++
++    for pid in (role_agent_std, role_agent_svc, role_agent_eph):
++        ctx = PrincipalContext(
++            principal_id=pid, workspace_id=api_env.workspace_id, token_scopes=("session",)
 +        )
-+        .scalars()
-+        .all()
++        assert await evaluate_capabilities(api_env.seed, ctx, issue_id) == Capability.NONE
++
++    cross_ctx = PrincipalContext(
++        principal_id=cross_ws_agent, workspace_id=ws2_id, token_scopes=("session",)
 +    )
-+    denied_pids = {row.principal_id for row in deny_rows if row.capability_mask == 255}
-+    assert {agent_std, agent_svc, agent_eph}.issubset(denied_pids)
-+
-+    # SCRIPT_EPHEMERAL now evaluates to Capability.NONE
-+    assert await evaluate_capabilities(api_env.seed, eph_ctx, issue_id) == Capability.NONE
-+
-+    # SHARE holder cannot undo the kill-switch DENY on SCRIPT_EPHEMERAL or AGENT
-+    r_undo = await share_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(agent_std), "effect": "DENY"},
-+    )
-+    assert r_undo.status_code == 403
-+    assert r_undo.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # Timing floor also holds on 404 failure path in agent_kill_switch
-+    t_404_0 = time.perf_counter()
-+    r_404 = await share_client.post(f"/api/v1/objects/{uuid.uuid4()}/access/agent-kill-switch")
-+    elapsed_404_ms = (time.perf_counter() - t_404_0) * 1000.0
-+    assert r_404.status_code == 404
-+    assert elapsed_404_ms >= 20.0
++    assert await evaluate_capabilities(api_env.seed, cross_ctx, issue_id) == Capability.NONE
 +
 +
 +@pytest.mark.asyncio
-+async def test_2d_kill_switch_includes_cross_workspace_agents_unit() -> None:
-+    """Case 2d: Verify agent_kill_switch queries cross-workspace agents without workspace filter."""
-+    ws_id = uuid.uuid4()
-+    obj_id = uuid.uuid4()
-+    caller_id = uuid.uuid4()
-+    cross_ws_agent_id = uuid.uuid4()
-+    direct_acl_agent_id = uuid.uuid4()
-+
-+    mock_obj = MagicMock(id=obj_id, workspace_id=ws_id, object_type="issue")
-+    era_result = MagicMock()
-+    era_result.scalars.return_value.all.return_value = [cross_ws_agent_id]
-+    acl_result = MagicMock()
-+    acl_result.scalars.return_value.all.return_value = [cross_ws_agent_id, direct_acl_agent_id]
-+
-+    mock_session = AsyncMock()
-+    mock_session.get.return_value = mock_obj
-+    mock_session.execute.side_effect = [
-+        era_result,
-+        acl_result,
-+        MagicMock(),
-+        MagicMock(),
-+        MagicMock(),
-+        MagicMock(),
-+    ]
-+
-+    caller_ctx = PrincipalContext(
-+        principal_id=caller_id, workspace_id=ws_id, token_scopes=("session",)
-+    )
-+
-+    with (
-+        patch("kanban.api.v1.objects_access.resolve_object_ref", return_value=mock_obj),
-+        patch(
-+            "kanban.api.v1.objects_access.evaluate_capabilities",
-+            return_value=Capability.VIEW | Capability.SHARE,
-+        ),
-+        patch(
-+            "kanban.api.v1.objects_access.build_access_manifest",
-+            return_value=MagicMock(agents=[]),
-+        ),
-+        patch("kanban.api.v1.objects_access.timing_floor") as tf_mock,
-+    ):
-+        tf_cm = AsyncMock()
-+        tf_mock.return_value = tf_cm
-+        await agent_kill_switch(str(obj_id), caller_ctx, mock_session)
-+
-+    tf_mock.assert_called_once_with(floor_ms=25.0)
-+
-+    # Confirm the ERA Principal query does not constrain Principal.workspace_id
-+    era_stmt = mock_session.execute.call_args_list[0].args[0]
-+    era_stmt_sql = str(era_stmt.compile(compile_kwargs={"literal_binds": True}))
-+    assert "principals.workspace_id" not in era_stmt_sql
-+    assert "SCRIPT_EPHEMERAL" in era_stmt_sql
-+
-+    # Both cross_ws_agent_id and direct_acl_agent_id received DENY 255 upserts
-+    upsert_params = [call.args[1]["agent_id"] for call in mock_session.execute.call_args_list[2:4]]
-+    assert upsert_params == [cross_ws_agent_id, direct_acl_agent_id]
-+
-+
-+@pytest.mark.asyncio
-+async def test_3_token_scope_and_mode_compatibility_parity(
++async def test_2e_share_cannot_overwrite_or_revoke_higher_privileged_allow(
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
 +    as_principal: Callable[..., httpx.AsyncClient],
 +) -> None:
-+    """Case 3: Scoped credentials (share, admin:write, admin:destructive) enforce exact ceilings."""
-+    s = await _seed_rbac_scenario(api_env, make_user, make_project)
-+    issue_id: uuid.UUID = s["issue_id"]
-+    admin: SeededUser = s["admin"]
-+    target: SeededUser = s["target"]
-+
-+    # 3a. Admin with "share" token scope only holds VIEW | SHARE -> cannot grant EDIT or ADMIN
-+    share_scoped_client = as_principal(admin, scopes=("share",))
-+    r_ok = await share_scoped_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
-+    )
-+    assert r_ok.status_code == 200
-+
-+    r_esc = await share_scoped_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(target.id), "effect": "ALLOW", "capabilities": ["EDIT"]},
-+    )
-+    assert r_esc.status_code == 403
-+    assert r_esc.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 3b. Admin with "admin:write" token scope (ALL & ~DELETE) can grant ADMIN and DENY, not DELETE
-+    write_scoped_client = as_principal(admin, scopes=("admin:write",))
-+    r_adm_ok = await write_scoped_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW", "ADMIN"],
-+        },
-+    )
-+    assert r_adm_ok.status_code == 200
-+
-+    r_del_blocked = await write_scoped_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["DELETE"],
-+        },
-+    )
-+    assert r_del_blocked.status_code == 403
-+    assert r_del_blocked.json()["code"] == "INSUFFICIENT_CAPABILITY"
-+
-+    # 3c. Admin with "admin:destructive" token scope can grant DELETE
-+    destr_client = as_principal(admin, scopes=("admin:destructive",))
-+    r_del_ok = await destr_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={
-+            "principal_id": str(target.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW", "DELETE"],
-+        },
-+    )
-+    assert r_del_ok.status_code == 200
-+
-+
-+@pytest.mark.asyncio
-+async def test_4_boundaries_rls_and_zero_partial_mutation(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Boundary limits, cross-tenant RLS isolation, and zero partial mutations on failure."""
++    """Case 2e: Prevent SHARE privilege-stripping of existing higher-privileged ALLOW entries."""
 +    s = await _seed_rbac_scenario(api_env, make_user, make_project)
 +    issue_id: uuid.UUID = s["issue_id"]
 +    admin: SeededUser = s["admin"]
 +    share_user: SeededUser = s["share_user"]
-+    agent_eph: uuid.UUID = s["agent_eph"]
++    target: SeededUser = s["target"]
++    unheld_target = await make_user("sec_unheld_target")
++    mutable_target = await make_user("sec_mutable_target")
 +
-+    # Snapshot initial ResourceAclEntry count for issue_id
-+    initial_count = (
-+        await api_env.seed.execute(
-+            text("SELECT count(*) FROM resource_acl_entries WHERE object_id = :oid"),
-+            {"oid": issue_id},
-+        )
-+    ).scalar_one()
-+
-+    # 4a. Failed escalation attempts produce zero mutations in resource_acl_entries
-+    share_client = as_principal(share_user)
-+    for bad_payload in (
-+        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["ADMIN"]},
-+        {"principal_id": str(admin.id), "effect": "DENY", "capabilities": ["VIEW"]},
-+        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": []},
-+        {"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["BOGUS"]},
-+        {
-+            "principal_id": str(share_user.id),
-+            "effect": "ALLOW",
-+            "capabilities": ["VIEW"] * 9,
-+        },
-+    ):
-+        resp = await share_client.post(
-+            f"/api/v1/objects/{issue_id}/access/entries", json=bad_payload
-+        )
-+        assert resp.status_code in (403, 422)
-+
-+    after_count = (
-+        await api_env.seed.execute(
-+            text("SELECT count(*) FROM resource_acl_entries WHERE object_id = :oid"),
-+            {"oid": issue_id},
-+        )
-+    ).scalar_one()
-+    assert after_count == initial_count
-+
-+    # 4b. SCRIPT_EPHEMERAL cannot be targeted directly by grant_acl_entry / revoke_acl_entry
-+    admin_ctx = PrincipalContext(
-+        principal_id=admin.id,
-+        workspace_id=admin.workspace_id,
-+        token_scopes=("session",),
-+        aal_level=2,
-+    )
-+    with pytest.raises(ProblemException) as exc_eph_g:
-+        await grant_acl_entry(
-+            api_env.seed, api_env.workspace_id, admin_ctx, issue_id, agent_eph, "ALLOW", ["VIEW"]
-+        )
-+    assert exc_eph_g.value.status == 404
-+
-+    with pytest.raises(ProblemException) as exc_eph_r:
-+        await revoke_acl_entry(
-+            api_env.seed, api_env.workspace_id, admin_ctx, issue_id, agent_eph, "ALLOW"
-+        )
-+    assert exc_eph_r.value.status == 404
-+
-+    # 4c. String UUID target that does not exist returns 404 for authorized admin
-+    with pytest.raises(ProblemException) as exc_missing_str:
-+        await grant_acl_entry(
-+            api_env.seed,
-+            api_env.workspace_id,
-+            admin_ctx,
-+            issue_id,
-+            str(uuid.uuid4()),
-+            "ALLOW",
-+            ["VIEW"],
-+        )
-+    assert exc_missing_str.value.status == 404
-+
-+    # 4d. HTTP DELETE with invalid effect returns 422
 +    admin_client = as_principal(admin, aal_level=2)
-+    r_bad_del = await admin_client.request(
++    for pid, caps in (
++        (target.id, ["VIEW", "ADMIN", "DELETE"]),
++        (unheld_target.id, ["VIEW", "EDIT"]),
++        (mutable_target.id, ["VIEW", "COMMENT"]),
++    ):
++        resp = await admin_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": str(pid), "effect": "ALLOW", "capabilities": caps},
++        )
++        assert resp.status_code == 200
++
++    share_client = as_principal(share_user)
++
++    # (c) SHARE cannot downgrade/overwrite or revoke ALLOW [VIEW, ADMIN, DELETE] or [VIEW, EDIT]
++    for protected_pid, expected_mask in (
++        (target.id, int(Capability.VIEW | Capability.ADMIN | Capability.DELETE)),
++        (unheld_target.id, int(Capability.VIEW | Capability.EDIT)),
+     ):
+-        tf_cm = AsyncMock()
+-        tf_mock.return_value = tf_cm
+-        await agent_kill_switch(str(obj_id), caller_ctx, mock_session)
++        r_down = await share_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={
++                "principal_id": str(protected_pid),
++                "effect": "ALLOW",
++                "capabilities": ["VIEW"],
++            },
++        )
++        assert r_down.status_code == 403
++        assert r_down.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        r_del = await share_client.request(
++            "DELETE",
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": str(protected_pid), "effect": "ALLOW"},
++        )
++        assert r_del.status_code == 403
++        assert r_del.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        actual_mask = (
++            await api_env.seed.execute(
++                text(
++                    "SELECT capability_mask FROM resource_acl_entries "
++                    "WHERE object_id = :obj_id AND principal_id = :pid AND effect = 'ALLOW'"
++                ),
++                {"obj_id": issue_id, "pid": protected_pid},
++            )
++        ).scalar_one()
++        assert actual_mask == expected_mask
++
++    # SHARE CAN overwrite and revoke entries strictly within its own capability mask
++    r_mut_ok = await share_client.post(
++        f"/api/v1/objects/{issue_id}/access/entries",
++        json={"principal_id": str(mutable_target.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
++    )
++    assert r_mut_ok.status_code == 200
++    r_mut_del = await share_client.request(
 +        "DELETE",
 +        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "BOGUS"},
++        json={"principal_id": str(mutable_target.id), "effect": "ALLOW"},
 +    )
-+    assert r_bad_del.status_code == 422
-+
-+    # 4e. Non-existent object on grant/revoke HTTP endpoints returns 404
-+    r_404_g = await admin_client.post(
-+        f"/api/v1/objects/{uuid.uuid4()}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
-+    )
-+    assert r_404_g.status_code == 404
-+
-+    r_404_r = await admin_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{uuid.uuid4()}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
-+    )
-+    assert r_404_r.status_code == 404
-+
-+    # 4f. Viewer (no SHARE/ADMIN) on grant/revoke HTTP endpoints returns 403
-+    viewer_client = as_principal(s["viewer"])
-+    r_403_r = await viewer_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
-+    )
-+    assert r_403_r.status_code == 403
-+
-+    # 4g. Outsider (no VIEW) on grant/revoke HTTP endpoints returns 404
-+    outsider_client = as_principal(s["outsider"])
-+    r_404_out_g = await outsider_client.post(
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "ALLOW", "capabilities": ["VIEW"]},
-+    )
-+    assert r_404_out_g.status_code == 404
-+
-+    r_404_out_r = await outsider_client.request(
-+        "DELETE",
-+        f"/api/v1/objects/{issue_id}/access/entries",
-+        json={"principal_id": str(share_user.id), "effect": "ALLOW"},
-+    )
-+    assert r_404_out_r.status_code == 404
-+    # Suppress unused import warning on add_role_binding if needed; kept for fixture parity
-+    assert callable(add_role_binding)
++    assert r_mut_del.status_code == 200
 +
 +
 +@pytest.mark.asyncio
-+async def test_4b_objects_access_branch_parity(
++async def test_2e2_http_principal_oracle_parity(
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
 +    as_principal: Callable[..., httpx.AsyncClient],
 +) -> None:
-+    """Cover direct-handler VIEW/not-found branches and principal search filters."""
++    """Case 2e2: HTTP-level principal-oracle parity under viewer, outsider, and share_user."""
 +    s = await _seed_rbac_scenario(api_env, make_user, make_project)
 +    issue_id: uuid.UUID = s["issue_id"]
-+    admin: SeededUser = s["admin"]
++    share_user: SeededUser = s["share_user"]
++    viewer: SeededUser = s["viewer"]
++    outsider: SeededUser = s["outsider"]
++    target: SeededUser = s["target"]
+ 
+-    tf_mock.assert_called_once_with(floor_ms=25.0)
++    existing_refs = [f"@{target.handle}", str(target.id)]
++    missing_refs = ["@no_such_principal_xyz", str(uuid.uuid4())]
+ 
+-    # Confirm the ERA Principal query does not constrain Principal.workspace_id
+-    era_stmt = mock_session.execute.call_args_list[0].args[0]
+-    era_stmt_sql = str(era_stmt.compile(compile_kwargs={"literal_binds": True}))
+-    assert "principals.workspace_id" not in era_stmt_sql
+-    assert "SCRIPT_EPHEMERAL" in era_stmt_sql
++    viewer_client = as_principal(viewer)
++    for ref in [*existing_refs, *missing_refs]:
++        rg = await viewer_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "ALLOW", "capabilities": ["VIEW"]},
++        )
++        assert rg.status_code == 403
++        assert rg.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        rr = await viewer_client.request(
++            "DELETE",
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "ALLOW"},
++        )
++        assert rr.status_code == 403
++        assert rr.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    outsider_client = as_principal(outsider)
++    for ref in [*existing_refs, *missing_refs]:
++        rg = await outsider_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "ALLOW", "capabilities": ["VIEW"]},
++        )
++        assert rg.status_code == 404
++        assert rg.json()["code"] == "NOT_FOUND"
++
++        rr = await outsider_client.request(
++            "DELETE",
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "ALLOW"},
++        )
++        assert rr.status_code == 404
++        assert rr.json()["code"] == "NOT_FOUND"
+ 
+-    # Both cross_ws_agent_id and direct_acl_agent_id received DENY 255 upserts
+-    upsert_params = [call.args[1]["agent_id"] for call in mock_session.execute.call_args_list[2:4]]
+-    assert upsert_params == [cross_ws_agent_id, direct_acl_agent_id]
++    share_client = as_principal(share_user)
++    for ref in [*existing_refs, *missing_refs]:
++        rg = await share_client.post(
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "ALLOW", "capabilities": ["ADMIN"]},
++        )
++        assert rg.status_code == 403
++        assert rg.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        rr = await share_client.request(
++            "DELETE",
++            f"/api/v1/objects/{issue_id}/access/entries",
++            json={"principal_id": ref, "effect": "DENY"},
++        )
++        assert rr.status_code == 403
++        assert rr.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++
++@pytest.mark.asyncio
++async def test_2f_kill_switch_rpc_and_guard_rls_invariants(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++) -> None:
++    """Verify kill-switch SECURITY DEFINER RPC gating and resource_acl_guard_biu invariants."""
++    s = await _seed_rbac_scenario(api_env, make_user, make_project)
++    issue_id: uuid.UUID = s["issue_id"]
++    share_user: SeededUser = s["share_user"]
++    viewer: SeededUser = s["viewer"]
 +    outsider: SeededUser = s["outsider"]
 +
-+    admin_ctx = PrincipalContext(
-+        principal_id=admin.id,
-+        workspace_id=admin.workspace_id,
-+        token_scopes=("session",),
-+        aal_level=2,
++    ws2_id = await create_workspace(api_env.seed, name="Guard Foreign WS")
++    ws2_user = await create_user(api_env.seed, ws2_id, handle="@ws2_user", display_name="WS2 User")
++    ws2_agent = await create_agent(api_env.seed, ws2_id, "WS2 Server Agent", principal_type="AGENT")
++    await add_role_binding(
++        api_env.seed,
++        ws2_id,
++        ws2_agent,
++        role="SERVER_ADMIN",
++        scope_type="server",
++        project_id=None,
 +    )
-+    outsider_ctx = PrincipalContext(
-+        principal_id=outsider.id,
-+        workspace_id=outsider.workspace_id,
-+        token_scopes=("session",),
-+        aal_level=1,
++    await add_role_binding(
++        api_env.seed,
++        ws2_id,
++        ws2_user,
++        role="WORKSPACE_ADMIN",
++        scope_type="workspace",
++        project_id=None,
 +    )
++    await rebuild_era(api_env.seed, ws2_id)
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
 +
-+    # 1. Direct handler calls where resolve_object_ref succeeds on seed but caller lacks VIEW
-+    with pytest.raises(ProblemException) as exc_g_view:
-+        await grant_object_acl_entry(
-+            str(issue_id),
-+            ObjectAclGrantRequest(
-+                principal_id=str(admin.id), effect="ALLOW", capabilities=["VIEW"]
++    # 1. Cross-workspace ALLOW for agent still fails with ACL_WORKSPACE_MISMATCH
++    sp_allow = await api_env.seed.begin_nested()
++    with pytest.raises(DBAPIError) as exc_allow:
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO resource_acl_entries ("
++                "  workspace_id, object_id, principal_id, effect, capability_mask"
++                ") VALUES (:ws_id, :obj_id, :pid, 'ALLOW', 1)"
 +            ),
-+            outsider_ctx,
-+            api_env.seed,
++            {"ws_id": api_env.workspace_id, "obj_id": issue_id, "pid": ws2_agent},
 +        )
-+    assert exc_g_view.value.status == 404
++    assert "ACL_WORKSPACE_MISMATCH" in str(exc_allow.value)
++    await sp_allow.rollback()
 +
-+    with pytest.raises(ProblemException) as exc_r_view:
-+        await revoke_object_acl_entry(
-+            str(issue_id),
-+            ObjectAclRevokeRequest(principal_id=str(admin.id), effect="ALLOW"),
-+            outsider_ctx,
-+            api_env.seed,
++    # 2. Cross-workspace DENY for USER (non-agent) still fails with ACL_WORKSPACE_MISMATCH
++    sp_user_deny = await api_env.seed.begin_nested()
++    with pytest.raises(DBAPIError) as exc_user_deny:
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO resource_acl_entries ("
++                "  workspace_id, object_id, principal_id, effect, capability_mask"
++                ") VALUES (:ws_id, :obj_id, :pid, 'DENY', 255)"
++            ),
++            {"ws_id": api_env.workspace_id, "obj_id": issue_id, "pid": ws2_user},
 +        )
-+    assert exc_r_view.value.status == 404
++    assert "ACL_WORKSPACE_MISMATCH" in str(exc_user_deny.value)
++    await sp_user_deny.rollback()
 +
-+    with pytest.raises(ProblemException) as exc_p_view:
-+        await list_object_acl_principals(str(issue_id), outsider_ctx, api_env.seed)
-+    assert exc_p_view.value.status == 404
-+
-+    # 2. agent_kill_switch when session.get(ObjectRecord, ...) returns None -> 404
-+    mock_obj = MagicMock(id=issue_id, workspace_id=api_env.workspace_id)
-+    mock_session = AsyncMock()
-+    mock_session.get.return_value = None
-+    with (
-+        patch("kanban.api.v1.objects_access.resolve_object_ref", return_value=mock_obj),
-+        patch("kanban.api.v1.objects_access.evaluate_capabilities", return_value=Capability.ALL),
-+        pytest.raises(ProblemException) as exc_missing_rec,
++    # 3. Direct RPC invocation under kanban_app role: unauthorized/foreign/unbound return 0 rows
++    rpc_sql = text("SELECT principal_id FROM list_active_object_agents_for_kill_switch(:oid)")
++    for ctx_ws, ctx_pid in (
++        (None, None),
++        (api_env.workspace_id, viewer.id),
++        (api_env.workspace_id, outsider.id),
++        (ws2_id, ws2_user),
 +    ):
-+        await agent_kill_switch(str(issue_id), admin_ctx, mock_session)
-+    assert exc_missing_rec.value.status == 404
++        sp_rpc = await api_env.seed.begin_nested()
++        await api_env.seed.execute(text("SET LOCAL ROLE kanban_app"))
++        await api_env.seed.execute(
++            text("SELECT set_config('app.workspace_id', :ws, true)"),
++            {"ws": str(ctx_ws) if ctx_ws is not None else ""},
++        )
++        await api_env.seed.execute(
++            text("SELECT set_config('app.principal_id', :pid, true)"),
++            {"pid": str(ctx_pid) if ctx_pid is not None else ""},
++        )
++        rows = (await api_env.seed.execute(rpc_sql, {"oid": issue_id})).scalars().all()
++        assert rows == []
++        await sp_rpc.rollback()
 +
-+    # 3. list_object_acl_principals HTTP branches: 404, 403, type=ALL, empty q
-+    admin_client = as_principal(admin, aal_level=2)
-+    r_p_404 = await admin_client.get(f"/api/v1/objects/{uuid.uuid4()}/access/principals")
-+    assert r_p_404.status_code == 404
-+
-+    viewer_client = as_principal(s["viewer"])
-+    r_p_403 = await viewer_client.get(f"/api/v1/objects/{issue_id}/access/principals")
-+    assert r_p_403.status_code == 403
-+
-+    admin_client = as_principal(admin, aal_level=2)
-+    r_p_all = await admin_client.get(f"/api/v1/objects/{issue_id}/access/principals?type=ALL&q=")
-+    assert r_p_all.status_code == 200
-+    assert len(r_p_all.json()) >= 1
++    # 4. Authorized SHARE caller under kanban_app resolves both same-ws and cross-ws agents
++    sp_share = await api_env.seed.begin_nested()
++    await api_env.seed.execute(text("SET LOCAL ROLE kanban_app"))
++    await api_env.seed.execute(
++        text("SELECT set_config('app.workspace_id', :ws, true)"),
++        {"ws": str(api_env.workspace_id)},
++    )
++    await api_env.seed.execute(
++        text("SELECT set_config('app.principal_id', :pid, true)"),
++        {"pid": str(share_user.id)},
++    )
++    share_rows = set((await api_env.seed.execute(rpc_sql, {"oid": issue_id})).scalars().all())
++    assert {s["agent_std"], s["agent_svc"], s["agent_eph"], ws2_agent}.issubset(share_rows)
++    await sp_share.rollback()
+ 
+ 
+ @pytest.mark.asyncio
+@@ -745,8 +1084,6 @@ async def test_4_boundaries_rls_and_zero_partial_mutation(
+         json={"principal_id": str(share_user.id), "effect": "ALLOW"},
+     )
+     assert r_404_out_r.status_code == 404
+-    # Suppress unused import warning on add_role_binding if needed; kept for fixture parity
+-    assert callable(add_role_binding)
+ 
+ 
+ @pytest.mark.asyncio

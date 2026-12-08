@@ -12,13 +12,21 @@ Covers all 4 mandatory test categories under non-superuser kanban_app with FORCE
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from database.rls.context import RLSContext, bind_rls_context
+from database.migrations.versions import p6_38_rls_credential_boundary_gucs
+from database.rls.context import (
+    RLSContext,
+    RLSContextError,
+    bind_rls_context,
+    bind_rls_context_sync,
+)
 from database.tests.test_p1_14_rls_policies import (
     _create_issue,
     _create_project,
@@ -782,3 +790,142 @@ async def test_04_boundary_limits_and_savepoint_rollback(app_session: AsyncSessi
         )
         is True
     )
+
+    # 4e. Empty frozenset() ('NONE' deny-all sentinel) fails closed without 22P02 cast error
+    ctx_empty_projs = RLSContext(
+        principal_id=ids["server_admin"],
+        workspace_id=ids["ws_a"],
+        credential_workspaces=frozenset({ids["ws_a"]}),
+        credential_projects=frozenset(),
+        credential_capability_mask=_CAP_ALL,
+    )
+    await bind_rls_context(app_session, ctx_empty_projs)
+    assert (
+        await app_session.scalar(text("SELECT current_setting('app.credential_projects', true)"))
+        == "NONE"
+    )
+    assert await app_session.scalar(text("SELECT app_credential_projects()")) == []
+    assert (
+        await app_session.scalar(
+            text("SELECT app_principal_has_role(:p1, ARRAY['SERVER_ADMIN'])"),
+            {"p1": ids["proj_1"]},
+        )
+        is False
+    )
+    assert (
+        await app_session.scalar(
+            text("SELECT app_has_object_capability(:obj, 1)"),
+            {"obj": ids["p1_doc_id"]},
+        )
+        is False
+    )
+
+    ctx_empty_ws = RLSContext(
+        principal_id=ids["server_admin"],
+        workspace_id=ids["ws_a"],
+        credential_workspaces=frozenset(),
+        credential_capability_mask=_CAP_ALL,
+    )
+    await bind_rls_context(app_session, ctx_empty_ws)
+    assert (
+        await app_session.scalar(text("SELECT current_setting('app.credential_workspaces', true)"))
+        == "NONE"
+    )
+    assert await app_session.scalar(text("SELECT app_credential_workspaces()")) == []
+    assert await app_session.scalar(text("SELECT app_current_workspace_id()")) is None
+    assert (
+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
+        is False
+    )
+    assert (
+        await app_session.scalar(
+            text("SELECT app_has_object_capability(:obj, 1)"),
+            {"obj": ids["ws_doc_id"]},
+        )
+        is False
+    )
+
+
+def test_05_rls_context_validation_sync_bind_and_migration_entrypoints() -> None:
+    """Case 5: Exercise RLSContext validation/normalization branches and p6_38 entrypoints."""
+    p_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    proj_id = uuid.uuid4()
+
+    with pytest.raises(ValueError, match="Invalid aal_level"):
+        RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=3)  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="Token scopes must be an iterable"):
+        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=123)  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="Token scope must be a string"):
+        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=[123])  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="Invalid token scope"):
+        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=("bad,scope",))
+
+    cb_allow = SimpleNamespace(
+        scope_tier="project",
+        workspace_allowlist=frozenset({ws_id}),
+        project_allowlist=frozenset({proj_id}),
+        capability_mask=64,
+    )
+    ctx_from_cb = RLSContext(
+        principal_id=p_id,
+        workspace_id=ws_id,
+        token_scopes=["agent:read"],  # type: ignore[arg-type]
+        user_access_hash=b"\xab\xcd",
+        read_only=True,
+        credential_boundary=cb_allow,
+    )
+    assert ctx_from_cb.token_scopes == ("agent:read",)
+    assert ctx_from_cb.credential_workspaces == (ws_id,)
+    assert ctx_from_cb.credential_projects == (proj_id,)
+    assert ctx_from_cb.credential_capability_mask == 64
+
+    cb_deny = SimpleNamespace(
+        scope_tier="project",
+        workspace_allowlist=frozenset(),
+        project_allowlist=frozenset(),
+        capability_mask=0,
+    )
+    ctx_deny = RLSContext(
+        principal_id=p_id,
+        workspace_id=ws_id,
+        user_access_hash="deadbeef",
+        credential_boundary=cb_deny,
+    )
+    sync_conn = MagicMock()
+    bind_rls_context_sync(sync_conn, ctx_from_cb)
+    bind_rls_context_sync(sync_conn, ctx_deny)
+    assert sync_conn.execute.call_count == 3
+
+    with patch.object(p6_38_rls_credential_boundary_gucs, "execute_sql_file") as mock_exec:
+        p6_38_rls_credential_boundary_gucs.upgrade()
+        p6_38_rls_credential_boundary_gucs.downgrade()
+    assert [c.args[0] for c in mock_exec.call_args_list] == [
+        "p6_38_rls_credential_boundary_gucs.up.sql",
+        "p6_38_rls_credential_boundary_gucs.down.sql",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_06_bind_rls_context_requires_transaction_and_read_only(
+    app_session: AsyncSession,
+) -> None:
+    """Case 6: Verify bind_rls_context raises outside tx and sets READ ONLY when requested."""
+    fake_session = MagicMock()
+    fake_session.in_transaction.return_value = False
+    ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=True)
+    with pytest.raises(RLSContextError, match="requires an active transaction"):
+        await bind_rls_context(fake_session, ctx)
+
+    ids = await _seed_multi_ws_fixture(app_session)
+    ro_ctx = RLSContext(
+        principal_id=ids["server_admin"],
+        workspace_id=ids["ws_a"],
+        read_only=True,
+    )
+    async with app_session.begin_nested():
+        await bind_rls_context(app_session, ro_ctx)
+        assert app_session.info["rls_bound"] is True

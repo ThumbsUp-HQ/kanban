@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import extract_issue_sequence
 from mcp.surfaces.agent.read_ticket import _format_assignees
 
@@ -153,9 +154,10 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0915
     else:
         payload["use_workpad"] = True
 
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier", allow_slash=False)
     resp_data = await active_client.request(
         "POST",
-        f"/api/v1/issues/{identifier}/begin-work",
+        f"/api/v1/issues/{encoded_identifier}/begin-work",
         json_data=payload,
         subject_token=subject_token,
         mcp_session_id=session_id,

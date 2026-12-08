@@ -126,6 +126,14 @@ def _read_proc_file(path: Path) -> str:
     return ""
 
 
+def _safe_path_exists(path: Path) -> bool:
+    """Return True if path exists and is stat-accessible; return False on EACCES/OSError."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _collect_targets_to_audit(
     settings: Settings | None,
     *,
@@ -163,7 +171,7 @@ def _collect_targets_to_audit(
     if (
         is_standalone
         or keyring_explicit
-        or (check_host_fs and keyring_path.exists())
+        or (check_host_fs and _safe_path_exists(keyring_path))
         or _is_tmp_path(str(keyring_path))
     ):
         targets.append(("STOR-06", keyring_path))

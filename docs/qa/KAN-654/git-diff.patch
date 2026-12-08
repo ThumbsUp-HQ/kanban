@@ -1,1500 +1,280 @@
-diff --git a/kanban/tests/auth/test_admin_auth_cards_access.py b/kanban/tests/auth/test_admin_auth_cards_access.py
-index 0b06b14f..0acefab7 100644
---- a/kanban/tests/auth/test_admin_auth_cards_access.py
-+++ b/kanban/tests/auth/test_admin_auth_cards_access.py
-@@ -642,8 +642,9 @@ async def test_credential_projects_boundary_blocks_server_admin(
-     )
-     assert res_blocked.scalar_one() is False
+diff --git a/database/rls/context.py b/database/rls/context.py
+index 0b2ca180..58e1ff70 100644
+--- a/database/rls/context.py
++++ b/database/rls/context.py
+@@ -6,7 +6,7 @@ from __future__ import annotations
  
--    # 3. Server/Global check without project (p_project_id IS NULL): passes
-+    # 3. Server/Global check without project (p_project_id IS NULL):
-+    #    fails closed under project-scoped credential (KAN-654 / SEC-DBRLS-001)
-     res_null = await db_session.execute(
-         text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+ import re
+ import uuid
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Any, Literal
+ 
+ from sqlalchemy import text
+@@ -54,6 +54,8 @@ class RLSContext:
+     credential_projects: tuple[uuid.UUID, ...] | frozenset[uuid.UUID] = ()
+     credential_capability_mask: int | None = None
+     credential_boundary: Any = None
++    _deny_all_workspaces: bool = field(default=False, init=False, repr=False, compare=False)
++    _deny_all_projects: bool = field(default=False, init=False, repr=False, compare=False)
+ 
+     def _validate_aal_and_scopes(self) -> None:
+         if self.aal_level not in (1, 2):
+@@ -78,19 +80,35 @@ class RLSContext:
+                 raise ValueError(msg)
+ 
+     def _normalize_credential_boundary(self) -> None:
++        raw_ws = self.credential_workspaces
++        raw_proj = self.credential_projects
++        deny_all_ws = isinstance(raw_ws, (set, frozenset)) and len(raw_ws) == 0
++        deny_all_proj = isinstance(raw_proj, (set, frozenset)) and len(raw_proj) == 0
++
+         cb = self.credential_boundary
+         if cb is not None:
++            raw_tier = getattr(cb, "scope_tier", "workspace")
++            scope_tier = raw_tier if isinstance(raw_tier, str) else "workspace"
+             if not self.credential_workspaces and hasattr(cb, "workspace_allowlist"):
+                 ws_allow = cb.workspace_allowlist
+                 if ws_allow:
+                     object.__setattr__(self, "credential_workspaces", tuple(ws_allow))
++                    deny_all_ws = False
++                elif ws_allow is not None and scope_tier != "global":
++                    deny_all_ws = True
+             if not self.credential_projects and hasattr(cb, "project_allowlist"):
+                 proj_allow = cb.project_allowlist
+                 if proj_allow:
+                     object.__setattr__(self, "credential_projects", tuple(proj_allow))
++                    deny_all_proj = False
++                elif proj_allow is not None and scope_tier == "project":
++                    deny_all_proj = True
+             if self.credential_capability_mask is None and hasattr(cb, "capability_mask"):
+                 object.__setattr__(self, "credential_capability_mask", cb.capability_mask)
+ 
++        object.__setattr__(self, "_deny_all_workspaces", deny_all_ws)
++        object.__setattr__(self, "_deny_all_projects", deny_all_proj)
++
+         ws_tuple: tuple[uuid.UUID, ...] = tuple(
+             w if isinstance(w, uuid.UUID) else uuid.UUID(str(w))  # type: ignore[redundant-expr]
+             for w in (self.credential_workspaces or ())
+@@ -124,10 +142,19 @@ def _build_rls_bind_stmt_and_params(ctx: RLSContext) -> tuple[Any, dict[str, Any
+         else:
+             user_hash_val = str(ctx.user_access_hash)
+ 
+-    ws_list = (
+-        ",".join(str(w) for w in ctx.credential_workspaces) if ctx.credential_workspaces else ""
+-    )
+-    proj_list = ",".join(str(p) for p in ctx.credential_projects) if ctx.credential_projects else ""
++    if ctx._deny_all_workspaces:  # noqa: SLF001
++        ws_list = "NONE"
++    elif ctx.credential_workspaces:
++        ws_list = ",".join(str(w) for w in ctx.credential_workspaces)
++    else:
++        ws_list = ""
++
++    if ctx._deny_all_projects:  # noqa: SLF001
++        proj_list = "NONE"
++    elif ctx.credential_projects:
++        proj_list = ",".join(str(p) for p in ctx.credential_projects)
++    else:
++        proj_list = ""
+     cap_mask_str = (
+         str(ctx.credential_capability_mask) if ctx.credential_capability_mask is not None else ""
      )
--    assert res_null.scalar_one() is True
-+    assert res_null.scalar_one() is False
-diff --git a/database/migrations/sql/p6_38_rls_credential_boundary_gucs.up.sql b/database/migrations/sql/p6_38_rls_credential_boundary_gucs.up.sql
-new file mode 100644
-index 00000000..5bef8444
---- /dev/null
-+++ b/database/migrations/sql/p6_38_rls_credential_boundary_gucs.up.sql
-@@ -0,0 +1,276 @@
-+-- Copyright 2026 Kanban Platform Contributors
-+-- Apache-2.0 License. See LICENSE for details.
-+
-+-- KAN-654 (SEC-DBRLS-001): Enforce CredentialBoundary GUCs in app_principal_has_role
-+-- and fail closed on NULL project_id objects under app.credential_projects in app_has_object_capability.
-+
-+-- 1. Harden app_principal_has_role against CredentialBoundary GUC bypasses
-+CREATE OR REPLACE FUNCTION app_principal_has_role(p_project_id uuid, p_roles text[])
-+RETURNS boolean
-+LANGUAGE plpgsql
-+STABLE SECURITY DEFINER
-+SET search_path = pg_catalog, public
-+AS $$
-+DECLARE
-+    v_principal_id uuid;
-+    v_pset uuid[];
-+    v_ws uuid;
-+    v_cred_projs_str text;
-+    v_cred_ws_str text;
-+    v_eph_proj_str text;
-+    v_cred_mask_str text;
-+    v_cred_mask integer;
-+    v_agent_id_str text;
-+    v_agent_id uuid;
-+    v_agent_pset uuid[];
-+    v_effective_roles text[];
-+    v_human_has_role boolean := FALSE;
-+BEGIN
-+    IF p_roles IS NULL OR cardinality(p_roles) = 0 THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    -- (a) Ephemeral project tokens / public share viewers are strictly confined & read-only:
-+    --     reject all admin/role checks before any SERVER_ADMIN fast-path.
-+    v_eph_proj_str := NULLIF(current_setting('app.ephemeral_project_id', true), '');
-+    IF v_eph_proj_str IS NOT NULL THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    -- (b) Reject if app.credential_workspaces is set and app_current_workspace_id() is NULL
-+    --     (i.e. target workspace is unset or outside the credential workspace allowlist).
-+    v_ws := app_current_workspace_id();
-+    v_cred_ws_str := NULLIF(current_setting('app.credential_workspaces', true), '');
-+    IF v_cred_ws_str IS NOT NULL AND v_ws IS NULL THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    -- (c) Enforce app.credential_projects allowlist: reject when p_project_id is NULL
-+    --     or outside the allowed project list.
-+    v_cred_projs_str := NULLIF(current_setting('app.credential_projects', true), '');
-+    IF v_cred_projs_str IS NOT NULL THEN
-+        IF p_project_id IS NULL THEN
-+            RETURN FALSE;
-+        END IF;
-+        IF NOT (p_project_id = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    -- (d) Enforce app.credential_capability_mask: zero mask rejects; missing ADMIN (64)
-+    --     bit strips administrative roles (SERVER_ADMIN, WORKSPACE_ADMIN, PROJECT_ADMIN).
-+    v_effective_roles := p_roles;
-+    v_cred_mask_str := NULLIF(current_setting('app.credential_capability_mask', true), '');
-+    IF v_cred_mask_str IS NOT NULL THEN
-+        v_cred_mask := v_cred_mask_str::integer;
-+        IF v_cred_mask <= 0 THEN
-+            RETURN FALSE;
-+        END IF;
-+        IF (v_cred_mask & 64) <> 64 THEN
-+            SELECT COALESCE(array_agg(r), '{}'::text[])
-+            INTO v_effective_roles
-+            FROM unnest(p_roles) AS r
-+            WHERE r NOT IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN');
-+            IF cardinality(v_effective_roles) = 0 THEN
-+                RETURN FALSE;
-+            END IF;
-+        END IF;
-+    END IF;
-+
-+    -- (e) SERVER_ADMIN resolution (cross-workspace when credential_workspaces is unset or matches v_ws)
-+    IF 'SERVER_ADMIN' = ANY (v_effective_roles) THEN
-+        v_principal_id := NULLIF(current_setting('app.principal_id', true), '')::uuid;
-+        IF v_principal_id IS NOT NULL THEN
-+            IF EXISTS (
-+                SELECT 1
-+                FROM principals p
-+                JOIN (
-+                    SELECT v_principal_id AS pid
-+                    UNION ALL
-+                    SELECT pgc.ancestor_group_id AS pid
-+                    FROM principal_group_closure pgc
-+                    JOIN principals gp ON gp.id = pgc.ancestor_group_id AND gp.status = 'ACTIVE'
-+                    WHERE pgc.member_id = v_principal_id
-+                ) eff ON true
-+                JOIN role_bindings rb ON rb.principal_id = eff.pid
-+                WHERE p.id = v_principal_id
-+                  AND p.status = 'ACTIVE'
-+                  AND rb.role::text = 'SERVER_ADMIN'
-+                  AND rb.scope_type = 'server'
-+            ) THEN
-+                v_human_has_role := TRUE;
-+            END IF;
-+        END IF;
-+    END IF;
-+
-+    -- (f) Non-SERVER_ADMIN role resolution within app_current_workspace_id()
-+    IF NOT v_human_has_role THEN
-+        v_pset := app_effective_principal_set();
-+        IF cardinality(v_pset) = 0 OR v_ws IS NULL THEN
-+            RETURN FALSE;
-+        END IF;
-+
-+        SELECT EXISTS (
-+            SELECT 1
-+            FROM role_bindings rb
-+            WHERE rb.principal_id = ANY (v_pset)
-+              AND rb.workspace_id = v_ws
-+              AND rb.role::text = ANY (v_effective_roles)
-+              AND (
-+                  rb.scope_type = 'workspace'
-+                  OR (rb.scope_type = 'project' AND rb.project_id = p_project_id AND p_project_id IS NOT NULL)
-+              )
-+        ) INTO v_human_has_role;
-+
-+        IF NOT v_human_has_role THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    -- (g) Enforce app.agent_principal_id OBO intersection when delegated agent is active
-+    v_agent_id_str := NULLIF(current_setting('app.agent_principal_id', true), '');
-+    IF v_agent_id_str IS NOT NULL THEN
-+        IF v_ws IS NULL THEN
-+            RETURN FALSE;
-+        END IF;
-+        v_agent_id := v_agent_id_str::uuid;
-+        v_agent_pset := app_effective_principal_set_for(v_agent_id);
-+        IF cardinality(v_agent_pset) = 0 THEN
-+            RETURN FALSE;
-+        END IF;
-+
-+        RETURN EXISTS (
-+            SELECT 1
-+            FROM role_bindings rb
-+            WHERE rb.principal_id = ANY (v_agent_pset)
-+              AND rb.role::text = ANY (v_effective_roles)
-+              AND (
-+                  (rb.role::text = 'SERVER_ADMIN' AND rb.scope_type = 'server')
-+                  OR (
-+                      rb.workspace_id = v_ws
-+                      AND (
-+                          rb.scope_type = 'workspace'
-+                          OR (rb.scope_type = 'project' AND rb.project_id = p_project_id AND p_project_id IS NOT NULL)
-+                      )
-+                  )
-+              )
-+        );
-+    END IF;
-+
-+    RETURN TRUE;
-+END;
-+$$;
-+
-+GRANT EXECUTE ON FUNCTION app_principal_has_role(uuid, text[]) TO kanban_app, app_rls_reader, kanban_migrator;
-+
-+-- 2. Harden app_has_object_capability to fail closed on project_id IS NULL under app.credential_projects
-+CREATE OR REPLACE FUNCTION app_has_object_capability(p_object_id uuid, p_mask integer)
-+RETURNS boolean
-+LANGUAGE plpgsql
-+STABLE PARALLEL SAFE SECURITY DEFINER
-+SET search_path = pg_catalog, public
-+AS $$
-+DECLARE
-+    v_human_pset uuid[];
-+    v_agent_pset uuid[];
-+    v_agent_id_str text;
-+    v_eph_proj text;
-+    v_obj_proj uuid;
-+    v_obj_type text;
-+    v_cred_mask_str text;
-+    v_cred_mask integer;
-+    v_cred_projs_str text;
-+    v_cur_ws uuid;
-+BEGIN
-+    -- 1. Capability mask check when app.credential_capability_mask is set
-+    v_cred_mask_str := NULLIF(current_setting('app.credential_capability_mask', true), '');
-+    IF v_cred_mask_str IS NOT NULL THEN
-+        v_cred_mask := v_cred_mask_str::integer;
-+        IF (v_cred_mask & p_mask) <> p_mask THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    -- 2. Workspace check (fail closed if app_current_workspace_id() is null or outside credential_workspaces)
-+    v_cur_ws := app_current_workspace_id();
-+    IF v_cur_ws IS NULL THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    -- 3. Ephemeral project pin check when app.ephemeral_project_id is set
-+    v_eph_proj := NULLIF(current_setting('app.ephemeral_project_id', true), '');
-+    IF v_eph_proj IS NOT NULL THEN
-+        SELECT project_id, object_type::text INTO v_obj_proj, v_obj_type FROM objects WHERE id = p_object_id;
-+        IF NOT FOUND THEN
-+            RETURN FALSE;
-+        END IF;
-+        IF v_obj_type = 'project' THEN
-+            IF p_object_id <> v_eph_proj::uuid THEN
-+                RETURN FALSE;
-+            END IF;
-+        ELSIF v_obj_proj IS NULL OR v_obj_proj <> v_eph_proj::uuid THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    -- 4. Credential project allowlist check when app.credential_projects is set
-+    --    Fail closed when v_obj_proj IS NULL (workspace-level objects like docs, stickies, views, users)
-+    v_cred_projs_str := NULLIF(current_setting('app.credential_projects', true), '');
-+    IF v_cred_projs_str IS NOT NULL THEN
-+        IF v_obj_proj IS NULL AND v_obj_type IS NULL THEN
-+            SELECT project_id, object_type::text INTO v_obj_proj, v_obj_type FROM objects WHERE id = p_object_id;
-+            IF NOT FOUND THEN
-+                RETURN FALSE;
-+            END IF;
-+        END IF;
-+        IF v_obj_type = 'project' THEN
-+            IF NOT (p_object_id = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+                RETURN FALSE;
-+            END IF;
-+        ELSIF v_obj_proj IS NULL OR NOT (v_obj_proj = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    -- 5. Human principal capability check
-+    v_human_pset := app_effective_principal_set();
-+    IF cardinality(v_human_pset) = 0 THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    IF NOT EXISTS (
-+        SELECT 1 FROM effective_resource_access era
-+        WHERE era.object_id = p_object_id
-+          AND era.workspace_id = v_cur_ws
-+          AND era.principal_id = ANY (v_human_pset)
-+          AND (era.allow_mask & p_mask) = p_mask
-+          AND (era.deny_mask  & p_mask) = 0
-+    ) THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    -- 6. Agent capability check (OBO intersection) when app.agent_principal_id is set
-+    v_agent_id_str := NULLIF(current_setting('app.agent_principal_id', true), '');
-+    IF v_agent_id_str IS NOT NULL THEN
-+        v_agent_pset := app_effective_principal_set_for(v_agent_id_str::uuid);
-+        IF cardinality(v_agent_pset) = 0 THEN
-+            RETURN FALSE;
-+        END IF;
-+
-+        IF NOT EXISTS (
-+            SELECT 1 FROM effective_resource_access era
-+            WHERE era.object_id = p_object_id
-+              AND era.workspace_id = v_cur_ws
-+              AND era.principal_id = ANY (v_agent_pset)
-+              AND (era.allow_mask & p_mask) = p_mask
-+              AND (era.deny_mask  & p_mask) = 0
-+        ) THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    RETURN TRUE;
-+END;
-+$$;
-+
-+GRANT EXECUTE ON FUNCTION app_has_object_capability(uuid, integer) TO kanban_app, app_rls_reader, kanban_migrator;
-diff --git a/database/migrations/sql/p6_38_rls_credential_boundary_gucs.down.sql b/database/migrations/sql/p6_38_rls_credential_boundary_gucs.down.sql
-new file mode 100644
-index 00000000..09f8048b
---- /dev/null
-+++ b/database/migrations/sql/p6_38_rls_credential_boundary_gucs.down.sql
-@@ -0,0 +1,182 @@
-+-- Copyright 2026 Kanban Platform Contributors
-+-- Apache-2.0 License. See LICENSE for details.
-+
-+-- Revert app_principal_has_role to p6_19 definition
-+CREATE OR REPLACE FUNCTION app_principal_has_role(p_project_id uuid, p_roles text[])
-+RETURNS boolean
-+LANGUAGE plpgsql
-+STABLE SECURITY DEFINER
-+SET search_path = pg_catalog, public
-+AS $$
-+DECLARE
-+    v_principal_id uuid;
-+    v_pset uuid[];
-+    v_ws uuid;
-+    v_cred_projs_str text;
-+BEGIN
-+    IF p_project_id IS NOT NULL THEN
-+        v_cred_projs_str := NULLIF(current_setting('app.credential_projects', true), '');
-+        IF v_cred_projs_str IS NOT NULL THEN
-+            IF NOT (p_project_id = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+                RETURN FALSE;
-+            END IF;
-+        END IF;
-+    END IF;
-+
-+    IF 'SERVER_ADMIN' = ANY (p_roles) THEN
-+        v_principal_id := NULLIF(current_setting('app.principal_id', true), '')::uuid;
-+        IF v_principal_id IS NOT NULL THEN
-+            IF EXISTS (
-+                SELECT 1
-+                FROM principals p
-+                JOIN (
-+                    SELECT v_principal_id AS pid
-+                    UNION ALL
-+                    SELECT pgc.ancestor_group_id AS pid
-+                    FROM principal_group_closure pgc
-+                    JOIN principals gp ON gp.id = pgc.ancestor_group_id AND gp.status = 'ACTIVE'
-+                    WHERE pgc.member_id = v_principal_id
-+                ) eff ON true
-+                JOIN role_bindings rb ON rb.principal_id = eff.pid
-+                WHERE p.id = v_principal_id
-+                  AND p.status = 'ACTIVE'
-+                  AND rb.role::text = 'SERVER_ADMIN'
-+                  AND rb.scope_type = 'server'
-+            ) THEN
-+                RETURN TRUE;
-+            END IF;
-+        END IF;
-+    END IF;
-+
-+    v_pset := app_effective_principal_set();
-+    IF cardinality(v_pset) = 0 THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    v_ws := app_current_workspace_id();
-+    IF v_ws IS NULL THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    RETURN EXISTS (
-+        SELECT 1
-+        FROM role_bindings rb
-+        WHERE rb.principal_id = ANY (v_pset)
-+          AND rb.workspace_id = v_ws
-+          AND rb.role::text = ANY (p_roles)
-+          AND (
-+              rb.scope_type = 'workspace'
-+              OR (rb.scope_type = 'project' AND rb.project_id = p_project_id AND p_project_id IS NOT NULL)
-+          )
-+    );
-+END;
-+$$;
-+
-+GRANT EXECUTE ON FUNCTION app_principal_has_role(uuid, text[]) TO kanban_app, app_rls_reader, kanban_migrator;
-+
-+-- Revert app_has_object_capability to p6_04 definition
-+CREATE OR REPLACE FUNCTION app_has_object_capability(p_object_id uuid, p_mask integer)
-+RETURNS boolean
-+LANGUAGE plpgsql
-+STABLE PARALLEL SAFE SECURITY DEFINER
-+SET search_path = pg_catalog, public
-+AS $$
-+DECLARE
-+    v_human_pset uuid[];
-+    v_agent_pset uuid[];
-+    v_agent_id_str text;
-+    v_eph_proj text;
-+    v_obj_proj uuid;
-+    v_obj_type text;
-+    v_cred_mask_str text;
-+    v_cred_mask integer;
-+    v_cred_projs_str text;
-+    v_cur_ws uuid;
-+BEGIN
-+    v_cred_mask_str := NULLIF(current_setting('app.credential_capability_mask', true), '');
-+    IF v_cred_mask_str IS NOT NULL THEN
-+        v_cred_mask := v_cred_mask_str::integer;
-+        IF (v_cred_mask & p_mask) <> p_mask THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    v_cur_ws := app_current_workspace_id();
-+    IF v_cur_ws IS NULL THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    v_eph_proj := NULLIF(current_setting('app.ephemeral_project_id', true), '');
-+    IF v_eph_proj IS NOT NULL THEN
-+        SELECT project_id, object_type::text INTO v_obj_proj, v_obj_type FROM objects WHERE id = p_object_id;
-+        IF NOT FOUND THEN
-+            RETURN FALSE;
-+        END IF;
-+        IF v_obj_type = 'project' THEN
-+            IF p_object_id <> v_eph_proj::uuid THEN
-+                RETURN FALSE;
-+            END IF;
-+        ELSIF v_obj_proj IS NULL OR v_obj_proj <> v_eph_proj::uuid THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    v_cred_projs_str := NULLIF(current_setting('app.credential_projects', true), '');
-+    IF v_cred_projs_str IS NOT NULL THEN
-+        IF v_obj_proj IS NULL AND v_obj_type IS NULL THEN
-+            SELECT project_id, object_type::text INTO v_obj_proj, v_obj_type FROM objects WHERE id = p_object_id;
-+            IF NOT FOUND THEN
-+                RETURN FALSE;
-+            END IF;
-+        END IF;
-+        IF v_obj_type = 'project' THEN
-+            IF NOT (p_object_id = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+                RETURN FALSE;
-+            END IF;
-+        ELSIF v_obj_proj IS NOT NULL THEN
-+            IF NOT (v_obj_proj = ANY (string_to_array(v_cred_projs_str, ',')::uuid[])) THEN
-+                RETURN FALSE;
-+            END IF;
-+        END IF;
-+    END IF;
-+
-+    v_human_pset := app_effective_principal_set();
-+    IF cardinality(v_human_pset) = 0 THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    IF NOT EXISTS (
-+        SELECT 1 FROM effective_resource_access era
-+        WHERE era.object_id = p_object_id
-+          AND era.workspace_id = v_cur_ws
-+          AND era.principal_id = ANY (v_human_pset)
-+          AND (era.allow_mask & p_mask) = p_mask
-+          AND (era.deny_mask  & p_mask) = 0
-+    ) THEN
-+        RETURN FALSE;
-+    END IF;
-+
-+    v_agent_id_str := NULLIF(current_setting('app.agent_principal_id', true), '');
-+    IF v_agent_id_str IS NOT NULL THEN
-+        v_agent_pset := app_effective_principal_set_for(v_agent_id_str::uuid);
-+        IF cardinality(v_agent_pset) = 0 THEN
-+            RETURN FALSE;
-+        END IF;
-+
-+        IF NOT EXISTS (
-+            SELECT 1 FROM effective_resource_access era
-+            WHERE era.object_id = p_object_id
-+              AND era.workspace_id = v_cur_ws
-+              AND era.principal_id = ANY (v_agent_pset)
-+              AND (era.allow_mask & p_mask) = p_mask
-+              AND (era.deny_mask  & p_mask) = 0
-+        ) THEN
-+            RETURN FALSE;
-+        END IF;
-+    END IF;
-+
-+    RETURN TRUE;
-+END;
-+$$;
-+
-+GRANT EXECUTE ON FUNCTION app_has_object_capability(uuid, integer) TO kanban_app, app_rls_reader, kanban_migrator;
-diff --git a/database/migrations/versions/p6_38_rls_credential_boundary_gucs.py b/database/migrations/versions/p6_38_rls_credential_boundary_gucs.py
-new file mode 100644
-index 00000000..f07f08b0
---- /dev/null
-+++ b/database/migrations/versions/p6_38_rls_credential_boundary_gucs.py
-@@ -0,0 +1,28 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Enforce credential boundary GUCs in RLS helpers (KAN-654).
-+
-+Revision ID: p6_38_rls_credential_boundary_gucs
-+Revises: p6_37_user_project_order
-+Create Date: 2026-12-07 17:04:36.000000
-+"""
-+
-+from collections.abc import Sequence
-+
-+from database.migrations.sqlfile import execute_sql_file
-+
-+# revision identifiers, used by Alembic.
-+revision: str = "p6_38_rls_credential_boundary_gucs"
-+down_revision: str | None = "p6_37_user_project_order"
-+branch_labels: str | Sequence[str] | None = None
-+depends_on: str | Sequence[str] | None = None
-+
-+
-+def upgrade() -> None:
-+    """Apply p6_38_rls_credential_boundary_gucs migration."""
-+    execute_sql_file("p6_38_rls_credential_boundary_gucs.up.sql")
-+
-+
-+def downgrade() -> None:
-+    """Revert p6_38_rls_credential_boundary_gucs migration."""
-+    execute_sql_file("p6_38_rls_credential_boundary_gucs.down.sql")
-diff --git a/database/tests/migrations/test_p6_38_rls_credential_boundary_gucs_migration.py b/database/tests/migrations/test_p6_38_rls_credential_boundary_gucs_migration.py
-new file mode 100644
-index 00000000..e1c565ad
---- /dev/null
-+++ b/database/tests/migrations/test_p6_38_rls_credential_boundary_gucs_migration.py
-@@ -0,0 +1,184 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Migration lifecycle and security gate tests for p6_38_rls_credential_boundary_gucs (KAN-654)."""
-+
-+from __future__ import annotations
-+
-+import uuid
-+
-+import asyncpg  # type: ignore[import-untyped]
-+import pytest
-+
-+from database.tests.migration_harness import MigrationHarness
-+
-+
-+async def _probe_as_kanban_app(
-+    harness: MigrationHarness,
-+    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID],
-+    *,
-+    ephemeral_project_id: uuid.UUID | None = None,
-+    credential_projects: uuid.UUID | None = None,
-+) -> tuple[bool, bool]:
-+    """Run app_principal_has_role and app_has_object_capability as kanban_app in one conn."""
-+    principal_id, workspace_id, doc_id = ids
-+    conn = await asyncpg.connect(
-+        user=harness.user, database=harness.db_name, host=harness.socket_dir
-+    )
-+    try:
-+        async with conn.transaction():
-+            await conn.execute("SET LOCAL ROLE kanban_app")
-+            await conn.execute(
-+                "SELECT set_config('app.principal_id', $1, true), "
-+                "set_config('app.workspace_id', $2, true), "
-+                "set_config('app.ephemeral_project_id', $3, true), "
-+                "set_config('app.credential_projects', $4, true)",
-+                str(principal_id),
-+                str(workspace_id),
-+                str(ephemeral_project_id) if ephemeral_project_id is not None else "",
-+                str(credential_projects) if credential_projects is not None else "",
-+            )
-+            has_role = bool(
-+                await conn.fetchval("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
-+            )
-+            has_cap = bool(await conn.fetchval("SELECT app_has_object_capability($1, 1)", doc_id))
-+            return has_role, has_cap
-+    finally:
-+        await conn.close()
-+
-+
-+@pytest.mark.migration
-+async def test_p6_38_rls_credential_boundary_gucs_migration_lifecycle() -> None:
-+    """Verify p6_38 upgrade closes SEC-DBRLS-001 bypasses and downgrade reverts cleanly."""
-+    async with MigrationHarness() as harness:
-+        prev_rev = harness.previous_of("p6_38_rls_credential_boundary_gucs")
-+        assert prev_rev == "p6_37_user_project_order"
-+
-+        # 1. Upgrade to p6_37 and seed a workspace, SERVER_ADMIN, project, and workspace doc
-+        await harness.upgrade(prev_rev)
-+
-+        ws_id = uuid.uuid4()
-+        admin_id = uuid.uuid4()
-+        proj_id = uuid.uuid4()
-+        ws_doc_id = uuid.uuid4()
-+
-+        await harness.execute(
-+            "INSERT INTO workspaces (id, slug, name) VALUES ($1, $2, 'Mig Test WS')",
-+            ws_id,
-+            f"ws-{ws_id.hex[:10]}",
-+        )
-+        await harness.execute(
-+            "SELECT register_object('user'::object_kind, $1, NULL, $2, 'Admin', $3, $3)",
-+            ws_id,
-+            f"usr-{admin_id.hex[:10]}",
-+            admin_id,
-+        )
-+        await harness.execute(
-+            "INSERT INTO principals (id, principal_type, workspace_id, display_name, status) "
-+            "VALUES ($1, 'USER', $2, 'Admin', 'ACTIVE')",
-+            admin_id,
-+            ws_id,
-+        )
-+        await harness.execute(
-+            "INSERT INTO users (id, object_type, principal_type, workspace_id, email) "
-+            "VALUES ($1, 'user', 'USER', $2, $3)",
-+            admin_id,
-+            ws_id,
-+            f"{admin_id.hex[:8]}@example.com",
-+        )
-+        await harness.execute(
-+            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id) "
-+            "VALUES ($1, $2, 'SERVER_ADMIN', 'server', NULL)",
-+            ws_id,
-+            admin_id,
-+        )
-+        await harness.execute(
-+            "SELECT register_object('project'::object_kind, $1, NULL, 'MIGP', 'Mig Proj', $2, $3)",
-+            ws_id,
-+            admin_id,
-+            proj_id,
-+        )
-+        await harness.execute(
-+            "INSERT INTO projects (id, workspace_id, identifier, name) "
-+            "VALUES ($1, $2, 'MIGP', 'Mig Proj')",
-+            proj_id,
-+            ws_id,
-+        )
-+        await harness.execute(
-+            "SELECT register_object('doc'::object_kind, $1, NULL, $2, 'WS Doc', $3, $4)",
-+            ws_id,
-+            f"doc-{ws_doc_id.hex[:10]}",
-+            admin_id,
-+            ws_doc_id,
-+        )
-+        await harness.execute(
-+            "INSERT INTO docs (id, workspace_id, project_id, title, body_markdown, hierarchy_path) "
-+            "VALUES ($1, $2, NULL, 'WS Doc', 'secret', $3::ltree)",
-+            ws_doc_id,
-+            ws_id,
-+            ws_doc_id.hex,
-+        )
-+        await harness.execute(
-+            "INSERT INTO resource_acl_entries "
-+            "(workspace_id, object_id, principal_id, effect, capability_mask) "
-+            "VALUES ($1, $2, $3, 'ALLOW', 255)",
-+            ws_id,
-+            ws_doc_id,
-+            admin_id,
-+        )
-+        await harness.execute("SELECT rebuild_effective_access_for_workspace($1)", ws_id)
-+
-+        # 2. Upgrade to p6_38_rls_credential_boundary_gucs
-+        await harness.upgrade("p6_38_rls_credential_boundary_gucs")
-+
-+        probe_ids = (admin_id, ws_id, ws_doc_id)
-+
-+        role_eph, _ = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            ephemeral_project_id=proj_id,
-+        )
-+        assert role_eph is False
-+
-+        role_proj, cap_proj = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            credential_projects=proj_id,
-+        )
-+        assert role_proj is False
-+        assert cap_proj is False
-+
-+        # 3. Downgrade back to p6_37_user_project_order -> legacy bypasses return
-+        await harness.downgrade(prev_rev)
-+
-+        role_eph_down, _ = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            ephemeral_project_id=proj_id,
-+        )
-+        assert role_eph_down is True
-+
-+        role_proj_down, cap_proj_down = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            credential_projects=proj_id,
-+        )
-+        assert role_proj_down is True
-+        assert cap_proj_down is True
-+
-+        # 4. Upgrade back to head p6_38_rls_credential_boundary_gucs -> hardened again
-+        await harness.upgrade("p6_38_rls_credential_boundary_gucs")
-+
-+        role_eph_up, _ = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            ephemeral_project_id=proj_id,
-+        )
-+        assert role_eph_up is False
-+
-+        role_proj_up, cap_proj_up = await _probe_as_kanban_app(
-+            harness,
-+            probe_ids,
-+            credential_projects=proj_id,
-+        )
-+        assert role_proj_up is False
-+        assert cap_proj_up is False
+@@ -165,10 +192,11 @@ def _build_rls_bind_stmt_and_params(ctx: RLSContext) -> tuple[Any, dict[str, Any
+ 
+ def bind_rls_context_sync(conn: Any, ctx: RLSContext) -> None:  # noqa: ANN401
+     """Execute SET LOCAL context on a connection or sync session synchronously."""
+-    stmt, params = _build_rls_bind_stmt_and_params(ctx)
+-    conn.execute(stmt, params)
+     if ctx.read_only:
++        # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+         conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
++    stmt, params = _build_rls_bind_stmt_and_params(ctx)
++    conn.execute(stmt, params)
+ 
+ 
+ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+@@ -179,10 +207,11 @@ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+ 
+     session.info["_binding_in_progress"] = True
+     try:
+-        stmt, params = _build_rls_bind_stmt_and_params(ctx)
+-        await session.execute(stmt, params)
+         if ctx.read_only:
++            # Must run before any SELECT/query in the transaction (SQLSTATE 25001)
+             await session.execute(text("SET LOCAL TRANSACTION READ ONLY"))
++        stmt, params = _build_rls_bind_stmt_and_params(ctx)
++        await session.execute(stmt, params)
+         session.info["rls_bound"] = True
+         session.info["rls_context"] = ctx
+     finally:
 diff --git a/database/tests/test_sec_dbrls_001.py b/database/tests/test_sec_dbrls_001.py
-new file mode 100644
-index 00000000..f67e1ac9
---- /dev/null
+index f67e1ac9..5a49b4f4 100644
+--- a/database/tests/test_sec_dbrls_001.py
 +++ b/database/tests/test_sec_dbrls_001.py
-@@ -0,0 +1,784 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Security regression and non-regression tests for KAN-654 (SEC-DBRLS-001).
-+
-+Covers all 4 mandatory test categories under non-superuser kanban_app with FORCE RLS:
-+1. Authorized Happy-Path Non-Regression (Positive)
-+2. Exploit / Bypass Closure (SEC-DBRLS-001 Negative Security Invariant)
-+3. Environment & Mode Compatibility Parity (RLSContext, group inheritance, non-admin roles)
-+4. Resource, Concurrency & Boundary Limits (SAVEPOINT isolation, multi-allowlists, bit boundaries)
-+"""
-+
-+from __future__ import annotations
-+
-+import uuid
-+from typing import TYPE_CHECKING
-+
-+import pytest
-+from sqlalchemy import text
-+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
-+
-+from database.rls.context import RLSContext, bind_rls_context
-+from database.tests.test_p1_14_rls_policies import (
-+    _create_issue,
-+    _create_project,
-+    _create_user,
-+    _create_workspace,
+@@ -12,13 +12,21 @@ Covers all 4 mandatory test categories under non-superuser kanban_app with FORCE
+ from __future__ import annotations
+ 
+ import uuid
++from types import SimpleNamespace
+ from typing import TYPE_CHECKING
++from unittest.mock import MagicMock, patch
+ 
+ import pytest
+ from sqlalchemy import text
+ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+ 
+-from database.rls.context import RLSContext, bind_rls_context
++from database.migrations.versions import p6_38_rls_credential_boundary_gucs
++from database.rls.context import (
++    RLSContext,
++    RLSContextError,
++    bind_rls_context,
++    bind_rls_context_sync,
 +)
+ from database.tests.test_p1_14_rls_policies import (
+     _create_issue,
+     _create_project,
+@@ -782,3 +790,142 @@ async def test_04_boundary_limits_and_savepoint_rollback(app_session: AsyncSessi
+         )
+         is True
+     )
 +
-+if TYPE_CHECKING:
-+    from sqlalchemy.ext.asyncio import AsyncSession
-+
-+_CAP_VIEW = 1
-+_CAP_EDIT = 4
-+_CAP_ADMIN = 64
-+_CAP_ALL = 255
-+
-+
-+async def _create_agent_principal(
-+    session: AsyncSession,
-+    ws_id: uuid.UUID,
-+    display_name: str = "Test Agent",
-+    *,
-+    status: str = "ACTIVE",
-+) -> uuid.UUID:
-+    """Create an AGENT principal in the target workspace."""
-+    agent_id = uuid.uuid4()
-+    await session.execute(
-+        text(
-+            "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
-+            "VALUES (:id, :ws_id, 'AGENT', :name, :status)"
-+        ),
-+        {"id": agent_id, "ws_id": ws_id, "name": display_name, "status": status},
-+    )
-+    return agent_id
-+
-+
-+async def _create_group_principal(
-+    session: AsyncSession,
-+    ws_id: uuid.UUID,
-+    display_name: str = "Admin Group",
-+) -> uuid.UUID:
-+    """Create a GROUP principal in the target workspace."""
-+    group_id = uuid.uuid4()
-+    await session.execute(
-+        text(
-+            "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
-+            "VALUES (:id, :ws_id, 'GROUP', :name, 'ACTIVE')"
-+        ),
-+        {"id": group_id, "ws_id": ws_id, "name": display_name},
-+    )
-+    await session.execute(
-+        text("INSERT INTO groups (id, workspace_id, name) VALUES (:id, :ws_id, :name)"),
-+        {"id": group_id, "ws_id": ws_id, "name": display_name},
-+    )
-+    return group_id
-+
-+
-+async def _create_doc_and_sticky(
-+    session: AsyncSession,
-+    ws_id: uuid.UUID,
-+    creator_id: uuid.UUID,
-+    *,
-+    project_id: uuid.UUID | None,
-+) -> tuple[uuid.UUID, uuid.UUID]:
-+    """Create a doc and sticky at workspace level (project_id=None) or project level."""
-+    doc_id = uuid.uuid4()
-+    await session.execute(
-+        text(
-+            "SELECT register_object("
-+            "  'doc'::object_kind, :ws_id, :proj_id, :ckey, 'Doc Title', :uid, :id"
-+            ")"
-+        ),
-+        {
-+            "ws_id": ws_id,
-+            "proj_id": project_id,
-+            "ckey": f"doc-{doc_id.hex[:10]}",
-+            "uid": creator_id,
-+            "id": doc_id,
-+        },
-+    )
-+    await session.execute(
-+        text(
-+            "INSERT INTO docs (id, workspace_id, project_id, title, body_markdown, hierarchy_path) "
-+            "VALUES (:id, :ws_id, :proj_id, 'Doc Title', 'secret body', CAST(:hpath AS ltree))"
-+        ),
-+        {"id": doc_id, "ws_id": ws_id, "proj_id": project_id, "hpath": doc_id.hex},
-+    )
-+
-+    sticky_id = uuid.uuid4()
-+    await session.execute(
-+        text(
-+            "SELECT register_object("
-+            "  'sticky'::object_kind, :ws_id, :proj_id, :ckey, 'Sticky Note', :uid, :id"
-+            ")"
-+        ),
-+        {
-+            "ws_id": ws_id,
-+            "proj_id": project_id,
-+            "ckey": f"stk-{sticky_id.hex[:10]}",
-+            "uid": creator_id,
-+            "id": sticky_id,
-+        },
-+    )
-+    await session.execute(
-+        text(
-+            "INSERT INTO stickies (id, workspace_id, project_id, body_markdown) "
-+            "VALUES (:id, :ws_id, :proj_id, 'sticky secret')"
-+        ),
-+        {"id": sticky_id, "ws_id": ws_id, "proj_id": project_id},
-+    )
-+    return doc_id, sticky_id
-+
-+
-+async def _set_gucs(  # noqa: PLR0913
-+    session: AsyncSession,
-+    *,
-+    principal_id: uuid.UUID | None,
-+    workspace_id: uuid.UUID | None,
-+    aal_level: str = "2",
-+    ephemeral_project_id: uuid.UUID | None = None,
-+    credential_workspaces: str = "",
-+    credential_projects: str = "",
-+    credential_capability_mask: str = "",
-+    agent_principal_id: uuid.UUID | None = None,
-+) -> None:
-+    """Bind all security GUCs transaction-locally via set_config."""
-+    await session.execute(
-+        text(
-+            "SELECT set_config('app.principal_id', :p_id, true), "
-+            "set_config('app.workspace_id', :ws_id, true), "
-+            "set_config('app.aal_level', :aal, true), "
-+            "set_config('app.ephemeral_project_id', :eph, true), "
-+            "set_config('app.credential_workspaces', :c_ws, true), "
-+            "set_config('app.credential_projects', :c_proj, true), "
-+            "set_config('app.credential_capability_mask', :c_mask, true), "
-+            "set_config('app.agent_principal_id', :agent, true)"
-+        ),
-+        {
-+            "p_id": str(principal_id) if principal_id is not None else "",
-+            "ws_id": str(workspace_id) if workspace_id is not None else "",
-+            "aal": aal_level,
-+            "eph": str(ephemeral_project_id) if ephemeral_project_id is not None else "",
-+            "c_ws": credential_workspaces,
-+            "c_proj": credential_projects,
-+            "c_mask": credential_capability_mask,
-+            "agent": str(agent_principal_id) if agent_principal_id is not None else "",
-+        },
-+    )
-+
-+
-+async def _seed_multi_ws_fixture(
-+    session: AsyncSession,
-+) -> dict[str, uuid.UUID]:
-+    """Seed two workspaces, SERVER_ADMIN, WORKSPACE_ADMIN, MEMBER, projects, and objects."""
-+    await session.execute(text("RESET SESSION AUTHORIZATION"))
-+    ws_a = await _create_workspace(session, name="SEC-DBRLS-001 WS-A")
-+    ws_b = await _create_workspace(session, name="SEC-DBRLS-001 WS-B")
-+
-+    server_admin, _ = await _create_user(session, ws_a, display_name="Server Admin")
-+    ws_admin, _ = await _create_user(session, ws_a, display_name="Workspace Admin")
-+    member, _ = await _create_user(session, ws_a, display_name="Project Member")
-+
-+    proj_1, state_1, prio_1 = await _create_project(
-+        session, ws_a, server_admin, identifier="PR1", name="Project One"
-+    )
-+    proj_2, _, _ = await _create_project(
-+        session, ws_a, server_admin, identifier="PR2", name="Project Two"
-+    )
-+
-+    issue_1 = await _create_issue(
-+        session, ws_a, proj_1, server_admin, state_1, prio_1, summary="P1 Issue"
-+    )
-+    ws_doc_id, ws_sticky_id = await _create_doc_and_sticky(
-+        session, ws_a, server_admin, project_id=None
-+    )
-+    p1_doc_id, p1_sticky_id = await _create_doc_and_sticky(
-+        session, ws_a, server_admin, project_id=proj_1
-+    )
-+
-+    await session.execute(
-+        text(
-+            "INSERT INTO role_bindings (principal_id, workspace_id, role, scope_type, project_id) "
-+            "VALUES "
-+            "(:sa, :ws_a, 'SERVER_ADMIN', 'server', NULL), "
-+            "(:wa, :ws_a, 'WORKSPACE_ADMIN', 'workspace', NULL), "
-+            "(:mem, :ws_a, 'MEMBER', 'project', :p1)"
-+        ),
-+        {"sa": server_admin, "wa": ws_admin, "mem": member, "ws_a": ws_a, "p1": proj_1},
-+    )
-+
-+    # Grant explicit ACL ALLOW on workspace doc/sticky and proj_1 objects to server_admin
-+    for obj_id in (ws_doc_id, ws_sticky_id, p1_doc_id, p1_sticky_id):
-+        await session.execute(
-+            text(
-+                "INSERT INTO resource_acl_entries "
-+                "(workspace_id, object_id, principal_id, effect, capability_mask) "
-+                "VALUES (:ws_id, :obj_id, :p_id, 'ALLOW', 255)"
-+            ),
-+            {"ws_id": ws_a, "obj_id": obj_id, "p_id": server_admin},
-+        )
-+
-+    await session.execute(
-+        text("SELECT rebuild_effective_access_for_workspace(:ws_id)"), {"ws_id": ws_a}
-+    )
-+    await session.execute(
-+        text("SELECT rebuild_effective_access_for_workspace(:ws_id)"), {"ws_id": ws_b}
-+    )
-+    await session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
-+
-+    return {
-+        "ws_a": ws_a,
-+        "ws_b": ws_b,
-+        "server_admin": server_admin,
-+        "ws_admin": ws_admin,
-+        "member": member,
-+        "proj_1": proj_1,
-+        "proj_2": proj_2,
-+        "issue_1": issue_1,
-+        "ws_doc_id": ws_doc_id,
-+        "ws_sticky_id": ws_sticky_id,
-+        "p1_doc_id": p1_doc_id,
-+        "p1_sticky_id": p1_sticky_id,
-+    }
-+
-+
-+@pytest.mark.asyncio
-+async def test_01_authorized_happy_path_non_regression(app_session: AsyncSession) -> None:
-+    """Case 1: Legitimate interactive SERVER_ADMIN, scoped admin keys, and OBO admins succeed."""
-+    ids = await _seed_multi_ws_fixture(app_session)
-+
-+    # 1a. Interactive human SERVER_ADMIN with workspace_id unset (credential GUCs unset)
-+    await _set_gucs(app_session, principal_id=ids["server_admin"], workspace_id=None, aal_level="2")
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is True
-+    )
-+    # kb_auth.card_admin_list() works for interactive AAL2 SERVER_ADMIN
-+    cards = (await app_session.execute(text("SELECT id FROM kb_auth.card_admin_list()"))).all()
-+    assert isinstance(cards, list)
-+
-+    # 1b. Interactive SERVER_ADMIN operating cross-workspace on ws_b (credential_workspaces unset)
-+    await _set_gucs(
-+        app_session, principal_id=ids["server_admin"], workspace_id=ids["ws_b"], aal_level="2"
-+    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is True
-+    )
-+
-+    # 1c. Scoped admin API key with credential_workspaces=ws_a and ADMIN bit (255) on ws_a
-+    await _set_gucs(
-+        app_session,
++    # 4e. Empty frozenset() ('NONE' deny-all sentinel) fails closed without 22P02 cast error
++    ctx_empty_projs = RLSContext(
 +        principal_id=ids["server_admin"],
 +        workspace_id=ids["ws_a"],
-+        credential_workspaces=str(ids["ws_a"]),
-+        credential_capability_mask=str(_CAP_ALL),
++        credential_workspaces=frozenset({ids["ws_a"]}),
++        credential_projects=frozenset(),
++        credential_capability_mask=_CAP_ALL,
 +    )
++    await bind_rls_context(app_session, ctx_empty_projs)
 +    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is True
++        await app_session.scalar(text("SELECT current_setting('app.credential_projects', true)"))
++        == "NONE"
 +    )
-+
-+    # 1d. Project-scoped credential accesses allowed proj_1 and its doc/sticky/issue
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        credential_workspaces=str(ids["ws_a"]),
-+        credential_projects=str(ids["proj_1"]),
-+        credential_capability_mask=str(_CAP_VIEW | _CAP_ADMIN),
-+    )
++    assert await app_session.scalar(text("SELECT app_credential_projects()")) == []
 +    assert (
 +        await app_session.scalar(
 +            text("SELECT app_principal_has_role(:p1, ARRAY['SERVER_ADMIN'])"),
 +            {"p1": ids["proj_1"]},
 +        )
-+        is True
++        is False
 +    )
 +    assert (
 +        await app_session.scalar(
 +            text("SELECT app_has_object_capability(:obj, 1)"),
 +            {"obj": ids["p1_doc_id"]},
 +        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["p1_sticky_id"]},
-+        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["issue_1"]},
-+        )
-+        is True
++        is False
 +    )
 +
-+    # 1e. Unscoped credential (credential_projects unset) still sees workspace-level doc/sticky
-+    await _set_gucs(
-+        app_session,
++    ctx_empty_ws = RLSContext(
 +        principal_id=ids["server_admin"],
 +        workspace_id=ids["ws_a"],
++        credential_workspaces=frozenset(),
++        credential_capability_mask=_CAP_ALL,
++    )
++    await bind_rls_context(app_session, ctx_empty_ws)
++    assert (
++        await app_session.scalar(text("SELECT current_setting('app.credential_workspaces', true)"))
++        == "NONE"
++    )
++    assert await app_session.scalar(text("SELECT app_credential_workspaces()")) == []
++    assert await app_session.scalar(text("SELECT app_current_workspace_id()")) is None
++    assert (
++        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
++        is False
 +    )
 +    assert (
 +        await app_session.scalar(
 +            text("SELECT app_has_object_capability(:obj, 1)"),
 +            {"obj": ids["ws_doc_id"]},
 +        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["ws_sticky_id"]},
-+        )
-+        is True
-+    )
-+
-+    # 1f. OBO delegated agent where agent ALSO holds PROJECT_ADMIN on proj_1 succeeds on proj_1
-+    await app_session.execute(text("RESET SESSION AUTHORIZATION"))
-+    admin_agent = await _create_agent_principal(
-+        app_session, ids["ws_a"], display_name="Admin Agent"
-+    )
-+    await app_session.execute(
-+        text(
-+            "INSERT INTO role_bindings (principal_id, workspace_id, role, scope_type, project_id) "
-+            "VALUES (:ag, :ws, 'PROJECT_ADMIN', 'project', :p1)"
-+        ),
-+        {"ag": admin_agent, "ws": ids["ws_a"], "p1": ids["proj_1"]},
-+    )
-+    await app_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
-+
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        agent_principal_id=admin_agent,
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text(
-+                "SELECT app_principal_has_role("
-+                "  :p1, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']"
-+                ")"
-+            ),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is True
-+    )
-+
-+
-+@pytest.mark.asyncio
-+async def test_02_sec_dbrls_001_exploit_vectors_fail_closed(app_session: AsyncSession) -> None:
-+    """Case 2: Reproduce every SEC-DBRLS-001 (CWE-863) exploit vector and verify fail-closed."""
-+    ids = await _seed_multi_ws_fixture(app_session)
-+
-+    await app_session.execute(text("RESET SESSION AUTHORIZATION"))
-+    unpriv_agent = await _create_agent_principal(app_session, ids["ws_a"], display_name="ReadBot")
-+    disabled_admin_agent = await _create_agent_principal(
-+        app_session, ids["ws_a"], display_name="DisabledAdminBot", status="DISABLED"
-+    )
-+    cross_ws_agent = await _create_agent_principal(
-+        app_session, ids["ws_b"], display_name="WsBAgent"
-+    )
-+    proj1_admin_agent = await _create_agent_principal(
-+        app_session, ids["ws_a"], display_name="P1AdminBot"
-+    )
-+    await app_session.execute(
-+        text(
-+            "INSERT INTO role_bindings (principal_id, workspace_id, role, scope_type, project_id) "
-+            "VALUES "
-+            "(:d_ag, :ws_a, 'WORKSPACE_ADMIN', 'workspace', NULL), "
-+            "(:x_ag, :ws_b, 'WORKSPACE_ADMIN', 'workspace', NULL), "
-+            "(:p_ag, :ws_a, 'PROJECT_ADMIN', 'project', :p1)"
-+        ),
-+        {
-+            "d_ag": disabled_admin_agent,
-+            "x_ag": cross_ws_agent,
-+            "p_ag": proj1_admin_agent,
-+            "ws_a": ids["ws_a"],
-+            "ws_b": ids["ws_b"],
-+            "p1": ids["proj_1"],
-+        },
-+    )
-+    await app_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
-+
-+    # Vector 1: app.ephemeral_project_id set -> SERVER_ADMIN & all admin role checks fail closed
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        ephemeral_project_id=ids["proj_1"],
-+    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
 +        is False
 +    )
-+    assert (
-+        await app_session.scalar(
-+            text(
-+                "SELECT app_principal_has_role("
-+                "  :p1, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']"
-+                ")"
-+            ),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is False
-+    )
-+    with pytest.raises(DBAPIError) as exc_card_eph:
-+        async with app_session.begin_nested():
-+            await app_session.execute(text("SELECT * FROM kb_auth.card_admin_list()"))
-+    assert "insufficient_privilege" in str(exc_card_eph.value).lower()
 +
-+    upd_ws_eph = await app_session.execute(
-+        text("UPDATE workspaces SET name = 'Hijacked' WHERE id = :ws_a"),
-+        {"ws_a": ids["ws_a"]},
-+    )
-+    assert getattr(upd_ws_eph, "rowcount", 0) == 0
 +
-+    # Vector 2: app.credential_workspaces set & app_current_workspace_id() is NULL (other ws or '')
-+    for target_ws in (ids["ws_b"], None):
-+        await _set_gucs(
-+            app_session,
-+            principal_id=ids["server_admin"],
-+            workspace_id=target_ws,
-+            credential_workspaces=str(ids["ws_a"]),
-+        )
-+        assert (
-+            await app_session.scalar(
-+                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
-+            )
-+            is False
-+        )
-+        with pytest.raises(DBAPIError) as exc_card_ws:
-+            async with app_session.begin_nested():
-+                await app_session.execute(text("SELECT * FROM kb_auth.card_admin_list()"))
-+        assert "insufficient_privilege" in str(exc_card_ws.value).lower()
++def test_05_rls_context_validation_sync_bind_and_migration_entrypoints() -> None:
++    """Case 5: Exercise RLSContext validation/normalization branches and p6_38 entrypoints."""
++    p_id = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
 +
-+    # Vector 3: app.credential_projects set & p_project_id IS NULL (or outside allowlist)
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        credential_projects=str(ids["proj_1"]),
-+    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is False
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])")
-+        )
-+        is False
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p2, ARRAY['SERVER_ADMIN'])"),
-+            {"p2": ids["proj_2"]},
-+        )
-+        is False
-+    )
-+    with pytest.raises(DBAPIError):
-+        async with app_session.begin_nested():
-+            await app_session.execute(text("SELECT * FROM kb_auth.card_admin_list()"))
++    with pytest.raises(ValueError, match="Invalid aal_level"):
++        RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=3)  # type: ignore[arg-type]
 +
-+    # Vector 4: app.credential_capability_mask lacks ADMIN (1=VIEW, 31=agent, 0=none)
-+    for mask in ("0", str(_CAP_VIEW), "31"):
-+        await _set_gucs(
-+            app_session,
-+            principal_id=ids["server_admin"],
-+            workspace_id=ids["ws_a"],
-+            credential_workspaces=str(ids["ws_a"]),
-+            credential_capability_mask=mask,
-+        )
-+        assert (
-+            await app_session.scalar(
-+                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
-+            )
-+            is False
-+        )
-+        assert (
-+            await app_session.scalar(
-+                text(
-+                    "SELECT app_principal_has_role("
-+                    "  :p1, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']"
-+                    ")"
-+                ),
-+                {"p1": ids["proj_1"]},
-+            )
-+            is False
-+        )
-+        upd_ws_mask = await app_session.execute(
-+            text("UPDATE workspaces SET name = 'MaskBypass' WHERE id = :ws_a"),
-+            {"ws_a": ids["ws_a"]},
-+        )
-+        assert getattr(upd_ws_mask, "rowcount", 0) == 0
++    with pytest.raises(TypeError, match="Token scopes must be an iterable"):
++        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=123)  # type: ignore[arg-type]
 +
-+    # Vector 5: app.agent_principal_id OBO intersection rejects unprivileged/inactive/cross-ws
-+    obo_denials: list[tuple[uuid.UUID | None, uuid.UUID, uuid.UUID | None, list[str]]] = [
-+        (ids["ws_a"], unpriv_agent, None, ["SERVER_ADMIN"]),
-+        (
-+            ids["ws_a"],
-+            unpriv_agent,
-+            ids["proj_1"],
-+            ["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"],
-+        ),
-+        (ids["ws_a"], disabled_admin_agent, None, ["SERVER_ADMIN", "WORKSPACE_ADMIN"]),
-+        (ids["ws_a"], cross_ws_agent, None, ["SERVER_ADMIN", "WORKSPACE_ADMIN"]),
-+        (ids["ws_a"], proj1_admin_agent, None, ["SERVER_ADMIN"]),
-+        (ids["ws_a"], proj1_admin_agent, ids["proj_2"], ["SERVER_ADMIN", "PROJECT_ADMIN"]),
-+        (None, proj1_admin_agent, ids["proj_1"], ["SERVER_ADMIN", "PROJECT_ADMIN"]),
++    with pytest.raises(TypeError, match="Token scope must be a string"):
++        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=[123])  # type: ignore[arg-type]
++
++    with pytest.raises(ValueError, match="Invalid token scope"):
++        RLSContext(principal_id=p_id, workspace_id=ws_id, token_scopes=("bad,scope",))
++
++    cb_allow = SimpleNamespace(
++        scope_tier="project",
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=64,
++    )
++    ctx_from_cb = RLSContext(
++        principal_id=p_id,
++        workspace_id=ws_id,
++        token_scopes=["agent:read"],  # type: ignore[arg-type]
++        user_access_hash=b"\xab\xcd",
++        read_only=True,
++        credential_boundary=cb_allow,
++    )
++    assert ctx_from_cb.token_scopes == ("agent:read",)
++    assert ctx_from_cb.credential_workspaces == (ws_id,)
++    assert ctx_from_cb.credential_projects == (proj_id,)
++    assert ctx_from_cb.credential_capability_mask == 64
++
++    cb_deny = SimpleNamespace(
++        scope_tier="project",
++        workspace_allowlist=frozenset(),
++        project_allowlist=frozenset(),
++        capability_mask=0,
++    )
++    ctx_deny = RLSContext(
++        principal_id=p_id,
++        workspace_id=ws_id,
++        user_access_hash="deadbeef",
++        credential_boundary=cb_deny,
++    )
++    sync_conn = MagicMock()
++    bind_rls_context_sync(sync_conn, ctx_from_cb)
++    bind_rls_context_sync(sync_conn, ctx_deny)
++    assert sync_conn.execute.call_count == 3
++
++    with patch.object(p6_38_rls_credential_boundary_gucs, "execute_sql_file") as mock_exec:
++        p6_38_rls_credential_boundary_gucs.upgrade()
++        p6_38_rls_credential_boundary_gucs.downgrade()
++    assert [c.args[0] for c in mock_exec.call_args_list] == [
++        "p6_38_rls_credential_boundary_gucs.up.sql",
++        "p6_38_rls_credential_boundary_gucs.down.sql",
 +    ]
-+    for ws_ctx, agent_ctx, proj_arg, roles_arg in obo_denials:
-+        await _set_gucs(
-+            app_session,
-+            principal_id=ids["server_admin"],
-+            workspace_id=ws_ctx,
-+            agent_principal_id=agent_ctx,
-+        )
-+        res = await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p_id, CAST(:roles AS text[]))"),
-+            {"p_id": proj_arg, "roles": roles_arg},
-+        )
-+        assert res is False, (
-+            f"Expected False for ws={ws_ctx} agent={agent_ctx} proj={proj_arg} roles={roles_arg}"
-+        )
-+
-+    # Vector 6: app_has_object_capability fails closed for NULL project under credential_projects
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        credential_projects=str(ids["proj_1"]),
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["ws_doc_id"]},
-+        )
-+        is False
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["ws_sticky_id"]},
-+        )
-+        is False
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["proj_2"]},
-+        )
-+        is False
-+    )
-+    # Row-level SELECT under FORCE RLS returns 0 rows for workspace doc/sticky & disallowed proj_2
-+    visible_docs = (
-+        (
-+            await app_session.execute(
-+                text("SELECT id FROM docs WHERE id IN (:ws_doc, :p1_doc)"),
-+                {"ws_doc": ids["ws_doc_id"], "p1_doc": ids["p1_doc_id"]},
-+            )
-+        )
-+        .scalars()
-+        .all()
-+    )
-+    assert visible_docs == [ids["p1_doc_id"]]
-+
-+    visible_stickies = (
-+        (
-+            await app_session.execute(
-+                text("SELECT id FROM stickies WHERE id IN (:ws_stk, :p1_stk)"),
-+                {"ws_stk": ids["ws_sticky_id"], "p1_stk": ids["p1_sticky_id"]},
-+            )
-+        )
-+        .scalars()
-+        .all()
-+    )
-+    assert visible_stickies == [ids["p1_sticky_id"]]
 +
 +
 +@pytest.mark.asyncio
-+async def test_03_environment_mode_and_rls_context_parity(app_session: AsyncSession) -> None:
-+    """Case 3: Verify RLSContext Python binding, group SERVER_ADMIN, and non-admin roles."""
++async def test_06_bind_rls_context_requires_transaction_and_read_only(
++    app_session: AsyncSession,
++) -> None:
++    """Case 6: Verify bind_rls_context raises outside tx and sets READ ONLY when requested."""
++    fake_session = MagicMock()
++    fake_session.in_transaction.return_value = False
++    ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4(), read_only=True)
++    with pytest.raises(RLSContextError, match="requires an active transaction"):
++        await bind_rls_context(fake_session, ctx)
++
 +    ids = await _seed_multi_ws_fixture(app_session)
-+
-+    # Group-inherited SERVER_ADMIN user
-+    await app_session.execute(text("RESET SESSION AUTHORIZATION"))
-+    grp_user, _ = await _create_user(
-+        session=app_session, ws_id=ids["ws_a"], display_name="GrpAdmin"
-+    )
-+    grp_id = await _create_group_principal(app_session, ids["ws_a"], display_name="SA Group")
-+    await app_session.execute(
-+        text(
-+            "INSERT INTO principal_group_edges (workspace_id, group_id, member_id) "
-+            "VALUES (:ws, :grp, :usr)"
-+        ),
-+        {"ws": ids["ws_a"], "grp": grp_id, "usr": grp_user},
-+    )
-+    await app_session.execute(
-+        text(
-+            "INSERT INTO role_bindings (principal_id, workspace_id, role, scope_type, project_id) "
-+            "VALUES (:grp, :ws, 'SERVER_ADMIN', 'server', NULL)"
-+        ),
-+        {"grp": grp_id, "ws": ids["ws_a"]},
-+    )
-+    await app_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
-+
-+    # 3a. Python RLSContext + bind_rls_context with unscoped interactive admin succeeds
-+    ctx_interactive = RLSContext(principal_id=grp_user, workspace_id=ids["ws_b"], aal_level=2)
-+    await bind_rls_context(app_session, ctx_interactive)
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is True
-+    )
-+
-+    # 3b. Python RLSContext + bind_rls_context with project-scoped boundary blocks NULL project
-+    ctx_proj_scoped = RLSContext(
-+        principal_id=grp_user,
-+        workspace_id=ids["ws_a"],
-+        aal_level=2,
-+        credential_workspaces=(ids["ws_a"],),
-+        credential_projects=(ids["proj_1"],),
-+        credential_capability_mask=_CAP_VIEW | _CAP_ADMIN,
-+    )
-+    await bind_rls_context(app_session, ctx_proj_scoped)
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is False
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p1, ARRAY['SERVER_ADMIN'])"),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_has_object_capability(:obj, 1)"),
-+            {"obj": ids["ws_doc_id"]},
-+        )
-+        is False
-+    )
-+
-+    # 3c. Non-admin MEMBER role check with read-only capability_mask=1 succeeds on proj_1
-+    ctx_member_ro = RLSContext(
-+        principal_id=ids["member"],
-+        workspace_id=ids["ws_a"],
-+        credential_workspaces=(ids["ws_a"],),
-+        credential_projects=(ids["proj_1"],),
-+        credential_capability_mask=_CAP_VIEW,
-+    )
-+    await bind_rls_context(app_session, ctx_member_ro)
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p1, ARRAY['MEMBER', 'PROJECT_ADMIN'])"),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p1, ARRAY['PROJECT_ADMIN'])"),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is False
-+    )
-+
-+
-+@pytest.mark.asyncio
-+async def test_04_boundary_limits_and_savepoint_rollback(app_session: AsyncSession) -> None:
-+    """Case 4: Verify exact bit boundaries (63 vs 64), multi-allowlists, and SAVEPOINT rollback."""
-+    ids = await _seed_multi_ws_fixture(app_session)
-+
-+    # 4a. Empty or NULL p_roles returns False cleanly
-+    await _set_gucs(app_session, principal_id=ids["server_admin"], workspace_id=ids["ws_a"])
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY[]::text[])"))
-+        is False
-+    )
-+    assert await app_session.scalar(text("SELECT app_principal_has_role(NULL, NULL)")) is False
-+
-+    # 4b. Exact ADMIN bit boundary: 63 (missing ADMIN) -> False, 64 (ADMIN) -> True
-+    await _set_gucs(
-+        app_session,
++    ro_ctx = RLSContext(
 +        principal_id=ids["server_admin"],
 +        workspace_id=ids["ws_a"],
-+        credential_capability_mask="63",
++        read_only=True,
 +    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is False
-+    )
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        credential_capability_mask="64",
-+    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is True
-+    )
-+
-+    # 4c. Multi-project and multi-workspace allowlists
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_b"],
-+        credential_workspaces=f"{ids['ws_a']},{ids['ws_b']}",
-+        credential_projects=f"{ids['proj_1']},{ids['proj_2']}",
-+        credential_capability_mask=str(_CAP_ALL),
-+    )
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p2, ARRAY['SERVER_ADMIN'])"),
-+            {"p2": ids["proj_2"]},
-+        )
-+        is True
-+    )
-+    assert (
-+        await app_session.scalar(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+        is False
-+    )
-+
-+    # 4d. SAVEPOINT-isolated RLS WITH CHECK failure on objects INSERT leaves transaction clean
-+    await _set_gucs(
-+        app_session,
-+        principal_id=ids["server_admin"],
-+        workspace_id=ids["ws_a"],
-+        credential_projects=str(ids["proj_1"]),
-+    )
-+    new_obj_id = uuid.uuid4()
-+    with pytest.raises(SQLAlchemyError) as exc_rls:
-+        async with app_session.begin_nested():
-+            await app_session.execute(
-+                text(
-+                    "INSERT INTO objects "
-+                    "(id, object_type, workspace_id, project_id, canonical_key, "
-+                    "display_title, created_by_id) "
-+                    "VALUES (:id, 'doc', :ws, NULL, :ckey, 'Bypass Doc', :uid)"
-+                ),
-+                {
-+                    "id": new_obj_id,
-+                    "ws": ids["ws_a"],
-+                    "ckey": f"doc-{new_obj_id.hex[:8]}",
-+                    "uid": ids["server_admin"],
-+                },
-+            )
-+    assert "row-level security policy" in str(exc_rls.value).lower()
-+
-+    # Session remains usable after SAVEPOINT rollback
-+    assert (
-+        await app_session.scalar(
-+            text("SELECT app_principal_has_role(:p1, ARRAY['SERVER_ADMIN'])"),
-+            {"p1": ids["proj_1"]},
-+        )
-+        is True
-+    )
++    async with app_session.begin_nested():
++        await bind_rls_context(app_session, ro_ctx)
++        assert app_session.info["rls_bound"] is True

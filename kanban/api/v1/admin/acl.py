@@ -116,7 +116,7 @@ async def revoke_acl_entry_endpoint(
 
 
 @router.get(
-    "/{object_id}/manifest",
+    "/{object_id:path}/manifest",
     response_model=AccessManifest,
     summary="Inspect object access manifest",
 )

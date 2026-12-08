@@ -10,6 +10,7 @@ from typing import Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -246,10 +247,16 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
         msg = f"card parameter (slug or UUID) is required for action '{action}'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
+    encoded_card_ref = (
+        encode_path_segment(card_ref, field_name="card", allow_slash=False)
+        if action in ("get", "update", "enable", "disable", "reorder", "test_handshake", "delete")
+        else ""
+    )
+
     if action == "get":
         res = await ctx.client.request(
             "GET",
-            f"/api/v1/admin/auth-cards/{card_ref}",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -258,7 +265,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
     if action == "test_handshake":
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/auth-cards/{card_ref}/test-handshake",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}/test-handshake",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -320,7 +327,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
 
         res = await ctx.client.request(
             "PATCH",
-            f"/api/v1/admin/auth-cards/{card_ref}",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}",
             json_data=update_payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -330,7 +337,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
     if action == "enable":
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/auth-cards/{card_ref}/enable",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}/enable",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -339,7 +346,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
     if action == "disable":
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/auth-cards/{card_ref}/disable",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}/disable",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -350,7 +357,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
         reorder_payload = {"after": after_val if after_val is not None else ""}
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/admin/auth-cards/{card_ref}/reorder",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}/reorder",
             json_data=reorder_payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -374,7 +381,7 @@ async def manage_auth_cards(arguments: dict[str, Any]) -> str:  # noqa: C901, PL
         delete_payload = {"confirm_slug": confirm_slug}
         await ctx.client.request(
             "DELETE",
-            f"/api/v1/admin/auth-cards/{card_ref}",
+            f"/api/v1/admin/auth-cards/{encoded_card_ref}",
             json_data=delete_payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,

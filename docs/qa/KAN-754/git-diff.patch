@@ -1,36 +1,360 @@
 diff --git a/kanban/logging.py b/kanban/logging.py
-index 17493f5c..a293875f 100644
+index a117cd82..a293875f 100644
 --- a/kanban/logging.py
 +++ b/kanban/logging.py
-@@ -96,7 +96,7 @@ _COOKIE_ATTR_NAMES: Final[frozenset[str]] = frozenset(
-     {"path", "domain", "expires", "max-age", "samesite", "partitioned"}
+@@ -23,7 +23,14 @@ from kanban.api.request_id import (
+     reset_log_user,
+     set_log_user,
  )
+-from kanban.security.scrubber import scrub_text
++from kanban.security.scrubber import (
++    _RE_BASIC_AUTH,
++    _RE_COOKIE_HEADER,
++    _RE_COOKIE_KV,
++    _RE_SIGNED_URL_SECRET,
++    _replace_signed_url_secret,
++    scrub_text,
++)
+ 
+ if TYPE_CHECKING:
+     from typing import TextIO
+@@ -64,6 +71,9 @@ _RE_ANSI_OSC: Final[re.Pattern[str]] = re.compile(r"\x1b\].*?(?:\x07|\x1b\\)")
+ _RE_ANSI_CSI_1: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+ _RE_ANSI_CSI_2: Final[re.Pattern[str]] = re.compile(r"\x9b[0-?]*[ -/]*[@-~]")
+ _RE_BIDI_SPOOF: Final[re.Pattern[str]] = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
++_RE_NON_NEWLINE_CONTROL: Final[re.Pattern[str]] = re.compile(
++    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]"
++)
+ _RE_C0_C1_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+ 
+ # Credential scrubbing patterns for log entries
+@@ -76,12 +86,23 @@ _RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
+ _RE_COOKIES: Final[re.Pattern[str]] = re.compile(
+     r"\b(__Host-kb_session|kb_session|kb_csrf)=(?!\[REDACTED:)([^;\s&]+)"
+ )
++_RE_COOKIE_HEADER_PAIRS: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b((?:Set-Cookie|Cookie)\s*:\s*)([^;\r\n]+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^;\s\r\n]+)?)*)"
++)
++_RE_COOKIE_PAIR_VALUE: Final[re.Pattern[str]] = re.compile(
++    r"\b([A-Za-z0-9_!#$%&'*+.^`|~-]+)=(?!\[REDACTED:)([^;\s\"']+)"
++)
++_COOKIE_ATTR_NAMES: Final[frozenset[str]] = frozenset(
++    {"path", "domain", "expires", "max-age", "samesite", "partitioned"}
++)
  _RE_DSN_PASSWORD: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:]+:)(?!\[REDACTED:)([^@\s]+)(@)"
 +    r"(?i)\b(postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:\s@]+:)(?!\[REDACTED:)([^@\s]+)(@)"
  )
  _RE_KV_SECRETS: Final[re.Pattern[str]] = re.compile(
-     r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|"
+-    r"(?i)\b(password|client_secret|secret)\s*([=:]\s*(?:\\*['\"])?)"
+-    r"(?!\[REDACTED:)([^;'\"\s,]+)((?:\\*['\"])?)"
++    r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api_key|apikey|"
++    r"access_token|refresh_token|auth_token|private_key))"
++    r"((?:\\*['\"])?\s*[=:]\s*(?:\\*['\"])?)"
++    r"(?!\[REDACTED:)([^;'\"\s,}]+)((?:\\*['\"])?)"
+ )
+ _RE_HTTP_STATUS_IN_ACCESS_LOG: Final[re.Pattern[str]] = re.compile(r'"\s+([1-5]\d\d)\b')
+ 
+@@ -169,6 +190,20 @@ def extract_http_status_code(record: logging.LogRecord) -> int | None:
+     return None
+ 
+ 
++def _redact_cookie_header_pairs(match: re.Match[str]) -> str:
++    """Redact cookie values in mid-line Cookie/Set-Cookie headers without eating attrs."""
++    prefix = match.group(1)
++    body = match.group(2)
++
++    def _mask_pair(pair_match: re.Match[str]) -> str:
++        name = pair_match.group(1)
++        if name.lower() in _COOKIE_ATTR_NAMES:
++            return pair_match.group(0)
++        return f"{name}=[REDACTED:COOKIE]"
++
++    return f"{prefix}{_RE_COOKIE_PAIR_VALUE.sub(_mask_pair, body)}"
++
++
+ def scrub_log_secrets(text: str) -> str:
+     """Scrub sensitive credentials, tokens, session cookies, and database DSN passwords."""
+     if not text:
+@@ -183,20 +218,29 @@ def scrub_log_secrets(text: str) -> str:
+     # Redact PostgreSQL DSN credentials before generic URI scrubber
+     text = _RE_DSN_PASSWORD.sub(r"\g<1>[REDACTED:PASSWORD]\g<3>", text)
+ 
+-    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, PEM)
++    # Pass through primary secret scrubber (API keys, JWT, Bearer, kb_* keys, shr_*, PEM)
+     text = scrub_text(text)
+ 
+-    # Redact session cookies
++    # Redact HTTP Basic credentials and signed URL query secrets
++    text = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", text)
++    text = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, text)
++
++    # Redact session and generic HTTP Cookie / Set-Cookie values
+     text = _RE_COOKIES.sub(r"\g<1>=[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_KV.sub(r"\g<1>=[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", text)
++    text = _RE_COOKIE_HEADER_PAIRS.sub(_redact_cookie_header_pairs, text)
+ 
+-    # Redact key-value password and secret assignments
++    # Redact key-value password and secret assignments (including compound snake_case keys)
+     return _RE_KV_SECRETS.sub(r"\g<1>\g<2>[REDACTED:SECRET]\g<4>", text)
+ 
+ 
+ def sanitize_log_text(text: str) -> str:
+     """Sanitize log text against injection, lone surrogates, ANSI, and secrets.
+ 
+-    Ensures no user input can forge a new log line or break terminal escape sequences.
++    Ensures no user input can forge a new log line or break terminal escape sequences,
++    while running secret scrubbing prior to newline escaping so truncated multiline PEM
++    private keys are redacted in full.
+     """
+     if not text:
+         return text
+@@ -214,14 +258,18 @@ def sanitize_log_text(text: str) -> str:
+     # 4. Strip BiDi and zero-width direction overrides
+     text = _RE_BIDI_SPOOF.sub("", text)
+ 
+-    # 5. Escape raw line breaks and tabs to prevent multi-line log forging
++    # 5. Strip non-newline control characters before scrubbing so PEM newlines stay intact
++    text = _RE_NON_NEWLINE_CONTROL.sub("", text)
++
++    # 6. Redact sensitive credentials while multiline structure (e.g. PEM bodies) is intact
++    text = scrub_log_secrets(text)
++
++    # 7. Escape raw line breaks and tabs to prevent multi-line log forging
+     text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+     text = text.replace("\u0085", "\\n").replace("\u2028", "\\n").replace("\u2029", "\\n")
+ 
+-    # 6. Strip remaining C0/C1 control characters
++    # 8. Strip remaining C0/C1 control characters and ensure idempotent scrubbing
+     text = _RE_C0_C1_CONTROL.sub("", text)
+-
+-    # 7. Redact sensitive credentials
+     return scrub_log_secrets(text)
+ 
+ 
 diff --git a/kanban/security/scrubber.py b/kanban/security/scrubber.py
-index 39ec6b8a..baeea171 100644
+index 61b410ee..ba3fe048 100644
 --- a/kanban/security/scrubber.py
 +++ b/kanban/security/scrubber.py
-@@ -54,7 +54,8 @@ _RE_JWT: Final[re.Pattern[str]] = re.compile(
+@@ -30,6 +30,9 @@ _PEM_HEADER_CHARS: Final[set[str]] = set(
+ _RE_KANBAN_KEY: Final[re.Pattern[str]] = re.compile(
+     r"\bkb_(?:agt_eph|agt_val|agt|doc|adm|setup|pat|eat|runner|rnr_enroll)_[A-Za-z0-9_-]{16,128}(?![A-Za-z0-9_-])"
+ )
++_RE_PUBLIC_SHARE_TOKEN: Final[re.Pattern[str]] = re.compile(
++    r"(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])"
++)
+ _RE_GITHUB_TOKEN: Final[re.Pattern[str]] = re.compile(
+     r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"
+ )
+@@ -51,7 +54,10 @@ _RE_JWT: Final[re.Pattern[str]] = re.compile(
      r"\beyJ[A-Za-z0-9_-]{8,512}\.eyJ[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{16,1024}\b"
  )
  _RE_CONNECTION_URI_PASSWORD: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
-+    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:\s@]*+:)((?:[^/@\s]|/(?!/))++)@"
-+    r"((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
++    r"""(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:\s@"',;}\])]*+:)"""
++    r"""((?:[^/\s"',;}\])]|/(?!/))+)@"""
++    r"""((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})"""
++    r"""(?::\d+)?(?![a-zA-Z0-9_.@-]|://)(?:/[^\s"',;}\])]*)?)"""
  )
  
  
+@@ -65,6 +71,7 @@ class SecretKind(StrEnum):
+     BEARER_TOKEN = "BEARER_TOKEN"  # noqa: S105  # Secret class identifier
+     JWT = "JWT"
+     KANBAN_KEY = "KANBAN_KEY"
++    PUBLIC_SHARE_TOKEN = "PUBLIC_SHARE_TOKEN"  # noqa: S105  # Secret class identifier
+     SLACK_TOKEN = "SLACK_TOKEN"  # noqa: S105  # Secret class identifier
+     GOOGLE_KEY = "GOOGLE_KEY"
+     STRIPE_KEY = "STRIPE_KEY"
+@@ -99,25 +106,35 @@ class ScrubResult:
+     findings: tuple[ScrubFinding, ...]
+ 
+ 
++def _next_pem_delimiter(text: str, curr: int, cutoff: int) -> tuple[int, int]:
++    """Return (position, length) of the earliest real or escaped newline before cutoff."""
++    best_pos = cutoff
++    best_len = 0
++    for delim in ("\\r\\n", "\r\n", "\\n", "\\r", "\n", "\r"):
++        idx = text.find(delim, curr, cutoff)
++        if idx != -1 and (idx < best_pos or (idx == best_pos and len(delim) > best_len)):
++            best_pos = idx
++            best_len = len(delim)
++    return best_pos, best_len
++
++
+ def _find_base64_body_end(text: str, start: int, cutoff: int) -> int:
+     """Locate the terminal index of a PEM base64 body before cutoff."""
+     curr = start
+     last_valid = start
+     while curr < cutoff:
+-        nl = text.find("\n", curr, cutoff)
+-        line_end = nl + 1 if nl != -1 else cutoff
+-        line = text[curr:line_end]
+-        stripped = line.strip()
+-        if not stripped:
+-            curr = line_end
+-            continue
+-        if ":" in stripped and set(stripped).issubset(_PEM_HEADER_CHARS):
+-            last_valid = curr + len(line.rstrip("\r\n"))
+-            curr = line_end
++        delim_pos, delim_len = _next_pem_delimiter(text, curr, cutoff)
++        seg = text[curr:delim_pos].strip()
++        if not seg:
++            if delim_len == 0:
++                break
++            curr = delim_pos + delim_len
+             continue
+-        if set(stripped).issubset(_B64_CHARS):
+-            last_valid = curr + len(line.rstrip("\r\n"))
+-            curr = line_end
++        if (":" in seg and set(seg).issubset(_PEM_HEADER_CHARS)) or set(seg).issubset(_B64_CHARS):
++            last_valid = delim_pos
++            if delim_len == 0:
++                break
++            curr = delim_pos + delim_len
+             continue
+         # If the header had no trailing newline and base64 followed inline
+         if curr == start:
+@@ -196,12 +213,23 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+     if "-----BEGIN " in text:
+         candidates.extend(_scan_pem_private_keys(text))
+ 
+-    # Rule 2: Kanban Platform Keys
++    # Rule 2: Kanban Platform Keys & Public Share Tokens
+     if "kb_" in text:
+         candidates.extend(
+             (match.start(), match.end(), SecretKind.KANBAN_KEY, "[REDACTED:KANBAN_KEY]", 2)
+             for match in _RE_KANBAN_KEY.finditer(text)
+         )
++    if "shr_" in text:
++        candidates.extend(
++            (
++                match.start(),
++                match.end(),
++                SecretKind.PUBLIC_SHARE_TOKEN,
++                "[REDACTED:PUBLIC_SHARE_TOKEN]",
++                2,
++            )
++            for match in _RE_PUBLIC_SHARE_TOKEN.finditer(text)
++        )
+ 
+     # Rule 3: GitHub Tokens
+     if "gh" in text or "git" in text:
+@@ -512,6 +540,57 @@ def scrub_transcript_payload(
+     return _scrub_recursive(payload, tuple(secrets_list))
+ 
+ 
++_IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
++    {"data_base64", "image_base64", "base64", "data_url"}
++)
++
++
++def _scrub_image_payload_dict(
++    value: dict[Any, Any],
++    b64_data: str,
++    raw_mime: str,
++    extra_secrets: tuple[str, ...],
++) -> dict[str, Any]:
++    """Scrub image payload keys, path, and mime metadata before replacing raw base64 pixels."""
++    mime = scrub_transcript_text(raw_mime, extra_secrets=extra_secrets)
++    raw_path_val = value.get("path")
++    if raw_path_val is None:
++        path: str | None = None
++    elif isinstance(raw_path_val, bytes):
++        path = scrub_transcript_text(
++            raw_path_val.decode("utf-8", errors="replace"),
++            extra_secrets=extra_secrets,
++        )
++    else:
++        path = scrub_transcript_text(str(raw_path_val), extra_secrets=extra_secrets)
++
++    raw_width = value.get("width")
++    raw_height = value.get("height")
++    width = raw_width if isinstance(raw_width, int) and not isinstance(raw_width, bool) else None
++    height = (
++        raw_height if isinstance(raw_height, int) and not isinstance(raw_height, bool) else None
++    )
++
++    meta = _image_metadata_from_base64(
++        b64_data,
++        mime_type=mime,
++        path=path,
++        width=width,
++        height=height,
++    )
++    cleaned_dict: dict[str, Any] = {
++        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
++        for k, v in value.items()
++        if k not in _IMAGE_BLOB_KEYS
++    }
++    if isinstance(raw_width, bool):
++        cleaned_dict.pop("width", None)
++    if isinstance(raw_height, bool):
++        cleaned_dict.pop("height", None)
++    cleaned_dict.update(meta)
++    return cleaned_dict
++
++
+ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
+     if value is None or isinstance(value, (bool, int, float)):
+         return value
+@@ -531,43 +610,17 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
+             (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
+             None,
+         )
+-        data_url = value.get("data_url")
+         if b64_key is not None:
+-            mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
+-            path = str(value["path"]) if value.get("path") is not None else None
+-            width = int(value["width"]) if isinstance(value.get("width"), int) else None
+-            height = int(value["height"]) if isinstance(value.get("height"), int) else None
+-            meta = _image_metadata_from_base64(
+-                value[b64_key],
+-                mime_type=mime,
+-                path=path,
+-                width=width,
+-                height=height,
+-            )
+-            cleaned_dict = {
+-                str(k): _scrub_recursive(v, extra_secrets)
+-                for k, v in value.items()
+-                if k not in ("data_base64", "image_base64", "base64", "data_url")
+-            }
+-            cleaned_dict.update(meta)
+-            return cleaned_dict
++            raw_mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
++            return _scrub_image_payload_dict(value, value[b64_key], raw_mime, extra_secrets)
++
++        data_url = value.get("data_url")
+         if isinstance(data_url, str) and data_url.startswith("data:image/"):
+             match = _RE_DATA_IMAGE_BASE64.search(data_url)
+             if match:
+-                meta = _image_metadata_from_base64(
+-                    match.group(2),
+-                    mime_type=match.group(1),
+-                    path=str(value["path"]) if value.get("path") is not None else None,
+-                    width=int(value["width"]) if isinstance(value.get("width"), int) else None,
+-                    height=int(value["height"]) if isinstance(value.get("height"), int) else None,
++                return _scrub_image_payload_dict(
++                    value, match.group(2), match.group(1), extra_secrets
+                 )
+-                cleaned_dict = {
+-                    str(k): _scrub_recursive(v, extra_secrets)
+-                    for k, v in value.items()
+-                    if k != "data_url"
+-                }
+-                cleaned_dict.update(meta)
+-                return cleaned_dict
+ 
+         return {
+             _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
 diff --git a/kanban/tests/security/test_sec_perim_006.py b/kanban/tests/security/test_sec_perim_006.py
 new file mode 100644
-index 00000000..e4c50ab8
+index 00000000..2dbfdc10
 --- /dev/null
 +++ b/kanban/tests/security/test_sec_perim_006.py
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,159 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Regression & ReDoS/over-redaction security tests for KAN-754 / SEC-PERIM-006 (CWE-1333)."""
@@ -93,6 +417,26 @@ index 00000000..e4c50ab8
 +    assert "db.internal:5432/kanban" in out.text
 +    assert "contact=alice@example.com" in out.text
 +    assert "owner=bob@corp.example" in out.text
++
++    # JSON / CSV / bracket delimiters block cross-field over-redaction without whitespace,
++    # while still allowing '@' inside the password itself.
++    json_payload = '"url":"postgres://u:p@db.local","email":"alice@example.com"'
++    json_out = outbound_secret_scrubber(json_payload)
++    assert json_out.text == (
++        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local","email":"alice@example.com"'
++    )
++
++    at_pw_json = '"url":"postgres://u:p@ssw0rd@db.local/app","email":"alice@example.com"'
++    at_pw_out = outbound_secret_scrubber(at_pw_json)
++    assert at_pw_out.text == (
++        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local/app","email":"alice@example.com"'
++    )
++
++    csv_payload = "postgres://u:p@1.2.3.4:5432/db,alice@example.com;bob@example.org"
++    csv_out = scrub_transcript_text(csv_payload)
++    assert csv_out == (
++        "postgres://u:[REDACTED:CONNECTION_URI]@1.2.3.4:5432/db,alice@example.com;bob@example.org"
++    )
 +
 +    # Logging _RE_DSN_PASSWORD must not bridge spaces/other URIs via [^:\s@]+
 +    dsn_multi = "user_url=postgres://alice note=ok mail=eve@attacker.example:1"
@@ -161,6 +505,12 @@ index 00000000..e4c50ab8
 +    assert outbound_secret_scrubber(large).redacted is False
 +    t_large = time.perf_counter() - t1
 +
++    payload_multi_at = "postgres://u:" + ("a@" * 50_000) + "!"
++    t2 = time.perf_counter()
++    assert outbound_secret_scrubber(payload_multi_at).redacted is False
++    t_multi_at = time.perf_counter() - t2
++
 +    # 10x input growth completes well under 0.5s (vs quadratic >100x growth)
 +    assert t_small < 0.25
 +    assert t_large < 0.5
++    assert t_multi_at < 0.5

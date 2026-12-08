@@ -7,15 +7,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import exists, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
 
 from database.models import (
-    EffectiveResourceAccess,
     ObjectRecord,
-    Principal,
     PrincipalGroupClosure,
-    ResourceAclEntry,
     RoleBinding,
 )
 from kanban.admin import acl_service, principal_service
@@ -88,35 +85,20 @@ async def agent_kill_switch(
         if object_rec is None:
             not_found()
 
-        # 3. Find all active agents (including SCRIPT_EPHEMERAL and cross-workspace) holding access
-        agent_types = ("AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL")
-        era_has_access = exists().where(
-            EffectiveResourceAccess.object_id == resolved_id,
-            EffectiveResourceAccess.principal_id == Principal.id,
-            EffectiveResourceAccess.allow_mask > 0,
-        )
-
-        stmt = select(Principal.id).where(
-            Principal.status == "ACTIVE",
-            Principal.principal_type.in_(agent_types),
-            era_has_access,
-        )
-        killed_ids = list((await session.execute(stmt)).scalars().all())
-
-        # Include agents with direct ALLOW ACLs on object
-        acl_stmt = (
-            select(ResourceAclEntry.principal_id)
-            .join(Principal, Principal.id == ResourceAclEntry.principal_id)
-            .where(
-                ResourceAclEntry.object_id == resolved_id,
-                ResourceAclEntry.effect == "ALLOW",
-                Principal.status == "ACTIVE",
-                Principal.principal_type.in_(agent_types),
+        # 3. Resolve all active agents (including SCRIPT_EPHEMERAL and cross-workspace) via RPC
+        killed_ids = list(
+            (
+                await session.execute(
+                    text(
+                        "SELECT principal_id "
+                        "FROM list_active_object_agents_for_kill_switch(:obj_id)"
+                    ),
+                    {"obj_id": resolved_id},
+                )
             )
+            .scalars()
+            .all()
         )
-        for p_id in (await session.execute(acl_stmt)).scalars().all():
-            if p_id not in killed_ids:
-                killed_ids.append(p_id)
 
         # 4. Upsert explicit DENY ALL on object for each agent
         for agent_id in killed_ids:

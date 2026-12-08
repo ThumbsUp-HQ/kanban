@@ -9,6 +9,7 @@ from typing import Any, Final
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.resolver import EntityResolver
 
 __all__ = [
@@ -152,6 +153,7 @@ async def link_objects(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C9
 
     source_id, source_key = await _resolve_key(resolver, source)
     target_id, target_key = await _resolve_key(resolver, target)
+    encoded_source_id = encode_path_segment(source_id, field_name="source", allow_slash=False)
 
     if source_id == target_id or source_key.lower() == target_key.lower():
         msg = "An object cannot be linked to itself"
@@ -164,7 +166,7 @@ async def link_objects(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C9
         }
         res = await ctx.client.request(
             "POST",
-            f"/api/v1/objects/{source_id}/links",
+            f"/api/v1/objects/{encoded_source_id}/links",
             json_data=payload,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -188,7 +190,7 @@ async def link_objects(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C9
     # Handle link removal
     links_res = await ctx.client.request(
         "GET",
-        f"/api/v1/objects/{source_id}/links",
+        f"/api/v1/objects/{encoded_source_id}/links",
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,
     )
@@ -246,9 +248,10 @@ async def link_objects(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C9
             cli_example=f'kanban-cli-agent read_ticket --identifier="{source_key}"',
         )
 
+    encoded_link_id = encode_path_segment(target_link_id, field_name="link_id", allow_slash=False)
     await ctx.client.request(
         "DELETE",
-        f"/api/v1/links/{target_link_id}",
+        f"/api/v1/links/{encoded_link_id}",
         subject_token=ctx.subject_token,
         mcp_session_id=ctx.session_id,
         headers={"X-KB-MCP-Tool": "link_objects"},

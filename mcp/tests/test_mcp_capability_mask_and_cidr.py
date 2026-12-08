@@ -566,10 +566,12 @@ def test_workload_policy_validators(monkeypatch: pytest.MonkeyPatch) -> None:
         WorkloadPolicyUpdateRequest(issuer="http://insecure.issuer.com")
     assert "Workload identity issuer must use HTTPS scheme." in str(exc_update_issuer.value)
 
-    # Valid update with None
-    p_update = WorkloadPolicyUpdateRequest(issuer=None, subject_pattern=None)
+    # Valid update with omitted fields defaulting to None; explicit null rejected
+    p_update = WorkloadPolicyUpdateRequest()
     assert p_update.issuer is None
     assert p_update.subject_pattern is None
+    with pytest.raises(ValidationError):
+        WorkloadPolicyUpdateRequest(issuer=None, subject_pattern=None)
 
     # Invalid subject pattern via compile error
     def mock_compile_fail(*_args: object, **_kwargs: object) -> None:

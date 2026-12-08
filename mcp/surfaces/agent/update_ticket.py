@@ -12,6 +12,7 @@ from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
+from mcp.internal_client import encode_path_segment
 from mcp.lod import extract_issue_sequence
 
 if TYPE_CHECKING:
@@ -213,11 +214,12 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             )
 
     # 3. Fetch existing ticket
+    encoded_identifier = encode_path_segment(identifier, field_name="identifier", allow_slash=False)
     safe_identifier = identifier.replace('"', '\\"')
     try:
         curr_issue = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{identifier}",
+            f"/api/v1/issues/{encoded_identifier}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -262,6 +264,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
         )
 
     issue_key = str(curr_issue.get("key", identifier))
+    encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
     current_desc = str(curr_issue.get("description_markdown") or "")
     current_sha = str(curr_issue.get("description_sha256") or "")
 
@@ -421,7 +424,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
         try:
             res_patch = await ctx.client.request(
                 "PATCH",
-                f"/api/v1/issues/{issue_key}",
+                f"/api/v1/issues/{encoded_issue_key}",
                 json_data=patch_body,
                 headers=patch_headers,
                 subject_token=ctx.subject_token,
@@ -435,7 +438,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
                 with contextlib.suppress(Exception):
                     fresh_issue = await ctx.client.request(
                         "GET",
-                        f"/api/v1/issues/{issue_key}",
+                        f"/api/v1/issues/{encoded_issue_key}",
                         subject_token=ctx.subject_token,
                         mcp_session_id=ctx.session_id,
                     )
@@ -516,7 +519,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
 
                 await ctx.client.request(
                     "POST",
-                    f"/api/v1/issues/{issue_key}/assignees",
+                    f"/api/v1/issues/{encoded_issue_key}/assignees",
                     json_data=payload,
                     subject_token=ctx.subject_token,
                     mcp_session_id=ctx.session_id,
@@ -529,7 +532,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             # Fetch latest assignees to find IDs
             latest_issue = await ctx.client.request(
                 "GET",
-                f"/api/v1/issues/{issue_key}",
+                f"/api/v1/issues/{encoded_issue_key}",
                 subject_token=ctx.subject_token,
                 mcp_session_id=ctx.session_id,
             )
@@ -558,9 +561,12 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
                                 match = True
 
                     if match and a_id:
+                        encoded_assignee_id = encode_path_segment(
+                            a_id, field_name="assignee_id", allow_slash=False
+                        )
                         await ctx.client.request(
                             "DELETE",
-                            f"/api/v1/issues/{issue_key}/assignees/{a_id}",
+                            f"/api/v1/issues/{encoded_issue_key}/assignees/{encoded_assignee_id}",
                             subject_token=ctx.subject_token,
                             mcp_session_id=ctx.session_id,
                         )
@@ -573,7 +579,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
     if assignees_modified:
         final_issue = await ctx.client.request(
             "GET",
-            f"/api/v1/issues/{issue_key}",
+            f"/api/v1/issues/{encoded_issue_key}",
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
@@ -588,7 +594,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             hb_body["fencing_token"] = arguments["fencing_token"]
         await ctx.client.request(
             "POST",
-            f"/api/v1/issues/{issue_key}/lease/heartbeat",
+            f"/api/v1/issues/{encoded_issue_key}/lease/heartbeat",
             json_data=hb_body,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
@@ -599,7 +605,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             del_params["fencing_token"] = arguments["fencing_token"]
         await ctx.client.request(
             "DELETE",
-            f"/api/v1/issues/{issue_key}/lease",
+            f"/api/v1/issues/{encoded_issue_key}/lease",
             params=del_params,
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,

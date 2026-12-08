@@ -28,6 +28,22 @@
       "children": []
     }
   },
+  "real_asgi_hierarchical_acl_manifest": {
+    "tool": "manage_access_policies",
+    "route": "/api/v1/admin/acl-entries/{object_id:path}/manifest",
+    "arguments": {
+      "action": "inspect",
+      "object": "docs/arch/auth"
+    },
+    "upstream_request": {
+      "method": "GET",
+      "raw_path": "/api/v1/admin/acl-entries/docs%2Farch%2Fauth/manifest",
+      "asgi_decoded_object_id": "docs/arch/auth",
+      "query": "",
+      "fragment": ""
+    },
+    "response_status": 200
+  },
   "encoded_special_characters": {
     "tool": "manage_access_policies",
     "arguments": {
@@ -52,6 +68,43 @@
       "code": "VALIDATION_FAILED",
       "field": "project",
       "message": "Invalid project: path traversal or control characters are forbidden"
+    }
+  },
+  "rejected_api_v1_internal_request": {
+    "method": "POST",
+    "path": "/api/v1/internal/gate-worker/claim",
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "path",
+      "message": "Internal service endpoints cannot be invoked via public API request()"
+    }
+  },
+  "rejected_search_project_slash_not_swallowed": {
+    "tool": "search",
+    "arguments": {
+      "project": "KAN/issues",
+      "include_tree": true,
+      "type": "ALL"
+    },
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "project",
+      "message": "Invalid project: path separators are forbidden"
+    }
+  },
+  "rejected_update_ticket_subroute_smuggling": {
+    "tool": "update_ticket",
+    "arguments": {
+      "identifier": "KAN-1/workpad",
+      "summary": "x"
+    },
+    "upstream_requests_sent": 0,
+    "mcp_error": {
+      "code": "VALIDATION_FAILED",
+      "field": "identifier",
+      "message": "Invalid identifier: path separators are forbidden"
     }
   },
   "rejected_internal_gateway_revoke": {

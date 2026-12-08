@@ -1,27 +1,14 @@
-=== Command 1: KAN-700 + Storage & URL Contracts (0 warnings) ===
-$ KB_TEST_DB_PREFIX=kb_infra_700 uv run pytest tests/deploy/test_sec_infra_001.py kanban/tests/contracts/test_storage_and_url_contracts.py -q
-..................                                                       [100%]
-18 passed in 4.11s
-EXIT_CODE=0
-
-=== Command 2: Full Deploy/Keyring/Entrypoint/Security Suite + Coverage ===
-$ KB_TEST_DB_PREFIX=kb_infra_700 uv run pytest tests/deploy/test_sec_infra_001.py tests/deploy/test_keyring.py tests/deploy/test_dockerfile.py tests/deploy/test_dockerfile_agent_runner.py tests/deploy/test_storage_probe.py tests/deploy/test_standalone_entrypoint.py tests/security/test_stride_standalone_misconfig.py kanban/tests/security/test_keyring_permissions.py kanban/tests/ops/test_dockerfile_stages.py kanban/tests/test_standalone_entrypoint.py kanban/tests/standalone/test_entrypoint_env.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=deploy.standalone.keyring --cov=deploy.standalone.entrypoint --cov-report=term-missing -q
-........................................................................ [ 49%]
-........................................................................ [ 99%]
-.                                                                        [100%]
-=============================== warnings summary ===============================
-tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
-  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
-
-Name                              Stmts   Miss Branch BrPart  Cover   Missing
------------------------------------------------------------------------------
-deploy/standalone/entrypoint.py     510      9    126     10    97%   340, 439-441, 491, 591->594, 598->exit, 600, 603-604, 644, 962->996, 977->987, 987->990, 1085->1090
-deploy/standalone/keyring.py        229      5     56      1    98%   102-103, 110-112
------------------------------------------------------------------------------
-TOTAL                               739     14    182     11    97%
-145 passed, 1 warning in 23.43s
+=== Command 1: KAN-700 + Storage & URL Contracts (-q -W error) ===
+...................                                                      [100%]
+19 passed in 4.79s
+=== Command 2: Deploy/Keyring/StorageAudit/Backup Coverage ===
+........................................................................ [ 85%]
+............                                                             [100%]
+84 passed in 14.45s
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+deploy/standalone/keyring.py     230      5     56      1    98%   102-103, 110-112
+kanban/ops/storage_audit.py      131      0     40      0   100%
+--------------------------------------------------------------------------
+TOTAL                            361      5     96      1    99%
 EXIT_CODE=0

@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import ipaddress
 import json
+import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any, Final, Self
 
@@ -29,6 +30,10 @@ __all__ = [
 ]
 
 _ALLOWED_INTERNAL_PATHS: Final[frozenset[str]] = frozenset({"/internal/v1/mcp/introspect"})
+_INTERNAL_SERVICE_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"^/(?:api/v[0-9]+/)?internal(?:/|$)",
+    re.IGNORECASE,
+)
 _ASCII_SPACE: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
 
@@ -38,7 +43,25 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < _ASCII_SPACE or ord(ch) == _ASCII_DEL for ch in value)
 
 
-def encode_path_segment(value: object, *, field_name: str = "identifier") -> str:
+def _is_internal_service_path(candidate: str) -> bool:
+    """Return True if candidate or its percent-decoded forms target an internal endpoint."""
+    current = candidate
+    for _ in range(3):
+        if _INTERNAL_SERVICE_PATH_RE.match(current):
+            return True
+        decoded = urllib.parse.unquote(current)
+        if decoded == current:
+            break
+        current = decoded
+    return bool(_INTERNAL_SERVICE_PATH_RE.match(current))
+
+
+def encode_path_segment(
+    value: object,
+    *,
+    field_name: str = "identifier",
+    allow_slash: bool = True,
+) -> str:
     """Validate and percent-encode a single dynamic URL path segment using safe=''."""
     raw = str(value).strip() if value is not None else ""
     if not raw:
@@ -46,6 +69,11 @@ def encode_path_segment(value: object, *, field_name: str = "identifier") -> str
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
     if _has_control_chars(raw) or raw in (".", "..") or ".." in raw:
         msg = f"Invalid {field_name}: path traversal or control characters are forbidden"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    if not allow_slash and (
+        "/" in raw or "\\" in raw or "%2f" in raw.lower() or "%5c" in raw.lower()
+    ):
+        msg = f"Invalid {field_name}: path separators are forbidden"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
     return urllib.parse.quote(raw, safe="")
 
@@ -322,17 +350,11 @@ class KanbanApiClient:
                 msg = "Request path segment contains forbidden traversal or control characters"
                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 
-        decoded_path = urllib.parse.unquote(path)
         if allow_internal:
             if path not in _ALLOWED_INTERNAL_PATHS:
                 msg = f"Internal service path '{path}' is not allowlisted"
                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
-        elif (
-            path == "/internal"
-            or path.startswith("/internal/")
-            or decoded_path == "/internal"
-            or decoded_path.startswith("/internal/")
-        ):
+        elif _is_internal_service_path(path):
             msg = "Internal service endpoints cannot be invoked via public API request()"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 
@@ -370,9 +392,13 @@ class KanbanApiClient:
             msg = "Constructed request URL path does not match intended path"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")
 
+        rel_path = (
+            req.url.path[len(base_path) :]
+            if base_path and req.url.path.startswith(base_path)
+            else req.url.path
+        )
         if not allow_internal and (
-            req.url.path == f"{base_path}/internal"
-            or req.url.path.startswith(f"{base_path}/internal/")
+            _is_internal_service_path(rel_path) or _is_internal_service_path(req.url.path)
         ):
             msg = "Internal service path is forbidden on public API request()"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="path")

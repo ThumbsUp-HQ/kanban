@@ -1,11 +1,11 @@
-d18be9c86bb16bb9da10f3f074cedb92710fb544996ab4f02d3781c091d17f09  docs/qa/KAN-742/build-check.txt
-26e3bda1fdd8ee709759807af56061df75aada544f273e6a94ae21c8bed014f9  docs/qa/KAN-742/contract-sample.json
-74b559546aa355d7c1d313500e48787563fb8574bf7a7dbaf6ecb5682330e787  docs/qa/KAN-742/git-diff.patch
-9c6add14553258df68180a2a988f75a8e2a8f3e4df13d4e06d696d283895f725  docs/qa/KAN-742/message-to-reality-checker.md
-5808daf129a0a6640e2d4edb46b390c19e2a7b6c2b0330925e1522676384524d  docs/qa/KAN-742/unit-test-results.txt
 eccc54e01ae0b917bb0c8d7151955017e1f944c9f30c3cbf7a4f7010e71e0a47  kanban/api/deps.py
 05491fa3a85a93f6c357de1a2ad2746488a32094ba041e36056c07747f399acb  kanban/api/v1/admin/link_auditor.py
 0238705d53d4e8ee24f23d7d32082c3d2be5be28e3a883da76f76e589fdc09b7  kanban/api/v1/admin/workspace_settings.py
-6f2bc16ee5d68d7cfd11128fc6b15f08147fbe99375f94ffd9f90130f9c8f6bd  kanban/tests/api/test_sec_rbac_009.py
+51c9256c30562cf4a5cfb6db460a6b1247d44d4f1c0a334fa5a490edc7810bc6  kanban/tests/api/test_sec_rbac_009.py
 72094c0b2b5badadd855d4ea5d50c500fc9a27ee4bae137312a4c8bee7482980  docs/qa/KAN-742/api-specialist-review.md
+f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-742/build-check.txt
+26e3bda1fdd8ee709759807af56061df75aada544f273e6a94ae21c8bed014f9  docs/qa/KAN-742/contract-sample.json
+e66b2f10a7c68aa8fb1724f4f79a88bee66d5a1909aa7a5eba2d49ebe4a0c4fe  docs/qa/KAN-742/git-diff.patch
+9c6add14553258df68180a2a988f75a8e2a8f3e4df13d4e06d696d283895f725  docs/qa/KAN-742/message-to-reality-checker.md
 98256509e4ab0f98c6dccae8409da6e5785134b855f44607de877eacb2268ee1  docs/qa/KAN-742/ui-specialist-review.md
+20c01df2c030614ae40b5321e3a24569408cedf07360d6ec6da4a0136e75855a  docs/qa/KAN-742/unit-test-results.txt

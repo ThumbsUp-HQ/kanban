@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token, get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.lod import Lod, parse_lod
 from mcp.registry import Surface, ToolSpec
 
@@ -136,16 +137,18 @@ async def _try_get_sticky(
     subject_token: str | None,
 ) -> dict[str, Any] | None:
     """Attempt to fetch sticky note by UUID."""
+    encoded_sticky = encode_path_segment(sticky_uuid, field_name="id", allow_slash=False)
     try:
         resp = await client.request(
             "GET",
-            f"/api/v1/stickies/{sticky_uuid}",
+            f"/api/v1/stickies/{encoded_sticky}",
             subject_token=subject_token,
         )
         if isinstance(resp, dict) and "id" in resp:
             return resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
     return None
 
 
@@ -162,66 +165,75 @@ async def _try_get_page_or_doc(  # noqa: C901, PLR0911, PLR0912
 ) -> tuple[str, dict[str, Any]] | None:
     """Attempt to fetch page or doc by path or UUID."""
     clean_id = identifier.strip().lstrip("/")
+    encoded_clean_id = encode_hierarchical_path(clean_id, field_name="id")
 
     # If explicitly pages/, resolve Page first
     if clean_id.startswith("pages/"):
-        page_path = clean_id.removeprefix("pages/")
+        page_path = encode_hierarchical_path(clean_id.removeprefix("pages/"), field_name="id")
         try:
             resp = await client.request(
                 "GET", f"/api/v1/pages/{page_path}", subject_token=subject_token
             )
             if isinstance(resp, dict):
                 return "page", resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # Nested page path (e.g. docs/<doc-slug>/<page-slug>), resolve Page first
     if clean_id.count("/") >= 2:  # noqa: PLR2004
         try:
             resp = await client.request(
-                "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
+                "GET", f"/api/v1/pages/{encoded_clean_id}", subject_token=subject_token
             )
             if isinstance(resp, dict):
                 return "page", resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # When id starts with "docs/" and has single doc slug (count("/") == 1) or type_filter == "DOC",
     # try GET /api/v1/docs/{doc_slug} FIRST before falling back to GET /api/v1/pages/...
     if (clean_id.startswith("docs/") and clean_id.count("/") == 1) or type_filter == "DOC":
-        doc_slug = clean_id.removeprefix("docs/")
+        doc_slug = encode_hierarchical_path(clean_id.removeprefix("docs/"), field_name="id")
         try:
             resp = await client.request(
                 "GET", f"/api/v1/docs/{doc_slug}", subject_token=subject_token
             )
             if isinstance(resp, dict):
                 return "doc", resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
         try:
             resp = await client.request(
-                "GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token
+                "GET", f"/api/v1/pages/{encoded_clean_id}", subject_token=subject_token
             )
             if isinstance(resp, dict):
                 return "page", resp
-        except KbMcpError:
-            pass
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
 
     # Fallback resolution
-    doc_path = clean_id.removeprefix("docs/")
+    doc_path = encode_hierarchical_path(clean_id.removeprefix("docs/"), field_name="id")
     try:
         resp = await client.request("GET", f"/api/v1/docs/{doc_path}", subject_token=subject_token)
         if isinstance(resp, dict):
             return "doc", resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     try:
-        resp = await client.request("GET", f"/api/v1/pages/{clean_id}", subject_token=subject_token)
+        resp = await client.request(
+            "GET", f"/api/v1/pages/{encoded_clean_id}", subject_token=subject_token
+        )
         if isinstance(resp, dict):
             return "page", resp
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     return None
 
@@ -264,17 +276,20 @@ async def _read_sticky(
     # Fetch object links if available
     sticky_id = sticky_data.get("id")
     if sticky_id:
+        encoded_sticky_id = encode_path_segment(sticky_id, field_name="id", allow_slash=False)
         try:
             links_resp = await active_client.request(
                 "GET",
-                f"/api/v1/objects/{sticky_id}/links",
+                f"/api/v1/objects/{encoded_sticky_id}/links",
                 subject_token=active_token,
             )
             if isinstance(links_resp, dict):
                 full_out["links"] = links_resp.get("outbound", []) + links_resp.get("inbound", [])
             else:
                 full_out["links"] = []
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             full_out["links"] = []
     else:
         full_out["links"] = []
@@ -336,15 +351,18 @@ async def _read_doc_or_page(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         tree_data: list[Any] | None = None
         if kind == "doc":
             clean_doc_ref = str(doc_id).removeprefix("docs/")
+            encoded_doc_ref = encode_hierarchical_path(clean_doc_ref, field_name="id")
             try:
                 tree_resp = await active_client.request(
                     "GET",
-                    f"/api/v1/docs/{clean_doc_ref}/tree",
+                    f"/api/v1/docs/{encoded_doc_ref}/tree",
                     subject_token=active_token,
                 )
                 if isinstance(tree_resp, list):
                     tree_data = tree_resp
-            except KbMcpError:
+            except KbMcpError as exc:
+                if exc.code == McpErrorCode.VALIDATION_FAILED:
+                    raise
                 tree_data = None
         if tree_data is not None:
             standard_doc["tree"] = tree_data
@@ -360,17 +378,20 @@ async def _read_doc_or_page(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     entity_id = entity_data.get("id")
     if entity_id:
+        encoded_entity_id = encode_path_segment(entity_id, field_name="id", allow_slash=False)
         try:
             links_resp = await active_client.request(
                 "GET",
-                f"/api/v1/objects/{entity_id}/links",
+                f"/api/v1/objects/{encoded_entity_id}/links",
                 subject_token=active_token,
             )
             if isinstance(links_resp, dict):
                 full_doc["links"] = links_resp.get("outbound", []) + links_resp.get("inbound", [])
             else:
                 full_doc["links"] = []
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             full_doc["links"] = []
     else:
         full_doc["links"] = []
@@ -577,6 +598,9 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
     out_list: dict[str, Any] = {}
     if project:
         clean_project = str(project).strip()
+        encoded_project = encode_path_segment(
+            clean_project, field_name="project", allow_slash=False
+        )
         out_list["project"] = clean_project
 
         if target_type in ("DOC", "ALL"):
@@ -584,20 +608,22 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 try:
                     tree_resp = await active_client.request(
                         "GET",
-                        f"/api/v1/projects/{clean_project}/docs/tree",
+                        f"/api/v1/projects/{encoded_project}/docs/tree",
                         subject_token=active_token,
                     )
                     out_list["tree"] = tree_resp if isinstance(tree_resp, list) else []
-                except KbMcpError:
+                except KbMcpError as exc:
+                    if exc.code == McpErrorCode.VALIDATION_FAILED:
+                        raise
                     out_list["tree"] = []
             else:
-                clean_proj = str(project).strip()
+                clean_proj = clean_project
                 if _UUID_REGEX.match(clean_proj):
                     project_uuid = clean_proj
                 else:
                     proj_resp = await active_client.request(
                         "GET",
-                        f"/api/v1/projects/{clean_proj}",
+                        f"/api/v1/projects/{encoded_project}",
                         subject_token=active_token,
                     )
                     if isinstance(proj_resp, dict) and "id" in proj_resp:
@@ -640,7 +666,7 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
             try:
                 stickies_resp = await active_client.request(
                     "GET",
-                    f"/api/v1/projects/{clean_project}/stickies",
+                    f"/api/v1/projects/{encoded_project}/stickies",
                     subject_token=active_token,
                 )
                 stickies_list = []
@@ -661,7 +687,9 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
                             }
                         )
                 out_list["stickies"] = stickies_list
-            except KbMcpError:
+            except KbMcpError as exc:
+                if exc.code == McpErrorCode.VALIDATION_FAILED:
+                    raise
                 out_list["stickies"] = []
 
         return out_list
@@ -686,7 +714,9 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
                         }
                     )
             out_list["docs"] = docs_list
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             out_list["docs"] = []
 
     if target_type in ("STICKY", "ALL"):
@@ -717,7 +747,9 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
                     }
                 )
             out_list["stickies"] = stickies_list
-        except KbMcpError:
+        except KbMcpError as exc:
+            if exc.code == McpErrorCode.VALIDATION_FAILED:
+                raise
             out_list["stickies"] = []
 
     return out_list

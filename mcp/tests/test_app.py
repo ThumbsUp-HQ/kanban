@@ -111,6 +111,34 @@ async def test_build_surface_sub_app() -> None:
         assert r1.status_code in (200, 400, 404)
 
 
+def _make_mock_rls_session_factory() -> mock.MagicMock:
+    """Create a MagicMock RLSSessionFactory with async session context managers."""
+    mock_result = mock.MagicMock()
+    mock_result.scalar.return_value = None
+    mock_result.first.return_value = None
+    mock_result.scalars.return_value.all.return_value = []
+    mock_result.scalars.return_value.first.return_value = None
+    mock_result.mappings.return_value.all.return_value = []
+    mock_result.mappings.return_value.first.return_value = None
+
+    mock_session = mock.MagicMock()
+    mock_session.execute = mock.AsyncMock(return_value=mock_result)
+    mock_session.flush = mock.AsyncMock()
+    mock_session.commit = mock.AsyncMock()
+    mock_session.rollback = mock.AsyncMock()
+
+    mock_ctx = mock.MagicMock()
+    mock_ctx.__aenter__ = mock.AsyncMock(return_value=mock_session)
+    mock_ctx.__aexit__ = mock.AsyncMock(return_value=None)
+
+    mock_sf = mock.MagicMock(engine=None, _engine=None)
+    mock_sf.session.return_value = mock_ctx
+    mock_sf.system.return_value = mock_ctx
+    mock_sf.for_workspace.return_value = mock_ctx
+    mock_sf.return_value = mock_ctx
+    return mock_sf
+
+
 @pytest.mark.asyncio
 async def test_kanban_app_lifespan_and_runtime_bootstrap(tmp_path: Path) -> None:
     """Cover lifespan and _bootstrap_runtime_state branches in kanban/app.py."""
@@ -127,11 +155,12 @@ async def test_kanban_app_lifespan_and_runtime_bootstrap(tmp_path: Path) -> None
     app = create_app(settings)
 
     # 1. Lifespan with mock hub, key_material, and scheduler
-    mock_hub = mock.AsyncMock()
+    mock_hub = mock.MagicMock()
     mock_hub.start = mock.AsyncMock()
     mock_hub.drain = mock.AsyncMock()
     app.state.realtime_hub = mock_hub
     app.state.enable_background_jobs = True
+    app.state.rate_limiter = mock.MagicMock(close=mock.AsyncMock())
     app.state.key_material = mock.MagicMock(
         master_kek_kid="k1",
         master_kek=b"0" * 32,
@@ -139,13 +168,12 @@ async def test_kanban_app_lifespan_and_runtime_bootstrap(tmp_path: Path) -> None
     )
 
     with mock.patch("kanban.app.create_async_engine") as mock_engine_factory:
-        mock_engine = mock.AsyncMock()
+        mock_engine = mock.MagicMock()
         mock_engine.dispose = mock.AsyncMock()
         mock_engine_factory.return_value = mock_engine
 
         with mock.patch("kanban.app.RLSSessionFactory") as mock_sf_cls:
-            mock_sf = mock.MagicMock()
-            mock_sf_cls.return_value = mock_sf
+            mock_sf_cls.return_value = _make_mock_rls_session_factory()
 
             with (
                 mock.patch("kanban.app.verify_schema_head", new_callable=mock.AsyncMock),
@@ -192,15 +220,18 @@ async def test_kanban_app_lifespan_defaults_and_exception_branches(tmp_path: Pat
         session_hmac_key=b"0" * 32,
     )
     with mock.patch("kanban.app.create_async_engine") as mf:
-        mf.return_value = mock.AsyncMock()
+        mock_eng2 = mock.MagicMock()
+        mock_eng2.dispose = mock.AsyncMock()
+        mf.return_value = mock_eng2
         with (
-            mock.patch("kanban.app.RLSSessionFactory"),
+            mock.patch("kanban.app.RLSSessionFactory") as mf_sf,
             mock.patch("kanban.app.verify_schema_head", new_callable=mock.AsyncMock),
             mock.patch(
                 "kanban.app.mint_setup_token_if_uninitialized",
                 side_effect=RuntimeError("setup token check error"),
             ),
         ):
+            mf_sf.return_value = mock.MagicMock(engine=None, _engine=None)
             async with lifespan(app2):
                 pass
 

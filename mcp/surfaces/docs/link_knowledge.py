@@ -4,12 +4,12 @@
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 if TYPE_CHECKING:
@@ -67,7 +67,23 @@ _INPUT_SCHEMA: Final[dict[str, Any]] = {
 }
 
 
-async def _resolve_source_id(  # noqa: C901
+async def _try_fetch_object_id(
+    client: KanbanApiClient,
+    endpoint: str,
+    subject_token: str | None,
+) -> str | None:
+    """Attempt to resolve an object UUID from a docs/pages endpoint."""
+    try:
+        resp = await client.request("GET", endpoint, subject_token=subject_token)
+        if isinstance(resp, dict) and "id" in resp:
+            return str(resp["id"])
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
+    return None
+
+
+async def _resolve_source_id(
     client: KanbanApiClient,
     source: str,
     subject_token: str | None,
@@ -80,32 +96,20 @@ async def _resolve_source_id(  # noqa: C901
     else:
         return clean
 
+    candidates: list[str] = []
     if clean.startswith("pages/"):
-        page_path = clean.removeprefix("pages/")
-        try:
-            resp = await client.request(
-                "GET", f"/api/v1/pages/{page_path}", subject_token=subject_token
-            )
-            if isinstance(resp, dict) and "id" in resp:
-                return str(resp["id"])
-        except KbMcpError:
-            pass
+        page_path = encode_hierarchical_path(clean.removeprefix("pages/"), field_name="source")
+        candidates.append(f"/api/v1/pages/{page_path}")
     if "/" in clean:
-        try:
-            resp = await client.request(
-                "GET", f"/api/v1/pages/{clean}", subject_token=subject_token
-            )
-            if isinstance(resp, dict) and "id" in resp:
-                return str(resp["id"])
-        except KbMcpError:
-            pass
-    clean_doc = clean.removeprefix("docs/")
-    try:
-        resp = await client.request("GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token)
-        if isinstance(resp, dict) and "id" in resp:
-            return str(resp["id"])
-    except KbMcpError:
-        pass
+        encoded_clean = encode_hierarchical_path(clean, field_name="source")
+        candidates.append(f"/api/v1/pages/{encoded_clean}")
+    clean_doc = encode_hierarchical_path(clean.removeprefix("docs/"), field_name="source")
+    candidates.append(f"/api/v1/docs/{clean_doc}")
+
+    for endpoint in candidates:
+        resolved_id = await _try_fetch_object_id(client, endpoint, subject_token)
+        if resolved_id is not None:
+            return resolved_id
     return clean
 
 
@@ -159,11 +163,17 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
         except ValueError:
             pass
         if is_uuid:
+            encoded_source = encode_path_segment(
+                clean_source, field_name="source", allow_slash=False
+            )
             sticky_check = None
-            with contextlib.suppress(KbMcpError):
+            try:
                 sticky_check = await active_client.request(
-                    "GET", f"/api/v1/stickies/{clean_source}", subject_token=active_token
+                    "GET", f"/api/v1/stickies/{encoded_source}", subject_token=active_token
                 )
+            except KbMcpError as exc:
+                if exc.code == McpErrorCode.VALIDATION_FAILED:
+                    raise
             if isinstance(sticky_check, dict) and "color_token" in sticky_check:
                 msg = (
                     "Link type 'VERIFIED_BY_DOC' is not allowed from a sticky note "
@@ -172,6 +182,7 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
                 raise KbMcpError(McpErrorCode.LINK_TYPE_NOT_ALLOWED, msg)
 
     source_id = await _resolve_source_id(active_client, clean_source, active_token)
+    encoded_source_id = encode_path_segment(source_id, field_name="source")
 
     if action == "add":
         payload = {
@@ -180,7 +191,7 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
         }
         await active_client.request(
             "POST",
-            f"/api/v1/objects/{source_id}/links",
+            f"/api/v1/objects/{encoded_source_id}/links",
             json_data=payload,
             subject_token=active_token,
         )
@@ -194,7 +205,7 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
     # Handle removal of edge
     links_resp = await active_client.request(
         "GET",
-        f"/api/v1/objects/{source_id}/links",
+        f"/api/v1/objects/{encoded_source_id}/links",
         subject_token=active_token,
     )
     link_id_to_delete: str | None = None
@@ -213,9 +224,12 @@ async def link_knowledge_handler(  # noqa: C901, PLR0912, PLR0915
                     break
 
     if link_id_to_delete:
+        encoded_link_id = encode_path_segment(
+            link_id_to_delete, field_name="link_id", allow_slash=False
+        )
         await active_client.request(
             "DELETE",
-            f"/api/v1/links/{link_id_to_delete}",
+            f"/api/v1/links/{encoded_link_id}",
             subject_token=active_token,
         )
 

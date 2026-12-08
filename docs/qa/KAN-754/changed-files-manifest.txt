@@ -1,10 +1,10 @@
-28ff0d8f029c6b00c7bf51b1767de3752fa843bae1f3ee5fd008cd9397ca8099  kanban/security/scrubber.py
+a2c6a5649e0b0f12d2084e159286865aaff03b4ac417f8ffb80aeff4bbc98757  kanban/security/scrubber.py
 535bbe9f83d7af9264fd0299a1e7a54516ba68f8797d6fbddf9bfab8ac588c46  kanban/logging.py
-daa62dbbd33597b01369419ac894bb656e75c2413ba4ef1b07ccb1573cc40911  kanban/tests/security/test_sec_perim_006.py
-b7908988d18dd2ac337886047b1a4080cd247d3bd9dc19697b70d3abcf512601  docs/qa/KAN-754/git-diff.patch
-2e242ebb66bc6f8004ef908d7327cf62fab3ef23bc3b8855b8697efd083b6006  docs/qa/KAN-754/unit-test-results.txt
-94db75f19ab6165ae3373ae8bc64b13c58aa6c52b746cb6b8d8d355b50a26cc4  docs/qa/KAN-754/build-check.txt
-94db75f19ab6165ae3373ae8bc64b13c58aa6c52b746cb6b8d8d355b50a26cc4  docs/qa/KAN-754/build-or-typecheck.txt
-f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-754/ui-specialist-review.md
+ee249a83ab4dbc8040f9a7eef84950d266b4b05f30a0c95953b9aa3d98704bda  kanban/tests/security/test_sec_perim_006.py
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-754/api-specialist-review.md
+f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-754/build-check.txt
+f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-754/build-or-typecheck.txt
+5d36839e602d7b078e0d228ff4b6ee6ea3039575eb6768a3cce8f5664c2f6c94  docs/qa/KAN-754/git-diff.patch
 5d96ba116fc7bbb9e74e44202a3e64a0604094b4040171db5838c0fc17ee7743  docs/qa/KAN-754/message-to-reality-checker.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-754/ui-specialist-review.md
+7055f952c26b86cabf482ca8ab7f10c367380aa8f8f6d112c1d98be6a30671e7  docs/qa/KAN-754/unit-test-results.txt

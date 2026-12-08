@@ -230,6 +230,36 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
         await engine.dispose()
 
 
+def _try_load_keyring_secrets(
+    keyring_path: Path,
+    master_kek_b64: str | None,
+    pepper_b64: str | None,
+) -> tuple[str | None, str | None]:
+    """Best-effort read of MASTER_KEK and KB_AUTH_PEPPER from keyring_path without EACCES crash."""
+    try:
+        if keyring_path.is_file():
+            data = json.loads(keyring_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                master_kek_b64 = master_kek_b64 or (
+                    str(data["MASTER_KEK"]) if "MASTER_KEK" in data else None
+                )
+                pepper_b64 = pepper_b64 or (
+                    str(data["KB_AUTH_PEPPER"]) if "KB_AUTH_PEPPER" in data else None
+                )
+    except PermissionError as err:
+        if master_kek_b64 and pepper_b64:
+            logger.debug(
+                "Skipping root-owned keyring at %s (secrets already loaded from env): %s",
+                keyring_path,
+                err,
+            )
+        else:
+            logger.warning("Permission denied reading keyring at %s: %s", keyring_path, err)
+    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
+        logger.warning("Failed to parse keyring at %s: %s", keyring_path, err)
+    return master_kek_b64, pepper_b64
+
+
 def _read_secrets_carryover(
     keyring_path: Path | None,
 ) -> dict[str, str]:
@@ -238,17 +268,10 @@ def _read_secrets_carryover(
     master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
     pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
 
-    if keyring_path is not None and keyring_path.is_file():
-        try:
-            content = keyring_path.read_text(encoding="utf-8")
-            data = json.loads(content)
-            if isinstance(data, dict):
-                if not master_kek_b64 and "MASTER_KEK" in data:
-                    master_kek_b64 = str(data["MASTER_KEK"])
-                if not pepper_b64 and "KB_AUTH_PEPPER" in data:
-                    pepper_b64 = str(data["KB_AUTH_PEPPER"])
-        except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
-            logger.warning("Failed to parse keyring at %s: %s", keyring_path, err)
+    if keyring_path is not None:
+        master_kek_b64, pepper_b64 = _try_load_keyring_secrets(
+            keyring_path, master_kek_b64, pepper_b64
+        )
 
     if not master_kek_b64:
         master_kek_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")

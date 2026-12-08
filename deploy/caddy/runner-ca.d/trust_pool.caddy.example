@@ -1,0 +1,5 @@
+# Mount as /etc/caddy/runner-ca.d/trust_pool.caddy alongside KB_RUNNER_TLS_CLIENT_AUTH_MODE=require_and_verify
+# when enforcing a shared runner root CA at the Caddy :8444 TLS termination layer.
+trust_pool file {
+	pem_file {$KB_RUNNER_CA_PEM:/etc/caddy/runner-ca.pem}
+}

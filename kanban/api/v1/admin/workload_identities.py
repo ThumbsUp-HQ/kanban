@@ -12,7 +12,7 @@ from datetime import datetime  # noqa: TC003
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,9 +53,18 @@ def _validate_https_issuer(v: str) -> str:
     return v_strip
 
 
-def _validate_glob_pattern(v: str) -> str:
-    """Validate that subject pattern compiles as valid glob/regex."""
+def _validate_non_blank_str(v: str, field_label: str) -> str:
+    """Strip surrounding whitespace and reject blank strings."""
     v_strip = v.strip()
+    if not v_strip:
+        msg = f"{field_label} must not be blank."
+        raise ValueError(msg)
+    return v_strip
+
+
+def _validate_glob_pattern(v: str) -> str:
+    """Validate that subject pattern is non-blank and compiles as valid glob/regex."""
+    v_strip = _validate_non_blank_str(v, "Subject pattern")
     try:
         re.compile(fnmatch.translate(v_strip))
     except Exception as e:
@@ -167,6 +176,18 @@ class WorkloadPolicyCreateRequest(BaseModel):
     max_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
     is_enabled: bool = True
 
+    @field_validator("name")
+    @classmethod
+    def validate_name_non_blank(cls, v: str) -> str:
+        """Reject whitespace-only policy names."""
+        return _validate_non_blank_str(v, "Policy name")
+
+    @field_validator("client_id")
+    @classmethod
+    def validate_client_id_non_blank(cls, v: str) -> str:
+        """Reject whitespace-only OIDC client_id values."""
+        return _validate_non_blank_str(v, "Client ID")
+
     @field_validator("issuer")
     @classmethod
     def validate_issuer_https(cls, v: str) -> str:
@@ -199,6 +220,20 @@ class WorkloadPolicyCreateRequest(BaseModel):
         return validated if validated is not None else {}
 
 
+_NON_NULLABLE_POLICY_FIELDS: Final[tuple[str, ...]] = (
+    "name",
+    "issuer",
+    "client_id",
+    "subject_pattern",
+    "required_claims_json",
+    "surface",
+    "scopes",
+    "capability_mask",
+    "max_ttl_seconds",
+    "is_enabled",
+)
+
+
 class WorkloadPolicyUpdateRequest(BaseModel):
     """Payload for updating an existing workload identity policy."""
 
@@ -217,6 +252,27 @@ class WorkloadPolicyUpdateRequest(BaseModel):
     allowed_cidrs: list[str] | None = None
     max_ttl_seconds: int | None = Field(default=None, ge=60, le=86400)
     is_enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name_non_blank(cls, v: str | None) -> str | None:
+        """Reject whitespace-only policy names on update."""
+        return _validate_non_blank_str(v, "Policy name") if v is not None else None
+
+    @field_validator("client_id")
+    @classmethod
+    def validate_client_id_non_blank(cls, v: str | None) -> str | None:
+        """Reject whitespace-only OIDC client_id values on update."""
+        return _validate_non_blank_str(v, "Client ID") if v is not None else None
+
+    @model_validator(mode="after")
+    def reject_explicit_null_on_non_nullable_fields(self) -> WorkloadPolicyUpdateRequest:
+        """Reject explicit JSON null on non-nullable database columns."""
+        for field_name in _NON_NULLABLE_POLICY_FIELDS:
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                msg = f"Field {field_name!r} cannot be null."
+                raise ValueError(msg)
+        return self
 
     @field_validator("issuer")
     @classmethod

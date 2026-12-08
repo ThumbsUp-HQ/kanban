@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import current_internal_client, current_subject_token
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import encode_hierarchical_path, encode_path_segment
 from mcp.registry import Surface, ToolSpec
 
 if TYPE_CHECKING:
@@ -63,27 +64,31 @@ async def _resolve_parent_ids(
         return clean_ref, None
 
     # Try as page
+    encoded_ref = encode_hierarchical_path(clean_ref, field_name="parent")
     try:
         page_resp = await client.request(
-            "GET", f"/api/v1/pages/{clean_ref}", subject_token=subject_token
+            "GET", f"/api/v1/pages/{encoded_ref}", subject_token=subject_token
         )
         if isinstance(page_resp, dict) and "id" in page_resp:
             p_id = str(page_resp["id"])
             doc_id = str(page_resp.get("doc_id", "")) or None
             return doc_id, p_id
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     # Try as doc
     clean_doc = clean_ref.removeprefix("docs/")
+    encoded_doc = encode_hierarchical_path(clean_doc, field_name="parent")
     try:
         doc_resp = await client.request(
-            "GET", f"/api/v1/docs/{clean_doc}", subject_token=subject_token
+            "GET", f"/api/v1/docs/{encoded_doc}", subject_token=subject_token
         )
         if isinstance(doc_resp, dict) and "id" in doc_resp:
             return str(doc_resp["id"]), None
-    except KbMcpError:
-        pass
+    except KbMcpError as exc:
+        if exc.code == McpErrorCode.VALIDATION_FAILED:
+            raise
 
     return None, None
 
@@ -114,10 +119,12 @@ async def promote_sticky_to_doc_handler(  # noqa: C901
         msg = "Internal API client is unavailable"
         raise KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, msg)
 
+    encoded_sticky_id = encode_path_segment(clean_sticky_id, field_name="sticky", allow_slash=False)
+
     # Pre-check sticky existence and whether already promoted
     sticky_info = await active_client.request(
         "GET",
-        f"/api/v1/stickies/{clean_sticky_id}",
+        f"/api/v1/stickies/{encoded_sticky_id}",
         subject_token=active_token,
     )
     if isinstance(sticky_info, dict) and (
@@ -146,7 +153,7 @@ async def promote_sticky_to_doc_handler(  # noqa: C901
 
     resp = await active_client.request(
         "POST",
-        f"/api/v1/stickies/{clean_sticky_id}/promote-to-doc",
+        f"/api/v1/stickies/{encoded_sticky_id}/promote-to-doc",
         json_data=promote_payload,
         subject_token=active_token,
     )
