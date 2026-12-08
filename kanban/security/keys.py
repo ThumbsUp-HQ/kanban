@@ -227,12 +227,26 @@ def load_key_material(keyring_file: str | Path | None = None) -> KeyMaterial:
     Fails closed if keys are missing, corrupt, too short, or if keyring file permissions
     exceed mode 0600 or if the file is a symlink.
     """
+    if keyring_file is not None:
+        return _load_from_keyring_file(Path(keyring_file))
+
     # CASCADING CONTRACT [STOR-06]: Resolve keyring via KANBAN_KEYRING_FILE or KB_KEYRING_PATH.
-    file_target = (
-        keyring_file or os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
-    )
-    if file_target is not None:
-        return _load_from_keyring_file(Path(file_target))
+    env_file_target = os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
+    if env_file_target is not None:
+        try:
+            return _load_from_keyring_file(Path(env_file_target))
+        except PermissionError as err:
+            # In standalone mode, PID-1 hardens secrets/ to 0:0 mode 0700 and injects key
+            # material into the UID 65532 child environment while passing through STOR-06 paths.
+            deployment_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get(
+                "KANBAN_DEPLOYMENT_MODE", ""
+            )
+            if deployment_mode in ("standalone", "standalone_embedded_pg"):
+                from_env = _load_from_env()
+                if from_env is not None:
+                    return from_env
+            msg = f"Failed to read keyring file {env_file_target}: {err}"
+            raise KeyMaterialError(msg) from err
 
     from_env = _load_from_env()
     if from_env is not None:

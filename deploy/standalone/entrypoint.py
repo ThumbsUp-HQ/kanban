@@ -46,6 +46,7 @@ from deploy.standalone.storage_probe import (
 )
 from kanban.ops.backup_crypto import KeySource, PassphraseKeySource, RawKeySource
 from kanban.ops.backup_service import (
+    RestoreError,
     _restore_attachments,
     _restore_secrets,
     _unpack_archive_for_restore,
@@ -458,28 +459,63 @@ def _resolve_validated_restore_params(
 
 
 def _chown_attachments_tree(attachments_dir: Path) -> None:
-    if attachments_dir.is_dir():
-        with contextlib.suppress(OSError):
-            for item in [attachments_dir, *attachments_dir.rglob("*")]:
-                if not item.is_symlink():
-                    os.chown(item, 65532, 65532)
+    try:
+        root_st = os.lstat(attachments_dir)
+    except OSError:
+        return
+    if stat.S_ISLNK(root_st.st_mode) or not stat.S_ISDIR(root_st.st_mode):
+        return
+    with contextlib.suppress(OSError):
+        os.chown(attachments_dir, 65532, 65532, follow_symlinks=False)
+    for root_str, dirnames, filenames in os.walk(attachments_dir, followlinks=False):
+        root_path = Path(root_str)
+        safe_dirs: list[str] = []
+        for name in dirnames:
+            candidate = root_path / name
+            try:
+                st = os.lstat(candidate)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                continue
+            safe_dirs.append(name)
+            with contextlib.suppress(OSError):
+                os.chown(candidate, 65532, 65532, follow_symlinks=False)
+        dirnames[:] = safe_dirs
+        for name in filenames:
+            candidate = root_path / name
+            try:
+                st = os.lstat(candidate)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                continue
+            with contextlib.suppress(OSError):
+                os.chown(candidate, 65532, 65532, follow_symlinks=False)
 
 
 def _restore_files_as_root(req: dict[str, Any]) -> tuple[bool, int]:
     """Restore root-owned keyring secrets and 65532-owned attachments in PID-1 (UID 0)."""
     archive_path, keyring_path, attachments_dir, key_source = _resolve_validated_restore_params(req)
+    if keyring_path.is_symlink() or keyring_path.parent.is_symlink():
+        msg = f"Refusing to restore keyring into symlinked path: {keyring_path}"
+        raise RestoreError(msg)
     with tempfile.TemporaryDirectory(prefix="kb_restore_root_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         tmp_dir.chmod(0o700)
         extract_dir, _manifest = _unpack_archive_for_restore(archive_path, key_source, tmp_dir)
+        # Restore attachments first so symlink tampering inside attachments_dir fails closed
+        # before secrets/keyring.json is modified.
+        att_restored = _restore_attachments(extract_dir, attachments_dir)
         secrets_restored = _restore_secrets(extract_dir, keyring_path)
         if secrets_restored and os.geteuid() == 0:
             with contextlib.suppress(OSError):
-                os.chown(keyring_path.parent, 0, 0)
-                keyring_path.parent.chmod(0o700)
-                os.chown(keyring_path, 0, 0)
-                keyring_path.chmod(0o600)
-        att_restored = _restore_attachments(extract_dir, attachments_dir)
+                if not keyring_path.parent.is_symlink():
+                    os.chown(keyring_path.parent, 0, 0, follow_symlinks=False)
+                    keyring_path.parent.chmod(0o700)
+                if not keyring_path.is_symlink():
+                    os.chown(keyring_path, 0, 0, follow_symlinks=False)
+                    keyring_path.chmod(0o600)
         _chown_attachments_tree(attachments_dir)
     return secrets_restored, att_restored
 
@@ -655,7 +691,7 @@ class OpsSocketServer:
         sock.listen(10)
         os.chmod(self.sock_path, OPS_SOCKET_MODE)  # noqa: PTH101
         if os.geteuid() == 0:
-            os.chown(self.sock_path, 0, 65532)
+            os.chown(self.sock_path, 0, 65532, follow_symlinks=False)
         mode = stat.S_IMODE(self.sock_path.lstat().st_mode)
         if mode != OPS_SOCKET_MODE:
             msg = f"Ops socket permissions must be 0660, got {oct(mode)}"
@@ -1184,6 +1220,28 @@ def _harden_app_owned_dirs(
         log_phase("init_dirs", f"Warning: chown failed: {exc}")
 
 
+def _harden_root_dirs(data_dir: Path, secrets_dir: Path, keyring_path: Path) -> bool:
+    """Chown 0:0, chmod, and verify data_dir, secrets_dir, and custom keyring parent."""
+    root_dirs: list[tuple[Path, int, bool]] = [
+        (data_dir, 0o755, False),
+        (secrets_dir, 0o700, True),
+    ]
+    if keyring_path.parent != secrets_dir:
+        root_dirs.append((keyring_path.parent, 0o700, True))
+    for crit_dir, crit_mode, is_secrets_dir in root_dirs:
+        try:
+            shutil.chown(str(crit_dir), user=0, group=0)
+        except OSError as exc:
+            log_phase("init_dirs", f"Warning: chown failed: {exc}")
+        try:
+            crit_dir.chmod(crit_mode)
+        except OSError as exc:
+            log_phase("init_dirs", f"Warning: chmod failed: {exc}")
+        if not _verify_root_dir_hardened(crit_dir, is_secrets=is_secrets_dir):
+            return False
+    return True
+
+
 def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool:
     """Create and harden standalone data, secrets, and runtime directories; False on error."""
     backups_dir = data_dir / "backups"
@@ -1211,6 +1269,8 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
     for d in (data_dir, backups_dir, git_mirrors_dir, imports_dir):
         d.mkdir(parents=True, exist_ok=True)
     secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if keyring_path.parent != secrets_dir:
+        keyring_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_attachments_dir(data_dir)
     try:
         run_kanban_dir.mkdir(parents=True, exist_ok=True)
@@ -1222,17 +1282,8 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
 
     # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
     # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
-    for crit_dir, crit_mode in ((data_dir, 0o755), (secrets_dir, 0o700)):
-        try:
-            shutil.chown(str(crit_dir), user=0, group=0)
-        except OSError as exc:
-            log_phase("init_dirs", f"Warning: chown failed: {exc}")
-        try:
-            crit_dir.chmod(crit_mode)
-        except OSError as exc:
-            log_phase("init_dirs", f"Warning: chmod failed: {exc}")
-        if not _verify_root_dir_hardened(crit_dir, is_secrets=(crit_dir == secrets_dir)):
-            return False
+    if not _harden_root_dirs(data_dir, secrets_dir, keyring_path):
+        return False
 
     _harden_app_owned_dirs(data_dir, backups_dir, git_mirrors_dir, imports_dir, run_kanban_dir)
     return True

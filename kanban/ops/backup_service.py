@@ -11,6 +11,7 @@ import base64
 import concurrent.futures
 import contextlib
 import dataclasses
+import errno
 import hashlib
 import json
 import logging
@@ -710,6 +711,54 @@ async def _verify_post_restore_invariants(
         await engine.dispose()
 
 
+def _read_existing_db_roles(target_keyring_path: Path) -> tuple[str, str]:
+    """Read preserved db_roles passwords from existing non-symlink keyring or generate fresh."""
+    app_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    mig_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    if target_keyring_path.is_symlink() or not target_keyring_path.is_file():
+        return app_pw, mig_pw
+    with contextlib.suppress(OSError, json.JSONDecodeError):
+        existing_fd = os.open(
+            str(target_keyring_path),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        with os.fdopen(existing_fd, "r", encoding="utf-8") as existing_f:
+            existing = json.load(existing_f)
+        if isinstance(existing, dict) and isinstance(existing.get("db_roles"), dict):
+            db_roles_existing = existing["db_roles"]
+            app_pw = str(db_roles_existing.get("kanban_app") or app_pw)
+            mig_pw = str(db_roles_existing.get("kanban_migrator") or mig_pw)
+    return app_pw, mig_pw
+
+
+def _write_keyring_atomic(target_keyring_path: Path, payload_bytes: bytes) -> None:
+    """Atomically write keyring JSON using O_CREAT | O_EXCL | O_NOFOLLOW and mode 0600."""
+    tmp_keyring = target_keyring_path.with_name(
+        f".{target_keyring_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp"
+    )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(tmp_keyring), flags, FILE_MODE_PRIVATE)
+    try:
+        os.fchmod(fd, FILE_MODE_PRIVATE)
+        view = memoryview(payload_bytes)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_keyring.unlink()
+        raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    if target_keyring_path.is_symlink():
+        with contextlib.suppress(OSError):
+            tmp_keyring.unlink()
+        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
+        raise RestoreError(msg)
+    tmp_keyring.replace(target_keyring_path)
+
+
 def _restore_secrets(
     extract_dir: Path,
     target_keyring_path: Path | None,
@@ -719,47 +768,32 @@ def _restore_secrets(
     if not secrets_file.is_file() or target_keyring_path is None:
         return False
 
+    if target_keyring_path.is_symlink() or target_keyring_path.parent.is_symlink():
+        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
+        raise RestoreError(msg)
+
     try:
-        content = secrets_file.read_text(encoding="utf-8")
-        secrets_data = json.loads(content)
+        secrets_data = json.loads(secrets_file.read_text(encoding="utf-8"))
         if not isinstance(secrets_data, dict):
             return False
-
-        master_kek_b64 = secrets_data.get("MASTER_KEK", "")
-        pepper_b64 = secrets_data.get("KB_AUTH_PEPPER", "")
 
         target_keyring_path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             target_keyring_path.parent.chmod(DIR_MODE_PRIVATE)
         session_key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
-        app_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
-        mig_pw = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
-        if target_keyring_path.is_file():
-            with contextlib.suppress(OSError, json.JSONDecodeError):
-                existing = json.loads(target_keyring_path.read_text(encoding="utf-8"))
-                if isinstance(existing, dict) and isinstance(existing.get("db_roles"), dict):
-                    db_roles_existing = existing["db_roles"]
-                    app_pw = str(db_roles_existing.get("kanban_app") or app_pw)
-                    mig_pw = str(db_roles_existing.get("kanban_migrator") or mig_pw)
-
+        app_pw, mig_pw = _read_existing_db_roles(target_keyring_path)
         target_payload = {
             "version": 1,
             "created_at": datetime.now(UTC).isoformat(),
-            "MASTER_KEK": master_kek_b64,
-            "KB_AUTH_PEPPER": pepper_b64,
+            "MASTER_KEK": secrets_data.get("MASTER_KEK", ""),
+            "KB_AUTH_PEPPER": secrets_data.get("KB_AUTH_PEPPER", ""),
             "SESSION_HMAC_KEY": session_key,
-            "db_roles": {
-                "kanban_app": app_pw,
-                "kanban_migrator": mig_pw,
-            },
+            "db_roles": {"kanban_app": app_pw, "kanban_migrator": mig_pw},
         }
-
-        tmp_keyring = target_keyring_path.with_name(
-            f".{target_keyring_path.name}.{os.urandom(8).hex()}.tmp"
+        _write_keyring_atomic(
+            target_keyring_path,
+            json.dumps(target_payload, indent=2).encode("utf-8"),
         )
-        tmp_keyring.write_text(json.dumps(target_payload, indent=2), encoding="utf-8")
-        tmp_keyring.chmod(FILE_MODE_PRIVATE)
-        tmp_keyring.replace(target_keyring_path)
     except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
         logger.warning("Failed to restore secrets carryover: %s", err)
         return False
@@ -767,23 +801,80 @@ def _restore_secrets(
         return True
 
 
+def _validate_no_symlinks_in_tree(dest_dir: Path) -> None:
+    """Reject symlinks anywhere inside dest_dir's existing directory tree."""
+    for root_str, dirnames, filenames in os.walk(dest_dir, followlinks=False):
+        root_path = Path(root_str)
+        for name in (*dirnames, *filenames):
+            candidate = root_path / name
+            if candidate.is_symlink():
+                msg = f"Refusing to restore into symlinked attachment path: {candidate}"
+                raise RestoreError(msg)
+
+
+def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:
+    """Ensure every parent component between dest_dir and target is a real directory."""
+    cur = dest_dir
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            msg = f"Refusing to restore into symlinked attachment path: {cur}"
+            raise RestoreError(msg)
+        if not cur.exists():
+            cur.mkdir(mode=0o750)
+        elif not cur.is_dir():
+            msg = f"Refusing to restore into non-directory attachment path: {cur}"
+            raise RestoreError(msg)
+
+
+def _copy_attachment_nofollow(src_item: Path, target: Path) -> None:
+    """Write attachment file to target using O_NOFOLLOW without following symlinks."""
+    if target.is_symlink():
+        msg = f"Refusing to restore into symlinked attachment path: {target}"
+        raise RestoreError(msg)
+    write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(target), write_flags, 0o640)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Refusing to restore into symlinked attachment path: {target}"
+            raise RestoreError(msg) from err
+        raise
+    try:
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, 0o640)
+        with src_item.open("rb") as src_f:
+            while chunk := src_f.read(65536):
+                view = memoryview(chunk)
+                written = 0
+                while written < len(view):
+                    written += os.write(fd, view[written:])
+    finally:
+        os.close(fd)
+
+
 def _restore_attachments(extract_dir: Path, dest_dir: Path | None) -> int:
-    """Restore attachments to destination directory."""
+    """Restore attachments to destination directory without following symlinks."""
     if dest_dir is None:
         return 0
     att_source = extract_dir / "attachments"
     if not att_source.is_dir():
         return 0
 
+    if dest_dir.is_symlink():
+        msg = f"Refusing to restore into symlinked attachment path: {dest_dir}"
+        raise RestoreError(msg)
     dest_dir.mkdir(parents=True, exist_ok=True)
+    _validate_no_symlinks_in_tree(dest_dir)
+
     count = 0
-    for item in att_source.rglob("*"):
-        if item.is_file():
-            rel = item.relative_to(att_source)
-            target = dest_dir / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, target)
-            count += 1
+    for item in sorted(att_source.rglob("*")):
+        if item.is_symlink() or not item.is_file():
+            continue
+        rel = item.relative_to(att_source)
+        _ensure_real_attachment_parent_dirs(dest_dir, rel)
+        _copy_attachment_nofollow(item, dest_dir / rel)
+        count += 1
     return count
 
 

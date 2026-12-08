@@ -1,27 +1,55 @@
-=== Strict KAN-700 Gate Suite (-q -W error) ===
-.........................                                                [100%]
-25 passed in 4.65s
-
-=== Pass 1: Standalone / Keyring / Storage Contract Coverage (-q) ===
-........................................................................ [ 69%]
-...............................                                          [100%]
+=== Non-Root Full Security & Contract Verification (kanban-ci-base:9c7b9991851b546f, --user $(id -u):$(id -g)) ===
+........................................................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 61%]
+........................................................................ [ 76%]
+........................................................................ [ 91%]
+........................................                                 [100%]
 =============================== warnings summary ===============================
 tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
   <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-103 passed, 1 warning in 24.77s
+472 passed, 1 warning in 36.60s
 
-=== Pass 2: Backup / Restore / Ops Service Coverage (-q) ===
-..........................................                               [100%]
-42 passed in 4.49s
+=== UID 0 (Root) Full Security & Contract Verification (kanban-ci-base:9c7b9991851b546f) ===
+.......s................................................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 61%]
+........................................................................ [ 76%]
+........................................................................ [ 91%]
+........................................                                 [100%]
+=============================== warnings summary ===============================
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
 
-=== Combined 4-Module Branch + Statement Coverage Report ===
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+471 passed, 1 skipped, 1 warning in 36.59s
+
+=== Pass 1: Entrypoint / Keyring / Storage Audit / Keys Coverage (-q) ===
+........................................................................ [ 46%]
+........................................................................ [ 93%]
+..........                                                               [100%]
+=============================== warnings summary ===============================
+tests/deploy/test_standalone_entrypoint.py::test_entrypoint_dunder_main
+  <frozen runpy>:128: RuntimeWarning: 'deploy.standalone.entrypoint' found in sys.modules after import of package 'deploy.standalone', but prior to execution of 'deploy.standalone.entrypoint'; this may result in unpredictable behaviour
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+154 passed, 1 warning in 31.63s
+
+=== Pass 2: Backup / Restore Service Coverage (-q) ===
+........................................................................ [100%]
+72 passed in 17.70s
+
+=== Combined 5-Module Branch + Statement Coverage Report ===
 Name                              Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------
-deploy/standalone/entrypoint.py     699     16    208     20    96%   354, 464->463, 476->482, 551, 679->681, 695->698, 703->exit, 707->exit, 709, 712-713, 716-718, 721-724, 728, 781->783, 846->858, 849->852, 852->857, 875, 1147, 1167->1177, 1177->1180, 1221, 1356->1361
+deploy/standalone/entrypoint.py     741     21    226     22    96%   355, 477-478, 480, 489-490, 511->519, 513->516, 516->519, 587, 715->717, 731->734, 739->exit, 743->exit, 745, 748-749, 752-754, 757-760, 764, 817->819, 882->894, 885->888, 888->893, 911, 1183, 1203->1213, 1213->1216, 1281, 1407->1412
 deploy/standalone/keyring.py        245      8     58      2    97%   102-103, 110-112, 167->exit, 309-311
-kanban/ops/backup_service.py        512     13    132      7    97%   144, 162, 244, 321, 325-329, 339-343, 592-593, 740->745, 834-837
+kanban/ops/backup_service.py        584     20    162      9    96%   145, 163, 245, 322, 326-330, 340-344, 593-594, 727->731, 747-750, 833-834, 842, 925-928
 kanban/ops/storage_audit.py         134      4     40      0    98%   190-191, 195-196
+kanban/security/keys.py             160      1     62      3    98%   118, 135->exit, 246->248
 -----------------------------------------------------------------------------
-TOTAL                              1590     41    438     29    96%
+TOTAL                              1864     54    548     36    96%

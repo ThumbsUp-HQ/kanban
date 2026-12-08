@@ -1,7 +1,15 @@
-$ ruff check kanban/ops/backup_service.py kanban/ops/storage_audit.py deploy/standalone/entrypoint.py deploy/standalone/keyring.py tests/deploy/test_sec_infra_001.py
+$ ruff check Dockerfile deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
 All checks passed!
-$ ruff format --check kanban/ops/backup_service.py kanban/ops/storage_audit.py deploy/standalone/entrypoint.py deploy/standalone/keyring.py tests/deploy/test_sec_infra_001.py
-5 files already formatted
-$ mypy kanban/ops/backup_service.py kanban/ops/storage_audit.py deploy/standalone/entrypoint.py deploy/standalone/keyring.py tests/deploy/test_sec_infra_001.py
-Success: no issues found in 5 source files
+$ ruff format --check deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
+8 files already formatted
+$ mypy deploy/standalone/entrypoint.py deploy/standalone/keyring.py kanban/ops/backup_service.py kanban/ops/storage_audit.py kanban/security/keys.py kanban/tests/ops/test_ops_coverage.py tests/deploy/test_sec_infra_001.py tests/deploy/test_standalone_entrypoint.py
+tests/deploy/test_standalone_entrypoint.py:119: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "int"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:119: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "bool"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:119: error: Argument 3 has incompatible type "**dict[str, object]"; expected "int"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:119: error: Argument 3 has incompatible type "**dict[str, object]"; expected "bool"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:884: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "int"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:884: error: Argument 2 has incompatible type "*tuple[object, ...]"; expected "bool"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:884: error: Argument 3 has incompatible type "**dict[str, object]"; expected "int"  [arg-type]
+tests/deploy/test_standalone_entrypoint.py:884: error: Argument 3 has incompatible type "**dict[str, object]"; expected "bool"  [arg-type]
+Found 8 errors in 1 file (checked 8 source files)
 EXIT_CODE=0
