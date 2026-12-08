@@ -35,7 +35,7 @@
 		respond 404
 	}
 
-	@internal_routes_norm path_regexp (?i)(^/+|/(\.\.?|%2e(%2e)?)/+)(api/+(v[0-9]+/+)?)*internal($|/|%2f)|^/+api/+(v[0-9]+/+)?internal($|/|%2f)
+	@internal_routes_norm path_regexp (?i)(^/+(api/+(v[0-9]+/+)?)*internal($|/|%2f)|/(\.|%2e){1,2}/+((api|v[0-9]+)/+)*internal($|/|%2f))
 	handle @internal_routes_norm {
 		respond 404
 	}

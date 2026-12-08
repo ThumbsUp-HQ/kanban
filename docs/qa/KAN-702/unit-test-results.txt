@@ -1,12 +1,25 @@
-$ caddy validate --config /etc/caddy/Caddyfile (caddy:2.8-alpine)
+$ docker run --rm -v "$PWD/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.8-alpine caddy validate --config /etc/caddy/Caddyfile
+{"level":"info","ts":1796743151.5593073,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
+{"level":"warn","ts":1796743151.5600872,"msg":"No files matching import glob pattern","pattern":"/etc/caddy/runner-ca.d/*.caddy"}
+{"level":"info","ts":1796743151.562197,"msg":"adapted config to JSON","adapter":"caddyfile"}
+{"level":"info","ts":1796743151.562613,"logger":"http.auto_https","msg":"enabling automatic HTTP->HTTPS redirects","server_name":"srv0"}
+{"level":"info","ts":1796743151.5626223,"logger":"http.auto_https","msg":"enabling automatic HTTP->HTTPS redirects","server_name":"srv1"}
+{"level":"info","ts":1796743151.5627258,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0xc0000e1b00"}
+{"level":"warn","ts":1796743151.565127,"logger":"http","msg":"enabling strict SNI-Host enforcement because TLS client auth is configured","server_id":"srv1"}
+{"level":"info","ts":1796743151.5653276,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0xc0000e1b00"}
 Valid configuration
+CADDY_VALIDATE_EXIT_CODE=0
 
-$ docker run --rm -v "$(pwd):/workspace" -v /tmp/kb-pgsock:/tmp/kb-pgsock -e KB_TEST_DB_PREFIX=kanban_test_kan702 -w /workspace kanban-ci-base:9c7b9991851b546f /bin/bash -lc '/opt/ci-venv/bin/coverage run --branch -m pytest -q -W error tests/deploy/test_sec_infra_003.py tests/deploy/test_sec_infra_004.py tests/deploy/test_caddyfile.py && /opt/ci-venv/bin/coverage report -m --include="tests/deploy/test_sec_infra_003.py"'
-....................................................................     [100%]
-68 passed in 2.21s
+$ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e COVERAGE_FILE=/tmp/.coverage -e KB_TEST_DB_PREFIX=kanban_test_kan702 -v "$PWD:/workspace" -v /tmp/kb-pgsock:/tmp/kb-pgsock -w /workspace kanban-ci-base:9c7b9991851b546f /opt/ci-venv/bin/pytest -q -W error tests/deploy/test_sec_infra_003.py tests/deploy/test_sec_infra_004.py tests/deploy/test_caddyfile.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=tests.deploy.test_sec_infra_003 --cov-branch --cov-report=term-missing
+........................................................................ [ 77%]
+.....................                                                    [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.16-final-0 _______________
+
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
-tests/deploy/test_sec_infra_003.py      86      0      6      0   100%
+tests/deploy/test_sec_infra_003.py     122      0      6      0   100%
 --------------------------------------------------------------------------------
-TOTAL                                   86      0      6      0   100%
-EXIT_CODE=0
+TOTAL                                  122      0      6      0   100%
+93 passed in 14.13s
+PYTEST_EXIT_CODE=0
