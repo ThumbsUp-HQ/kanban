@@ -120,8 +120,8 @@ async def test_api_client_timeout_propagates() -> None:
         return None
 
     client._ensure_csrf_token = _noop  # type: ignore[method-assign]
-    await client.request("GET", "/x", timeout_s=130.0)
-    await client.request("GET", "/y")
+    await client.request("GET", "/api/v1/x", timeout_s=130.0)
+    await client.request("GET", "/api/v1/y")
     assert seen[0].extensions["timeout"]["read"] == 130.0
     assert seen[1].extensions["timeout"]["read"] != 130.0
     await client._client.aclose()

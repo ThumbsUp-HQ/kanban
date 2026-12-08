@@ -28,8 +28,8 @@
       "response": {
         "status": 200,
         "headers": {
-          "mcp-session-id": "pBQrWheuJ57yIaKmQbmJd599cIhciG39G6q98SsZE7c",
-          "content-length": "445",
+          "mcp-session-id": "mcss1.eyJmIjoia1U3VVhMc1Rrajc3OTh0WmhkMFptWTZ0MzlzdGxuTWp1TTFabzJSRE1UTSIsImlhdCI6MTc5Njc0ODc0MywianRpIjoicDVMdzRtNzdNUFUiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.2KdZi90Id88xvHwCwzyTT5AiQo7vCI_RHA8dNSnxdcM",
+          "content-length": "664",
           "content-type": "application/json"
         },
         "body": {
@@ -46,7 +46,7 @@
               "name": "kanban-mcp-agent",
               "version": "0.0.0"
             },
-            "instructions": "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' (or project='help' on create_ticket) for live project options. On create_ticket, set 'project' and optional 'parent' on the root object only; omit 'project' and 'parent' inside children[]."
+            "instructions": "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' (or project='help' on create_ticket) for live project options. On create_ticket, set 'project' and optional 'parent' on the root object only; omit 'project' and 'parent' inside children[]. Triage boards with search_tickets(project='KEY') (returns compact open items ordered started -> unstarted -> backlog), then inspect individual tickets with read_ticket(identifier='KEY-N'); avoid bulk standard searches."
           }
         }
       }
@@ -63,7 +63,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "pBQrWheuJ57yIaKmQbmJd599cIhciG39G6q98SsZE7c",
+          "mcp-session-id": "mcss1.eyJmIjoia1U3VVhMc1Rrajc3OTh0WmhkMFptWTZ0MzlzdGxuTWp1TTFabzJSRE1UTSIsImlhdCI6MTc5Njc0ODc0MywianRpIjoicDVMdzRtNzdNUFUiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.2KdZi90Id88xvHwCwzyTT5AiQo7vCI_RHA8dNSnxdcM",
           "content-length": "46",
           "content-type": "application/json"
         },
@@ -76,7 +76,7 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-length": "9034",
+          "content-length": "5524",
           "content-type": "application/json"
         },
         "body": {
@@ -92,56 +92,61 @@
                   "properties": {
                     "query": {
                       "type": "string",
-                      "maxLength": 500,
-                      "description": "Search query"
+                      "maxLength": 500
                     },
                     "workspace": {
-                      "type": "string",
-                      "description": "Workspace slug"
+                      "type": "string"
                     },
                     "project": {
-                      "type": "string",
-                      "description": "Project ref"
+                      "type": "string"
                     },
                     "states": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "State filters"
+                      "maxItems": 20
+                    },
+                    "state_groups": {
+                      "type": [
+                        "array",
+                        "string"
+                      ],
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 5,
+                      "description": "Stages or 'open'"
+                    },
+                    "include_closed": {
+                      "type": "boolean"
                     },
                     "assignees": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Assignee filters"
+                      "maxItems": 20
                     },
                     "cycle": {
-                      "type": "string",
-                      "description": "Cycle filter"
+                      "type": "string"
                     },
                     "modules": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Module filters"
+                      "maxItems": 20
                     },
                     "labels": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Label filters"
+                      "maxItems": 20
                     },
                     "blocked": {
-                      "type": "boolean",
-                      "description": "Blocked filter"
+                      "type": "boolean"
                     },
                     "gate_status": {
                       "type": "string",
@@ -149,8 +154,7 @@
                         "pending",
                         "approved",
                         "rejected"
-                      ],
-                      "description": "Gate status filter"
+                      ]
                     },
                     "mode": {
                       "type": "string",
@@ -158,29 +162,26 @@
                         "lexical",
                         "hybrid"
                       ],
-                      "default": "lexical",
-                      "description": "Search mode"
+                      "default": "lexical"
                     },
                     "lod": {
                       "type": "string",
                       "enum": [
+                        "low",
                         "summary",
                         "standard"
                       ],
-                      "default": "summary",
-                      "description": "LOD tier"
+                      "default": "low"
                     },
                     "limit": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 50,
-                      "default": 20,
-                      "description": "Max results"
+                      "default": 20
                     },
                     "cursor": {
                       "type": "string",
-                      "maxLength": 200,
-                      "description": "Cursor"
+                      "maxLength": 200
                     }
                   },
                   "additionalProperties": false
@@ -203,6 +204,7 @@
                     "lod": {
                       "type": "string",
                       "enum": [
+                        "low",
                         "summary",
                         "standard",
                         "full"
@@ -495,226 +497,6 @@
                 }
               },
               {
-                "name": "begin_work",
-                "description": "Begin work.",
-                "inputSchema": {
-                  "type": "object",
-                  "properties": {
-                    "identifier": {
-                      "type": "string"
-                    },
-                    "plan_markdown": {
-                      "type": "string"
-                    },
-                    "ttl_seconds": {
-                      "type": "integer",
-                      "minimum": 60,
-                      "maximum": 7200
-                    },
-                    "fencing_token": {
-                      "type": "integer"
-                    },
-                    "lease_action": {
-                      "type": "string",
-                      "enum": [
-                        "acquire",
-                        "renew"
-                      ]
-                    },
-                    "use_workpad": {
-                      "type": "boolean",
-                      "default": true
-                    }
-                  },
-                  "required": [
-                    "identifier",
-                    "plan_markdown"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
-                "name": "transition_ticket",
-                "description": "Transition ticket.",
-                "inputSchema": {
-                  "type": "object",
-                  "properties": {
-                    "identifier": {
-                      "type": "string"
-                    },
-                    "to_state": {
-                      "type": "string"
-                    },
-                    "comment_markdown": {
-                      "type": "string"
-                    },
-                    "verification_proof": {
-                      "type": "object",
-                      "description": "Proof packet",
-                      "properties": {
-                        "qa_dir": {
-                          "type": "string",
-                          "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/?$"
-                        },
-                        "artifacts": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 50,
-                          "items": {
-                            "type": "string",
-                            "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/[A-Za-z0-9._/-]{1,200}$"
-                          }
-                        },
-                        "reality_checker": {
-                          "type": "object",
-                          "properties": {
-                            "verdict": {
-                              "type": "string",
-                              "enum": [
-                                "READY",
-                                "NEEDS_WORK"
-                              ]
-                            },
-                            "grade": {
-                              "type": "string",
-                              "pattern": "^[A-F]$"
-                            },
-                            "report_path": {
-                              "type": "string",
-                              "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/reality-checker-report\\.md$"
-                            }
-                          },
-                          "required": [
-                            "verdict",
-                            "grade",
-                            "report_path"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "ci_run_url": {
-                          "type": "string",
-                          "maxLength": 2048
-                        }
-                      },
-                      "required": [
-                        "qa_dir",
-                        "artifacts",
-                        "reality_checker",
-                        "ci_run_url"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "fencing_token": {
-                      "type": "integer"
-                    },
-                    "lease_action": {
-                      "type": "string",
-                      "enum": [
-                        "renew",
-                        "release",
-                        "keep"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "identifier",
-                    "to_state"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
-                "name": "complete_work",
-                "description": "Complete work.",
-                "inputSchema": {
-                  "type": "object",
-                  "properties": {
-                    "identifier": {
-                      "type": "string"
-                    },
-                    "summary_markdown": {
-                      "type": "string"
-                    },
-                    "verification_proof": {
-                      "type": "object",
-                      "description": "Proof packet",
-                      "properties": {
-                        "qa_dir": {
-                          "type": "string",
-                          "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/?$"
-                        },
-                        "artifacts": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 50,
-                          "items": {
-                            "type": "string",
-                            "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/[A-Za-z0-9._/-]{1,200}$"
-                          }
-                        },
-                        "reality_checker": {
-                          "type": "object",
-                          "properties": {
-                            "verdict": {
-                              "type": "string",
-                              "enum": [
-                                "READY",
-                                "NEEDS_WORK"
-                              ]
-                            },
-                            "grade": {
-                              "type": "string",
-                              "pattern": "^[A-F]$"
-                            },
-                            "report_path": {
-                              "type": "string",
-                              "pattern": "^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/reality-checker-report\\.md$"
-                            }
-                          },
-                          "required": [
-                            "verdict",
-                            "grade",
-                            "report_path"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "ci_run_url": {
-                          "type": "string",
-                          "maxLength": 2048
-                        }
-                      },
-                      "required": [
-                        "qa_dir",
-                        "artifacts",
-                        "reality_checker",
-                        "ci_run_url"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "to_state": {
-                      "type": "string"
-                    },
-                    "fencing_token": {
-                      "type": "integer"
-                    },
-                    "lease_action": {
-                      "type": "string",
-                      "enum": [
-                        "release",
-                        "keep",
-                        "renew"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "identifier",
-                    "summary_markdown",
-                    "verification_proof"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
                 "name": "add_comment",
                 "description": "Add comment.",
                 "inputSchema": {
@@ -741,42 +523,6 @@
                   "required": [
                     "identifier",
                     "body_markdown"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
-                "name": "link_objects",
-                "description": "Link objects.",
-                "inputSchema": {
-                  "type": "object",
-                  "properties": {
-                    "source": {
-                      "type": "string",
-                      "description": "Source ref"
-                    },
-                    "target": {
-                      "type": "string",
-                      "description": "Target ref"
-                    },
-                    "link_type": {
-                      "type": "string",
-                      "description": "Link kind"
-                    },
-                    "action": {
-                      "type": "string",
-                      "enum": [
-                        "add",
-                        "remove"
-                      ],
-                      "default": "add",
-                      "description": "add or remove"
-                    }
-                  },
-                  "required": [
-                    "source",
-                    "target",
-                    "link_type"
                   ],
                   "additionalProperties": false
                 }
@@ -821,7 +567,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "pBQrWheuJ57yIaKmQbmJd599cIhciG39G6q98SsZE7c",
+          "mcp-session-id": "mcss1.eyJmIjoia1U3VVhMc1Rrajc3OTh0WmhkMFptWTZ0MzlzdGxuTWp1TTFabzJSRE1UTSIsImlhdCI6MTc5Njc0ODc0MywianRpIjoicDVMdzRtNzdNUFUiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.2KdZi90Id88xvHwCwzyTT5AiQo7vCI_RHA8dNSnxdcM",
           "content-length": "201",
           "content-type": "application/json"
         },
@@ -872,7 +618,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "Xk3Zdvzkx-C5H_UfHq13FcXYGJtyT6Nl0AztOW_l_6M",
+          "mcp-session-id": "mcss1.eyJmIjoidGs4ejJNOThlVFUwT29vUVpoall5TURHYkREZnJ3dm1LeHRiMnZXNnRRMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoicFRQX21tc1QwYkkiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.H_NNfoIpVGSXCTrOo-eeA8NdCtiuzfiGRISmpbfF9YA",
           "content-length": "154",
           "content-type": "application/json"
         },
@@ -921,7 +667,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "Xk3Zdvzkx-C5H_UfHq13FcXYGJtyT6Nl0AztOW_l_6M",
+          "mcp-session-id": "mcss1.eyJmIjoidGs4ejJNOThlVFUwT29vUVpoall5TURHYkREZnJ3dm1LeHRiMnZXNnRRMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoicFRQX21tc1QwYkkiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.H_NNfoIpVGSXCTrOo-eeA8NdCtiuzfiGRISmpbfF9YA",
           "content-length": "158",
           "content-type": "application/json"
         },
@@ -1021,12 +767,12 @@
       "response": {
         "status": 403,
         "headers": {
-          "content-length": "205",
+          "content-length": "208",
           "content-type": "application/json"
         },
         "body": {
           "error": "KEY_SCOPE_VIOLATION",
-          "message": "Requested project 'QAADM' is outside the scope boundary of this API key.",
+          "message": "Requested project 'QAADM' is outside the scope boundary of this credential.",
           "allowed_projects": [
             "QAUSR1"
           ],
@@ -1046,7 +792,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "6mgIQS41kKQJ5V_jerqyDkF8umTBsenrcaefGf4R1w4",
+          "mcp-session-id": "mcss1.eyJmIjoidW1SQmdhcUw1aFhfVGlKMVFUVXRSRXJhRDJocG45cVh5d1hlYmNtbUV3OCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoiUzNDaG8zWWEwQWsiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiNmlNTnA0TFNaOURfNmh6b213TUpMaWhRRlBBQ2c2MlUtU1hhdVRNWDE5MCIsInYiOjF9.UhiXX-XrlpT25RufwnmhKLXuvexccbi4qlwpBHWK6NM",
           "content-length": "143",
           "content-type": "application/json"
         },
@@ -1095,7 +841,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "nJ4P0A1FRSA4iNRtU5a7DOWqTLKrhx0qmOIRISDJY5g",
+          "mcp-session-id": "mcss1.eyJmIjoib2RUZkUyUkFucjVUcGV4a20yYVk2bXd2ampvNFVJZV9NdmZ3a3VGa3FRZyIsImlhdCI6MTc5Njc0ODc0MywianRpIjoiRTIxZ1hWYkxwcVEiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiUDdfMFVBYmktQlNpOEtKZmZodVVsN3I5WHRnbWE3Z00xWmpMSXhKM3pjNCIsInYiOjF9.ioqvFKqCDvSAdH6R3g51PcXdxz42PwrCF0BNNQFwkdw",
           "content-length": "47",
           "content-type": "application/json"
         },
@@ -1108,7 +854,7 @@
       "response": {
         "status": 200,
         "headers": {
-          "content-length": "1819",
+          "content-length": "1567",
           "content-type": "application/json"
         },
         "body": {
@@ -1124,56 +870,61 @@
                   "properties": {
                     "query": {
                       "type": "string",
-                      "maxLength": 500,
-                      "description": "Search query"
+                      "maxLength": 500
                     },
                     "workspace": {
-                      "type": "string",
-                      "description": "Workspace slug"
+                      "type": "string"
                     },
                     "project": {
-                      "type": "string",
-                      "description": "Project ref"
+                      "type": "string"
                     },
                     "states": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "State filters"
+                      "maxItems": 20
+                    },
+                    "state_groups": {
+                      "type": [
+                        "array",
+                        "string"
+                      ],
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 5,
+                      "description": "Stages or 'open'"
+                    },
+                    "include_closed": {
+                      "type": "boolean"
                     },
                     "assignees": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Assignee filters"
+                      "maxItems": 20
                     },
                     "cycle": {
-                      "type": "string",
-                      "description": "Cycle filter"
+                      "type": "string"
                     },
                     "modules": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Module filters"
+                      "maxItems": 20
                     },
                     "labels": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "maxItems": 20,
-                      "description": "Label filters"
+                      "maxItems": 20
                     },
                     "blocked": {
-                      "type": "boolean",
-                      "description": "Blocked filter"
+                      "type": "boolean"
                     },
                     "gate_status": {
                       "type": "string",
@@ -1181,8 +932,7 @@
                         "pending",
                         "approved",
                         "rejected"
-                      ],
-                      "description": "Gate status filter"
+                      ]
                     },
                     "mode": {
                       "type": "string",
@@ -1190,29 +940,26 @@
                         "lexical",
                         "hybrid"
                       ],
-                      "default": "lexical",
-                      "description": "Search mode"
+                      "default": "lexical"
                     },
                     "lod": {
                       "type": "string",
                       "enum": [
+                        "low",
                         "summary",
                         "standard"
                       ],
-                      "default": "summary",
-                      "description": "LOD tier"
+                      "default": "low"
                     },
                     "limit": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 50,
-                      "default": 20,
-                      "description": "Max results"
+                      "default": 20
                     },
                     "cursor": {
                       "type": "string",
-                      "maxLength": 200,
-                      "description": "Cursor"
+                      "maxLength": 200
                     }
                   },
                   "additionalProperties": false
@@ -1235,6 +982,7 @@
                     "lod": {
                       "type": "string",
                       "enum": [
+                        "low",
                         "summary",
                         "standard",
                         "full"
@@ -1273,7 +1021,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "aC6ofEoKfvqgafe_70V8GDQ6lhNerYS_3qsDluUApE0",
+          "mcp-session-id": "mcss1.eyJmIjoiZmp6NjdoTFB2LS04a25DcHdzUS01WXJwR2FBQ3hmS0RXVzR4cW5BWXdpcyIsImlhdCI6MTc5Njc0ODc0MywianRpIjoiVVg1YVVRZVdsaTAiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiY3p1aTBZVGU0cE5vVHB3NG5SZkktZ1puYXBZYXZidjNMMUJnMnhPNDlqbyIsInYiOjF9.-RxYrZFvwJuVUmu_8dXDQf44vkaL1irGqj6OmB5W1YI",
           "content-length": "140",
           "content-type": "application/json"
         },
@@ -1350,7 +1098,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "wWJIpcbkt-Gg39EVZNW6qcuFXwGp6j9SktCKqVA2Me8",
+          "mcp-session-id": "mcss1.eyJmIjoiNE52clYwcDZFTzdWd0YtajVZazRucmlXdElieHRCelZtX2p5MUFpQ08zMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoibUQ1WUJaWDRVRjgiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWRtaW4iLCJ0IjoiMEVqQTdXR0kzYmZjR1dMTWd0YUtDbHAzSkdxMkZGbklSZEh6NVJvUkxEdyIsInYiOjF9.6g7Xp0Obr3hV7YP4KjyU4ttWqgbb7wAtgZ-NmRKq2lc",
           "content-length": "186",
           "content-type": "application/json"
         },
@@ -1382,7 +1130,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "stage: confirmation_required\ntarget: QAADM-99\ntarget_kind: issue\nmode: trash\nblast_summary: 1 issue and related objects will be deleted\nconfirm_phrase: PURGE QAADM-99\nconfirmation_token: tok_702908387eb0\nexpires_in_sec: 300\n"
+                "text": "stage: confirmation_required\ntarget: QAADM-99\ntarget_kind: issue\nmode: trash\nblast_summary: 1 issue and related objects will be deleted\nconfirm_phrase: PURGE QAADM-99\nconfirmation_token: tok_ca2a71910d47\nexpires_in_sec: 300\n"
               }
             ],
             "isError": false
@@ -1402,7 +1150,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "wWJIpcbkt-Gg39EVZNW6qcuFXwGp6j9SktCKqVA2Me8",
+          "mcp-session-id": "mcss1.eyJmIjoiNE52clYwcDZFTzdWd0YtajVZazRucmlXdElieHRCelZtX2p5MUFpQ08zMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoibUQ1WUJaWDRVRjgiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWRtaW4iLCJ0IjoiMEVqQTdXR0kzYmZjR1dMTWd0YUtDbHAzSkdxMkZGbklSZEh6NVJvUkxEdyIsInYiOjF9.6g7Xp0Obr3hV7YP4KjyU4ttWqgbb7wAtgZ-NmRKq2lc",
           "content-length": "318",
           "content-type": "application/json"
         },
@@ -1417,7 +1165,7 @@
               "target_kind": "issue",
               "target": "QAADM-99",
               "mode": "trash",
-              "confirmation_token": "tok_702908387eb0",
+              "confirmation_token": "tok_ca2a71910d47",
               "confirm_phrase": "PURGE QAADM-99",
               "reason": "Authorized forensic test cleanup for KANBA-205"
             }
@@ -1493,6 +1241,10 @@
         "headers": {
           "content-type": "application/json",
           "cache-control": "public, max-age=3600",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-allow-headers": "Authorization, Content-Type, MCP-Protocol-Version",
+          "vary": "Origin, Host, X-Forwarded-Host, X-Forwarded-Proto",
           "content-length": "162"
         },
         "body": {
@@ -1592,7 +1344,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "kfv0uwcJ0FrpqWxsjkcbEZ17UeB2XCLi3yQkewoNQmU",
+          "mcp-session-id": "mcss1.eyJmIjoidGs4ejJNOThlVFUwT29vUVpoall5TURHYkREZnJ3dm1LeHRiMnZXNnRRMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoiYmtRMjBydVpXenMiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.MS8HD-QXGywe4g5dllndFog76Gp4440cU2IxUhTLVEs",
           "content-length": "47",
           "content-type": "application/json"
         },
@@ -1622,7 +1374,7 @@
           "connection": "keep-alive",
           "user-agent": "python-httpx/0.28.1",
           "authorization": "<redacted>",
-          "mcp-session-id": "kfv0uwcJ0FrpqWxsjkcbEZ17UeB2XCLi3yQkewoNQmU",
+          "mcp-session-id": "mcss1.eyJmIjoidGs4ejJNOThlVFUwT29vUVpoall5TURHYkREZnJ3dm1LeHRiMnZXNnRRMCIsImlhdCI6MTc5Njc0ODc0MywianRpIjoiYmtRMjBydVpXenMiLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiV1BhTTV0WGZRNkVJU1UyMGxWUTBOQU9QT2ZteWZkM2g3QldEUFk1VjFVOCIsInYiOjF9.MS8HD-QXGywe4g5dllndFog76Gp4440cU2IxUhTLVEs",
           "content-length": "47",
           "content-type": "application/json"
         },

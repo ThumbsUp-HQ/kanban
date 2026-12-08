@@ -7116,3 +7116,18 @@ index 87e2b514..f9540386 100644
          return_value={
              "active": False,
              "reason": "EPHEMERAL_CALL_BUDGET_EXCEEDED",
+diff --git a/tests/mcp/test_gate_sync_delivery.py b/tests/mcp/test_gate_sync_delivery.py
+index a6a0e02b..c3efb71d 100644
+--- a/tests/mcp/test_gate_sync_delivery.py
++++ b/tests/mcp/test_gate_sync_delivery.py
+@@ -120,8 +120,8 @@ async def test_api_client_timeout_propagates() -> None:
+         return None
+ 
+     client._ensure_csrf_token = _noop  # type: ignore[method-assign]
+-    await client.request("GET", "/x", timeout_s=130.0)
+-    await client.request("GET", "/y")
++    await client.request("GET", "/api/v1/x", timeout_s=130.0)
++    await client.request("GET", "/api/v1/y")
+     assert seen[0].extensions["timeout"]["read"] == 130.0
+     assert seen[1].extensions["timeout"]["read"] != 130.0
+     await client._client.aclose()

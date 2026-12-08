@@ -39,7 +39,7 @@ db8192f98909d21f22452766dec88f40bc7d644b5a3871a8840d69f38eeff88b  mcp/surfaces/a
 40c05ff117877ad43fc7f1da75a2f3858f4cfa8cf47d920096b833e5cbfb4e2e  docs/qa/KAN-808/build-check.txt
 40c05ff117877ad43fc7f1da75a2f3858f4cfa8cf47d920096b833e5cbfb4e2e  docs/qa/KAN-808/build-or-typecheck.txt
 edb75a95fd8ba80f976347763a6c0ff348d9cb0bae89129d00548f9ada8f1d7d  docs/qa/KAN-808/contract-sample.json
-0f7fabd0f920de1c14e8821b3670876e39602cc70ace48eb00b691f60c91c2af  docs/qa/KAN-808/git-diff.patch
+51b16fb21288ea09a7ac4f41b9ce318f3689e537355f3b765d6bc5fd7c2ed76e  docs/qa/KAN-808/git-diff.patch
 aea765801eae923799e324eb075bc9e811c2e69a2e9145cb0cbe871564cf55b9  docs/qa/KAN-808/message-to-reality-checker.md
 88e210147b62717940d5351c29654145a8c005fa9df22fa7932fe54d765e9e26  docs/qa/KAN-808/ui-specialist-review.md
 166de2b281d94e2f3f33d2ebc4628158be8d5d95c9c7d2c8978c09a0233d0940  docs/qa/KAN-808/unit-test-results.txt
@@ -47,3 +47,4 @@ aea765801eae923799e324eb075bc9e811c2e69a2e9145cb0cbe871564cf55b9  docs/qa/KAN-80
 57b8643848f3334bf81de8a2f227d1b1dedaf2222bdd7bfbe29de115c3be53d4  mcp/tests/test_internal_client.py
 060e016ca240a6a10e5e88d739dc2ef0779c9c7e5a40923f4743828fdbab3819  mcp/tests/test_ephemeral_auth.py
 266dc33400aa93ef0ef1f9116895dd64a98acae59a6b38bf74d1ad211b19552f  mcp/tests/test_kan808_coverage.py
+002e8ae19848194ca05e62cd85119606517a8f3960787552be6a94ceb4c76f3f  tests/mcp/test_gate_sync_delivery.py
