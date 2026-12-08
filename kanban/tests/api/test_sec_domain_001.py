@@ -25,10 +25,12 @@ from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.api.v1.user_settings import (
     UpdateProfileRequest,
+    UpdateUserPreferencesRequest,
     _build_rls_context_from_principal,
     build_me_response,
     get_user_preferences,
     update_profile,
+    update_user_preferences,
 )
 from kanban.auth.local.hashing import get_auth_pepper, hash_password_sync
 from kanban.auth.sessions.csrf import (
@@ -128,13 +130,43 @@ async def test_case_1_authorized_human_session_happy_path_non_regression(
     assert r_pw.status_code == 200
     assert r_pw.json()["success"] is True
 
-    # 5. PATCH /users/me/preferences
+    # 5. PATCH /users/me/preferences (session scope)
     r_pref = await api_env.client.patch(
         "/api/v1/users/me/preferences",
-        json={"achievement_toast_mode": "silent"},
+        json={"achievement_toast_mode": "silent", "custom_notes": "Interactive session note"},
     )
     assert r_pref.status_code == 200
     assert r_pref.json()["achievement_toast_mode"] == "silent"
+    assert r_pref.json()["agent_onboarding_prefs"]["custom_notes"] == "Interactive session note"
+
+    # 6. PATCH /users/me/preferences (session_id + user scope interactive session)
+    user_scope_headers = _apply_principal_and_csrf(
+        api_env,
+        PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("user",),
+            aal_level=1,
+            session_id=sess_id,
+            principal_type="USER",
+        ),
+    )
+    r_pref_user = await api_env.client.patch(
+        "/api/v1/users/me/preferences",
+        json={"achievement_toast_mode": "rare_plus"},
+        headers=user_scope_headers,
+    )
+    assert r_pref_user.status_code == 200
+    assert r_pref_user.json()["achievement_toast_mode"] == "rare_plus"
+
+    # 7. PUT /users/me/project-order
+    r_order = await api_env.client.put(
+        "/api/v1/users/me/project-order",
+        json={"project_keys": ["DOMOK"]},
+        headers=user_scope_headers,
+    )
+    assert r_order.status_code == 200
+    assert r_order.json() == {"project_keys": ["DOMOK"]}
 
 
 @pytest.mark.asyncio
@@ -180,6 +212,18 @@ async def test_case_2_confined_tokens_rejected_fail_closed_zero_mutations(
         await api_env.client.put(
             "/api/v1/auth/me/avatar",
             files={"file": ("av.png", _png_bytes(), "image/png")},
+        )
+    ).status_code == 200
+    assert (
+        await api_env.client.patch(
+            "/api/v1/users/me/preferences",
+            json={"custom_notes": "Original Safe Note", "achievement_toast_mode": "all"},
+        )
+    ).status_code == 200
+    assert (
+        await api_env.client.put(
+            "/api/v1/users/me/project-order",
+            json={"project_keys": ["DOM1"]},
         )
     ).status_code == 200
 
@@ -257,8 +301,28 @@ async def test_case_2_confined_tokens_rejected_fail_closed_zero_mutations(
             PrincipalContext(
                 principal_id=user.id,
                 workspace_id=user.workspace_id,
+                token_scopes=("session",),
+                aal_level=2,
+                principal_type="SERVICE_PRINCIPAL",
+            ),
+            "FORBIDDEN",
+        ),
+        (
+            PrincipalContext(
+                principal_id=user.id,
+                workspace_id=user.workspace_id,
                 token_scopes=("write",),
                 aal_level=2,
+            ),
+            "FORBIDDEN",
+        ),
+        (
+            PrincipalContext(
+                principal_id=user.id,
+                workspace_id=user.workspace_id,
+                token_scopes=("user",),
+                aal_level=2,
+                session_id=None,
             ),
             "FORBIDDEN",
         ),
@@ -294,14 +358,21 @@ async def test_case_2_confined_tokens_rejected_fail_closed_zero_mutations(
         assert r_pw.status_code == 403
         assert r_pw.json()["code"] == expected_code
 
-    # Also verify PATCH /users/me/preferences blocks read_only, ephemeral, and OBO tokens
-    for confined_ctx in hostile_contexts[:3]:
-        _apply_principal_and_csrf(api_env, confined_ctx[0])
         r_pref = await api_env.client.patch(
             "/api/v1/users/me/preferences",
-            json={"achievement_toast_mode": "silent"},
+            json={"custom_notes": "Hacked Note", "achievement_toast_mode": "silent"},
+            headers=headers,
         )
         assert r_pref.status_code == 403
+        assert r_pref.json()["code"] == expected_code
+
+        r_order = await api_env.client.put(
+            "/api/v1/users/me/project-order",
+            json={"project_keys": ["HACK"]},
+            headers=headers,
+        )
+        assert r_order.status_code == 403
+        assert r_order.json()["code"] == expected_code
 
     # Assert zero DB mutations occurred on target user
     api_env.seed.expire_all()
@@ -313,13 +384,24 @@ async def test_case_2_confined_tokens_rejected_fail_closed_zero_mutations(
     ).scalar_one()
     assert p_name == "Original Name"
 
-    av_key = (
-        await api_env.seed.execute(
-            text("SELECT avatar_storage_key FROM user_preferences WHERE principal_id = :pid"),
-            {"pid": user.id},
+    pref_row = (
+        (
+            await api_env.seed.execute(
+                text(
+                    "SELECT avatar_storage_key, agent_onboarding_prefs_json, "
+                    "       achievement_toast_mode, project_order_json "
+                    "FROM user_preferences WHERE principal_id = :pid"
+                ),
+                {"pid": user.id},
+            )
         )
-    ).scalar_one()
-    assert av_key is not None
+        .mappings()
+        .one()
+    )
+    assert pref_row["avatar_storage_key"] is not None
+    assert pref_row["agent_onboarding_prefs_json"]["custom_notes"] == "Original Safe Note"
+    assert pref_row["achievement_toast_mode"] == "all"
+    assert pref_row["project_order_json"] == ["DOM1"]
 
     stored_hash = (
         await api_env.seed.execute(
@@ -493,4 +575,43 @@ async def test_case_4_boundary_limits_and_transaction_rollback_safety(
         )
     assert exc_ro.value.status == 403
     assert exc_ro.value.code == "READ_ONLY_CREDENTIAL"
+    assert captured_enter is False
+
+    # Direct python invocation of update_user_preferences with MCP, boundary, and non-session
+    # principals fails closed 403 BEFORE touching any session factory
+    bnd = CredentialBoundary(
+        scope_tier="project",
+        surface="mcp_agent",
+        workspace_allowlist=frozenset({user.workspace_id}),
+        project_allowlist=frozenset({uuid.uuid4()}),
+        capability_mask=Capability.ALL,
+    )
+    for direct_hostile in (
+        PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("session",),
+            is_mcp_credential=True,
+        ),
+        PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("session",),
+            credential_boundary=bnd,
+        ),
+        PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("write",),
+            session_id=None,
+        ),
+    ):
+        with pytest.raises(ProblemException) as exc_pref:
+            await update_user_preferences(
+                body=UpdateUserPreferencesRequest(custom_notes="Blocked direct"),
+                request=req,
+                principal=direct_hostile,
+            )
+        assert exc_pref.value.status == 403
+        assert exc_pref.value.code == "FORBIDDEN"
     assert captured_enter is False

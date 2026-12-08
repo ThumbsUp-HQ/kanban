@@ -1,34 +1,66 @@
 {
   "ticket": "KAN-730",
   "id": "SEC-DOMAIN-001",
-  "title": "Enforce get_rls_session and unconfined human session on user settings mutations",
+  "title": "Enforce get_rls_session and unconfined human session on all user settings mutations",
   "before_vulnerability": {
-    "behavior": "PATCH /api/v1/auth/me, PUT/DELETE /api/v1/auth/me/avatar, and POST /api/v1/auth/me/password bypassed get_rls_session and constructed RLSContext manually without read_only, ephemeral_project_id, agent_principal_id, or credential_boundary, allowing confined API/OBO/ephemeral tokens to mutate human account settings."
+    "behavior": "PATCH /api/v1/auth/me, PUT/DELETE /api/v1/auth/me/avatar, POST /api/v1/auth/me/password, PATCH /api/v1/users/me/preferences, and PUT /api/v1/users/me/project-order either bypassed get_rls_session and constructed RLSContext manually without confinement fields or omitted MCP, credential_boundary, non-human principal, and interactive session scope checks."
   },
   "after_hardening": {
-    "authorized_happy_path": {
-      "principal_scopes": ["session"],
-      "is_mcp_credential": false,
-      "read_only": false,
-      "ephemeral_project_id": null,
-      "agent_principal_id": null,
-      "request": {
-        "method": "PATCH",
-        "path": "/api/v1/auth/me",
-        "body": {
+    "authorized_happy_path": [
+      {
+        "principal_scopes": ["session"],
+        "is_mcp_credential": false,
+        "read_only": false,
+        "ephemeral_project_id": null,
+        "agent_principal_id": null,
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/auth/me",
+          "body": {
+            "display_name": "Happy User",
+            "timezone": "UTC"
+          }
+        },
+        "response_status": 200,
+        "response_body": {
           "display_name": "Happy User",
           "timezone": "UTC"
         }
       },
-      "response_status": 200,
-      "response_body": {
-        "display_name": "Happy User",
-        "timezone": "UTC"
+      {
+        "principal_scopes": ["session"],
+        "is_mcp_credential": false,
+        "read_only": false,
+        "ephemeral_project_id": null,
+        "agent_principal_id": null,
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/users/me/preferences",
+          "body": {
+            "achievement_toast_mode": "silent",
+            "custom_notes": "Interactive session note"
+          }
+        },
+        "response_status": 200,
+        "response_body": {
+          "achievement_toast_mode": "silent",
+          "agent_onboarding_prefs": {
+            "custom_notes": "Interactive session note"
+          }
+        }
       }
-    },
+    ],
     "rejected_hostile_vectors": [
       {
         "vector": "read_only=true",
+        "endpoints": [
+          "PATCH /api/v1/auth/me",
+          "PUT /api/v1/auth/me/avatar",
+          "DELETE /api/v1/auth/me/avatar",
+          "POST /api/v1/auth/me/password",
+          "PATCH /api/v1/users/me/preferences",
+          "PUT /api/v1/users/me/project-order"
+        ],
         "response_status": 403,
         "code": "READ_ONLY_CREDENTIAL",
         "detail": "Read-only credentials cannot modify account settings."
@@ -46,10 +78,22 @@
         "detail": "Delegated OBO agent tokens cannot modify account settings."
       },
       {
-        "vector": "is_mcp_credential=true or non-session token_scopes",
+        "vector": "is_mcp_credential=true or credential_boundary!=null",
         "response_status": 403,
         "code": "FORBIDDEN",
         "detail": "Non-session API credentials cannot modify account settings."
+      },
+      {
+        "vector": "principal_type in {AGENT, SERVICE_PRINCIPAL, SCRIPT_EPHEMERAL}",
+        "response_status": 403,
+        "code": "FORBIDDEN",
+        "detail": "Non-human principals cannot modify account settings."
+      },
+      {
+        "vector": "non-session API token (session_id=null without session scope)",
+        "response_status": 403,
+        "code": "FORBIDDEN",
+        "detail": "Interactive browser session scope is required to modify account settings."
       }
     ]
   }

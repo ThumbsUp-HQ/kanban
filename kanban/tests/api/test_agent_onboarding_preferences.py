@@ -388,6 +388,7 @@ async def test_user_preferences_direct_invocation_without_session_factory() -> N
         workspace_id=uuid.uuid4(),
         token_scopes=("user",),
         aal_level=1,
+        session_id=uuid.uuid4(),
     )
 
     get_res = await get_user_preferences(mock_req, p_ctx)

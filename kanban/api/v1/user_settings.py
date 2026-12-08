@@ -1197,6 +1197,7 @@ class UpdateUserPreferencesRequest(BaseModel):
 async def get_user_preferences(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> UserPreferencesResponse:
     """Retrieve personal preferences for the authenticated principal."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
@@ -1205,35 +1206,16 @@ async def get_user_preferences(
     pinned_ids: list[str] = []
     focus_mute_dt: datetime | None = None
 
-    if session_factory is not None:
+    if session is not None:
+        prefs_dict, toast_mode, pinned_ids, focus_mute_dt = await _load_user_preferences_state(
+            session, principal, None
+        )
+    elif session_factory is not None:
         rls_ctx = _build_rls_context_from_principal(principal)
-        async with session_factory.session(rls_ctx) as session:
-            res = await session.execute(
-                text(
-                    "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
-                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
-                ),
-                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+        async with session_factory.session(rls_ctx) as db_session:
+            prefs_dict, toast_mode, pinned_ids, focus_mute_dt = await _load_user_preferences_state(
+                db_session, principal, None
             )
-            raw_prefs = res.scalar_one_or_none()
-            if isinstance(raw_prefs, dict):
-                prefs_dict = raw_prefs
-
-            try:
-                async with session.begin_nested():
-                    ach_res = await session.execute(
-                        text(
-                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
-                            "       achievement_focus_mute_until "
-                            "FROM public.user_preferences "
-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
-                        ),
-                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
-                    )
-                    ach_row = ach_res.mappings().first()
-                    toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
-            except SQLAlchemyError:
-                toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
 
     active_prefs = AgentOnboardingPrefs(**prefs_dict) if prefs_dict else AgentOnboardingPrefs()
     return UserPreferencesResponse(
@@ -1244,6 +1226,121 @@ async def get_user_preferences(
         pinned_achievement_ids=pinned_ids,
         focus_mute_until=_format_focus_mute_until(focus_mute_dt),
     )
+
+
+async def _load_user_preferences_state(
+    db_session: AsyncSession,
+    principal: PrincipalContext,
+    requested_pinned_uuids: list[uuid.UUID] | None,
+) -> tuple[dict[str, Any], AchievementToastMode, list[str], datetime | None]:
+    """Load current user preferences and validate requested pinned achievements under RLS."""
+    prefs_dict: dict[str, Any] = {}
+    toast_mode: AchievementToastMode = "all"
+    pinned_ids: list[str] = []
+    focus_mute_dt: datetime | None = None
+
+    res = await db_session.execute(
+        text(
+            "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
+            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+        ),
+        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+    )
+    raw_prefs = res.scalar_one_or_none()
+    if isinstance(raw_prefs, dict):
+        prefs_dict = raw_prefs
+
+    try:
+        async with db_session.begin_nested():
+            ach_res = await db_session.execute(
+                text(
+                    "SELECT achievement_toast_mode, pinned_achievement_ids, "
+                    "       achievement_focus_mute_until "
+                    "FROM public.user_preferences "
+                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+                ),
+                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+            )
+            ach_row = ach_res.mappings().first()
+            toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
+    except SQLAlchemyError:
+        toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
+
+    if requested_pinned_uuids:
+        owned_res = await db_session.execute(
+            text(
+                "SELECT achievement_id "
+                "FROM public.user_achievements "
+                "WHERE principal_id = :p_id "
+                "  AND workspace_id = :ws_id "
+                "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
+            ),
+            {
+                "p_id": principal.principal_id,
+                "ws_id": principal.workspace_id,
+                "ach_ids": requested_pinned_uuids,
+            },
+        )
+        owned_ids = {row[0] for row in owned_res.fetchall()}
+        missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
+        if missing:
+            raise ProblemException(
+                code="ACHIEVEMENT_NOT_UNLOCKED",
+                status=422,
+                title="Achievement Not Unlocked",
+                detail="Only achievements you have unlocked may be pinned.",
+            )
+
+    return prefs_dict, toast_mode, pinned_ids, focus_mute_dt
+
+
+async def _persist_user_preferences_state(
+    db_session: AsyncSession,
+    principal: PrincipalContext,
+    prefs_response: UserPreferencesResponse,
+    *,
+    focus_mute_dt: datetime | None,
+    has_achievement_patch: bool,
+) -> None:
+    """Persist updated user preferences and achievement display settings under FORCE RLS."""
+    await db_session.execute(
+        text(
+            "INSERT INTO public.user_preferences ("
+            "  principal_id, workspace_id, agent_onboarding_prefs_json, updated_at"
+            ") VALUES ("
+            "  :p_id, :ws_id, CAST(:prefs_json AS jsonb), clock_timestamp()"
+            ") ON CONFLICT (principal_id) DO UPDATE SET "
+            "  agent_onboarding_prefs_json = EXCLUDED.agent_onboarding_prefs_json, "
+            "  updated_at = clock_timestamp()"
+        ),
+        {
+            "p_id": principal.principal_id,
+            "ws_id": principal.workspace_id,
+            "prefs_json": json.dumps(prefs_response.agent_onboarding_prefs.model_dump()),
+        },
+    )
+    try:
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE public.user_preferences "
+                    "SET achievement_toast_mode = :toast_mode, "
+                    "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
+                    "    achievement_focus_mute_until = :focus_mute_until, "
+                    "    updated_at = clock_timestamp() "
+                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+                ),
+                {
+                    "p_id": principal.principal_id,
+                    "ws_id": principal.workspace_id,
+                    "toast_mode": prefs_response.achievement_toast_mode,
+                    "pinned_json": json.dumps(prefs_response.pinned_achievement_ids),
+                    "focus_mute_until": focus_mute_dt,
+                },
+            )
+    except SQLAlchemyError:
+        if has_achievement_patch:
+            raise
 
 
 def _merge_agent_onboarding_prefs(
@@ -1331,32 +1428,21 @@ def _resolve_focus_mute_until(
         "settings under FORCE RLS."
     ),
 )
-async def update_user_preferences(  # noqa: C901
+async def update_user_preferences(
     body: UpdateUserPreferencesRequest,
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
+    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> UserPreferencesResponse:
     """Update personal preferences for the authenticated principal."""
-    if (
-        getattr(principal, "read_only", False)
-        or getattr(principal, "ephemeral_project_id", None) is not None
-        or getattr(principal, "agent_principal_id", None) is not None
-    ):
-        raise ProblemException(
-            code="FORBIDDEN",
-            status=403,
-            title="Forbidden",
-            detail=(
-                "Confined read-only, ephemeral, or delegated credentials cannot update preferences."
-            ),
-        )
+    _require_unconfined_human_session(principal)
 
     requested_pinned_uuids: list[uuid.UUID] | None = None
     if body.pinned_achievement_ids is not None:
         requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
 
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-    if requested_pinned_uuids and session_factory is None:
+    if requested_pinned_uuids and session is None and session_factory is None:
         raise ProblemException(
             code="ACHIEVEMENT_NOT_UNLOCKED",
             status=422,
@@ -1369,62 +1455,22 @@ async def update_user_preferences(  # noqa: C901
     current_pinned_ids: list[str] = []
     current_focus_mute_dt: datetime | None = None
 
-    if session_factory is not None:
+    if session is not None:
+        (
+            current_prefs_dict,
+            current_toast_mode,
+            current_pinned_ids,
+            current_focus_mute_dt,
+        ) = await _load_user_preferences_state(session, principal, requested_pinned_uuids)
+    elif session_factory is not None:
         rls_ctx = _build_rls_context_from_principal(principal)
-        async with session_factory.session(rls_ctx) as session:
-            res = await session.execute(
-                text(
-                    "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
-                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
-                ),
-                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
-            )
-            raw_prefs = res.scalar_one_or_none()
-            if isinstance(raw_prefs, dict):
-                current_prefs_dict = raw_prefs
-
-            try:
-                async with session.begin_nested():
-                    ach_res = await session.execute(
-                        text(
-                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
-                            "       achievement_focus_mute_until "
-                            "FROM public.user_preferences "
-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
-                        ),
-                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
-                    )
-                    ach_row = ach_res.mappings().first()
-                    current_toast_mode, current_pinned_ids, current_focus_mute_dt = (
-                        _parse_achievement_pref_row(ach_row)
-                    )
-            except SQLAlchemyError:
-                current_toast_mode, current_pinned_ids, current_focus_mute_dt = ("all", [], None)
-
-            if requested_pinned_uuids:
-                owned_res = await session.execute(
-                    text(
-                        "SELECT achievement_id "
-                        "FROM public.user_achievements "
-                        "WHERE principal_id = :p_id "
-                        "  AND workspace_id = :ws_id "
-                        "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
-                    ),
-                    {
-                        "p_id": principal.principal_id,
-                        "ws_id": principal.workspace_id,
-                        "ach_ids": requested_pinned_uuids,
-                    },
-                )
-                owned_ids = {row[0] for row in owned_res.fetchall()}
-                missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
-                if missing:
-                    raise ProblemException(
-                        code="ACHIEVEMENT_NOT_UNLOCKED",
-                        status=422,
-                        title="Achievement Not Unlocked",
-                        detail="Only achievements you have unlocked may be pinned.",
-                    )
+        async with session_factory.session(rls_ctx) as db_session:
+            (
+                current_prefs_dict,
+                current_toast_mode,
+                current_pinned_ids,
+                current_focus_mute_dt,
+            ) = await _load_user_preferences_state(db_session, principal, requested_pinned_uuids)
 
     active_prefs = (
         AgentOnboardingPrefs(**current_prefs_dict) if current_prefs_dict else AgentOnboardingPrefs()
@@ -1443,55 +1489,13 @@ async def update_user_preferences(  # noqa: C901
     updated_focus_mute_dt = _resolve_focus_mute_until(
         body.focus_mute_minutes, current_focus_mute_dt
     )
+    has_achievement_patch = (
+        body.achievement_toast_mode is not None
+        or body.pinned_achievement_ids is not None
+        or body.focus_mute_minutes is not None
+    )
 
-    if session_factory is not None:
-        rls_ctx = _build_rls_context_from_principal(principal)
-        async with session_factory.session(rls_ctx) as session:
-            await session.execute(
-                text(
-                    "INSERT INTO public.user_preferences ("
-                    "  principal_id, workspace_id, agent_onboarding_prefs_json, updated_at"
-                    ") VALUES ("
-                    "  :p_id, :ws_id, CAST(:prefs_json AS jsonb), clock_timestamp()"
-                    ") ON CONFLICT (principal_id) DO UPDATE SET "
-                    "  agent_onboarding_prefs_json = EXCLUDED.agent_onboarding_prefs_json, "
-                    "  updated_at = clock_timestamp()"
-                ),
-                {
-                    "p_id": principal.principal_id,
-                    "ws_id": principal.workspace_id,
-                    "prefs_json": json.dumps(updated_prefs.model_dump()),
-                },
-            )
-            has_achievement_patch = (
-                body.achievement_toast_mode is not None
-                or body.pinned_achievement_ids is not None
-                or body.focus_mute_minutes is not None
-            )
-            try:
-                async with session.begin_nested():
-                    await session.execute(
-                        text(
-                            "UPDATE public.user_preferences "
-                            "SET achievement_toast_mode = :toast_mode, "
-                            "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
-                            "    achievement_focus_mute_until = :focus_mute_until, "
-                            "    updated_at = clock_timestamp() "
-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
-                        ),
-                        {
-                            "p_id": principal.principal_id,
-                            "ws_id": principal.workspace_id,
-                            "toast_mode": updated_toast_mode,
-                            "pinned_json": json.dumps(updated_pinned_ids),
-                            "focus_mute_until": updated_focus_mute_dt,
-                        },
-                    )
-            except SQLAlchemyError:
-                if has_achievement_patch:
-                    raise
-
-    return UserPreferencesResponse(
+    prefs_response = UserPreferencesResponse(
         principal_id=str(principal.principal_id),
         workspace_id=str(principal.workspace_id),
         agent_onboarding_prefs=updated_prefs,
@@ -1499,6 +1503,28 @@ async def update_user_preferences(  # noqa: C901
         pinned_achievement_ids=updated_pinned_ids,
         focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
     )
+
+    if session is not None:
+        await _persist_user_preferences_state(
+            session,
+            principal,
+            prefs_response,
+            focus_mute_dt=updated_focus_mute_dt,
+            has_achievement_patch=has_achievement_patch,
+        )
+        await session.commit()
+    elif session_factory is not None:
+        rls_ctx = _build_rls_context_from_principal(principal)
+        async with session_factory.session(rls_ctx) as db_session:
+            await _persist_user_preferences_state(
+                db_session,
+                principal,
+                prefs_response,
+                focus_mute_dt=updated_focus_mute_dt,
+                has_achievement_patch=has_achievement_patch,
+            )
+
+    return prefs_response
 
 
 class ProjectOrderPutRequest(BaseModel):
@@ -1557,6 +1583,7 @@ async def put_user_project_order(
     session: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> ProjectOrderResponse:
     """Upsert (caller.principal_id, caller.workspace_id) project_order_json and return list."""
+    _require_unconfined_human_session(principal)
     normalized_keys = body.project_keys
     await session.execute(
         text(

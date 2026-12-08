@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
-index f48a80c9..c8e4bf37 100644
+index f48a80c9..333dd397 100644
 --- a/kanban/api/v1/user_settings.py
 +++ b/kanban/api/v1/user_settings.py
 @@ -12,6 +12,7 @@ import logging
@@ -10,7 +10,15 @@ index f48a80c9..c8e4bf37 100644
  from datetime import UTC, datetime, timedelta
  from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
  
-@@ -43,7 +44,7 @@ from kanban.services.activity import ActivityEventType, record_activity
+@@ -27,6 +28,7 @@ from database.session import RLSContext
+ from kanban.achievements.evaluator import evaluate_profile_completion
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+ from kanban.api.problems import ProblemException
++from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+ from kanban.attachments.sniff import sniff_media_type
+@@ -43,7 +45,7 @@ from kanban.services.activity import ActivityEventType, record_activity
  from kanban.storage_contracts import resolve_attachments_dir
  
  if TYPE_CHECKING:
@@ -19,7 +27,7 @@ index f48a80c9..c8e4bf37 100644
  
      from sqlalchemy.engine import RowMapping
  
-@@ -63,6 +64,103 @@ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
+@@ -63,6 +65,103 @@ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
  USER_MIN_PASSWORD_LENGTH: Final[int] = 12
  _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
  ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
@@ -123,7 +131,7 @@ index f48a80c9..c8e4bf37 100644
  
  
  class UserProfileResponse(BaseModel):
-@@ -158,12 +256,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
+@@ -158,12 +257,7 @@ async def build_me_response(  # noqa: C901, PLR0912, PLR0915
      has_local_password = False
  
      if session_factory is not None:
@@ -137,7 +145,7 @@ index f48a80c9..c8e4bf37 100644
          async with session_factory.session(rls_ctx) as async_session:
              p_res = await async_session.execute(
                  text("SELECT display_name FROM principals WHERE id = :p_id"),
-@@ -418,8 +511,12 @@ async def update_profile(
+@@ -418,8 +512,12 @@ async def update_profile(
      body: UpdateProfileRequest,
      request: Request,
      principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -150,7 +158,7 @@ index f48a80c9..c8e4bf37 100644
      cleaned_name = body.display_name.strip()
      if not (1 <= len(cleaned_name) <= MAX_DISPLAY_NAME_LENGTH):
          raise ProblemException(
-@@ -438,20 +535,8 @@ async def update_profile(
+@@ -438,20 +536,8 @@ async def update_profile(
              detail=f"Timezone '{cleaned_tz}' is not a valid IANA timezone identifier.",
          )
  
@@ -173,7 +181,7 @@ index f48a80c9..c8e4bf37 100644
              text("SELECT kb_auth.user_update_own_profile(:p_id, :name, :tz)"),
              {
                  "p_id": principal.principal_id,
-@@ -460,9 +545,9 @@ async def update_profile(
+@@ -460,9 +546,9 @@ async def update_profile(
              },
          )
          try:
@@ -185,7 +193,7 @@ index f48a80c9..c8e4bf37 100644
                      workspace_id=principal.workspace_id,
                      principal_id=principal.principal_id,
                      actor_channel=principal.actor_channel,
-@@ -502,8 +587,12 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str
+@@ -502,8 +588,12 @@ def _parse_avatar_upload(request: Request, body_bytes: bytes) -> tuple[str, str
  async def upload_avatar(
      request: Request,
      principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -198,7 +206,7 @@ index f48a80c9..c8e4bf37 100644
      chunks: list[bytes] = []
      total_bytes = 0
      async for chunk in request.stream():
-@@ -533,15 +622,18 @@ async def upload_avatar(
+@@ -533,15 +623,18 @@ async def upload_avatar(
          filename=filename,
          declared_ct=declared_ct,
          raw_bytes=raw_bytes,
@@ -218,18 +226,18 @@ index f48a80c9..c8e4bf37 100644
  ) -> JSONResponse:
      if len(raw_bytes) > MAX_AVATAR_BYTES:
          raise ProblemException(
-@@ -587,23 +679,11 @@ async def _process_and_store_avatar(
+@@ -587,23 +680,11 @@ async def _process_and_store_avatar(
          )
  
      processed = await sanitize_and_reencode_avatar(raw_bytes, detected)
 -    blob_store = _get_blob_store(request)
 -    storage_key, raw_sha = blob_store.store(processed.clean_bytes)
--
+ 
 -    session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
 -    if session_factory is None:
 -        msg = "Session factory is not configured on app.state.session_factory"
 -        raise RuntimeError(msg)
- 
+-
 -    rls_ctx = RLSContext(
 -        principal_id=principal.principal_id,
 -        workspace_id=principal.workspace_id,
@@ -246,7 +254,7 @@ index f48a80c9..c8e4bf37 100644
              text(
                  "INSERT INTO public.user_preferences "
                  "(principal_id, workspace_id, avatar_storage_key, avatar_content_type, "
-@@ -624,9 +704,9 @@ async def _process_and_store_avatar(
+@@ -624,9 +705,9 @@ async def _process_and_store_avatar(
              },
          )
          try:
@@ -258,7 +266,7 @@ index f48a80c9..c8e4bf37 100644
                      workspace_id=principal.workspace_id,
                      principal_id=principal.principal_id,
                      actor_channel=principal.actor_channel,
-@@ -641,22 +721,11 @@ async def _process_and_store_avatar(
+@@ -641,22 +722,11 @@ async def _process_and_store_avatar(
  async def delete_avatar(
      request: Request,
      principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -284,7 +292,166 @@ index f48a80c9..c8e4bf37 100644
              text(
                  "UPDATE public.user_preferences "
                  "SET avatar_storage_key = NULL, avatar_content_type = NULL, "
-@@ -745,31 +814,20 @@ async def get_user_avatar(
+@@ -669,107 +739,117 @@ async def delete_avatar(
+     return await build_me_response(request, principal)
+ 
+ 
+-@router.get("/users/{principal_id}/avatar")
+-async def get_user_avatar(
+-    principal_id: uuid.UUID,
++@asynccontextmanager
++async def _resolve_read_rls_session(
+     request: Request,
+-    v: str | None = None,  # noqa: ARG001
+-) -> Response:
+-    """Retrieve and serve user avatar image bytes."""
++    principal: PrincipalContext,
++    injected_session: AsyncSession | None,
++) -> AsyncIterator[AsyncSession]:
++    """Yield an RLS-bound read session via Depends(get_rls_session) or confined fallback."""
++    if injected_session is not None:
++        yield injected_session
++        return
++
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+         raise RuntimeError(msg)
+ 
+-    anon_ctx = RLSContext(
+-        principal_id=uuid.UUID(int=0),
+-        workspace_id=uuid.UUID(int=0),
+-        token_scopes=("session",),
+-        aal_level=1,
+-    )
++    rls_ctx = _build_rls_context_from_principal(principal)
++    async with session_factory.session(rls_ctx) as fallback_session:
++        yield fallback_session
+ 
+-    storage_key: str | None = None
+-    content_type: str = "image/png"
+ 
+-    async with session_factory.session(anon_ctx) as session:
+-        res = await session.execute(
+-            text("SELECT * FROM kb_auth.user_get_avatar(:p_id)"),
+-            {"p_id": principal_id},
+-        )
+-        row = res.mappings().first()
+-        if row and row["avatar_storage_key"]:
+-            storage_key = row["avatar_storage_key"]
+-            if row["avatar_content_type"]:
+-                content_type = row["avatar_content_type"]
++@router.get("/users/{principal_id}/avatar")
++async def get_user_avatar(
++    principal_id: uuid.UUID,
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
++    v: str | None = None,  # noqa: ARG001
++) -> Response:
++    """Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor."""
++    async with timing_floor():
++        storage_key: str | None = None
++        content_type: str = "image/png"
+ 
+-    if not storage_key:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="User does not have an avatar set.",
+-        )
++        async with _resolve_read_rls_session(request, principal, session) as db_session:
++            res = await db_session.execute(
++                text(
++                    "SELECT up.avatar_storage_key, up.avatar_content_type "
++                    "FROM public.principals AS p "
++                    "JOIN public.user_preferences AS up "
++                    "  ON up.principal_id = p.id "
++                    " AND up.workspace_id = p.workspace_id "
++                    "WHERE p.id = :p_id "
++                    "  AND p.workspace_id = app_current_workspace_id() "
++                    "  AND p.status = 'ACTIVE'"
++                ),
++                {"p_id": principal_id},
++            )
++            row = res.mappings().first()
++            if row and row["avatar_storage_key"]:
++                storage_key = row["avatar_storage_key"]
++                if row["avatar_content_type"]:
++                    content_type = row["avatar_content_type"]
+ 
+-    blob_store = _get_blob_store(request)
+-    try:
+-        data = blob_store.read(storage_key)
+-    except Exception as exc:
+-        raise ProblemException(
+-            code="AVATAR_NOT_FOUND",
+-            status=404,
+-            title="Avatar Not Found",
+-            detail="Avatar storage file could not be read.",
+-        ) from exc
++        if not storage_key:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="User does not have an avatar set.",
++            )
+ 
+-    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+-    headers = {
+-        "Cache-Control": "public, max-age=3600",
+-        "Content-Security-Policy": "default-src 'none'; sandbox",
+-        "X-Content-Type-Options": "nosniff",
+-        "Cross-Origin-Resource-Policy": "same-origin",
+-        "ETag": etag,
+-    }
+-
+-    if_none_match = request.headers.get("if-none-match")
+-    if if_none_match:
+-        candidates = {etag, etag.strip('"'), f"W/{etag}"}
+-        client_tags = [t.strip() for t in if_none_match.split(",")]
+-        if any(c in candidates for c in client_tags) or "*" in client_tags:
+-            return Response(status_code=304, headers=headers)
+-
+-    return Response(
+-        content=data,
+-        media_type=content_type,
+-        headers=headers,
+-    )
++        blob_store = _get_blob_store(request)
++        try:
++            data = blob_store.read(storage_key)
++        except Exception as exc:
++            raise ProblemException(
++                code="AVATAR_NOT_FOUND",
++                status=404,
++                title="Avatar Not Found",
++                detail="Avatar storage file could not be read.",
++            ) from exc
++
++        etag = f'"{hashlib.sha256(data).hexdigest()}"'
++        headers = {
++            "Cache-Control": "private, max-age=3600",
++            "Content-Security-Policy": "default-src 'none'; sandbox",
++            "X-Content-Type-Options": "nosniff",
++            "Cross-Origin-Resource-Policy": "same-origin",
++            "ETag": etag,
++        }
++
++        if_none_match = request.headers.get("if-none-match")
++        if if_none_match:
++            candidates = {etag, etag.strip('"'), f"W/{etag}"}
++            client_tags = [t.strip() for t in if_none_match.split(",")]
++            if any(c in candidates for c in client_tags) or "*" in client_tags:
++                return Response(status_code=304, headers=headers)
++
++        return Response(
++            content=data,
++            media_type=content_type,
++            headers=headers,
++        )
  
  
  @router.post("/auth/me/password")
@@ -321,7 +488,7 @@ index f48a80c9..c8e4bf37 100644
              text(
                  "SELECT EXISTS ("
                  "  SELECT 1 FROM role_bindings "
-@@ -797,7 +855,7 @@ async def change_password(  # noqa: C901
+@@ -797,7 +877,7 @@ async def change_password(  # noqa: C901
                  detail="New password cannot be identical to current password.",
              )
  
@@ -330,7 +497,7 @@ index f48a80c9..c8e4bf37 100644
              text("SELECT * FROM kb_auth.local_get_credential_by_principal(:p_id)"),
              {"p_id": principal.principal_id},
          )
-@@ -824,7 +882,7 @@ async def change_password(  # noqa: C901
+@@ -824,7 +904,7 @@ async def change_password(  # noqa: C901
                      detail="Current password is incorrect.",
                  )
  
@@ -339,7 +506,7 @@ index f48a80c9..c8e4bf37 100644
              text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
              {"p_id": principal.principal_id},
          )
-@@ -844,7 +902,7 @@ async def change_password(  # noqa: C901
+@@ -844,7 +924,7 @@ async def change_password(  # noqa: C901
          new_hash = await hash_password(body.new_password, pepper=pepper)
  
          if cred is not None:
@@ -348,7 +515,7 @@ index f48a80c9..c8e4bf37 100644
                  text("SELECT kb_auth.local_set_password_hash(:p_id, :hash, :expected_hash)"),
                  {
                      "p_id": principal.principal_id,
-@@ -853,7 +911,7 @@ async def change_password(  # noqa: C901
+@@ -853,7 +933,7 @@ async def change_password(  # noqa: C901
                  },
              )
          else:
@@ -357,7 +524,7 @@ index f48a80c9..c8e4bf37 100644
                  text("SELECT display_name FROM principals WHERE id = :p_id"),
                  {"p_id": principal.principal_id},
              )
-@@ -861,7 +919,7 @@ async def change_password(  # noqa: C901
+@@ -861,7 +941,7 @@ async def change_password(  # noqa: C901
              clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
              if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
                  clean_username = f"user-{principal.principal_id.hex[:8]}"
@@ -366,7 +533,7 @@ index f48a80c9..c8e4bf37 100644
                  text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
                  {
                      "p_id": principal.principal_id,
-@@ -870,7 +928,7 @@ async def change_password(  # noqa: C901
+@@ -870,7 +950,7 @@ async def change_password(  # noqa: C901
                  },
              )
  
@@ -375,7 +542,7 @@ index f48a80c9..c8e4bf37 100644
              text("SELECT kb_auth.session_revoke_all_except(:p_id, :s_id)"),
              {
                  "p_id": principal.principal_id,
-@@ -880,7 +938,7 @@ async def change_password(  # noqa: C901
+@@ -880,7 +960,7 @@ async def change_password(  # noqa: C901
  
          try:
              await record_activity(
@@ -384,75 +551,436 @@ index f48a80c9..c8e4bf37 100644
                  workspace_id=principal.workspace_id,
                  actor_principal_id=principal.principal_id,
                  event_type=ActivityEventType.USER_PASSWORD_CHANGED,
-@@ -1126,12 +1184,7 @@ async def get_user_preferences(
+@@ -1117,6 +1197,7 @@ class UpdateUserPreferencesRequest(BaseModel):
+ async def get_user_preferences(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> UserPreferencesResponse:
+     """Retrieve personal preferences for the authenticated principal."""
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+@@ -1125,40 +1206,16 @@ async def get_user_preferences(
+     pinned_ids: list[str] = []
      focus_mute_dt: datetime | None = None
  
-     if session_factory is not None:
+-    if session_factory is not None:
 -        rls_ctx = RLSContext(
 -            principal_id=principal.principal_id,
 -            workspace_id=principal.workspace_id,
 -            token_scopes=principal.token_scopes,
 -            aal_level=cast("Literal[1, 2]", principal.aal_level),
--        )
++    if session is not None:
++        prefs_dict, toast_mode, pinned_ids, focus_mute_dt = await _load_user_preferences_state(
++            session, principal, None
+         )
+-        async with session_factory.session(rls_ctx) as session:
+-            res = await session.execute(
+-                text(
+-                    "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
+-                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+-                ),
+-                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
++    elif session_factory is not None:
 +        rls_ctx = _build_rls_context_from_principal(principal)
-         async with session_factory.session(rls_ctx) as session:
-             res = await session.execute(
-                 text(
-@@ -1262,6 +1315,20 @@ async def update_user_preferences(  # noqa: C901
++        async with session_factory.session(rls_ctx) as db_session:
++            prefs_dict, toast_mode, pinned_ids, focus_mute_dt = await _load_user_preferences_state(
++                db_session, principal, None
+             )
+-            raw_prefs = res.scalar_one_or_none()
+-            if isinstance(raw_prefs, dict):
+-                prefs_dict = raw_prefs
+-
+-            try:
+-                async with session.begin_nested():
+-                    ach_res = await session.execute(
+-                        text(
+-                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
+-                            "       achievement_focus_mute_until "
+-                            "FROM public.user_preferences "
+-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+-                        ),
+-                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+-                    )
+-                    ach_row = ach_res.mappings().first()
+-                    toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
+-            except SQLAlchemyError:
+-                toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
+ 
+     active_prefs = AgentOnboardingPrefs(**prefs_dict) if prefs_dict else AgentOnboardingPrefs()
+     return UserPreferencesResponse(
+@@ -1171,6 +1228,121 @@ async def get_user_preferences(
+     )
+ 
+ 
++async def _load_user_preferences_state(
++    db_session: AsyncSession,
++    principal: PrincipalContext,
++    requested_pinned_uuids: list[uuid.UUID] | None,
++) -> tuple[dict[str, Any], AchievementToastMode, list[str], datetime | None]:
++    """Load current user preferences and validate requested pinned achievements under RLS."""
++    prefs_dict: dict[str, Any] = {}
++    toast_mode: AchievementToastMode = "all"
++    pinned_ids: list[str] = []
++    focus_mute_dt: datetime | None = None
++
++    res = await db_session.execute(
++        text(
++            "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
++            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++        ),
++        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
++    )
++    raw_prefs = res.scalar_one_or_none()
++    if isinstance(raw_prefs, dict):
++        prefs_dict = raw_prefs
++
++    try:
++        async with db_session.begin_nested():
++            ach_res = await db_session.execute(
++                text(
++                    "SELECT achievement_toast_mode, pinned_achievement_ids, "
++                    "       achievement_focus_mute_until "
++                    "FROM public.user_preferences "
++                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++                ),
++                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
++            )
++            ach_row = ach_res.mappings().first()
++            toast_mode, pinned_ids, focus_mute_dt = _parse_achievement_pref_row(ach_row)
++    except SQLAlchemyError:
++        toast_mode, pinned_ids, focus_mute_dt = ("all", [], None)
++
++    if requested_pinned_uuids:
++        owned_res = await db_session.execute(
++            text(
++                "SELECT achievement_id "
++                "FROM public.user_achievements "
++                "WHERE principal_id = :p_id "
++                "  AND workspace_id = :ws_id "
++                "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
++            ),
++            {
++                "p_id": principal.principal_id,
++                "ws_id": principal.workspace_id,
++                "ach_ids": requested_pinned_uuids,
++            },
++        )
++        owned_ids = {row[0] for row in owned_res.fetchall()}
++        missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
++        if missing:
++            raise ProblemException(
++                code="ACHIEVEMENT_NOT_UNLOCKED",
++                status=422,
++                title="Achievement Not Unlocked",
++                detail="Only achievements you have unlocked may be pinned.",
++            )
++
++    return prefs_dict, toast_mode, pinned_ids, focus_mute_dt
++
++
++async def _persist_user_preferences_state(
++    db_session: AsyncSession,
++    principal: PrincipalContext,
++    prefs_response: UserPreferencesResponse,
++    *,
++    focus_mute_dt: datetime | None,
++    has_achievement_patch: bool,
++) -> None:
++    """Persist updated user preferences and achievement display settings under FORCE RLS."""
++    await db_session.execute(
++        text(
++            "INSERT INTO public.user_preferences ("
++            "  principal_id, workspace_id, agent_onboarding_prefs_json, updated_at"
++            ") VALUES ("
++            "  :p_id, :ws_id, CAST(:prefs_json AS jsonb), clock_timestamp()"
++            ") ON CONFLICT (principal_id) DO UPDATE SET "
++            "  agent_onboarding_prefs_json = EXCLUDED.agent_onboarding_prefs_json, "
++            "  updated_at = clock_timestamp()"
++        ),
++        {
++            "p_id": principal.principal_id,
++            "ws_id": principal.workspace_id,
++            "prefs_json": json.dumps(prefs_response.agent_onboarding_prefs.model_dump()),
++        },
++    )
++    try:
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text(
++                    "UPDATE public.user_preferences "
++                    "SET achievement_toast_mode = :toast_mode, "
++                    "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
++                    "    achievement_focus_mute_until = :focus_mute_until, "
++                    "    updated_at = clock_timestamp() "
++                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
++                ),
++                {
++                    "p_id": principal.principal_id,
++                    "ws_id": principal.workspace_id,
++                    "toast_mode": prefs_response.achievement_toast_mode,
++                    "pinned_json": json.dumps(prefs_response.pinned_achievement_ids),
++                    "focus_mute_until": focus_mute_dt,
++                },
++            )
++    except SQLAlchemyError:
++        if has_achievement_patch:
++            raise
++
++
+ def _merge_agent_onboarding_prefs(
+     active: AgentOnboardingPrefs,
+     body: UpdateUserPreferencesRequest,
+@@ -1256,18 +1428,21 @@ def _resolve_focus_mute_until(
+         "settings under FORCE RLS."
+     ),
+ )
+-async def update_user_preferences(  # noqa: C901
++async def update_user_preferences(
+     body: UpdateUserPreferencesRequest,
+     request: Request,
      principal: Annotated[PrincipalContext, Depends(get_principal)],
++    session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
  ) -> UserPreferencesResponse:
      """Update personal preferences for the authenticated principal."""
-+    if (
-+        getattr(principal, "read_only", False)
-+        or getattr(principal, "ephemeral_project_id", None) is not None
-+        or getattr(principal, "agent_principal_id", None) is not None
-+    ):
-+        raise ProblemException(
-+            code="FORBIDDEN",
-+            status=403,
-+            title="Forbidden",
-+            detail=(
-+                "Confined read-only, ephemeral, or delegated credentials cannot update preferences."
-+            ),
-+        )
++    _require_unconfined_human_session(principal)
 +
      requested_pinned_uuids: list[uuid.UUID] | None = None
      if body.pinned_achievement_ids is not None:
          requested_pinned_uuids = _validate_pinned_achievement_uuids(body.pinned_achievement_ids)
-@@ -1281,12 +1348,7 @@ async def update_user_preferences(  # noqa: C901
+ 
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+-    if requested_pinned_uuids and session_factory is None:
++    if requested_pinned_uuids and session is None and session_factory is None:
+         raise ProblemException(
+             code="ACHIEVEMENT_NOT_UNLOCKED",
+             status=422,
+@@ -1280,67 +1455,22 @@ async def update_user_preferences(  # noqa: C901
+     current_pinned_ids: list[str] = []
      current_focus_mute_dt: datetime | None = None
  
-     if session_factory is not None:
+-    if session_factory is not None:
 -        rls_ctx = RLSContext(
 -            principal_id=principal.principal_id,
 -            workspace_id=principal.workspace_id,
 -            token_scopes=principal.token_scopes,
 -            aal_level=cast("Literal[1, 2]", principal.aal_level),
 -        )
+-        async with session_factory.session(rls_ctx) as session:
+-            res = await session.execute(
+-                text(
+-                    "SELECT agent_onboarding_prefs_json FROM public.user_preferences "
+-                    "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+-                ),
+-                {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+-            )
+-            raw_prefs = res.scalar_one_or_none()
+-            if isinstance(raw_prefs, dict):
+-                current_prefs_dict = raw_prefs
+-
+-            try:
+-                async with session.begin_nested():
+-                    ach_res = await session.execute(
+-                        text(
+-                            "SELECT achievement_toast_mode, pinned_achievement_ids, "
+-                            "       achievement_focus_mute_until "
+-                            "FROM public.user_preferences "
+-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+-                        ),
+-                        {"p_id": principal.principal_id, "ws_id": principal.workspace_id},
+-                    )
+-                    ach_row = ach_res.mappings().first()
+-                    current_toast_mode, current_pinned_ids, current_focus_mute_dt = (
+-                        _parse_achievement_pref_row(ach_row)
+-                    )
+-            except SQLAlchemyError:
+-                current_toast_mode, current_pinned_ids, current_focus_mute_dt = ("all", [], None)
+-
+-            if requested_pinned_uuids:
+-                owned_res = await session.execute(
+-                    text(
+-                        "SELECT achievement_id "
+-                        "FROM public.user_achievements "
+-                        "WHERE principal_id = :p_id "
+-                        "  AND workspace_id = :ws_id "
+-                        "  AND achievement_id = ANY(CAST(:ach_ids AS uuid[]))"
+-                    ),
+-                    {
+-                        "p_id": principal.principal_id,
+-                        "ws_id": principal.workspace_id,
+-                        "ach_ids": requested_pinned_uuids,
+-                    },
+-                )
+-                owned_ids = {row[0] for row in owned_res.fetchall()}
+-                missing = [str(uid) for uid in requested_pinned_uuids if uid not in owned_ids]
+-                if missing:
+-                    raise ProblemException(
+-                        code="ACHIEVEMENT_NOT_UNLOCKED",
+-                        status=422,
+-                        title="Achievement Not Unlocked",
+-                        detail="Only achievements you have unlocked may be pinned.",
+-                    )
++    if session is not None:
++        (
++            current_prefs_dict,
++            current_toast_mode,
++            current_pinned_ids,
++            current_focus_mute_dt,
++        ) = await _load_user_preferences_state(session, principal, requested_pinned_uuids)
++    elif session_factory is not None:
 +        rls_ctx = _build_rls_context_from_principal(principal)
-         async with session_factory.session(rls_ctx) as session:
-             res = await session.execute(
-                 text(
-@@ -1361,12 +1423,7 @@ async def update_user_preferences(  # noqa: C901
++        async with session_factory.session(rls_ctx) as db_session:
++            (
++                current_prefs_dict,
++                current_toast_mode,
++                current_pinned_ids,
++                current_focus_mute_dt,
++            ) = await _load_user_preferences_state(db_session, principal, requested_pinned_uuids)
+ 
+     active_prefs = (
+         AgentOnboardingPrefs(**current_prefs_dict) if current_prefs_dict else AgentOnboardingPrefs()
+@@ -1359,60 +1489,13 @@ async def update_user_preferences(  # noqa: C901
+     updated_focus_mute_dt = _resolve_focus_mute_until(
+         body.focus_mute_minutes, current_focus_mute_dt
+     )
++    has_achievement_patch = (
++        body.achievement_toast_mode is not None
++        or body.pinned_achievement_ids is not None
++        or body.focus_mute_minutes is not None
++    )
+ 
+-    if session_factory is not None:
+-        rls_ctx = RLSContext(
+-            principal_id=principal.principal_id,
+-            workspace_id=principal.workspace_id,
+-            token_scopes=principal.token_scopes,
+-            aal_level=cast("Literal[1, 2]", principal.aal_level),
+-        )
+-        async with session_factory.session(rls_ctx) as session:
+-            await session.execute(
+-                text(
+-                    "INSERT INTO public.user_preferences ("
+-                    "  principal_id, workspace_id, agent_onboarding_prefs_json, updated_at"
+-                    ") VALUES ("
+-                    "  :p_id, :ws_id, CAST(:prefs_json AS jsonb), clock_timestamp()"
+-                    ") ON CONFLICT (principal_id) DO UPDATE SET "
+-                    "  agent_onboarding_prefs_json = EXCLUDED.agent_onboarding_prefs_json, "
+-                    "  updated_at = clock_timestamp()"
+-                ),
+-                {
+-                    "p_id": principal.principal_id,
+-                    "ws_id": principal.workspace_id,
+-                    "prefs_json": json.dumps(updated_prefs.model_dump()),
+-                },
+-            )
+-            has_achievement_patch = (
+-                body.achievement_toast_mode is not None
+-                or body.pinned_achievement_ids is not None
+-                or body.focus_mute_minutes is not None
+-            )
+-            try:
+-                async with session.begin_nested():
+-                    await session.execute(
+-                        text(
+-                            "UPDATE public.user_preferences "
+-                            "SET achievement_toast_mode = :toast_mode, "
+-                            "    pinned_achievement_ids = CAST(:pinned_json AS jsonb), "
+-                            "    achievement_focus_mute_until = :focus_mute_until, "
+-                            "    updated_at = clock_timestamp() "
+-                            "WHERE principal_id = :p_id AND workspace_id = :ws_id"
+-                        ),
+-                        {
+-                            "p_id": principal.principal_id,
+-                            "ws_id": principal.workspace_id,
+-                            "toast_mode": updated_toast_mode,
+-                            "pinned_json": json.dumps(updated_pinned_ids),
+-                            "focus_mute_until": updated_focus_mute_dt,
+-                        },
+-                    )
+-            except SQLAlchemyError:
+-                if has_achievement_patch:
+-                    raise
+-
+-    return UserPreferencesResponse(
++    prefs_response = UserPreferencesResponse(
+         principal_id=str(principal.principal_id),
+         workspace_id=str(principal.workspace_id),
+         agent_onboarding_prefs=updated_prefs,
+@@ -1421,6 +1504,28 @@ async def update_user_preferences(  # noqa: C901
+         focus_mute_until=_format_focus_mute_until(updated_focus_mute_dt),
      )
  
-     if session_factory is not None:
--        rls_ctx = RLSContext(
--            principal_id=principal.principal_id,
--            workspace_id=principal.workspace_id,
--            token_scopes=principal.token_scopes,
--            aal_level=cast("Literal[1, 2]", principal.aal_level),
--        )
++    if session is not None:
++        await _persist_user_preferences_state(
++            session,
++            principal,
++            prefs_response,
++            focus_mute_dt=updated_focus_mute_dt,
++            has_achievement_patch=has_achievement_patch,
++        )
++        await session.commit()
++    elif session_factory is not None:
 +        rls_ctx = _build_rls_context_from_principal(principal)
-         async with session_factory.session(rls_ctx) as session:
-             await session.execute(
-                 text(
++        async with session_factory.session(rls_ctx) as db_session:
++            await _persist_user_preferences_state(
++                db_session,
++                principal,
++                prefs_response,
++                focus_mute_dt=updated_focus_mute_dt,
++                has_achievement_patch=has_achievement_patch,
++            )
++
++    return prefs_response
++
+ 
+ class ProjectOrderPutRequest(BaseModel):
+     """Payload for PUT /api/v1/users/me/project-order (KAN-623)."""
+@@ -1478,6 +1583,7 @@ async def put_user_project_order(
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+ ) -> ProjectOrderResponse:
+     """Upsert (caller.principal_id, caller.workspace_id) project_order_json and return list."""
++    _require_unconfined_human_session(principal)
+     normalized_keys = body.project_keys
+     await session.execute(
+         text(
+diff --git a/kanban/tests/achievements/test_achievements_api.py b/kanban/tests/achievements/test_achievements_api.py
+index 46025bea..bea669c4 100644
+--- a/kanban/tests/achievements/test_achievements_api.py
++++ b/kanban/tests/achievements/test_achievements_api.py
+@@ -1004,6 +1004,7 @@ async def test_achievements_helper_edge_cases() -> None:
+         workspace_id=uuid.uuid4(),
+         token_scopes=("user",),
+         aal_level=1,
++        session_id=uuid.uuid4(),
+     )
+     with pytest.raises(ProblemException) as exc_unowned:
+         await update_user_preferences(
+diff --git a/kanban/tests/api/test_agent_onboarding_preferences.py b/kanban/tests/api/test_agent_onboarding_preferences.py
+index ad244994..ce84f967 100644
+--- a/kanban/tests/api/test_agent_onboarding_preferences.py
++++ b/kanban/tests/api/test_agent_onboarding_preferences.py
+@@ -388,6 +388,7 @@ async def test_user_preferences_direct_invocation_without_session_factory() -> N
+         workspace_id=uuid.uuid4(),
+         token_scopes=("user",),
+         aal_level=1,
++        session_id=uuid.uuid4(),
+     )
+ 
+     get_res = await get_user_preferences(mock_req, p_ctx)
+@@ -586,7 +587,7 @@ async def test_user_settings_session_factory_none_runtime_errors() -> None:
+ 
+     # 2. get_user_avatar
+     with pytest.raises(RuntimeError, match="Session factory is not configured"):
+-        await get_user_avatar(principal_id=p.principal_id, request=req)
++        await get_user_avatar(principal_id=p.principal_id, request=req, principal=p)
+ 
+     # 3. change_password
+     pw_body = ChangePasswordRequest(new_password="NewValidPassword123!")  # noqa: S106
 diff --git a/kanban/tests/api/test_sec_domain_001.py b/kanban/tests/api/test_sec_domain_001.py
 new file mode 100644
-index 00000000..d8fb555d
+index 00000000..2310093c
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_domain_001.py
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,617 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression and coverage tests for SEC-DOMAIN-001 (KAN-730).
@@ -480,10 +1008,12 @@ index 00000000..d8fb555d
 +from kanban.api.problems import ProblemException
 +from kanban.api.v1.user_settings import (
 +    UpdateProfileRequest,
++    UpdateUserPreferencesRequest,
 +    _build_rls_context_from_principal,
 +    build_me_response,
 +    get_user_preferences,
 +    update_profile,
++    update_user_preferences,
 +)
 +from kanban.auth.local.hashing import get_auth_pepper, hash_password_sync
 +from kanban.auth.sessions.csrf import (
@@ -583,13 +1113,43 @@ index 00000000..d8fb555d
 +    assert r_pw.status_code == 200
 +    assert r_pw.json()["success"] is True
 +
-+    # 5. PATCH /users/me/preferences
++    # 5. PATCH /users/me/preferences (session scope)
 +    r_pref = await api_env.client.patch(
 +        "/api/v1/users/me/preferences",
-+        json={"achievement_toast_mode": "silent"},
++        json={"achievement_toast_mode": "silent", "custom_notes": "Interactive session note"},
 +    )
 +    assert r_pref.status_code == 200
 +    assert r_pref.json()["achievement_toast_mode"] == "silent"
++    assert r_pref.json()["agent_onboarding_prefs"]["custom_notes"] == "Interactive session note"
++
++    # 6. PATCH /users/me/preferences (session_id + user scope interactive session)
++    user_scope_headers = _apply_principal_and_csrf(
++        api_env,
++        PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("user",),
++            aal_level=1,
++            session_id=sess_id,
++            principal_type="USER",
++        ),
++    )
++    r_pref_user = await api_env.client.patch(
++        "/api/v1/users/me/preferences",
++        json={"achievement_toast_mode": "rare_plus"},
++        headers=user_scope_headers,
++    )
++    assert r_pref_user.status_code == 200
++    assert r_pref_user.json()["achievement_toast_mode"] == "rare_plus"
++
++    # 7. PUT /users/me/project-order
++    r_order = await api_env.client.put(
++        "/api/v1/users/me/project-order",
++        json={"project_keys": ["DOMOK"]},
++        headers=user_scope_headers,
++    )
++    assert r_order.status_code == 200
++    assert r_order.json() == {"project_keys": ["DOMOK"]}
 +
 +
 +@pytest.mark.asyncio
@@ -635,6 +1195,18 @@ index 00000000..d8fb555d
 +        await api_env.client.put(
 +            "/api/v1/auth/me/avatar",
 +            files={"file": ("av.png", _png_bytes(), "image/png")},
++        )
++    ).status_code == 200
++    assert (
++        await api_env.client.patch(
++            "/api/v1/users/me/preferences",
++            json={"custom_notes": "Original Safe Note", "achievement_toast_mode": "all"},
++        )
++    ).status_code == 200
++    assert (
++        await api_env.client.put(
++            "/api/v1/users/me/project-order",
++            json={"project_keys": ["DOM1"]},
 +        )
 +    ).status_code == 200
 +
@@ -712,8 +1284,28 @@ index 00000000..d8fb555d
 +            PrincipalContext(
 +                principal_id=user.id,
 +                workspace_id=user.workspace_id,
++                token_scopes=("session",),
++                aal_level=2,
++                principal_type="SERVICE_PRINCIPAL",
++            ),
++            "FORBIDDEN",
++        ),
++        (
++            PrincipalContext(
++                principal_id=user.id,
++                workspace_id=user.workspace_id,
 +                token_scopes=("write",),
 +                aal_level=2,
++            ),
++            "FORBIDDEN",
++        ),
++        (
++            PrincipalContext(
++                principal_id=user.id,
++                workspace_id=user.workspace_id,
++                token_scopes=("user",),
++                aal_level=2,
++                session_id=None,
 +            ),
 +            "FORBIDDEN",
 +        ),
@@ -749,14 +1341,21 @@ index 00000000..d8fb555d
 +        assert r_pw.status_code == 403
 +        assert r_pw.json()["code"] == expected_code
 +
-+    # Also verify PATCH /users/me/preferences blocks read_only, ephemeral, and OBO tokens
-+    for confined_ctx in hostile_contexts[:3]:
-+        _apply_principal_and_csrf(api_env, confined_ctx[0])
 +        r_pref = await api_env.client.patch(
 +            "/api/v1/users/me/preferences",
-+            json={"achievement_toast_mode": "silent"},
++            json={"custom_notes": "Hacked Note", "achievement_toast_mode": "silent"},
++            headers=headers,
 +        )
 +        assert r_pref.status_code == 403
++        assert r_pref.json()["code"] == expected_code
++
++        r_order = await api_env.client.put(
++            "/api/v1/users/me/project-order",
++            json={"project_keys": ["HACK"]},
++            headers=headers,
++        )
++        assert r_order.status_code == 403
++        assert r_order.json()["code"] == expected_code
 +
 +    # Assert zero DB mutations occurred on target user
 +    api_env.seed.expire_all()
@@ -768,13 +1367,24 @@ index 00000000..d8fb555d
 +    ).scalar_one()
 +    assert p_name == "Original Name"
 +
-+    av_key = (
-+        await api_env.seed.execute(
-+            text("SELECT avatar_storage_key FROM user_preferences WHERE principal_id = :pid"),
-+            {"pid": user.id},
++    pref_row = (
++        (
++            await api_env.seed.execute(
++                text(
++                    "SELECT avatar_storage_key, agent_onboarding_prefs_json, "
++                    "       achievement_toast_mode, project_order_json "
++                    "FROM user_preferences WHERE principal_id = :pid"
++                ),
++                {"pid": user.id},
++            )
 +        )
-+    ).scalar_one()
-+    assert av_key is not None
++        .mappings()
++        .one()
++    )
++    assert pref_row["avatar_storage_key"] is not None
++    assert pref_row["agent_onboarding_prefs_json"]["custom_notes"] == "Original Safe Note"
++    assert pref_row["achievement_toast_mode"] == "all"
++    assert pref_row["project_order_json"] == ["DOM1"]
 +
 +    stored_hash = (
 +        await api_env.seed.execute(
@@ -948,4 +1558,43 @@ index 00000000..d8fb555d
 +        )
 +    assert exc_ro.value.status == 403
 +    assert exc_ro.value.code == "READ_ONLY_CREDENTIAL"
++    assert captured_enter is False
++
++    # Direct python invocation of update_user_preferences with MCP, boundary, and non-session
++    # principals fails closed 403 BEFORE touching any session factory
++    bnd = CredentialBoundary(
++        scope_tier="project",
++        surface="mcp_agent",
++        workspace_allowlist=frozenset({user.workspace_id}),
++        project_allowlist=frozenset({uuid.uuid4()}),
++        capability_mask=Capability.ALL,
++    )
++    for direct_hostile in (
++        PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("session",),
++            is_mcp_credential=True,
++        ),
++        PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("session",),
++            credential_boundary=bnd,
++        ),
++        PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("write",),
++            session_id=None,
++        ),
++    ):
++        with pytest.raises(ProblemException) as exc_pref:
++            await update_user_preferences(
++                body=UpdateUserPreferencesRequest(custom_notes="Blocked direct"),
++                request=req,
++                principal=direct_hostile,
++            )
++        assert exc_pref.value.status == 403
++        assert exc_pref.value.code == "FORBIDDEN"
 +    assert captured_enter is False

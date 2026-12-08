@@ -1004,6 +1004,7 @@ async def test_achievements_helper_edge_cases() -> None:
         workspace_id=uuid.uuid4(),
         token_scopes=("user",),
         aal_level=1,
+        session_id=uuid.uuid4(),
     )
     with pytest.raises(ProblemException) as exc_unowned:
         await update_user_preferences(

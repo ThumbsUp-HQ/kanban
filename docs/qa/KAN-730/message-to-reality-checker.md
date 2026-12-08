@@ -1,38 +1,33 @@
 # Forensic Verification Proof Packet - KAN-730 (SEC-DOMAIN-001)
 
 **Ticket:** KAN-730 (`[SEC-DOMAIN-001][CRITICAL] Read-Only, Ephemeral Script, and OBO Agent Confinement Bypass via Manual RLSContext in User Settings`)
-**Branch:** `fix/KAN-730-user-settings-rls-boundary` (branched cleanly from `main` at `22393015`)
+**Branch:** `subagent-KAN-730-Branch-Remediator-self-97e964f6` (branched from `050b5936`, with full KAN-730 diff captured against pre-KAN-730 parent commit `b239bc4d`)
 
-## Requirement-to-Proof Traceability Matrix
+## Gate Veto Remediation Summary
 
-| Requirement | Implementation Location | Verified Test Proof |
-| :--- | :--- | :--- |
-| Use `Depends(get_rls_session)` on mutating account endpoints (`PATCH /auth/me`, `PUT/DELETE /auth/me/avatar`, `POST /auth/me/password`) with confined fallback helper | `kanban/api/v1/user_settings.py` L142-L163 (`_resolve_account_rls_session`), `update_profile`, `upload_avatar`, `_process_and_store_avatar`, `delete_avatar`, `change_password` | `kanban/tests/api/test_sec_domain_001.py` (`test_case_1_authorized_human_session_happy_path_non_regression`, `test_case_2_confined_tokens_rejected_fail_closed_zero_mutations`, `test_case_4_boundary_limits_and_transaction_rollback_safety`) |
-| Reject `read_only`, `ephemeral_project_id`, OBO agent (`agent_principal_id`), MCP/boundary (`is_mcp_credential`, `credential_boundary`), non-human principals, and non-session API tokens fail-closed (`403`) | `kanban/api/v1/user_settings.py` L89-L139 (`_require_unconfined_human_session`), invoked immediately when `session` is injected (including before streaming/storing avatar bytes) and inside `_resolve_account_rls_session` | `kanban/tests/api/test_sec_domain_001.py::test_case_2_confined_tokens_rejected_fail_closed_zero_mutations` (verifies HTTP 403 across all 4 account endpoints + zero DB/credential mutations) |
-| Preserve full confinement attributes (`agent_principal_id`, `ephemeral_project_id`, `read_only`, `user_access_hash`, `credential_boundary`) on read/preferences `RLSContext` construction and block confined `PATCH /users/me/preferences` | `kanban/api/v1/user_settings.py` L72-L86 (`_build_rls_context_from_principal`) used by `build_me_response`, `get_user_preferences`, `update_user_preferences`, and `_resolve_account_rls_session` | `kanban/tests/api/test_sec_domain_001.py::test_case_3_rls_context_preservation_and_read_parity`, `test_case_2_*` |
+1. **Unified `_require_unconfined_human_session` Across All Mutating Routes in `kanban/api/v1/user_settings.py`:**
+   - Removed the weaker manual confinement check (`read_only`, `ephemeral_project_id`, `agent_principal_id` only) from `update_user_preferences` (`PATCH /api/v1/users/me/preferences`) and replaced it with unconditional `_require_unconfined_human_session(principal)` enforcement at handler entry.
+   - Wired `session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None` into `update_user_preferences` (and `get_user_preferences`) with shared `_load_user_preferences_state` and `_persist_user_preferences_state` helpers, eliminating manual `RLSContext` construction on HTTP request paths while keeping direct `session_factory` fallback parity for unit tests.
+   - Audited all remaining mutating endpoints in `kanban/api/v1/user_settings.py` (`PATCH /auth/me`, `PUT /auth/me/avatar`, `DELETE /auth/me/avatar`, `POST /auth/me/password`, `PATCH /users/me/preferences`, `PUT /users/me/project-order`) and added `_require_unconfined_human_session(principal)` to `put_user_project_order` (`PUT /users/me/project-order`) as well so zero weaker or unguarded mutating routes remain.
+2. **Expanded Negative Exploit & Positive Regression Tests (`kanban/tests/api/test_sec_domain_001.py`):**
+   - `test_case_1_authorized_human_session_happy_path_non_regression`: verifies authorized interactive human sessions succeed across `PATCH /auth/me`, `PUT /auth/me/avatar`, `DELETE /auth/me/avatar`, `POST /auth/me/password`, `PATCH /users/me/preferences` (both `"session"` scope and `session_id + "user"` scope), and `PUT /users/me/project-order`.
+   - `test_case_2_confined_tokens_rejected_fail_closed_zero_mutations`: exercises all 9 hostile/confined credential vectors (`read_only=True`, `ephemeral_project_id`, `agent_principal_id` OBO, `is_mcp_credential=True`, confined `credential_boundary`, `principal_type="AGENT"`, `principal_type="SERVICE_PRINCIPAL"`, non-session `token_scopes=("write",)` with `session_id=None`, and non-session `token_scopes=("user",)` with `session_id=None`) against ALL 6 mutating endpoints (`PATCH /auth/me`, `PUT/DELETE /auth/me/avatar`, `POST /auth/me/password`, `PATCH /users/me/preferences`, `PUT /users/me/project-order`) and asserts HTTP `403` plus zero DB mutations across `principals`, `local_admin_credentials`, and `user_preferences`.
+   - `test_case_4_boundary_limits_and_transaction_rollback_safety`: additionally verifies direct Python invocation of `update_user_preferences` with `is_mcp_credential=True`, `credential_boundary`, and non-session `token_scopes=("write",)` fails closed with `403` before opening any DB session.
 
 ## Verification Metrics
 
-- **Targeted SEC-DOMAIN-001 Suite (`-W error`):** `4 passed in 3.31s` (0 warnings) in `kanban/tests/api/test_sec_domain_001.py`
-- **Combined User Settings + Workspaces + Achievements + RBAC Regression Suite:** `61 passed in 79.17s` across `test_sec_domain_001.py`, `test_user_personal_settings.py`, `test_agent_onboarding_preferences.py`, `test_user_avatar_fallback.py`, `test_user_project_order.py`, `test_workspaces_api.py`, `test_workspace_admin_project_rbac.py`, and `test_achievements_api.py` (recorded in `docs/qa/KAN-730/unit-test-results.txt`)
+- **Targeted `test_sec_domain_001.py` (`-W error -q`):** `4 passed in 2.99s` (0 warnings)
+- **Full `kanban/tests/api/` Suite (`-n 2 --dist=loadscope -q`):** `942 passed in 231.76s` (0 failures)
+- **Combined 8-Module Regression + Coverage Suite (`-W error -q`):** `61 passed in 58.06s` (0 warnings) across `test_sec_domain_001.py`, `test_user_personal_settings.py`, `test_agent_onboarding_preferences.py`, `test_user_avatar_fallback.py`, `test_user_project_order.py`, `test_workspaces_api.py`, `test_workspace_admin_project_rbac.py`, and `test_achievements_api.py` (recorded in `docs/qa/KAN-730/unit-test-results.txt`)
 - **Statement + Branch Coverage (`--show-missing`):**
-  - `kanban/api/v1/user_settings.py`: `97%` (`624 stmts, 16 miss, 182 branches, 10 partial`)
-  - `kanban/tests/api/test_sec_domain_001.py`: `98%` (`172 stmts, 3 miss, 6 branches, 0 partial`)
-- **All 5 Static Gates (exit 0, recorded in `docs/qa/KAN-730/build-check.txt` and `docs/qa/KAN-730/build-or-typecheck.txt`):**
-  - `uv run ruff check .`
-  - `uv run ruff format --check .` (3790 files already formatted)
-  - `uv run mypy` (1583 source files, 0 issues)
-  - `uv run lint-imports` (2 contracts kept, 0 broken)
-  - `uv run python -m scripts.check_no_dashes --all`
+  - `kanban/api/v1/user_settings.py`: `97%` (`640 stmts, 17 miss, 186 branches, 11 partial`)
+  - `kanban/tests/api/test_sec_domain_001.py`: `98%` (`194 stmts, 3 miss, 6 branches, 0 partial`)
+  - Total: `97%` (`834 stmts, 20 miss, 192 branches, 11 partial`)
+- **All 5 Static Gates (exit 0, recorded in `docs/qa/KAN-730/build-check.txt`):**
+  - `ruff check .`
+  - `ruff format --check .` (4169 files already formatted)
+  - `mypy` (1694 source files, 0 issues)
+  - `lint-imports --no-cache` (2 contracts kept, 0 broken)
+  - `python -m scripts.check_no_dashes --all` (0 violations)
 
-## Proof Packet Artifacts
-
-- `docs/qa/KAN-730/git-diff.patch` (clean unified `git diff` against `main` `22393015`)
-- `docs/qa/KAN-730/unit-test-results.txt`
-- `docs/qa/KAN-730/build-check.txt`
-- `docs/qa/KAN-730/build-or-typecheck.txt`
-- `docs/qa/KAN-730/contract-sample.json`
-- `docs/qa/KAN-730/message-to-reality-checker.md`
-- `docs/qa/KAN-730/changed-files-manifest.txt` (`sha256sum -c` verified)
-
-*Visual UI screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`. Note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` invocation outside swarm-worker tool scope.*
+*Visual UI screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.*

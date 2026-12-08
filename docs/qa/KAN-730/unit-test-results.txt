@@ -1,15 +1,56 @@
-=== KB_TEST_PGHOST=/tmp/kb-pgsock-domain1 uv run pytest kanban/tests/api/test_sec_domain_001.py -W error -q ===
+=== KB_TEST_PGHOST=/tmp/kb-pgsock uv run pytest kanban/tests/api/test_sec_domain_001.py -W error -q ===
 ....                                                                     [100%]
-4 passed in 3.31s
+4 passed in 2.99s
 
-=== KB_TEST_PGHOST=/tmp/kb-pgsock-domain1 uv run coverage run -m pytest kanban/tests/api/test_sec_domain_001.py kanban/tests/api/test_user_personal_settings.py kanban/tests/api/test_agent_onboarding_preferences.py kanban/tests/api/test_user_avatar_fallback.py kanban/tests/api/test_user_project_order.py kanban/tests/api/test_workspaces_api.py kanban/tests/security/test_workspace_admin_project_rbac.py kanban/tests/achievements/test_achievements_api.py -q ===
+=== KB_TEST_PGHOST=/tmp/kb-pgsock uv run pytest -n 2 --dist=loadscope kanban/tests/api/ -q ===
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [  7%]
+........................................................................ [ 15%]
+........................................................................ [ 22%]
+........................................................................ [ 30%]
+........................................................................ [ 38%]
+........................................................................ [ 45%]
+........................................................................ [ 53%]
+........................................................................ [ 61%]
+........................................................................ [ 68%]
+........................................................................ [ 76%]
+........................................................................ [ 84%]
+........................................................................ [ 91%]
+........................................................................ [ 99%]
+......                                                                   [100%]
+=============================== warnings summary ===============================
+kanban/tests/api/test_sec_cntweb_009.py::test_concurrent_decompression_bomb_warning_has_no_warnings_filter_race
+kanban/tests/api/test_sec_cntweb_009.py::test_avatar_and_icon_parity_reject_bombs_mismatch_and_unsupported
+  /opt/ci-venv/lib/python3.12/site-packages/PIL/Image.py:3593: DecompressionBombWarning: Image size (45000000 pixels) exceeds limit of 40000000 pixels, could be decompression bomb DOS attack.
+    warnings.warn(
+
+kanban/tests/api/admin/test_ai_providers_api.py::test_case_admin_ai_providers_probe_and_test_connection
+kanban/tests/api/test_workspace_project_ai_agents.py::test_workspace_admin_ai_providers_lifecycle
+kanban/tests/api/test_workspace_project_ai_agents.py::test_project_admin_ai_providers_scoping_and_isolation
+  /opt/ci-venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+    raise SocketBlockedError()
+
+kanban/tests/api/test_sec_agent_001.py::test_sec_agent_001_positive_authorized_local_lan_and_fixture
+  /opt/ci-venv/lib/python3.12/site-packages/google/genai/types.py:18270: SyntaxWarning: invalid escape sequence '\/'
+    description="""Output only. The original name of the uploaded file, taken from the `Content-Disposition` header on upload. Between 1 and 255 characters. Control characters and the characters `<>:"|?*\/` are not accepted.""",
+
+kanban/tests/api/test_sec_agent_001.py::test_sec_agent_001_positive_authorized_local_lan_and_fixture
+  /opt/ci-venv/lib/python3.12/site-packages/google/genai/types.py:18308: SyntaxWarning: invalid escape sequence '\/'
+    """Output only. The original name of the uploaded file, taken from the `Content-Disposition` header on upload. Between 1 and 255 characters. Control characters and the characters `<>:"|?*\/` are not accepted."""
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+942 passed, 7 warnings in 231.76s (0:03:51)
+
+=== KB_TEST_PGHOST=/tmp/kb-pgsock uv run coverage run -m pytest kanban/tests/api/test_sec_domain_001.py kanban/tests/api/test_user_personal_settings.py kanban/tests/api/test_agent_onboarding_preferences.py kanban/tests/api/test_user_avatar_fallback.py kanban/tests/api/test_user_project_order.py kanban/tests/api/test_workspaces_api.py kanban/tests/security/test_workspace_admin_project_rbac.py kanban/tests/achievements/test_achievements_api.py -W error -q ===
 .............................................................            [100%]
-61 passed in 79.17s (0:01:19)
+61 passed in 58.06s
 
 === uv run coverage report --include=kanban/api/v1/user_settings.py,kanban/tests/api/test_sec_domain_001.py --show-missing ===
 Name                                      Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------------
-kanban/api/v1/user_settings.py              624     16    182     10    97%   277-278, 331-332, 376-377, 390->392, 415-416, 459->483, 479->483, 555-556, 571->581, 572->581, 574, 576->572, 714-715, 771->774, 1127, 1213-1214, 1469->1472
-kanban/tests/api/test_sec_domain_001.py     172      3      6      0    98%   390, 473-474
+kanban/api/v1/user_settings.py              640     17    186     11    97%   278-279, 332-333, 377-378, 391->393, 416-417, 460->484, 480->484, 556-557, 572->582, 573->582, 575, 577->573, 715-716, 758-760, 793->796, 1149, 1342->exit
+kanban/tests/api/test_sec_domain_001.py     194      3      6      0    98%   472, 555-556
 -------------------------------------------------------------------------------------
-TOTAL                                       796     19    188     10    97%
+TOTAL                                       834     20    192     11    97%
