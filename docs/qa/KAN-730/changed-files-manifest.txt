@@ -2,11 +2,11 @@
 51a8b36cff0d2ab4bc132de2f8c11807577a121e847aaf13d858b96d69eef25c  kanban/tests/api/test_sec_domain_001.py
 e31be6da498b4af2dc8231230e8ae5a6fac6f8f5d12c0e18281994354f25248c  kanban/tests/api/test_agent_onboarding_preferences.py
 b3dabd598a59590fe8dfeebbdd7237c05189f794e5b9d5e95a75cbaf12b26490  kanban/tests/achievements/test_achievements_api.py
-d202a5f2201891c0c4145cadfe3e0360fd9a7bf30284f76575300fdc9f7ea3f7  docs/qa/KAN-730/api-specialist-review.md
+e2c413a8b2863910528f8cc1706165acd9c03fb574dc2e7515ee06b48b6e45e6  docs/qa/KAN-730/api-specialist-review.md
 5a91ab989fa6955d96af5bfad110661041d3ea2aa89c141c179100d1f78c729c  docs/qa/KAN-730/build-check.txt
 5a91ab989fa6955d96af5bfad110661041d3ea2aa89c141c179100d1f78c729c  docs/qa/KAN-730/build-or-typecheck.txt
 f1214ad03fb0d55b42ec6586fa2521332305bfb329a28baa61df2ba4612193ad  docs/qa/KAN-730/contract-sample.json
 400b3e11019ef38dbdff9b7eb304cd9721f161fe56ae690195caa28dd3dccfe8  docs/qa/KAN-730/git-diff.patch
 d62aa34766d74a9557fec029817c8ae5ef791655d08d64546b280edd38ed4119  docs/qa/KAN-730/message-to-reality-checker.md
-b1cec65b29f71628748ebeb59161b1fbc7bbe00d654a8abd0da637bf087605d9  docs/qa/KAN-730/ui-specialist-review.md
+1620f14f7ab1546c3beb127e6733635f6ee1c29f08cd3167fb516ed63d9e28cc  docs/qa/KAN-730/ui-specialist-review.md
 f300dc1e37f0b13430cc687f7f1628b2770658bdaa5e3f9f28155c40ab1ea123  docs/qa/KAN-730/unit-test-results.txt

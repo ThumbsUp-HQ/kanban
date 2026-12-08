@@ -1,24 +1,15 @@
-# UI Specialist Review - KAN-730 (`SEC-DOMAIN-001`)
+# UI Specialist Review: KAN-730 (SEC-DOMAIN-001)
 
-- **Ticket:** KAN-730 (`[SEC-DOMAIN-001][CRITICAL] Read-Only, Ephemeral Script, and OBO Agent Confinement Bypass via Manual RLSContext in User Settings`)
-- **Commit Reviewed:** `f9f5ec1e` (merged on `main`)
-- **Reviewer:** UI Designer (`ui-designer` subagent, Mandatory API + UI Dual Specialist Gate)
+- **Commit:** `217a36b26b9d171b62e2c26bbca56db81f22cdf7`
+- **Scope:** Backend user settings confinement and RLS hardening (`kanban/api/v1/user_settings.py`, `docs/qa/KAN-730/contract-sample.json`)
 - **Verdict:** **APPROVED**
 
-## Scope & Frontend Diff Audit
-- **Frontend files modified:** None (`0` files under `kanban/web/`).
-- **Backend files modified:** `kanban/api/v1/user_settings.py` and `kanban/tests/api/test_sec_domain_001.py`.
-- Zero visual, component, CSS, responsive layout, or WCAG AA accessibility regressions.
-
-## Personal Settings & User Preferences UI Compatibility Verification
-1. **Interactive Human Browser Sessions (`kanban/web/src/features/settings/PersonalSettingsPage.tsx` & `personalSettingsApi.ts`):**
-   - `PersonalSettingsPage.tsx` invokes `fetchMyProfile` (`GET /auth/me`), `updateMyProfile` (`PATCH /auth/me`), `uploadAvatar` (`PUT /auth/me/avatar`), `deleteAvatar` (`DELETE /auth/me/avatar`), and `changePassword` (`POST /auth/me/password`), alongside user preference endpoints (`GET`/`PATCH /auth/me/preferences`), using interactive browser session cookies (`"session"` scope with `session_id` present).
-   - `_require_unconfined_human_session` (`kanban/api/v1/user_settings.py`) permits all standard interactive human browser sessions (`"session" in principal.token_scopes` or `principal.session_id is not None and "user" in principal.token_scopes`) with zero changes to request/response DTOs, HTTP status codes, profile completion evaluation, or `URI-03` authenticated `<img src="/api/v1/users/{id}/avatar">` rendering.
-   - Moving `blob_store.store(...)` inside `_resolve_account_rls_session` in `_process_and_store_avatar` also prevents orphaned avatar blobs on rejected uploads while preserving the exact `AvatarCropModal` -> `PUT /auth/me/avatar` flow.
-2. **Clean RFC 7807 Error Codes for Confined Credentials:**
-   - Read-only credentials fail closed with `403 READ_ONLY_CREDENTIAL` (`Read-only credentials cannot modify account settings.`).
-   - Ephemeral project script tokens, delegated OBO agent tokens, non-session API/MCP credentials, non-human principals, and callers missing interactive session scope fail closed with canonical `403 FORBIDDEN` RFC 7807 `ProblemException` responses (`kanban/web/src/api/problem.ts` compatible) with clear, actionable detail strings and zero unhandled 500s.
-   - `GET /auth/me`, `GET /auth/me/preferences`, and `PATCH /auth/me/preferences` preserve confinement attributes in `RLSContext` via `_build_rls_context_from_principal`, keeping legitimate read and preference flows intact for human users.
-
-## Verdict
-**APPROVED** - Commit `f9f5ec1e` introduces zero frontend regressions and preserves full UX and wire compatibility with `PersonalSettingsPage.tsx` and user preferences while closing all confinement bypasses cleanly.
+## Frontend, DTO & Interactive Browser Session Audit
+- **Zero Frontend / CSS Regressions:** Verified via `docs/qa/KAN-730/changed-files-manifest.txt` that `kanban/web/` is completely untouched (zero React component, stylesheet, theme token, or TypeScript client changes).
+- **Interactive Browser Session Parity Across All 6 Mutating Settings Routes:**
+  - `_require_unconfined_human_session(principal)` permits all legitimate interactive browser sessions (`"session" in principal.token_scopes` or `principal.session_id is not None and "user" in principal.token_scopes`) while failing closed with structured RFC 7807 `403` (`READ_ONLY_CREDENTIAL` / `FORBIDDEN`) for read-only, ephemeral script, OBO agent, MCP, boundary-confined, and non-human credentials.
+  - `PATCH /api/v1/auth/me` (profile display name & timezone), `PUT /api/v1/auth/me/avatar` & `DELETE /api/v1/auth/me/avatar` (Personal Settings avatar management), `POST /api/v1/auth/me/password` (Personal Security password update), `PATCH /api/v1/users/me/preferences` (achievement toast mode, pinned achievements, focus mute, and agent onboarding preferences), and `PUT /api/v1/users/me/project-order` (Workspace Home & sidebar project reordering) all preserve exact request/response DTO contracts and client workflows.
+- **`GET /api/v1/users/{principal_id}/avatar` `<img src>` Cookie Compatibility:**
+  - Same-origin `<img src="/api/v1/users/{id}/avatar?v=...">` elements automatically send browser session cookies, authenticating seamlessly via `Depends(get_principal)` + `Depends(get_rls_session)` for active workspace principals.
+  - Updating `Cache-Control` to `private, max-age=3600` (paired with `ETag` / `304 Not Modified`, `Cross-Origin-Resource-Policy: same-origin`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; sandbox`) preserves fast browser-local avatar caching while preventing shared proxy caching of private avatars.
+- **Verification:** `942 passed` across `kanban/tests/api/`, `61 passed` (`0` warnings, `97%` branch+statement coverage on `kanban/api/v1/user_settings.py`) across personal settings, onboarding preferences, avatar fallback, and project order suites, and all 5 static gates exit `0`.
