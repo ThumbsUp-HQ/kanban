@@ -128,7 +128,15 @@ def _create_bare_repo(tmp_path: Path, files: dict[str, bytes | str]) -> tuple[Pa
 
 def test_evidence_first_schema_property_order_and_constants() -> None:
     """Verify exact property ordering on both strict schemas and raised KAN-630 constants."""
-    expected_order = ["cited_files", "reason_markdown", "grade", "decision", "add_labels"]
+    expected_order = [
+        "cited_files",
+        "dod_checks",
+        "adversarial_checks",
+        "reason_markdown",
+        "grade",
+        "decision",
+        "add_labels",
+    ]
     assert list(clean_ollama_schema(StrictVerdictSchema)["properties"].keys()) == expected_order
     assert list(clean_ollama_schema(StrictRcVerdictSchema)["properties"].keys()) == expected_order
     assert issubclass(StrictRcVerdictSchema, StrictVerdictSchema)
@@ -272,7 +280,16 @@ async def test_native_think_propagation_scrubbing_and_ollama_wire(tmp_path: Path
             repaired = json.dumps(
                 {
                     "cited_files": ["src/app.py"],
-                    "reason_markdown": "Verified.",
+                    "dod_checks": [
+                        "DoD 1: Primary module src/app.py verified directly via repo_read_file -> PASS"
+                    ],
+                    "adversarial_checks": [
+                        "Checked malformed final verdict recovery and verified fail-closed handling in src/app.py"
+                    ],
+                    "reason_markdown": (
+                        "Forensically inspected src/app.py via repo_read_file and confirmed all "
+                        "Definition of Done clauses and adversarial edge cases pass with zero defects."
+                    ),
                     "grade": "A",
                     "decision": "approve",
                     "add_labels": [],

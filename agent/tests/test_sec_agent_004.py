@@ -145,7 +145,17 @@ async def test_sec_agent_004_positive_rc_approve_with_nonce_and_citations(
                     "decision": "approve",
                     "grade": "A",
                     "cited_files": ["src/ok.py"],
-                    "reason_markdown": "Verified src/ok.py directly.",
+                    "dod_checks": [
+                        "DoD 1: Primary source implementation verified in src/ok.py:L1 -> VERIFIED"
+                    ],
+                    "adversarial_checks": [
+                        "Verified .env secret path is denied with TOOL_ERROR; src/ok.py reads ok"
+                    ],
+                    "reason_markdown": (
+                        "Forensically inspected src/ok.py directly via repo_read_file and "
+                        "confirmed all Definition of Done clauses and secret-denial boundaries "
+                        "pass with zero defects."
+                    ),
                 }
             )
             return ChatTurnResponse(

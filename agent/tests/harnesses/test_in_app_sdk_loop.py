@@ -145,9 +145,18 @@ class _RecordingToolProvider:
         self.tool_turns = tool_turns
         self.verdict = verdict or {
             "decision": "approve",
-            "reason_markdown": "Verified committed proof.",
+            "reason_markdown": (
+                "Forensically inspected src/app.py directly via repo_read_file alongside "
+                "committed verification proof artifacts; all DoD clauses verified cleanly."
+            ),
             "grade": "A",
-            "cited_files": ["docs/qa/KAN-593/reality-checker-report.md"],
+            "cited_files": ["src/app.py"],
+            "dod_checks": [
+                "DoD 1: Verified primary implementation in src/app.py via repo_read_file -> PASS"
+            ],
+            "adversarial_checks": [
+                "Cross-checked committed proof manifest against live HEAD src/app.py (zero drift)"
+            ],
         }
 
     async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
@@ -174,8 +183,8 @@ class _RecordingToolProvider:
                     tool_calls=(
                         ChatToolCall(
                             id=f"call-{turn_idx}",
-                            name="repo_tree",
-                            arguments={"path": "docs/qa/KAN-593"},
+                            name="repo_read_file",
+                            arguments={"path": "src/app.py"},
                         ),
                     ),
                 ),
@@ -318,6 +327,7 @@ async def test_preloop_valid_committed_proof_passes_into_tool_loop(tmp_path: Pat
     bare_path, head_sha = _create_bare_repo(
         tmp_path,
         {
+            "src/app.py": "print('verified')\n",
             "docs/qa/KAN-593/unit-test-results.txt": "10 passed\n",
             "docs/qa/KAN-593/screenshots/board.png": b"\x89PNG\r\n\x1a\n",
             "docs/qa/KAN-593/reality-checker-report.md": _valid_report_markdown(),

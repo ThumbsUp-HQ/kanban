@@ -1009,9 +1009,19 @@ def _build_two_tool_provider() -> object:
                 raw = json.dumps(
                     {
                         "decision": "approve",
-                        "reason_markdown": "Verified service.py via repo tools.",
+                        "reason_markdown": (
+                            "Forensically inspected src/service.py via repo_read_file and "
+                            "verified all Definition of Done clauses and negative boundaries "
+                            "with zero unresolved defects."
+                        ),
                         "grade": "A",
                         "cited_files": ["src/service.py"],
+                        "dod_checks": [
+                            "DoD 1: Primary service logic verified in src/service.py -> PASS"
+                        ],
+                        "adversarial_checks": [
+                            "Checked src/service.py for fail-open paths and verified clean behavior"
+                        ],
                     }
                 )
                 return ChatTurnResponse(

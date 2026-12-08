@@ -214,7 +214,16 @@ async def test_cryptographic_delivery_proof_image_preview_and_wire_capture(
                     "decision": "approve",
                     "grade": "A",
                     "cited_files": ["src/big.py"],
-                    "reason_markdown": "Forensics verified.",
+                    "dod_checks": [
+                        "DoD 1: Inspected src/big.py directly via repo_read_file with bounded truncation -> PASS"
+                    ],
+                    "adversarial_checks": [
+                        "Verified cryptographic delivery hashes and call-budget enforcement on oversized repo_tree"
+                    ],
+                    "reason_markdown": (
+                        "Forensically audited src/big.py and cryptographic delivery hashes across "
+                        "bounded tool outputs; all Definition of Done criteria verified with zero defects."
+                    ),
                     "nonce": ctx.verdict_nonce,
                 }
             )

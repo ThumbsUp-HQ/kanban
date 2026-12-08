@@ -114,6 +114,10 @@ Before launching a Clean-Room `reality-checker` sub-agent on `docs/qa/<KEY>/`, v
   2. Poll `https://dash.hackedyour.info/api/status?query=<repo>` (without `&sha=`) until the CI run completes **100% GREEN**.
   3. Execute the **Dual-Gate Transition Procedure** for each ticket:
      - **Close First (`complete_work`)** passing `summary_markdown`, `to_state: "Done"`, and the structured `verification_proof` object (triggering Kanban's native `agency-reality-checker-done-gate`) **AND** concurrently run the Clean-Room `reality-checker` sub-agent (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen).
+     - **Anti-Rubber-Stamp Clean-Room Rules (ZERO EXCEPTIONS):**
+       1. **Strictly 1 ticket per Clean-Room `reality-checker` invocation** - NEVER batch multiple tickets into one `reality-checker` sub-agent.
+       2. **Zero leading/affirming priming** - NEVER tell `reality-checker` that `"CI is 13/13 green"`, `"all criteria passed"`, or `"specialist reviews approved"` in the dispatch prompt. Give it ONLY the ticket identifier, the path to the authoritative ticket specification, and `docs/qa/<KEY>/`, and let it audit cold from primary source & test files.
+       3. **Authoritative Ticket Spec First** - Always provide the full Kanban ticket spec (or cached YAML/Markdown spec) so `reality-checker` audits against the actual Definition of Done rather than the builder's `message-to-reality-checker.md`.
      - If **either** gate fails (`FAILED`, `NEEDS_WORK`, `GATE_TIMEOUT`, or rejected transition), immediately reopen the ticket (`transition_ticket` -> `In Progress`), remediate, and re-run both gates.
      - Format the final verification summary with a **Delta Report** followed by **two separate Reality-Checker report sections under Markdown headers at the end** (`## Delta Report`, `## Gate A: Native Kanban \`agency-reality-checker-done-gate\` Report`, `## Gate B: Clean-Room \`reality-checker\` Sub-Agent Report`):
      ```json

@@ -534,6 +534,7 @@ async def test_multiturn_screenshots_retained_under_watermark_and_evicted_above(
     bare_path, head_sha = _create_bare_repo(
         tmp_path,
         {
+            "src/app.py": "print('ui')\n",
             "docs/qa/KAN-629/screenshots/shot1.png": _PNG_BYTES,
             "docs/qa/KAN-629/screenshots/shot2.png": _PNG_BYTES,
             "docs/qa/KAN-629/screenshots/shot3.png": _PNG_BYTES,
@@ -552,17 +553,27 @@ async def test_multiturn_screenshots_retained_under_watermark_and_evicted_above(
             captured_reqs.append(req)
             t = len(captured_reqs)
             if t <= 3:
+                tool_calls: tuple[ChatToolCall, ...] = (
+                    ChatToolCall(
+                        id=f"img-{t}",
+                        name="repo_view_image",
+                        arguments={"path": f"docs/qa/KAN-629/screenshots/shot{t}.png"},
+                    ),
+                )
+                if t == 1:
+                    tool_calls = (
+                        *tool_calls,
+                        ChatToolCall(
+                            id="src-1",
+                            name="repo_read_file",
+                            arguments={"path": "src/app.py"},
+                        ),
+                    )
                 return ChatTurnResponse(
                     message=ChatMessage(
                         role="assistant",
                         content="",
-                        tool_calls=(
-                            ChatToolCall(
-                                id=f"img-{t}",
-                                name="repo_view_image",
-                                arguments={"path": f"docs/qa/KAN-629/screenshots/shot{t}.png"},
-                            ),
-                        ),
+                        tool_calls=tool_calls,
                     ),
                     raw_content="",
                     done_reason="tool_calls",
@@ -586,11 +597,21 @@ async def test_multiturn_screenshots_retained_under_watermark_and_evicted_above(
                     "schema": "kb-transition-verdict/v1",
                     "decision": "approve",
                     "grade": "A",
-                    "reason_markdown": "All 3 screenshots verified.",
+                    "reason_markdown": (
+                        "Forensically inspected src/app.py and all 3 committed viewport screenshots "
+                        "via repo_view_image; responsive layout, contrast, and implementation verified."
+                    ),
                     "cited_files": [
+                        "src/app.py",
                         "docs/qa/KAN-629/screenshots/shot1.png",
                         "docs/qa/KAN-629/screenshots/shot2.png",
                         "docs/qa/KAN-629/screenshots/shot3.png",
+                    ],
+                    "dod_checks": [
+                        "DoD 1: Verified src/app.py and all 3 viewport screenshots via repo_view_image -> PASS"
+                    ],
+                    "adversarial_checks": [
+                        "Checked mobile/tablet/desktop screenshots for clipping, overflow, and contrast defects"
                     ],
                     "nonce": ctx.verdict_nonce,
                 }
@@ -711,7 +732,16 @@ async def test_duplicate_call_short_circuit_compression_retry_and_circuit_breake
                         "decision": "approve",
                         "grade": "A",
                         "cited_files": ["src/app.py"],
-                        "reason_markdown": "Breaker forced final verdict.",
+                        "dod_checks": [
+                            "DoD 1: Primary source src/app.py verified directly via repo_read_file -> PASS"
+                        ],
+                        "adversarial_checks": [
+                            "Verified duplicate-call short-circuit and screenshot inspection without loop drift"
+                        ],
+                        "reason_markdown": (
+                            "Forensically inspected src/app.py and attached screenshot via repo_view_image; "
+                            "all Definition of Done clauses verified cleanly after circuit breaker triggered."
+                        ),
                     }
                 )
                 return ChatTurnResponse(
@@ -826,7 +856,16 @@ async def _verify_retry_after_compression(
                         "decision": "approve",
                         "grade": "A",
                         "cited_files": ["src/app.py"],
-                        "reason_markdown": "Re-read succeeded.",
+                        "dod_checks": [
+                            "DoD 1: Re-read src/app.py after watermark compression -> PASS"
+                        ],
+                        "adversarial_checks": [
+                            "Verified compressed call retry re-executes repo_read_file cleanly"
+                        ],
+                        "reason_markdown": (
+                            "Forensically inspected src/app.py before and after watermark "
+                            "compression; all Definition of Done clauses verified with zero defects."
+                        ),
                     }
                 )
                 return ChatTurnResponse(
