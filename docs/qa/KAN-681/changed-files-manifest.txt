@@ -1,4 +1,4 @@
-40b6db0a3fc2e03bdb8ea8d8537cbcf2c0d6f56e6762f2464087a5d634f463eb  mcp/protocol.py
+946d1ab56196b64c812dbbe2346c5688a213acf98e7e897621aa6df50f8793ec  mcp/protocol.py
 560165c9c88d387d8de66a4cfd7f91dc72fc187eeb212b1a5a46f6c3feb1ae98  mcp/tests/test_sec_mcp_005.py
 7d23f46a86b1216a13fdaa3b3947065558324337ebc1d478ac975e5cd27c0dc7  docs/qa/KAN-681/api-specialist-review.md
 3e2ecc74aa3540adb5976e40c599f3a1e204be75a337299572075a37549d0bd8  docs/qa/KAN-681/build-check.txt

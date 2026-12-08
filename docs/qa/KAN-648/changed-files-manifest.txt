@@ -1,4 +1,4 @@
-5c6e44f56aa09bf529f25df743ab2759a27dfaa364e14f3470f1bf89da13bb46  kanban/ops/llms_txt.py
+39dfb48b8d6d617412448728c28fc3b902f9d66f287836315c07f03339384a94  kanban/ops/llms_txt.py
 f5ad02ac05730a66c842e5d54132add0f69b796bf0c1af55777f94fad3b7d42c  kanban/tests/ops/test_sec_opsio_002.py
 f408b929b11f411509b59832bd8c885bf5748a344c30bc91d2d712eab8deb750  docs/qa/KAN-648/unit-test-results.txt
 1695a7691965adc03e67816b9e98c4d27f33f87b64f47e0d3b5d6e9dfe5dc596  docs/qa/KAN-648/build-check.txt
