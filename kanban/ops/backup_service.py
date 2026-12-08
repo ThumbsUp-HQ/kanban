@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -231,21 +232,63 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
         await engine.dispose()
 
 
+def _open_keyring_carryover_nofollow(keyring_path: Path) -> int | None:
+    """Open keyring_path with O_NOFOLLOW; return None on ENOENT or raise BackupError."""
+    try:
+        is_sym = keyring_path.is_symlink()
+    except OSError as err:
+        if err.errno == errno.ENOENT:
+            return None
+        msg = f"Failed to read secrets carryover keyring at {keyring_path}: {err}"
+        raise BackupError(msg) from err
+
+    if is_sym:
+        msg = (
+            f"Failed to read secrets carryover keyring at {keyring_path}: "
+            "path must not be a symlink"
+        )
+        raise BackupError(msg)
+
+    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(str(keyring_path), read_flags)
+    except OSError as err:
+        if err.errno == errno.ENOENT:
+            return None
+        if err.errno == errno.ELOOP:
+            msg = (
+                f"Failed to read secrets carryover keyring at {keyring_path}: "
+                "path must not be a symlink"
+            )
+            raise BackupError(msg) from err
+        msg = f"Failed to read secrets carryover keyring at {keyring_path}: {err}"
+        raise BackupError(msg) from err
+
+
 def _load_keyring_secrets_strict(
     keyring_path: Path,
     master_kek_b64: str | None,
     pepper_b64: str | None,
 ) -> tuple[str | None, str | None]:
     """Read MASTER_KEK and KB_AUTH_PEPPER from keyring_path; fail closed unless ENOENT."""
-    try:
-        if not keyring_path.is_file():
-            return master_kek_b64, pepper_b64
-        data = json.loads(keyring_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    fd = _open_keyring_carryover_nofollow(keyring_path)
+    if fd is None:
         return master_kek_b64, pepper_b64
-    except (OSError, json.JSONDecodeError, ValueError) as err:
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return master_kek_b64, pepper_b64
+        chunks: list[bytes] = []
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+        data = json.loads(b"".join(chunks).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as err:
         msg = f"Failed to read secrets carryover keyring at {keyring_path}: {err}"
         raise BackupError(msg) from err
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
     if not isinstance(data, dict):
         msg = (

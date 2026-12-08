@@ -1330,7 +1330,181 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
             assert km_sim.session_hmac_key == kr.session_hmac_key
 
             mp.setenv("KB_DEPLOYMENT_MODE", "production")
-            with pytest.raises(KeyMaterialError, match="Failed to read keyring file"):
+            with pytest.raises(KeyMaterialError, match="Failed to inspect keyring file"):
                 load_key_material()
-            with pytest.raises(PermissionError):
+            with pytest.raises(KeyMaterialError, match="Failed to inspect keyring file"):
                 load_key_material(keyring_file=custom_kr)
+
+
+def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify stat() and parent inspection OSErrors raise KeyMaterialError in keys.py."""
+    from kanban.security.keys import (  # noqa: PLC0415
+        KeyMaterialError,
+        _validate_file_attributes,
+        _validate_posix_ownership_and_parent,
+    )
+
+    custom_secrets = tmp_path / "custom_secrets"
+    custom_kr = custom_secrets / "keyring.json"
+    load_or_create_keyring(custom_kr)
+
+    with monkeypatch.context() as mp:
+        orig_stat = Path.stat
+        stat_calls = 0
+
+        def _stat_fail_4th(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            nonlocal stat_calls
+            if self == custom_kr:
+                stat_calls += 1
+                if stat_calls >= 4:
+                    err_msg = "stat denied"
+                    raise PermissionError(err_msg)
+            return orig_stat(self, follow_symlinks=follow_symlinks)
+
+        mp.setattr(Path, "stat", _stat_fail_4th)
+        with pytest.raises(KeyMaterialError, match="Failed to stat keyring file"):
+            _validate_file_attributes(custom_kr)
+
+    valid_st = custom_kr.stat()
+    with monkeypatch.context() as mp:
+        orig_exists_parent = Path.exists
+        mp.setattr(
+            Path,
+            "exists",
+            lambda self: (
+                (_ for _ in ()).throw(PermissionError("parent denied"))
+                if self == custom_secrets
+                else orig_exists_parent(self)
+            ),
+        )
+        with pytest.raises(KeyMaterialError, match="Failed to inspect keyring parent directory"):
+            _validate_posix_ownership_and_parent(custom_kr, valid_st)
+
+
+@pytest.mark.asyncio
+async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STOR-06/llms_txt: Unreadable 0000 secrets/ returns deterministic 503/200, never 500."""
+    import httpx  # noqa: PLC0415
+
+    from kanban.app import create_app  # noqa: PLC0415
+    from kanban.ops.llms_txt import clear_skill_signature_cache  # noqa: PLC0415
+    from kanban.settings import Settings  # noqa: PLC0415
+
+    for var in (
+        "KANBAN_KEYRING_FILE",
+        "KB_KEYRING_PATH",
+        "KANBAN_MASTER_KEK",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_AUTH_PEPPER",
+        "KB_AUTH_PEPPER_B64",
+        "KANBAN_SESSION_HMAC_KEY",
+        "KB_SESSION_HMAC_KEY_B64",
+        "KB_DEPLOYMENT_MODE",
+        "KANBAN_DEPLOYMENT_MODE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    clear_skill_signature_cache()
+
+    data_dir = tmp_path / "llms_data"
+    secrets_dir = data_dir / "secrets"
+    secrets_dir.mkdir(parents=True)
+    kr_path = secrets_dir / "keyring.json"
+    load_or_create_keyring(kr_path)
+
+    async def _exercise_routes() -> None:
+        # 1. Fail-closed standalone with default data_dir/secrets/keyring.json (not explicit)
+        for sa_settings in (
+            Settings(deployment_mode="standalone", data_dir=data_dir),
+            Settings(deployment_mode="standalone", keyring_path=kr_path),
+        ):
+            clear_skill_signature_cache()
+            sa_app = create_app(sa_settings)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=sa_app),
+                base_url="http://testserver",
+            ) as client:
+                for route in (
+                    "/api/v1/system/skills",
+                    "/llms-skills",
+                    "/llms-skills/kanban-ticket.md",
+                ):
+                    res = await client.get(route)
+                    assert res.status_code == 503
+                    assert res.json()["code"] == "SIGNING_KEY_UNAVAILABLE"
+
+        # 2. Non-fail-closed pytest mode safely falls back to ephemeral key (HTTP 200)
+        clear_skill_signature_cache()
+        dev_app = create_app(Settings(data_dir=data_dir))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=dev_app),
+            base_url="http://testserver",
+        ) as client:
+            res_ok = await client.get("/llms-skills/kanban-ticket.md")
+            assert res_ok.status_code == 200
+
+    if os.geteuid() != 0:
+        secrets_dir.chmod(0o000)
+        try:
+            await _exercise_routes()
+        finally:
+            secrets_dir.chmod(0o700)
+    else:
+        orig_exists = Path.exists
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                Path,
+                "exists",
+                lambda self: (
+                    (_ for _ in ()).throw(PermissionError("EACCES"))
+                    if self == kr_path
+                    else orig_exists(self)
+                ),
+            )
+            await _exercise_routes()
+
+
+def test_sec_infra_001_backup_carryover_rejects_symlinked_keyring(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CWE-59: _load_keyring_secrets_strict rejects symlinks and opens with O_NOFOLLOW."""
+    from kanban.ops.backup_service import (  # noqa: PLC0415
+        BackupError,
+        _load_keyring_secrets_strict,
+    )
+
+    real_kr = tmp_path / "real_keyring.json"
+    real_kr.write_text('{"MASTER_KEK": "k", "KB_AUTH_PEPPER": "p"}', encoding="utf-8")
+
+    sym_kr = tmp_path / "sym_keyring.json"
+    sym_kr.symlink_to(real_kr)
+    with pytest.raises(BackupError, match="path must not be a symlink"):
+        _load_keyring_secrets_strict(sym_kr, None, None)
+
+    broken_sym = tmp_path / "broken_keyring.json"
+    broken_sym.symlink_to(tmp_path / "nonexistent.json")
+    with pytest.raises(BackupError, match="path must not be a symlink"):
+        _load_keyring_secrets_strict(broken_sym, None, None)
+
+    dir_kr = tmp_path / "dir_keyring"
+    dir_kr.mkdir()
+    assert _load_keyring_secrets_strict(dir_kr, "mk", "pp") == ("mk", "pp")
+
+    orig_open = os.open
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "os.open",
+            lambda p, f, *a: (
+                (_ for _ in ()).throw(OSError(errno.ELOOP, "eloop"))
+                if str(p) == str(real_kr)
+                else orig_open(p, f, *a)
+            ),
+        )
+        with pytest.raises(BackupError, match="path must not be a symlink"):
+            _load_keyring_secrets_strict(real_kr, None, None)

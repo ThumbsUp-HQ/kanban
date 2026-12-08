@@ -80,19 +80,31 @@ def _decode_b64url_key(value: object, name: str) -> bytes:
 
 def _validate_file_attributes(target_path: Path) -> os.stat_result:
     """Validate existence, symlink policy, size, and mode bits of keyring file."""
-    if not target_path.exists():
+    try:
+        exists = target_path.exists()
+        is_symlink = target_path.is_symlink()
+        is_file = target_path.is_file()
+    except OSError as err:
+        msg = f"Failed to inspect keyring file {target_path}: {err}"
+        raise KeyMaterialError(msg) from err
+
+    if not exists:
         msg = f"Keyring file does not exist: {target_path}"
         raise KeyMaterialError(msg)
 
-    if target_path.is_symlink():
+    if is_symlink:
         msg = f"Keyring file must not be a symlink: {target_path}"
         raise KeyMaterialError(msg)
 
-    if not target_path.is_file():
+    if not is_file:
         msg = f"Keyring target must be a regular file: {target_path}"
         raise KeyMaterialError(msg)
 
-    st = target_path.stat()
+    try:
+        st = target_path.stat()
+    except OSError as err:
+        msg = f"Failed to stat keyring file {target_path}: {err}"
+        raise KeyMaterialError(msg) from err
     if st.st_size > MAX_KEYRING_FILE_BYTES:
         msg = (
             f"Keyring file exceeds maximum allowed size of {MAX_KEYRING_FILE_BYTES} "
@@ -132,14 +144,22 @@ def _validate_posix_ownership_and_parent(target_path: Path, st: os.stat_result) 
         )
         raise KeyMaterialError(msg)
 
-    if target_path.parent.exists():
-        parent_st = target_path.parent.stat()
-        if bool(parent_st.st_mode & 0o002) and not bool(parent_st.st_mode & 0o1000):
-            msg = (
-                f"Parent directory {target_path.parent} is world-writable "
-                "without sticky bit (insecure directory)"
-            )
-            raise KeyMaterialError(msg)
+    try:
+        parent_st = target_path.parent.stat() if target_path.parent.exists() else None
+    except OSError as err:
+        msg = f"Failed to inspect keyring parent directory {target_path.parent}: {err}"
+        raise KeyMaterialError(msg) from err
+
+    if (
+        parent_st is not None
+        and bool(parent_st.st_mode & 0o002)
+        and not bool(parent_st.st_mode & 0o1000)
+    ):
+        msg = (
+            f"Parent directory {target_path.parent} is world-writable "
+            "without sticky bit (insecure directory)"
+        )
+        raise KeyMaterialError(msg)
 
 
 def validate_keyring_file_permissions(target_path: Path) -> None:
@@ -235,18 +255,18 @@ def load_key_material(keyring_file: str | Path | None = None) -> KeyMaterial:
     if env_file_target is not None:
         try:
             return _load_from_keyring_file(Path(env_file_target))
-        except PermissionError as err:
-            # In standalone mode, PID-1 hardens secrets/ to 0:0 mode 0700 and injects key
-            # material into the UID 65532 child environment while passing through STOR-06 paths.
-            deployment_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get(
-                "KANBAN_DEPLOYMENT_MODE", ""
-            )
-            if deployment_mode in ("standalone", "standalone_embedded_pg"):
-                from_env = _load_from_env()
-                if from_env is not None:
-                    return from_env
-            msg = f"Failed to read keyring file {env_file_target}: {err}"
-            raise KeyMaterialError(msg) from err
+        except KeyMaterialError as err:
+            if isinstance(err.__cause__, PermissionError):
+                # In standalone mode, PID-1 hardens secrets/ to 0:0 mode 0700 and injects key
+                # material into the UID 65532 child environment while passing through STOR-06 paths.
+                deployment_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get(
+                    "KANBAN_DEPLOYMENT_MODE", ""
+                )
+                if deployment_mode in ("standalone", "standalone_embedded_pg"):
+                    from_env = _load_from_env()
+                    if from_env is not None:
+                        return from_env
+            raise
 
     from_env = _load_from_env()
     if from_env is not None:

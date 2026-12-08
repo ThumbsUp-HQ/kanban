@@ -199,6 +199,14 @@ def _kek_fingerprint(raw: bytes) -> str:
     return hashlib.sha256(b"kanban/llms-kek-fp/v1|" + raw).hexdigest()[:32]
 
 
+def _safe_path_exists(path: Path) -> bool:
+    """Return True if path exists and is stat-accessible; return False on OSError."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _stat_keyring_descriptor(target_path: Path) -> tuple[str, str] | None:
     """Return a stat-only keyring descriptor if path is a safe non-symlink 0600/0400 file."""
     try:
@@ -256,7 +264,7 @@ def _resolve_source_descriptor(
     explicit_keyring = bool(
         settings is not None and "keyring_path" in getattr(settings, "model_fields_set", set())
     )
-    if explicit_keyring or keyring_path.exists():
+    if explicit_keyring or _safe_path_exists(keyring_path):
         return _stat_keyring_descriptor(keyring_path)
 
     if _is_production_fail_closed(settings):
@@ -287,7 +295,7 @@ def _resolve_signing_root_kek(
     explicit_keyring = bool(
         settings is not None and "keyring_path" in getattr(settings, "model_fields_set", set())
     )
-    if explicit_keyring or keyring_path.exists():
+    if explicit_keyring or _safe_path_exists(keyring_path):
         return load_key_material(keyring_path).master_kek
 
     if _is_production_fail_closed(settings):
