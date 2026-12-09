@@ -88,17 +88,32 @@ def test_bypass_default_allow_markers_disabled_for_lines_and_pem() -> None:
 
 
 def test_bypass_rule14_prefilter_catches_pass_passwd_and_private_key() -> None:
-    """Rule 14 detects PASS=, PASSWD=, and PRIVATE_KEY= even without PASSWORD/TOKEN."""
-    samples = [
-        "PASS=" + "xK9#mP2q!",
-        "PASSWD=" + "rT4$vL8wZ",
-        "PRIVATE_KEY=" + "nB7@qW3zY",
-        "pass: " + "mQ8!pZ2xK9",
+    """Rule 14 detects all 13 _RE_KEY_VALUE_ASSIGNMENT keywords on 8-19 char secrets."""
+    keywords = (
+        "PASSWORD",
+        "PASSWD",
+        "PASS",
+        "SECRET",
+        "SECRET_KEY",
+        "TOKEN",
+        "API_KEY",
+        "API_SECRET",
+        "AUTH_TOKEN",
+        "PRIVATE_KEY",
+        "ACCESS_TOKEN",
+        "STRIPE_SECRET_KEY",
+        "WEBHOOK_SECRET",
+    )
+    # All values are 9-10 chars (< 20-char Rule 15 floor) so Rule 14 alone must match
+    samples = [f"{kw}=xK9#mP2q!" for kw in keywords] + [
+        "pass: mQ8!pZ2xK9",
+        "passwd: rT4$vL8wZ",
+        "private_key: nB7@qW3zY",
     ]
     for sample in samples:
         findings = scan_text_for_secrets(sample)
         assert any(f.rule_id == "ASSIGNED_SECRET" for f in findings), (
-            f"Rule 14 missed assignment for rule prefix {sample.split('=', 1)[0]}"
+            f"Rule 14 missed assignment for rule sample prefix {sample[:12]}"
         )
         with pytest.raises(ProblemException) as exc_info:
             enforce_secret_push_protection(sample, field="comment")
@@ -106,7 +121,7 @@ def test_bypass_rule14_prefilter_catches_pass_passwd_and_private_key() -> None:
 
 
 def test_bypass_connection_uri_nongreedy_no_cross_token_overredaction() -> None:
-    """_RE_CONNECTION_URI and _RE_REDIS_URI stop at the first @ without spanning prose."""
+    """_RE_CONNECTION_URI and _RE_REDIS_URI stop at the first @ across prose and same-token URIs."""
     pwd_pg = "Pg9xK#2mQv7!"
     pg_text = f"postgres://svc:{pwd_pg}@db.internal:5432/app contact ops@example.com"
     pg_findings = scan_text_for_secrets(pg_text)
@@ -124,6 +139,66 @@ def test_bypass_connection_uri_nongreedy_no_cross_token_overredaction() -> None:
     redacted_rd = redact_text_findings(rd_text, rd_findings)
     assert pwd_rd not in redacted_rd
     assert "@cache.internal:6379/0 notify admin@example.com" in redacted_rd
+
+
+def test_bypass_same_token_multi_at_stops_at_first_at() -> None:
+    """Two @ signs in one whitespace-free URI redact only the password before the first @."""
+    pwd_pg = "MyStr0ngDbPass99"
+    multi_at_pg = f"postgres://admin:{pwd_pg}@db1.internal:5432/app?peer=readonly@db2.internal"
+    pg_findings = scan_text_for_secrets(multi_at_pg)
+    assert len(pg_findings) == 1
+    assert pg_findings[0].rule_id == "CONNECTION_URI_PASSWORD"
+    assert pg_findings[0].secret_value == pwd_pg
+    redacted_pg = redact_text_findings(multi_at_pg, pg_findings)
+    assert redacted_pg == (
+        "postgres://admin:[REDACTED:CONNECTION_URI]@db1.internal:5432/app"
+        "?peer=readonly@db2.internal"
+    )
+
+    pwd_rd = "Rd9zQ#7vKm2!"
+    multi_at_rd = f"rediss://:{pwd_rd}@cache1.internal:6379/0?peer=replica@cache2.internal"
+    rd_findings = scan_text_for_secrets(multi_at_rd)
+    assert len(rd_findings) == 1
+    assert rd_findings[0].rule_id == "CONNECTION_URI_PASSWORD"
+    assert rd_findings[0].secret_value == pwd_rd
+    redacted_rd = redact_text_findings(multi_at_rd, rd_findings)
+    assert redacted_rd == (
+        "rediss://:[REDACTED:CONNECTION_URI]@cache1.internal:6379/0?peer=replica@cache2.internal"
+    )
+
+    # Comma-separated whitespace-free URIs and JSON-quoted URIs redact independently
+    comma_uris = (
+        "postgres://u:Sup3rS3cr3tP4ss!@db1.example.com/app,"
+        "postgres://u2:Pl4inSecr3t99!@db2.example.com"
+    )
+    comma_findings = scan_text_for_secrets(comma_uris)
+    assert [f.secret_value for f in comma_findings] == [
+        "Sup3rS3cr3tP4ss!",
+        "Pl4inSecr3t99!",
+    ]
+    assert redact_text_findings(comma_uris, comma_findings) == (
+        "postgres://u:[REDACTED:CONNECTION_URI]@db1.example.com/app,"
+        "postgres://u2:[REDACTED:CONNECTION_URI]@db2.example.com"
+    )
+
+    quoted_json = '"url":"postgres://u:Sup3rS3cr3tP4ss!@db.local/app","email":"alice@example.com"'
+    quoted_findings = scan_text_for_secrets(quoted_json)
+    assert [f.secret_value for f in quoted_findings] == ["Sup3rS3cr3tP4ss!"]
+    assert redact_text_findings(quoted_json, quoted_findings) == (
+        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local/app","email":"alice@example.com"'
+    )
+
+    # Unencoded @ inside authority userinfo (e.g. s3cr3tP@ssw0rd99!) is still caught cleanly
+    unencoded_pg = "postgresql://admin:s3cr3tP@ssw0rd99!@db.internal:5432/prod"
+    unencoded_pg_findings = scan_text_for_secrets(unencoded_pg)
+    assert [f.secret_value for f in unencoded_pg_findings] == ["s3cr3tP@ssw0rd99!"]
+    assert redact_text_findings(unencoded_pg, unencoded_pg_findings) == (
+        "postgresql://admin:[REDACTED:CONNECTION_URI]@db.internal:5432/prod"
+    )
+
+    unencoded_rd = "redis://:s3cr3tP@ssw0rd99!@localhost:6379/0"
+    unencoded_rd_findings = scan_text_for_secrets(unencoded_rd)
+    assert [f.secret_value for f in unencoded_rd_findings] == ["s3cr3tP@ssw0rd99!"]
 
 
 # ---------------------------------------------------------------------------

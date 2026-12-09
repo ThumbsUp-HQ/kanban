@@ -62,12 +62,31 @@ _RE_KEY_VALUE_ASSIGNMENT: Final[re.Pattern[str]] = re.compile(
     r"[\"']?(?P<val>[^\s\"';]{8,256})[\"']?"
 )
 
-# Connection URI regex capturing protocol, user, non-whitespace password, and host
+# Connection URI regexes capturing protocol, user, password, and bounded host/path.
+# Primary patterns use literal [^\s@]+@ so multi-@ URIs stop at the first @.
+# Narrow fallback patterns catch unencoded @ in authority userinfo without crossing /, ?, #, or ://.
+_URI_HOST_AND_BOUNDARY_PATTERN: Final[str] = (
+    r"((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})"
+    r"(?::\d+)?(?:[/?#][^\s\"',;}\])]*)?)"
+    r"(?=$|[\s\"',;}\])<>`]|[.!:](?=$|\s))"
+)
 _RE_CONNECTION_URI: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+    rf"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)([^\s@]+)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
 )
 _RE_REDIS_URI: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(redis(?:s)?://:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
+    rf"(?i)\b(redis(?:s)?://:)([^\s@]+)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
+)
+_RE_CONNECTION_URI_UNENCODED_AT: Final[re.Pattern[str]] = re.compile(
+    rf"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)((?:(?!://)[^\s\"',;/?#])+?)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
+)
+_RE_REDIS_URI_UNENCODED_AT: Final[re.Pattern[str]] = re.compile(
+    rf"(?i)\b(redis(?:s)?://:)((?:(?!://)[^\s\"',;/?#])+?)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
+)
+_CONNECTION_URI_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    _RE_CONNECTION_URI,
+    _RE_REDIS_URI,
+    _RE_CONNECTION_URI_UNENCODED_AT,
+    _RE_REDIS_URI_UNENCODED_AT,
 )
 
 _RULE14_PREFILTER_KEYWORDS: Final[tuple[str, ...]] = (
@@ -527,36 +546,21 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
 
     # 13. Connection URIs with Passwords (DSNs)
     if "://" in text and "@" in text:
-        for match in _RE_CONNECTION_URI.finditer(text):
-            pwd = match.group(2)
-            if not is_exempt_token(pwd):
-                val = match.group(0)
-                candidates.append(
-                    SecretFinding(
-                        rule_id="CONNECTION_URI_PASSWORD",
-                        kind=SecretKind.CONNECTION_URI,
-                        start=match.start(2),
-                        end=match.end(2),
-                        line=_get_line_number(text, match.start(2)),
-                        fingerprint=mask_fingerprint(pwd),
-                        secret_value=pwd,
+        for uri_pattern in _CONNECTION_URI_PATTERNS:
+            for match in uri_pattern.finditer(text):
+                pwd = match.group(2)
+                if not is_exempt_token(pwd):
+                    candidates.append(
+                        SecretFinding(
+                            rule_id="CONNECTION_URI_PASSWORD",
+                            kind=SecretKind.CONNECTION_URI,
+                            start=match.start(2),
+                            end=match.end(2),
+                            line=_get_line_number(text, match.start(2)),
+                            fingerprint=mask_fingerprint(pwd),
+                            secret_value=pwd,
+                        )
                     )
-                )
-        for match in _RE_REDIS_URI.finditer(text):
-            pwd = match.group(2)
-            if not is_exempt_token(pwd):
-                val = match.group(0)
-                candidates.append(
-                    SecretFinding(
-                        rule_id="CONNECTION_URI_PASSWORD",
-                        kind=SecretKind.CONNECTION_URI,
-                        start=match.start(2),
-                        end=match.end(2),
-                        line=_get_line_number(text, match.start(2)),
-                        fingerprint=mask_fingerprint(pwd),
-                        secret_value=pwd,
-                    )
-                )
 
     # 14. Key-Value Secret Assignments
     upper_text = text.upper()

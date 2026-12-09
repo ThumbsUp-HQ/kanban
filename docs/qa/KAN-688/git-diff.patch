@@ -1,20 +1,39 @@
 diff --git a/kanban/security/push_protection.py b/kanban/security/push_protection.py
-index 823caf2f..461b9161 100644
+index 823caf2f..f95b21d0 100644
 --- a/kanban/security/push_protection.py
 +++ b/kanban/security/push_protection.py
-@@ -62,12 +62,23 @@ _RE_KEY_VALUE_ASSIGNMENT: Final[re.Pattern[str]] = re.compile(
+@@ -62,12 +62,42 @@ _RE_KEY_VALUE_ASSIGNMENT: Final[re.Pattern[str]] = re.compile(
      r"[\"']?(?P<val>[^\s\"';]{8,256})[\"']?"
  )
  
 -# Connection URI regex capturing protocol, user, password, and host
-+# Connection URI regex capturing protocol, user, non-whitespace password, and host
++# Connection URI regexes capturing protocol, user, password, and bounded host/path.
++# Primary patterns use literal [^\s@]+@ so multi-@ URIs stop at the first @.
++# Narrow fallback patterns catch unencoded @ in authority userinfo without crossing /, ?, #, or ://.
++_URI_HOST_AND_BOUNDARY_PATTERN: Final[str] = (
++    r"((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})"
++    r"(?::\d+)?(?:[/?#][^\s\"',;}\])]*)?)"
++    r"(?=$|[\s\"',;}\])<>`]|[.!:](?=$|\s))"
++)
  _RE_CONNECTION_URI: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
-+    r"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
++    rf"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)([^\s@]+)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
  )
  _RE_REDIS_URI: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b(redis(?:s)?://:)(.+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
-+    r"(?i)\b(redis(?:s)?://:)([^\s\"']+)@((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s]*)?)"
++    rf"(?i)\b(redis(?:s)?://:)([^\s@]+)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
++)
++_RE_CONNECTION_URI_UNENCODED_AT: Final[re.Pattern[str]] = re.compile(
++    rf"(?i)\b([a-zA-Z][a-zA-Z0-9+.-]+://[^:\s@]*:)((?:(?!://)[^\s\"',;/?#])+?)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
++)
++_RE_REDIS_URI_UNENCODED_AT: Final[re.Pattern[str]] = re.compile(
++    rf"(?i)\b(redis(?:s)?://:)((?:(?!://)[^\s\"',;/?#])+?)@{_URI_HOST_AND_BOUNDARY_PATTERN}"
++)
++_CONNECTION_URI_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
++    _RE_CONNECTION_URI,
++    _RE_REDIS_URI,
++    _RE_CONNECTION_URI_UNENCODED_AT,
++    _RE_REDIS_URI_UNENCODED_AT,
 +)
 +
 +_RULE14_PREFILTER_KEYWORDS: Final[tuple[str, ...]] = (
@@ -29,7 +48,7 @@ index 823caf2f..461b9161 100644
  )
  
  # Exemption matchers
-@@ -305,7 +316,7 @@ def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
+@@ -305,7 +335,7 @@ def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
  def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      text: str,
      *,
@@ -38,8 +57,54 @@ index 823caf2f..461b9161 100644
  ) -> list[SecretFinding]:
      """Scan untrusted text synchronously for secrets using signatures and Shannon entropy.
  
-@@ -548,7 +559,8 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
-                 )
+@@ -516,39 +546,25 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+ 
+     # 13. Connection URIs with Passwords (DSNs)
+     if "://" in text and "@" in text:
+-        for match in _RE_CONNECTION_URI.finditer(text):
+-            pwd = match.group(2)
+-            if not is_exempt_token(pwd):
+-                val = match.group(0)
+-                candidates.append(
+-                    SecretFinding(
+-                        rule_id="CONNECTION_URI_PASSWORD",
+-                        kind=SecretKind.CONNECTION_URI,
+-                        start=match.start(2),
+-                        end=match.end(2),
+-                        line=_get_line_number(text, match.start(2)),
+-                        fingerprint=mask_fingerprint(pwd),
+-                        secret_value=pwd,
+-                    )
+-                )
+-        for match in _RE_REDIS_URI.finditer(text):
+-            pwd = match.group(2)
+-            if not is_exempt_token(pwd):
+-                val = match.group(0)
+-                candidates.append(
+-                    SecretFinding(
+-                        rule_id="CONNECTION_URI_PASSWORD",
+-                        kind=SecretKind.CONNECTION_URI,
+-                        start=match.start(2),
+-                        end=match.end(2),
+-                        line=_get_line_number(text, match.start(2)),
+-                        fingerprint=mask_fingerprint(pwd),
+-                        secret_value=pwd,
++        for uri_pattern in _CONNECTION_URI_PATTERNS:
++            for match in uri_pattern.finditer(text):
++                pwd = match.group(2)
++                if not is_exempt_token(pwd):
++                    candidates.append(
++                        SecretFinding(
++                            rule_id="CONNECTION_URI_PASSWORD",
++                            kind=SecretKind.CONNECTION_URI,
++                            start=match.start(2),
++                            end=match.end(2),
++                            line=_get_line_number(text, match.start(2)),
++                            fingerprint=mask_fingerprint(pwd),
++                            secret_value=pwd,
++                        )
+                     )
+-                )
  
      # 14. Key-Value Secret Assignments
 -    if any(k in text.upper() for k in ("PASSWORD", "SECRET", "TOKEN", "API_KEY")):
@@ -48,7 +113,7 @@ index 823caf2f..461b9161 100644
          for match in _RE_KEY_VALUE_ASSIGNMENT.finditer(text):
              val = match.group("val")
              if not is_exempt_token(val):
-@@ -633,7 +645,7 @@ def enforce_secret_push_protection(  # noqa: PLR0913
+@@ -633,7 +649,7 @@ def enforce_secret_push_protection(  # noqa: PLR0913
      field: str,
      *,
      mode: PushProtectionMode | str = PushProtectionMode.BLOCK,
@@ -59,10 +124,10 @@ index 823caf2f..461b9161 100644
  ) -> str | None:
 diff --git a/kanban/tests/api/test_sec_cntweb_014.py b/kanban/tests/api/test_sec_cntweb_014.py
 new file mode 100644
-index 00000000..723c7f19
+index 00000000..c72981ad
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_cntweb_014.py
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,251 @@
 +r"""Regression and security tests for SEC-CNTWEB-014 (KAN-688).
 +
 +Validates closure of push-protection bypasses via default-off allow_markers,
@@ -153,17 +218,32 @@ index 00000000..723c7f19
 +
 +
 +def test_bypass_rule14_prefilter_catches_pass_passwd_and_private_key() -> None:
-+    """Rule 14 detects PASS=, PASSWD=, and PRIVATE_KEY= even without PASSWORD/TOKEN."""
-+    samples = [
-+        "PASS=" + "xK9#mP2q!",
-+        "PASSWD=" + "rT4$vL8wZ",
-+        "PRIVATE_KEY=" + "nB7@qW3zY",
-+        "pass: " + "mQ8!pZ2xK9",
++    """Rule 14 detects all 13 _RE_KEY_VALUE_ASSIGNMENT keywords on 8-19 char secrets."""
++    keywords = (
++        "PASSWORD",
++        "PASSWD",
++        "PASS",
++        "SECRET",
++        "SECRET_KEY",
++        "TOKEN",
++        "API_KEY",
++        "API_SECRET",
++        "AUTH_TOKEN",
++        "PRIVATE_KEY",
++        "ACCESS_TOKEN",
++        "STRIPE_SECRET_KEY",
++        "WEBHOOK_SECRET",
++    )
++    # All values are 9-10 chars (< 20-char Rule 15 floor) so Rule 14 alone must match
++    samples = [f"{kw}=xK9#mP2q!" for kw in keywords] + [
++        "pass: mQ8!pZ2xK9",
++        "passwd: rT4$vL8wZ",
++        "private_key: nB7@qW3zY",
 +    ]
 +    for sample in samples:
 +        findings = scan_text_for_secrets(sample)
 +        assert any(f.rule_id == "ASSIGNED_SECRET" for f in findings), (
-+            f"Rule 14 missed assignment for rule prefix {sample.split('=', 1)[0]}"
++            f"Rule 14 missed assignment for rule sample prefix {sample[:12]}"
 +        )
 +        with pytest.raises(ProblemException) as exc_info:
 +            enforce_secret_push_protection(sample, field="comment")
@@ -171,7 +251,7 @@ index 00000000..723c7f19
 +
 +
 +def test_bypass_connection_uri_nongreedy_no_cross_token_overredaction() -> None:
-+    """_RE_CONNECTION_URI and _RE_REDIS_URI stop at the first @ without spanning prose."""
++    """_RE_CONNECTION_URI and _RE_REDIS_URI stop at the first @ across prose and same-token URIs."""
 +    pwd_pg = "Pg9xK#2mQv7!"
 +    pg_text = f"postgres://svc:{pwd_pg}@db.internal:5432/app contact ops@example.com"
 +    pg_findings = scan_text_for_secrets(pg_text)
@@ -189,6 +269,66 @@ index 00000000..723c7f19
 +    redacted_rd = redact_text_findings(rd_text, rd_findings)
 +    assert pwd_rd not in redacted_rd
 +    assert "@cache.internal:6379/0 notify admin@example.com" in redacted_rd
++
++
++def test_bypass_same_token_multi_at_stops_at_first_at() -> None:
++    """Two @ signs in one whitespace-free URI redact only the password before the first @."""
++    pwd_pg = "MyStr0ngDbPass99"
++    multi_at_pg = f"postgres://admin:{pwd_pg}@db1.internal:5432/app?peer=readonly@db2.internal"
++    pg_findings = scan_text_for_secrets(multi_at_pg)
++    assert len(pg_findings) == 1
++    assert pg_findings[0].rule_id == "CONNECTION_URI_PASSWORD"
++    assert pg_findings[0].secret_value == pwd_pg
++    redacted_pg = redact_text_findings(multi_at_pg, pg_findings)
++    assert redacted_pg == (
++        "postgres://admin:[REDACTED:CONNECTION_URI]@db1.internal:5432/app"
++        "?peer=readonly@db2.internal"
++    )
++
++    pwd_rd = "Rd9zQ#7vKm2!"
++    multi_at_rd = f"rediss://:{pwd_rd}@cache1.internal:6379/0?peer=replica@cache2.internal"
++    rd_findings = scan_text_for_secrets(multi_at_rd)
++    assert len(rd_findings) == 1
++    assert rd_findings[0].rule_id == "CONNECTION_URI_PASSWORD"
++    assert rd_findings[0].secret_value == pwd_rd
++    redacted_rd = redact_text_findings(multi_at_rd, rd_findings)
++    assert redacted_rd == (
++        "rediss://:[REDACTED:CONNECTION_URI]@cache1.internal:6379/0?peer=replica@cache2.internal"
++    )
++
++    # Comma-separated whitespace-free URIs and JSON-quoted URIs redact independently
++    comma_uris = (
++        "postgres://u:Sup3rS3cr3tP4ss!@db1.example.com/app,"
++        "postgres://u2:Pl4inSecr3t99!@db2.example.com"
++    )
++    comma_findings = scan_text_for_secrets(comma_uris)
++    assert [f.secret_value for f in comma_findings] == [
++        "Sup3rS3cr3tP4ss!",
++        "Pl4inSecr3t99!",
++    ]
++    assert redact_text_findings(comma_uris, comma_findings) == (
++        "postgres://u:[REDACTED:CONNECTION_URI]@db1.example.com/app,"
++        "postgres://u2:[REDACTED:CONNECTION_URI]@db2.example.com"
++    )
++
++    quoted_json = '"url":"postgres://u:Sup3rS3cr3tP4ss!@db.local/app","email":"alice@example.com"'
++    quoted_findings = scan_text_for_secrets(quoted_json)
++    assert [f.secret_value for f in quoted_findings] == ["Sup3rS3cr3tP4ss!"]
++    assert redact_text_findings(quoted_json, quoted_findings) == (
++        '"url":"postgres://u:[REDACTED:CONNECTION_URI]@db.local/app","email":"alice@example.com"'
++    )
++
++    # Unencoded @ inside authority userinfo (e.g. s3cr3tP@ssw0rd99!) is still caught cleanly
++    unencoded_pg = "postgresql://admin:s3cr3tP@ssw0rd99!@db.internal:5432/prod"
++    unencoded_pg_findings = scan_text_for_secrets(unencoded_pg)
++    assert [f.secret_value for f in unencoded_pg_findings] == ["s3cr3tP@ssw0rd99!"]
++    assert redact_text_findings(unencoded_pg, unencoded_pg_findings) == (
++        "postgresql://admin:[REDACTED:CONNECTION_URI]@db.internal:5432/prod"
++    )
++
++    unencoded_rd = "redis://:s3cr3tP@ssw0rd99!@localhost:6379/0"
++    unencoded_rd_findings = scan_text_for_secrets(unencoded_rd)
++    assert [f.secret_value for f in unencoded_rd_findings] == ["s3cr3tP@ssw0rd99!"]
 +
 +
 +# ---------------------------------------------------------------------------
