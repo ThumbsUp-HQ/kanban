@@ -434,7 +434,36 @@ async def test_case_4_rls_force_check_and_rollback_safety(
     await add_role_binding(
         db_session, ws_id, ws_admin_id, role="WORKSPACE_ADMIN", scope_type="workspace"
     )
+    await add_role_binding(
+        db_session, ws_id, target_id, role="WORKSPACE_MEMBER", scope_type="workspace"
+    )
     await rebuild_era(db_session, ws_id)
+
+    # 0. Verify pg_policies explicitly enforces role <> 'SERVER_ADMIN' / SERVER_ADMIN gate
+    pol_rows = (
+        (
+            await db_session.execute(
+                text(
+                    "SELECT policyname, COALESCE(qual, '') AS qual, "
+                    "       COALESCE(with_check, '') AS with_check "
+                    "FROM pg_policies "
+                    "WHERE schemaname = 'public' AND tablename = 'role_bindings' "
+                    "  AND policyname IN ('role_bindings_insert_rls', 'role_bindings_update_rls')"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    policies = {row["policyname"]: row for row in pol_rows}
+    assert set(policies) == {"role_bindings_insert_rls", "role_bindings_update_rls"}
+    for expr in (
+        policies["role_bindings_insert_rls"]["with_check"],
+        policies["role_bindings_update_rls"]["qual"],
+        policies["role_bindings_update_rls"]["with_check"],
+    ):
+        assert "role <> 'SERVER_ADMIN'::rbac_role" in expr
+        assert "app_principal_has_role(NULL::uuid, ARRAY['SERVER_ADMIN'::text])" in expr
 
     # Drop to kanban_app and bind SAVEPOINT-scoped RLS session to WORKSPACE_ADMIN
     await db_session.execute(text("SET LOCAL ROLE kanban_app"))
@@ -470,3 +499,23 @@ async def test_case_4_rls_force_check_and_rollback_safety(
                 ),
                 {"ws": ws_id, "pid": target_id},
             )
+
+    # 3. Direct SQL UPDATE escalating role_bindings to SERVER_ADMIN as WORKSPACE_ADMIN also fails
+    with pytest.raises(DBAPIError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text(
+                    "UPDATE role_bindings "
+                    "SET role = 'SERVER_ADMIN'::rbac_role, scope_type = 'server' "
+                    "WHERE workspace_id = :ws AND principal_id = :pid"
+                ),
+                {"ws": ws_id, "pid": target_id},
+            )
+
+    role_after = await db_session.scalar(
+        text(
+            "SELECT role::text FROM role_bindings WHERE workspace_id = :ws AND principal_id = :pid"
+        ),
+        {"ws": ws_id, "pid": target_id},
+    )
+    assert role_after == "WORKSPACE_MEMBER"

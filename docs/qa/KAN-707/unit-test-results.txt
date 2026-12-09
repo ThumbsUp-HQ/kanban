@@ -1,21 +1,25 @@
-=== KB_TEST_PGHOST=/tmp/kb-pgsock-rbac4 uv run pytest kanban/tests/api/test_sec_rbac_004.py -W error -q ===
+=== KB_TEST_PGHOST=/tmp/kb-pgsock-dbrls KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-dbrls uv run pytest database/tests/migrations/test_p6_51_harden_role_bindings_server_admin_rls_migration.py database/tests/test_p1_17_models.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_14_rls_policies.py -q ===
+................                                                         [100%]
+16 passed in 1.79s
+
+=== KB_TEST_PGHOST=/tmp/kb-pgsock-dbrls KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-dbrls uv run pytest kanban/tests/api/test_sec_rbac_004.py -W error -q ===
 .....                                                                    [100%]
-5 passed in 2.10s
+5 passed in 2.27s
 
-=== KB_TEST_PGHOST=/tmp/kb-pgsock-rbac4 uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_004.py kanban/tests/api/test_admin_principals.py kanban/tests/api/test_granular_rbac_api.py kanban/tests/auth/test_auth_use_cases.py kanban/tests/security/ -q ===
-........................................................................ [ 19%]
-........................................................................ [ 38%]
-........................................................................ [ 57%]
-........................................................................ [ 77%]
-........................................................................ [ 96%]
-..............                                                           [100%]
-374 passed in 73.22s (0:01:13)
+=== KB_TEST_PGHOST=/tmp/kb-pgsock-dbrls KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-dbrls uv run coverage run -m pytest kanban/tests/api/test_sec_rbac_004.py kanban/tests/api/test_sec_rbac_005.py kanban/tests/api/test_sec_rbac_007.py kanban/tests/api/test_sec_rbac_008.py kanban/tests/api/test_admin_principals.py kanban/tests/api/test_granular_rbac_api.py kanban/tests/auth/test_auth_use_cases.py kanban/tests/security/ -q ===
+........................................................................ [ 16%]
+........................................................................ [ 33%]
+........................................................................ [ 50%]
+........................................................................ [ 67%]
+........................................................................ [ 84%]
+................................................................         [100%]
+424 passed in 95.95s (0:01:35)
 
-=== uv run coverage report --include=kanban/admin/principal_service.py,kanban/api/v1/admin/principals.py,kanban/tests/api/test_sec_rbac_004.py --show-missing ===
+=== uv run coverage report --include="kanban/admin/principal_service.py,kanban/api/v1/admin/principals.py,kanban/tests/api/test_sec_rbac_004.py" --show-missing ===
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-kanban/admin/principal_service.py         441      9    166     12    96%   214, 240->250, 401->408, 403->408, 415-419, 580, 714, 793, 863->941, 922->941, 1014, 1282->1288
-kanban/api/v1/admin/principals.py         189      5     42      7    95%   391, 421, 474, 501, 640->649, 651, 698->701
-kanban/tests/api/test_sec_rbac_004.py     158      0     12      1    99%   80->85
+kanban/admin/principal_service.py         503     20    188     14    95%   94, 386, 412->422, 558-563, 575-578, 587, 596, 607-608, 668, 704-707, 823, 964, 1043, 1120->1198, 1179->1198, 1273
+kanban/api/v1/admin/principals.py         207      4     52      6    96%   196, 392, 422, 489, 695->704, 754->757
+kanban/tests/api/test_sec_rbac_004.py     170      0     14      1    99%   80->85
 -----------------------------------------------------------------------------------
-TOTAL                                     788     14    220     20    96%
+TOTAL                                     880     24    254     21    96%

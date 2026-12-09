@@ -1,10 +1,12 @@
+=== uv run python -m database.migrations.cli check-migrations --static-only ===
+OK: All 118 migrations valid. Single head: p6_51_harden_role_bindings_server_admin_rls
 === uv run ruff check . ===
 All checks passed!
 === uv run ruff format --check . ===
-3589 files already formatted
+4171 files already formatted
 === uv run mypy ===
-Success: no issues found in 1538 source files
-=== uv run lint-imports ===
+Success: no issues found in 1696 source files
+=== uv run lint-imports --no-cache ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -20,12 +22,12 @@ Success: no issues found in 1538 source files
 Contracts
 ---------
 
-Analyzed 1349 files, 5372 dependencies.
+Analyzed 1505 files, 6365 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (64 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 === uv run python -m scripts.check_no_dashes --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/subagent-KAN-707-Branch-Remediator-self-8ec161d5/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
