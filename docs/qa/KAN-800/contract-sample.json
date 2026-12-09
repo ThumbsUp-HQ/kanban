@@ -35,17 +35,32 @@
       }
     },
     {
-      "scenario": "Oversized RSA key (>4096 bits) rejected before token consumption",
-      "request": {
-        "enrollment_token": "<valid token>",
-        "csr_pem": "<4608-bit RSA CSR>",
-        "hostname": "rsa-4608-node"
+      "scenario": "Invalid CSR (CA:TRUE or RSA >4096 bits) rejected AND single-use token burned in independent committed tx",
+      "step_1_failed_csr_attempt": {
+        "request": {
+          "enrollment_token": "kb_rnr_enroll_single_use_redacted",
+          "csr_pem": "<4608-bit RSA or CA:TRUE CSR>",
+          "hostname": "rsa-4608-node"
+        },
+        "response_status": 422,
+        "response": {
+          "code": "CSR_INVALID",
+          "title": "CSR Validation Failed",
+          "detail": "RSA key length 4608 exceeds maximum 4096-bit limit"
+        }
       },
-      "response_status": 422,
-      "response": {
-        "code": "CSR_INVALID",
-        "title": "CSR Validation Failed",
-        "detail": "RSA key length 4608 is outside permitted 3072-4096-bit range"
+      "step_2_replay_same_token_with_valid_csr": {
+        "request": {
+          "enrollment_token": "kb_rnr_enroll_single_use_redacted",
+          "csr_pem": "<valid P-256 CSR>",
+          "hostname": "valid-replay-node"
+        },
+        "response_status": 401,
+        "response": {
+          "code": "ENROLLMENT_TOKEN_INVALID",
+          "title": "Enrollment Token Invalid",
+          "detail": "Enrollment token is expired, already consumed, or invalid."
+        }
       }
     },
     {

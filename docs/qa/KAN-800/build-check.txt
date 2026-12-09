@@ -1,6 +1,6 @@
 All checks passed!
-4053 files already formatted
-Success: no issues found in 1760 source files
+4169 files already formatted
+Success: no issues found in 1694 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -16,11 +16,11 @@ Success: no issues found in 1760 source files
 Contracts
 ---------
 
-Analyzed 1473 files, 6114 dependencies.
+Analyzed 1503 files, 6363 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (73 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/subagent-KAN-800-Branch-Remediator-self-316c082c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

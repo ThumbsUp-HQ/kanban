@@ -468,48 +468,57 @@ async def enroll_remote_runner_endpoint(
         key_material = load_key_material()
 
     anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
-    async with session_factory.session(anon_ctx) as session:
-        # 1. Non-destructively validate token via SECURITY DEFINER peek helper
-        consume_stmt = text(
+    # 1. Non-destructively validate token via SECURITY DEFINER peek helper in an
+    # independent read-only transaction before any CSR CPU work.
+    async with session_factory.session(anon_ctx) as peek_session:
+        peek_stmt = text(
             "SELECT token_id, workspace_id, pool_slug "
             "FROM peek_runner_enrollment_token(:token_sha256)"
         )
-        res = await session.execute(consume_stmt, {"token_sha256": token_sha256})
+        res = await peek_session.execute(peek_stmt, {"token_sha256": token_sha256})
         row = res.first()
-        if row is None:
-            code = "ENROLLMENT_TOKEN_INVALID"
-            title = "Enrollment Token Invalid"
-            detail = "Enrollment token is expired, already consumed, or invalid."
-            raise ProblemException(
-                status=status.HTTP_401_UNAUTHORIZED,
-                code=code,
-                title=title,
-                detail=detail,
+    if row is None:
+        code = "ENROLLMENT_TOKEN_INVALID"
+        title = "Enrollment Token Invalid"
+        detail = "Enrollment token is expired, already consumed, or invalid."
+        raise ProblemException(
+            status=status.HTTP_401_UNAUTHORIZED,
+            code=code,
+            title=title,
+            detail=detail,
+        )
+
+    _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
+    runner_id = uuid.uuid4()
+
+    # 2. Validate PKCS#10 CSR and sign leaf certificate; burn token in an
+    # independent committed transaction if CSR validation fails so rollback cannot
+    # leave a single-use token reusable.
+    try:
+        cert_bundle = validate_and_sign_csr(
+            body.csr_pem,
+            workspace_id=workspace_id,
+            pool_slug=pool_slug,
+            runner_id=runner_id,
+            key_material=key_material,
+            ca_version=_resolve_runner_ca_version(request.app),
+        )
+    except CsrValidationError as exc:
+        async with session_factory.session(anon_ctx) as burn_session:
+            await burn_session.execute(
+                text("SELECT token_id FROM consume_runner_enrollment_token(:token_sha256)"),
+                {"token_sha256": token_sha256},
             )
+        title = "CSR Validation Failed"
+        raise ProblemException(
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code=exc.code,
+            title=title,
+            detail=exc.detail,
+        ) from exc
 
-        _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
-        runner_id = uuid.uuid4()
-
-        # 2. Validate PKCS#10 CSR and sign leaf certificate
-        try:
-            cert_bundle = validate_and_sign_csr(
-                body.csr_pem,
-                workspace_id=workspace_id,
-                pool_slug=pool_slug,
-                runner_id=runner_id,
-                key_material=key_material,
-                ca_version=_resolve_runner_ca_version(request.app),
-            )
-        except CsrValidationError as exc:
-            title = "CSR Validation Failed"
-            raise ProblemException(
-                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                code=exc.code,
-                title=title,
-                detail=exc.detail,
-            ) from exc
-
-        # 3. Atomically consume token and register runner via guarded RPC
+    # 3. Atomically consume token and register runner via guarded RPC in a committed tx.
+    async with session_factory.session(anon_ctx) as enroll_session:
         reg_stmt = text(
             "SELECT runner_id, workspace_id, pool_slug "
             "FROM enroll_remote_runner_with_id("
@@ -517,7 +526,7 @@ async def enroll_remote_runner_endpoint(
             ":client_cert_sha256, :cert_expires_at, :capabilities_json"
             ")"
         )
-        reg_res = await session.execute(
+        reg_res = await enroll_session.execute(
             reg_stmt,
             {
                 "token_sha256": token_sha256,
@@ -528,13 +537,14 @@ async def enroll_remote_runner_endpoint(
                 "capabilities_json": json.dumps(body.capabilities),
             },
         )
-        if reg_res.first() is None:
-            raise ProblemException(
-                code="RUNNER_TOKEN_INVALID",
-                status=401,
-                title="Invalid Enrollment Token",
-                detail="Enrollment token is invalid, expired, or already used.",
-            )
+        reg_row = reg_res.first()
+    if reg_row is None:
+        raise ProblemException(
+            code="RUNNER_TOKEN_INVALID",
+            status=401,
+            title="Invalid Enrollment Token",
+            detail="Enrollment token is invalid, expired, or already used.",
+        )
 
     return EnrollRunnerResponse(
         runner_id=runner_id,

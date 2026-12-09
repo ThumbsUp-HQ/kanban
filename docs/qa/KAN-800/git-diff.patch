@@ -1,59 +1,35 @@
 diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
-index 3eaccd75..4996b0d1 100644
+index a7f11fb9..5f5861ae 100644
 --- a/kanban/api/v1/remote_runners.py
 +++ b/kanban/api/v1/remote_runners.py
-@@ -25,7 +25,7 @@ from cryptography.exceptions import InvalidSignature
- from cryptography.hazmat.primitives import hashes
- from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
- from fastapi import APIRouter, Depends, Query, Request, status
--from pydantic import BaseModel, ConfigDict, Field
-+from pydantic import BaseModel, ConfigDict, Field, field_validator
- from sqlalchemy import select, text
- from sqlalchemy.ext.asyncio import AsyncSession
- from starlette.websockets import WebSocket, WebSocketDisconnect
-@@ -59,6 +59,9 @@ logger = logging.getLogger(__name__)
+@@ -468,48 +468,57 @@ async def enroll_remote_runner_endpoint(
+         key_material = load_key_material()
  
- _POOL_SLUG_REGEX: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
- _ENROLL_TOKEN_PREFIX: Final[str] = "kb_rnr_enroll_"  # noqa: S105
-+_MAX_ENROLL_TOKEN_CHARS: Final[int] = 128
-+_MAX_CSR_PEM_CHARS: Final[int] = 16_384
-+_MAX_CAPABILITIES_BYTES: Final[int] = 16_384
- _DEFAULT_PROXY_CERT_HEADER: Final[str] = "x-client-cert-der-b64"
- _ALLOWED_PROXY_CERT_HEADERS: Final[frozenset[str]] = frozenset(
-     {"x-client-cert-der-b64", "x-client-cert-pem"}
-@@ -118,11 +121,24 @@ class EnrollRunnerRequest(BaseModel):
- 
-     model_config = ConfigDict(extra="forbid")
- 
--    enrollment_token: str
--    csr_pem: str
-+    enrollment_token: str = Field(min_length=1, max_length=_MAX_ENROLL_TOKEN_CHARS)
-+    csr_pem: str = Field(min_length=1, max_length=_MAX_CSR_PEM_CHARS)
-     hostname: str = Field(min_length=1, max_length=253)
-     capabilities: dict[str, Any] = Field(default_factory=dict)
- 
-+    @field_validator("capabilities")
-+    @classmethod
-+    def _validate_capabilities_bounds(cls, value: dict[str, Any]) -> dict[str, Any]:
-+        try:
-+            serialized = json.dumps(value, allow_nan=False, separators=(",", ":"))
-+        except (TypeError, ValueError) as exc:
-+            msg = f"capabilities must be valid JSON without NaN/Infinity: {exc}"
-+            raise ValueError(msg) from exc
-+        if len(serialized.encode("utf-8")) > _MAX_CAPABILITIES_BYTES:
-+            msg = f"capabilities serialized JSON exceeds {_MAX_CAPABILITIES_BYTES} bytes"
-+            raise ValueError(msg)
-+        return value
-+
- 
- class EnrollRunnerResponse(BaseModel):
-     """Issued client certificates and WSS connection URL for runner."""
-@@ -292,7 +308,29 @@ async def enroll_remote_runner_endpoint(
- ) -> EnrollRunnerResponse:
-     """Consume single-use token, validate CSR, sign leaf cert, and register runner."""
-     raw_token = body.enrollment_token.strip()
--    token_sha256 = hashlib.sha256(raw_token.encode("ascii")).digest()
-+    if not raw_token:
+     anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
+-    async with session_factory.session(anon_ctx) as session:
+-        # 1. Non-destructively validate token via SECURITY DEFINER peek helper
+-        consume_stmt = text(
++    # 1. Non-destructively validate token via SECURITY DEFINER peek helper in an
++    # independent read-only transaction before any CSR CPU work.
++    async with session_factory.session(anon_ctx) as peek_session:
++        peek_stmt = text(
+             "SELECT token_id, workspace_id, pool_slug "
+             "FROM peek_runner_enrollment_token(:token_sha256)"
+         )
+-        res = await session.execute(consume_stmt, {"token_sha256": token_sha256})
++        res = await peek_session.execute(peek_stmt, {"token_sha256": token_sha256})
+         row = res.first()
+-        if row is None:
+-            code = "ENROLLMENT_TOKEN_INVALID"
+-            title = "Enrollment Token Invalid"
+-            detail = "Enrollment token is expired, already consumed, or invalid."
+-            raise ProblemException(
+-                status=status.HTTP_401_UNAUTHORIZED,
+-                code=code,
+-                title=title,
+-                detail=detail,
+-            )
++    if row is None:
 +        code = "ENROLLMENT_TOKEN_INVALID"
 +        title = "Enrollment Token Invalid"
 +        detail = "Enrollment token is expired, already consumed, or invalid."
@@ -63,406 +39,289 @@ index 3eaccd75..4996b0d1 100644
 +            title=title,
 +            detail=detail,
 +        )
+ 
+-        _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
+-        runner_id = uuid.uuid4()
++    _token_id, workspace_id, pool_slug = row[0], row[1], row[2]
++    runner_id = uuid.uuid4()
+ 
+-        # 2. Validate PKCS#10 CSR and sign leaf certificate
+-        try:
+-            cert_bundle = validate_and_sign_csr(
+-                body.csr_pem,
+-                workspace_id=workspace_id,
+-                pool_slug=pool_slug,
+-                runner_id=runner_id,
+-                key_material=key_material,
+-                ca_version=_resolve_runner_ca_version(request.app),
++    # 2. Validate PKCS#10 CSR and sign leaf certificate; burn token in an
++    # independent committed transaction if CSR validation fails so rollback cannot
++    # leave a single-use token reusable.
 +    try:
-+        token_bytes = raw_token.encode("ascii")
-+    except UnicodeEncodeError as exc:
-+        code = "ENROLLMENT_TOKEN_INVALID"
-+        title = "Enrollment Token Invalid"
-+        detail = "Enrollment token contains invalid non-ASCII characters."
-+        raise ProblemException(
-+            status=status.HTTP_401_UNAUTHORIZED,
-+            code=code,
-+            title=title,
-+            detail=detail,
-+        ) from exc
-+    token_sha256 = hashlib.sha256(token_bytes).digest()
- 
-     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
-     if session_factory is None:
-diff --git a/kanban/runners/pki.py b/kanban/runners/pki.py
-index 6f98ef85..9b0ed290 100644
---- a/kanban/runners/pki.py
-+++ b/kanban/runners/pki.py
-@@ -38,6 +38,8 @@ __all__ = [
- ]
- 
- _MIN_RSA_KEY_SIZE: Final[int] = 3072
-+_MAX_RSA_KEY_SIZE: Final[int] = 4096
-+_MAX_CSR_PEM_BYTES: Final[int] = 16_384
- _CERT_VALIDITY_DAYS: Final[int] = 30
- _CA_VALIDITY_DAYS: Final[int] = 3650
- _HEX_FINGERPRINT_LEN: Final[int] = 64
-@@ -241,29 +243,8 @@ def derive_runner_ca_pems(
-     return active_pem, None
- 
- 
--def validate_and_sign_csr(  # noqa: PLR0913
--    csr_pem: str | bytes,
--    workspace_id: uuid.UUID,
--    pool_slug: str,
--    runner_id: uuid.UUID,
--    key_material: KeyMaterial,
--    *,
--    ca_version: int = 1,
--) -> IssuedCertificate:
--    """Validate PKCS#10 CSR signature, key strength, and sign 30-day leaf certificate."""
--    csr_bytes = csr_pem.strip().encode("utf-8") if isinstance(csr_pem, str) else csr_pem
--
--    try:
--        csr = x509.load_pem_x509_csr(csr_bytes)
--    except Exception as exc:
--        msg = f"Failed to parse PKCS#10 CSR: {exc}"
--        raise _csr_err(msg) from exc
--
--    if not csr.is_signature_valid:
--        msg = "CSR cryptographic signature verification failed"
--        raise _csr_err(msg)
--
--    pubkey = csr.public_key()
-+def _validate_csr_public_key(pubkey: object) -> None:
-+    """Enforce allowed asymmetric key algorithm and key-size bounds for runner CSRs."""
-     if isinstance(pubkey, ec.EllipticCurvePublicKey):
-         if not isinstance(pubkey.curve, _ALLOWED_EC_CURVES):
-             msg = (
-@@ -271,16 +252,48 @@ def validate_and_sign_csr(  # noqa: PLR0913
-                 "Only NIST P-256, P-384, or P-521 are allowed."
-             )
-             raise _csr_err(msg)
--    elif isinstance(pubkey, ed25519.Ed25519PublicKey):
--        pass
--    elif isinstance(pubkey, rsa.RSAPublicKey):
-+        return
-+    if isinstance(pubkey, ed25519.Ed25519PublicKey):
-+        return
-+    if isinstance(pubkey, rsa.RSAPublicKey):
-         if pubkey.key_size < _MIN_RSA_KEY_SIZE:
-             msg = f"RSA key length {pubkey.key_size} is below mandatory 3072-bit minimum"
-             raise _csr_err(msg)
--    else:
--        msg = f"Unsupported asymmetric key algorithm {type(pubkey).__name__}"
-+        if pubkey.key_size > _MAX_RSA_KEY_SIZE:
-+            msg = f"RSA key length {pubkey.key_size} exceeds maximum 4096-bit limit"
-+            raise _csr_err(msg)
-+        return
-+    msg = f"Unsupported asymmetric key algorithm {type(pubkey).__name__}"
-+    raise _csr_err(msg)
-+
-+
-+def _parse_and_validate_csr(csr_pem: str | bytes) -> x509.CertificateSigningRequest:
-+    """Decode, bound-check, and cryptographically verify an untrusted PKCS#10 CSR."""
-+    try:
-+        csr_bytes = csr_pem.strip().encode("utf-8") if isinstance(csr_pem, str) else csr_pem
-+    except UnicodeEncodeError as exc:
-+        msg = f"CSR PEM contains invalid UTF-8 characters: {exc}"
-+        raise _csr_err(msg) from exc
-+
-+    if not csr_bytes or len(csr_bytes) > _MAX_CSR_PEM_BYTES:
-+        msg = (
-+            f"CSR PEM size ({len(csr_bytes)} bytes) exceeds allowed bounds "
-+            f"(1..{_MAX_CSR_PEM_BYTES})"
++        cert_bundle = validate_and_sign_csr(
++            body.csr_pem,
++            workspace_id=workspace_id,
++            pool_slug=pool_slug,
++            runner_id=runner_id,
++            key_material=key_material,
++            ca_version=_resolve_runner_ca_version(request.app),
 +        )
-         raise _csr_err(msg)
++    except CsrValidationError as exc:
++        async with session_factory.session(anon_ctx) as burn_session:
++            await burn_session.execute(
++                text("SELECT token_id FROM consume_runner_enrollment_token(:token_sha256)"),
++                {"token_sha256": token_sha256},
+             )
+-        except CsrValidationError as exc:
+-            title = "CSR Validation Failed"
+-            raise ProblemException(
+-                status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+-                code=exc.code,
+-                title=title,
+-                detail=exc.detail,
+-            ) from exc
+-
+-        # 3. Atomically consume token and register runner via guarded RPC
++        title = "CSR Validation Failed"
++        raise ProblemException(
++            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
++            code=exc.code,
++            title=title,
++            detail=exc.detail,
++        ) from exc
++
++    # 3. Atomically consume token and register runner via guarded RPC in a committed tx.
++    async with session_factory.session(anon_ctx) as enroll_session:
+         reg_stmt = text(
+             "SELECT runner_id, workspace_id, pool_slug "
+             "FROM enroll_remote_runner_with_id("
+@@ -517,7 +526,7 @@ async def enroll_remote_runner_endpoint(
+             ":client_cert_sha256, :cert_expires_at, :capabilities_json"
+             ")"
+         )
+-        reg_res = await session.execute(
++        reg_res = await enroll_session.execute(
+             reg_stmt,
+             {
+                 "token_sha256": token_sha256,
+@@ -528,13 +537,14 @@ async def enroll_remote_runner_endpoint(
+                 "capabilities_json": json.dumps(body.capabilities),
+             },
+         )
+-        if reg_res.first() is None:
+-            raise ProblemException(
+-                code="RUNNER_TOKEN_INVALID",
+-                status=401,
+-                title="Invalid Enrollment Token",
+-                detail="Enrollment token is invalid, expired, or already used.",
+-            )
++        reg_row = reg_res.first()
++    if reg_row is None:
++        raise ProblemException(
++            code="RUNNER_TOKEN_INVALID",
++            status=401,
++            title="Invalid Enrollment Token",
++            detail="Enrollment token is invalid, expired, or already used.",
++        )
  
-+    try:
-+        csr = x509.load_pem_x509_csr(csr_bytes)
-+    except Exception as exc:
-+        msg = f"Failed to parse PKCS#10 CSR: {exc}"
-+        raise _csr_err(msg) from exc
-+
-+    if not csr.is_signature_valid:
-+        msg = "CSR cryptographic signature verification failed"
-+        raise _csr_err(msg)
-+
-+    _validate_csr_public_key(csr.public_key())
-+
-     try:
-         bc_ext = csr.extensions.get_extension_for_oid(ExtensionOID.BASIC_CONSTRAINTS)
-         bc_val = bc_ext.value
-@@ -290,6 +303,22 @@ def validate_and_sign_csr(  # noqa: PLR0913
-     except x509.ExtensionNotFound:
-         pass
- 
-+    return csr
-+
-+
-+def validate_and_sign_csr(  # noqa: PLR0913
-+    csr_pem: str | bytes,
-+    workspace_id: uuid.UUID,
-+    pool_slug: str,
-+    runner_id: uuid.UUID,
-+    key_material: KeyMaterial,
-+    *,
-+    ca_version: int = 1,
-+) -> IssuedCertificate:
-+    """Validate PKCS#10 CSR signature, key strength, and sign 30-day leaf certificate."""
-+    csr = _parse_and_validate_csr(csr_pem)
-+    pubkey = csr.public_key()
-+
-     ca_cert, ca_private_key = derive_runner_ca(key_material, workspace_id, ca_version=ca_version)
- 
-     now = datetime.now(UTC)
+     return EnrollRunnerResponse(
+         runner_id=runner_id,
 diff --git a/kanban/tests/api/test_sec_runnr_012.py b/kanban/tests/api/test_sec_runnr_012.py
-new file mode 100644
-index 00000000..be631ca3
---- /dev/null
+index be631ca3..f6fc6fe6 100644
+--- a/kanban/tests/api/test_sec_runnr_012.py
 +++ b/kanban/tests/api/test_sec_runnr_012.py
-@@ -0,0 +1,259 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Feature security tests for KAN-800 / SEC-RUNNR-012 (Enrollment Bounds & DoS)."""
-+
-+from __future__ import annotations
-+
-+import uuid
-+from typing import TYPE_CHECKING
-+
-+import pytest
-+from cryptography import x509
-+from cryptography.hazmat.primitives import hashes, serialization
-+from cryptography.hazmat.primitives.asymmetric import ec, rsa
-+from cryptography.x509.oid import NameOID
-+from pydantic import ValidationError
-+
-+from kanban.api.v1.remote_runners import (
-+    _MAX_CAPABILITIES_BYTES,
-+    _MAX_CSR_PEM_CHARS,
-+    _MAX_ENROLL_TOKEN_CHARS,
-+    EnrollRunnerRequest,
-+)
-+from kanban.runners.pki import (
-+    _MAX_CSR_PEM_BYTES,
-+    _MAX_RSA_KEY_SIZE,
-+    _MIN_RSA_KEY_SIZE,
-+    CsrValidationError,
-+    validate_and_sign_csr,
-+)
-+from kanban.security.keys import KeyMaterial
-+from kanban.tests.api.test_sec_runnr_013 import _enroll_totp
-+
-+if TYPE_CHECKING:
-+    from collections.abc import Awaitable, Callable
-+
-+    import httpx
-+
-+    from kanban.tests.api.conftest import ApiEnv, SeededUser
-+
-+
-+@pytest.fixture(autouse=True)
-+def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
-+    monkeypatch.setenv("KANBAN_MASTER_KEK", "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE")
-+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI")
-+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", "Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M")
-+
-+
-+def _km() -> KeyMaterial:
-+    return KeyMaterial(
-+        master_kek=b"\x41" * 32,
-+        auth_pepper=b"\x42" * 32,
-+        session_hmac_key=b"\x43" * 32,
+@@ -199,6 +199,69 @@ async def test_sec_runnr_012_case_2_exploit_closure_non_ascii_oversized_and_rsa_
+     assert resp_rsa_4608.status_code == 422
+     assert resp_rsa_4608.json()["code"] == "CSR_INVALID"
+ 
++    replay_after_4608 = await api_env.client.post(
++        "/api/v1/agent-runners/enroll",
++        json={
++            "enrollment_token": mint.json()["enrollment_token"],
++            "csr_pem": valid_csr,
++            "hostname": "replay-after-4608",
++        },
 +    )
-+
-+
-+def _csr_for_key(
-+    key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
-+    cn: str = "runner-012",
-+) -> str:
-+    csr = (
-+        x509.CertificateSigningRequestBuilder()
-+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
-+        .sign(key, hashes.SHA256())
-+    )
-+    return csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
++    assert replay_after_4608.status_code == 401
++    assert replay_after_4608.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
 +
 +
 +@pytest.mark.committed_db
 +@pytest.mark.asyncio
-+async def test_sec_runnr_012_case_1_positive_4096_rsa_and_bounded_enrollment(
++async def test_sec_runnr_012_failed_csr_burns_single_use_token_irreversibly(
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    as_principal: Callable[..., httpx.AsyncClient],
 +) -> None:
-+    """Case 1: Authorized 4096-bit RSA & normal capabilities enroll with 201 and burn token."""
-+    admin = await make_user("rnr012-admin-1", workspace_role="WORKSPACE_ADMIN")
++    """Failed CSR validation burns the single-use enrollment token in an independent tx."""
++    admin = await make_user("rnr012-admin-burn", workspace_role="WORKSPACE_ADMIN")
 +    await _enroll_totp(api_env, admin.id)
-+    admin_client = as_principal(admin, aal_level=2)
-+    mint = await admin_client.post(
++    mint = await as_principal(admin, aal_level=2).post(
 +        "/api/v1/admin/agent-runners/enrollment-tokens",
-+        json={"pool_slug": "rnr012-pool", "ttl_seconds": 300},
++        json={"pool_slug": "rnr012-burn-pool", "ttl_seconds": 300},
 +    )
 +    assert mint.status_code == 201
 +    token = mint.json()["enrollment_token"]
 +
-+    rsa_4096 = rsa.generate_private_key(public_exponent=65537, key_size=_MAX_RSA_KEY_SIZE)
-+    csr_4096 = _csr_for_key(rsa_4096, cn="rsa-4096-ok")
++    ec_key = ec.generate_private_key(ec.SECP256R1())
++    ca_csr = (
++        x509.CertificateSigningRequestBuilder()
++        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fake-ca-012")]))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
++        .sign(ec_key, hashes.SHA256())
++        .public_bytes(serialization.Encoding.PEM)
++        .decode("ascii")
++    )
 +
 +    api_env.resolver.principal = None
-+    enroll = await api_env.client.post(
++    resp_bad = await api_env.client.post(
 +        "/api/v1/agent-runners/enroll",
 +        json={
 +            "enrollment_token": token,
-+            "csr_pem": csr_4096,
-+            "hostname": "rsa-4096-node",
-+            "capabilities": {"os": "linux", "arch": "x86_64", "slots": 4},
++            "csr_pem": ca_csr,
++            "hostname": "bad-ca-node",
 +        },
 +    )
-+    assert enroll.status_code == 201
-+    body = enroll.json()
-+    assert body["wss_url"] == "/api/v1/agent-runners/ws"
-+    assert "BEGIN CERTIFICATE" in body["client_cert_pem"]
++    assert resp_bad.status_code == 422
++    assert resp_bad.json()["code"] == "CSR_INVALID"
 +
-+    # Token is single-use and burned after successful enrollment
-+    replay = await api_env.client.post(
++    valid_csr = _csr_for_key(ec_key, cn="valid-replay-node")
++    resp_replay = await api_env.client.post(
 +        "/api/v1/agent-runners/enroll",
-+        json={"enrollment_token": token, "csr_pem": csr_4096, "hostname": "replay"},
++        json={
++            "enrollment_token": token,
++            "csr_pem": valid_csr,
++            "hostname": "valid-replay-node",
++        },
 +    )
-+    assert replay.status_code == 401
-+    assert replay.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
++    assert resp_replay.status_code == 401
++    assert resp_replay.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
 +
+ 
+ def test_sec_runnr_012_case_3_and_4_schema_and_csr_boundary_limits() -> None:
+     """Case 3 & 4: Exact Pydantic schema limits, NaN rejection, lone surrogates, and CSR size."""
+diff --git a/kanban/tests/runners/test_pki_and_enrollment.py b/kanban/tests/runners/test_pki_and_enrollment.py
+index 9a3c3ae4..46d52501 100644
+--- a/kanban/tests/runners/test_pki_and_enrollment.py
++++ b/kanban/tests/runners/test_pki_and_enrollment.py
+@@ -245,18 +245,22 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
+     admin = await make_user("runner-admin-2", workspace_role="WORKSPACE_ADMIN")
+     await _enroll_totp(api_env.seed, admin.id)
+ 
++    async def _mint(pool_slug: str, ttl_seconds: int = 300) -> tuple[uuid.UUID, str]:
++        admin_client = as_principal(admin, aal_level=2)
++        resp = await admin_client.post(
++            "/api/v1/admin/agent-runners/enrollment-tokens",
++            json={"pool_slug": pool_slug, "ttl_seconds": ttl_seconds},
++        )
++        assert resp.status_code == 201, resp.text
++        data = resp.json()
++        api_env.resolver.principal = None
++        return uuid.UUID(data["id"]), str(data["enrollment_token"])
 +
-+@pytest.mark.committed_db
-+@pytest.mark.asyncio
-+async def test_sec_runnr_012_case_2_exploit_closure_non_ascii_oversized_and_rsa_cap(
-+    api_env: ApiEnv,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Case 2: Reject non-ASCII/blank tokens (401), oversized fields (422), and RSA>4096 bits."""
-+    ec_key = ec.generate_private_key(ec.SECP256R1())
-+    valid_csr = _csr_for_key(ec_key)
-+
-+    api_env.resolver.principal = None
-+
-+    # 1. Non-ASCII and whitespace-only tokens fail cleanly with 401 (never 500 UnicodeEncodeError)
-+    for bad_token in ("kb_rnr_enroll_\u2603\u2764", "   \t\n  "):
-+        resp = await api_env.client.post(
+     # 1. Mint token and enroll once
+-    admin_client = as_principal(admin, aal_level=2)
+-    mint_resp = await admin_client.post(
+-        "/api/v1/admin/agent-runners/enrollment-tokens",
+-        json={"pool_slug": "pool-replay", "ttl_seconds": 300},
+-    )
+-    assert mint_resp.status_code == 201, mint_resp.text
+-    token = mint_resp.json()["enrollment_token"]
++    _, token = await _mint("pool-replay")
+     key1 = ec.generate_private_key(ec.SECP256R1())
+     csr1 = _generate_csr(key1, cn="node-1")
+ 
+-    api_env.resolver.principal = None
+     resp1 = await api_env.client.post(
+         "/api/v1/agent-runners/enroll",
+         json={"enrollment_token": token, "csr_pem": csr1, "hostname": "node-1"},
+@@ -272,15 +276,7 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
+     assert resp_replay.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
+ 
+     # 2. Expired token: mint token and force expires_at to the past
+-    admin_client = as_principal(admin, aal_level=2)
+-    mint_resp2 = await admin_client.post(
+-        "/api/v1/admin/agent-runners/enrollment-tokens",
+-        json={"pool_slug": "pool-expired", "ttl_seconds": 60},
+-    )
+-    assert mint_resp2.status_code == 201, mint_resp2.text
+-    token2_id = uuid.UUID(mint_resp2.json()["id"])
+-    token2 = mint_resp2.json()["enrollment_token"]
+-
++    token2_id, token2 = await _mint("pool-expired", ttl_seconds=60)
+     await api_env.seed.execute(
+         update(RemoteRunnerEnrollmentToken)
+         .where(RemoteRunnerEnrollmentToken.id == token2_id)
+@@ -288,7 +284,6 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
+     )
+     await api_env.seed.commit()
+ 
+-    api_env.resolver.principal = None
+     resp_expired = await api_env.client.post(
+         "/api/v1/agent-runners/enroll",
+         json={"enrollment_token": token2, "csr_pem": csr1, "hostname": "node-expired"},
+@@ -296,42 +291,29 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
+     assert resp_expired.status_code == 401
+     assert resp_expired.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
+ 
+-    # 3. CSR requesting basicConstraints CA:TRUE -> 422 CSR_INVALID
+-    admin_client = as_principal(admin, aal_level=2)
+-    mint_resp3 = await admin_client.post(
+-        "/api/v1/admin/agent-runners/enrollment-tokens",
+-        json={"pool_slug": "pool-bad-csr", "ttl_seconds": 300},
+-    )
+-    assert mint_resp3.status_code == 201, mint_resp3.text
+-    token3 = mint_resp3.json()["enrollment_token"]
+-    ca_csr = _generate_csr(key1, cn="fake-ca", is_ca=True)
+-
+-    api_env.resolver.principal = None
+-    resp_ca = await api_env.client.post(
+-        "/api/v1/agent-runners/enroll",
+-        json={"enrollment_token": token3, "csr_pem": ca_csr, "hostname": "fake-ca-node"},
+-    )
+-    assert resp_ca.status_code == 422
+-    assert resp_ca.json()["code"] == "CSR_INVALID"
+-
+-    # 4. Tampered CSR signature -> 422 CSR_INVALID
+-    tampered_csr = csr1.replace("A", "B", 10)
+-    resp_tampered = await api_env.client.post(
+-        "/api/v1/agent-runners/enroll",
+-        json={"enrollment_token": token3, "csr_pem": tampered_csr, "hostname": "tampered-node"},
+-    )
+-    assert resp_tampered.status_code == 422
+-    assert resp_tampered.json()["code"] == "CSR_INVALID"
+-
+-    # 5. Weak RSA key (< 3072, e.g. 2048) -> 422 CSR_INVALID
++    # 3-5. CA:TRUE, tampered CSR signature, and weak RSA key (< 3072) -> 422 CSR_INVALID
++    # Each failed CSR burns its single-use token irreversibly (SEC-RUNNR-012).
+     weak_rsa = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+-    weak_csr = _generate_csr(weak_rsa, cn="weak-rsa-node")
+-    resp_weak = await api_env.client.post(
+-        "/api/v1/agent-runners/enroll",
+-        json={"enrollment_token": token3, "csr_pem": weak_csr, "hostname": "weak-rsa-node"},
+-    )
+-    assert resp_weak.status_code == 422
+-    assert resp_weak.json()["code"] == "CSR_INVALID"
++    bad_csrs = [
++        ("fake-ca-node", _generate_csr(key1, cn="fake-ca", is_ca=True)),
++        ("tampered-node", csr1.replace("A", "B", 10)),
++        ("weak-rsa-node", _generate_csr(weak_rsa, cn="weak-rsa-node")),
++    ]
++    for hostname, bad_csr in bad_csrs:
++        _, bad_tok = await _mint("pool-bad-csr")
++        resp_bad = await api_env.client.post(
 +            "/api/v1/agent-runners/enroll",
-+            json={"enrollment_token": bad_token, "csr_pem": valid_csr, "hostname": "node-a"},
++            json={"enrollment_token": bad_tok, "csr_pem": bad_csr, "hostname": hostname},
 +        )
-+        assert resp.status_code == 401
-+        assert resp.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
++        assert resp_bad.status_code == 422
++        assert resp_bad.json()["code"] == "CSR_INVALID"
 +
-+    # 2. Oversized enrollment_token (>128), csr_pem (>16384), and capabilities (>16384B) -> 422
-+    resp_tok_big = await api_env.client.post(
-+        "/api/v1/agent-runners/enroll",
-+        json={
-+            "enrollment_token": "a" * (_MAX_ENROLL_TOKEN_CHARS + 1),
-+            "csr_pem": valid_csr,
-+            "hostname": "node-b",
-+        },
-+    )
-+    assert resp_tok_big.status_code == 422
-+
-+    resp_csr_big = await api_env.client.post(
-+        "/api/v1/agent-runners/enroll",
-+        json={
-+            "enrollment_token": "kb_rnr_enroll_abc",
-+            "csr_pem": "X" * (_MAX_CSR_PEM_CHARS + 1),
-+            "hostname": "node-c",
-+        },
-+    )
-+    assert resp_csr_big.status_code == 422
-+
-+    resp_caps_big = await api_env.client.post(
-+        "/api/v1/agent-runners/enroll",
-+        json={
-+            "enrollment_token": "kb_rnr_enroll_abc",
-+            "csr_pem": valid_csr,
-+            "hostname": "node-d",
-+            "capabilities": {"blob": "B" * (_MAX_CAPABILITIES_BYTES + 1)},
-+        },
-+    )
-+    assert resp_caps_big.status_code == 422
-+
-+    # 3. Direct unit checks: oversized RSA > 4096 bits, lone surrogate, and oversized CSR PEM
-+    rsa_4608 = rsa.generate_private_key(public_exponent=65537, key_size=4608)
-+    csr_4608 = _csr_for_key(rsa_4608, cn="rsa-too-big")
-+    with pytest.raises(CsrValidationError) as exc_rsa:
-+        validate_and_sign_csr(
-+            csr_4608,
-+            workspace_id=uuid.uuid4(),
-+            pool_slug="pool-a",
-+            runner_id=uuid.uuid4(),
-+            key_material=_km(),
++        resp_burned = await api_env.client.post(
++            "/api/v1/agent-runners/enroll",
++            json={"enrollment_token": bad_tok, "csr_pem": csr1, "hostname": f"{hostname}-replay"},
 +        )
-+    assert exc_rsa.value.code == "CSR_INVALID"
-+    assert str(_MAX_RSA_KEY_SIZE) in exc_rsa.value.detail
-+
-+    # Over endpoint limit with valid admin token returns 422 CSR_INVALID
-+    admin = await make_user("rnr012-admin-2", workspace_role="WORKSPACE_ADMIN")
-+    await _enroll_totp(api_env, admin.id)
-+    mint = await as_principal(admin, aal_level=2).post(
-+        "/api/v1/admin/agent-runners/enrollment-tokens",
-+        json={"pool_slug": "rnr012-rsa-pool", "ttl_seconds": 300},
-+    )
-+    assert mint.status_code == 201
-+    api_env.resolver.principal = None
-+    resp_rsa_4608 = await api_env.client.post(
-+        "/api/v1/agent-runners/enroll",
-+        json={
-+            "enrollment_token": mint.json()["enrollment_token"],
-+            "csr_pem": csr_4608,
-+            "hostname": "rsa-4608-node",
-+        },
-+    )
-+    assert resp_rsa_4608.status_code == 422
-+    assert resp_rsa_4608.json()["code"] == "CSR_INVALID"
-+
-+
-+def test_sec_runnr_012_case_3_and_4_schema_and_csr_boundary_limits() -> None:
-+    """Case 3 & 4: Exact Pydantic schema limits, NaN rejection, lone surrogates, and CSR size."""
-+    ec_key = ec.generate_private_key(ec.SECP256R1())
-+    valid_csr = _csr_for_key(ec_key)
-+
-+    # Exact max_length bounds succeed at schema validation level
-+    exact_caps = {"pad": "x" * (_MAX_CAPABILITIES_BYTES - len('{"pad":""}'))}
-+    req_ok = EnrollRunnerRequest(
-+        enrollment_token="t" * _MAX_ENROLL_TOKEN_CHARS,
-+        csr_pem=valid_csr,
-+        hostname="h" * 253,
-+        capabilities=exact_caps,
-+    )
-+    assert len(req_ok.enrollment_token) == _MAX_ENROLL_TOKEN_CHARS
-+
-+    sample_tok = "t" * 8
-+    # Exceeding capabilities serialized JSON by 1 byte fails ValidationError
-+    with pytest.raises(ValidationError):
-+        EnrollRunnerRequest(
-+            enrollment_token=sample_tok,
-+            csr_pem=valid_csr,
-+            hostname="host",
-+            capabilities={"pad": "x" * (_MAX_CAPABILITIES_BYTES - len('{"pad":""}') + 1)},
-+        )
-+
-+    # Non-JSON / NaN values inside capabilities fail ValidationError fail-closed
-+    with pytest.raises(ValidationError):
-+        EnrollRunnerRequest(
-+            enrollment_token=sample_tok,
-+            csr_pem=valid_csr,
-+            hostname="host",
-+            capabilities={"bad": float("nan")},
-+        )
-+
-+    # Direct pki CSR bounds: empty, lone surrogate, >16 KiB, and RSA <3072
-+    for bad_csr in ("", "-----BEGIN-----\ud800", "A" * (_MAX_CSR_PEM_BYTES + 1)):
-+        with pytest.raises(CsrValidationError) as exc_csr:
-+            validate_and_sign_csr(
-+                bad_csr,
-+                workspace_id=uuid.uuid4(),
-+                pool_slug="pool-a",
-+                runner_id=uuid.uuid4(),
-+                key_material=_km(),
-+            )
-+        assert exc_csr.value.code == "CSR_INVALID"
-+
-+    rsa_2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-+    with pytest.raises(CsrValidationError) as exc_small:
-+        validate_and_sign_csr(
-+            _csr_for_key(rsa_2048),
-+            workspace_id=uuid.uuid4(),
-+            pool_slug="pool-a",
-+            runner_id=uuid.uuid4(),
-+            key_material=_km(),
-+        )
-+    assert exc_small.value.code == "CSR_INVALID"
-+    assert str(_MIN_RSA_KEY_SIZE) in exc_small.value.detail
++        assert resp_burned.status_code == 401
++        assert resp_burned.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
+ 
+ 
+ @pytest.mark.asyncio

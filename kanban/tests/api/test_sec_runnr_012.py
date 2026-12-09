@@ -199,6 +199,69 @@ async def test_sec_runnr_012_case_2_exploit_closure_non_ascii_oversized_and_rsa_
     assert resp_rsa_4608.status_code == 422
     assert resp_rsa_4608.json()["code"] == "CSR_INVALID"
 
+    replay_after_4608 = await api_env.client.post(
+        "/api/v1/agent-runners/enroll",
+        json={
+            "enrollment_token": mint.json()["enrollment_token"],
+            "csr_pem": valid_csr,
+            "hostname": "replay-after-4608",
+        },
+    )
+    assert replay_after_4608.status_code == 401
+    assert replay_after_4608.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
+
+
+@pytest.mark.committed_db
+@pytest.mark.asyncio
+async def test_sec_runnr_012_failed_csr_burns_single_use_token_irreversibly(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Failed CSR validation burns the single-use enrollment token in an independent tx."""
+    admin = await make_user("rnr012-admin-burn", workspace_role="WORKSPACE_ADMIN")
+    await _enroll_totp(api_env, admin.id)
+    mint = await as_principal(admin, aal_level=2).post(
+        "/api/v1/admin/agent-runners/enrollment-tokens",
+        json={"pool_slug": "rnr012-burn-pool", "ttl_seconds": 300},
+    )
+    assert mint.status_code == 201
+    token = mint.json()["enrollment_token"]
+
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    ca_csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fake-ca-012")]))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ec_key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+        .decode("ascii")
+    )
+
+    api_env.resolver.principal = None
+    resp_bad = await api_env.client.post(
+        "/api/v1/agent-runners/enroll",
+        json={
+            "enrollment_token": token,
+            "csr_pem": ca_csr,
+            "hostname": "bad-ca-node",
+        },
+    )
+    assert resp_bad.status_code == 422
+    assert resp_bad.json()["code"] == "CSR_INVALID"
+
+    valid_csr = _csr_for_key(ec_key, cn="valid-replay-node")
+    resp_replay = await api_env.client.post(
+        "/api/v1/agent-runners/enroll",
+        json={
+            "enrollment_token": token,
+            "csr_pem": valid_csr,
+            "hostname": "valid-replay-node",
+        },
+    )
+    assert resp_replay.status_code == 401
+    assert resp_replay.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
+
 
 def test_sec_runnr_012_case_3_and_4_schema_and_csr_boundary_limits() -> None:
     """Case 3 & 4: Exact Pydantic schema limits, NaN rejection, lone surrogates, and CSR size."""

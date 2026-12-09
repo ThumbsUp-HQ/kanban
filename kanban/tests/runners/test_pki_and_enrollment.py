@@ -245,18 +245,22 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
     admin = await make_user("runner-admin-2", workspace_role="WORKSPACE_ADMIN")
     await _enroll_totp(api_env.seed, admin.id)
 
+    async def _mint(pool_slug: str, ttl_seconds: int = 300) -> tuple[uuid.UUID, str]:
+        admin_client = as_principal(admin, aal_level=2)
+        resp = await admin_client.post(
+            "/api/v1/admin/agent-runners/enrollment-tokens",
+            json={"pool_slug": pool_slug, "ttl_seconds": ttl_seconds},
+        )
+        assert resp.status_code == 201, resp.text
+        data = resp.json()
+        api_env.resolver.principal = None
+        return uuid.UUID(data["id"]), str(data["enrollment_token"])
+
     # 1. Mint token and enroll once
-    admin_client = as_principal(admin, aal_level=2)
-    mint_resp = await admin_client.post(
-        "/api/v1/admin/agent-runners/enrollment-tokens",
-        json={"pool_slug": "pool-replay", "ttl_seconds": 300},
-    )
-    assert mint_resp.status_code == 201, mint_resp.text
-    token = mint_resp.json()["enrollment_token"]
+    _, token = await _mint("pool-replay")
     key1 = ec.generate_private_key(ec.SECP256R1())
     csr1 = _generate_csr(key1, cn="node-1")
 
-    api_env.resolver.principal = None
     resp1 = await api_env.client.post(
         "/api/v1/agent-runners/enroll",
         json={"enrollment_token": token, "csr_pem": csr1, "hostname": "node-1"},
@@ -272,15 +276,7 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
     assert resp_replay.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
 
     # 2. Expired token: mint token and force expires_at to the past
-    admin_client = as_principal(admin, aal_level=2)
-    mint_resp2 = await admin_client.post(
-        "/api/v1/admin/agent-runners/enrollment-tokens",
-        json={"pool_slug": "pool-expired", "ttl_seconds": 60},
-    )
-    assert mint_resp2.status_code == 201, mint_resp2.text
-    token2_id = uuid.UUID(mint_resp2.json()["id"])
-    token2 = mint_resp2.json()["enrollment_token"]
-
+    token2_id, token2 = await _mint("pool-expired", ttl_seconds=60)
     await api_env.seed.execute(
         update(RemoteRunnerEnrollmentToken)
         .where(RemoteRunnerEnrollmentToken.id == token2_id)
@@ -288,7 +284,6 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
     )
     await api_env.seed.commit()
 
-    api_env.resolver.principal = None
     resp_expired = await api_env.client.post(
         "/api/v1/agent-runners/enroll",
         json={"enrollment_token": token2, "csr_pem": csr1, "hostname": "node-expired"},
@@ -296,42 +291,29 @@ async def test_case_2_security_single_use_expiry_and_bad_csr(
     assert resp_expired.status_code == 401
     assert resp_expired.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
 
-    # 3. CSR requesting basicConstraints CA:TRUE -> 422 CSR_INVALID
-    admin_client = as_principal(admin, aal_level=2)
-    mint_resp3 = await admin_client.post(
-        "/api/v1/admin/agent-runners/enrollment-tokens",
-        json={"pool_slug": "pool-bad-csr", "ttl_seconds": 300},
-    )
-    assert mint_resp3.status_code == 201, mint_resp3.text
-    token3 = mint_resp3.json()["enrollment_token"]
-    ca_csr = _generate_csr(key1, cn="fake-ca", is_ca=True)
-
-    api_env.resolver.principal = None
-    resp_ca = await api_env.client.post(
-        "/api/v1/agent-runners/enroll",
-        json={"enrollment_token": token3, "csr_pem": ca_csr, "hostname": "fake-ca-node"},
-    )
-    assert resp_ca.status_code == 422
-    assert resp_ca.json()["code"] == "CSR_INVALID"
-
-    # 4. Tampered CSR signature -> 422 CSR_INVALID
-    tampered_csr = csr1.replace("A", "B", 10)
-    resp_tampered = await api_env.client.post(
-        "/api/v1/agent-runners/enroll",
-        json={"enrollment_token": token3, "csr_pem": tampered_csr, "hostname": "tampered-node"},
-    )
-    assert resp_tampered.status_code == 422
-    assert resp_tampered.json()["code"] == "CSR_INVALID"
-
-    # 5. Weak RSA key (< 3072, e.g. 2048) -> 422 CSR_INVALID
+    # 3-5. CA:TRUE, tampered CSR signature, and weak RSA key (< 3072) -> 422 CSR_INVALID
+    # Each failed CSR burns its single-use token irreversibly (SEC-RUNNR-012).
     weak_rsa = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    weak_csr = _generate_csr(weak_rsa, cn="weak-rsa-node")
-    resp_weak = await api_env.client.post(
-        "/api/v1/agent-runners/enroll",
-        json={"enrollment_token": token3, "csr_pem": weak_csr, "hostname": "weak-rsa-node"},
-    )
-    assert resp_weak.status_code == 422
-    assert resp_weak.json()["code"] == "CSR_INVALID"
+    bad_csrs = [
+        ("fake-ca-node", _generate_csr(key1, cn="fake-ca", is_ca=True)),
+        ("tampered-node", csr1.replace("A", "B", 10)),
+        ("weak-rsa-node", _generate_csr(weak_rsa, cn="weak-rsa-node")),
+    ]
+    for hostname, bad_csr in bad_csrs:
+        _, bad_tok = await _mint("pool-bad-csr")
+        resp_bad = await api_env.client.post(
+            "/api/v1/agent-runners/enroll",
+            json={"enrollment_token": bad_tok, "csr_pem": bad_csr, "hostname": hostname},
+        )
+        assert resp_bad.status_code == 422
+        assert resp_bad.json()["code"] == "CSR_INVALID"
+
+        resp_burned = await api_env.client.post(
+            "/api/v1/agent-runners/enroll",
+            json={"enrollment_token": bad_tok, "csr_pem": csr1, "hostname": f"{hostname}-replay"},
+        )
+        assert resp_burned.status_code == 401
+        assert resp_burned.json()["code"] == "ENROLLMENT_TOKEN_INVALID"
 
 
 @pytest.mark.asyncio
