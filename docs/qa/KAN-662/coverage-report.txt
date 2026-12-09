@@ -1,49 +1,24 @@
-  ...nRuleCard.tsx |     100 |      100 |     100 |     100 |                   
-  ...tudioPage.tsx |     100 |    96.94 |     100 |     100 | 315-318,455,557   
-  api.ts           |     100 |      100 |     100 |     100 |                   
- ...res/workspaces |     100 |    95.29 |     100 |     100 |                   
-  ...paceModal.tsx |     100 |    95.29 |     100 |     100 | 100,181-186,360   
- ...ures/your-work |   99.17 |    96.42 |     100 |     100 |                   
-  YourWorkView.tsx |   99.17 |    96.42 |     100 |     100 | 63,115,157,340    
- src/hooks         |     100 |      100 |     100 |     100 |                   
-  ...ropDismiss.ts |     100 |      100 |     100 |     100 |                   
-  ...ickDismiss.ts |     100 |      100 |     100 |     100 |                   
- src/realtime      |     100 |      100 |     100 |     100 |                   
-  context.tsx      |     100 |      100 |     100 |     100 |                   
-  index.ts         |       0 |        0 |       0 |       0 |                   
- ...jects/settings |     100 |      100 |     100 |     100 |                   
-  ...om-fields.tsx |     100 |      100 |     100 |     100 |                   
- src/styles        |     100 |      100 |     100 |     100 |                   
-  breakpoints.ts   |     100 |      100 |     100 |     100 |                   
- src/test          |     100 |    80.76 |     100 |     100 |                   
-  ...dTabHelper.ts |     100 |    80.76 |     100 |     100 | 22,35,40-43,53    
- src/theme         |     100 |      100 |     100 |     100 |                   
-  ...eProvider.tsx |     100 |      100 |     100 |     100 |                   
- src/ui            |     100 |      100 |     100 |     100 |                   
-  ...edSection.tsx |     100 |      100 |     100 |     100 |                   
- src/utils         |   99.38 |       95 |     100 |   99.37 |                   
-  clipboard.ts     |     100 |      100 |     100 |     100 |                   
-  logger.ts        |     100 |      100 |     100 |     100 |                   
-  rovingTablist.ts |   95.45 |       75 |     100 |   95.45 | 36                
-  safeJson.ts      |     100 |      100 |     100 |     100 |                   
-  uuid.ts          |     100 |      100 |     100 |     100 |                   
+=== Targeted Coverage Run (storyMode.ts, App.tsx, useSessionGuard.ts, AuthContext.tsx, AppShell.tsx) ===
+Command: pnpm --dir kanban/web test:unit --run --coverage --coverage.include=src/config/storyMode.ts --coverage.include=src/App.tsx --coverage.include=src/features/auth/useSessionGuard.ts --coverage.include=src/features/auth/AuthContext.tsx --coverage.include=src/app/AppShell.tsx src/app/__tests__/SEC_WEBAUTH_003.test.tsx src/App.test.tsx src/features/auth/useSessionGuard.test.tsx src/features/auth/AuthContext.test.tsx src/app/AppShell.test.tsx
+
+ Test Files  5 passed (5)
+      Tests  57 passed (57)
+   Start at  19:26:29
+   Duration  3.56s (environment 34%, tests 32%, import 24%, transform 8%, worker 2%)
+
+ % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
-=== Full Frontend Suite with Coverage (routes.tsx, AppShell.tsx, App.tsx, storyMode.ts, useSessionGuard.ts, AuthContext.tsx) ===
-> vitest run --coverage -- --coverage.include=src/config/storyMode.ts --coverage.include=src/App.tsx --coverage.include=src/features/auth/useSessionGuard.ts --coverage.include=src/features/auth/AuthContext.tsx --coverage.include=src/app/AppShell.tsx --coverage.include=src/app/routes.tsx
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > renders WorkspaceHomeView with direct array response, opens modal, creates project, and renders subviews
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
-stderr | src/app/browserQaCoverageBooster.test.tsx > Browser QA Branch Coverage Booster > routes.tsx views & WorkspaceHomeView branches > covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory)
-     ✓ routes.tsx views & WorkspaceHomeView branches (5)
-     ✓ 5. routes.tsx views & helpers (2)
-All files          |   98.82 |    95.48 |   98.64 |   99.21 |                   
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    99.03 |     100 |     100 |                   
+ src               |     100 |      100 |     100 |     100 |                   
   App.tsx          |     100 |      100 |     100 |     100 |                   
-  AppShell.tsx     |   94.09 |    95.41 |   93.18 |    95.3 | 284,297-309       
-  routes.tsx       |   95.19 |     90.9 |   95.72 |   95.65 | ...2086,2199,2273 
+ src/app           |     100 |    98.85 |     100 |     100 |                   
+  AppShell.tsx     |     100 |    98.85 |     100 |     100 | 221,400           
+ src/config        |     100 |      100 |     100 |     100 |                   
   storyMode.ts     |     100 |      100 |     100 |     100 |                   
-  AuthContext.tsx  |     100 |    96.15 |     100 |     100 | 91                
-  ...ssionGuard.ts |     100 |    97.02 |     100 |     100 | 90,120,274        
-  context.tsx      |     100 |      100 |     100 |     100 |                   
+ src/features/auth |     100 |    99.21 |     100 |     100 |                   
+  AuthContext.tsx  |     100 |      100 |     100 |     100 |                   
+  ...ssionGuard.ts |     100 |       99 |     100 |     100 | 120               
+-------------------|---------|----------|---------|---------|-------------------
+EXIT_CODE: 0
