@@ -9,5 +9,5 @@ e10871c5b69db1b6e5b56b5749c9a28bcd7325f034d41af8d2e366a3473d6c5f  docs/qa/KAN-80
 16ed77237ed77ef6de60484efb2af178ccb894665a2d031eaf1209f2de932881  docs/qa/KAN-800/message-to-reality-checker.md
 e10871c5b69db1b6e5b56b5749c9a28bcd7325f034d41af8d2e366a3473d6c5f  docs/qa/KAN-800/static-gates.txt
 37296acaa713695745aee0963facd9c573553605788fca644ae8a518327fd471  docs/qa/KAN-800/unit-test-results.txt
-c967dd5237611b746f875bb0170ecdea3b37c37e265c917314872ba5c76fd8a8  docs/qa/KAN-800/api-specialist-review.md
-107a7e2af0093ca6631a278418744f6a60f0dce6eb12ca52aa1c3a23a92bef91  docs/qa/KAN-800/ui-specialist-review.md
+6a3d19224c8f0dc06dd8fb4c0d583f2d52811e68ab7015e60d5a4a4955b85941  docs/qa/KAN-800/api-specialist-review.md
+e3ad1dfbcd68d48d6875ebdc01cd49c8018ae68de75c019e72ad54fa4bd6b4e7  docs/qa/KAN-800/ui-specialist-review.md

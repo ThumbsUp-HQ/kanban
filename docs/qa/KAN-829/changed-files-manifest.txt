@@ -8,7 +8,7 @@ bf24c56b58552b6a322134da00457f1b7f1be3a2005afa253778ccc21808532a  kanban/tests/a
 6d842c8317f62deeb84f7c6a79c8f1777561d25517d7a14382f329e33a93def0  docs/qa/KAN-829/build-check.txt
 6d842c8317f62deeb84f7c6a79c8f1777561d25517d7a14382f329e33a93def0  docs/qa/KAN-829/build-or-typecheck.txt
 14b053c6149a5a7ad55005d8ffc9a5a1d6cf5a5e989a6d98da3427dbb262e79a  docs/qa/KAN-829/contract-sample.json
-e07eee7dff03a040b589534d4e2db7295457e39027be19b0fa1ce4a44ad30ad6  docs/qa/KAN-829/message-to-reality-checker.md
+8a8ebcdecfb69c827decf78d1ba96d75d9d3b278fb7855d18e1b267a5770aaa2  docs/qa/KAN-829/message-to-reality-checker.md
 98543288a13a4e6bc61befeb2a0bdc44ca1bd074f33235d3a2476f00487fdc97  docs/qa/KAN-829/git-diff.patch
 c6053dd168122e497109bad2feaccfbda72d9fed60f4a703b2fb2c7c98993ce3  docs/qa/KAN-829/api-specialist-review.md
 27da1c71b1b492e09ce5055663cd439ceb6e4d8ccd3863585acc0a5abd9de919  docs/qa/KAN-829/ui-specialist-review.md

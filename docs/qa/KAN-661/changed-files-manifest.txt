@@ -11,7 +11,7 @@ b50994c75e4f242168303aac3a86e6ffe92fd667e021465a8050988a0a94bba8  kanban/web/src
 482a8c4a22363ec7b87ed1a1b024f402270af66b8c764e731948361e569f017d  kanban/web/src/realtime/context.tsx
 9155e805ff62b1f1e7b0227b35c899c4854afd4cf38fa0edded4e9ecea76e587  docs/qa/KAN-661/api-specialist-review.md
 9fc386ebb53dd55fca78a19eb373fc93acf54357bbc00aefb36b9bb5bfe778df  docs/qa/KAN-661/ui-specialist-review.md
-3af638913a95f1a3821f560bca524070fce50d276064b68f842d677800ea5fe3  docs/qa/KAN-661/message-to-reality-checker.md
+5d2c8d45d394c2250166dbfe5ca3dbdffd714d09d87c11a62bae24313663ce1c  docs/qa/KAN-661/message-to-reality-checker.md
 a9ad2941799fdf3c5a9031a735f384721159b95bb11eafa936bba9e948172a6f  docs/qa/KAN-661/build-check.txt
 74eddd369f9a267bb97bd3bc3a67a2d9f64c493d3e3c7feafd0c2c6a743b6ab9  docs/qa/KAN-661/unit-test-results.txt
 c91fc684bacaf899656e495cd7a2715155f65e00faa14a74583dd6a703509153  docs/qa/KAN-661/git-diff.patch

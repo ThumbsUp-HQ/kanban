@@ -1,5 +1,16 @@
 # KAN-679 (SEC-MCP-003) Forensic Verification Orientation
 
+## Turn-1 Mandatory Primary Source Files (Read Directly via `repo_read_file`)
+
+| Primary Repository File | Role in `KAN-679` (`SEC-MCP-003`) |
+| :--- | :--- |
+| `mcp/auth.py` | Removes unchecked workload JWT fast-path in `McpAuthMiddleware.__call__`, enforces `_resolve_jwt_expected_origin` + `_validate_bearer_jwt`, and routes all Bearer JWTs through `/internal/v1/mcp/introspect` |
+| `kanban/oauth/jwt.py` | Enforces `require_issuer` and `require_audience` in `_validate_issuer_and_audience` and `verify_access_token` |
+| `kanban/security/mcp_keys.py` | Enforces issuer/origin/surface checks, blocks workload tokens on `admin`, requires valid UUID `jti`, and checks `check_oauth_token_status` JTI revocation in `introspect_subject_token` |
+| `mcp/tests/agent/test_sec_mcp_003.py` | Positive, exploit-closure (`jti_revoked`, `aud`, `iss`, `Host` spoofing, `admin` block), mode parity, and 20-way concurrency tests |
+| `mcp/tests/test_workload_jwt_auth.py` | Workload JWT introspection regression tests (7/7 passing) |
+| `mcp/tests/agent/test_sec_mcp_002.py` | Surface audience binding regression tests (5/5 passing) |
+
 ## Summary of Hardening Changes
 - **Defect Closed (`SEC-MCP-003` / `CWE-613`):** Eliminated the local workload JWT fast-path dispatch bypass in `McpAuthMiddleware.__call__` and closed the issuer, audience, surface, and JTI revocation bypasses across `mcp/auth.py`, `kanban/security/mcp_keys.py`, and `kanban/oauth/jwt.py`.
 - **Route All Workload & OAuth JWTs Through `/internal/v1/mcp/introspect`:**
@@ -12,7 +23,7 @@
   - `introspect_subject_token` (`kanban/security/mcp_keys.py:L713-L985`): Added optional `expected_issuer` and `expected_surface_url` parameters, enforced configured `*_PUBLIC_*` issuer and workload audience URL origin+surface checks, blocked workload tokens on non-(`agent`, `docs`) surfaces, rejected workload tokens lacking a valid UUID `jti` instead of skipping `check_oauth_token_status`, preserved non-UUID human project keys alongside UUID `allowed_project_ids`, and set `key_id=jti_uuid` for cache eviction.
 - **Test Harness Alignment:**
   - Updated `_dummy_transport` in `mcp/tests/test_workload_jwt_auth.py` and the mock introspection response in `mcp/tests/agent/test_sec_mcp_002.py:L426-L438` so valid workload JWT fixtures simulate `/internal/v1/mcp/introspect` rather than relying on the deleted fast-path bypass.
-- **Specialist Gate Note:** `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (not available directly in worker tool declarations). Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
+- **Specialist Gate Sign-Off:** Both `docs/qa/KAN-679/api-specialist-review.md` (`backend-architect`, `APPROVED`) and `docs/qa/KAN-679/ui-specialist-review.md` (`ui-designer`, `APPROVED`) are completed and committed. Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
 
 ## Requirement-to-Proof Mapping
 1. **Non-disruptive happy-path parity:** `mcp/tests/agent/test_sec_mcp_003.py::test_case_1_authorized_happy_path_non_regression`, `mcp/tests/test_workload_jwt_auth.py` (7/7), `mcp/tests/agent/test_sec_mcp_002.py` (5/5), and `kanban/tests/oauth/` + `test_workload_oidc_exchange.py` + `test_mcp_keys.py` + `test_mcp_scopable_keys.py` + `test_admin_mcp_keys_api.py` (141/141).

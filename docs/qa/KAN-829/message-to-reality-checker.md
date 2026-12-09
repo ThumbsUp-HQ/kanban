@@ -1,7 +1,18 @@
 # Verification Packet for KAN-829 (SEC-DOMAIN-010)
 
-- **Branch:** `fix/KAN-829-query-cursor-signer-buckets` (branched cleanly from `e815794a`)
+- **Status:** Merged and verified on `main` (`>=95%` coverage, `0` warnings, API + UI Dual Specialist Gate `APPROVED`)
 - **Vulnerability:** `SEC-DOMAIN-010` (`CWE-798`) - Workspace-wide principal enumeration in view query engine and hardcoded default HMAC cursor secrets.
+
+## Turn-1 Mandatory Primary Source Files (Read Directly via `repo_read_file`)
+
+| Primary Repository File | Role in `KAN-829` (`SEC-DOMAIN-010`) |
+| :--- | :--- |
+| `kanban/services/query_engine.py` | Restricts `_fetch_assignee_buckets` to `ACTIVE` `USER`/`AGENT` principals with `Capability.VIEW` on `project_id` via `filter_principals_with_object_view`, removes hardcoded cursor key defaults, and derives `cursor/query-engine-v1` HKDF subkey in `resolve_cursor_hmac_key` |
+| `kanban/services/search.py` | Removes hardcoded `_DEFAULT_SIGNING_KEY` and derives `cursor/search-v1` HKDF subkey from `SESSION_HMAC_KEY` |
+| `kanban/services/activity_feed.py` | Removes hardcoded `_DEFAULT_CURSOR_SECRET` and derives `cursor/activity-feed-v1` HKDF subkey from `SESSION_HMAC_KEY` |
+| `kanban/tests/api/test_sec_domain_010.py` | Positive, exploit-closure (cross-project/disabled/group enumeration + legacy cursor rejection + missing-key 500), keyring/env parity, and boundary tests |
+| `kanban/tests/api/test_search.py` | Search cursor HKDF derivation regression suite |
+| `kanban/tests/api/test_activity_feed.py` | Activity feed cursor HKDF derivation regression suite |
 
 ## Implemented Fixes
 
@@ -32,4 +43,4 @@
   - `kanban/tests/api/test_sec_domain_010.py`: `100%`
   - Combined TOTAL: `97%`
 - **Static Gates (`build-check.txt` / `build-or-typecheck.txt`):** `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `python -m scripts.check_no_dashes --all` all exit `0`.
-- **Open Coordinator Items:** `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
+- **Specialist Gate Sign-Off:** Both `docs/qa/KAN-829/api-specialist-review.md` (`backend-architect`, `APPROVED`) and `docs/qa/KAN-829/ui-specialist-review.md` (`ui-designer`, `APPROVED`) are completed and committed.

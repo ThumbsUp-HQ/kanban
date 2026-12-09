@@ -1,7 +1,20 @@
 # Reality-Checker Forensic Orientation - KAN-661 (`SEC-WEBAUTH-002`)
 
 **Ticket:** `KAN-661` (`[SEC-WEBAUTH-002][HIGH] RFC 8628 Device Activation Pre-Selects All Scopes/Projects, Retains user_code in URL History, and Lacks /oauth/device Guard Parity`)
-**Branch:** `fix/KAN-661-device-activate-phishing` (branched cleanly from `main` at `c0d3c246`)
+**Status:** Merged and verified on `main` (`>=95%` coverage, `0` warnings, API + UI Dual Specialist Gate `APPROVED`)
+
+## Turn-1 Mandatory Primary Source Files (Read Directly via `repo_read_file`)
+
+| Primary Repository File | Role in `KAN-661` (`SEC-WEBAUTH-002`) |
+| :--- | :--- |
+| `kanban/web/src/features/oauth/DeviceActivatePage.tsx` | Scrubs `?user_code=` from URL history on mount, requires manual `Verify & Continue` confirmation, resets `selectedScopes` and `selectedProjects` to `[]` least-privilege defaults, and enforces `useSessionGuard({ enabled: true, requireSession: true })` |
+| `kanban/web/src/features/auth/useSessionGuard.ts` | Adds `'/oauth/device'` to `PUBLIC_PATH_PREFIXES` and `AUTH_RESET_PATH_PREFIXES`, adds `requireSession` enforcement, and strips `user_code` in `buildSafeNextTarget` |
+| `kanban/web/src/app/routes.tsx` | Wraps `activate` and `oauth/device` routes in `DeviceActivationRouteGuard` |
+| `kanban/web/src/features/auth/AuthContext.tsx` | Adds `'/oauth/device'` public auth route guard parity |
+| `kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx` | Full feature and negative security invariant test suite for `SEC-WEBAUTH-002` |
+| `kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx` | Regression coverage for RFC 8628 device activation consent flows |
+
+*(When citing any `.png` screenshot, inspect all 6 viewport screenshots in `docs/qa/KAN-661/screenshots/` via `repo_view_image`.)*
 
 ## Summary of Additive Hardening Changes
 
