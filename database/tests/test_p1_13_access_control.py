@@ -465,9 +465,23 @@ async def test_05_cross_workspace_and_check_constraints(app_session: AsyncSessio
     assert "ACL_WORKSPACE_MISMATCH" in str(exc2.value)
     await sp2.rollback()
 
-    # 3. Invalid (scope_type='project', role='SERVER_ADMIN') raises 23514
+    # 3. Invalid (scope_type='project', role='WORKSPACE_ADMIN') raises 23514 CHECK violation,
+    #    and non-SERVER_ADMIN attempting role='SERVER_ADMIN' raises 42501 RLS violation (KAN-707)
     sp3 = await app_session.begin_nested()
     with pytest.raises(IntegrityError) as exc3:
+        await app_session.execute(
+            text(
+                "INSERT INTO role_bindings ("
+                "  workspace_id, principal_id, role, scope_type, project_id"
+                ") VALUES (:ws_id, :p_id, 'WORKSPACE_ADMIN', 'project', :proj_id)"
+            ),
+            {"ws_id": ws1, "p_id": user_ws1, "proj_id": proj_ws1},
+        )
+    assert _is_check_violation(exc3.value)
+    await sp3.rollback()
+
+    sp3b = await app_session.begin_nested()
+    with pytest.raises(ProgrammingError):
         await app_session.execute(
             text(
                 "INSERT INTO role_bindings ("
@@ -476,8 +490,7 @@ async def test_05_cross_workspace_and_check_constraints(app_session: AsyncSessio
             ),
             {"ws_id": ws1, "p_id": user_ws1, "proj_id": proj_ws1},
         )
-    assert _is_check_violation(exc3.value)
-    await sp3.rollback()
+    await sp3b.rollback()
 
     # 4. capability_mask = 0 raises 23514
     sp4 = await app_session.begin_nested()
