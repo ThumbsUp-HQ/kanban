@@ -277,6 +277,7 @@ async def test_daemon_full_pop_handshake_flow(tmp_path: Path) -> None:
         cert_path=cert_path,
         key_path=key_path,
         ca_cert_path=ca_path,
+        tls_ca_cert_path=ca_path,
         runner_id=runner_id,
         heartbeat_interval_s=60.0,
     )

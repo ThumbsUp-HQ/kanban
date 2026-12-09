@@ -701,6 +701,7 @@ async def _run_remote_loopback(
             client_cert_path=client_cert_path,
             client_key_path=client_key_path,
             ca_cert_path=ca_cert_path,
+            tls_ca_cert_path=ca_cert_path,
             repo_mounts=mounts,
         )
 

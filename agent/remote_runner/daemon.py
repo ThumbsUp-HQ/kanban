@@ -21,6 +21,7 @@ import websockets
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.x509.oid import NameOID
 
 from agent.remote_runner.config import (
     RunnerConfig,
@@ -41,6 +42,7 @@ from kanban.runners.hub import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 __all__ = [
     "CLOSE_CODE_REVOKED",
@@ -57,6 +59,20 @@ EXIT_CODE_REVOKED: Final[int] = 78
 
 MIN_BACKOFF_S: Final[float] = 1.0
 MAX_BACKOFF_S: Final[float] = 60.0
+
+
+def _is_workspace_runner_client_ca(cert_path: Path) -> bool:
+    """Return True if cert_path contains a Kanban Workspace Runner Client-Auth CA cert."""
+    try:
+        certs = x509.load_pem_x509_certificates(cert_path.read_bytes())
+    except ValueError:
+        return False
+    for cert in certs:
+        for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
+            cn = str(attr.value)
+            if cn.startswith("👍kanban Runner CA ") or cn == "Workspace Client CA":
+                return True
+    return False
 
 
 class RunnerRevokedError(Exception):
@@ -127,14 +143,22 @@ class RunnerDaemon:
             if not tls_ca_path.is_file():
                 msg = f"Server TLS CA certificate file not found: {tls_ca_path}"
                 raise FileNotFoundError(msg)
+            if _is_workspace_runner_client_ca(tls_ca_path):
+                msg = (
+                    "CA_ROLE_CONFUSION: Per-workspace client-auth CA cannot be used as "
+                    "server TLS verification CA"
+                )
+                raise ValueError(msg)
             ctx.load_verify_locations(cafile=str(tls_ca_path))
         elif self.config.tls_use_system_ca:
             ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
         else:
-            if ca_path is None or not ca_path.is_file():
-                msg = f"CA certificate file not found: {ca_path}"
-                raise FileNotFoundError(msg)
-            ctx.load_verify_locations(cafile=str(ca_path))
+            msg = (
+                "CA_ROLE_CONFUSION: Server TLS verification requires explicit "
+                "tls_ca_cert_path (--ca-cert) or tls_use_system_ca=True; "
+                "workspace ca_cert_path cannot be used to verify server TLS"
+            )
+            raise ValueError(msg)
 
         ctx.load_cert_chain(
             certfile=str(cert_path),

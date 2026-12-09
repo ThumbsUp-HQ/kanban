@@ -285,6 +285,7 @@ def test_sec_runnr_006_cleartext_server_url_rejected(
         client_cert_path=cert_file,
         client_key_path=key_file,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
     tampered = valid_cfg.model_copy(update={"server_url": bad_server_url})
     with pytest.raises(ValueError, match="https://"):
@@ -342,6 +343,7 @@ async def test_sec_runnr_006_cleartext_ws_and_missing_tls_files_fail_closed(
         client_cert_path=cert_file,
         client_key_path=key_file,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
     tampered_wss = valid_cfg.model_copy(update={"wss_url": "ws://kanban.internal/ws"})
     with pytest.raises(ValueError, match="wss://"):
@@ -413,7 +415,7 @@ async def test_sec_runnr_006_cleartext_ws_and_missing_tls_files_fail_closed(
 
 
 def test_sec_runnr_006_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
-    """System-CA, explicit tls_ca_cert_path, legacy ca_cert_path & offline fixtures work cleanly."""
+    """System-CA, explicit tls_ca_cert_path, loopback single-CA & offline fixtures work."""
     ca_pem, cert_pem, key_pem = _make_ca_and_leaf(
         ca_cn="Compat CA",
         leaf_cn="runner-compat",
@@ -449,6 +451,17 @@ def test_sec_runnr_006_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
     )
     assert RunnerDaemon(cfg_tls).build_ssl_context().verify_mode == ssl.CERT_REQUIRED
 
+    # Explicit single-CA loopback fixture (non-workspace CN) succeeds when tls_ca_cert_path is set
+    cfg_loopback = RunnerConfig(
+        server_url="https://127.0.0.1:8443",
+        pool_slug="compat-pool",
+        client_cert_path=cert_file,
+        client_key_path=key_file,
+        ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
+    )
+    assert RunnerDaemon(cfg_loopback).build_ssl_context().verify_mode == ssl.CERT_REQUIRED
+
     # Offline FixtureCLIRunner & FixtureLLMProvider remain deterministic
     cli_fixture = FixtureCLIRunner(
         _REPO_ROOT / "tests" / "fixtures" / "ai" / "cli_agy_approve.yaml"
@@ -458,6 +471,157 @@ def test_sec_runnr_006_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
     )
     assert cli_fixture is not None
     assert llm_fixture is not None
+
+
+@pytest.mark.asyncio
+async def test_sec_runnr_006_rejects_workspace_ca_fallback_for_server_tls(
+    tmp_path: Path,
+) -> None:
+    """Workspace client-auth CA must never be used or accepted for server TLS verification."""
+    ws_id = uuid.uuid4()
+    ws_ca_pem, cli_cert_pem, cli_key_pem = _make_ca_and_leaf(
+        ca_cn=f"👍kanban Runner CA {ws_id}",
+        leaf_cn="runner-ws",
+        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
+    )
+    ws_alias_ca_pem, _, _ = _make_ca_and_leaf(
+        ca_cn="Workspace Client CA",
+        leaf_cn="runner-alias",
+        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
+    )
+    generic_ca_pem, _, _ = _make_ca_and_leaf(
+        ca_cn="Test CA",
+        leaf_cn="runner-generic",
+        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
+    )
+
+    cert_file = tmp_path / "client.crt"
+    cert_file.write_text(cli_cert_pem, encoding="utf-8")
+    key_file = tmp_path / "client.key"
+    key_file.write_bytes(cli_key_pem)
+    key_file.chmod(0o600)
+
+    ws_ca_file = tmp_path / "ws-ca.pem"
+    ws_ca_file.write_text(ws_ca_pem, encoding="utf-8")
+    ws_alias_ca_file = tmp_path / "ws-alias-ca.pem"
+    ws_alias_ca_file.write_text(ws_alias_ca_pem, encoding="utf-8")
+    generic_ca_file = tmp_path / "generic-ca.pem"
+    generic_ca_file.write_text(generic_ca_pem, encoding="utf-8")
+
+    sleeps: list[float] = []
+
+    async def _no_sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    # 1. ca_cert_path-only config (tls_ca_cert_path=None, tls_use_system_ca=False) fails closed
+    for candidate_ca in (ws_ca_file, ws_alias_ca_file, generic_ca_file):
+        cfg_fallback = RunnerConfig(
+            server_url="https://kanban.internal",
+            pool_slug="ws-fallback-blocked",
+            client_cert_path=cert_file,
+            client_key_path=key_file,
+            ca_cert_path=candidate_ca,
+        )
+        daemon = RunnerDaemon(cfg_fallback, sleep_func=_no_sleep)
+        with pytest.raises(ValueError, match="CA_ROLE_CONFUSION"):
+            daemon.build_ssl_context()
+        with pytest.raises(ValueError, match="CA_ROLE_CONFUSION"):
+            await daemon.run_forever()
+    assert sleeps == []
+
+    # 2. Explicitly passing a Kanban Workspace Runner Client-Auth CA as tls_ca_cert_path fails
+    for ws_ca in (ws_ca_file, ws_alias_ca_file):
+        for configured_ca_path in (ws_ca, None):
+            cfg_confused = RunnerConfig(
+                server_url="https://kanban.internal",
+                pool_slug="ws-explicit-confused",
+                client_cert_path=cert_file,
+                client_key_path=key_file,
+                ca_cert_path=configured_ca_path,
+                tls_ca_cert_path=ws_ca,
+            )
+            with pytest.raises(ValueError, match="CA_ROLE_CONFUSION"):
+                RunnerDaemon(cfg_confused).build_ssl_context()
+
+
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_sec_runnr_006_malformed_tls_ca_and_cross_ca_handshake_rejected(
+    tmp_path: Path,
+) -> None:
+    """Malformed server CA fails closed and separated ingress CA rejects workspace-signed server."""
+    ws_id = uuid.uuid4()
+    ws_ca_pem, cli_cert_pem, cli_key_pem = _make_ca_and_leaf(
+        ca_cn=f"👍kanban Runner CA {ws_id}",
+        leaf_cn="runner-ws",
+        eku=ExtendedKeyUsageOID.CLIENT_AUTH,
+    )
+    srv_ca_pem, _, _ = _make_ca_and_leaf(
+        ca_cn="Ingress Server CA",
+        leaf_cn="localhost",
+        san_localhost=True,
+        eku=ExtendedKeyUsageOID.SERVER_AUTH,
+    )
+    _, bogus_srv_cert_pem, bogus_srv_key_pem = _make_ca_and_leaf(
+        ca_cn=f"👍kanban Runner CA {ws_id}",
+        leaf_cn="localhost",
+        san_localhost=True,
+        eku=ExtendedKeyUsageOID.SERVER_AUTH,
+    )
+
+    cert_file = tmp_path / "client.crt"
+    cert_file.write_text(cli_cert_pem, encoding="utf-8")
+    key_file = tmp_path / "client.key"
+    key_file.write_bytes(cli_key_pem)
+    key_file.chmod(0o600)
+    ws_ca_file = tmp_path / "ws-ca.pem"
+    ws_ca_file.write_text(ws_ca_pem, encoding="utf-8")
+    srv_ca_file = tmp_path / "ingress-ca.pem"
+    srv_ca_file.write_text(srv_ca_pem, encoding="utf-8")
+    malformed_ca_file = tmp_path / "malformed-ca.pem"
+    malformed_ca_file.write_text("not-a-valid-pem", encoding="utf-8")
+
+    cfg_malformed = RunnerConfig(
+        server_url="https://kanban.internal",
+        pool_slug="malformed-tls-ca",
+        client_cert_path=cert_file,
+        client_key_path=key_file,
+        ca_cert_path=ws_ca_file,
+        tls_ca_cert_path=malformed_ca_file,
+    )
+    with pytest.raises(ssl.SSLError):
+        RunnerDaemon(cfg_malformed).build_ssl_context()
+
+    bogus_srv_cert_file = tmp_path / "bogus-srv.crt"
+    bogus_srv_cert_file.write_text(bogus_srv_cert_pem, encoding="utf-8")
+    bogus_srv_key_file = tmp_path / "bogus-srv.key"
+    bogus_srv_key_file.write_bytes(bogus_srv_key_pem)
+
+    server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.minimum_version = ssl.TLSVersion.TLSv1_3
+    server_ssl.verify_mode = ssl.CERT_REQUIRED
+    server_ssl.load_cert_chain(certfile=str(bogus_srv_cert_file), keyfile=str(bogus_srv_key_file))
+    server_ssl.load_verify_locations(cafile=str(ws_ca_file))
+
+    cfg_separated = RunnerConfig(
+        server_url="https://127.0.0.1:8443",
+        pool_slug="separated-pool",
+        client_cert_path=cert_file,
+        client_key_path=key_file,
+        ca_cert_path=ws_ca_file,
+        tls_ca_cert_path=srv_ca_file,
+    )
+    client_ssl = RunnerDaemon(cfg_separated).build_ssl_context()
+
+    server = await websockets.serve(lambda ws: ws.close(), "127.0.0.1", 0, ssl=server_ssl)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        with pytest.raises(ssl.SSLCertVerificationError):
+            async with websockets.connect(f"wss://127.0.0.1:{port}", ssl=client_ssl):
+                pass
+    finally:
+        server.close()
+        await server.wait_closed()
 
 
 @pytest.mark.asyncio
@@ -489,6 +653,7 @@ async def test_sec_runnr_006_run_forever_fail_fast_and_concurrent_ssl_build(
         client_cert_path=cert_file,
         client_key_path=key_file,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
     daemon_bad_ws = RunnerDaemon(
         cfg.model_copy(update={"wss_url": "ws://kanban.internal/ws"}),
@@ -504,6 +669,14 @@ async def test_sec_runnr_006_run_forever_fail_fast_and_concurrent_ssl_build(
     )
     with pytest.raises(FileNotFoundError):
         await daemon_missing_ca.run_forever()
+    assert sleeps == []
+
+    daemon_missing_tls_ca = RunnerDaemon(
+        cfg.model_copy(update={"tls_ca_cert_path": tmp_path / "deleted-tls.pem"}),
+        sleep_func=_no_sleep,
+    )
+    with pytest.raises(FileNotFoundError):
+        await daemon_missing_tls_ca.run_forever()
     assert sleeps == []
 
     # Concurrent SSLContext builds across valid configs succeed cleanly

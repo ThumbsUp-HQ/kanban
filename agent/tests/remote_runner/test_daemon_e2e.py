@@ -239,6 +239,7 @@ async def test_daemon_e2e_mtls_loopback_and_dispatch(tmp_path: Path) -> None:
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
         runner_id=runner_id,
         repo_mounts={"test-repo": bare_dir},
         heartbeat_interval_s=1.0,
@@ -378,6 +379,7 @@ async def test_daemon_tls12_server_rejected(tmp_path: Path) -> None:
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
     daemon = RunnerDaemon(cfg)
 
@@ -426,6 +428,7 @@ async def test_daemon_server_revocation_4003_halts_with_exit_code_78(tmp_path: P
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
     daemon = RunnerDaemon(cfg)
 
@@ -498,6 +501,7 @@ async def test_daemon_job_cancel_under_250ms(tmp_path: Path) -> None:
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
 
     class LongRunningHarness:
@@ -538,6 +542,7 @@ async def test_daemon_transient_disconnect_and_backoff(tmp_path: Path) -> None:
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
 
     backoff_sleeps: list[float] = []
@@ -605,6 +610,7 @@ def test_daemon_ssl_context_variations(tmp_path: Path) -> None:
         client_cert_path=tmp_path / "missing_client.crt",
         client_key_path=key_file,
         ca_cert_path=tmp_path / "missing_ca.crt",
+        tls_ca_cert_path=tmp_path / "missing_ca.crt",
     )
     daemon_no_cert = RunnerDaemon(cfg_no_cert)
     with pytest.raises(FileNotFoundError):
@@ -668,6 +674,7 @@ async def test_daemon_internal_branches(tmp_path: Path) -> None:
         client_cert_path=client_crt,
         client_key_path=client_key,
         ca_cert_path=ca_file,
+        tls_ca_cert_path=ca_file,
     )
 
     class FastHarness:
