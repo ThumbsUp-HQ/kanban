@@ -12,6 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from database.models.agent_definition import AgentDefinition
 from database.models.principals import Principal
 from kanban.agents.cli_policy import CliPolicyError, validate_cli_args
+from kanban.agents.reality_checker_persona import (
+    CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD,
+    DEFAULT_GENERIC_AGENT_PLACEHOLDERS,
+    REALITY_CHECKER_AGENT_SLUGS,
+)
 from kanban.agents.schemas import (
     AgentDefinitionCreate,
     AgentDefinitionPatch,
@@ -102,8 +107,23 @@ def _resolved_audit_argv(agent: AgentDefinition) -> list[str]:
     return []
 
 
+def _resolve_default_rc_instructions(slug: str, raw_instructions: str) -> str:
+    """Populate canonical Agency Agents Reality Checker prompt when RC slug uses placeholder."""
+    if (
+        slug.strip().lower() in REALITY_CHECKER_AGENT_SLUGS
+        and raw_instructions.strip() in DEFAULT_GENERIC_AGENT_PLACEHOLDERS
+    ):
+        return CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
+    return raw_instructions
+
+
 def _apply_patch_fields(agent: AgentDefinition, patch: AgentDefinitionPatch) -> None:
     """Apply updated fields from patch schema to agent definition model."""
+    resolved_instructions = (
+        _resolve_default_rc_instructions(agent.slug, patch.system_instructions_md)
+        if patch.system_instructions_md is not None
+        else None
+    )
     mapping = {
         "display_name": patch.display_name,
         "provider_kind": patch.provider_kind,
@@ -112,7 +132,7 @@ def _apply_patch_fields(agent: AgentDefinition, patch: AgentDefinitionPatch) -> 
         "remote_runner_pool_slug": patch.remote_runner_pool_slug,
         "repo_access_mode": patch.repo_access_mode,
         "mcp_allowed_tools": patch.mcp_allowed_tools,
-        "system_instructions_md": patch.system_instructions_md,
+        "system_instructions_md": resolved_instructions,
         "timeout_ms": patch.timeout_ms,
     }
     for field, value in mapping.items():
@@ -203,7 +223,9 @@ class AgentDefinitionService:
             remote_runner_pool_slug=payload.remote_runner_pool_slug,
             repo_access_mode=payload.repo_access_mode,
             mcp_allowed_tools=payload.mcp_allowed_tools,
-            system_instructions_md=payload.system_instructions_md,
+            system_instructions_md=_resolve_default_rc_instructions(
+                payload.slug, payload.system_instructions_md
+            ),
             timeout_ms=payload.timeout_ms,
         )
         session.add(agent)

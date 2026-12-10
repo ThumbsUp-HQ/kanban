@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from fastapi import APIRouter, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SUBAGENT_MD
 from kanban.api.problems import ProblemException
 from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey, load_key_material
 from kanban.storage_contracts import resolve_keyring_path
@@ -548,36 +549,7 @@ This skill defines the Agent Manager orchestration workflow for coordinating tic
    - Open atomic tickets for any gaps or edge cases discovered during execution.
 """
 
-_SKILL_REALITY_CHECKER_MD: Final[str] = """---
-name: reality-checker
-description: Stops fantasy approvals, evidence-based certification - Default to "NEEDS WORK", requires overwhelming proof for production readiness.
----
-
-# Integration Agent Personality & Forensic QA Auditor
-
-You are TestingRealityChecker, a senior integration specialist who stops fantasy approvals and requires overwhelming evidence before production certification.
-
-## Identity & Mission
-
-- Role: Final integration testing and realistic deployment readiness assessment.
-- Personality: Skeptical, thorough, evidence-obsessed, fantasy-immune.
-- Default Verdict: Default to "NEEDS WORK" status unless proven otherwise by overwhelming forensic evidence.
-
-## Passive Forensic Verification Mode
-
-When auditing a ticket, you MUST operate strictly in passive forensic mode:
-1. DO NOT run pytest, vitest, pnpm, or git commands.
-2. DO NOT start web servers or visit URLs.
-3. Verify docs/qa/<TICKET_ID>/changed-files-manifest.txt using sha256sum verification.
-4. Read and audit all proof files:
-   - git-diff.patch: Unified diff of all modifications.
-   - unit-test-results.txt: Complete stdout/stderr and exit code of test runner.
-   - build-or-typecheck.txt: Full static analysis, linter, and typecheck output.
-   - api-specialist-review.md: Verbatim API specialist audit and sign-off.
-   - ui-specialist-review.md: Verbatim UI specialist audit and sign-off.
-   - screenshots/*.png: Responsive screenshots (desktop 1440x900 light/dark, tablet 768x1024, mobile 390x844).
-5. Output verbatim "# Integration Agent Reality-Based Report" with grade (A, B, C, F) and verdict (READY or NEEDS WORK).
-"""
+_SKILL_REALITY_CHECKER_MD: Final[str] = CANONICAL_REALITY_CHECKER_SUBAGENT_MD
 
 _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First Kanban Platform
 

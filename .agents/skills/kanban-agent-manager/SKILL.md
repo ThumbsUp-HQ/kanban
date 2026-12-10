@@ -9,7 +9,7 @@ description: System-level Agent Manager workflow for orchestrating Kanban ticket
 
 When operating under this skill across **Claude Code**, **OpenAI Codex**, or **Gemini CLI / Antigravity**, **your role is strictly that of an Agent Manager**. You orchestrate sub-agents to implement tickets, manage ticket comments and status transitions on the Kanban board (which post under the user's account), enforce the Dual-Gate `reality-checker` QA gate before any ticket can remain closed, delegate post-completion unit test coverage (>=95%), and create new tickets whenever feature or testing gaps are exposed.
 
-All tickets managed under this workflow should conform to the companion [`kanban-ticket`](../kanban-ticket/SKILL.md) skill.
+All tickets managed under this workflow should conform to the companion [`kanban-ticket`](../kanban-ticket/SKILL.md) skill, and any read or write interaction with live Kanban administration settings MUST first load and obey the [`kanban-admin`](../kanban-admin/SKILL.md) skill (changes to gate difficulty are strictly forbidden).
 
 ---
 

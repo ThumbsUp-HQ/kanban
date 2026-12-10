@@ -50,7 +50,9 @@ def test_load_reality_checker_prompt_fallback(tmp_path: Path) -> None:
 
     mp.setattr(Path, "exists", _mock_exists)
     prompt = aud.load_reality_checker_system_prompt(tmp_path)
-    assert "Reality-Checker Integration Agent" in prompt
+    assert "# Integration Agent Personality" in prompt
+    assert "You are **TestingRealityChecker**" in prompt
+    assert "name: reality-checker" not in prompt
     mp.undo()
 
 

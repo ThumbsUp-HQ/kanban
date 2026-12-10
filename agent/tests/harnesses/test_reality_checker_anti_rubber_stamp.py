@@ -6,25 +6,34 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 from agent.context.transition_context import RepoContext, build_transition_context
 from agent.context.verdict import parse_verdict_output
 from agent.harnesses.in_app_sdk import (
+    HARDENED_RC_GATE_PREAMBLE,
     InAppSdkHarness,
     StrictRcVerdictSchema,
     ToolCallTrace,
+    _build_system_prompt_and_strip_meta,
     _evaluate_rc_evidence_gate,
     _normalize_repo_path_ref,
     load_reality_checker_guidance,
 )
 from agent.providers.base import ChatMessage, ChatToolCall, ChatTurnRequest, ChatTurnResponse
 from agent.providers.schema_utils import clean_ollama_schema
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from agent.qa_validator.auditor import load_reality_checker_system_prompt
+from kanban.agents.reality_checker_persona import (
+    AGENCY_REALITY_CHECKER_VERBATIM_MD,
+    CANONICAL_REALITY_CHECKER_SUBAGENT_MD,
+    CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD,
+    strip_yaml_frontmatter,
+)
+from kanban.ops.llms_txt import _SKILL_REALITY_CHECKER_MD
 
 
 def _create_bare_repo(tmp_path: Path, files: dict[str, str | bytes]) -> tuple[Path, str]:
@@ -215,6 +224,99 @@ def test_evaluate_rc_evidence_gate_rejects_every_rubber_stamp_pattern() -> None:
         ok_traces,
     )
     assert any("INV-RC-SUBSTANCE-01" in v for v in v_terse)
+
+    # 10. Security terms like fail-closed / fail-safe / missing header rejected in passing checks
+    assert (
+        _evaluate_rc_evidence_gate(
+            _valid_rc_parsed(
+                dod_checks=[
+                    (
+                        "DoD 1: Enforces fail-closed and fail-safe auth boundary "
+                        "on missing header -> PASS"
+                    )
+                ]
+            ),
+            ok_traces,
+        )
+        == []
+    )
+    v_status_missing = _evaluate_rc_evidence_gate(
+        _valid_rc_parsed(dod_checks=["DoD 2: Negative exploit test -> MISSING"]),
+        ok_traces,
+    )
+    assert any("INV-RC-DOD-01" in v for v in v_status_missing)
+
+
+def test_verbatim_agency_agents_reality_checker_parity_everywhere() -> None:
+    """Enforce single-source verbatim Agency Agents Reality Checker parity across all surfaces."""
+    repo_root = Path(__file__).resolve().parents[3]
+
+    # 1. Core upstream Agency Agents identity & anti-fantasy triggers intact verbatim
+    assert AGENCY_REALITY_CHECKER_VERBATIM_MD.startswith("# Integration Agent Personality\n")
+    assert "You are **TestingRealityChecker**" in AGENCY_REALITY_CHECKER_VERBATIM_MD
+    assert 'Any claim of "zero issues found" from previous agents' in (
+        AGENCY_REALITY_CHECKER_VERBATIM_MD
+    )
+    assert (
+        "First implementations typically need 2-3 revision cycles - treat a first pass as "
+        "automatically incomplete"
+    ) in AGENCY_REALITY_CHECKER_VERBATIM_MD
+
+    # 2. Byte-for-byte parity across repo files, llms_txt, in_app_sdk, auditor, gatelab, and p6_52
+    rc_agent_md = (repo_root / ".agents" / "agents" / "reality-checker.md").read_text("utf-8")
+    rc_ref_md = (
+        repo_root
+        / ".agents"
+        / "skills"
+        / "kanban-agent-manager"
+        / "references"
+        / "reality-checker.md"
+    ).read_text("utf-8")
+    assert rc_agent_md == CANONICAL_REALITY_CHECKER_SUBAGENT_MD
+    assert rc_ref_md == CANONICAL_REALITY_CHECKER_SUBAGENT_MD
+    assert _SKILL_REALITY_CHECKER_MD == CANONICAL_REALITY_CHECKER_SUBAGENT_MD
+    assert strip_yaml_frontmatter(rc_agent_md) == CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
+    assert load_reality_checker_guidance(include_mcp_tools=True) == (
+        CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
+    )
+    auditor_prompt = load_reality_checker_system_prompt(repo_root)
+    assert auditor_prompt.startswith(CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD)
+
+    gatelab_cfg = yaml.safe_load(
+        (
+            repo_root / "agent" / "benchmarks" / "gatelab" / "manifests" / "agent_config.yaml"
+        ).read_text("utf-8")
+    )
+    assert gatelab_cfg["system_instructions_md"].strip() == (
+        CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
+    )
+
+    p6_52_sql = (
+        repo_root
+        / "database"
+        / "migrations"
+        / "sql"
+        / "p6_52_restore_agency_agents_reality_checker.up.sql"
+    ).read_text("utf-8")
+    assert CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD in p6_52_sql
+
+    # 3. RC & default system prompt puts verbatim persona FIRST, never compliant 'return approve',
+    #    and strips frontmatter + stale gutted TestingRealityChecker DB blocks.
+    rc_preamble = HARDENED_RC_GATE_PREAMBLE.format(delimiter="<<<D>>>", nonce="nonce-1")
+    assert "return 'approve' when required criteria" not in rc_preamble
+    stale_gutted_db = (
+        "---\nname: reality-checker\ntools:\n  - read_file\n---\n"
+        "# TestingRealityChecker (Agency Agents Reality Checker)\nGutted summary."
+    )
+    built_prompt, _ = _build_system_prompt_and_strip_meta(
+        rc_preamble,
+        stale_gutted_db,
+        use_rc=True,
+    )
+    assert built_prompt.startswith("# Integration Agent Personality\n")
+    assert "tools:\n  - read_file" not in built_prompt
+    assert "Gutted summary." not in built_prompt
+    assert "AGENT ROLE INSTRUCTIONS" not in built_prompt
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,10 @@ from agent.qa_validator.schemas import (
     QaPacketVerdict,
     TicketSpecInput,
 )
+from kanban.agents.reality_checker_persona import (
+    CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD,
+    strip_yaml_frontmatter,
+)
 from kanban.security.scrubber import scrub_text
 
 if TYPE_CHECKING:
@@ -66,15 +70,11 @@ def load_reality_checker_system_prompt(repo_root: Path | None = None) -> str:
     base_prompt = ""
     for cand in candidates:
         if cand.exists() and cand.is_file():
-            base_prompt = cand.read_text(encoding="utf-8")
+            base_prompt = strip_yaml_frontmatter(cand.read_text(encoding="utf-8"))
             break
 
     if not base_prompt:
-        base_prompt = (
-            "# Reality-Checker Integration Agent\n\n"
-            "You are TestingRealityChecker, stopping fantasy approvals and requiring "
-            "overwhelming evidence before production certification."
-        )
+        base_prompt = CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
 
     return f"{base_prompt.strip()}{PASSIVE_FORENSIC_OVERRIDE}"
 
