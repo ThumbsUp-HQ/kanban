@@ -49,6 +49,23 @@ index 6db30789..9cfc8151 100644
    return (
      <div data-testid="app-root">
        <QueryClientProvider client={appQueryClient}>
+diff --git a/kanban/web/src/api/RealtimeStatus.css b/kanban/web/src/api/RealtimeStatus.css
+index 22deab44..6b9b8f37 100644
+--- a/kanban/web/src/api/RealtimeStatus.css
++++ b/kanban/web/src/api/RealtimeStatus.css
+@@ -17,6 +17,12 @@
+   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+ }
+ 
++@media (min-width: 769px) {
++  body:has(.kb-app-shell:not(.kb-app-shell--sidebar-collapsed) > .kb-sidebar) .realtime-status-chip {
++    left: var(--sidebar-w, 256px);
++  }
++}
++
+ .realtime-status-dismiss {
+   display: inline-flex;
+   align-items: center;
 diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
 index 1a0c26dd..f017eae9 100644
 --- a/kanban/web/src/app/AppShell.tsx
@@ -64,10 +81,10 @@ index 1a0c26dd..f017eae9 100644
    const navigate = useNavigate();
 diff --git a/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx b/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx
 new file mode 100644
-index 00000000..f5dbef67
+index 00000000..49d978bc
 --- /dev/null
 +++ b/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,844 @@
 +// Copyright 2026 Kanban Platform Contributors
 +// Apache-2.0 License. See LICENSE for details.
 +
@@ -78,7 +95,17 @@ index 00000000..f5dbef67
 +import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 +import { App, isStoryEnabled } from '../../App';
 +import { AppShell, computeCurrentSection } from '../AppShell';
-+import { DevStoryRoute, buildAppRoutes, createAppRouter } from '../routes';
++import {
++  DevStoryRoute,
++  ProjectDefaultLandingRoute,
++  ProjectFeatureRouteGuard,
++  ProjectRouteContext,
++  WorkspaceHomeView,
++  WorkspaceWikiRoute,
++  buildAppRoutes,
++  createAppRouter,
++} from '../routes';
++import { WORKSPACE_PROJECT_CARD_DND_TYPE } from '../WorkspaceProjectCard';
 +import { ThemeProvider } from '../../theme/ThemeProvider';
 +import { qk } from '../../api/queryKeys';
 +import { PROJECTS_REORDERED_EVENT } from '../workspaceProjectOrder';
@@ -674,7 +701,432 @@ index 00000000..f5dbef67
 +      unmount();
 +    });
 +  });
++
++  it('2e. enforces zero tick-0 AppShell chrome flash under NODE_ENV=production before 401 session probe resolves', async () => {
++    vi.stubEnv('NODE_ENV', 'production');
++    vi.stubEnv('DEV', false);
++    vi.stubEnv('VITE_ENABLE_STORY', '0');
++    resetSessionGuardCache();
++
++    let resolveSession: ((res: Response) => void) | undefined;
++    const pendingSession = new Promise<Response>((resolve) => {
++      resolveSession = resolve;
++    });
++
++    const fetchSpy = vi.fn((input: RequestInfo | URL) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/setup/status')) {
++        return Promise.resolve(new Response(JSON.stringify({ initialized: true }), { status: 200 }));
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return pendingSession;
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [], providers: [] }), { status: 200 }));
++    });
++    vi.stubGlobal('fetch', fetchSpy);
++
++    const prodRouter = createAppRouter(['/__dev/realtime'], false);
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <RouterProvider router={prodRouter} />
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    // Tick 0: before /api/v1/auth/session resolves, AppShell MUST show auth-loading skeleton only
++    expect(screen.getByTestId('app-shell-auth-loading')).toBeDefined();
++    expect(screen.queryByRole('navigation', { name: /Primary/i })).toBeNull();
++    expect(screen.queryByTestId('realtime-story')).toBeNull();
++    expect(screen.queryByTestId('not-found-view')).toBeNull();
++
++    // Resolve 401 unauthenticated session -> redirects cleanly to /login without ever flashing shell
++    act(() => {
++      resolveSession?.(new Response(JSON.stringify({ authenticated: false }), { status: 401 }));
++    });
++    await flushAsyncEffects(12);
++    expect(prodRouter.state.location.pathname).toBe('/login');
++    expect(screen.queryByTestId('realtime-story')).toBeNull();
++
++    act(() => {
++      unmount();
++    });
++
++    // Also verify WorkspaceWikiRoute renders without regression
++    const { unmount: unmountWiki } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/wiki']}>
++            <Routes>
++              <Route path="/wiki" element={<WorkspaceWikiRoute />} />
++            </Routes>
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++    act(() => {
++      unmountWiki();
++    });
++  });
++
++  it('4f. covers WorkspaceHomeView drag-monitor boundary guards without regressions', async () => {
++    const fetchSpy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/setup/status')) {
++        return Promise.resolve(new Response(JSON.stringify({ initialized: true }), { status: 200 }));
++      }
++      if (url.includes('/api/v1/auth/session')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ authenticated: true, principal_id: 'u-1', workspace_id: 'ws-1', aal_level: 1 }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/projects') && (!init?.method || init.method === 'GET')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              { id: 'p-1', identifier: 'KAN', name: 'Kanban' },
++              { id: 'p-2', identifier: 'OPS', name: 'Operations' },
++            ]),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(
++        new Response(JSON.stringify({ project_order: ['OPS', 'KAN'] }), { status: 200 }),
++      );
++    });
++    vi.stubGlobal('fetch', fetchSpy);
++
++    interface CapturedMonitor {
++      canMonitor: (args: { source: { data: Record<string, unknown> } }) => boolean;
++      onDragStart: (args: { source: { data: Record<string, unknown> } }) => void;
++      onDrop: (args: {
++        source: { data: Record<string, unknown> };
++        location: { current: { dropTargets: { data: Record<string, unknown> }[] } };
++      }) => void;
++    }
++    let captured: CapturedMonitor | null = null;
++    const fakeMonitorFactory = ((cfg: unknown) => {
++      captured = cfg as CapturedMonitor;
++      return () => undefined;
++    }) as unknown as NonNullable<Parameters<typeof WorkspaceHomeView>[0]>['monitorFactory'];
++
++    const { unmount } = render(
++      <MemoryRouter initialEntries={['/']}>
++        <WorkspaceHomeView monitorFactory={fakeMonitorFactory} />
++      </MemoryRouter>,
++    );
++    await flushAsyncEffects(10);
++
++    expect(captured).not.toBeNull();
++    const mon = captured as unknown as CapturedMonitor;
++    expect(mon.canMonitor({ source: { data: { type: WORKSPACE_PROJECT_CARD_DND_TYPE } } })).toBe(true);
++    expect(mon.canMonitor({ source: { data: { type: 'other' } } })).toBe(false);
++
++    act(() => {
++      mon.onDragStart({ source: { data: { projectKey: 'KAN' } } });
++      mon.onDragStart({ source: { data: { projectKey: 123 } } });
++      // Empty dropTargets -> no-op
++      mon.onDrop({
++        source: { data: { projectKey: 'KAN' } },
++        location: { current: { dropTargets: [] } },
++      });
++      // Non-string / missing / same-key guards -> no-op
++      mon.onDrop({
++        source: { data: { projectKey: null } },
++        location: { current: { dropTargets: [{ data: { projectKey: 'OPS', edge: 'before' } }] } },
++      });
++      mon.onDrop({
++        source: { data: { projectKey: 'KAN' } },
++        location: { current: { dropTargets: [{ data: { projectKey: 42, edge: 'before' } }] } },
++      });
++      mon.onDrop({
++        source: { data: { projectKey: 'KAN' } },
++        location: { current: { dropTargets: [{ data: { projectKey: 'KAN', edge: 'before' } }] } },
++      });
++      // Valid 'after' and 'before' drops
++      mon.onDrop({
++        source: { data: { projectKey: 'KAN' } },
++        location: { current: { dropTargets: [{ data: { projectKey: 'OPS', edge: 'after' } }] } },
++      });
++      mon.onDrop({
++        source: { data: { projectKey: 'OPS' } },
++        location: { current: { dropTargets: [{ data: { projectKey: 'KAN', edge: 'before' } }] } },
++      });
++    });
++    await flushAsyncEffects(6);
++
++    act(() => {
++      unmount();
++    });
++
++    // Cover ProjectDefaultLandingRoute and ProjectFeatureRouteGuard fallback branches
++    const loadingCtx = {
++      projectKey: '',
++      projectName: 'kanban',
++      modulesEnabled: false,
++      effectiveFeatures: undefined,
++      featureOverrides: {},
++      projectLoaded: false,
++      capabilities: [],
++      isProjectAdmin: false,
++    } as unknown as React.ContextType<typeof ProjectRouteContext>;
++
++    const { unmount: u1 } = render(
++      <ProjectRouteContext.Provider value={loadingCtx}>
++        <MemoryRouter initialEntries={['/']}>
++          <ProjectDefaultLandingRoute />
++        </MemoryRouter>
++      </ProjectRouteContext.Provider>,
++    );
++    expect(screen.getByTestId('project-landing-loading')).toBeDefined();
++    act(() => {
++      u1();
++    });
++
++    const loadedEmptyKeyCtx = { ...loadingCtx, projectLoaded: true };
++    const { unmount: u2 } = render(
++      <ProjectRouteContext.Provider value={loadedEmptyKeyCtx}>
++        <MemoryRouter initialEntries={['/']}>
++          <Routes>
++            <Route path="/" element={<ProjectDefaultLandingRoute />} />
++            <Route path="*" element={<div data-testid="landed-kan" />} />
++          </Routes>
++        </MemoryRouter>
++      </ProjectRouteContext.Provider>,
++    );
++    expect(screen.getByTestId('landed-kan')).toBeDefined();
++    act(() => {
++      u2();
++    });
++
++    const { unmount: u3 } = render(
++      <ProjectRouteContext.Provider value={loadedEmptyKeyCtx}>
++        <MemoryRouter initialEntries={['/w/acme/modules']}>
++          <Routes>
++            <Route
++              path="/w/:workspaceSlug/modules"
++              element={
++                <ProjectFeatureRouteGuard feature="modules">
++                  <div>Modules</div>
++                </ProjectFeatureRouteGuard>
++              }
++            />
++            <Route
++              path="/w/acme/p/KAN/issues"
++              element={<div data-testid="ws-slug-fallback" />}
++            />
++          </Routes>
++        </MemoryRouter>
++      </ProjectRouteContext.Provider>,
++    );
++    expect(screen.getByTestId('ws-slug-fallback')).toBeDefined();
++    act(() => {
++      u3();
++    });
++  });
 +});
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index ecb5fa18..554a57cf 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -22,6 +22,7 @@ import {
+ import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { qk } from '../api/queryKeys';
+ import { announce } from '../api/RealtimeStatus';
++import { isStoryEnabled } from '../config/storyMode';
+ import {
+   WorkspaceProjectCard,
+   WORKSPACE_PROJECT_CARD_DND_TYPE,
+@@ -494,6 +495,35 @@ function WorkspaceHomeInner({
+     [commitReorder],
+   );
+ 
++  const handleDragStateChange = useCallback(
++    (projectKey: string, dragging: boolean): void => {
++      setDraggingKey((prev) => {
++        if (dragging) {
++          return projectKey;
++        }
++        return prev === projectKey ? null : prev;
++      });
++      if (!dragging) {
++        setDropTarget(null);
++      }
++    },
++    [],
++  );
++
++  const handleReorderDrop = useCallback(
++    (sourceKey: string, targetKey: string, edge: ProjectDropEdge): void => {
++      setDraggingKey(null);
++      setDropTarget(null);
++      if (!sourceKey || !targetKey || sourceKey === targetKey) {
++        return;
++      }
++      const currentKeys = projectsRef.current.map((p) => p.identifier);
++      const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
++      commitReorder(nextKeys, sourceKey, false);
++    },
++    [commitReorder],
++  );
++
+   useEffect(() => {
+     return monitorFactory({
+       canMonitor: ({ source }) => source.data.type === WORKSPACE_PROJECT_CARD_DND_TYPE,
+@@ -516,12 +546,10 @@ function WorkspaceHomeInner({
+           return;
+         }
+         const edge: ProjectDropEdge = target.data.edge === 'after' ? 'after' : 'before';
+-        const currentKeys = projectsRef.current.map((p) => p.identifier);
+-        const nextKeys = reorderProjectKeys(currentKeys, sourceKey, targetKey, edge);
+-        commitReorder(nextKeys, sourceKey, false);
++        handleReorderDrop(sourceKey, targetKey, edge);
+       },
+     });
+-  }, [monitorFactory, commitReorder]);
++  }, [monitorFactory, handleReorderDrop]);
+ 
+   useEffect(() => {
+     let active = true;
+@@ -678,6 +706,8 @@ function WorkspaceHomeInner({
+                 dropEdge={dropTarget?.projectKey === proj.identifier ? dropTarget.edge : null}
+                 onDropEdgeChange={handleDropEdgeChange}
+                 onMoveAction={handleMoveAction}
++                onDragStateChange={handleDragStateChange}
++                onReorderDrop={handleReorderDrop}
+                 registerHandleRef={registerHandleRef}
+               />
+             );
+@@ -698,7 +728,11 @@ function WorkspaceHomeInner({
+   );
+ }
+ 
+-function WorkspaceHomeWithQuery(): JSX.Element {
++function WorkspaceHomeWithQuery({
++  monitorFactory,
++}: {
++  monitorFactory?: typeof monitorForElements | undefined;
++}): JSX.Element {
+   const { data: currentUser } = useQuery<{
+     workspace_role?: string;
+     is_server_admin?: boolean;
+@@ -715,15 +749,19 @@ function WorkspaceHomeWithQuery(): JSX.Element {
+     staleTime: 60000,
+   });
+ 
+-  return <WorkspaceHomeInner currentUser={currentUser ?? null} />;
++  return <WorkspaceHomeInner currentUser={currentUser ?? null} monitorFactory={monitorFactory} />;
+ }
+ 
+-export function WorkspaceHomeView(): JSX.Element {
++export function WorkspaceHomeView({
++  monitorFactory,
++}: {
++  monitorFactory?: typeof monitorForElements | undefined;
++} = {}): JSX.Element {
+   const client = useContext(QueryClientContext);
+   if (!client) {
+-    return <WorkspaceHomeInner currentUser={null} />;
++    return <WorkspaceHomeInner currentUser={null} monitorFactory={monitorFactory} />;
+   }
+-  return <WorkspaceHomeWithQuery />;
++  return <WorkspaceHomeWithQuery monitorFactory={monitorFactory} />;
+ }
+ 
+ export function DraftsWorkspaceView(): JSX.Element {
+@@ -2096,6 +2134,9 @@ export function ProjectDocPageRoute(): JSX.Element {
+ 
+ export function DevStoryRoute(): JSX.Element {
+   const loc = useLocation();
++  if (!isStoryEnabled(import.meta.env.DEV, import.meta.env.VITE_ENABLE_STORY)) {
++    return <NotFoundView />;
++  }
+   if (loc.pathname === '/__dev/tokens') return <TokenStory />;
+   if (loc.pathname === '/__dev/emoji') return <EmojiStory />;
+   if (loc.pathname === '/__dev/editor') return <EditorStory />;
+@@ -2613,11 +2654,20 @@ const projectRouteChildren: RouteObject[] = [
+   },
+ ];
+ 
+-export const appRoutes: RouteObject[] = [
+-  {
+-    path: '/',
+-    errorElement: <RouteErrorBoundary />,
+-    children: [
++/**
++ * Builds the application route table, gating `__dev/*` story routes strictly to dev/story builds.
++ */
++export function buildAppRoutes(
++  storyEnabled: boolean = isStoryEnabled(
++    import.meta.env.DEV,
++    import.meta.env.VITE_ENABLE_STORY,
++  ),
++): RouteObject[] {
++  return [
++    {
++      path: '/',
++      errorElement: <RouteErrorBoundary />,
++      children: [
+       {
+         path: 'projects/:projectKey',
+         element: <ProjectRouteContainer />,
+@@ -2680,6 +2730,14 @@ export const appRoutes: RouteObject[] = [
+         path: 'share/:token/*',
+         element: <PublicShareShellRoute />,
+       },
++      ...(storyEnabled
++        ? [
++            {
++              path: '__dev/*',
++              element: <DevStoryRoute />,
++            },
++          ]
++        : []),
+       {
+         element: <RootShellLayout />,
+         children: [
+@@ -2870,10 +2928,6 @@ export const appRoutes: RouteObject[] = [
+               },
+             ],
+           },
+-          {
+-            path: '__dev/*',
+-            element: <DevStoryRoute />,
+-          },
+           {
+             path: '*',
+             element: <NotFoundView />,
+@@ -2882,15 +2936,23 @@ export const appRoutes: RouteObject[] = [
+       },
+     ],
+   },
+-];
++  ];
++}
++
++export const appRoutes: RouteObject[] = buildAppRoutes();
+ 
+ export function createAppRouter(
+   initialEntries?: string[],
++  storyEnabled: boolean = isStoryEnabled(
++    import.meta.env.DEV,
++    import.meta.env.VITE_ENABLE_STORY,
++  ),
+ ): ReturnType<typeof createBrowserRouter | typeof createMemoryRouter> {
++  const routes = buildAppRoutes(storyEnabled);
+   if (initialEntries && initialEntries.length > 0) {
+-    return createMemoryRouter(appRoutes, { initialEntries });
++    return createMemoryRouter(routes, { initialEntries });
+   }
+-  return createBrowserRouter(appRoutes);
++  return createBrowserRouter(routes);
+ }
+ 
+ /**
 diff --git a/kanban/web/src/config/storyMode.ts b/kanban/web/src/config/storyMode.ts
 new file mode 100644
 index 00000000..720e4b47
@@ -779,104 +1231,3 @@ index ab015aa2..276d59dd 100644
        csrfToken: null,
        principalId: null,
        workspaceId: null,
-diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
-index ecb5fa18..4df19369 100644
---- a/kanban/web/src/app/routes.tsx
-+++ b/kanban/web/src/app/routes.tsx
-@@ -22,6 +22,7 @@ import {
- import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
- import { qk } from '../api/queryKeys';
- import { announce } from '../api/RealtimeStatus';
-+import { isStoryEnabled } from '../config/storyMode';
- import {
-   WorkspaceProjectCard,
-   WORKSPACE_PROJECT_CARD_DND_TYPE,
-@@ -2096,6 +2097,9 @@ export function ProjectDocPageRoute(): JSX.Element {
- 
- export function DevStoryRoute(): JSX.Element {
-   const loc = useLocation();
-+  if (!isStoryEnabled(import.meta.env.DEV, import.meta.env.VITE_ENABLE_STORY)) {
-+    return <NotFoundView />;
-+  }
-   if (loc.pathname === '/__dev/tokens') return <TokenStory />;
-   if (loc.pathname === '/__dev/emoji') return <EmojiStory />;
-   if (loc.pathname === '/__dev/editor') return <EditorStory />;
-@@ -2613,11 +2617,20 @@ const projectRouteChildren: RouteObject[] = [
-   },
- ];
- 
--export const appRoutes: RouteObject[] = [
--  {
--    path: '/',
--    errorElement: <RouteErrorBoundary />,
--    children: [
-+/**
-+ * Builds the application route table, gating `__dev/*` story routes strictly to dev/story builds.
-+ */
-+export function buildAppRoutes(
-+  storyEnabled: boolean = isStoryEnabled(
-+    import.meta.env.DEV,
-+    import.meta.env.VITE_ENABLE_STORY,
-+  ),
-+): RouteObject[] {
-+  return [
-+    {
-+      path: '/',
-+      errorElement: <RouteErrorBoundary />,
-+      children: [
-       {
-         path: 'projects/:projectKey',
-         element: <ProjectRouteContainer />,
-@@ -2680,6 +2693,14 @@ export const appRoutes: RouteObject[] = [
-         path: 'share/:token/*',
-         element: <PublicShareShellRoute />,
-       },
-+      ...(storyEnabled
-+        ? [
-+            {
-+              path: '__dev/*',
-+              element: <DevStoryRoute />,
-+            },
-+          ]
-+        : []),
-       {
-         element: <RootShellLayout />,
-         children: [
-@@ -2870,10 +2891,6 @@ export const appRoutes: RouteObject[] = [
-               },
-             ],
-           },
--          {
--            path: '__dev/*',
--            element: <DevStoryRoute />,
--          },
-           {
-             path: '*',
-             element: <NotFoundView />,
-@@ -2882,15 +2899,23 @@ export const appRoutes: RouteObject[] = [
-       },
-     ],
-   },
--];
-+  ];
-+}
-+
-+export const appRoutes: RouteObject[] = buildAppRoutes();
- 
- export function createAppRouter(
-   initialEntries?: string[],
-+  storyEnabled: boolean = isStoryEnabled(
-+    import.meta.env.DEV,
-+    import.meta.env.VITE_ENABLE_STORY,
-+  ),
- ): ReturnType<typeof createBrowserRouter | typeof createMemoryRouter> {
-+  const routes = buildAppRoutes(storyEnabled);
-   if (initialEntries && initialEntries.length > 0) {
--    return createMemoryRouter(appRoutes, { initialEntries });
-+    return createMemoryRouter(routes, { initialEntries });
-   }
--  return createBrowserRouter(appRoutes);
-+  return createBrowserRouter(routes);
- }
- 
- /**

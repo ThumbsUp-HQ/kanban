@@ -728,7 +728,11 @@ function WorkspaceHomeInner({
   );
 }
 
-function WorkspaceHomeWithQuery(): JSX.Element {
+function WorkspaceHomeWithQuery({
+  monitorFactory,
+}: {
+  monitorFactory?: typeof monitorForElements | undefined;
+}): JSX.Element {
   const { data: currentUser } = useQuery<{
     workspace_role?: string;
     is_server_admin?: boolean;
@@ -745,15 +749,19 @@ function WorkspaceHomeWithQuery(): JSX.Element {
     staleTime: 60000,
   });
 
-  return <WorkspaceHomeInner currentUser={currentUser ?? null} />;
+  return <WorkspaceHomeInner currentUser={currentUser ?? null} monitorFactory={monitorFactory} />;
 }
 
-export function WorkspaceHomeView(): JSX.Element {
+export function WorkspaceHomeView({
+  monitorFactory,
+}: {
+  monitorFactory?: typeof monitorForElements | undefined;
+} = {}): JSX.Element {
   const client = useContext(QueryClientContext);
   if (!client) {
-    return <WorkspaceHomeInner currentUser={null} />;
+    return <WorkspaceHomeInner currentUser={null} monitorFactory={monitorFactory} />;
   }
-  return <WorkspaceHomeWithQuery />;
+  return <WorkspaceHomeWithQuery monitorFactory={monitorFactory} />;
 }
 
 export function DraftsWorkspaceView(): JSX.Element {

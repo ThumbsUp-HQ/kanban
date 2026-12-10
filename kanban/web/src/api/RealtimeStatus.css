@@ -17,6 +17,12 @@
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
 }
 
+@media (min-width: 769px) {
+  body:has(.kb-app-shell:not(.kb-app-shell--sidebar-collapsed) > .kb-sidebar) .realtime-status-chip {
+    left: var(--sidebar-w, 256px);
+  }
+}
+
 .realtime-status-dismiss {
   display: inline-flex;
   align-items: center;

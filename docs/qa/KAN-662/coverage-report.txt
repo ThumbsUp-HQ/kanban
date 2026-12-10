@@ -1,20 +1,21 @@
-=== Targeted Coverage Run (storyMode.ts, App.tsx, useSessionGuard.ts, AuthContext.tsx, AppShell.tsx) ===
-Command: pnpm --dir kanban/web test:unit --run --coverage --coverage.include=src/config/storyMode.ts --coverage.include=src/App.tsx --coverage.include=src/features/auth/useSessionGuard.ts --coverage.include=src/features/auth/AuthContext.tsx --coverage.include=src/app/AppShell.tsx src/app/__tests__/SEC_WEBAUTH_003.test.tsx src/App.test.tsx src/features/auth/useSessionGuard.test.tsx src/features/auth/AuthContext.test.tsx src/app/AppShell.test.tsx
+       ✓ covers AuthStudioPage error branches and empty users list 431ms
+       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1378ms
 
- Test Files  5 passed (5)
-      Tests  57 passed (57)
-   Start at  19:26:29
-   Duration  3.56s (environment 34%, tests 32%, import 24%, transform 8%, worker 2%)
+ Test Files  23 passed (23)
+      Tests  449 passed (449)
+   Start at  13:06:57
+   Duration  17.57s (tests 51%, environment 20%, import 20%, transform 8%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |     100 |    99.03 |     100 |     100 |                   
+All files          |   99.11 |    96.69 |   99.61 |   99.44 |                   
  src               |     100 |      100 |     100 |     100 |                   
   App.tsx          |     100 |      100 |     100 |     100 |                   
- src/app           |     100 |    98.85 |     100 |     100 |                   
+ src/app           |   98.93 |    96.27 |   99.57 |   99.32 |                   
   AppShell.tsx     |     100 |    98.85 |     100 |     100 | 221,400           
+  routes.tsx       |   98.61 |    95.31 |   99.47 |   99.11 | ...5,474,518,2236 
  src/config        |     100 |      100 |     100 |     100 |                   
   storyMode.ts     |     100 |      100 |     100 |     100 |                   
  src/features/auth |     100 |    99.21 |     100 |     100 |                   

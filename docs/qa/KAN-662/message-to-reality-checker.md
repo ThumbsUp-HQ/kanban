@@ -1,26 +1,20 @@
-# Reality-Checker Forensic Orientation - KAN-662 (`SEC-WEBAUTH-003`)
+# Forensic Verification Summary: KAN-662 (`SEC-WEBAUTH-003`)
 
-- **Ticket:** `KAN-662` (`[SEC-WEBAUTH-003][HIGH] Unauthenticated Production Access to /__dev/* Stories and Full AppShell via Unconditional Route & PUBLIC_PATH_PREFIXES`)
-- **Worktree Branch:** `subagent-KAN-662-Branch-Remediator-self-99e9c24d` (branched from `main` at `e03fa1c2`)
+## 1. Implementation Scope (`SEC-WEBAUTH-003` Hardening + Revision Cycle 2 Fixes)
+- `kanban/web/src/config/storyMode.ts`: Shared `isStoryEnabled(devMode, storyEnv)` helper enabling `/__dev/*` stories only when `DEV === true` or `VITE_ENABLE_STORY === '1'`.
+- `kanban/web/src/app/routes.tsx`: Conditional registration of `__dev/*` in `buildAppRoutes` / `createAppRouter`, defense-in-depth `NotFoundView` fallback inside `DevStoryRoute`, and optional `monitorFactory` forwarding on `WorkspaceHomeView` for deterministic drag-monitor unit coverage.
+- `kanban/web/src/features/auth/useSessionGuard.ts` & `kanban/web/src/features/auth/AuthContext.tsx`: Removed `/__dev` from static `PUBLIC_PATH_PREFIXES`, allowing `/__dev` or `/__dev/*` as public paths strictly when `isStoryEnabled` is true (rejecting lookalike prefixes such as `/__dev-evil`).
+- `kanban/web/src/app/AppShell.tsx`: Enforced `sessionGuard.authenticated === true` before mounting workspace chrome (`data-testid="app-shell-auth-loading"` rendered synchronously during session check, preventing `authenticated: null` bypass and tick-0 shell flash).
+- `kanban/web/src/api/RealtimeStatus.css`: Offset `.realtime-status-chip` via `left: var(--sidebar-w, 256px)` on desktop (`min-width: 769px`) whenever the 256px left `.kb-sidebar` is expanded, keeping the Sidebar `Settings` footer (`[data-testid="sidebar-footer"]`) unobstructed while preserving `left: 0` (`box.x = 24px`) on standalone `/__dev/realtime` story pages.
+- `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx`: Feature and regression unit tests including `NODE_ENV === 'production'` tick-0 zero-flash `AppShell` verification (`app-shell-auth-loading` prior to 401 `/login` redirect).
 
-## Gate Veto Remediation Summary
-
-1. **Eliminated Failing Coverage Run & `act(...)` Warnings:**
-   - Expanded `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx` (Tests 1-6, wrapped async effects in `act(...)` via `flushAsyncEffects` for 0 React `act(...)` warnings and 0 unhandled rejections) to cover remaining branches in `useSessionGuard.ts` (`87-90`, `194`, `274`, `281`, `320`), `AuthContext.tsx` (`91`), and `AppShell.tsx` (`87-105`, `162`, `209`, `284`, `295-309`, `372`, `472`, `484`).
-   - Targeted 5-file coverage run across `storyMode.ts`, `App.tsx`, `useSessionGuard.ts`, `AuthContext.tsx`, and `AppShell.tsx` (`57/57` tests across 5 test files) now exits `0` with `100%` Statements, `99.03%` Branches, `100%` Functions, and `100%` Lines overall (every file `>=98.85%` on every metric).
-2. **Verified Every `SEC-WEBAUTH-003` Hardening Control in Primary Source:**
-   - `/__dev/*` route registration is gated behind `isStoryEnabled` (`routes.tsx:2652-2732,2936-2948`, `DevStoryRoute` fail-closed guard at `routes.tsx:2127-2144`, `App.tsx:24-99`, `storyMode.ts:8-13`).
-   - `/__dev` is removed from `PUBLIC_PATH_PREFIXES` in both `useSessionGuard.ts:49-57` and `AuthContext.tsx:49-54`, and matched dynamically only when `storyEnabled === true` (`useSessionGuard.ts:100-113`, `AuthContext.tsx:56-69`).
-   - `AppShell.tsx:195-199` requires strict `sessionGuard.authenticated === true` (with `!sessionGuard.mfaPending` and `sessionGuard.status === 'authenticated'`) before rendering authenticated shell chrome (`AppShell.tsx:521-527`).
-
-## Literal DoD Clause to Primary Source & Test Mapping
-
-| DoD Clause / Requirement | Exact Primary Source (`file:line`) | Verification Proof (`file:line` / Artifact) |
-| :--- | :--- | :--- |
-| Gate `/__dev/*` route registration behind `isStoryEnabled` | `kanban/web/src/config/storyMode.ts:8-13` (`isStoryEnabled`), `kanban/web/src/App.tsx:24-99` (`AppContent` + `createAppRouter`), `kanban/web/src/app/routes.tsx:2127-2144` (`DevStoryRoute` fails closed to `NotFoundView`), `kanban/web/src/app/routes.tsx:2652-2732,2936-2948` (`buildAppRoutes` / `createAppRouter` omit `__dev/*` when `storyEnabled=false`) | `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx:50-112` (Test 1 story mode happy path), `:114-226` (Test 2b/2c/2d/2f production blocking), `:228-256` (Test 3 `VITE_ENABLE_STORY=1`), `:258-279` (Test 4 traversal fail-closed) |
-| Exclude `/__dev` from `PUBLIC_PATH_PREFIXES` in production | `kanban/web/src/features/auth/useSessionGuard.ts:49-57` (`PUBLIC_PATH_PREFIXES` omits `/__dev`), `:100-113` (`isPublicPath` gates `/__dev` and `/__dev/` behind `storyEnabled`), `kanban/web/src/features/auth/AuthContext.tsx:49-54,56-69` (`PUBLIC_PATH_PREFIXES` and `isPublicAuthPath`) | `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx:114-130` (Test 2a production `/__dev*` returns `false`), `:228-245` (Test 3 `VITE_ENABLE_STORY=1` and public non-dev routes), `:258-267` (Test 4 lookalike prefix rejection `/__dev-evil`, `/__developer`, `/__dev_admin`, `/__dev2/tokens`) |
-| Require `sessionGuard.authenticated === true` in `AppShell` | `kanban/web/src/app/AppShell.tsx:195-199` (`isAuthReady = sessionGuard.status === 'authenticated' && !sessionGuard.mfaPending && sessionGuard.authenticated === true`), `:521-527` (`!isAuthReady` renders minimal `data-testid="app-shell-auth-loading"` placeholder without Sidebar/Topbar/Outlet/children), `kanban/web/src/features/auth/useSessionGuard.ts:181-207` (public/disabled paths return `authenticated: null`; browser protected routes initialize to `status: 'checking', authenticated: null`) | `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx:50-91` (Test 1 `authenticated: true` mounts shell), `:184-213` (Test 2e `authenticated: null` fails closed to `app-shell-auth-loading`), `:281-499` (Test 5 `useSessionGuard`/`AuthContext` edge branches), `:501-606` (Test 6 `AppShell` edge branches) |
-| `>=95%` Coverage Across Touched Auth/Shell/App Modules | `storyMode.ts`, `App.tsx`, `useSessionGuard.ts`, `AuthContext.tsx`, `AppShell.tsx` | `docs/qa/KAN-662/coverage-report.txt` & `docs/qa/KAN-662/unit-test-results.txt`: `App.tsx` (`100%/100%/100%/100%`), `AppShell.tsx` (`100%/98.85%/100%/100%`), `storyMode.ts` (`100%/100%/100%/100%`), `AuthContext.tsx` (`100%/100%/100%/100%`), `useSessionGuard.ts` (`100%/99%/100%/100%`), exit `0` |
-| UI Specialist Review & Multi-Viewport Screenshots | `docs/qa/KAN-662/ui-specialist-review.md` | `APPROVED`, 6 Playwright screenshots across `1440x900`, `1024x768`, `390x844` in `docs/qa/KAN-662/screenshots/` |
-| Build / Typecheck / Lint / API / No-Dashes Gates | `docs/qa/KAN-662/build-check.txt`, `docs/qa/KAN-662/static-gates.txt` | `tsc -b --noEmit`, `eslint . --max-warnings 0`, `check:api`, `tsc -b && vite build`, `python3 -m scripts.check_no_dashes --all` all exit `0` |
-| Complete Forensic Proof Packet & Integrity Manifest | `docs/qa/KAN-662/*` | `docs/qa/KAN-662/git-diff.patch`, `docs/qa/KAN-662/changed-files-manifest.txt` (`sha256sum -c` exit `0`) |
+## 2. Proof Artifacts in `docs/qa/KAN-662/`
+- `unit-test-results.txt` & `coverage-report.txt`: Raw Vitest v8 coverage across all 6 touched production modules (`src/app/routes.tsx` 98.61% stmts / 95.31% branch, `src/app/AppShell.tsx` 100% / 98.85%, `src/App.tsx` 100%, `src/config/storyMode.ts` 100%, `src/features/auth/AuthContext.tsx` 100%, `src/features/auth/useSessionGuard.ts` 100% / 99.00%; 449/449 tests passing, `EXIT_CODE: 0`).
+- `build-check.txt` & `static-gates.txt`: Raw outputs of `typecheck`, `lint`, `check:api`, production `vite build` (`VITE_ENABLE_STORY` unset), `check_no_dashes`, and `check_docs_taxonomy` (`EXIT_CODE: 0`).
+- `screenshots/*.png`: 12 annotated Playwright screenshots across Desktop Light (`1440x900`), Desktop Dark (`1440x900`), Tablet (`1024x768`), and Mobile (`390x844`) with out-of-band legend strips covering:
+  - `01-prod-dev-route-blocked-*`: Unauthenticated `/__dev/realtime` -> `/login` fail-closed redirect (`.auth-panel` framed).
+  - `02-authenticated-notfound-fallback-*`: Authenticated `/__dev/realtime` -> `404 - Page Not Found` (`.kb-not-found-card` and unobstructed `[data-testid="sidebar-footer"]` framed).
+  - `03-preserved-normal-workflow-*`: Preserved normal authenticated Project `KAN` Kanban Board (`/projects/KAN/issues?layout=board` with populated columns and work items `KAN-101`..`KAN-104`).
+- `ui-specialist-review.md`: Verbatim `ui-designer` audit (`Verdict: APPROVED`).
+- `api-specialist-review.md`: `N/A - Pure Frontend Ticket (zero REST/WS/MCP route or schema modifications)`.
+- `git-diff.patch` & `changed-files-manifest.txt`: Cumulative `KAN-662` unified diff and file manifest.

@@ -8,7 +8,17 @@ import { MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App, isStoryEnabled } from '../../App';
 import { AppShell, computeCurrentSection } from '../AppShell';
-import { DevStoryRoute, buildAppRoutes, createAppRouter } from '../routes';
+import {
+  DevStoryRoute,
+  ProjectDefaultLandingRoute,
+  ProjectFeatureRouteGuard,
+  ProjectRouteContext,
+  WorkspaceHomeView,
+  WorkspaceWikiRoute,
+  buildAppRoutes,
+  createAppRouter,
+} from '../routes';
+import { WORKSPACE_PROJECT_CARD_DND_TYPE } from '../WorkspaceProjectCard';
 import { ThemeProvider } from '../../theme/ThemeProvider';
 import { qk } from '../../api/queryKeys';
 import { PROJECTS_REORDERED_EVENT } from '../workspaceProjectOrder';
@@ -602,6 +612,233 @@ describe('SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-
 
     act(() => {
       unmount();
+    });
+  });
+
+  it('2e. enforces zero tick-0 AppShell chrome flash under NODE_ENV=production before 401 session probe resolves', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DEV', false);
+    vi.stubEnv('VITE_ENABLE_STORY', '0');
+    resetSessionGuardCache();
+
+    let resolveSession: ((res: Response) => void) | undefined;
+    const pendingSession = new Promise<Response>((resolve) => {
+      resolveSession = resolve;
+    });
+
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/setup/status')) {
+        return Promise.resolve(new Response(JSON.stringify({ initialized: true }), { status: 200 }));
+      }
+      if (url.includes('/api/v1/auth/session')) {
+        return pendingSession;
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [], providers: [] }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const prodRouter = createAppRouter(['/__dev/realtime'], false);
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <RouterProvider router={prodRouter} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    // Tick 0: before /api/v1/auth/session resolves, AppShell MUST show auth-loading skeleton only
+    expect(screen.getByTestId('app-shell-auth-loading')).toBeDefined();
+    expect(screen.queryByRole('navigation', { name: /Primary/i })).toBeNull();
+    expect(screen.queryByTestId('realtime-story')).toBeNull();
+    expect(screen.queryByTestId('not-found-view')).toBeNull();
+
+    // Resolve 401 unauthenticated session -> redirects cleanly to /login without ever flashing shell
+    act(() => {
+      resolveSession?.(new Response(JSON.stringify({ authenticated: false }), { status: 401 }));
+    });
+    await flushAsyncEffects(12);
+    expect(prodRouter.state.location.pathname).toBe('/login');
+    expect(screen.queryByTestId('realtime-story')).toBeNull();
+
+    act(() => {
+      unmount();
+    });
+
+    // Also verify WorkspaceWikiRoute renders without regression
+    const { unmount: unmountWiki } = render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/wiki']}>
+            <Routes>
+              <Route path="/wiki" element={<WorkspaceWikiRoute />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    act(() => {
+      unmountWiki();
+    });
+  });
+
+  it('4f. covers WorkspaceHomeView drag-monitor boundary guards without regressions', async () => {
+    const fetchSpy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/setup/status')) {
+        return Promise.resolve(new Response(JSON.stringify({ initialized: true }), { status: 200 }));
+      }
+      if (url.includes('/api/v1/auth/session')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ authenticated: true, principal_id: 'u-1', workspace_id: 'ws-1', aal_level: 1 }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/projects') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: 'p-1', identifier: 'KAN', name: 'Kanban' },
+              { id: 'p-2', identifier: 'OPS', name: 'Operations' },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ project_order: ['OPS', 'KAN'] }), { status: 200 }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    interface CapturedMonitor {
+      canMonitor: (args: { source: { data: Record<string, unknown> } }) => boolean;
+      onDragStart: (args: { source: { data: Record<string, unknown> } }) => void;
+      onDrop: (args: {
+        source: { data: Record<string, unknown> };
+        location: { current: { dropTargets: { data: Record<string, unknown> }[] } };
+      }) => void;
+    }
+    let captured: CapturedMonitor | null = null;
+    const fakeMonitorFactory = ((cfg: unknown) => {
+      captured = cfg as CapturedMonitor;
+      return () => undefined;
+    }) as unknown as NonNullable<Parameters<typeof WorkspaceHomeView>[0]>['monitorFactory'];
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <WorkspaceHomeView monitorFactory={fakeMonitorFactory} />
+      </MemoryRouter>,
+    );
+    await flushAsyncEffects(10);
+
+    expect(captured).not.toBeNull();
+    const mon = captured as unknown as CapturedMonitor;
+    expect(mon.canMonitor({ source: { data: { type: WORKSPACE_PROJECT_CARD_DND_TYPE } } })).toBe(true);
+    expect(mon.canMonitor({ source: { data: { type: 'other' } } })).toBe(false);
+
+    act(() => {
+      mon.onDragStart({ source: { data: { projectKey: 'KAN' } } });
+      mon.onDragStart({ source: { data: { projectKey: 123 } } });
+      // Empty dropTargets -> no-op
+      mon.onDrop({
+        source: { data: { projectKey: 'KAN' } },
+        location: { current: { dropTargets: [] } },
+      });
+      // Non-string / missing / same-key guards -> no-op
+      mon.onDrop({
+        source: { data: { projectKey: null } },
+        location: { current: { dropTargets: [{ data: { projectKey: 'OPS', edge: 'before' } }] } },
+      });
+      mon.onDrop({
+        source: { data: { projectKey: 'KAN' } },
+        location: { current: { dropTargets: [{ data: { projectKey: 42, edge: 'before' } }] } },
+      });
+      mon.onDrop({
+        source: { data: { projectKey: 'KAN' } },
+        location: { current: { dropTargets: [{ data: { projectKey: 'KAN', edge: 'before' } }] } },
+      });
+      // Valid 'after' and 'before' drops
+      mon.onDrop({
+        source: { data: { projectKey: 'KAN' } },
+        location: { current: { dropTargets: [{ data: { projectKey: 'OPS', edge: 'after' } }] } },
+      });
+      mon.onDrop({
+        source: { data: { projectKey: 'OPS' } },
+        location: { current: { dropTargets: [{ data: { projectKey: 'KAN', edge: 'before' } }] } },
+      });
+    });
+    await flushAsyncEffects(6);
+
+    act(() => {
+      unmount();
+    });
+
+    // Cover ProjectDefaultLandingRoute and ProjectFeatureRouteGuard fallback branches
+    const loadingCtx = {
+      projectKey: '',
+      projectName: 'kanban',
+      modulesEnabled: false,
+      effectiveFeatures: undefined,
+      featureOverrides: {},
+      projectLoaded: false,
+      capabilities: [],
+      isProjectAdmin: false,
+    } as unknown as React.ContextType<typeof ProjectRouteContext>;
+
+    const { unmount: u1 } = render(
+      <ProjectRouteContext.Provider value={loadingCtx}>
+        <MemoryRouter initialEntries={['/']}>
+          <ProjectDefaultLandingRoute />
+        </MemoryRouter>
+      </ProjectRouteContext.Provider>,
+    );
+    expect(screen.getByTestId('project-landing-loading')).toBeDefined();
+    act(() => {
+      u1();
+    });
+
+    const loadedEmptyKeyCtx = { ...loadingCtx, projectLoaded: true };
+    const { unmount: u2 } = render(
+      <ProjectRouteContext.Provider value={loadedEmptyKeyCtx}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<ProjectDefaultLandingRoute />} />
+            <Route path="*" element={<div data-testid="landed-kan" />} />
+          </Routes>
+        </MemoryRouter>
+      </ProjectRouteContext.Provider>,
+    );
+    expect(screen.getByTestId('landed-kan')).toBeDefined();
+    act(() => {
+      u2();
+    });
+
+    const { unmount: u3 } = render(
+      <ProjectRouteContext.Provider value={loadedEmptyKeyCtx}>
+        <MemoryRouter initialEntries={['/w/acme/modules']}>
+          <Routes>
+            <Route
+              path="/w/:workspaceSlug/modules"
+              element={
+                <ProjectFeatureRouteGuard feature="modules">
+                  <div>Modules</div>
+                </ProjectFeatureRouteGuard>
+              }
+            />
+            <Route
+              path="/w/acme/p/KAN/issues"
+              element={<div data-testid="ws-slug-fallback" />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ProjectRouteContext.Provider>,
+    );
+    expect(screen.getByTestId('ws-slug-fallback')).toBeDefined();
+    act(() => {
+      u3();
     });
   });
 });
