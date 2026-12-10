@@ -1,3 +1,6 @@
+=== check_no_dashes --all ===
 Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-/home/adamoutler/kanban/docs/qa/KAN-662/unit-test-results.txt:801:205: forbidden dash U+2014
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 EXIT_CODE: 0
