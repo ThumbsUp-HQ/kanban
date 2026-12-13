@@ -1289,7 +1289,7 @@ async def test_restore_backup_ops_socket_engine_dispose(tmp_path: Path) -> None:
     )
     mock_engine = AsyncMock()
     mock_req.app.state.engine = mock_engine
-    mock_req.app.state.key_material = None
+    mock_req.app.state.key_material = SimpleNamespace(master_kek=b"k" * 32)
 
     mock_client = MagicMock()
     mock_client.recv.side_effect = [

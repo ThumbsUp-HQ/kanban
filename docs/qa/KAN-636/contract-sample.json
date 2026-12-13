@@ -1,0 +1,100 @@
+{
+  "ticket": "KAN-636",
+  "rule": "SEC-DOMAIN-011",
+  "cwe": "CWE-732",
+  "authorized_happy_path": {
+    "compose_export": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/standalone/compose-export",
+        "principal_role": "SERVER_ADMIN",
+        "aal_level": 2
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "filename": "docker-compose.yml",
+          "compose_yaml": "<secret-free 5-network compose>",
+          "env_template": "<env template>",
+          "migration_steps_markdown": "<promotion guide>",
+          "single_container_compose_yaml": "<single container compose>"
+        }
+      }
+    },
+    "restore_multipart_upload": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/standalone/restore",
+        "content_type": "multipart/form-data",
+        "fields": {
+          "confirm_overwrite": "RESTORE",
+          "use_master_kek": "true",
+          "file": "<encrypted .kbbak bytes>"
+        },
+        "temp_storage_contract": {
+          "directory_mode": "0o700",
+          "archive_file_mode": "0o600",
+          "cleanup": "always unlinked and directory removed in try/finally including ops_sock early return"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "success",
+          "message": "Database restored successfully",
+          "workspaces_verified": 1,
+          "links_audited": 0,
+          "duration_seconds": 0.1
+        }
+      }
+    }
+  },
+  "rejected_hostile_cases": {
+    "compose_export_workspace_admin_denied": {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/standalone/compose-export",
+        "principal_role": "WORKSPACE_ADMIN",
+        "aal_level": 2
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "code": "INSUFFICIENT_CAPABILITY",
+          "status": 403,
+          "title": "Insufficient Capability",
+          "detail": "Operation requires SERVER_ADMIN role."
+        }
+      }
+    },
+    "missing_master_kek_fail_closed": {
+      "endpoints": [
+        "POST /api/v1/admin/standalone/backup/verify",
+        "POST /api/v1/admin/standalone/restore"
+      ],
+      "trigger": "use_master_kek=true or omitted passphrase when app.state.key_material.master_kek is absent",
+      "response": {
+        "status": 500,
+        "body": {
+          "code": "MASTER_KEK_UNAVAILABLE",
+          "status": 500,
+          "title": "Key Material Unavailable",
+          "detail": "Server MASTER_KEK is not configured for backup operations."
+        }
+      }
+    },
+    "upload_size_cap_exceeded": {
+      "endpoint": "POST /api/v1/admin/standalone/restore",
+      "trigger": "Declared Content-Length or streamed multipart/base64 payload exceeds MAX_RESTORE_UPLOAD_BYTES",
+      "response": {
+        "status": 413,
+        "body": {
+          "code": "PAYLOAD_TOO_LARGE",
+          "status": 413,
+          "title": "Payload Too Large",
+          "detail": "Backup upload exceeds maximum allowed size of 536870912 bytes."
+        }
+      }
+    }
+  }
+}
