@@ -1,0 +1,47 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan638-c6414bb2/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan638-c6414bb2
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 29 items
+
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case1_authorized_happy_path_non_regression PASSED [  3%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case2_explicit_deny_and_group_closure_bypass_closed PASSED [  6%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case3_mode_parity_and_assignees_consistency PASSED [ 10%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case4_savepoint_force_rls_and_concurrency_boundaries PASSED [ 13%]
+kanban/tests/api/test_issue_trees.py::test_case_1_positive_tree_creation PASSED [ 17%]
+kanban/tests/api/test_issue_trees.py::test_case_2_atomicity_and_security PASSED [ 20%]
+kanban/tests/api/test_issue_trees.py::test_case_4_boundary_conditions PASSED [ 24%]
+kanban/tests/api/test_issue_trees.py::test_case_5_modules_defaults_and_disabled PASSED [ 27%]
+kanban/tests/api/test_issue_trees.py::test_case_6_hostile_input_sanitization PASSED [ 31%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_helpers_and_error_mappers PASSED [ 34%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_edge_cases_and_references PASSED [ 37%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_uuid_resolutions_and_joins PASSED [ 41%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_direct_uuid_objects PASSED [ 44%]
+kanban/tests/services/test_agent_safe_sequences.py::test_activity_event_type_registration PASSED [ 48%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_skips_loaded_and_records_activity PASSED [ 51%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_does_not_skip_when_disabled PASSED [ 55%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_tree_batch_sequence_and_skip_activity PASSED [ 58%]
+kanban/tests/services/test_agent_safe_sequences.py::test_copy_issue_batch_sequence_and_skip_activity PASSED [ 62%]
+kanban/tests/api/test_assignees.py::test_case_1_positive_assign_and_get_and_activity PASSED [ 65%]
+kanban/tests/api/test_assignees.py::test_case_2_security_anti_enumeration_and_deny PASSED [ 68%]
+kanban/tests/api/test_assignees.py::test_case_3_enumeration_suggestions_isolation PASSED [ 72%]
+kanban/tests/api/test_assignees.py::test_case_4_free_text_normalization_and_duplicates PASSED [ 75%]
+kanban/tests/api/test_assignees.py::test_case_5_boundaries_and_literal_like_matching PASSED [ 79%]
+kanban/tests/api/test_assignees.py::test_case_6_delete_assignee_and_cross_issue_404 PASSED [ 82%]
+kanban/tests/api/test_assignees.py::test_extra_permissions_and_payload_validations PASSED [ 86%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case1_authorized_happy_path PASSED [ 89%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case2_bypass_and_secret_scrub_closure PASSED [ 93%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case3_mode_and_report_preview_parity PASSED [ 96%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case4_bounds_surrogates_and_rls_isolation PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/issues/tree_service.py     347      9    148      7    97%   165->exit, 407, 430, 482, 544, 581, 950-952, 955
+---------------------------------------------------------------------------
+TOTAL                             347      9    148      7    97%
+============================= 29 passed in 31.22s ==============================

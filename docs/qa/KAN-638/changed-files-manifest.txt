@@ -1,0 +1,8 @@
+kanban/issues/tree_service.py
+kanban/tests/api/test_sec_domain_013.py
+docs/qa/KAN-638/unit-test-results.txt
+docs/qa/KAN-638/build-check.txt
+docs/qa/KAN-638/contract-sample.json
+docs/qa/KAN-638/message-to-reality-checker.md
+docs/qa/KAN-638/git-diff.patch
+docs/qa/KAN-638/changed-files-manifest.txt
