@@ -1,0 +1,8 @@
+ca0145c0b58e288c2b3b2f5bf930fcafbe5ad06cf51e507b202c0c0b1077e8d2  kanban/security/keys.py
+696a000a2c0770c9c58c30dd8b822415e3579c685c7564b277281087875d5ca0  kanban/tests/security/test_sec_perim_007.py
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-709/api-specialist-review.md
+1c76ab702630083e57b9fdcbe1359b10353fa16250b1d2909a47e04c2d519191  docs/qa/KAN-709/build-check.txt
+1b6f42c6aa66c7dd5fcd0987082b76cf109acee605eb5de2fcb6cee24cae6876  docs/qa/KAN-709/git-diff.patch
+1d105587692bb47b140f816d3326c426ab87fad91cab81fd1c57460637adea41  docs/qa/KAN-709/message-to-reality-checker.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-709/ui-specialist-review.md
+7d741c13c73b33be2e7d34df0c1a75e7d6296216872dc495235dcb8eae993d81  docs/qa/KAN-709/unit-test-results.txt
