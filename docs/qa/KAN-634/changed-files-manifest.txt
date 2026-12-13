@@ -1,8 +1,10 @@
 ec63745ed1322961c65a9fcaa26b637e508be131ca1e268cc7f85f867bd203eb  kanban/api/v1/public_shares.py
 a478b5c9c64e13a9f5d2a867fd2ae1dfe1af3fdd2e60c2139b482e9e30f5a607  kanban/security/headers.py
 a29fb6bdcd0c7498be6149f3e788366080635574f62524542e217a8513dee76d  kanban/tests/api/test_sec_pubshr_008.py
-c7aacdcbbe22791d34d22619cbc2a303730f8c7f762886591d21aa2fc156ca41  docs/qa/KAN-634/unit-test-results.txt
+2585b5840e3cc62f9322cdbcf58952e52a03d03bfe887d91fe4dd2aac102f814  docs/qa/KAN-634/api-specialist-review.md
 bd6d09d05c758607b792ffe8078bf457d8a5b199ecf99b195233b547ffde0d66  docs/qa/KAN-634/build-check.txt
 c4d5e5fba608968cd902b1fd7fcaa457502c4400e91f3950fb4e1fe05dd536c8  docs/qa/KAN-634/contract-sample.json
+1330b49e61eec34f270aa1ac294f7e005634a52cd80b157fbfc332e493a5317f  docs/qa/KAN-634/git-diff.patch
 ef7eb0a9fbd16235b46570d4c30177d9c5324140718392a37b455f589d09b4ab  docs/qa/KAN-634/message-to-reality-checker.md
-70559d793d9f1e0fab4be69eeb25413c34917e0c02c553af3544ce6a602d31ac  docs/qa/KAN-634/git-diff.patch
+cfc04f28f4e9e4717b0b9c656cecf8fd1810477f97a527d6174ad517b3cedf7b  docs/qa/KAN-634/ui-specialist-review.md
+c7aacdcbbe22791d34d22619cbc2a303730f8c7f762886591d21aa2fc156ca41  docs/qa/KAN-634/unit-test-results.txt

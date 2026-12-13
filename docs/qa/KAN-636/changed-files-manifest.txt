@@ -5,4 +5,4 @@ b6f4aa634e503342454ae2b8138a6b1a093bf8bfef8d2f00464a3860bfeb15d2  kanban/tests/a
 c9b20a754658439c05b6294f753ffbbc3c4ab1e90d707be427553461f0989c1b  docs/qa/KAN-636/build-check.txt
 26cc7f03025934bf19b6fc599fc4e4dcbc61876b6be346eacbce8dbb9e4159f1  docs/qa/KAN-636/contract-sample.json
 f65604f235c2cda771df1fafccca44eb4c12186078c109f12cf93dccb7852781  docs/qa/KAN-636/message-to-reality-checker.md
-744076a904d90eac0623a6e1e082f826d3f5791ef27c83887573a981fffd7ca6  docs/qa/KAN-636/git-diff.patch
+b02ef3b5ca7c145e4f8d947797b58fb7ee18294dddd440217cd0273486b286aa  docs/qa/KAN-636/git-diff.patch
