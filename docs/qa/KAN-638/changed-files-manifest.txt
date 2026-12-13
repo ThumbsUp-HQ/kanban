@@ -1,8 +1,9 @@
-kanban/issues/tree_service.py
-kanban/tests/api/test_sec_domain_013.py
-docs/qa/KAN-638/unit-test-results.txt
-docs/qa/KAN-638/build-check.txt
-docs/qa/KAN-638/contract-sample.json
-docs/qa/KAN-638/message-to-reality-checker.md
-docs/qa/KAN-638/git-diff.patch
-docs/qa/KAN-638/changed-files-manifest.txt
+bb0cd766ce1a22c7a4e65f528c61a3632990a170199b20cf03f8468374ba1ccc  kanban/issues/tree_service.py
+b3b65539a0b6353c21645c7ccf0c86e2b410e337e9544e9e81025bbcf0b470e1  kanban/tests/api/test_sec_domain_013.py
+893b8e16db679f4d7da473f5fd9dc73ffe8b0ab465c545f1e66719324e5e6405  docs/qa/KAN-638/api-specialist-review.md
+24e0c9a9f63b085fd2e4c2f90172f5efffa004f1e2771d4f2e50362dab01c889  docs/qa/KAN-638/build-check.txt
+43d0f3ff593c1f215e9f4b61606b11f5865aa72591117733a83be297c70a9fbe  docs/qa/KAN-638/contract-sample.json
+86f8e9d4e75c52b7f58b1dd877cbf1566f54b01ea43a61a4eb761fe80e0682e8  docs/qa/KAN-638/git-diff.patch
+4959ebb25b7c4b178ab998e705b39de4df8374bce4bfbb9b01587315b5e79a45  docs/qa/KAN-638/message-to-reality-checker.md
+e1419e72577a523dcade91f4a2af5cc0f02a1cfcdc5ea7e1f198e0fab2439a85  docs/qa/KAN-638/ui-specialist-review.md
+cb2357dcc3e2009831e4dcdef632d0949b19bcb3cbd271bbf3c9f5db8a4ca3ca  docs/qa/KAN-638/unit-test-results.txt
