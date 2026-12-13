@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 import re
@@ -152,6 +153,32 @@ class PlaneMapper:
 
         return dag.sorted_issues, warnings
 
+    def _append_md_attachments(
+        self,
+        raw_html_or_md: str,
+        markdown: str,
+        md_attachments: dict[str, str] | None,
+    ) -> str:
+        """Append referenced .md attachments as sanitized collapsible Markdown blocks."""
+        if not md_attachments:
+            return markdown
+
+        appended_md = False
+        for md_fn, md_content in md_attachments.items():
+            safe_md_fn = html.escape(normalize_plain_text(md_fn), quote=True)
+            if md_fn in raw_html_or_md or md_fn in markdown:
+                collapsible_block = (
+                    f"\n\n<details>\n<summary>Attachment: {safe_md_fn}</summary>\n\n"
+                    f"{md_content}\n\n</details>"
+                )
+                if collapsible_block not in markdown:
+                    markdown += collapsible_block
+                    appended_md = True
+
+        if appended_md:
+            return normalize_to_markdown(markdown, mode="auto")
+        return markdown
+
     def normalize_content_and_rewrite_attachments(
         self,
         raw_html_or_md: str | None,
@@ -198,16 +225,8 @@ class PlaneMapper:
                 markdown, count = pattern.subn(canonical_path, markdown)
                 rewritten_count += count
 
-        # 4. Ingest .md attachments as collapsible Markdown blocks
-        if md_attachments:
-            for md_fn, md_content in md_attachments.items():
-                if md_fn in raw_html_or_md or md_fn in markdown:
-                    collapsible_block = (
-                        f"\n\n<details>\n<summary>Attachment: {md_fn}</summary>\n\n"
-                        f"{md_content}\n\n</details>"
-                    )
-                    if collapsible_block not in markdown:
-                        markdown += collapsible_block
+        # 4. Ingest .md attachments as sanitized collapsible Markdown blocks
+        markdown = self._append_md_attachments(raw_html_or_md, markdown, md_attachments)
 
         return markdown, rewritten_count
 

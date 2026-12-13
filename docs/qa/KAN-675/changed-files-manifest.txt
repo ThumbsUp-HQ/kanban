@@ -1,0 +1,9 @@
+569c9cbeb40d22935d3521b32d9e61a32998c2724e10e5ca62200d9f2a22ed1a  kanban/importer/plane_mapper.py
+63491b4f576a264bce622e16f5bece6fc944cd89d8b165fed15bfc00298cdbdd  kanban/importer/plane_importer.py
+d7627a8f0c4b41a055fe7680d661c5883af6a6d9831bb5c0002b4b1b302f5046  kanban/tests/ops/test_sec_opsio_013.py
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-675/api-specialist-review.md
+d7e7528b99eec577a50c82d706986986fa14b004dbdba48728388bc08fea6d4d  docs/qa/KAN-675/build-check.txt
+3b44b3c4c2c286193a6d4233c830ca8122398bfe0eb27180adef5457ef79260b  docs/qa/KAN-675/git-diff.patch
+577d0a27add7c40005d01b710efe96f156358df26ceaba56a5acb54b42f07ffe  docs/qa/KAN-675/message-to-reality-checker.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-675/ui-specialist-review.md
+7ac9a0f3fff10ac2259206e2f85c5f37d1cabc24ad2b40ee61a621eedf129231  docs/qa/KAN-675/unit-test-results.txt

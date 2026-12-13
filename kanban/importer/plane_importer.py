@@ -292,6 +292,13 @@ class PlaneImporter:
                         clean_proj_name = (
                             normalize_plain_text(p.name)[:500] if p.name else ""
                         ) or "(untitled project)"
+                        clean_proj_desc = normalize_to_markdown(p.description or "", mode="auto")
+                        clean_proj_desc = (
+                            enforce_secret_push_protection(
+                                clean_proj_desc, field="description_markdown"
+                            )
+                            or ""
+                        )
                         p_id = (
                             await self.session.execute(
                                 text(
@@ -314,7 +321,7 @@ class PlaneImporter:
                             workspace_id=workspace_id,
                             identifier=p.identifier,
                             name=clean_proj_name,
-                            description_markdown=p.description or "",
+                            description_markdown=clean_proj_desc,
                             modules_enabled=len(bundle.modules) > 0,
                         )
                         self.session.add(new_proj)
@@ -680,6 +687,11 @@ class PlaneImporter:
             else:
                 mod_id = uuid.uuid4()
                 canonical_key = f"mod-{str(mod_id)[:8]}"
+                clean_mod_desc = normalize_to_markdown(mod.description or "", mode="auto")
+                clean_mod_desc = (
+                    enforce_secret_push_protection(clean_mod_desc, field="description_markdown")
+                    or ""
+                )
                 await self.session.execute(
                     text(
                         "SELECT register_object("
@@ -718,7 +730,7 @@ class PlaneImporter:
                     workspace_id=workspace_id,
                     project_id=mod_proj,
                     name=clean_mod_name,
-                    description_markdown=mod.description or "",
+                    description_markdown=clean_mod_desc,
                     status=raw_mod_status,
                     start_date=m_start_date,
                     target_date=m_target_date,
