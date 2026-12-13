@@ -283,6 +283,45 @@ def _resolve_single_label(
     )
 
 
+async def _is_principal_eligible_for_project(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    project_id: uuid.UUID,
+    principal_id: uuid.UUID,
+) -> bool:
+    """Verify principal is an active USER/AGENT with non-denied project VIEW."""
+    p_row = (
+        await session.execute(
+            select(Principal.id).where(
+                Principal.id == principal_id,
+                Principal.workspace_id == caller.workspace_id,
+                Principal.status == "ACTIVE",
+                Principal.principal_type.in_(["USER", "AGENT"]),
+            )
+        )
+    ).scalar_one_or_none()
+    if p_row is None:
+        return False
+
+    # Delegate strictly to the canonical SECURITY DEFINER ERA capability helper
+    # so explicit DENY (direct or via PrincipalGroupClosure) always wins over
+    # workspace/project role_bindings.
+    era_row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM filter_principals_with_object_view("
+                "  :project_id, ARRAY[:principal_id]::uuid[]"
+                ")"
+            ),
+            {
+                "project_id": project_id,
+                "principal_id": principal_id,
+            },
+        )
+    ).first()
+    return era_row is not None
+
+
 async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
@@ -603,16 +642,19 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
             a_str = str(raw_a).strip()
             clean_handle = a_str.lstrip("@")
             found_user_id: uuid.UUID | None = None
+            is_uuid_input = False
 
             # 1. Try UUID lookup
             try:
                 u_candidate = uuid.UUID(a_str)
+                is_uuid_input = True
                 p_row = (
                     await session.execute(
                         select(Principal.id).where(
                             Principal.id == u_candidate,
                             Principal.workspace_id == caller.workspace_id,
                             Principal.status == "ACTIVE",
+                            Principal.principal_type.in_(["USER", "AGENT"]),
                         )
                     )
                 ).scalar_one_or_none()
@@ -622,7 +664,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 pass
 
             # 2. Try User & Principal lookup (bypasses object-level RLS, safe across workspace)
-            if found_user_id is None:
+            if found_user_id is None and not is_uuid_input:
                 compact_name = func.lower(func.replace(Principal.display_name, " ", ""))
                 p_user = (
                     (
@@ -632,6 +674,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                             .where(
                                 Principal.workspace_id == caller.workspace_id,
                                 Principal.status == "ACTIVE",
+                                Principal.principal_type.in_(["USER", "AGENT"]),
                                 (
                                     (compact_name == clean_handle.lower())
                                     | (func.lower(Principal.display_name) == clean_handle.lower())
@@ -654,61 +697,11 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 if p_user is not None:
                     found_user_id = p_user
 
-            # 3. If string started with '@' or user exists: check access
-            if found_user_id is not None or a_str.startswith("@"):
-                if found_user_id is None:
-                    # Explicit handle that does not exist in workspace
-                    msg_ineligible = (
-                        f"The specified principal '{a_str}' is not eligible "
-                        "for assignment in this project"
-                    )
-                    raise ProblemException(
-                        code="ASSIGNEE_NOT_ELIGIBLE",
-                        status=422,
-                        title="Assignee Not Eligible",
-                        detail=msg_ineligible,
-                        extra={"hint": a_str},
-                    )
-
-                # Check capability-gated helper for project VIEW capability
-                era_row = (
-                    await session.execute(
-                        text(
-                            "SELECT 1 FROM filter_principals_with_object_view("
-                            "  :project_id, ARRAY[:principal_id]::uuid[]"
-                            ")"
-                        ),
-                        {
-                            "project_id": project.id,
-                            "principal_id": found_user_id,
-                        },
-                    )
-                ).first()
-                has_view = era_row is not None
-                if not has_view:
-                    rb_count = (
-                        await session.execute(
-                            text(
-                                "SELECT count(*) FROM role_bindings "
-                                "WHERE principal_id = :principal_id "
-                                "  AND workspace_id = :workspace_id "
-                                "  AND ("
-                                "    (scope_type = 'workspace' AND "
-                                "     role IN ('WORKSPACE_ADMIN', 'WORKSPACE_MEMBER')) "
-                                "    OR (scope_type = 'project' AND project_id = :project_id)"
-                                "  )"
-                            ),
-                            {
-                                "project_id": project.id,
-                                "principal_id": found_user_id,
-                                "workspace_id": caller.workspace_id,
-                            },
-                        )
-                    ).scalar() or 0
-                    if rb_count > 0:
-                        has_view = True
-
-                if not has_view:
+            # 3. If string was a UUID, started with '@', or user exists: verify canonical access
+            if found_user_id is not None or is_uuid_input or a_str.startswith("@"):
+                if found_user_id is None or not await _is_principal_eligible_for_project(
+                    session, caller, project.id, found_user_id
+                ):
                     msg_ineligible = (
                         f"The specified principal '{a_str}' is not eligible "
                         "for assignment in this project"

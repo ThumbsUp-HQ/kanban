@@ -1,0 +1,93 @@
+{
+  "ticket_id": "KAN-638",
+  "finding": "SEC-DOMAIN-013",
+  "cwe": "CWE-863",
+  "endpoint": "POST /api/v1/projects/{project_ref}/issue-trees",
+  "capability_evaluator": "filter_principals_with_object_view(project_id, ARRAY[principal_id]::uuid[])",
+  "authorized_happy_path_sample": {
+    "request_201": {
+      "summary": "Authorized Tree Root",
+      "description_markdown": "Preserves all authorized assignee flows.",
+      "priority": "high",
+      "assignees": [
+        "@d13_c1_wsmem",
+        "<grp_user_uuid>",
+        "External Vendor"
+      ],
+      "children": [
+        {
+          "summary": "Authorized Agent Child",
+          "assignees": [
+            "<agent_uuid>"
+          ]
+        },
+        {
+          "summary": "Edit-Denied Viewer Child",
+          "assignees": [
+            "@d13_c1_editdeny"
+          ]
+        }
+      ]
+    },
+    "response_201": {
+      "status": 201,
+      "headers": {
+        "location": "/api/v1/issues/D13A-1"
+      },
+      "body": {
+        "created": 3,
+        "root": {
+          "id": "<root_uuid>",
+          "key": "D13A-1",
+          "summary": "Authorized Tree Root",
+          "state": "Backlog",
+          "priority": "high",
+          "parent": null
+        },
+        "children": [
+          {
+            "id": "<child1_uuid>",
+            "key": "D13A-2",
+            "summary": "Authorized Agent Child",
+            "parent": "D13A-1"
+          },
+          {
+            "id": "<child2_uuid>",
+            "key": "D13A-3",
+            "summary": "Edit-Denied Viewer Child",
+            "parent": "D13A-1"
+          }
+        ]
+      }
+    }
+  },
+  "rejected_explicit_deny_samples": {
+    "role_binding_plus_direct_or_group_closure_deny": {
+      "request_422": {
+        "summary": "Valid Root With Denied Child",
+        "assignees": [
+          "@d13_c2_prjmem"
+        ],
+        "children": [
+          {
+            "summary": "Valid Sibling"
+          },
+          {
+            "summary": "Denied Child",
+            "assignees": [
+              "<prj_mem_nested_deny_uuid>"
+            ]
+          }
+        ]
+      },
+      "response_422": {
+        "status": 422,
+        "code": "ASSIGNEE_NOT_ELIGIBLE",
+        "title": "Assignee Not Eligible",
+        "detail": "The specified principal '<prj_mem_nested_deny_uuid>' is not eligible for assignment in this project",
+        "hint": "<prj_mem_nested_deny_uuid>"
+      },
+      "atomicity_invariant": "Zero issues, zero objects, and zero issue_assignees rows persisted."
+    }
+  }
+}
