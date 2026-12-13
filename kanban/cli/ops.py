@@ -7,11 +7,17 @@ process-list secret hygiene, fail-closed validation, and structured console repo
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import getpass
 import os
+import re
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+
+from sqlalchemy.engine.url import make_url
 
 from kanban.ops.backup_crypto import (
     BackupCryptoError,
@@ -29,23 +35,172 @@ from kanban.ops.backup_service import (
     verify_backup,
 )
 from kanban.ops.compose_export import export_production_bundle
+from kanban.standalone.export_service import redact_database_url
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 FORBIDDEN_ARGV_MSG: Final[str] = (
-    "Error: SECRET_IN_ARGV_FORBIDDEN: Passing keys or passphrases as command-line arguments "
-    "is strictly forbidden to prevent disclosure in process lists (ps). "
-    "Use --key-env or --passphrase-file."
+    "Error: SECRET_IN_ARGV_FORBIDDEN: Passing keys, passphrases, or database passwords as "
+    "command-line arguments is strictly forbidden to prevent disclosure in process lists (ps). "
+    "Use --key-env, --passphrase-file, or environment variables / mode 0600 credential files."
 )
+MAX_SECRET_FILE_BYTES: Final[int] = 65536
+_DB_QUERY_PW_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[?&\s])password=",
+    re.IGNORECASE,
+)
+_INLINE_URL_PW_RE: Final[re.Pattern[str]] = re.compile(
+    r"([a-zA-Z0-9+.-]+://[^/\s:@]*:)[^/\s@]+(@)",
+)
+
+
+def has_database_url_password(raw_url: str) -> bool:
+    """Return True if raw_url embeds a database password in userinfo or query parameters."""
+    if not raw_url:
+        return False
+    try:
+        parsed = make_url(raw_url)
+    except Exception:  # noqa: BLE001
+        scheme_sep = raw_url.find("://")
+        if scheme_sep != -1:
+            rest = raw_url[scheme_sep + 3 :]
+            cut = len(rest)
+            for delim in ("/", "?", "#"):
+                idx = rest.find(delim)
+                if idx != -1 and idx < cut:
+                    cut = idx
+            authority = rest[:cut]
+            if "@" in authority:
+                userinfo, _ = authority.rsplit("@", 1)
+                if ":" in userinfo:
+                    return True
+        return bool(_DB_QUERY_PW_RE.search(raw_url))
+
+    if parsed.password is not None:
+        return True
+    if any(k.lower() == "password" for k in parsed.query):
+        return True
+    return bool(_DB_QUERY_PW_RE.search(raw_url))
+
+
+def _sanitize_error_text(message: str, secret_url: str | None = None) -> str:
+    """Redact any embedded DB credentials before writing errors to stderr."""
+    sanitized = message
+    if secret_url and secret_url in sanitized:
+        sanitized = sanitized.replace(secret_url, redact_database_url(secret_url))
+    return _INLINE_URL_PW_RE.sub(r"\1***\2", sanitized)
 
 
 def check_forbidden_secret_args(argv: Sequence[str]) -> bool:
     """Return True if any forbidden secret parameter is found on argv."""
+    expect_db_url_value = False
     for arg in argv:
+        if expect_db_url_value:
+            expect_db_url_value = False
+            if not arg.startswith("-"):
+                if has_database_url_password(arg):
+                    return True
+                continue
+        if arg == "--":
+            break
         if arg in ("--key", "--passphrase") or arg.startswith(("--key=", "--passphrase=")):
             return True
+        if arg in ("--db-url", "--target-db-url"):
+            expect_db_url_value = True
+            continue
+        if arg.startswith(("--db-url=", "--target-db-url=")):
+            _, _, val = arg.partition("=")
+            if has_database_url_password(val):
+                return True
     return False
+
+
+def _open_secret_file_nofollow(path: Path, file_path: str, label: str) -> int:
+    """Open file_path read-only without following symlinks and return file descriptor."""
+    try:
+        if path.is_symlink():
+            msg = f"{label} must not be a symlink: {file_path}"
+            raise ValueError(msg)
+    except OSError as exc:
+        msg = f"Failed to inspect {label.lower()} {file_path}: {exc}"
+        raise ValueError(msg) from exc
+
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        return os.open(str(path), open_flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            msg = f"{label} must not be a symlink: {file_path}"
+            raise ValueError(msg) from exc
+        if exc.errno == errno.ENOENT:
+            msg = f"{label} does not exist: {file_path}"
+            raise ValueError(msg) from exc
+        msg = f"Failed to open {label.lower()} {file_path}: {exc}"
+        raise ValueError(msg) from exc
+
+
+def _validate_secret_file_stat(fd: int, file_path: str, label: str) -> None:
+    """Verify opened descriptor refers to a regular file with mode 0600 or 0400."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        msg = f"{label} must be a regular file: {file_path}"
+        raise ValueError(msg)
+
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o111:
+        msg = f"{label} must not have execute permissions: mode is {oct(mode)}"
+        raise ValueError(msg)
+    if mode & 0o077:
+        msg = f"{label} permissions {oct(mode)} too permissive; must be mode 0600 or stricter"
+        raise ValueError(msg)
+    if mode & 0o7000 or mode not in (0o600, 0o400):
+        msg = f"{label} permissions {oct(mode)} invalid; must be mode 0600 or 0400"
+        raise ValueError(msg)
+
+    if st.st_size > MAX_SECRET_FILE_BYTES:
+        msg = (
+            f"{label} exceeds maximum allowed size of {MAX_SECRET_FILE_BYTES} "
+            f"bytes ({st.st_size} bytes)"
+        )
+        raise ValueError(msg)
+
+
+def _read_bounded_fd(fd: int, file_path: str, label: str) -> str:
+    """Read bounded UTF-8 text from an already-validated file descriptor."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_SECRET_FILE_BYTES:
+            msg = f"{label} exceeds maximum allowed size of {MAX_SECRET_FILE_BYTES} bytes"
+            raise ValueError(msg)
+        chunks.append(chunk)
+
+    try:
+        content = b"".join(chunks).decode("utf-8").strip()
+    except UnicodeDecodeError as exc:
+        msg = f"{label} is not valid UTF-8: {file_path}"
+        raise ValueError(msg) from exc
+
+    if not content:
+        msg = f"{label} is empty: {file_path}"
+        raise ValueError(msg)
+    return content
+
+
+def _read_strict_secret_file(file_path: str, *, label: str = "Passphrase file") -> str:
+    """Open file_path via O_NOFOLLOW, verify regular file + mode 0600/0400 via fstat, and read."""
+    fd = _open_secret_file_nofollow(Path(file_path), file_path, label)
+    try:
+        _validate_secret_file_stat(fd, file_path, label)
+        return _read_bounded_fd(fd, file_path, label)
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _resolve_fallback_key_source() -> KeySource | None:
@@ -56,11 +211,20 @@ def _resolve_fallback_key_source() -> KeySource | None:
 
     env_pass_file = os.environ.get("KB_BACKUP_PASSPHRASE_FILE")
     if env_pass_file:
-        p = Path(env_pass_file)
-        if p.is_file():
-            content = p.read_text(encoding="utf-8").strip()
-            if content:
-                return PassphraseKeySource(content)
+        try:
+            content = _read_strict_secret_file(env_pass_file, label="Passphrase file")
+        except ValueError as err:
+            err_msg = str(err)
+            if (
+                "must be a regular file" in err_msg
+                or "is empty" in err_msg
+                or "does not exist" in err_msg
+            ):
+                pass
+            else:
+                raise
+        else:
+            return PassphraseKeySource(content)
 
     if sys.stdin.isatty():
         prompted = getpass.getpass("Enter backup passphrase: ").strip()
@@ -83,14 +247,7 @@ def _resolve_key_source(
         return RawKeySource(val)
 
     if passphrase_file:
-        p = Path(passphrase_file)
-        if not p.is_file():
-            msg = f"Passphrase file does not exist: {passphrase_file}"
-            raise ValueError(msg)
-        content = p.read_text(encoding="utf-8").strip()
-        if not content:
-            msg = f"Passphrase file is empty: {passphrase_file}"
-            raise ValueError(msg)
+        content = _read_strict_secret_file(passphrase_file, label="Passphrase file")
         return PassphraseKeySource(content)
 
     fallback = _resolve_fallback_key_source()
@@ -104,12 +261,40 @@ def _resolve_key_source(
     raise ValueError(msg)
 
 
+def _resolve_db_url_from_sources(
+    cli_url: str | None,
+    cli_url_file: str | None,
+    env_names: tuple[str, ...],
+) -> str | None:
+    """Resolve database URL from passwordless CLI flag, 0600 file, or env vars."""
+    if cli_url:
+        if has_database_url_password(cli_url):
+            raise ValueError(FORBIDDEN_ARGV_MSG)
+        return cli_url
+    if cli_url_file:
+        return _read_strict_secret_file(cli_url_file, label="Database URL file")
+    for env_name in env_names:
+        val = os.environ.get(env_name)
+        if val:
+            return val
+    return None
+
+
 def _handle_backup_create(args: argparse.Namespace) -> int:
     """Handle backup create subcommand."""
-    db_url = args.db_url or os.environ.get("DATABASE_URL") or os.environ.get("KB_DB_URL")
+    try:
+        db_url = _resolve_db_url_from_sources(
+            args.db_url,
+            getattr(args, "db_url_file", None),
+            ("DATABASE_URL", "KB_DB_URL"),
+        )
+    except ValueError as err:
+        sys.stderr.write(f"{err}\n")
+        return 2
     if not db_url:
         sys.stderr.write(
-            "Error: Database URL is required. Provide --db-url or set DATABASE_URL in env.\n"
+            "Error: Database URL is required. Provide --db-url (passwordless), "
+            "--db-url-file, or set DATABASE_URL in env.\n"
         )
         return 2
 
@@ -142,10 +327,10 @@ def _handle_backup_create(args: argparse.Namespace) -> int:
             f"Alembic revision: {summary.manifest.alembic_revision}\n"
         )
     except (BackupError, BackupCryptoError, ValueError) as err:
-        sys.stderr.write(f"Backup creation failed: {err}\n")
+        sys.stderr.write(f"Backup creation failed: {_sanitize_error_text(str(err), db_url)}\n")
         return 2
     except (OSError, RuntimeError) as err:
-        sys.stderr.write(f"Unexpected backup error: {err}\n")
+        sys.stderr.write(f"Unexpected backup error: {_sanitize_error_text(str(err), db_url)}\n")
         return 1
 
     return 0
@@ -185,9 +370,20 @@ def _validate_restore_args(
         sys.stderr.write(f"Error: Backup archive not found: {in_path}\n")
         return 2
 
-    target_db_url = args.target_db_url or os.environ.get("TARGET_DATABASE_URL")
+    try:
+        target_db_url = _resolve_db_url_from_sources(
+            args.target_db_url,
+            getattr(args, "target_db_url_file", None),
+            ("TARGET_DATABASE_URL",),
+        )
+    except ValueError as err:
+        sys.stderr.write(f"{err}\n")
+        return 2
     if not target_db_url:
-        sys.stderr.write("Error: Target database URL is required via --target-db-url.\n")
+        sys.stderr.write(
+            "Error: Target database URL is required via --target-db-url (passwordless), "
+            "--target-db-url-file, or TARGET_DATABASE_URL.\n"
+        )
         return 2
 
     try:
@@ -219,17 +415,21 @@ def _handle_restore(args: argparse.Namespace) -> int:
             restore_attachments_dir=restore_att_dir,
         )
         sys.stdout.write(
-            f"Restore PASSED into {target_db_url}\n"
+            f"Restore PASSED into {redact_database_url(target_db_url)}\n"
             f"Workspaces verified: {report.workspaces_verified}\n"
             f"Links audited: {report.links_audited}\n"
             f"Secrets restored: {report.secrets_restored}\n"
             f"Duration: {report.duration_seconds:.2f}s\n"
         )
     except (TargetDatabaseNotEmptyError, RestoreError, BackupIntegrityError) as err:
-        sys.stderr.write(f"Restore verification failed: {err}\n")
+        sys.stderr.write(
+            f"Restore verification failed: {_sanitize_error_text(str(err), target_db_url)}\n"
+        )
         return 2
     except (OSError, RuntimeError) as err:
-        sys.stderr.write(f"Unexpected restore failure: {err}\n")
+        sys.stderr.write(
+            f"Unexpected restore failure: {_sanitize_error_text(str(err), target_db_url)}\n"
+        )
         return 1
 
     return 0
@@ -273,7 +473,11 @@ def register_ops_subparsers(
 
     create_p = backup_subs.add_parser("create", help="Create encrypted backup archive")
     create_p.add_argument("--out", required=True, help="Destination .kbbak archive path")
-    create_p.add_argument("--db-url", help="Database connection URL")
+    create_p.add_argument("--db-url", help="Passwordless database connection URL")
+    create_p.add_argument(
+        "--db-url-file",
+        help="Path to mode 0600 file containing database connection URL",
+    )
     create_p.add_argument("--key-env", help="Environment variable containing 256-bit raw key")
     create_p.add_argument("--passphrase-file", help="Path to file containing passphrase")
     create_p.add_argument(
@@ -295,8 +499,12 @@ def register_ops_subparsers(
     restore_p.add_argument("--in", dest="in_file", required=True, help="Input .kbbak archive path")
     restore_p.add_argument(
         "--target-db-url",
-        required=True,
-        help="Target PostgreSQL 16 connection URL",
+        required=False,
+        help="Passwordless target PostgreSQL 16 connection URL",
+    )
+    restore_p.add_argument(
+        "--target-db-url-file",
+        help="Path to mode 0600 file containing target PostgreSQL 16 connection URL",
     )
     restore_p.add_argument(
         "--confirm-overwrite",

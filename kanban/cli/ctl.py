@@ -7,7 +7,6 @@ with centralized argument validation and strict secret hygiene.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -24,6 +23,7 @@ from kanban.cli.ops import (
 from kanban.cli.verify_cutover import register_cutover_subparsers
 from kanban.logging import configure_logging
 from kanban.security.keys import load_key_material
+from kanban.storage_contracts import resolve_keyring_path
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,7 +34,8 @@ if TYPE_CHECKING:
 
 def load_ctl_keyring(keyring_path: str | Path | None = None) -> KeyMaterial:
     """Load platform cryptographic keyring for kanban-ctl with 0600 permissions."""
-    target = keyring_path or os.environ.get("KANBAN_KEYRING_FILE", "/etc/kanban/keys.json")
+    # CASCADING CONTRACT [STOR-06]: Resolve keyring path via resolve_keyring_path().
+    target = resolve_keyring_path(override=keyring_path)
     return load_key_material(target)
 
 

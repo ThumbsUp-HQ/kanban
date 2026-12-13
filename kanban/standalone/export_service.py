@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import SQLAlchemyError
 
 from deploy.standalone.storage_probe import probe
 from kanban.settings import resolve_air_gap_mode
@@ -50,6 +52,37 @@ KEY_BYTES: Final[int] = 32
 HEADER_LENGTH: Final[int] = len(KBKP_MAGIC) + 1 + 1 + SALT_BYTES + NONCE_BYTES  # 34 bytes
 
 DEFAULT_STATUS_PATH: Final[Path] = Path("/run/kanban/standalone_status.json")
+
+_DB_QUERY_PW_RE: Final[re.Pattern[str]] = re.compile(
+    r"((?:^|[?&\s])password=)([^\s&]*)",
+    re.IGNORECASE,
+)
+
+
+def redact_database_url(raw_url: str) -> str:
+    """Redact passwords from database URLs before logging or printing."""
+    try:
+        rendered = make_url(raw_url).render_as_string(hide_password=True)
+    except Exception:  # noqa: BLE001
+        scheme_sep = raw_url.find("://")
+        if scheme_sep != -1:
+            prefix = raw_url[: scheme_sep + 3]
+            rest = raw_url[scheme_sep + 3 :]
+            cut = len(rest)
+            for delim in ("/", "?", "#"):
+                idx = rest.find(delim)
+                if idx != -1 and idx < cut:
+                    cut = idx
+            authority, suffix = rest[:cut], rest[cut:]
+            if "@" in authority:
+                userinfo, hostinfo = authority.rsplit("@", 1)
+                if ":" in userinfo:
+                    user_part, _ = userinfo.split(":", 1)
+                    authority = f"{user_part}:***@{hostinfo}"
+            rendered = prefix + authority + suffix
+        else:
+            rendered = raw_url
+    return _DB_QUERY_PW_RE.sub(r"\1***", rendered)
 
 
 class BackupError(Exception):
@@ -338,8 +371,12 @@ async def run_pg_dump(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 resolved_port = parsed_url.port
             if parsed_url.password:
                 env_password = parsed_url.password
-        except Exception:
-            logger.warning("Could not parse database_url for pg_dump: %s", url_str, exc_info=True)
+        except (SQLAlchemyError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Could not parse database_url for pg_dump (%s): %s",
+                type(exc).__name__,
+                redact_database_url(str(url_str)),
+            )
 
     args = [
         binary,
@@ -649,9 +686,9 @@ docker compose up -d postgres
 docker compose exec postgres pg_isready -U kanban_migrator -d kanban
 
 # Restore database, attachments, and entity icons from .kbbak (or pg_restore for .kbkp)
+TARGET_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/kanban" \
 kanban-ctl restore \
   --in promotion-cutover.kbbak \
-  --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/kanban" \
   --restore-attachments-dir /var/lib/docker/volumes/$(basename "$PWD")_attachments_data/_data \
   --confirm-overwrite
 ```

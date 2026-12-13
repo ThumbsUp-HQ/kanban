@@ -1,0 +1,128 @@
+$ KB_TEST_DB_PREFIX=kan643 uv run pytest kanban/tests/ops/test_sec_opsio_011.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=kanban.cli.ops --cov=kanban.cli.ctl --cov=kanban.standalone.export_service --cov-report=term-missing -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan643-bd741f55/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan643-bd741f55
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 41 items
+
+kanban/tests/ops/test_sec_opsio_011.py::test_category1_happy_path_passphrase_file_and_env_db_url_ops PASSED [  2%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category1_happy_path_ctl_keyring_and_export_service PASSED [  4%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_run_pg_dump_redacts_password_in_warning_logs PASSED [  7%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_handle_restore_redacts_password_from_stdout_and_stderr PASSED [  9%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv0] PASSED [ 12%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv1] PASSED [ 14%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv2] PASSED [ 17%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv3] PASSED [ 19%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv4] PASSED [ 21%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv5] PASSED [ 24%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv6] PASSED [ 26%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv7] PASSED [ 29%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv8] PASSED [ 31%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv9] PASSED [ 34%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv10] PASSED [ 36%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_direct_handler_rejects_password_bearing_db_url PASSED [ 39%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[420] PASSED [ 41%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[416] PASSED [ 43%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[432] PASSED [ 46%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[388] PASSED [ 48%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[390] PASSED [ 51%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[448] PASSED [ 53%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[493] PASSED [ 56%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[128] PASSED [ 58%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_load_ctl_keyring_never_uses_etc_kanban_keys_json PASSED [ 60%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category3_env_and_mode_compatibility_parity PASSED [ 63%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_secret_file_bounds_and_concurrency PASSED [ 65%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_cli_error_and_fallback_branches PASSED [ 68%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_export_service_crypto_boundaries PASSED [ 70%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_export_service_pg_dump_boundaries PASSED [ 73%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 75%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 78%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 82%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 85%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 87%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 90%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 92%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 95%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 97%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+kanban/cli/ctl.py                        42      1      6      1    96%   77
+kanban/cli/ops.py                       324      3    102      4    98%   114->98, 137-138, 231->234, 573
+kanban/standalone/export_service.py     234      0     76      3    99%   161->163, 163->165, 218->229
+---------------------------------------------------------------------------------
+TOTAL                                   600      4    184      8    98%
+============================= 41 passed in 12.74s ==============================
+EXIT_CODE=0
+
+$ KB_TEST_DB_PREFIX=kan643 uv run pytest kanban/tests/ops/test_ops_coverage.py kanban/tests/security/test_keyring_permissions.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan643-bd741f55/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan643-bd741f55
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 52 items
+
+kanban/tests/ops/test_ops_coverage.py::test_backup_manifest_from_dict_and_to_dict PASSED [  1%]
+kanban/tests/ops/test_ops_coverage.py::test_pg_bin_resolvers PASSED      [  3%]
+kanban/tests/ops/test_ops_coverage.py::test_parse_db_conn_params PASSED  [  5%]
+kanban/tests/ops/test_ops_coverage.py::test_read_secrets_carryover PASSED [  7%]
+kanban/tests/ops/test_ops_coverage.py::test_safe_extract_tar_security PASSED [  9%]
+kanban/tests/ops/test_ops_coverage.py::test_verify_backup_missing_or_corrupt_files PASSED [ 11%]
+kanban/tests/ops/test_ops_coverage.py::test_restore_secrets_and_attachments PASSED [ 13%]
+kanban/tests/ops/test_ops_coverage.py::test_compose_export_keyring_edge_cases PASSED [ 15%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_key_resolution_edge_cases PASSED [ 17%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_handler_error_paths PASSED [ 19%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_main_entrypoint PASSED   [ 21%]
+kanban/tests/ops/test_ops_coverage.py::test_subprocess_error_branches PASSED [ 23%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_fallback_key_source_prompts PASSED [ 25%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_backup_create_error_branches PASSED [ 26%]
+kanban/tests/ops/test_ops_coverage.py::test_atomic_write_encrypted_tar_cleanup PASSED [ 28%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_main_subcommand_dispatch PASSED [ 30%]
+kanban/tests/ops/test_ops_coverage.py::test_inspect_db_metadata_no_alembic PASSED [ 32%]
+kanban/tests/ops/test_ops_coverage.py::test_verify_post_restore_invariants_alembic_mismatch PASSED [ 34%]
+kanban/tests/ops/test_ops_coverage.py::test_deploy_standalone_pg_config PASSED [ 36%]
+kanban/tests/ops/test_ops_coverage.py::test_export_service_edge_coverage PASSED [ 38%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_kbkp_and_integrity_edge_cases PASSED [ 40%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_additional_coverage_branches PASSED [ 42%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_health_verification_failures PASSED [ 44%]
+kanban/tests/ops/test_ops_coverage.py::test_bin_resolvers_full_fallbacks PASSED [ 46%]
+kanban/tests/ops/test_ops_coverage.py::test_export_service_edge_cases PASSED [ 48%]
+kanban/tests/ops/test_ops_coverage.py::test_get_standalone_status_air_gap_fail_closed PASSED [ 50%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_0600_permissions_accepted PASSED [ 51%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_0400_permissions_accepted PASSED [ 53%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[448] PASSED [ 55%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[493] PASSED [ 57%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[511] PASSED [ 59%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[393] PASSED [ 61%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[457] PASSED [ 63%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[420] PASSED [ 65%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[432] PASSED [ 67%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[436] PASSED [ 69%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[388] PASSED [ 71%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[390] PASSED [ 73%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_symlink_rejected PASSED [ 75%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_directory_rejected PASSED [ 76%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_nonexistent_file_rejected PASSED [ 78%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_file_size_exceeds_cap_rejected PASSED [ 80%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_root_execution_non_root_owner_rejected PASSED [ 82%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_root_execution_root_owner_accepted PASSED [ 84%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_non_root_execution_foreign_owner_rejected PASSED [ 86%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_non_root_execution_own_file_accepted PASSED [ 88%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_parent_directory_world_writable_rejected PASSED [ 90%]
+kanban/tests/security/test_keyring_permissions.py::test_keyring_parent_directory_sticky_bit_accepted PASSED [ 92%]
+kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_accepts_valid_file PASSED [ 94%]
+kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_rejects_insecure_file PASSED [ 96%]
+kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_env_var_fallback PASSED [ 98%]
+kanban/tests/security/test_keyring_permissions.py::test_static_kek_provider_from_keyring_file PASSED [100%]
+
+============================== 52 passed in 0.73s ==============================
+EXIT_CODE=0
