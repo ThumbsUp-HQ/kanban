@@ -1,0 +1,27 @@
+{
+  "ticket": "KAN-635",
+  "finding": "SEC-PUBSHR-009",
+  "visual_screenshots": "N/A - Non-UI Service/API Ticket",
+  "samples": {
+    "happy_path_show_attachments_true": {
+      "input": "Spec https://example.com/spec ![img](ATTACHMENT://ATT_11111111-2222-3333-4444-555555555555) [dl](/api/v1/%61ttachments/11111111-2222-3333-4444-555555555555)",
+      "output": "Spec https://example.com/spec ![img](ATTACHMENT://ATT_11111111-2222-3333-4444-555555555555) [dl](/api/v1/%61ttachments/11111111-2222-3333-4444-555555555555)"
+    },
+    "non_attachment_preserved_when_false": {
+      "input": "See ![logo](https://example.com/logo.png) and [docs](https://example.com/docs) (100% ready)",
+      "output": "See ![logo](https://example.com/logo.png) and [docs](https://example.com/docs) (100% ready)"
+    },
+    "stripped_uppercase_and_mixed_case": {
+      "input": "Intro ![up](ATTACHMENT://ATT_11111111-2222-3333-4444-555555555555) [dl](/API/V1/ATTACHMENTS/11111111-2222-3333-4444-555555555555) bare Attachment://11111111-2222-3333-4444-555555555555 end",
+      "output": "Intro  dl bare  end"
+    },
+    "stripped_percent_encoded_and_dot_segments": {
+      "input": "Before ![p](/api/v1/%61ttachments/11111111-2222-3333-4444-555555555555) [d](/api/v1/./foo/../%61ttachments/11111111-2222-3333-4444-555555555555/content) bare /%61pi/v1/%61%74%74achments/11111111-2222-3333-4444-555555555555.",
+      "output": "Before  d bare ."
+    },
+    "stripped_html_anchor_and_source_attributes": {
+      "input": "<a href=\"/api/v1/%61ttachments/11111111-2222-3333-4444-555555555555\">AnchorLabel</a> <img src=\"ATTACHMENT://att_11111111-2222-3333-4444-555555555555\"> <source src=\"/API/V1/ATTACHMENTS/11111111-2222-3333-4444-555555555555\" type=\"video/mp4\"> <a href=\"https://example.com\">Ext</a>",
+      "output": "AnchorLabel   <a href=\"https://example.com\">Ext</a>"
+    }
+  }
+}
