@@ -1,0 +1,26 @@
+=== Standalone KAN-637 suite (pytest -v -W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan637-05c97cbd/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan637-05c97cbd
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 4 items
+
+kanban/tests/api/test_sec_domain_012.py::test_sec_domain_012_authorized_happy_path_csv_import_and_export PASSED [ 25%]
+kanban/tests/api/test_sec_domain_012.py::test_sec_domain_012_exploit_closure_cross_project_key_and_export_filter PASSED [ 50%]
+kanban/tests/api/test_sec_domain_012.py::test_sec_domain_012_mode_parity_standalone_and_production PASSED [ 75%]
+kanban/tests/api/test_sec_domain_012.py::test_sec_domain_012_savepoint_rls_and_boundary_limits PASSED [100%]
+
+============================== 4 passed in 3.40s ===============================
+
+=== Combined issue_csv + SEC-DOMAIN-006/008/012 regression + branch coverage (pytest -q -W error) ===
+...........................................                              [100%]
+43 passed in 36.17s
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/issue_csv.py                  316      2    132      9    98%   141->144, 349->exit, 413->420, 477->475, 734->749, 736->749, 739, 743, 746->737
+kanban/csv/issue_csv.py                     224      0     66      2    99%   423->421, 431->429
+kanban/tests/api/test_sec_domain_012.py     285      0      6      0   100%
+-------------------------------------------------------------------------------------
+TOTAL                                       825      2    204     11    99%

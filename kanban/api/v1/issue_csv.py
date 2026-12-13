@@ -7,11 +7,11 @@ from __future__ import annotations
 import email
 import logging
 import uuid
-from typing import Annotated, Any, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import desc, select, text
+from sqlalchemy import desc, false, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (
@@ -49,11 +49,15 @@ from kanban.services.projects import get_project_or_404
 from kanban.services.query_filter import build_ilike_substring_pattern
 from kanban.settings import get_settings
 
+if TYPE_CHECKING:
+    from sqlalchemy.sql.elements import ColumnElement
+
 logger = logging.getLogger(__name__)
 
 MAX_CSV_UPLOAD_BYTES: Final[int] = 10 * 1024 * 1024  # 10 MiB upload ceiling
 MAX_CSV_IMPORT_ROWS: Final[int] = 5000
 MAX_CSV_EXPORT_ROWS: Final[int] = 10_000
+_MAX_PG_INT32: Final[int] = 2_147_483_647
 
 router = APIRouter(tags=["issue-csv"])
 
@@ -307,11 +311,87 @@ async def download_workspace_import_template(
         )
 
 
+async def _verify_workspace_membership(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Verify caller holds active workspace membership (or SERVER_ADMIN) and scope access."""
+    if caller.credential_boundary is not None and not caller.credential_boundary.allows_workspace(
+        workspace_id
+    ):
+        raise ProblemException(
+            code="WORKSPACE_NOT_FOUND",
+            status=status.HTTP_404_NOT_FOUND,
+            title="Workspace Not Found",
+            detail="Workspace not found.",
+        )
+
+    member_check = await session.execute(
+        text(
+            "SELECT 1 FROM role_bindings "
+            "WHERE workspace_id = :ws_id "
+            "AND (principal_id = :pid OR principal_id = ANY(app_effective_principal_set())) "
+            "LIMIT 1"
+        ),
+        {"ws_id": workspace_id, "pid": caller.principal_id},
+    )
+    if member_check.scalar_one_or_none() is not None:
+        return
+
+    is_server_admin = bool(
+        (
+            await session.execute(
+                text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+            )
+        ).scalar_one()
+    )
+    if not is_server_admin:
+        raise ProblemException(
+            code="WORKSPACE_NOT_FOUND",
+            status=status.HTTP_404_NOT_FOUND,
+            title="Workspace Not Found",
+            detail="Workspace not found.",
+        )
+
+
+def _build_issue_ids_filter(issue_ids: list[str]) -> ColumnElement[bool]:
+    """Build filter matching Issue.id UUIDs or (Project.identifier, Issue.sequence_id) tuples."""
+    uuid_filters: list[uuid.UUID] = []
+    key_tuples: list[tuple[str, int]] = []
+
+    for raw_ref in issue_ids:
+        ref = raw_ref.strip()
+        if not ref:
+            continue
+        try:
+            uuid_filters.append(uuid.UUID(ref))
+            continue
+        except ValueError:
+            pass
+        if "-" in ref:
+            proj_ident, seq_str = ref.rsplit("-", 1)
+            if proj_ident and seq_str.isdigit():
+                seq_num = int(seq_str)
+                if 1 <= seq_num <= _MAX_PG_INT32:
+                    key_tuples.append((proj_ident, seq_num))
+
+    clauses: list[ColumnElement[bool]] = []
+    if uuid_filters:
+        clauses.append(Issue.id.in_(uuid_filters))
+    if key_tuples:
+        clauses.append(tuple_(Project.identifier, Issue.sequence_id).in_(key_tuples))
+    if not clauses:
+        return false()
+    return or_(*clauses)
+
+
 async def _execute_export_query(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     caller: PrincipalContext,
     project_id: uuid.UUID | None,
     req: IssueExportRequest,
+    workspace_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
     """Query issues matching search/navigator filters and return serializable row dicts."""
     stmt = (
@@ -330,8 +410,12 @@ async def _execute_export_query(  # noqa: C901, PLR0912, PLR0915
 
     if project_id is not None:
         stmt = stmt.where(Issue.project_id == project_id)
+        if workspace_id is not None:
+            stmt = stmt.where(Issue.workspace_id == workspace_id)
     else:
-        stmt = stmt.where(Issue.workspace_id == caller.workspace_id)
+        target_ws_id = workspace_id if workspace_id is not None else caller.workspace_id
+        await _verify_workspace_membership(session, caller, target_ws_id)
+        stmt = stmt.where(Issue.workspace_id == target_ws_id)
 
     if req.state_ids:
         state_uuids = [uuid.UUID(sid) for sid in req.state_ids if sid]
@@ -355,11 +439,7 @@ async def _execute_export_query(  # noqa: C901, PLR0912, PLR0915
         )
 
     if req.issue_ids:
-        # Match by key sequence or UUID
-        seqs = [
-            int(i.split("-")[-1]) for i in req.issue_ids if "-" in i and i.split("-")[-1].isdigit()
-        ]
-        stmt = stmt.where(Issue.sequence_id.in_(seqs))
+        stmt = stmt.where(_build_issue_ids_filter(req.issue_ids))
 
     if req.q:
         search_pattern = build_ilike_substring_pattern(req.q)
@@ -465,7 +545,9 @@ async def export_project_issues(
         project = await get_project_or_404(session, caller, project_ref)
         await _check_export_governance(session, caller, project.workspace_id, project.id)
 
-        rows = await _execute_export_query(session, caller, project.id, req)
+        rows = await _execute_export_query(
+            session, caller, project.id, req, workspace_id=project.workspace_id
+        )
 
         csv_content = export_issues_to_csv(rows)
 
@@ -538,7 +620,7 @@ async def export_workspace_issues(
             {"ident": workspace_ref},
         )
         ws_row = ws_res.mappings().one_or_none()
-        if not ws_row or ws_row["id"] != caller.workspace_id:
+        if not ws_row:
             raise ProblemException(
                 code="WORKSPACE_NOT_FOUND",
                 status=status.HTTP_404_NOT_FOUND,
@@ -548,9 +630,10 @@ async def export_workspace_issues(
 
         ws_id = ws_row["id"]
         ws_slug = ws_row["slug"]
+        await _verify_workspace_membership(session, caller, ws_id)
         await _check_export_governance(session, caller, ws_id)
 
-        rows = await _execute_export_query(session, caller, None, req)
+        rows = await _execute_export_query(session, caller, None, req, workspace_id=ws_id)
 
         csv_content = export_issues_to_csv(rows)
 
