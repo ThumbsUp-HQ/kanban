@@ -1,0 +1,8 @@
+1450f0c68f99f0ddfa7e1a28cb5f57face4c86b76755c3d4947609d8dd6c34ea  kanban/attachments/pdf.py
+78205ac721c0fa56baece3273e72c133f7e5143cd9a43ffb0d9d1924ea1713f6  kanban/tests/api/test_sec_cntweb_017.py
+6e007708e24c919157bdb029a36c326bf74740dcc5cddab467554678a3a826c2  docs/qa/KAN-673/unit-test-results.txt
+14df8afeb4a8064fefa1b67d4541ab9985191c03bcb920a9c0a786835df2c670  docs/qa/KAN-673/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-673/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-673/api-specialist-review.md
+47db889b408528b0d2e7ffc51148b5cd57dec2033b9f2873bc5c72cc83fd8712  docs/qa/KAN-673/message-to-reality-checker.md
+31c7ffe139ed78a02566147a3d2f86709ab5dbf0a0b63e5996f433347fb7e205  docs/qa/KAN-673/git-diff.patch
