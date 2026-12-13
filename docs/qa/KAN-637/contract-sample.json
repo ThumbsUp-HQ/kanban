@@ -1,0 +1,53 @@
+{
+  "ticket_id": "KAN-637",
+  "finding": "SEC-DOMAIN-012",
+  "cwe": "CWE-639",
+  "csv_import_hardening": {
+    "target_function": "kanban.csv.issue_csv.process_issue_import",
+    "prefix_validation": "_parse_project_issue_key validates exact project.identifier prefix and positive int32 sequence_id before DB lookup",
+    "update_reference": "passes str(existing_issue.id) UUID rather than raw CSV issue_key to issue_svc.update_issue"
+  },
+  "workspace_export_hardening": {
+    "target_function": "kanban.api.v1.issue_csv._execute_export_query",
+    "workspace_scope": "explicitly passes resolved ws_id and verifies workspace membership via _verify_workspace_membership (role_bindings or SERVER_ADMIN plus CredentialBoundary)",
+    "issue_ids_filter": "_build_issue_ids_filter matches Issue.id UUIDs or exact (Project.identifier, Issue.sequence_id) tuples via SQL row-value IN"
+  },
+  "authorized_happy_path_samples": {
+    "import_update_same_project": {
+      "endpoint": "POST /api/v1/projects/PROJA/issues/import?dry_run=false",
+      "csv_key": "PROJA-1",
+      "status": 200,
+      "updated_keys": ["PROJA-1"],
+      "error_count": 0
+    },
+    "workspace_export_exact_key_tuple": {
+      "endpoint": "POST /api/v1/workspaces/{workspace_id}/issues/export",
+      "request": {
+        "issue_ids": ["PROJA-1"],
+        "format": "csv"
+      },
+      "status": 200,
+      "returned_keys": ["PROJA-1"],
+      "excluded_keys": ["PROJB-1"]
+    }
+  },
+  "rejected_hostile_input_samples": {
+    "cross_project_import_key_confusion": {
+      "endpoint": "POST /api/v1/projects/PROJA/issues/import?dry_run=false",
+      "csv_key": "PROJB-1",
+      "status": 200,
+      "error_count": 1,
+      "updates_count": 0,
+      "error_column": "key",
+      "error_message": "Issue key 'PROJB-1' does not belong to project 'PROJA'",
+      "db_effect": "Savepoint rolled back; neither PROJA-1 nor PROJB-1 mutated"
+    },
+    "unbound_principal_workspace_export": {
+      "endpoint": "POST /api/v1/workspaces/{workspace_id}/issues/export",
+      "status": 404,
+      "code": "WORKSPACE_NOT_FOUND",
+      "title": "Workspace Not Found",
+      "detail": "Workspace not found."
+    }
+  }
+}

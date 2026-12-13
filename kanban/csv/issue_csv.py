@@ -60,6 +60,37 @@ CSV_COLUMNS: Final[list[str]] = [
 ]
 
 FORMULA_TRIGGERS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
+_MAX_PG_INT32: Final[int] = 2_147_483_647
+
+
+def _parse_project_issue_key(
+    issue_key: str,
+    project_identifier: str,
+) -> tuple[int | None, str | None]:
+    """Validate that a CSV issue key matches the target project prefix and return sequence_id."""
+    if "-" not in issue_key:
+        return (
+            None,
+            f"Invalid issue key '{issue_key}': expected '{project_identifier}-<number>'",
+        )
+    key_prefix, key_seq = issue_key.rsplit("-", 1)
+    if key_prefix != project_identifier:
+        return (
+            None,
+            f"Issue key '{issue_key}' does not belong to project '{project_identifier}'",
+        )
+    if not key_seq.isdigit():
+        return (
+            None,
+            f"Invalid issue key '{issue_key}': sequence number must be a positive integer",
+        )
+    seq_val = int(key_seq)
+    if seq_val <= 0 or seq_val > _MAX_PG_INT32:
+        return (
+            None,
+            f"Invalid issue key '{issue_key}': sequence number out of range",
+        )
+    return seq_val, None
 
 
 class ImportRowError(BaseModel):
@@ -408,11 +439,17 @@ async def process_issue_import(  # noqa: C901, PLR0912, PLR0915
         # Check if existing issue by key
         existing_issue: Issue | None = None
         if issue_key:
-            seq_val = (
-                int(issue_key.split("-")[-1])
-                if "-" in issue_key and issue_key.split("-")[-1].isdigit()
-                else -1
-            )
+            seq_val, key_err = _parse_project_issue_key(issue_key, project.identifier)
+            if key_err is not None or seq_val is None:
+                report.errors.append(
+                    ImportRowError(
+                        row=idx,
+                        row_number=idx,
+                        column="key",
+                        message=key_err or "Invalid issue key",
+                    )
+                )
+                continue
             res = await session.execute(
                 select(Issue).where(
                     Issue.project_id == project.id,
@@ -422,6 +459,7 @@ async def process_issue_import(  # noqa: C901, PLR0912, PLR0915
             existing_issue = res.scalar_one_or_none()
 
         if existing_issue:
+            canonical_key = f"{project.identifier}-{existing_issue.sequence_id}"
             # Update path
             if not dry_run:
                 patch_payload = IssuePatch(
@@ -441,15 +479,15 @@ async def process_issue_import(  # noqa: C901, PLR0912, PLR0915
                     else str(existing_issue.row_version)
                 )
                 await issue_svc.update_issue(
-                    session, caller, issue_key, patch_payload, if_match=if_match
+                    session, caller, str(existing_issue.id), patch_payload, if_match=if_match
                 )
             report.to_update += 1
-            report.updated_keys.append(issue_key)
+            report.updated_keys.append(canonical_key)
             report.items.append(
                 {
                     "row_number": idx,
                     "action": "update",
-                    "key": issue_key,
+                    "key": canonical_key,
                     "summary": summary_raw,
                     "state": matched_state.name if matched_state else "",
                     "priority": matched_prio.slug if matched_prio else "",
