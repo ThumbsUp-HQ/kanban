@@ -1,0 +1,45 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan674-f70e2025/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan674-f70e2025
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 26 items
+
+kanban/tests/ops/test_sec_opsio_012.py::test_category1_happy_path_portable_bundle_scrub_false_and_true PASSED [  3%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category2_scrubs_workflow_state_attachment_filename_and_legacy_key_in_db_and_unit PASSED [  7%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category2_yaml_front_matter_injection_blocked_in_state_and_keys PASSED [ 11%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category2_attachment_streaming_no_full_blob_buffering_and_spool_rollover PASSED [ 15%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category3_env_storage_resolution_and_missing_or_duplicate_blobs PASSED [ 19%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category3_yaml_scalar_and_serialization_helper_parity PASSED [ 23%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category4_rls_tenant_isolation_and_concurrent_exports PASSED [ 26%]
+kanban/tests/ops/test_sec_opsio_012.py::test_category4_boundary_fallbacks_and_missing_workspace_no_partial_file PASSED [ 30%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_portable_bundle_determinism PASSED [ 34%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_portable_bundle_secret_scrubbing PASSED [ 38%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_export_to_file PASSED [ 42%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_serialize_value_and_format_helpers PASSED [ 46%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_export_portable_workspace_api PASSED [ 50%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_cli_portable_export PASSED [ 53%]
+kanban/tests/exporter/test_portable_bundle_determinism.py::test_exporter_missing_workspace PASSED [ 57%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 61%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 65%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 69%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 73%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 76%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 84%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 88%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 92%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+kanban/exporter/portable_bundle.py     258      0     42      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                  258      0     42      0   100%
+============================= 26 passed in 13.91s ==============================
+PYTEST_EXIT=0

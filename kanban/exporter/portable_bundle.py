@@ -20,11 +20,13 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tarfile
+import tempfile
 import uuid
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +56,76 @@ if TYPE_CHECKING:
     from kanban.api.deps import PrincipalContext
 
 logger = logging.getLogger(__name__)
+
+_STREAM_CHUNK_BYTES = 65536
+_SPOOL_MAX_BYTES = 4 * 1024 * 1024
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+_RE_SAFE_YAML_BARE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+_YAML_RESERVED_SCALARS = frozenset({"true", "false", "yes", "no", "on", "off", "y", "n", "null"})
+
+
+def _yaml_scalar(value: str, *, allow_bare_key: bool = False) -> str:
+    """Serialize a scalar string safely as a single-line YAML front-matter value."""
+    if (
+        allow_bare_key
+        and value
+        and _RE_SAFE_YAML_BARE_KEY.fullmatch(value)
+        and value.lower() not in _YAML_RESERVED_SCALARS
+    ):
+        return value
+    return json.dumps(value)
+
+
+def _hash_and_size_file(path: Path) -> tuple[str, int]:
+    """Compute SHA-256 hex digest and byte length of a file by streaming chunks."""
+    digest = hashlib.sha256()
+    total_size = 0
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(_STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+            total_size += len(chunk)
+    return digest.hexdigest(), total_size
+
+
+def _make_tar_info(name: str, size: int) -> tarfile.TarInfo:
+    """Create a deterministic TarInfo header with normalized metadata."""
+    ti = tarfile.TarInfo(name=name)
+    ti.size = size
+    ti.mtime = 0
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = ""
+    ti.gname = ""
+    ti.mode = 0o644
+    ti.type = tarfile.REGTYPE
+    return ti
+
+
+def _write_bundle_stream(
+    out_stream: IO[bytes],
+    text_files: dict[str, bytes],
+    attachment_sources: dict[str, tuple[Path | None, int]],
+) -> None:
+    """Stream deterministic .tar.gz archive directly to out_stream."""
+    all_names = sorted(set(text_files.keys()) | set(attachment_sources.keys()))
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out_stream, mtime=0.0) as gz:
+        with tarfile.TarFile(mode="w", fileobj=gz, copybufsize=_STREAM_CHUNK_BYTES) as tar:
+            for name in all_names:
+                if name in attachment_sources:
+                    blob_path, blob_size = attachment_sources[name]
+                    ti = _make_tar_info(name, blob_size)
+                    if blob_path is None:
+                        tar.addfile(ti, io.BytesIO(b""))
+                    else:
+                        with blob_path.open("rb") as blob_fh:
+                            tar.addfile(ti, blob_fh)
+                else:
+                    content = text_files[name]
+                    ti = _make_tar_info(name, len(content))
+                    tar.addfile(ti, io.BytesIO(content))
 
 
 def _serialize_value(val: Any, scrub: bool = False, is_text: bool = False) -> Any:
@@ -108,6 +180,16 @@ class PortableWorkspaceExporter:
 
     async def export_bundle(self, scrub: bool = False) -> bytes:
         """Export workspace entities and assets into deterministic .tar.gz bytes."""
+        text_files, attachment_sources = await self._collect_bundle_plan(scrub=scrub)
+        with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_BYTES, mode="w+b") as spool:
+            _write_bundle_stream(spool, text_files, attachment_sources)
+            spool.seek(0)
+            return spool.read()
+
+    async def _collect_bundle_plan(
+        self, scrub: bool = False
+    ) -> tuple[dict[str, bytes], dict[str, tuple[Path | None, int]]]:
+        """Query workspace graph and prepare metadata bytes plus streaming blob descriptors."""
         # 1. Fetch workspace
         ws_res = await self.session.execute(
             select(Workspace).where(Workspace.id == self.workspace_id)
@@ -235,7 +317,7 @@ class PortableWorkspaceExporter:
         )
         attachments = list(att_res.scalars().all())
 
-        archive_files: dict[str, bytes] = {}
+        text_files: dict[str, bytes] = {}
 
         # Build JSONL entities sorted by (object_kind, id)
         def project_dict(p: Project) -> dict[str, Any]:
@@ -338,7 +420,7 @@ class PortableWorkspaceExporter:
         def alias_dict(al: IssueKeyAlias) -> dict[str, Any]:
             return {
                 "workspace_id": str(al.workspace_id),
-                "legacy_key": al.legacy_key,
+                "legacy_key": scrub_text(al.legacy_key) if scrub else al.legacy_key,
                 "issue_id": str(al.issue_id),
                 "source_system": al.source_system,
                 "created_at": _serialize_value(al.created_at),
@@ -405,14 +487,16 @@ class PortableWorkspaceExporter:
                 "workspace_id": str(a.workspace_id),
                 "project_id": str(a.project_id),
                 "issue_id": str(a.issue_id) if a.issue_id is not None else None,
-                "original_filename": a.original_filename,
+                "original_filename": scrub_text(a.original_filename)
+                if scrub
+                else a.original_filename,
                 "content_type": a.content_type,
                 "byte_size": a.byte_size,
                 "blob_sha256": sha_hex,
                 "storage_key": a.storage_key,
             }
 
-        archive_files["entities/workspaces.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/workspaces.jsonl"] = _to_jsonl_bytes(
             [
                 {
                     "id": str(workspace.id),
@@ -422,33 +506,33 @@ class PortableWorkspaceExporter:
                 }
             ]
         )
-        archive_files["entities/projects.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/projects.jsonl"] = _to_jsonl_bytes(
             sorted([project_dict(p) for p in projects], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/states.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/states.jsonl"] = _to_jsonl_bytes(
             sorted([state_dict(s) for s in states], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/priorities.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/priorities.jsonl"] = _to_jsonl_bytes(
             sorted(
                 [priority_dict(pr) for pr in priorities], key=lambda x: (x["object_kind"], x["id"])
             )
         )
-        archive_files["entities/labels.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/labels.jsonl"] = _to_jsonl_bytes(
             sorted([label_dict(lb) for lb in labels], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/cycles.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/cycles.jsonl"] = _to_jsonl_bytes(
             sorted([cycle_dict(c) for c in cycles], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/modules.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/modules.jsonl"] = _to_jsonl_bytes(
             sorted([module_dict(m) for m in modules], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/issues.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/issues.jsonl"] = _to_jsonl_bytes(
             sorted([issue_dict(i) for i in issues], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/comments.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/comments.jsonl"] = _to_jsonl_bytes(
             sorted([comment_dict(cm) for cm in comments], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/issue_key_aliases.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/issue_key_aliases.jsonl"] = _to_jsonl_bytes(
             sorted(
                 [alias_dict(al) for al in aliases], key=lambda x: (x["legacy_key"], x["issue_id"])
             )
@@ -458,18 +542,18 @@ class PortableWorkspaceExporter:
                 [link_dict(ol) for ol in object_links], key=lambda x: (x["object_kind"], x["id"])
             )
         )
-        archive_files["entities/links.jsonl"] = links_jsonl_bytes
-        archive_files["entities/object_links.jsonl"] = links_jsonl_bytes
-        archive_files["entities/docs.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/links.jsonl"] = links_jsonl_bytes
+        text_files["entities/object_links.jsonl"] = links_jsonl_bytes
+        text_files["entities/docs.jsonl"] = _to_jsonl_bytes(
             sorted([doc_dict(d) for d in docs], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/pages.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/pages.jsonl"] = _to_jsonl_bytes(
             sorted([page_dict(p) for p in pages], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/stickies.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/stickies.jsonl"] = _to_jsonl_bytes(
             sorted([sticky_dict(s) for s in stickies], key=lambda x: (x["object_kind"], x["id"]))
         )
-        archive_files["entities/attachments.jsonl"] = _to_jsonl_bytes(
+        text_files["entities/attachments.jsonl"] = _to_jsonl_bytes(
             sorted(
                 [attachment_dict(a) for a in attachments], key=lambda x: (x["object_kind"], x["id"])
             )
@@ -482,16 +566,19 @@ class PortableWorkspaceExporter:
 
         for issue in issues:
             proj = project_map.get(issue.project_id)
-            issue_key = (
+            raw_issue_key = (
                 f"{proj.identifier}-{issue.sequence_id}" if proj else f"ISSUE-{issue.sequence_id}"
             )
+            issue_key = scrub_text(raw_issue_key) if scrub else raw_issue_key
             desc = scrub_text(issue.description_markdown) if scrub else issue.description_markdown
             summary_val = scrub_text(issue.summary) if scrub else issue.summary
             c_at, u_at, _ = obj_meta.get(issue.id, (None, None, None))
             st_obj = state_map.get(issue.state_id)
             pr_obj = prio_map.get(issue.priority_id)
-            st_val = st_obj.name if st_obj else "unstarted"
-            pr_val = pr_obj.slug if pr_obj else "medium"
+            raw_st_val = st_obj.name if st_obj else "unstarted"
+            raw_pr_val = pr_obj.slug if pr_obj else "medium"
+            st_val = scrub_text(raw_st_val) if scrub else raw_st_val
+            pr_val = scrub_text(raw_pr_val) if scrub else raw_pr_val
             c_iso = (
                 c_at.isoformat()
                 if isinstance(c_at, (datetime, date))
@@ -501,15 +588,15 @@ class PortableWorkspaceExporter:
 
             front_matter = (
                 f"---\n"
-                f"key: {issue_key}\n"
+                f"key: {_yaml_scalar(issue_key, allow_bare_key=True)}\n"
                 f"title: {json.dumps(summary_val)}\n"
-                f"state: {st_val}\n"
-                f"priority: {pr_val}\n"
-                f"created_at: {c_iso}\n"
-                f"updated_at: {u_iso}\n"
+                f"state: {json.dumps(st_val)}\n"
+                f"priority: {json.dumps(pr_val)}\n"
+                f"created_at: {json.dumps(c_iso)}\n"
+                f"updated_at: {json.dumps(u_iso)}\n"
                 f"---\n\n"
             )
-            archive_files[f"markdown/issues/{issue_key}.md"] = (front_matter + desc).encode("utf-8")
+            text_files[f"markdown/issues/{issue_key}.md"] = (front_matter + desc).encode("utf-8")
 
         for doc in docs:
             doc_body = scrub_text(doc.body_markdown) if scrub else doc.body_markdown
@@ -522,23 +609,24 @@ class PortableWorkspaceExporter:
                 else "2026-01-01T00:00:00+00:00"
             )
             u_iso = u_at.isoformat() if isinstance(u_at, (datetime, date)) else c_iso
-            doc_key = ckey or f"doc-{str(doc.id)[:8]}"
+            raw_doc_key = ckey or f"doc-{str(doc.id)[:8]}"
+            doc_key = scrub_text(raw_doc_key) if scrub else raw_doc_key
 
             front_matter = (
                 f"---\n"
-                f"key: {doc_key}\n"
+                f"key: {_yaml_scalar(doc_key, allow_bare_key=True)}\n"
                 f"title: {json.dumps(title_val)}\n"
                 f"state: null\n"
                 f"priority: null\n"
-                f"created_at: {c_iso}\n"
-                f"updated_at: {u_iso}\n"
+                f"created_at: {json.dumps(c_iso)}\n"
+                f"updated_at: {json.dumps(u_iso)}\n"
                 f"---\n\n"
             )
-            archive_files[f"markdown/docs/{doc_path}.md"] = (front_matter + doc_body).encode(
-                "utf-8"
-            )
+            text_files[f"markdown/docs/{doc_path}.md"] = (front_matter + doc_body).encode("utf-8")
 
-        # Build attachments: attachments/sha256/<digest>
+        # Stream attachment blobs from disk (never buffering blobs in archive_files)
+        attachment_sources: dict[str, tuple[Path | None, int]] = {}
+        attachment_digests: dict[str, str] = {}
         blob_store = None
         if self.attachments_dir.exists():
             try:
@@ -551,15 +639,20 @@ class PortableWorkspaceExporter:
             )
             att_path = f"attachments/sha256/{sha_hex}"
             if blob_store and blob_store.exists(att.storage_key):
-                archive_files[att_path] = blob_store.read(att.storage_key)
+                blob_path = blob_store.get_path(att.storage_key)
+                blob_digest, blob_size = _hash_and_size_file(blob_path)
+                attachment_sources[att_path] = (blob_path, blob_size)
+                attachment_digests[att_path] = blob_digest
             else:
-                archive_files[att_path] = b""
+                attachment_sources[att_path] = (None, 0)
+                attachment_digests[att_path] = _EMPTY_SHA256
 
         # Compute SHA-256 for all files to include in manifest.json
-        file_digests = {
-            name: hashlib.sha256(content).hexdigest()
-            for name, content in sorted(archive_files.items())
+        file_digests: dict[str, str] = {
+            name: hashlib.sha256(content).hexdigest() for name, content in text_files.items()
         }
+        file_digests.update(attachment_digests)
+        file_digests = dict(sorted(file_digests.items()))
 
         entity_counts = {
             "workspaces": 1,
@@ -590,32 +683,15 @@ class PortableWorkspaceExporter:
             "files": file_digests,
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True, indent=2).encode("utf-8")
-        archive_files["manifest.json"] = manifest_bytes
+        text_files["manifest.json"] = manifest_bytes
 
-        # Create deterministic .tar.gz
-        bio = io.BytesIO()
-        with gzip.GzipFile(filename="", mode="wb", fileobj=bio, mtime=0.0) as gz:
-            with tarfile.TarFile(mode="w", fileobj=gz) as tar:
-                # Add in strictly sorted order
-                for name in sorted(archive_files.keys()):
-                    content = archive_files[name]
-                    ti = tarfile.TarInfo(name=name)
-                    ti.size = len(content)
-                    ti.mtime = 0
-                    ti.uid = 0
-                    ti.gid = 0
-                    ti.uname = ""
-                    ti.gname = ""
-                    ti.mode = 0o644
-                    ti.type = tarfile.REGTYPE
-                    tar.addfile(ti, io.BytesIO(content))
-
-        return bio.getvalue()
+        return text_files, attachment_sources
 
     async def export_to_file(self, out_path: Path | str, scrub: bool = False) -> Path:
         """Export workspace bundle and write to specified file path."""
         target = Path(out_path).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
-        bundle_bytes = await self.export_bundle(scrub=scrub)
-        target.write_bytes(bundle_bytes)
+        text_files, attachment_sources = await self._collect_bundle_plan(scrub=scrub)
+        with target.open("wb") as out_fh:
+            _write_bundle_stream(out_fh, text_files, attachment_sources)
         return target

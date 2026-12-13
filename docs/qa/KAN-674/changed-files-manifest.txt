@@ -1,0 +1,8 @@
+58b7d34bb9327ae3cff678f6559c0ac904997f9918060e06a1b891c73434ace5  kanban/exporter/portable_bundle.py
+f702d1d5dcea77745f310c50a3a76cab8c1dc19e19d08926551ea8028db5fec3  kanban/tests/ops/test_sec_opsio_012.py
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-674/api-specialist-review.md
+3f06d3a165158e6d52ac8d77a10f61906ff58c9d4c0197127b89034b7ec4765d  docs/qa/KAN-674/build-check.txt
+6f04eedc000436a831d539430723bfd79ddc57e60942bd0e34ff108f5a10ae1e  docs/qa/KAN-674/git-diff.patch
+56b9d91d65e7bf3c10e1785b93a18f8cad84508831db63221ce50db82ce10719  docs/qa/KAN-674/message-to-reality-checker.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-674/ui-specialist-review.md
+52eec1708de65c26ba00616b81abcea13dbd4befa3090af4a28a76d452b56ea0  docs/qa/KAN-674/unit-test-results.txt
