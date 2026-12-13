@@ -21,8 +21,9 @@ from database.models.workspace_settings import WorkspaceSettings
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
+from kanban.api.v1.kek_deps import get_kek_provider
 from kanban.auth.mfa.policy import require_admin_aal2
-from kanban.security.envelope import KekProvider, StaticKekProvider, seal_bound
+from kanban.security.envelope import seal_bound
 from kanban.security.ssrf import SSRFBlockedError, resolve_and_select_pinned_ip
 
 logger = logging.getLogger(__name__)
@@ -38,21 +39,7 @@ Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
-def _get_kek(request: Request) -> KekProvider:
-    """Retrieve KEK provider from app state or return fallback."""
-    kek: KekProvider | None = getattr(request.app.state, "kek_provider", None)
-    if kek is not None:
-        return kek
-    key_material = getattr(request.app.state, "key_material", None)
-    if key_material is not None:
-        fallback = StaticKekProvider(
-            {key_material.master_kek_kid: key_material.master_kek},
-            current=key_material.master_kek_kid,
-        )
-    else:
-        fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
-    request.app.state.kek_provider = fallback
-    return fallback
+_get_kek = get_kek_provider
 
 
 class WebhookSubscriptionCreateRequest(BaseModel):

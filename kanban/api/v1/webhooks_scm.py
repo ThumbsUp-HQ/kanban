@@ -20,10 +20,11 @@ from sqlalchemy import text
 from database.session import RLSContext, RLSSessionFactory
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
+from kanban.api.v1.kek_deps import get_kek_provider
 from kanban.content.html_to_gfm import is_safe_url
 from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
 from kanban.security.client_ip import resolve_client_ip
-from kanban.security.envelope import KekProvider, SealedSecret, StaticKekProvider, open_bound
+from kanban.security.envelope import SealedSecret, open_bound
 from kanban.security.ratelimit import RateLimitPolicy, rate_limited
 
 if TYPE_CHECKING:
@@ -72,21 +73,7 @@ class _WebhookProcessingContext:
     creator_id: uuid.UUID
 
 
-def _get_kek(request: Request) -> KekProvider:
-    """Retrieve KEK provider from app state or return fallback."""
-    kek: KekProvider | None = getattr(request.app.state, "kek_provider", None)
-    if kek is not None:
-        return kek
-    key_material = getattr(request.app.state, "key_material", None)
-    if key_material is not None:
-        fallback = StaticKekProvider(
-            {key_material.master_kek_kid: key_material.master_kek},
-            current=key_material.master_kek_kid,
-        )
-    else:
-        fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
-    request.app.state.kek_provider = fallback
-    return fallback
+_get_kek = get_kek_provider
 
 
 def _extract_delivery_id(provider: str, request: Request, raw_body: bytes) -> str:

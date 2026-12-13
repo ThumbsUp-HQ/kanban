@@ -1,0 +1,89 @@
+{
+  "ticket": "KAN-671",
+  "rule": "SEC-CNTWEB-015",
+  "cwe": "CWE-798",
+  "authorized_happy_path": {
+    "configured_kek_provider": {
+      "repo_bindings": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/projects/{project_id}/repo-bindings",
+          "body": {
+            "slug": "prod-mirror",
+            "remote_url": "https://github.com/octocat/Hello-World.git",
+            "default_ref": "main",
+            "access_mode": "bare_git_tools",
+            "credential": "<redacted>"
+          }
+        },
+        "response": {
+          "status": 201,
+          "sealed_dek_kid": "prod-kek-v1"
+        }
+      },
+      "webhooks_scm": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/webhooks/git/github?binding_id={binding_id}",
+          "headers": {
+            "X-GitHub-Delivery": "sec15-gh-1",
+            "X-Hub-Signature-256": "sha256=<valid-hmac>"
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "status": "ok",
+            "provider": "github",
+            "delivery_id": "sec15-gh-1",
+            "links_created": 3
+          }
+        }
+      },
+      "admin_webhooks": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/admin/webhooks",
+          "body": {
+            "target_url": "https://hooks.example.org/ingest",
+            "events": ["issue.created"],
+            "secret": "<redacted>",
+            "is_active": true
+          }
+        },
+        "response": {
+          "status": 201,
+          "sealed_dek_kid": "prod-kek-v1"
+        }
+      }
+    }
+  },
+  "rejected_fail_closed_cases": {
+    "unset_kek_and_key_material_outside_pytest": {
+      "preconditions": {
+        "app.state.kek_provider": null,
+        "app.state.key_material": null,
+        "PYTEST_CURRENT_TEST": null,
+        "load_key_material": "unavailable"
+      },
+      "affected_endpoints": [
+        "POST /api/v1/projects/{project}/repo-bindings",
+        "POST /api/v1/repo-bindings/{binding_id}/refresh",
+        "POST /api/v1/webhooks/git/{provider}",
+        "POST /api/v1/admin/webhooks",
+        "PATCH /api/v1/admin/webhooks/{subscription_id}"
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "type": "urn:kanban:problem:KEY_MATERIAL_UNAVAILABLE",
+          "title": "Server Configuration Error",
+          "status": 500,
+          "code": "KEY_MATERIAL_UNAVAILABLE",
+          "detail": "Platform KEK material is not configured"
+        }
+      },
+      "postcondition": "app.state.kek_provider remains null; zero DB rows mutated"
+    }
+  }
+}
