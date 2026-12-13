@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -626,7 +627,7 @@ async def test_cli_pipe_harness_context_resolution_variations() -> None:
         repo_access_mode: ClassVar[str] = "none"
 
     ctx = RenderedContext(
-        yaml_bytes=b"execution_id: custom-exec-id\nrepo_context:\n  head_commit: 1234\n",
+        yaml_bytes=(f"execution_id: {uuid.uuid4()}\nrepo_context:\n  head_commit: 1234\n".encode()),
         sha256="abc",
         delimiter="<<<DELIM>>>",
         verdict_nonce="0" * 32,
@@ -731,7 +732,7 @@ async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
     harness = CliPipeHarness(runner=NsjailCLISubprocessRunner(launcher=faked_launcher))
 
     yaml_text = (
-        "execution_id: exec-from-yaml-123\n"
+        f"execution_id: {uuid.uuid4()}\n"
         "repo_context:\n"
         "  head_commit: 94a1f02c\n"
         "  mirror_path: /tmp/mock-mirror.git\n"

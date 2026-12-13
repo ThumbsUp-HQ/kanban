@@ -14,6 +14,7 @@ import io
 import os
 import subprocess
 import tarfile
+import uuid
 from pathlib import Path
 
 import pytest
@@ -86,7 +87,7 @@ async def test_sec_runnr_003_positive_mandatory_devnull_and_tmpfs_mounts(
         },
     )
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-sec-003-pos",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
     )
@@ -137,7 +138,7 @@ async def test_sec_runnr_003_case_insensitive_secret_discovery_and_purge(
     )
 
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-case-insensitive",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
     )
@@ -211,7 +212,7 @@ async def test_sec_runnr_003_tar_intra_archive_hardlinks_and_symlinks_rejected(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-hardlink-tar",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": "/tmp/fake.git", "head_commit": "HEAD"},
         base_dir=tmp_path / "mgr_staging",
     )
@@ -267,7 +268,7 @@ def test_sec_runnr_003_on_disk_hardlink_inode_sweep_unlinks_all_aliases(tmp_path
 
 async def test_sec_runnr_003_placeholder_path_and_harness_compatibility(tmp_path: Path) -> None:
     """Placeholder paths classify regular files vs .git/hooks and harness runs cleanly."""
-    mgr = RoRepoSnapshotManager(execution_id="exec-placeholder", base_dir=tmp_path)
+    mgr = RoRepoSnapshotManager(execution_id=str(uuid.uuid4()), base_dir=tmp_path)
     cfg = mgr.generate_nsjail_config(
         staging_path=Path("/nonexistent/custom/repo"),
         whiteout_targets=[".env", ".git/config", ".git/hooks"],
@@ -341,12 +342,12 @@ async def test_sec_runnr_003_case_insensitive_bounds_and_concurrency(tmp_path: P
         {"src/main.py": "print('ok')\n", ".ENV": "S=1\n", "CERT.PEM": "P\n"},
     )
     mgr1 = RoRepoSnapshotManager(
-        execution_id="conc-003-1",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
     )
     mgr2 = RoRepoSnapshotManager(
-        execution_id="conc-003-2",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
     )

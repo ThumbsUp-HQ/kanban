@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -75,7 +76,12 @@ async def test_cli_pipe_harness_drains_partial_streams_on_timeout() -> None:
             raise err
 
     ctx = build_transition_context(
-        {"id": "exec-1", "project_key": "KAN", "from_state": "In Progress", "to_state": "Done"},
+        {
+            "id": str(uuid.uuid4()),
+            "project_key": "KAN",
+            "from_state": "In Progress",
+            "to_state": "Done",
+        },
         {"key": "KAN-580", "summary": "Test", "description_markdown": "Desc"},
         {"slug": "cli-agent", "harness_kind": "cli_pipe", "cli_binary_allowlist_id": "agy"},
     )
@@ -163,7 +169,12 @@ async def test_in_app_sdk_tool_loop_captures_transcript() -> None:
             raise NotImplementedError
 
     ctx = build_transition_context(
-        {"id": "exec-sdk", "project_key": "KAN", "from_state": "In Progress", "to_state": "Done"},
+        {
+            "id": str(uuid.uuid4()),
+            "project_key": "KAN",
+            "from_state": "In Progress",
+            "to_state": "Done",
+        },
         {"key": "KAN-580", "summary": "Test", "description_markdown": "Desc"},
         {"slug": "rc", "harness_kind": "in_app_sdk", "repo_access_mode": "none"},
     )

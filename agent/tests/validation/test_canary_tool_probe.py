@@ -433,7 +433,7 @@ async def test_remote_executor_forces_repo_access_none_for_validation_probe(
     ctx_b64 = base64.b64encode(b"schema: kb-validation-probe/v1\n").decode("ascii")
     frame = JobDispatchFrame(
         job_id="job-val-1",
-        execution_id="exec-1",
+        execution_id=str(uuid.uuid4()),
         agent_spec={
             "harness_kind": "cli_pipe",
             "execution_mode": "validation_probe",

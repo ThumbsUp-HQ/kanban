@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -31,8 +32,9 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         "mirror_path": str(mirror_path),
     }
 
+    exec_id = str(uuid.uuid4())
     manager = RoRepoSnapshotManager(
-        execution_id="exec-test-case-4",
+        execution_id=exec_id,
         repo_context=repo_context,
         base_dir=staging_base,
     )
@@ -90,7 +92,7 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         assert "mode=0000" in config_text
 
     # After context exit, staging directory is deleted
-    assert not (staging_base / "exec-test-case-4").exists()
+    assert not (staging_base / exec_id).exists()
 
 
 def test_discover_whiteout_targets_boundary_limit_exceeded(tmp_path: Path) -> None:
@@ -119,16 +121,18 @@ def test_discover_whiteout_targets_empty_or_nonexistent(tmp_path: Path) -> None:
 
 async def test_repo_snapshot_manager_missing_context(tmp_path: Path) -> None:
     """Test RoRepoSnapshotManager returns None when context or commits are absent."""
-    mgr1 = RoRepoSnapshotManager(execution_id="e1", repo_context=None, base_dir=tmp_path)
+    mgr1 = RoRepoSnapshotManager(
+        execution_id=str(uuid.uuid4()), repo_context=None, base_dir=tmp_path
+    )
     assert await mgr1.materialize() is None
 
     mgr2 = RoRepoSnapshotManager(
-        execution_id="e2", repo_context={"head_commit": "abc"}, base_dir=tmp_path
+        execution_id=str(uuid.uuid4()), repo_context={"head_commit": "abc"}, base_dir=tmp_path
     )
     assert await mgr2.materialize() is None
 
     mgr3 = RoRepoSnapshotManager(
-        execution_id="e3", repo_context={"mirror_path": "x"}, base_dir=tmp_path
+        execution_id=str(uuid.uuid4()), repo_context={"mirror_path": "x"}, base_dir=tmp_path
     )
     assert await mgr3.materialize() is None
 
@@ -143,7 +147,9 @@ async def test_repo_snapshot_manager_git_archive_failure(tmp_path: Path) -> None
         "mirror_path": str(bogus_repo),
     }
 
-    mgr = RoRepoSnapshotManager(execution_id="e-fail", repo_context=repo_context, base_dir=tmp_path)
+    mgr = RoRepoSnapshotManager(
+        execution_id=str(uuid.uuid4()), repo_context=repo_context, base_dir=tmp_path
+    )
     with pytest.raises(RepoSnapshotError) as exc_info:
         await mgr.materialize()
 
@@ -185,7 +191,7 @@ def test_repo_snapshot_manager_default_dir_fallback(monkeypatch: pytest.MonkeyPa
         orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
 
     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
-    mgr = RoRepoSnapshotManager(execution_id="e-fallback")
+    mgr = RoRepoSnapshotManager(execution_id=str(uuid.uuid4()))
     assert mgr.base_dir == Path("/tmp/kanban/repo-snapshots")
 
 
@@ -198,7 +204,8 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
     staging_base.mkdir()
 
     # Pre-create staging dir with dummy file
-    pre_dir = staging_base / "exec-pre"
+    exec_pre = str(uuid.uuid4())
+    pre_dir = staging_base / exec_pre
     pre_dir.mkdir()
     (pre_dir / "dummy.txt").write_text("old")
 
@@ -210,7 +217,7 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
     }
 
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-pre", repo_context=repo_context, base_dir=staging_base
+        execution_id=exec_pre, repo_context=repo_context, base_dir=staging_base
     )
     await mgr.materialize()
     assert mgr.staging_dir is not None

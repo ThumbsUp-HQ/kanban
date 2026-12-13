@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import tarfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self
@@ -42,7 +43,6 @@ _STATIC_GIT_WHITEOUTS: Final[frozenset[str]] = frozenset({".git/config", ".git/h
 _FORBIDDEN_PBTXT_CHARS: Final[frozenset[str]] = frozenset({'"', "'", "\\"})
 _ASCII_SPACE: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
-_RE_SAFE_EXECUTION_ID: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 _RE_VALID_HEAD_COMMIT: Final[re.Pattern[str]] = re.compile(
     r"^(HEAD|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
 )
@@ -231,29 +231,31 @@ def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
 
 
 def validate_execution_id(execution_id: object) -> str:
-    """Validate execution_id is a strict single-segment identifier without traversal."""
-    if not isinstance(execution_id, str):
+    """Validate execution_id is a strict canonical UUID string without traversal."""
+    if not isinstance(execution_id, str) or not execution_id:
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
-            detail="execution_id must be a non-empty string",
+            detail="execution_id must be a non-empty UUID string",
         )
-    if not execution_id or "/" in execution_id or "\\" in execution_id:
+    if not execution_id.isascii() or any(ch.isspace() for ch in execution_id):
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
-            detail="execution_id must be a non-empty single path segment",
+            detail="execution_id must be an ASCII UUID string without whitespace",
         )
-    if execution_id in (".", "..") or execution_id.startswith("."):
+    try:
+        parsed = uuid.UUID(str(execution_id))
+    except (ValueError, TypeError, AttributeError) as exc:
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
-            detail="execution_id must not be '.' or '..' or start with '.'",
-        )
-    validated = validate_pbtxt_path(execution_id, field_name="execution_id")
-    if not _RE_SAFE_EXECUTION_ID.match(validated):
+            detail="execution_id must be a valid UUID",
+        ) from exc
+    canonical = str(parsed)
+    if execution_id.lower() != canonical:
         raise RepoSnapshotError(
             code="INVALID_EXECUTION_ID",
-            detail="execution_id must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+            detail="execution_id must be a canonical hyphenated UUID",
         )
-    return validated
+    return validate_pbtxt_path(canonical, field_name="execution_id")
 
 
 def _validate_execution_id(execution_id: str) -> str:
@@ -505,7 +507,8 @@ class RoRepoSnapshotManager:
     git_timeout_s: float = GIT_ARCHIVE_TIMEOUT_S
 
     def __post_init__(self) -> None:
-        """Initialize default snapshot directories and whiteout target tracking."""
+        """Validate execution_id and initialize snapshot directories and whiteout tracking."""
+        self.execution_id = validate_execution_id(self.execution_id)
         if self.base_dir is None:
             default_dir = Path("/run/kanban/repo-snapshots")
             try:

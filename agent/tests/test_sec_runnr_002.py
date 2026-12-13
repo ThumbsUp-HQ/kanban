@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -129,7 +130,7 @@ async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
     repo_dict = {"mirror_path": str(mirror_path), "head_commit": head_commit}
 
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-sec-runnr-002-ok",
+        execution_id=str(uuid.uuid4()),
         repo_context=repo_dict,
         base_dir=tmp_path / "staging",
     )
@@ -214,7 +215,7 @@ async def test_sec_runnr_002_hostile_secret_filenames_in_repo_purged_before_pbtx
     )
 
     mgr = RoRepoSnapshotManager(
-        execution_id="exec-hostile-names",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
     )
@@ -254,7 +255,7 @@ def test_sec_runnr_002_validate_pbtxt_path_rejects_injection_vectors(bad_path: s
         validate_pbtxt_path(bad_path, field_name="whiteout_target")
     assert exc_info.value.code == "INVALID_PBTXT_PATH"
 
-    mgr = RoRepoSnapshotManager(execution_id="exec-direct-pbtxt")
+    mgr = RoRepoSnapshotManager(execution_id=str(uuid.uuid4()))
     with pytest.raises(RepoSnapshotError) as exc_target:
         mgr.generate_nsjail_config(
             staging_path=Path("/safe/repo"),
@@ -284,13 +285,12 @@ async def test_sec_runnr_002_invalid_execution_id_rejected(
     bad_exec_id: str,
 ) -> None:
     """execution_id containing path traversal, separators, quotes, or controls fails closed."""
-    mgr = RoRepoSnapshotManager(
-        execution_id=bad_exec_id,
-        repo_context={"mirror_path": "/tmp/unused.git", "head_commit": "HEAD"},
-        base_dir=tmp_path,
-    )
     with pytest.raises(RepoSnapshotError) as exc_info:
-        await mgr.materialize()
+        RoRepoSnapshotManager(
+            execution_id=bad_exec_id,
+            repo_context={"mirror_path": "/tmp/unused.git", "head_commit": "HEAD"},
+            base_dir=tmp_path,
+        )
     assert exc_info.value.code in {"INVALID_EXECUTION_ID", "INVALID_PBTXT_PATH"}
 
 
@@ -431,19 +431,21 @@ def test_sec_runnr_002_staging_fallback_and_whiteout_bounds(
     tmp_path: Path,
 ) -> None:
     """_prepare_staging_dir fallback/symlink escape, cached whiteouts, and 256/257 bounds."""
-    fallback_dir = _prepare_staging_dir(None, "exec-fallback-check")
-    assert fallback_dir.name == "exec-fallback-check"
+    fallback_exec_id = str(uuid.uuid4())
+    fallback_dir = _prepare_staging_dir(None, fallback_exec_id)
+    assert fallback_dir.name == fallback_exec_id
     escape_base = tmp_path / "escape_base"
     escape_base.mkdir()
     escape_outside = tmp_path / "escape_outside"
     escape_outside.mkdir()
-    (escape_base / "sym_exec").symlink_to(escape_outside)
+    sym_exec_id = str(uuid.uuid4())
+    (escape_base / sym_exec_id).symlink_to(escape_outside)
     with pytest.raises(RepoSnapshotError) as exc_sym_exec:
-        _prepare_staging_dir(escape_base, "sym_exec")
+        _prepare_staging_dir(escape_base, sym_exec_id)
     assert exc_sym_exec.value.code == "INVALID_EXECUTION_ID"
 
     # discover_whiteout_targets returns cached list when staging_dir is None
-    mgr_cached = RoRepoSnapshotManager(execution_id="cached-only", base_dir=tmp_path)
+    mgr_cached = RoRepoSnapshotManager(execution_id=str(uuid.uuid4()), base_dir=tmp_path)
     mgr_cached.whiteout_targets = [".git/config"]
     assert mgr_cached.discover_whiteout_targets() == [".git/config"]
 
@@ -469,12 +471,12 @@ async def test_sec_runnr_002_concurrent_snapshot_materializations(tmp_path: Path
         },
     )
     mgr1 = RoRepoSnapshotManager(
-        execution_id="concurrent-1",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
     )
     mgr2 = RoRepoSnapshotManager(
-        execution_id="concurrent-2",
+        execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
     )

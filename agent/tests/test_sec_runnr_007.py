@@ -22,6 +22,7 @@ from agent.runners.cli_pipe import CliPipeHarness
 from agent.runners.repo_snapshot import (
     RepoSnapshotError,
     RoRepoSnapshotManager,
+    _validate_execution_id,
     validate_execution_id,
 )
 from agent.testing.fixtures import FixtureCLIRunner, FixtureLLMProvider
@@ -157,6 +158,7 @@ async def test_sec_runnr_007_positive_snapshot_containment_and_executor_propagat
 @pytest.mark.parametrize(
     "bad_exec_id",
     [
+        "",
         ".",
         "..",
         ".hidden",
@@ -169,41 +171,63 @@ async def test_sec_runnr_007_positive_snapshot_containment_and_executor_propagat
         "exec\nnewline",
         "exec\x00nul",
         "bad space",
+        "not-a-uuid-123",
+        "test-exec-1",
+        "urn:uuid:0196ed40-7b2a-7000-8000-112233445566",
+        "{0196ed40-7b2a-7000-8000-112233445566}",
+        "0196ed407b2a70008000112233445566",
+        " 0196ed40-7b2a-7000-8000-112233445566",
+        "0196ed40-7b2a-7000-8000-112233445566\n",
+        "\u0660196ed40-7b2a-7000-8000-112233445566",
     ],
 )
 async def test_sec_runnr_007_traversal_and_arbitrary_deletion_blocked(
     tmp_path: Path,
     bad_exec_id: object,
 ) -> None:
-    """Hostile execution_id vectors fail closed without chmod or rmtree on outside targets."""
+    """Hostile or non-UUID execution_id vectors fail closed at __post_init__."""
     base_dir = tmp_path / "snapshots"
     base_dir.mkdir(mode=0o700)
     victim = tmp_path / "victim"
     victim.mkdir(mode=0o755)
     (victim / "keep.txt").write_text("precious", encoding="utf-8")
 
-    # 1. RoRepoSnapshotManager.materialize fails closed even when repo_context is None
-    mgr_none = RoRepoSnapshotManager(execution_id=str(bad_exec_id), base_dir=base_dir)
+    # 1. RoRepoSnapshotManager.__post_init__ fails closed even when repo_context is None
     with pytest.raises(RepoSnapshotError) as exc_none:
-        await mgr_none.materialize()
-    assert exc_none.value.code in {"INVALID_EXECUTION_ID", "INVALID_PBTXT_PATH"}
+        RoRepoSnapshotManager(execution_id=str(bad_exec_id), base_dir=base_dir)
+    assert exc_none.value.code == "INVALID_EXECUTION_ID"
 
-    # 2. RoRepoSnapshotManager.materialize with real repo fails before touching base_dir or victim
+    # 2. RoRepoSnapshotManager.__post_init__ with real repo fails before touching base_dir or victim
     bare, sha = _make_bare_repo(tmp_path)
-    mgr_real = RoRepoSnapshotManager(
-        execution_id=str(bad_exec_id),
-        repo_context={"mirror_path": str(bare), "head_commit": sha},
-        base_dir=base_dir,
-    )
-    with pytest.raises(RepoSnapshotError):
-        await mgr_real.materialize()
+    with pytest.raises(RepoSnapshotError) as exc_real:
+        RoRepoSnapshotManager(
+            execution_id=str(bad_exec_id),
+            repo_context={"mirror_path": str(bare), "head_commit": sha},
+            base_dir=base_dir,
+        )
+    assert exc_real.value.code == "INVALID_EXECUTION_ID"
     assert (victim / "keep.txt").read_text(encoding="utf-8") == "precious"
     assert (victim.stat().st_mode & 0o777) == 0o755
     assert (base_dir / ".").exists()
 
-    # 3. Direct validate_execution_id rejects non-str inputs
+    # 3. Post-instantiation mutation of execution_id also fails closed in materialize()
+    valid_id = str(uuid.uuid4())
+    mgr_mutated = RoRepoSnapshotManager(
+        execution_id=valid_id,
+        repo_context={"mirror_path": str(bare), "head_commit": sha},
+        base_dir=base_dir,
+    )
+    mgr_mutated.execution_id = str(bad_exec_id)
+    with pytest.raises(RepoSnapshotError) as exc_mut:
+        await mgr_mutated.materialize()
+    assert exc_mut.value.code == "INVALID_EXECUTION_ID"
+    assert (victim / "keep.txt").read_text(encoding="utf-8") == "precious"
+
+    # 4. Direct validate_execution_id rejects non-str and non-UUID inputs
     with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
         validate_execution_id(["../victim"])
+    with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
+        validate_execution_id(bad_exec_id)
 
 
 async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection(
@@ -249,11 +273,12 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
     assert (victim / "data.txt").read_text(encoding="utf-8") == "intact"
     assert (victim.stat().st_mode & 0o777) == 0o755
 
-    # 4. CliPipeHarness rejects hostile execution_id in ctx.yaml_bytes (including non-str YAML)
+    # 4. CliPipeHarness rejects hostile or non-UUID execution_id in ctx.yaml_bytes
     harness = CliPipeHarness(runner=_RecordingCLIRunner())
     for raw_yaml in (
         b"execution_id: ../escape\n",
         b"execution_id:\n  - ../escape\n",
+        b"execution_id: not-a-uuid-123\n",
     ):
         ctx = RenderedContext(
             yaml_bytes=raw_yaml,
@@ -273,7 +298,7 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
                 },
             )
 
-    # 5. RunnerJobExecutor rejects hostile dispatch.execution_id and zeroizes token
+    # 5. RunnerJobExecutor rejects hostile/non-UUID dispatch.execution_id and zeroizes token
     key_file = tmp_path / "c.key"
     key_file.write_text("k", encoding="utf-8")
     key_file.chmod(0o600)
@@ -285,27 +310,37 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
         ca_cert_path=tmp_path / "ca.pem",
     )
     executor = RunnerJobExecutor(cfg, cli_pipe_harness_factory=lambda: harness)
-    dispatch = JobDispatchFrame(
-        job_id="job-bad-exec",
-        execution_id="../../etc",
-        agent_spec={
-            "slug": "test",
-            "harness_kind": "cli_pipe",
-            "cli_binary_allowlist_id": "agy",
-            "cli_args_json": ["-p"],
-        },
-        context_yaml_b64=base64.b64encode(b"verdict_nonce: '00'\n").decode("ascii"),
-        ephemeral_mcp_token="kb_agt_eph_secret_token",  # noqa: S106
-    )
-    bad_res = await executor.execute_job(dispatch)
-    assert bad_res.status == "error"
-    assert bad_res.error_code == "INVALID_EXECUTION_ID"
+    for bad_dispatch_id in ("../../etc", "not-a-uuid-123"):
+        dispatch = JobDispatchFrame(
+            job_id="job-bad-exec",
+            execution_id=bad_dispatch_id,
+            agent_spec={
+                "slug": "test",
+                "harness_kind": "cli_pipe",
+                "cli_binary_allowlist_id": "agy",
+                "cli_args_json": ["-p"],
+            },
+            context_yaml_b64=base64.b64encode(b"verdict_nonce: '00'\n").decode("ascii"),
+            ephemeral_mcp_token="kb_agt_eph_secret_token",  # noqa: S106
+        )
+        bad_res = await executor.execute_job(dispatch)
+        assert bad_res.status == "error"
+        assert bad_res.error_code == "INVALID_EXECUTION_ID"
 
 
 async def test_sec_runnr_007_env_modes_and_offline_fixtures(tmp_path: Path) -> None:
-    """Valid slug IDs, fallback UUID generation, and offline fixtures keep parity."""
-    slug_mgr = RoRepoSnapshotManager(execution_id="exec-slug_parity-1", base_dir=tmp_path)
-    assert await slug_mgr.materialize() is None
+    """Canonical/uppercase UUID normalization, fallback UUID generation, and offline fixtures."""
+    upper_uuid = str(uuid.uuid4()).upper()
+    assert _validate_execution_id(upper_uuid) == upper_uuid.lower()
+    norm_mgr = RoRepoSnapshotManager(execution_id=upper_uuid, base_dir=tmp_path)
+    assert norm_mgr.execution_id == upper_uuid.lower()
+    assert await norm_mgr.materialize() is None
+
+    # Non-UUID alphanumeric string rejected fail-closed at instantiation time (__post_init__)
+    with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
+        RoRepoSnapshotManager(execution_id="not-a-uuid-123", base_dir=tmp_path)
+    with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
+        validate_execution_id("not-a-uuid-123")
 
     # Absent execution_id in CliPipeHarness generates fresh UUIDs (never hardcoded constant)
     bare, sha = _make_bare_repo(tmp_path)

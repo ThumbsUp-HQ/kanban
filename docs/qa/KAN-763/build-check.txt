@@ -1,9 +1,9 @@
 === ruff check . ===
 All checks passed!
 === ruff format --check . ===
-3793 files already formatted
+4175 files already formatted
 === mypy ===
-Success: no issues found in 1583 source files
+Success: no issues found in 1699 source files
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -20,12 +20,11 @@ Success: no issues found in 1583 source files
 Contracts
 ---------
 
-Analyzed 1394 files, 5672 dependencies.
+Analyzed 1508 files, 6374 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (73 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 === check_no_dashes --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-runnr-c3ca115f/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
