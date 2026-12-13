@@ -19,6 +19,7 @@ from kanban.api.v1.schemas.issue_provenance import (
     IssueProvenance,
     RedactedCreatorSummary,
 )
+from kanban.auth.mfa.policy import require_aal2_freshness
 from kanban.content.normalize import normalize_plain_text
 from kanban.services.activity import ActivityEventType
 from kanban.services.issue_keys import resolve_issue_ref
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
 
 MIN_REASON_LEN: Final = 10
 MAX_REASON_LEN: Final = 500
-REQUIRED_AAL_LEVEL: Final = 2
 
 
 async def resolve_creator_summary(
@@ -129,13 +129,11 @@ async def _verify_admin_override_auth(
             detail="Caller lacks PROJECT_ADMIN or SERVER_ADMIN role",
         )
 
-    if caller.aal_level < REQUIRED_AAL_LEVEL:
-        raise ProblemException(
-            status=403,
-            code="AAL2_REQUIRED",
-            title="Forbidden",
-            detail="AAL2 verification required for administrative actions",
-        )
+    await require_aal2_freshness(
+        session,
+        caller,
+        aal2_required_detail="AAL2 verification required for administrative actions",
+    )
 
 
 def _validate_override_reason(raw_reason: str | None) -> str:

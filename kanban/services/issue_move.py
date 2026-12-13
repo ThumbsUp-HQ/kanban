@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 from database.models import Issue, ObjectRecord, Project, WorkflowState
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.issue_move import IssueMoveRequest, IssueMoveResponse, WipWarning
+from kanban.auth.mfa.policy import require_aal2_freshness
 from kanban.content.normalize import normalize_plain_text
 from kanban.issues.lease_service import resolve_fencing_token, validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
@@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
 MIN_OVERRIDE_REASON_LEN: Final[int] = 10
 _HTTP_ACCEPTED: Final[int] = 202
 MAX_OVERRIDE_REASON_LEN: Final[int] = 500
-REQUIRED_AAL2_LEVEL: Final[int] = 2
 
 
 async def _verify_move_permissions(  # noqa: PLR0913
@@ -232,13 +232,11 @@ async def _enforce_wip_limits(
                 },
             )
 
-        if caller.aal_level < REQUIRED_AAL2_LEVEL:
-            raise ProblemException(
-                status=403,
-                code="AAL2_REQUIRED",
-                title="Forbidden",
-                detail="AAL2 verification required to override column hard WIP limit",
-            )
+        await require_aal2_freshness(
+            session,
+            caller,
+            aal2_required_detail="AAL2 verification required to override column hard WIP limit",
+        )
 
         raw_reason = req.wip_override_reason or ""
         clean_reason = normalize_plain_text(raw_reason).strip()

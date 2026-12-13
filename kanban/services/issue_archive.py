@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from database.models import Issue as IssueModel
 from database.models import ObjectRecord, Project, WorkflowState
@@ -145,10 +145,12 @@ async def unarchive_issue(  # noqa: PLR0913
 
     Enforces:
     1. Issue resolution through RLS (404 on non-existent, cross-workspace, deleted, unreadable).
-    2. Capability.EDIT required on the issue (403 on insufficient capability).
-    3. Issue must currently be archived (409 NOT_ARCHIVED).
-    4. Sets objects.archived_at = NULL.
-    5. Emits ISSUE_UNARCHIVED activity event.
+    2. Capability.EDIT and ISSUE_ARCHIVE required on the issue (403 on insufficient capability).
+    3. If admin_override=True, caller must hold PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN
+       role on issue.project_id (403 INSUFFICIENT_CAPABILITY).
+    4. Issue must currently be archived (409 NOT_ARCHIVED).
+    5. Sets objects.archived_at = NULL.
+    6. Emits ISSUE_UNARCHIVED activity event (setting admin_override=True only after role check).
     """
     issue = await resolve_issue_ref(session, caller, issue_ref)
     await require_capability(session, caller, issue.id, Capability.EDIT)
@@ -160,6 +162,28 @@ async def unarchive_issue(  # noqa: PLR0913
         project_id=issue.project_id,
         object_readable=True,
     )
+    has_admin_role = False
+    if admin_override:
+        has_admin_role = bool(
+            (
+                await session.execute(
+                    text(
+                        "SELECT app_principal_has_role(:project_id, "
+                        "ARRAY['PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'])"
+                    ),
+                    {"project_id": issue.project_id},
+                )
+            ).scalar_one()
+        )
+        if not has_admin_role:
+            raise ProblemException(
+                code="INSUFFICIENT_CAPABILITY",
+                status=403,
+                title="Forbidden",
+                detail=(
+                    "admin_override requires PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN role"
+                ),
+            )
     await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     obj = await session.get(ObjectRecord, issue.id)
@@ -177,7 +201,7 @@ async def unarchive_issue(  # noqa: PLR0913
     payload: dict[str, JSONValue] = {}
     if reason is not None:
         payload["reason"] = reason
-    if admin_override:
+    if admin_override and has_admin_role:
         payload["admin_override"] = True
 
     await record_activity(
