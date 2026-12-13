@@ -1,0 +1,7 @@
+65b58740e49b5060a7e2524240ec334510b888f082421a7c5aa0ae9730052e3a  kanban/services/public_share_service.py
+a127b31557001e9238aff6ed40ff6636eaf16f8fc5493ae131dd8123a824e686  kanban/tests/api/test_sec_pubshr_009.py
+45c25c219193c2f9cd00b2af9093aa83d8576329c2c41f04602c46de9a2dda44  docs/qa/KAN-635/build-check.txt
+1d1f3472022f7c896a729959569320d756c42d6341b6a525989914c703f19feb  docs/qa/KAN-635/contract-sample.json
+cb24d4f60a281bff294095e99d610b7c235fb1513499042ae60f503d7f62c5ba  docs/qa/KAN-635/git-diff.patch
+7f6ea4740c1f166ce59777bdab38e17c99b431f5919c47631ed868b918cd3da4  docs/qa/KAN-635/message-to-reality-checker.md
+c33b9b623da2ea17ad28cdd05cec448a3427f385625967cd99d796451f6d1a9b  docs/qa/KAN-635/unit-test-results.txt

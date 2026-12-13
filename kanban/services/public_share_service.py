@@ -19,6 +19,8 @@ Security invariants:
 from __future__ import annotations
 
 import hashlib
+import html
+import posixpath
 import re
 import secrets
 import time
@@ -28,6 +30,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
+from urllib.parse import unquote
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -182,18 +185,55 @@ _ALLOWED_FIELD_CHANGE_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 # Inline attachment stripping regexes when show_attachments=False
+_ATTACHMENT_URL_ATTRS: Final[frozenset[str]] = frozenset(
+    {"src", "href", "poster", "data", "data-src", "xlink:href"}
+)
+_MD_LINK_LOOKBACK_LIMIT: Final[int] = 2048
+_MD_LINK_TARGET_LIMIT: Final[int] = 4096
+_MAX_PERCENT_DECODE_PASSES: Final[int] = 3
+
 _RE_MD_ATTACHMENT_IMAGE: Final[re.Pattern[str]] = re.compile(
-    r"!\[[^\]]*\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^)]*)\s*\)"
+    r"!\[[^\]]*\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}[^)]*)\s*\)",
+    re.IGNORECASE,
 )
 _RE_MD_ATTACHMENT_LINK: Final[re.Pattern[str]] = re.compile(
-    r"\[([^\]]*)\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^)]*)\s*\)"
+    r"\[([^\]]*)\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}[^)]*)\s*\)",
+    re.IGNORECASE,
 )
 _RE_HTML_ATTACHMENT_TAG: Final[re.Pattern[str]] = re.compile(
-    r"<img\b[^>]*\bsrc=[\"'](?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}[^\"']*)[\"'][^>]*>",
+    r"<(?:img|source|video|audio|iframe|embed|track|object|area|link|image)\b[^>]*\b(?:src|href|poster|data)=[\"']?(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}[^\"'\s>]*)[\"']?[^>]*>",
     re.IGNORECASE,
 )
 _RE_BARE_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
-    r"(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/[0-9a-fA-F-]{8,64}(?:/content)?)"
+    r"(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}(?:/content)?)",
+    re.IGNORECASE,
+)
+
+_RE_ASCII_CTRL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
+_RE_MULTI_SLASH: Final[re.Pattern[str]] = re.compile(r"/+")
+_RE_MD_LINK_TITLE_SPLIT: Final[re.Pattern[str]] = re.compile(r"""\s+(?=["'(])""")
+_RE_NORMALIZED_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
+    r"^(?:"
+    r"attachment://(?:att_)?[0-9a-z_-]{3,128}(?:[/?#].*)?"
+    r"|"
+    r"/api/v1/attachments/(?:att_)?[0-9a-z_.-]{3,128}(?:[/?#].*)?"
+    r")$",
+    re.IGNORECASE,
+)
+_RE_HTML_TAG_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"<(/?)(a|img|source|video|audio|iframe|embed|track|object|area|link|image)\b([^<>]{0,4096})>",
+    re.IGNORECASE,
+)
+_RE_HTML_ATTR: Final[re.Pattern[str]] = re.compile(
+    r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+)
+_RE_BARE_CANDIDATE_URI: Final[re.Pattern[str]] = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9_%])(?:[a-z0-9%]{1,36}+)://[^\s<>\"')\]`]+"
+    r"|"
+    r"(?<![A-Za-z0-9_./])/(?!/)[A-Za-z0-9_.%?=&/#+-]{8,2048}"
+    r")",
+    re.IGNORECASE,
 )
 
 
@@ -309,14 +349,230 @@ def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataP
     )
 
 
+def _is_attachment_uri(raw_uri: str) -> bool:
+    """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
+    candidate = _RE_ASCII_CTRL.sub("", html.unescape(raw_uri)).strip()
+    if not candidate:
+        return False
+    for _ in range(_MAX_PERCENT_DECODE_PASSES):
+        decoded = unquote(candidate)
+        if decoded == candidate:
+            break
+        candidate = decoded
+    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
+    if not candidate:
+        return False
+
+    split_indices = [idx for idx in (candidate.find("?"), candidate.find("#")) if idx != -1]
+    cut_idx = min(split_indices) if split_indices else len(candidate)
+    base, suffix = candidate[:cut_idx], candidate[cut_idx:]
+
+    if base.lower().startswith("attachment://"):
+        return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(base + suffix))
+
+    if base.startswith("/") and (not base.startswith("//") or base.startswith("///")):
+        collapsed = _RE_MULTI_SLASH.sub("/", base)
+        normalized_path = posixpath.normpath(collapsed)
+        return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(normalized_path + suffix))
+
+    return False
+
+
+def _extract_markdown_link_url(raw_target: str) -> str:
+    """Extract the URL destination from a Markdown link or image target."""
+    stripped = raw_target.strip()
+    if not stripped:
+        return ""
+    if stripped.startswith("<"):
+        gt_idx = stripped.find(">")
+        if gt_idx != -1:
+            return stripped[1:gt_idx].strip()
+    without_title = _RE_MD_LINK_TITLE_SPLIT.split(stripped, maxsplit=1)[0]
+    if " " not in without_title:
+        return without_title
+    return without_title.split(maxsplit=1)[0]
+
+
+def _find_closing_paren(text: str, start: int) -> int:
+    """Find matching closing ')' for a Markdown link target, or -1 if unmatched."""
+    limit = min(len(text), start + _MD_LINK_TARGET_LIMIT)
+    first_close = text.find(")", start, limit)
+    if first_close == -1 or text.find("\n\n", start, first_close) != -1:
+        return -1
+    if text.find("(", start, first_close) == -1:
+        return first_close
+    if text.find(")", first_close + 1, limit) == -1:
+        return -1
+    depth = 1
+    idx = start
+    while idx < limit:
+        ch = text[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+        elif ch == "\n" and idx + 1 < limit and text[idx + 1] == "\n":
+            return -1
+        idx += 1
+    return -1
+
+
+def _is_unescaped_char(buf: str, idx: int) -> bool:
+    """Return True if buf[idx] is not preceded by an odd number of backslashes."""
+    backslashes = 0
+    pos = idx - 1
+    while pos >= 0 and buf[pos] == "\\":
+        backslashes += 1
+        pos -= 1
+    return (backslashes % 2) == 0
+
+
+def _find_opening_bracket(tail: str) -> int:
+    """Find matching unescaped '[' in tail for a ']' at the end of tail, or -1."""
+    stop = max(0, len(tail) - _MD_LINK_LOOKBACK_LIMIT)
+    last_open = tail.rfind("[", stop)
+    if last_open == -1:
+        return -1
+    if (
+        tail.find("]", last_open + 1) == -1
+        and tail.find("\n\n", last_open + 1) == -1
+        and _is_unescaped_char(tail, last_open)
+    ):
+        return last_open
+    depth = 1
+    idx = len(tail) - 1
+    while idx >= stop:
+        ch = tail[idx]
+        if ch == "]" and _is_unescaped_char(tail, idx):
+            depth += 1
+        elif ch == "[" and _is_unescaped_char(tail, idx):
+            depth -= 1
+            if depth == 0:
+                return idx
+        elif ch == "\n" and idx > stop and tail[idx - 1] == "\n":
+            return -1
+        idx -= 1
+    return -1
+
+
+def _strip_markdown_attachment_links(text: str) -> str:
+    """Strip Markdown image/link constructs targeting attachment URIs in linear time."""
+    if "](" not in text:
+        return text
+    last_close_paren = text.rfind(")")
+    if last_close_paren == -1:
+        return text
+    flushed: list[str] = []
+    tail = ""
+    cursor = 0
+    while cursor < len(text):
+        mid = text.find("](", cursor)
+        if mid == -1 or mid + 2 > last_close_paren:
+            tail += text[cursor:]
+            break
+        tail += text[cursor:mid]
+        if len(tail) > _MD_LINK_TARGET_LIMIT * 2:
+            flushed.append(tail[:-_MD_LINK_TARGET_LIMIT])
+            tail = tail[-_MD_LINK_TARGET_LIMIT:]
+
+        end = _find_closing_paren(text, mid + 2)
+        if end == -1 or not _is_attachment_uri(_extract_markdown_link_url(text[mid + 2 : end])):
+            tail += "]("
+            cursor = mid + 2
+            continue
+
+        open_idx = _find_opening_bracket(tail)
+        if open_idx == -1:
+            tail += "]("
+            cursor = mid + 2
+            continue
+
+        is_image = (
+            open_idx > 0 and tail[open_idx - 1] == "!" and _is_unescaped_char(tail, open_idx - 1)
+        )
+        tail = tail[: open_idx - 1] if is_image else tail[:open_idx] + tail[open_idx + 1 :]
+        cursor = end + 1
+
+    return "".join(flushed) + tail
+
+
+def _html_tag_has_attachment_uri(attrs_text: str) -> bool:
+    """Return True if an HTML tag's anchor/source/media attributes reference an attachment."""
+    for match in _RE_HTML_ATTR.finditer(attrs_text):
+        attr_name = match.group(1).lower()
+        attr_val = (
+            match.group(2)
+            if match.group(2) is not None
+            else (match.group(3) if match.group(3) is not None else (match.group(4) or ""))
+        )
+        if attr_name in _ATTACHMENT_URL_ATTRS:
+            if _is_attachment_uri(attr_val):
+                return True
+        elif attr_name == "srcset":
+            for entry in attr_val.split(","):
+                parts = entry.strip().split()
+                if parts and _is_attachment_uri(parts[0]):
+                    return True
+    return False
+
+
+def _strip_html_attachment_tags(text: str) -> str:
+    """Strip HTML media/source tags and unwrap anchor tags pointing to attachments."""
+    if "<" not in text:
+        return text
+    parts: list[str] = []
+    last_idx = 0
+    a_stack: list[bool] = []
+    for match in _RE_HTML_TAG_TOKEN.finditer(text):
+        start, end = match.span()
+        is_closing = bool(match.group(1))
+        tag_name = match.group(2).lower()
+        attrs_text = match.group(3)
+        if tag_name == "a":
+            if is_closing:
+                if a_stack and a_stack.pop():
+                    parts.append(text[last_idx:start])
+                    last_idx = end
+                continue
+            has_att = _html_tag_has_attachment_uri(attrs_text)
+            if has_att:
+                parts.append(text[last_idx:start])
+                last_idx = end
+            if not attrs_text.rstrip().endswith("/"):
+                a_stack.append(has_att)
+            continue
+        if not is_closing and _html_tag_has_attachment_uri(attrs_text):
+            parts.append(text[last_idx:start])
+            last_idx = end
+    if last_idx == 0:
+        return text
+    parts.append(text[last_idx:])
+    return "".join(parts)
+
+
+def _strip_bare_attachment_uris(text: str) -> str:
+    """Strip bare attachment:// and normalized /api/v1/attachments/ URIs."""
+
+    def _replace_bare(match: re.Match[str]) -> str:
+        token = match.group(0)
+        uri_part = token.rstrip(".,;:!?")
+        trailing = token[len(uri_part) :]
+        if _is_attachment_uri(uri_part):
+            return trailing
+        return token
+
+    return _RE_BARE_CANDIDATE_URI.sub(_replace_bare, text)
+
+
 def strip_inline_attachments(markdown: str) -> str:
     """Strip inline attachment:// and /api/v1/attachments/ URIs when show_attachments=False."""
     if not markdown:
         return markdown
-    cleaned = _RE_MD_ATTACHMENT_IMAGE.sub("", markdown)
-    cleaned = _RE_MD_ATTACHMENT_LINK.sub(r"\1", cleaned)
-    cleaned = _RE_HTML_ATTACHMENT_TAG.sub("", cleaned)
-    return _RE_BARE_ATTACHMENT_URI.sub("", cleaned)
+    cleaned = _strip_markdown_attachment_links(markdown)
+    cleaned = _strip_html_attachment_tags(cleaned)
+    return _strip_bare_attachment_uris(cleaned)
 
 
 def _format_public_markdown(markdown: str, policy: PublicShareMetadataPolicy) -> str:

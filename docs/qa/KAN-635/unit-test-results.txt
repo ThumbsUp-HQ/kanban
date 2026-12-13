@@ -1,0 +1,82 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan635-7926eda3/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan635-7926eda3
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 63 items
+
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_happy_path_preserves_non_attachment_and_enabled_policy PASSED [  1%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_api_happy_path_and_scrubbing_across_all_surfaces PASSED [  3%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_regexes_enforce_ignorecase_flag PASSED [  4%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](ATTACHMENT://ATT_{id})-expected_present0] PASSED [  6%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](Attachment://Att_{id})-expected_present1] PASSED [  7%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/API/V1/ATTACHMENTS/{id})-expected_present2] PASSED [  9%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/Api/v1/Attachments/{id}/CONTENT)-expected_present3] PASSED [ 11%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61ttachments/{id})-expected_present4] PASSED [ 12%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61%74%74%61%63%68%6d%65%6e%74%73/{id})-expected_present5] PASSED [ 14%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/%61pi/%761/%61ttachments/{id})-expected_present6] PASSED [ 15%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%2561ttachments/{id})-expected_present7] PASSED [ 17%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%252561ttachments/{id})-expected_present8] PASSED [ 19%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](</api/v1/%61ttachments/{id}> 'Title')-expected_present9] PASSED [ 20%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Download](ATTACHMENT://{id})-expected_present10] PASSED [ 22%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Report](/API/V1/ATTACHMENTS/{id}?download=1 "PDF")-expected_present11] PASSED [ 23%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[PctLink](/api/v1/%61ttachments/{id}/content#top)-expected_present12] PASSED [ 25%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[DotSeg](/api/v1/./foo/../%61ttachments/{id})-expected_present13] PASSED [ 26%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[MultiSlash](/api/v1//attachments/{id})-expected_present14] PASSED [ 28%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[TripleSlash](///api/v1/attachments/{id})-expected_present15] PASSED [ 30%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare ATTACHMENT://ATT_{id} end-expected_present16] PASSED [ 31%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare aTtAcHmEnT://{id} end-expected_present17] PASSED [ 33%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare %61ttachment://att_{id} end-expected_present18] PASSED [ 34%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare attachment://%61tt_{id} end-expected_present19] PASSED [ 36%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /API/V1/ATTACHMENTS/{id}/CONTENT end-expected_present20] PASSED [ 38%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/%61ttachments/{id}.-expected_present21] PASSED [ 39%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/%61tt_{id}?download=1, ok?-expected_present22] PASSED [ 41%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/att_{id} end-expected_present23] PASSED [ 42%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl ![x](attach\tment://att_{id}) end-expected_present24] PASSED [ 44%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl <img src="attach\tment://att_{id}"> end-expected_present25] PASSED [ 46%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="ATTACHMENT://ATT_{id}">AnchorCase</a>-expected_present0-forbidden_substrings0] PASSED [ 47%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<A HREF="/api/v1/%61ttachments/{id}" class="btn">AnchorPct</A>-expected_present1-forbidden_substrings1] PASSED [ 49%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href='/API/V1/ATTACHMENTS/{id}/content'>SingleQuote</a>-expected_present2-forbidden_substrings2] PASSED [ 50%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href=/api/v1/%61ttachments/{id}>UnquotedHref</a>-expected_present3-forbidden_substrings3] PASSED [ 52%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="&#x2f;api&#x2f;v1&#x2f;attachments&#x2f;{id}">HtmlEntity</a>-expected_present4-forbidden_substrings4] PASSED [ 53%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}"><b>BoldInside</b></a>-expected_present5-forbidden_substrings5] PASSED [ 55%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}">UnclosedText-expected_present6-forbidden_substrings6] PASSED [ 57%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}" />-expected_present7-forbidden_substrings7] PASSED [ 58%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<IMG SRC="/api/v1/%61ttachments/{id}" ALT="pic">-expected_present8-forbidden_substrings8] PASSED [ 60%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<img srcset="/api/v1/%61ttachments/{id} 1x, https://example.com/a.png 2x">-expected_present9-forbidden_substrings9] PASSED [ 61%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source src="ATTACHMENT://att_{id}" type="video/mp4">-expected_present10-forbidden_substrings10] PASSED [ 63%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source srcset="/API/V1/ATTACHMENTS/{id} 2x">-expected_present11-forbidden_substrings11] PASSED [ 65%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<video poster="/api/v1/%61ttachments/{id}">Fallback</video>-expected_present12-forbidden_substrings12] PASSED [ 66%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<audio src="attachment://att_{id}"></audio>-expected_present13-forbidden_substrings13] PASSED [ 68%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<iframe src="/api/v1/%61ttachments/{id}"></iframe>-expected_present14-forbidden_substrings14] PASSED [ 69%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<embed src="/api/v1/attachments/{id}">-expected_present15-forbidden_substrings15] PASSED [ 71%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<track src="/api/v1/attachments/{id}">-expected_present16-forbidden_substrings16] PASSED [ 73%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<object data="/api/v1/%61ttachments/{id}"></object>-expected_present17-forbidden_substrings17] PASSED [ 74%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<image xlink:href="/api/v1/%61ttachments/{id}" />-expected_present18-forbidden_substrings18] PASSED [ 76%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_nested_markdown_badges_and_links PASSED [ 77%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_mode_policy_defaults_and_encoding_parity PASSED [ 79%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_linear_redos_bounds_on_adversarial_inputs PASSED [ 80%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_boundary_and_helper_edge_cases PASSED [ 82%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_concurrent_stripping_isolation PASSED [ 84%]
+kanban/tests/api/test_public_shares_api.py::test_admin_governance_split_lifecycle_limits_and_audit PASSED [ 85%]
+kanban/tests/api/test_public_shares_api.py::test_public_endpoints_policy_toggles_scoping_and_attachments PASSED [ 87%]
+kanban/tests/api/test_public_shares_api.py::test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty PASSED [ 88%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [ 90%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [ 92%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [ 93%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 95%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 96%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 98%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/services/public_share_service.py     959     50    394     44    92%   253, 269, 282, 687->691, 868-869, 967->973, 970->968, 992-993, 1282, 1416, 1419->1422, 1469->1468, 1548->1543, 1592, 1595->1598, 1658, 1662, 1682, 1710, 1863->1865, 1868->1870, 1916-1917, 1919, 1945-1946, 1948, 2026, 2171->2173, 2174->2178, 2330-2336, 2343-2344, 2356-2363, 2375, 2376->2379, 2427, 2436->2438, 2444, 2550, 2568, 2583-2586, 2657-2658, 2674->2691, 2716, 2800->2799, 2802, 2834->2836, 2836->2838, 2838->2840, 2840->2842, 2843
+-------------------------------------------------------------------------------------
+TOTAL                                       959     50    394     44    92%
+============================== 63 passed in 9.38s ==============================
+EXIT_CODE=0
