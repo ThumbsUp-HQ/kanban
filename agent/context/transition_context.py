@@ -519,4 +519,5 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
         repo_context=repo_context,
         mcp_access=mcp_access,
         transcript_collector=collector,
+        execution_id=execution_id or None,
     )

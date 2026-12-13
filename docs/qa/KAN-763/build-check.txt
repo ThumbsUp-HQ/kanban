@@ -1,10 +1,13 @@
-=== ruff check . ===
+=== uv run ruff check . ===
 All checks passed!
-=== ruff format --check . ===
+
+=== uv run ruff format --check . ===
 4175 files already formatted
-=== mypy ===
-Success: no issues found in 1699 source files
-=== lint-imports ===
+
+=== uv run mypy ===
+Success: no issues found in 1713 source files
+
+=== uv run lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -27,4 +30,6 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== check_no_dashes --all ===
+
+=== uv run python -m scripts.check_no_dashes --all ===
+check_no_dashes: exit 0

@@ -1,25 +1,26 @@
-=== KAN-763 Security Tests (agent/tests/test_sec_runnr_007.py -q -W error) ===
-.........................                                                [100%]
-25 passed in 2.58s
+=== KAN-763 Security & E2E Transition Gate Tests (-q -W error) ===
+..........................                                               [100%]
+26 passed in 1.61s
 
 === Runners, Remote Runner, Context & Security Regression Suites (-q -W error + coverage) ===
-........................................................................ [ 28%]
-........................................................................ [ 56%]
-........................................................................ [ 85%]
-.....................................                                    [100%]
-253 passed in 13.69s
+........................................................................ [ 30%]
+........................................................................ [ 61%]
+........................................................................ [ 92%]
+.................                                                        [100%]
+233 passed in 10.83s
 
-Name                                  Stmts   Miss Branch BrPart  Cover   Missing
----------------------------------------------------------------------------------
-agent/context/transition_context.py     207      5     44      2    97%   94, 343, 452-461
-agent/remote_runner/executor.py         100      0     28      1    99%   190->195
-agent/runners/cli_pipe.py               401      2    148      7    98%   233, 344->exit, 417, 648->651, 659->661, 732->734, 770->791
-agent/runners/repo_snapshot.py          330     11    134     10    95%   82, 99->exit, 102-103, 136, 141, 277->exit, 284, 435->429, 437-438, 469->471, 516, 534-535, 668->exit
-agent/tests/test_sec_runnr_007.py       194      1     14      1    99%   88
----------------------------------------------------------------------------------
-TOTAL                                  1232     19    368     21    98%
+Name                                                      Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------------------------
+agent/context/transition_context.py                         207      5     44      2    97%   94, 343, 452-461
+agent/remote_runner/executor.py                             100      0     28      1    99%   190->195
+agent/runners/cli_pipe.py                                   401      2    148      7    98%   233, 344->exit, 417, 648->651, 659->661, 732->734, 770->791
+agent/runners/repo_snapshot.py                              330      9    134      9    96%   82, 99->exit, 102-103, 136, 141, 277->exit, 284, 435->429, 437-438, 469->471, 516, 668->exit
+agent/tests/test_sec_runnr_007.py                           194      1     14      1    99%   88
+tests/workflows/test_e2e_transition_gate_rework_loop.py     179      1      4      0    99%   287
+-----------------------------------------------------------------------------------------------------
+TOTAL                                                      1411     18    372     20    98%
 
-=== Full agent/tests/ Regression Suite (pytest agent/tests/ -q) ===
+=== Full agent/tests/ + tests/workflows/ Regression Suite (-q) ===
 ........................................................................ [  6%]
 ........................................................................ [ 12%]
 ........................................................................ [ 18%]
@@ -35,17 +36,17 @@ TOTAL                                  1232     19    368     21    98%
 ........................................................................ [ 78%]
 ........................................................................ [ 84%]
 ........................................................................ [ 90%]
-........................................................................ [ 97%]
-...................................                                      [100%]
+........................................................................ [ 96%]
+....................................                                     [100%]
 =============================== warnings summary ===============================
 agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/b662241d-343d-4156-973e-f0c833b9cb69/swarm-fixer-9fef8cc2/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
     raise SocketBlockedError()
 
 agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
 agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/b662241d-343d-4156-973e-f0c833b9cb69/swarm-fixer-9fef8cc2/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+  /home/adamoutler/kanban/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
     return await self.request(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-1187 passed, 3 warnings in 40.72s
+1188 passed, 3 warnings in 39.04s

@@ -68,7 +68,7 @@ class RepoVerifierHarness(Harness):
 
         # Materialize detached read-only snapshot of head commit
         mgr = RoRepoSnapshotManager(
-            execution_id=ctx.verdict_nonce,
+            execution_id=ctx.execution_id or str(uuid.uuid4()),
             repo_context=repo_ctx,
             base_dir=self.tmp_base_dir,
         )

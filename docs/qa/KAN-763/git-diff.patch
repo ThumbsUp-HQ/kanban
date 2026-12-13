@@ -1,3 +1,13 @@
+diff --git a/agent/context/transition_context.py b/agent/context/transition_context.py
+index 64908a82..6ebf709b 100644
+--- a/agent/context/transition_context.py
++++ b/agent/context/transition_context.py
+@@ -519,4 +519,5 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         repo_context=repo_context,
+         mcp_access=mcp_access,
+         transcript_collector=collector,
++        execution_id=execution_id or None,
+     )
 diff --git a/agent/runners/repo_snapshot.py b/agent/runners/repo_snapshot.py
 index 085b25fc..7aa27f05 100644
 --- a/agent/runners/repo_snapshot.py
@@ -587,3 +597,16 @@ index 3a3cd8b0..5acf6353 100644
          agent_spec={
              "harness_kind": "cli_pipe",
              "execution_mode": "validation_probe",
+diff --git a/tests/workflows/test_e2e_transition_gate_rework_loop.py b/tests/workflows/test_e2e_transition_gate_rework_loop.py
+index b80f47c9..364aa288 100644
+--- a/tests/workflows/test_e2e_transition_gate_rework_loop.py
++++ b/tests/workflows/test_e2e_transition_gate_rework_loop.py
+@@ -68,7 +68,7 @@ class RepoVerifierHarness(Harness):
+ 
+         # Materialize detached read-only snapshot of head commit
+         mgr = RoRepoSnapshotManager(
+-            execution_id=ctx.verdict_nonce,
++            execution_id=ctx.execution_id or str(uuid.uuid4()),
+             repo_context=repo_ctx,
+             base_dir=self.tmp_base_dir,
+         )
