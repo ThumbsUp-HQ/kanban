@@ -31,16 +31,18 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import uuid  # noqa: TC003  # Runtime FastAPI path/query parameter resolution
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
-from kanban.api.problems import ProblemException
+from kanban.api.problems import FieldError, ProblemException
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.public_share import (
     PublicShareAdminListResponse,
@@ -218,18 +220,44 @@ async def _public_share_analytics_rate_limit(request: Request) -> RateLimitDecis
     )
 
 
+_PYDANTIC_URL_RE = re.compile(r"\s*\[URL:\s*https://errors\.pydantic\.dev/[^\]]+\]")
+
+
+def _validation_error_to_problem(exc: RequestValidationError) -> ProblemException:
+    """Convert a FastAPI RequestValidationError into a 422 ProblemException with share headers."""
+    field_errors: list[FieldError] = []
+    for err in exc.errors():
+        loc = err.get("loc", ())
+        path_segments = [str(elem) for elem in loc if elem != "body"]
+        path_str = ".".join(path_segments) if path_segments else "body"
+        msg = _PYDANTIC_URL_RE.sub("", str(err.get("msg", "Invalid value"))).strip()
+        field_errors.append(FieldError(path=path_str, message=msg))
+
+    return ProblemException(
+        code="VALIDATION_FAILED",
+        status=422,
+        title="Validation Failed",
+        detail="Request validation failed",
+        errors=field_errors or None,
+        headers=dict(svc.PUBLIC_SHARE_HEADERS),
+    )
+
+
 class PublicShareRoute(APIRoute):
-    """Custom APIRoute guaranteeing public share security headers on every response."""
+    """Custom APIRoute guaranteeing public share security headers and timing floor."""
 
     def get_route_handler(
         self,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Wrap endpoint handler to stamp mandatory public share headers."""
+        """Wrap endpoint handler to stamp mandatory public share headers and timing floor."""
         original_handler = super().get_route_handler()
 
         async def _wrapped(request: Request) -> Response:
             try:
-                response = await original_handler(request)
+                async with timing_floor(floor_ms=25.0):
+                    response = await original_handler(request)
+            except RequestValidationError as exc:
+                raise _validation_error_to_problem(exc) from exc
             except ProblemException as exc:
                 merged = dict(svc.PUBLIC_SHARE_HEADERS)
                 if exc.headers:
