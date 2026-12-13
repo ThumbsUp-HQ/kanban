@@ -1,0 +1,8 @@
+2db3f5d087caecba45926351e0147af2308aa3505bd5cd7bfadf3542d3ef03a0  kanban/ops/backup_service.py
+8dc90d782d328f68b81c79cc3c36b731a48d89ad8848727f81dbb0f2f1d99085  kanban/tests/ops/test_sec_opsio_006.py
+4dca356e75a21c51f410801e17b40c8376aba810d8d338dace52d25d241bae95  docs/qa/KAN-805/unit-test-results.txt
+af902c62dc3c754164712bb0883a23a1395fe336e3833909efc8131bcb98501d  docs/qa/KAN-805/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-805/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-805/api-specialist-review.md
+30737f7d557c2820fb4d08610d5a25d68b84e8311ecaf6443bad86de5ea825a9  docs/qa/KAN-805/message-to-reality-checker.md
+a133ddf53c25d3960a03129e61e86675b32d178903e2009ed1092776e37c994c  docs/qa/KAN-805/git-diff.patch

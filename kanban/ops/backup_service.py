@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import shutil
 import stat
 import subprocess
@@ -47,6 +48,12 @@ logger = logging.getLogger("kanban.ops.backup_service")
 MANIFEST_FORMAT_VERSION: Final[int] = 1
 CANONICAL_PG_DUMP_PATH: Final[str] = "/usr/lib/postgresql/16/bin/pg_dump"
 CANONICAL_PG_RESTORE_PATH: Final[str] = "/usr/lib/postgresql/16/bin/pg_restore"
+_TRUSTED_SYSTEM_BIN_DIRS: Final[tuple[str, ...]] = ("/usr/bin", "/usr/local/bin")
+_TEMP_ROOT_PATHS: Final[tuple[str, ...]] = (
+    "/tmp",  # noqa: S108 - denylist of world-writable temp roots
+    "/var/tmp",  # noqa: S108 - denylist of world-writable temp roots
+    "/dev/shm",  # noqa: S108 - denylist of world-writable temp roots
+)
 FILE_MODE_PRIVATE: Final[int] = 0o600
 DIR_MODE_PRIVATE: Final[int] = 0o700
 
@@ -128,40 +135,240 @@ class RestoreReport:
     duration_seconds: float
 
 
-def resolve_pg_dump_bin() -> str:
-    """Locate pg_dump binary using environment override, canonical path, or PATH."""
-    env_override = os.environ.get("KB_PG_DUMP_BIN")
-    if env_override and Path(env_override).is_file():
-        return env_override
-    canonical = Path(CANONICAL_PG_DUMP_PATH)
-    if canonical.is_file():
+def _temp_root_paths() -> tuple[Path, ...]:
+    """Return raw and resolved Path objects for known temporary directories."""
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for raw in (*_TEMP_ROOT_PATHS, tempfile.gettempdir()):
+        path_obj = Path(raw)
+        variants = [path_obj]
+        with contextlib.suppress(OSError):
+            variants.append(path_obj.resolve())
+        for variant in variants:
+            if variant not in seen:
+                seen.add(variant)
+                roots.append(variant)
+    return tuple(roots)
+
+
+def _has_private_temp_boundary(path: Path, temp_root: Path, euid: int) -> bool:
+    """Return True when a path under temp_root is isolated by an euid-owned 0700 dir."""
+    cur = path.parent
+    while cur not in (temp_root, cur.parent):
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+        if st.st_uid not in (0, euid) or (st.st_mode & 0o022) != 0:
+            return False
+        if st.st_uid == euid and (st.st_mode & 0o077) == 0:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _path_variants(candidate: Path) -> list[Path]:
+    """Return normalized and resolved Path variants for containment checks."""
+    variants: list[Path] = [Path(posixpath.normpath(str(candidate)))]
+    with contextlib.suppress(OSError):
+        resolved = candidate.resolve()
+        if resolved not in variants:
+            variants.append(resolved)
+    return variants
+
+
+def _in_temp_root(path: Path, temp_roots: tuple[Path, ...]) -> bool:
+    """Return True when path or its resolved target resides inside any temp root."""
+    return any(
+        variant == root or variant.is_relative_to(root)
+        for variant in _path_variants(path)
+        for root in temp_roots
+    )
+
+
+def _is_safe_from_temp_hijack(
+    candidate: Path,
+    temp_roots: tuple[Path, ...],
+    euid: int,
+) -> bool:
+    """Verify candidate is outside temp roots or isolated under an euid-owned 0700 dir."""
+    for variant in _path_variants(candidate):
+        for root in temp_roots:
+            if (variant == root or variant.is_relative_to(root)) and not _has_private_temp_boundary(
+                variant, root, euid
+            ):
+                return False
+    return True
+
+
+def _lstat_regular_non_symlink(
+    candidate: Path,
+    *,
+    error_cls: type[BackupError],
+    raw_value: str,
+) -> os.stat_result:
+    """Stat candidate via lstat and verify it is a regular non-symlink file."""
+    if candidate.is_symlink():
+        msg = f"PostgreSQL binary override must not be a symlink: {raw_value}"
+        raise error_cls(msg)
+    try:
+        st = os.lstat(candidate)
+    except OSError as err:
+        msg = f"PostgreSQL binary override does not exist or cannot be stat'd: {raw_value}"
+        raise error_cls(msg) from err
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        msg = f"PostgreSQL binary override must be a regular non-symlink file: {raw_value}"
+        raise error_cls(msg)
+    return st
+
+
+def _validate_override_parent(
+    parent: Path,
+    euid: int,
+    *,
+    error_cls: type[BackupError],
+    raw_value: str,
+) -> None:
+    """Verify override parent directory is a real directory with safe ownership and perms."""
+    try:
+        parent_st = os.lstat(parent)
+    except OSError as err:
+        msg = f"PostgreSQL binary override parent directory cannot be stat'd: {raw_value}"
+        raise error_cls(msg) from err
+    if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
+        msg = f"PostgreSQL binary override parent must be a real directory: {raw_value}"
+        raise error_cls(msg)
+    if parent_st.st_uid not in (0, euid) or (parent_st.st_mode & 0o022) != 0:
+        msg = f"PostgreSQL binary override parent directory has unsafe ownership/perms: {raw_value}"
+        raise error_cls(msg)
+
+
+def _validate_pg_override(raw_value: str, *, error_cls: type[BackupError]) -> str:
+    """Validate an explicit KB_PG_DUMP_BIN / KB_PG_RESTORE_BIN override path fail-closed."""
+    if not raw_value.strip() or "\x00" in raw_value:
+        msg = "PostgreSQL binary override path must be a non-empty valid path"
+        raise error_cls(msg)
+
+    candidate = Path(raw_value)
+    if not candidate.is_absolute():
+        msg = f"PostgreSQL binary override must be an absolute path: {raw_value}"
+        raise error_cls(msg)
+
+    st = _lstat_regular_non_symlink(candidate, error_cls=error_cls, raw_value=raw_value)
+    euid = os.geteuid()
+    if st.st_uid not in (0, euid):
+        msg = f"PostgreSQL binary override has untrusted owner uid={st.st_uid}: {raw_value}"
+        raise error_cls(msg)
+    if (st.st_mode & 0o022) != 0:
+        msg = f"PostgreSQL binary override must not be group/world-writable: {raw_value}"
+        raise error_cls(msg)
+
+    _validate_override_parent(candidate.parent, euid, error_cls=error_cls, raw_value=raw_value)
+    if not _is_safe_from_temp_hijack(candidate, _temp_root_paths(), euid):
+        msg = f"PostgreSQL binary override resides in unprotected temporary directory: {raw_value}"
+        raise error_cls(msg)
+
+    return str(candidate)
+
+
+def _resolve_system_target(candidate: Path, temp_roots: tuple[Path, ...]) -> Path | None:
+    """Resolve candidate symlink if present and ensure target is outside temp roots."""
+    if not candidate.is_symlink():
+        return candidate
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError:
+        return None
+    return None if _in_temp_root(resolved, temp_roots) else resolved
+
+
+def _is_trusted_system_binary(
+    candidate: Path,
+    temp_roots: tuple[Path, ...],
+    *,
+    require_is_file_check: bool = True,
+) -> bool:
+    """Verify candidate is a root-owned system binary outside temporary directories."""
+    if not candidate.is_absolute() or _in_temp_root(candidate, temp_roots):
+        return False
+    if require_is_file_check and not candidate.is_file():
+        return False
+
+    target = _resolve_system_target(candidate, temp_roots)
+    if target is None:
+        return False
+
+    try:
+        st = os.lstat(target)
+        parent_st = os.lstat(candidate.parent)
+        target_parent_st = os.lstat(target.parent) if target != candidate else parent_st
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_uid == 0
+        and (st.st_mode & 0o022) == 0
+        and parent_st.st_uid == 0
+        and (parent_st.st_mode & 0o022) == 0
+        and target_parent_st.st_uid == 0
+        and (target_parent_st.st_mode & 0o022) == 0
+    )
+
+
+def _resolve_pg_binary(
+    *,
+    binary_name: str,
+    env_var: str,
+    canonical_path: str,
+    error_cls: type[BackupError],
+) -> str:
+    """Resolve a PostgreSQL client binary from validated override or trusted system paths."""
+    env_override = os.environ.get(env_var)
+    if env_override is not None and env_override != "":
+        return _validate_pg_override(env_override, error_cls=error_cls)
+
+    temp_roots = _temp_root_paths()
+    canonical = Path(canonical_path)
+    if _is_trusted_system_binary(canonical, temp_roots, require_is_file_check=True):
         return str(canonical)
-    which_bin = shutil.which("pg_dump")
-    if which_bin:
+
+    which_bin = shutil.which(binary_name)
+    if which_bin and _is_trusted_system_binary(
+        Path(which_bin), temp_roots, require_is_file_check=False
+    ):
         return which_bin
-    tmp_fallback = Path(tempfile.gettempdir()) / "pg_bin" / "pg_dump"
-    for fallback in [tmp_fallback, Path("/usr/bin/pg_dump")]:
-        if fallback.is_file():
+
+    for system_dir in _TRUSTED_SYSTEM_BIN_DIRS:
+        fallback = Path(system_dir) / binary_name
+        if _is_trusted_system_binary(fallback, temp_roots, require_is_file_check=True):
             return str(fallback)
-    return CANONICAL_PG_DUMP_PATH
+
+    return canonical_path
+
+
+def resolve_pg_dump_bin() -> str:
+    """Locate pg_dump binary using validated override or root-owned system paths."""
+    return _resolve_pg_binary(
+        binary_name="pg_dump",
+        env_var="KB_PG_DUMP_BIN",
+        canonical_path=CANONICAL_PG_DUMP_PATH,
+        error_cls=BackupError,
+    )
 
 
 def resolve_pg_restore_bin() -> str:
-    """Locate pg_restore binary using environment override, canonical path, or PATH."""
-    env_override = os.environ.get("KB_PG_RESTORE_BIN")
-    if env_override and Path(env_override).is_file():
-        return env_override
-    canonical = Path(CANONICAL_PG_RESTORE_PATH)
-    if canonical.is_file():
-        return str(canonical)
-    which_bin = shutil.which("pg_restore")
-    if which_bin:
-        return which_bin
-    tmp_fallback = Path(tempfile.gettempdir()) / "pg_bin" / "pg_restore"
-    for fallback in [tmp_fallback, Path("/usr/bin/pg_restore")]:
-        if fallback.is_file():
-            return str(fallback)
-    return CANONICAL_PG_RESTORE_PATH
+    """Locate pg_restore binary using validated override or root-owned system paths."""
+    return _resolve_pg_binary(
+        binary_name="pg_restore",
+        env_var="KB_PG_RESTORE_BIN",
+        canonical_path=CANONICAL_PG_RESTORE_PATH,
+        error_cls=RestoreError,
+    )
 
 
 def _compute_file_sha256(path: Path) -> str:
@@ -474,6 +681,9 @@ def _execute_pg_dump(pg_dump_bin: str, db_url: str, pgdump_file: Path) -> str:
         raise BackupError(msg) from err
     except FileNotFoundError as err:
         msg = f"pg_dump executable not found at {pg_dump_bin}"
+        raise BackupError(msg) from err
+    except OSError as err:
+        msg = f"pg_dump executable failed to launch at {pg_dump_bin}: {err}"
         raise BackupError(msg) from err
 
     return _compute_file_sha256(pgdump_file)
@@ -986,6 +1196,9 @@ def _execute_pg_restore(pg_restore_bin: str, target_db_url: str, pgdump_file: Pa
         )
     except FileNotFoundError as err:
         msg = f"pg_restore executable not found at {pg_restore_bin}"
+        raise RestoreError(msg) from err
+    except OSError as err:
+        msg = f"pg_restore executable failed to launch at {pg_restore_bin}: {err}"
         raise RestoreError(msg) from err
     except subprocess.CalledProcessError as err:
         stderr_msg = err.stderr.decode("utf-8", errors="replace")

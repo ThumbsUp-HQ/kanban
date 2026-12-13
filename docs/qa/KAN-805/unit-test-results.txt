@@ -1,0 +1,176 @@
+=== Command 1: test_sec_opsio_006.py + test_storage_and_url_contracts.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan805-edebf6ca/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan805-edebf6ca
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 27 items
+
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_canonical_and_system_root_owned_paths_resolve PASSED [  3%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_root_owned_shutil_which_resolves PASSED [  7%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_debian_root_owned_symlink_system_wrapper_resolves PASSED [ 11%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_execute_pg_dump_and_restore_happy_path_with_validated_shim PASSED [ 14%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_tmp_pg_bin_fallback_never_resolved_or_executed PASSED [ 18%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/tmp/pg_bin/pg_dump] PASSED [ 22%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/var/tmp/pg_bin/pg_dump] PASSED [ 25%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/dev/shm/pg_bin/pg_dump] PASSED [ 29%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[relative/pg_dump] PASSED [ 33%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_shutil_which_non_root_or_writable_file_rejected PASSED [ 37%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_system_binary_symlink_into_temp_or_broken_rejected PASSED [ 40%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_invalid_env_overrides_fail_closed PASSED [ 44%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_unsafe_parent_and_unprotected_tmp_override_rejected PASSED [ 48%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_execute_non_executable_override_raises_backup_or_restore_error PASSED [ 51%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_3_empty_override_falls_back_to_system_and_poisoned_path_skipped PASSED [ 55%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_4_concurrent_resolution_determinism_and_boundary_helpers PASSED [ 59%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 62%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 70%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 74%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 77%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 81%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 85%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 88%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 92%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+kanban/ops/backup_service.py     761    173    228     50    75%   99-100, 308, 395, 401->404, 404->407, 408, 434-435, 446-450, 453-457, 462-472, 483, 488, 493-495, 501-505, 521, 526->531, 532, 534, 545-546, 550-554, 570, 572-573, 575-576, 590-591, 592->587, 607, 610-616, 625-629, 654-655, 679-681, 713-716, 726-727, 730, 801-802, 821-822, 827-829, 833-834, 838-842, 865-869, 872-891, 932->945, 938-942, 950-961, 966-977, 991-995, 1008-1019, 1035-1038, 1043-1046, 1057, 1060-1061, 1066, 1085-1087, 1100-1101, 1107-1108, 1117-1118, 1121-1123, 1129-1130, 1134-1138, 1155, 1158, 1161-1162, 1203-1206, 1219-1249, 1269-1273
+--------------------------------------------------------------------------
+TOTAL                            761    173    228     50    75%
+============================= 27 passed in 11.41s ==============================
+
+=== Command 2: kanban/tests/ops/ unit & security regression suite ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan805-edebf6ca/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan805-edebf6ca
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 110 items
+
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_canonical_and_system_root_owned_paths_resolve PASSED [  0%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_root_owned_shutil_which_resolves PASSED [  1%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_debian_root_owned_symlink_system_wrapper_resolves PASSED [  2%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_1_execute_pg_dump_and_restore_happy_path_with_validated_shim PASSED [  3%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_tmp_pg_bin_fallback_never_resolved_or_executed PASSED [  4%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/tmp/pg_bin/pg_dump] PASSED [  5%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/var/tmp/pg_bin/pg_dump] PASSED [  6%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[/dev/shm/pg_bin/pg_dump] PASSED [  7%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_untrusted_path_from_shutil_which_rejected[relative/pg_dump] PASSED [  8%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_shutil_which_non_root_or_writable_file_rejected PASSED [  9%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_system_binary_symlink_into_temp_or_broken_rejected PASSED [ 10%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_invalid_env_overrides_fail_closed PASSED [ 10%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_unsafe_parent_and_unprotected_tmp_override_rejected PASSED [ 11%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_2_execute_non_executable_override_raises_backup_or_restore_error PASSED [ 12%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_3_empty_override_falls_back_to_system_and_poisoned_path_skipped PASSED [ 13%]
+kanban/tests/ops/test_sec_opsio_006.py::test_case_4_concurrent_resolution_determinism_and_boundary_helpers PASSED [ 14%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_manifest_from_dict_and_to_dict PASSED [ 15%]
+kanban/tests/ops/test_ops_coverage.py::test_pg_bin_resolvers PASSED      [ 16%]
+kanban/tests/ops/test_ops_coverage.py::test_parse_db_conn_params PASSED  [ 17%]
+kanban/tests/ops/test_ops_coverage.py::test_read_secrets_carryover PASSED [ 18%]
+kanban/tests/ops/test_ops_coverage.py::test_safe_extract_tar_security PASSED [ 19%]
+kanban/tests/ops/test_ops_coverage.py::test_verify_backup_missing_or_corrupt_files PASSED [ 20%]
+kanban/tests/ops/test_ops_coverage.py::test_restore_secrets_and_attachments PASSED [ 20%]
+kanban/tests/ops/test_ops_coverage.py::test_compose_export_keyring_edge_cases PASSED [ 21%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_key_resolution_edge_cases PASSED [ 22%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_handler_error_paths PASSED [ 23%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_main_entrypoint PASSED   [ 24%]
+kanban/tests/ops/test_ops_coverage.py::test_subprocess_error_branches PASSED [ 25%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_fallback_key_source_prompts PASSED [ 26%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_backup_create_error_branches PASSED [ 27%]
+kanban/tests/ops/test_ops_coverage.py::test_atomic_write_encrypted_tar_cleanup PASSED [ 28%]
+kanban/tests/ops/test_ops_coverage.py::test_cli_main_subcommand_dispatch PASSED [ 29%]
+kanban/tests/ops/test_ops_coverage.py::test_inspect_db_metadata_no_alembic PASSED [ 30%]
+kanban/tests/ops/test_ops_coverage.py::test_verify_post_restore_invariants_alembic_mismatch PASSED [ 30%]
+kanban/tests/ops/test_ops_coverage.py::test_deploy_standalone_pg_config PASSED [ 31%]
+kanban/tests/ops/test_ops_coverage.py::test_export_service_edge_coverage PASSED [ 32%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_kbkp_and_integrity_edge_cases PASSED [ 33%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_additional_coverage_branches PASSED [ 34%]
+kanban/tests/ops/test_ops_coverage.py::test_backup_service_health_verification_failures PASSED [ 35%]
+kanban/tests/ops/test_ops_coverage.py::test_bin_resolvers_full_fallbacks PASSED [ 36%]
+kanban/tests/ops/test_ops_coverage.py::test_export_service_edge_cases PASSED [ 37%]
+kanban/tests/ops/test_ops_coverage.py::test_get_standalone_status_air_gap_fail_closed PASSED [ 38%]
+kanban/tests/ops/test_backup_crypto.py::test_decode_raw_key_validations PASSED [ 39%]
+kanban/tests/ops/test_backup_crypto.py::test_key_source_implementations PASSED [ 40%]
+kanban/tests/ops/test_backup_crypto.py::test_empty_stream_encryption_roundtrip PASSED [ 40%]
+kanban/tests/ops/test_backup_crypto.py::test_multichunk_streaming_roundtrip PASSED [ 41%]
+kanban/tests/ops/test_backup_crypto.py::test_passphrase_multichunk_roundtrip PASSED [ 42%]
+kanban/tests/ops/test_backup_crypto.py::test_tamper_defense_bit_flip PASSED [ 43%]
+kanban/tests/ops/test_backup_crypto.py::test_tamper_defense_chunk_swap PASSED [ 44%]
+kanban/tests/ops/test_backup_crypto.py::test_tamper_defense_truncation PASSED [ 45%]
+kanban/tests/ops/test_backup_crypto.py::test_tamper_defense_wrong_key PASSED [ 46%]
+kanban/tests/ops/test_backup_crypto.py::test_archive_corruptions PASSED  [ 47%]
+kanban/tests/ops/test_scheduled_backup.py::test_scheduled_backup_config_defaults PASSED [ 48%]
+kanban/tests/ops/test_scheduled_backup.py::test_get_and_update_backup_schedule PASSED [ 49%]
+kanban/tests/ops/test_scheduled_backup.py::test_list_and_prune_backups PASSED [ 50%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_1_authorized_happy_path_public_https_and_confined_export PASSED [ 50%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[../other-bucket/secret.txt] PASSED [ 51%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/../../other-bucket/secret.txt] PASSED [ 52%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/%2e%2e/other-bucket/secret.txt] PASSED [ 53%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/%252e%252e/other-bucket/secret.txt] PASSED [ 54%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/./file.png] PASSED [ 55%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads//file.png] PASSED [ 56%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[//other-host/bucket/secret.txt] PASSED [ 57%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads\\..\\secret.txt] PASSED [ 58%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/secret\x00.png] PASSED [ 59%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/secret\r\n.png] PASSED [ 60%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/secret.png?X-Amz-Other=1] PASSED [ 60%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/secret.png#frag] PASSED [ 61%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[] PASSED [ 62%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[/] PASSED [ 63%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2a_object_key_traversal_blocked_before_signing_and_http[uploads/..] PASSED [ 64%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2b_endpoint_ssrf_redirects_and_dns_rebinding_blocked PASSED [ 65%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2c_hostile_db_identifiers_and_symlinks_blocked PASSED [ 66%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_2d_safe_name_collision_symlinks_and_stream_partial_unlink PASSED [ 67%]
+kanban/tests/ops/test_sec_opsio_001.py::test_case_3_and_4_mode_parity_private_optin_bucket_and_size_boundaries PASSED [ 68%]
+kanban/tests/ops/test_sec_opsio_002.py::test_case_1_authorized_standalone_keyring_happy_path PASSED [ 69%]
+kanban/tests/ops/test_sec_opsio_002.py::test_case_2_cache_hit_skips_disk_hkdf_and_standalone_fails_closed PASSED [ 70%]
+kanban/tests/ops/test_sec_opsio_002.py::test_case_2b_standalone_missing_kek_fails_closed PASSED [ 70%]
+kanban/tests/ops/test_sec_opsio_002.py::test_case_3_mode_parity_keyring_rotation_tamper_and_env_cache PASSED [ 71%]
+kanban/tests/ops/test_sec_opsio_002.py::test_case_4_bounded_key_id_cache_eviction_and_404_short_circuit PASSED [ 72%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category1_happy_path_passphrase_file_and_env_db_url_ops PASSED [ 73%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category1_happy_path_ctl_keyring_and_export_service PASSED [ 74%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_run_pg_dump_redacts_password_in_warning_logs PASSED [ 75%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_handle_restore_redacts_password_from_stdout_and_stderr PASSED [ 76%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv0] PASSED [ 77%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv1] PASSED [ 78%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv2] PASSED [ 79%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv3] PASSED [ 80%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv4] PASSED [ 80%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv5] PASSED [ 81%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv6] PASSED [ 82%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv7] PASSED [ 83%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv8] PASSED [ 84%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv9] PASSED [ 85%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_rejects_password_bearing_db_url_in_argv[bad_argv10] PASSED [ 86%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_direct_handler_rejects_password_bearing_db_url PASSED [ 87%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[420] PASSED [ 88%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[416] PASSED [ 89%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[432] PASSED [ 90%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[388] PASSED [ 90%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[390] PASSED [ 91%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[448] PASSED [ 92%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[493] PASSED [ 93%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_passphrase_file_rejects_non_0600_and_symlinks[128] PASSED [ 94%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category2_load_ctl_keyring_never_uses_etc_kanban_keys_json PASSED [ 95%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category3_env_and_mode_compatibility_parity PASSED [ 96%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_secret_file_bounds_and_concurrency PASSED [ 97%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_cli_error_and_fallback_branches PASSED [ 98%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_export_service_crypto_boundaries PASSED [ 99%]
+kanban/tests/ops/test_sec_opsio_011.py::test_category4_export_service_pg_dump_boundaries PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+kanban/ops/backup_service.py     761    259    228     15    64%   399-400, 433, 446-450, 453-457, 465-472, 488, 501-505, 544-563, 569-601, 606-637, 732-734, 747-786, 844-845, 854-895, 937->945, 990->988, 997, 1004-1019, 1024-1047, 1060-1061, 1068-1081, 1089, 1099-1108, 1113-1123, 1128-1149, 1160-1174, 1224-1227, 1275-1276, 1289-1319
+--------------------------------------------------------------------------
+TOTAL                            761    259    228     15    64%
+============================= 110 passed in 11.36s =============================
