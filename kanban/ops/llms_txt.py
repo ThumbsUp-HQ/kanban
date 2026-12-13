@@ -505,7 +505,7 @@ This skill defines the mandatory structure and scoping rules for creating and up
 5. State Machine Guard (begin_work Sort-Order Guard):
    - If calling begin_work transitions a ticket to a custom state that has sort_order=0, immediately call transition_ticket to move it to "In Progress".
 6. Protected Pre-Production Instance Invariant:
-   - Never modify or treat k.hackedyour.info / 192.168.1.101 ("test kanban") as a destructive test bed. Only non-destructive validation is permitted.
+   - Never modify or treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed. Only non-destructive validation is permitted.
 
 ## Standard 5-Section Ticket Template
 
@@ -608,7 +608,7 @@ When authoring or executing tickets:
 5. Mandatory Feature Unit Tests: Unit tests specifically covering new logic with clean-DB isolation (>=95% target).
 6. 5-Section Ticket Template: User Story, Scoped Technical Actions, Mandatory Feature Unit Tests, Scoped Definition of Done, and Forensic Verification Proof in docs/qa/<TICKET_ID>/.
 7. State Machine Guard: If begin_work lands on a custom state with sort_order=0, transition ticket to "In Progress".
-8. Protected Instance Invariant: Never treat k.hackedyour.info / 192.168.1.101 as a destructive test bed.
+8. Protected Instance Invariant: Never treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed.
 
 ### 3. Mandatory Interactive Onboarding Directive ("Interview Before Writing Skills")
 
