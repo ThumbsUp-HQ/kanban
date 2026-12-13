@@ -1,0 +1,37 @@
+=== Standalone KAN-670 / SEC-DOMAIN-015 Suite (with -W error & coverage) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan670-dd6a0a10/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan670-dd6a0a10
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 4 items
+
+kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case1_authorized_happy_path PASSED [ 25%]
+kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case2_exploit_audit_spoof_and_aal2_expiry_closure PASSED [ 50%]
+kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case3_mode_and_role_parity PASSED [ 75%]
+kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case4_savepoint_rls_and_service_boundaries PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+kanban/services/issue_archive.py         67      0     20      1    99%   202->204
+kanban/services/issue_move.py           126      1     38      1    99%   362
+kanban/services/issue_provenance.py      95      0     26      0   100%
+---------------------------------------------------------------------------------
+TOTAL                                   288      1     84      2    99%
+============================== 4 passed in 9.25s ===============================
+
+=== AAL2 Policy & Service Combined Regression (with -W error & coverage) ===
+................                                                         [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+kanban/auth/mfa/policy.py     214     16    104      7    92%   65->67, 148->232, 188->190, 191->232, 212, 214->232, 520->522, 533, 544-572, 580, 593
+-----------------------------------------------------------------------
+TOTAL                         214     16    104      7    92%
+16 passed in 17.46s

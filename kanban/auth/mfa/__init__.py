@@ -5,6 +5,7 @@
 from kanban.auth.mfa.policy import (
     assert_admin_routes_protected,
     require_aal2,
+    require_aal2_freshness,
     require_admin_aal2,
 )
 from kanban.auth.mfa.recovery import (
@@ -35,6 +36,7 @@ __all__ = [
     "hash_recovery_code",
     "normalize_recovery_code",
     "require_aal2",
+    "require_aal2_freshness",
     "require_admin_aal2",
     "totp_at",
     "verify_totp",

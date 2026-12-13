@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -477,6 +478,7 @@ async def test_provenance_services_validation_edge_cases(
             workspace_id=api_env.workspace_id,
             token_scopes=("session",),
             aal_level=2,
+            aal2_verified_at=datetime.now(UTC),
         )
 
         # 3. override_issue_created_by with non-existent issue
@@ -596,6 +598,7 @@ async def test_provenance_services_execution_and_trigger_guards(
             workspace_id=api_env.workspace_id,
             token_scopes=("session",),
             aal_level=2,
+            aal2_verified_at=datetime.now(UTC),
         )
 
         # 7. Target user not found by handle
@@ -716,6 +719,7 @@ async def test_provenance_trigger_error_mappings(
             workspace_id=api_env.workspace_id,
             token_scopes=("session",),
             aal_level=2,
+            aal2_verified_at=datetime.now(UTC),
         )
 
         orig_execute = session.execute

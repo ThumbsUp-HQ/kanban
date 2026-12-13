@@ -19,6 +19,8 @@ from kanban.api.problems import ProblemException
 if TYPE_CHECKING:
     import uuid
 
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from database.session import RLSSessionFactory
 
 AAL2_LEVEL: Final[int] = 2
@@ -28,6 +30,7 @@ __all__ = [
     "AAL2_LEVEL",
     "assert_admin_routes_protected",
     "require_aal2",
+    "require_aal2_freshness",
     "require_admin_aal2",
     "require_server_admin_aal2",
     "require_workspace_or_server_admin_aal2",
@@ -235,6 +238,122 @@ def require_aal2(
 ) -> _RequireAal2:
     """Return dependency requiring AAL2 elevation with optional max age freshness."""
     return _RequireAal2(max_age_seconds=max_age_seconds, verification_only=verification_only)
+
+
+def _validate_aal2_timestamps(
+    caller: PrincipalContext,
+    *,
+    max_age_seconds: int,
+) -> None:
+    """Validate non-session AAL2 verification and expiry timestamps."""
+    verified_at = caller.aal2_verified_at
+    if verified_at is None:
+        raise ProblemException(
+            code="AAL2_STALE",
+            status=403,
+            title="AAL2 Session Stale",
+            detail=(
+                "AAL2 verification timestamp is missing or stale. "
+                "Your 15-minute Admin 2FA security window "
+                "(Authenticator Assurance Level 2) requires re-verification "
+                "with your Passkey or Authenticator app (TOTP) to continue."
+            ),
+        )
+
+    now = datetime.now(UTC)
+    if verified_at.tzinfo is None:
+        verified_at = verified_at.replace(tzinfo=UTC)
+    age_seconds = (now - verified_at).total_seconds()
+    if age_seconds > max_age_seconds:
+        raise ProblemException(
+            code="AAL2_STALE",
+            status=403,
+            title="AAL2 Session Stale",
+            detail=(
+                f"AAL2 verification is stale ({int(age_seconds)}s > {max_age_seconds}s). "
+                "Your 15-minute Admin 2FA security window "
+                "(Authenticator Assurance Level 2) has expired; please re-verify "
+                "with your Passkey or Authenticator app (TOTP) to continue."
+            ),
+        )
+
+    if caller.aal2_expires_at is not None:
+        expires_at = caller.aal2_expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if now >= expires_at:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=(
+                    "Your 15-minute Admin 2FA security window "
+                    "(Authenticator Assurance Level 2) has expired; please re-verify "
+                    "with your Passkey or Authenticator app (TOTP) to continue."
+                ),
+            )
+
+
+async def require_aal2_freshness(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    *,
+    max_age_seconds: int = ADMIN_AAL2_MAX_AGE_SECONDS,
+    aal2_required_detail: str = "This operation requires multi-factor authentication (AAL2).",
+) -> None:
+    """Enforce AAL2 level, credential provenance, and session/timestamp freshness.
+
+    Centralized service-layer enforcement mirroring ``require_admin_aal2`` and
+    ``require_aal2`` for service helpers that hold an RLS ``AsyncSession`` and
+    ``PrincipalContext`` without a FastAPI ``Request``.
+    """
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        boundary = caller.credential_boundary
+        if (
+            boundary is None
+            or boundary.surface != "admin"
+            or not getattr(boundary, "has_aal2_provenance", False)
+        ):
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail=aal2_required_detail,
+            )
+
+    if caller.aal_level < AAL2_LEVEL:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Authentication Required",
+            detail=aal2_required_detail,
+        )
+
+    if caller.session_id is not None:
+        touch_res = await session.execute(
+            text(
+                "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
+                "  :sid, :idle, 14400, FALSE"
+                ")"
+            ),
+            {"sid": caller.session_id, "idle": max_age_seconds},
+        )
+        row = touch_res.mappings().first()
+        is_active = bool(row["aal2_active"]) if row else False
+        if not is_active:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Stale",
+                detail=(
+                    "Your 15-minute Admin 2FA security window "
+                    "(Authenticator Assurance Level 2) has expired; please re-verify "
+                    "with your Passkey or Authenticator app (TOTP) to continue."
+                ),
+            )
+        return
+
+    _validate_aal2_timestamps(caller, max_age_seconds=max_age_seconds)
 
 
 async def require_admin_aal2(  # noqa: C901, PLR0912

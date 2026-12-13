@@ -1,0 +1,106 @@
+{
+  "ticket": "KAN-670",
+  "finding_id": "SEC-DOMAIN-015",
+  "non_ui_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "authorized_happy_path_samples": [
+    {
+      "endpoint": "POST /api/v1/issues/{issue_ref}/unarchive",
+      "caller": "PROJECT_ADMIN (or WORKSPACE_ADMIN / SERVER_ADMIN) with admin_override=true",
+      "request_body": {
+        "reason": "Admin authorized reopen",
+        "admin_override": true
+      },
+      "status": 200,
+      "activity_payload": {
+        "reason": "Admin authorized reopen",
+        "admin_override": true
+      }
+    },
+    {
+      "endpoint": "POST /api/v1/issues/{issue_ref}/unarchive",
+      "caller": "non-admin MEMBER with issue:archive permission and admin_override=false",
+      "request_body": {
+        "reason": "Member resuming work",
+        "admin_override": false
+      },
+      "status": 200,
+      "activity_payload": {
+        "reason": "Member resuming work"
+      }
+    },
+    {
+      "endpoint": "POST /api/v1/issues/{issue_ref}/move",
+      "caller": "PROJECT_ADMIN with fresh AAL2 (aal2_verified_at age <= 900s or active session_touch_aal2)",
+      "request_body": {
+        "target_state_id": "<started-state-uuid>",
+        "wip_override_reason": "Authorized emergency production hotfix"
+      },
+      "status": 200,
+      "response_excerpt": {
+        "hard_limit": 2,
+        "resulting_count": 3
+      }
+    },
+    {
+      "endpoint": "PATCH /api/v1/issues/{issue_ref}/created-by",
+      "caller": "PROJECT_ADMIN with fresh AAL2",
+      "request_body": {
+        "created_by": "@d15_c1_new",
+        "reason": "Authorized creator provenance correction"
+      },
+      "status": 200,
+      "provenance_excerpt": {
+        "overridden": true,
+        "reason": "Authorized creator provenance correction"
+      }
+    }
+  ],
+  "rejected_hostile_samples": [
+    {
+      "vector": "audit_log_spoofing_non_admin_unarchive_override",
+      "endpoint": "POST /api/v1/issues/{issue_ref}/unarchive",
+      "caller": "non-admin MEMBER holding issue:archive permission passing admin_override=true",
+      "status": 403,
+      "body": {
+        "code": "INSUFFICIENT_CAPABILITY",
+        "status": 403,
+        "title": "Forbidden",
+        "detail": "admin_override requires PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN role"
+      },
+      "side_effect": "Issue remains archived; zero ISSUE_UNARCHIVED activity rows emitted"
+    },
+    {
+      "vector": "expired_aal2_wip_hard_limit_override",
+      "endpoint": "POST /api/v1/issues/{issue_ref}/move",
+      "caller": "PROJECT_ADMIN with raw aal_level=2 and expired aal2_verified_at (>900s) or expired session_touch_aal2 window",
+      "status": 403,
+      "body": {
+        "code": "AAL2_STALE",
+        "status": 403,
+        "title": "AAL2 Session Stale"
+      }
+    },
+    {
+      "vector": "expired_aal2_creator_provenance_override",
+      "endpoint": "PATCH /api/v1/issues/{issue_ref}/created-by",
+      "caller": "PROJECT_ADMIN with raw aal_level=2 and missing/expired aal2_verified_at or expired session_touch_aal2 window",
+      "status": 403,
+      "body": {
+        "code": "AAL2_STALE",
+        "status": 403,
+        "title": "AAL2 Session Stale"
+      }
+    },
+    {
+      "vector": "non_admin_agent_credential_boundary_with_raw_aal2",
+      "endpoint": "POST /api/v1/issues/{issue_ref}/move",
+      "caller": "is_mcp_credential=true with surface='agent' and has_aal2_provenance=false",
+      "status": 403,
+      "body": {
+        "code": "AAL2_REQUIRED",
+        "status": 403,
+        "title": "AAL2 Authentication Required"
+      }
+    }
+  ]
+}
