@@ -6,10 +6,10 @@ fdb61fe8c6db272ea2ba23a5ac7f2d06ec86ffc47dd2a50d2fa96fa9624d5726  kanban/media_p
 750e0e281b0214c3a958920305bca2f7f841874dbd0b9fa521b5a43454ff5520  kanban/tests/media_proxy/test_kan583_media_proxy.py
 99163f4cf6968fc6d5f43d49694cccfbb1385ae6ff0892751cda405954e228b6  kanban/tests/api/test_sec_cntweb_002.py
 965937c957580decbaa73847b26c21148309a906ca06c94d4774aa3da141344e  docs/qa/KAN-769/git-diff.patch
-ba0f0baa72610f0f701151bc0c244ce164675cac6a192f438db9f32214538687  docs/qa/KAN-769/unit-test-results.txt
-37f79dd21cde7f38e6ffb804f6d10440faf0c62b0411c1d5a01a248ff43d1b3f  docs/qa/KAN-769/build-check.txt
-37f79dd21cde7f38e6ffb804f6d10440faf0c62b0411c1d5a01a248ff43d1b3f  docs/qa/KAN-769/build-or-typecheck.txt
+fd2004b226776a9ee5896663d154cff2ab3135e0eeaa3a0cacde56323718e755  docs/qa/KAN-769/unit-test-results.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-769/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-769/build-or-typecheck.txt
 a531c3fe5d77ba0533bec2ee785e160ccdc28700d190f782a0b9135336e2ba6d  docs/qa/KAN-769/contract-sample.json
-8b585ba252e172030b9de35d5cdd9a36533fffa402cacfc1d3127cd9488adeb2  docs/qa/KAN-769/message-to-reality-checker.md
+2f0a05e563d45bbc11a8338907297284555a516c5525e3dd8c2152f6cddc198d  docs/qa/KAN-769/message-to-reality-checker.md
 0f1363c828c83df641b4de0a1977c5200138fd43579d69d99798792e085b7b4e  docs/qa/KAN-769/api-specialist-review.md
 b1a6b0a4804c1720f56f4e45be90f80921a168abb978035f7626eb067e133341  docs/qa/KAN-769/ui-specialist-review.md

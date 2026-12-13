@@ -1,10 +1,10 @@
 243ef9815471e912e80958775bdadc9dbbf739fc016e61a2cd0a0536c4447b4e  kanban/api/v1/webhooks_scm.py
 b1850b78af8db5940329c9cc44be1e8c4efa658acfe8e911f6a3a7f8ba5e221f  kanban/tests/api/test_sec_cntweb_001.py
-ccd85e9698f622566ac088970ea94362eaf207181e058a8295da5c81a49b7025  docs/qa/KAN-733/build-check.txt
-ccd85e9698f622566ac088970ea94362eaf207181e058a8295da5c81a49b7025  docs/qa/KAN-733/build-or-typecheck.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-733/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-733/build-or-typecheck.txt
 e419bb6bb043141c0abc1f28ab993978c816ec333273f38113a24eb36025d56a  docs/qa/KAN-733/contract-sample.json
 14642802495ebc009c1609c6c9b30d6e344a655dc12460f52a4cf9d67649ae8d  docs/qa/KAN-733/git-diff.patch
-fa42a753a4dbe365c31e9ff7feb5ad56a757422bba037e8fc9a2d93341d84793  docs/qa/KAN-733/message-to-reality-checker.md
+bf19213c3cbbd9288366a350f548765d95185fc2a6a4c9ff5db0ef9ea8ddb6a9  docs/qa/KAN-733/message-to-reality-checker.md
 9477299ecdfc97b417ba87a220f9f294dd62e198f3dd0c6d5bcdb4c6cf411089  docs/qa/KAN-733/unit-test-results.txt
 6c2b233e2f86e1609aad7b1d1724ff740097a96306adda6c7ff43bb318726b08  docs/qa/KAN-733/api-specialist-review.md
 03048f45503c8e6c8a98c1f5ea972c5f89e0c2f9207bcd6410a0365ccd488087  docs/qa/KAN-733/ui-specialist-review.md

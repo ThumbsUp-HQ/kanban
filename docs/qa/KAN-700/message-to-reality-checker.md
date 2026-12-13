@@ -1,3 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `Dockerfile` | `L44-L69, L136-L143` | Primary Source |
+| `deploy/standalone/entrypoint.py` | `L10-L1417` | Primary Source |
+| `deploy/standalone/keyring.py` | `L9-L15, L123-L182, L191-L260, L295-L339, L366-L381` | Primary Source |
+| `kanban/ops/backup_service.py` | `L11-L969` | Primary Source |
+| `kanban/ops/llms_txt.py` | `L14-L947` | Primary Source |
+| `kanban/ops/storage_audit.py` | `L129-L142, L172-L178, L186-L201` | Primary Source |
+| `kanban/security/keys.py` | `L81-L111, L145-L166, L247-L272` | Primary Source |
+| `kanban/tests/ops/test_ops_coverage.py` | `L181-L192` | Test |
+| `tests/deploy/test_sec_infra_001.py` | `L1-L1510` | Test |
+| `tests/deploy/test_standalone_entrypoint.py` | `L5-L1123` | Test |
+
+---
+
 # Forensic Orientation: KAN-700 (SEC-INFRA-001 / CWE-732 / CWE-59)
 
 ## Summary of Hardening

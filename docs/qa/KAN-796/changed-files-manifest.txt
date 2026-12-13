@@ -5,5 +5,5 @@ ca25211e46736669913a6d562f6b1a7f8253c90df917bd8808b7062e1aa3d694  agent/tests/te
 a8e605763f23df025bc4968f991e49e7fc02557a102bf8ae579e0044bfc97fc9  docs/qa/KAN-796/build-check.txt
 b41c8c3ee63234f3681f79a99bfcdcd8614b1ce153347a8ec487b68a7581c821  docs/qa/KAN-796/ui-specialist-review.md
 80974c436e1196bcf257f20c73e22293528cb2fad291208db0be57b58e55e442  docs/qa/KAN-796/api-specialist-review.md
-f9a656b5e6e4f0e26f832462754a3714418ed8aab52eb41762cc33c939757c81  docs/qa/KAN-796/message-to-reality-checker.md
+933b5ff56ccbbb5dfcf3f3bb3ce0a4a02b9db3bea0c3fd403b93ee8634013567  docs/qa/KAN-796/message-to-reality-checker.md
 0ce691ea50e7a3f8eed95c13bac185c8959e3fac95e01fc2de16e07a68e33b1d  docs/qa/KAN-796/git-diff.patch

@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/tests/workflows/test_sec_sndbx_006.py` | `L1-L659` | Test |
+| `kanban/workflows/transcripts.py` | `L5-L501` | Primary Source |
+
+---
+
 # Verification Packet - KAN-757 (SEC-SNDBX-006)
 
 ## Scope & Branch Lineage
@@ -34,6 +45,3 @@
     - `kanban/tests/workflows/test_sec_sndbx_006.py`: `100%` (`186` Stmts, `0` Miss, `8` Branch, `0` BrPart)
     - Total: `97%` (`403` Stmts, `7` Miss, `58` Branch, `4` BrPart)
   - `kanban/tests/sandbox/` (`-q`): `92 passed in 5.31s`.
-
-## Specialist Gate Note
-- `docs/qa/KAN-757/api-specialist-review.md` and `docs/qa/KAN-757/ui-specialist-review.md` require coordinator-level `invoke_subagent` calls (not available to swarm workers) and remain to be generated at the coordinator QA gate.

@@ -11,6 +11,6 @@ ce337b4a2e1267ac08d0cff55c725eff3783e464e45a3cfb4a2a4f0ed0c67975  database/tests
 491f08980bd1d154a31f7e4df9c1c4cc9adc45fceb10ee7263f7e2154a7ad85a  docs/qa/KAN-748/api-specialist-review.md
 3554ef13f043258c97cfd7d15bfee0849398f7f5c8bdc3d15407522b7346ed51  docs/qa/KAN-748/build-check.txt
 77f1c6cd99931faeb29a0112f67d8e9a7b4addb236fbb7df5d53774f29d19d90  docs/qa/KAN-748/git-diff.patch
-169320b72e580b728b16cea66fa70e49b652ab8a106dff851d6cca7e69552c39  docs/qa/KAN-748/message-to-reality-checker.md
+ee5071b4c941fddede49ac00eab166bdb9ec17d9d6ffd3fd29aae9a506424010  docs/qa/KAN-748/message-to-reality-checker.md
 92ff31dd1bd81cee6dce29dc4ebaaef4d007a550952b7c3f9b5c0ff33b2fedb8  docs/qa/KAN-748/ui-specialist-review.md
 cfcfe5aa01602e66fff63c354184ee5bcbfab627aa0db2d9696c27b5071051b2  docs/qa/KAN-748/unit-test-results.txt

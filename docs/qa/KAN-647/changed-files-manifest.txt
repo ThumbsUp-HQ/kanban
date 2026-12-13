@@ -4,5 +4,5 @@
 922e8a667093281cd6890d5972269ed6cf584aeaa6e1c38c7187457d8799fcc5  docs/qa/KAN-647/build-check.txt
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-647/ui-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-647/api-specialist-review.md
-9cf632225ad2140a5962dbf8d3343ae6c931f84973b9fac40cb56e03f7cfab4e  docs/qa/KAN-647/message-to-reality-checker.md
+b2f47635fa09fb692324a125806943972d209b5615d47709028577f86926faad  docs/qa/KAN-647/message-to-reality-checker.md
 656bf22b0e96ea544efd564f6dd591c06637c4096baf4d14d67f149ad50779a0  docs/qa/KAN-647/git-diff.patch

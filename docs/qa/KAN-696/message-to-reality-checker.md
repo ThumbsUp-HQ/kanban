@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `.forgejo/workflows/ci.yml` | `L5-L458` | Primary Source |
+| `scripts/ci/with_ci_base.sh` | `L4-L31, L43-L65, L74-L80, L116-L123, L128-L153` | Primary Source |
+| `scripts/tests/test_ci_workflow.py` | `L208-L223, L228-L239` | Test |
+| `tests/deploy/test_sec_infra_007.py` | `L1-L199` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-696 (SEC-INFRA-007)
 
 ## Summary of Remediation

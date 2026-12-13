@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/diagnostics.py` | `L12-L1422` | Primary Source |
+| `kanban/tests/api/test_admin_diagnostics.py` | `L391-L405, L842-L852, L901-L908` | Test |
+| `kanban/tests/api/test_sec_rbac_006.py` | `L1-L573` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet - KAN-739 (SEC-RBAC-006)
 
 ## Summary
@@ -52,4 +64,3 @@
 - `docs/qa/KAN-739/changed-files-manifest.txt`
 
 ## Specialist Review Note
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` execution prior to ticket closure.

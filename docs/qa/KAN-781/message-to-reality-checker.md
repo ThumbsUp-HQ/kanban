@@ -1,8 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/admin/principal_service.py` | `L553-L639, L644-L713` | Primary Source |
+| `kanban/api/v1/objects_access.py` | `L10-L23, L311-L332` | Primary Source |
+| `kanban/security/access_manifest.py` | `L22-L558` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_013.py` | `L1-L454` | Test |
+| `kanban/tests/security/test_access_manifest.py` | `L11-L24, L484-L507` | Test |
+
+---
+
 # Verification Packet for KAN-781 (SEC-RBAC-013)
 
 ## Summary of Changes
 
-Closed `SEC-RBAC-013` (`CWE-200`, `A01:2021`) across [objects_access.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/api/v1/objects_access.py), [principal_service.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/admin/principal_service.py), and [access_manifest.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/security/access_manifest.py), branched cleanly from `40e445b4` onto `fix/KAN-781-access-manifest-principals-pii`.
+Closed `SEC-RBAC-013` (`CWE-200`, `A01:2021`) across [objects_access.py](../../kanban/api/v1/objects_access.py), [principal_service.py](../../kanban/admin/principal_service.py), and [access_manifest.py](../../kanban/security/access_manifest.py), branched cleanly from `40e445b4` onto `fix/KAN-781-access-manifest-principals-pii`.
 
 ## Requirement-to-Proof Matrix
 
@@ -31,4 +45,3 @@ Closed `SEC-RBAC-013` (`CWE-200`, `A01:2021`) across [objects_access.py](file://
 - `docs/qa/KAN-781/contract-sample.json`: Authorized minimal projection and redacted `WORKSPACE_GUEST` responses (`Visual browser screenshots: N/A - Non-UI Ticket`).
 - `docs/qa/KAN-781/git-diff.patch`: Clean unified diff generated via `git diff --cached 40e445b4`.
 - `docs/qa/KAN-781/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.
-- Note on specialist reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

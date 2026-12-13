@@ -2,11 +2,11 @@ c759c11e471c3729c738bc7a223e7c5c6702933928598e0cf88adf28db38d4eb  kanban/api/v1/
 57b70f1e79b58b8032d5dd0124e4efbc134be26bf04aefbabf506253dbc65fa3  kanban/security/mcp_keys.py
 2017f0302cf004d3f1722159d3bf74c6062b9b167d7358029c92557b482170a2  kanban/tests/api/test_unified_mcp_keys_api.py
 b988612cb59a7c378bc5c427e41721d080dc2c04856e97f0016dcfab4dd36e88  kanban/tests/api/test_sec_auth_002.py
-b36e48fffa740a66a677657d9c28535d91efe8166e7251b183a25b6d2d1dc3ff  docs/qa/KAN-656/api-specialist-review.md
-b976d6d69a17d5650a2893b102fb4856cbfa5e5227d674c9ac208c500aae6740  docs/qa/KAN-656/build-check.txt
-b976d6d69a17d5650a2893b102fb4856cbfa5e5227d674c9ac208c500aae6740  docs/qa/KAN-656/build-or-typecheck.txt
+8df50a1d1f9aee912bfad67f014958ee4f25ed2ebccbc56e7dcea2f8c64403f8  docs/qa/KAN-656/api-specialist-review.md
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-656/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-656/build-or-typecheck.txt
 89f69f935b00e0e834c9a6e572f1231ca2c4eacc637470dbf1af5d5163366434  docs/qa/KAN-656/contract-sample.json
 63660d6d4625eb1e0d8eb2cea10da95f60bbf55398c9c5a54968c684d2a1ab5c  docs/qa/KAN-656/git-diff.patch
-7b81610ff9c75e3455d115eb94a25a6711770e804b731fe483f2f94d4b795007  docs/qa/KAN-656/message-to-reality-checker.md
+e17ab4e2ce10a794fb8199b231daaf1f13331d5cef42aa60fdadfd0a95820be8  docs/qa/KAN-656/message-to-reality-checker.md
 23c497f602fbccd0d9a15d63218a32e1329c638e09b203aea97745d0f1ad379b  docs/qa/KAN-656/ui-specialist-review.md
 fcd0e9429a091b3245d354c4419fe13ee6cbc88bc974317acf5615da392e4831  docs/qa/KAN-656/unit-test-results.txt

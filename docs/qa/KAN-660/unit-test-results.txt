@@ -1,6 +1,6 @@
-> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/web
+> @kanban/web@0.1.0 test:coverage kanban/web
 > vitest run --coverage -- --run --coverage.include=src/api/client.ts --coverage.include=src/app/Topbar.tsx --coverage.include=src/app/CommandPalette.tsx --coverage.include=src/features/auth/LoginPage.tsx src/app/__tests__/SEC_WEBAUTH_001.test.tsx src/app/Topbar.test.tsx src/app/__tests__/MenuConsolidation_KAN362.test.tsx src/api/client.test.ts src/features/auth/LoginPage.test.tsx src/app/CommandPalette.test.tsx src/api/__tests__/websudoReplay.test.tsx
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/web
+ RUN  v5.1.0 kanban/web
       Coverage enabled with v8
    Start at 16:02:04
    Duration 992ms

@@ -354,11 +354,11 @@ index f3bbcb32..1a7064cf 100644
      # 11. Create or lookup OAuthGrant
      grant = OAuthGrant(
          workspace_id=eff_ws_id,
-@@ -2476,7 +2589,56 @@ async def activate_device(
+@@ -2476,7 +2589,83 @@ async def activate_device(
  ) -> JSONResponse:
      """Approve or deny a device authorization request with optional scope and project narrowing."""
      client_ip = request.client.host if request.client else "unknown"
--    is_aal2 = caller.aal_level == _REQUIRED_AAL_LEVEL
+-    is_aal2 = caller.aal_level == _REQUIRED_AAL2_LEVEL
 +    if body.approved:
 +        norm_code = normalize_user_code(body.user_code)
 +        code_row = (
@@ -379,21 +379,27 @@ index f3bbcb32..1a7064cf 100644
 +                else code_row.allowed_projects
 +            )
 +            target_proj_id: uuid.UUID | None = None
++            missing_target_proj = False
 +            if t_proj_key is not None:
-+                if eff_projs and len(eff_projs) == 1:
-+                    target_proj_id = eff_projs[0]
++                raw_proj_id = (
++                    await session.execute(
++                        text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                        {"ws_id": caller.workspace_id, "ident": t_proj_key},
++                    )
++                ).scalar_one_or_none()
++                if raw_proj_id is None:
++                    missing_target_proj = True
 +                else:
 +                    target_proj_id = (
-+                        await session.execute(
-+                            text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
-+                            {"ws_id": caller.workspace_id, "ident": t_proj_key},
-+                        )
-+                    ).scalar_one_or_none()
++                        raw_proj_id
++                        if isinstance(raw_proj_id, uuid.UUID)
++                        else uuid.UUID(str(raw_proj_id))
++                    )
 +            admin_err = await _check_admin_oauth_access(
 +                session,
 +                caller,
 +                project_id=target_proj_id,
-+                check_role=True,
++                check_role=not missing_target_proj,
 +            )
 +            if admin_err is not None:
 +                err_code, err_detail = admin_err
@@ -402,6 +408,27 @@ index f3bbcb32..1a7064cf 100644
 +                    status=403,
 +                    title="Admin Authorization Denied",
 +                    detail=err_detail,
++                )
++            if missing_target_proj:
++                raise ProblemException(
++                    code="FORBIDDEN",
++                    status=403,
++                    title="Admin Authorization Denied",
++                    detail="Target project in device authorization resource was not found.",
++                )
++            if (
++                target_proj_id is not None
++                and eff_projs is not None
++                and (len(eff_projs) != 1 or eff_projs[0] != target_proj_id)
++            ):
++                raise ProblemException(
++                    code="FORBIDDEN",
++                    status=403,
++                    title="Admin Authorization Denied",
++                    detail=(
++                        "Allowed projects must match the project targeted by the "
++                        "admin device authorization resource."
++                    ),
 +                )
 +
 +    is_aal2 = (
@@ -414,10 +441,10 @@ index f3bbcb32..1a7064cf 100644
          raw_user_code=body.user_code,
 diff --git a/kanban/tests/api/test_sec_auth_003.py b/kanban/tests/api/test_sec_auth_003.py
 new file mode 100644
-index 00000000..0f1bf9f9
+index 00000000..90cec041
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_auth_003.py
-@@ -0,0 +1,945 @@
+@@ -0,0 +1,971 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security and non-regression tests for KAN-657 (SEC-AUTH-003).
@@ -1346,7 +1373,7 @@ index 00000000..0f1bf9f9
 +    )
 +    ucode = r_dev.json()["user_code"]
 +
-+    # Admin of S3B cannot approve S3A admin device code
++    # Admin of S3B cannot approve S3A admin device code (even with allowed_projects=[proj_b])
 +    await _bind_browser_session(api_env, other_pa, aal_level=2)
 +    r_wrong_pa = await api_env.client.post(
 +        "/api/v1/oauth/device/activate",
@@ -1354,6 +1381,32 @@ index 00000000..0f1bf9f9
 +    )
 +    assert r_wrong_pa.status_code == 403
 +    assert r_wrong_pa.json()["code"] == "FORBIDDEN"
++
++    r_swap_pa = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": ucode,
++            "approved": True,
++            "scopes": ["admin:read"],
++            "allowed_projects": [str(proj_b)],
++        },
++    )
++    assert r_swap_pa.status_code == 403
++    assert r_swap_pa.json()["code"] == "FORBIDDEN"
++
++    # Even a WORKSPACE_ADMIN cannot approve an S3A code while swapping allowed_projects to S3B
++    await _bind_browser_session(api_env, ws_admin, aal_level=2)
++    r_swap_ws = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": ucode,
++            "approved": True,
++            "scopes": ["admin:read"],
++            "allowed_projects": [str(proj_b)],
++        },
++    )
++    assert r_swap_ws.status_code == 403
++    assert r_swap_ws.json()["code"] == "FORBIDDEN"
 +
 +    # Admin of S3A approves S3A admin device code without specifying allowed_projects
 +    await _bind_browser_session(api_env, proj_admin, aal_level=2)

@@ -1,8 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/security/granular_permissions.py` | `L228-L633` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_003.py` | `L127-L140, L178-L185, L239-L286, L432-L449` | Test |
+| `kanban/tests/api/test_sec_rbac_011.py` | `L1-L565` | Test |
+| `kanban/tests/api/test_workspaces_api.py` | `L684-L690, L728-L734, L773-L779` | Test |
+| `kanban/tests/attachments/test_attachments_api.py` | `L1107-L1113, L1133-L1139` | Test |
+
+---
+
 # Verification Packet for KAN-779 (SEC-RBAC-011)
 
 ## Summary of Changes
 
-Closed `SEC-RBAC-011` (`CWE-863`, `A01:2021`) in [granular_permissions.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/security/granular_permissions.py), branched cleanly from `fix/KAN-741-rbac-reserved-slug-escalation` (`c9b1c96d`) onto `fix/KAN-779-granular-permissions-deny-scope`.
+Closed `SEC-RBAC-011` (`CWE-863`, `A01:2021`) in [granular_permissions.py](../../kanban/security/granular_permissions.py), branched cleanly from `fix/KAN-741-rbac-reserved-slug-escalation` (`c9b1c96d`) onto `fix/KAN-779-granular-permissions-deny-scope`.
 
 ## Requirement-to-Proof Matrix
 
@@ -33,4 +47,3 @@ Closed `SEC-RBAC-011` (`CWE-863`, `A01:2021`) in [granular_permissions.py](file:
 - `docs/qa/KAN-779/contract-sample.json`: Canonical contract specification for `SEC-RBAC-011`.
 - `docs/qa/KAN-779/git-diff.patch`: Clean unified diff generated via `git diff --cached c9b1c96d`.
 - `docs/qa/KAN-779/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.
-- Note on specialist reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/remote_runner/executor.py` | `L21-L31, L152-L169, L202-L208` | Primary Source |
+| `agent/runners/repo_snapshot.py` | `L18-L203, L501-L508, L534-L563` | Primary Source |
+| `agent/tests/test_sec_runnr_008.py` | `L1-L382` | Test |
+
+---
+
 # Verification Packet: KAN-796 (SEC-RUNNR-008)
 
 ## Scope Summary

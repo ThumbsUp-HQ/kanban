@@ -109,7 +109,7 @@
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
 ...........                                                              [100%]
 11 passed in 12.22s
-/home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-runnr-c3ca115f/.venv/lib/python3.12/site-packages/coverage/control.py:967: CoverageWarning: No data was collected. (no-data-collected); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-no-data-collected
+.venv/lib/python3.12/site-packages/coverage/control.py:967: CoverageWarning: No data was collected. (no-data-collected); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-no-data-collected
   self._warn("No data was collected.", slug="no-data-collected")
 
 === KAN-761 Security Tests (agent/tests/test_sec_runnr_005.py -q -W error) ===

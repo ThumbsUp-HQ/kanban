@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/harnesses/in_app_sdk.py` | `L7-L2825` | Primary Source |
+| `agent/tests/context/test_transcript_collector.py` | `L146-L151` | Test |
+| `agent/tests/harnesses/test_in_app_sdk.py` | `L597-L610` | Test |
+| `agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py` | `L302-L308, L354-L360` | Test |
+| `agent/tests/test_sec_agent_004.py` | `L1-L543` | Test |
+
+---
+
 # Verification Orientation for reality-checker - KAN-683 (SEC-AGENT-004)
 
 ## Summary of Hardening Changes

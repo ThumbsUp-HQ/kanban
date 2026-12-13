@@ -1,3 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/providers/ollama.py` | `L76-L82, L127-L151, L170-L184, L217-L232` | Primary Source |
+| `agent/providers/router.py` | `L7-L516` | Primary Source |
+| `agent/tests/providers/test_ollama.py` | `L783-L804` | Test |
+| `agent/tests/providers/test_router.py` | `L644-L650` | Test |
+| `kanban/ai_config/net_guard.py` | `L7-L13, L25-L31, L141-L227, L326-L375` | Primary Source |
+| `kanban/api/v1/sticky_promo_ai.py` | `L15-L21, L30-L36, L208-L256, L365-L377` | Primary Source |
+| `kanban/tests/api/test_sec_agent_001.py` | `L1-L932` | Test |
+
+---
+
 # Verification Orientation for reality-checker - KAN-810 (SEC-AGENT-001)
 
 ## Summary of Hardening Changes

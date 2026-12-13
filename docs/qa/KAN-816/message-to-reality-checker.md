@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/schemas/public_share.py` | `L579-L644, L649-L658` | Primary Source |
+| `kanban/services/public_share_service.py` | `L27-L33, L97-L107, L2048-L2228, L2238-L2267` | Primary Source |
+| `kanban/tests/api/test_sec_pubshr_003.py` | `L1-L376` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-816 (`SEC-PUBSHR-003`)
 
 ## Summary of Additive Fix (`CWE-200`)
@@ -17,4 +29,3 @@
 
 - Branch `fix/KAN-816-public-views-scrubbing` is stacked directly on `fix/KAN-783-public-share-archived-filter` (`7f66f48e`), so `docs/qa/KAN-816/git-diff.patch` (`git diff 7f66f48e..HEAD`) contains strictly KAN-816 hunks.
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` prior to ticket closure.

@@ -1,8 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/middleware/json_limits.py` | `L22-L474` | Primary Source |
+| `kanban/tests/security/test_sec_perim_005.py` | `L1-L369` | Test |
+
+---
+
 # Verification Proof Packet: KAN-728 (SEC-PERIM-005)
 
 - **Ticket:** KAN-728 (`SEC-PERIM-005`, High, `CWE-436`)
 - **Branch:** `fix/KAN-728-json-limits-middleware` (cleanly branched from `c0d3c246`)
-- **UI / API Specialist Gate Note:** `ui-specialist-review.md` and `api-specialist-review.md` require coordinator-level `invoke_subagent`.
 
 ## Requirement-to-Implementation Mapping
 

@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/deps.py` | `L5-L15, L217-L273, L281-L291, L298-L438, L454-L466` | Primary Source |
+| `kanban/api/v1/admin/link_auditor.py` | `L7-L21, L39-L50, L57-L65, L92-L103, L115-L126` | Primary Source |
+| `kanban/api/v1/admin/workspace_settings.py` | `L18-L597` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_009.py` | `L1-L686` | Test |
+
+---
+
 # Verification Proof Packet - KAN-742 (SEC-RBAC-009, CWE-639)
 
 ## Executive Summary
@@ -20,4 +33,3 @@ Closed `SEC-RBAC-009` (`CWE-639`, High) across `kanban/api/deps.py`, `kanban/api
 - `docs/qa/KAN-742/build-check.txt`: all 6 static gates (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check-migrations --static-only`) exit `0`
 - `docs/qa/KAN-742/contract-sample.json`: captured happy-path cross-workspace response sample and rejected `403` split-brain payload
 - `docs/qa/KAN-742/changed-files-manifest.txt`: `sha256sum -c` verified clean across all modified files and proof artifacts
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`

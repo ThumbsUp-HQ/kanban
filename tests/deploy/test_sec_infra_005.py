@@ -150,6 +150,14 @@ async def test_sec_infra_005_authorized_ops_token_and_stdin_handoff(
         server.stop()
 
 
+def _mock_root_ops_peer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub geteuid, chown, and SO_PEERCRED for non-root OpsSocketServer tests."""
+    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("os.chown", lambda *_a, **_k: None)
+    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
+
+
 # -----------------------------------------------------------------------------
 # Case 2: Exploit / Bypass Closure (SEC-INFRA-005 Negative Security Invariant)
 # -----------------------------------------------------------------------------
@@ -185,9 +193,7 @@ def test_sec_infra_005_rejects_unauth_peer_uid_paths_and_0666_fallback(
     monkeypatch.undo()
 
     # 3. Active server rejects unauthenticated, wrong token, wrong peer UID, and path overrides
-    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
-    monkeypatch.setattr("os.geteuid", lambda: 0)
-    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
+    _mock_root_ops_peer(monkeypatch)
     kr = _make_keyring()
     server = OpsSocketServer(run_dir=str(tmp_path / "active"), keyring=kr)
     server.start()
@@ -313,9 +319,7 @@ def test_sec_infra_005_timeout_bounded_pool_and_payload_limits(
     assert execute_privileged_op() == 1
 
     # 2. Socket rejects oversized request and non-dict JSON request, and sets 30.0s timeout
-    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
-    monkeypatch.setattr("os.geteuid", lambda: 0)
-    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
+    _mock_root_ops_peer(monkeypatch)
     server = OpsSocketServer(run_dir=str(tmp_path / "limits"), max_workers=2)
     server.start()
     try:

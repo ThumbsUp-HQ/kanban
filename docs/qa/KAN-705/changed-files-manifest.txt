@@ -1,11 +1,11 @@
-94df0c6f121285388c03221d6c523f63cbffff84d68b30706cb1c2fa79a689a6  kanban/api/v1/oauth.py
+8b2c34a01e099f513e11c46f96aebb94b86784f7b7a451890a21c61ec5f1b5ab  kanban/api/v1/oauth.py
 57b70f1e79b58b8032d5dd0124e4efbc134be26bf04aefbabf506253dbc65fa3  kanban/security/mcp_keys.py
 e0699deb8a84b6681b6465274c864aaf14a1247d0e8a2c7176bb5b3b071be4ce  kanban/tests/api/test_sec_auth_012.py
-f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-705/build-check.txt
-f81b614c8ba1ff5381d71398bbd51341ffba279294055e1348de9ea3031524d9  docs/qa/KAN-705/build-or-typecheck.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-705/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-705/build-or-typecheck.txt
 3eed261849a27849cce8d7b346908da3372b4e6466bf02b37748565b51423a78  docs/qa/KAN-705/contract-sample.json
 dd420650c9cd5e366fe0bb508f04aa411303edd2de04648bcb43b72ce449eaae  docs/qa/KAN-705/git-diff.patch
-435c76b29658b6223c73abd46540d371e552a53cbf19addfcc0417807889803b  docs/qa/KAN-705/message-to-reality-checker.md
-38754a46a9c9360f6e040f56a959b6d30218f0833b0d0355b11e649a980f1db4  docs/qa/KAN-705/unit-test-results.txt
+dd64fdb1a4870a878dbb830d88190f4d95e07eac571642c909534fbc7f0e824c  docs/qa/KAN-705/message-to-reality-checker.md
+3eec94e91d7a5d8a77ccce36a986f65db204e167c0651ca66625b5ea42abb025  docs/qa/KAN-705/unit-test-results.txt
 b3cd33809615c049a9b95dd59fa5d5125849502b11ede11b3d91cca80a40c667  docs/qa/KAN-705/api-specialist-review.md
 567363d4400d1f8b01faa4a48846e941c32147ab2ce43c719ed5c0708150d14c  docs/qa/KAN-705/ui-specialist-review.md

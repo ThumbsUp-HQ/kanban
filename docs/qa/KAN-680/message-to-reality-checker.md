@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/app.py` | `L4-L18, L27-L104, L148-L154, L344-L357` | Primary Source |
+| `mcp/protocol.py` | `L207-L216, L546-L588, L749-L755` | Primary Source |
+| `mcp/settings.py` | `L32-L35` | Primary Source |
+| `mcp/tests/test_lod_help.py` | `L504-L510, L587-L593` | Test |
+| `mcp/tests/test_protocol.py` | `L326-L332` | Test |
+| `mcp/tests/test_sec_mcp_004.py` | `L1-L421` | Test |
+
+---
+
 # KAN-680 (SEC-MCP-004) Forensic Verification Orientation
 
 ## Summary of Hardening Changes
@@ -7,7 +22,7 @@
   - **Default Sliding-Window Rate Limiter Wiring (`mcp/app.py:L35-L105`, `L347-L355`):** Added `InMemorySlidingWindowRateLimiter` (bounded LRU key map with sliding-window enforcement) and `_resolve_default_rate_limiter` in `mcp/app.py`, wiring `app.state.rate_limiter` (and surface sub-apps `agent_app`, `docs_app`, `admin_app`) in `create_mcp_app()`. Reuses `kanban_app.state.rate_limiter` or builds PG/Valkey limiters via `build_rate_limiter` when backends are configured, falling back to `InMemorySlidingWindowRateLimiter`.
   - **No Static `0x01 * 32` Rate-Limit HMAC Key (`mcp/protocol.py:L183-L206`, `L482-L508`, `L752-L753`):** Replaced static `b"\x01" * 32` in `_process_valid_payload` with `_resolve_rate_limit_hmac_key`, deriving from `app.state.key_material.session_hmac_key`, `load_key_material().session_hmac_key`, or `KANBAN_SESSION_HMAC_KEY` / `KB_SESSION_HMAC_KEY` / `KB_SESSION_HMAC_KEY_B64` via `_resolve_mcp_session_hmac_key()` (`CRYP-03`), or a per-handler CSPRNG `secrets.token_bytes(32)` key cached on `_fallback_rate_limit_hmac_key`.
   - **Unauthenticated Unit Fixture Alignment:** Updated 3 explicitly unauthenticated test fixtures (`mcp/tests/test_lod_help.py:L504,L587` and `mcp/tests/test_protocol.py:L326`) to pass `auth_enabled=False`.
-- **Specialist Gate Note:** `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (not available directly in worker tool declarations). Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
+- Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
 
 ## Requirement-to-Proof Mapping
 1. **Authorized Happy-Path Non-Regression:** `mcp/tests/test_sec_mcp_004.py::test_case_1_authorized_happy_path_non_regression` verifies default `McpSettings` (`auth_enabled=True`) + `create_mcp_app()` permits authenticated CLI/stdio requests (without `Origin`) and allowlisted browser `Origin` requests through `tools/call`.

@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `scripts/license_gate.py` | `L84-L671` | Primary Source |
+| `scripts/tests/test_license_gate.py` | `L710-L716` | Test |
+| `tests/deploy/test_sec_infra_012.py` | `L1-L234` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-736 (SEC-INFRA-012)
 
 ## Summary of Remediation

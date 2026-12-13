@@ -1,8 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/auth_mfa.py` | `L5-L15, L124-L233, L391-L398, L409-L416, L678-L684` | Primary Source |
+| `kanban/tests/api/test_sec_auth_008.py` | `L426-L443, L455-L466, L477-L488` | Test |
+| `kanban/tests/api/test_sec_auth_009.py` | `L1-L363` | Test |
+
+---
+
 # Verification Proof Packet: KAN-824 (SEC-AUTH-009)
 
 - **Branch:** `fix/KAN-824-mfa-recovery-hardening` (stacked on `fix/KAN-823-mfa-aal2-freshness-lock` at `54823c71`)
 - **Ticket:** `KAN-824` (`[SEC-AUTH-009][HIGH] Missing Rate Limiting on TOTP Confirmation Endpoint and Unvalidated enrollment_id Triggering AAL2 Elevation`)
-- **Specialist Gate Note:** Pure backend Auth/API security hardening with zero UI changes; `api-specialist-review.md` and `ui-specialist-review.md` are left for coordinator-level native `invoke_subagent`.
 
 ## Requirement-to-Proof Mapping
 

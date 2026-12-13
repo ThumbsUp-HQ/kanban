@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/runners/cli_pipe.py` | `L205-L266, L477-L488` | Primary Source |
+| `agent/runners/repo_snapshot.py` | `L27-L632` | Primary Source |
+| `agent/tests/runners/test_repo_snapshot.py` | `L48-L76, L80-L92` | Test |
+| `agent/tests/test_sec_runnr_002.py` | `L1-L493` | Test |
+
+---
+
 # Forensic Proof Packet: KAN-667 (SEC-RUNNR-002)
 
 ## Vulnerability Summary & Remediation Mapping

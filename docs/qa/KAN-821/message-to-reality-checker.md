@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/repositories.py` | `L8-L14, L23-L33` | Primary Source |
+| `database/rls/context.py` | `L193-L203, L208-L218` | Primary Source |
+| `database/session.py` | `L48-L64, L125-L172, L186-L210` | Primary Source |
+| `database/tests/test_sec_dbrls_011.py` | `L1-L315` | Test |
+| `kanban/app.py` | `L301-L308` | Primary Source |
+| `kanban/tests/test_app.py` | `L12-L23, L69-L78, L142-L177, L338-L371` | Test |
+
+---
+
 # Verification Proof Packet - KAN-821 (SEC-DBRLS-011, CWE-693)
 
 ## Executive Summary

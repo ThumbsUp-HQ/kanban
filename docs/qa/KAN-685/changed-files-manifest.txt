@@ -5,4 +5,4 @@ cac78cbbeb2096fc84071a0341c3c009f66f2bfb2667382448555f3f12aed05e  kanban/content
 4a42f3254743bdadca9639699995b10e7aad5dff578b67dc795421cb6d504e51  docs/qa/KAN-685/build-check.txt
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-685/ui-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-685/api-specialist-review.md
-0eac075e68a5101c898ea74692d55efe23a61c8b0dbe5d30a9e99807afaa48bd  docs/qa/KAN-685/message-to-reality-checker.md
+581ad51e295737a89cf0a75274b3b8034ebf4a259d93390b4a34c20e13cd9c99  docs/qa/KAN-685/message-to-reality-checker.md

@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ops/llms_txt.py` | `L14-L947` | Primary Source |
+| `kanban/tests/ops/test_sec_opsio_002.py` | `L1-L341` | Test |
+
+---
+
 # Forensic Verification Orientation: KAN-648 (`SEC-OPSIO-002`)
 
 ## Summary of Hardening

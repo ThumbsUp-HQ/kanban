@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `scripts/ci/upload_dash_log.sh` | `L36-L94, L102-L117, L133-L145` | Primary Source |
+| `scripts/ci/with_ci_base.sh` | `L17-L27, L33-L42, L77-L84, L109-L118, L153-L168` | Primary Source |
+| `tests/deploy/test_sec_infra_011.py` | `L1-L315` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-735 (SEC-INFRA-011)
 
 ## Summary of Remediation

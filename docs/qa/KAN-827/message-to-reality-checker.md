@@ -1,3 +1,21 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/docs.py` | `L44-L51, L69-L76, L118-L131, L162-L167` | Primary Source |
+| `kanban/api/v1/issue_csv.py` | `L258-L264, L269-L296, L538-L549` | Primary Source |
+| `kanban/api/v1/stickies.py` | `L44-L53, L91-L98, L113-L124` | Primary Source |
+| `kanban/api/v1/workspaces.py` | `L444-L468, L482-L568` | Primary Source |
+| `kanban/services/docs.py` | `L313-L1277` | Primary Source |
+| `kanban/tests/api/test_auto_created_root_doc.py` | `L63-L69, L77-L83` | Test |
+| `kanban/tests/api/test_sec_domain_008.py` | `L1-L525` | Test |
+| `kanban/tests/api/test_workspaces_api.py` | `L384-L400, L592-L607, L660-L666` | Test |
+| `kanban/tests/security/test_workspace_switch_isolation.py` | `L225-L232, L293-L310` | Test |
+
+---
+
 # Verification Packet for KAN-827 (SEC-DOMAIN-008)
 
 - **Branch:** `fix/KAN-827-docs-switch-timing-oracle` (branched cleanly from `fix/KAN-820-csv-aes-zip-bounds` / `63945515`)
@@ -35,4 +53,3 @@
   - `kanban/tests/api/test_sec_domain_008.py`: `100%`
   - Combined TOTAL: `97%`
 - **Static Gates (`build-check.txt` / `build-or-typecheck.txt`):** `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `python -m scripts.check_no_dashes --all` all exit `0`.
-- **Open Coordinator Items:** `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

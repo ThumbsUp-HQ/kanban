@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/user_settings.py` | `L14-L1589` | Primary Source |
+| `kanban/tests/achievements/test_achievements_api.py` | `L1004-L1010` | Test |
+| `kanban/tests/api/test_agent_onboarding_preferences.py` | `L388-L394, L588-L594` | Test |
+| `kanban/tests/api/test_sec_domain_001.py` | `L1-L617` | Test |
+
+---
+
 # Forensic Verification Proof Packet - KAN-730 (SEC-DOMAIN-001)
 
 **Ticket:** KAN-730 (`[SEC-DOMAIN-001][CRITICAL] Read-Only, Ephemeral Script, and OBO Agent Confinement Bypass via Manual RLSContext in User Settings`)

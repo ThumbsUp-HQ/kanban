@@ -6,6 +6,6 @@ ee311899e30acb06fca11cecd455f8b2ea6708ceb64121eac47e8f5c3b630107  database/migra
 842b425334b00ea8b8d3b01d4d4aef949f98eb930d17a93b0cd3d9c11187e7e7  docs/qa/KAN-747/api-specialist-review.md
 438a8bfb399ab87cf375a7bd73047bb5c9b5c62c793046e010d06af2b4cba584  docs/qa/KAN-747/build-check.txt
 63572e3310555b0325ffa29d7091f944095d47e9ed3c29e1b2a0dd11dbcc51f6  docs/qa/KAN-747/git-diff.patch
-9235647862079ff453ed1f50774909c21a12ded2c88bbb62e775fc141f01030b  docs/qa/KAN-747/message-to-reality-checker.md
+a96e8e3f25a664a293624c2ffd456005e653a431d7cf62975b51f67f17e05680  docs/qa/KAN-747/message-to-reality-checker.md
 119f6e008cbd2f23d246641bddced7e800fb4c5f1584d31c52b533a4945646f3  docs/qa/KAN-747/ui-specialist-review.md
-0c751922bc2ad59813387a49a488e64ca2c331b79b3393b168db5f8df9f8d607  docs/qa/KAN-747/unit-test-results.txt
+9387d510305c7a29a95422b9a41532e0855cd6d6671af86f2387feda03f0045f  docs/qa/KAN-747/unit-test-results.txt

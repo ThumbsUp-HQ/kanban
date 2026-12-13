@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/tests/test_sec_agent_007.py` | `L1-L393` | Test |
+| `agent/tools/repo_tools.py` | `L80-L958` | Primary Source |
+
+---
+
 # Forensic Verification Orientation for KAN-721 (SEC-AGENT-007)
 
 ## Vulnerability Summary (CWE-200)

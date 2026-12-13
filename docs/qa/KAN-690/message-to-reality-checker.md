@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/auth/identity_service.py` | `L7-L13, L23-L29, L486-L506, L527-L533` | Primary Source |
+| `kanban/auth/ldap/router.py` | `L35-L41, L213-L227` | Primary Source |
+| `kanban/auth/oidc/flow.py` | `L40-L46, L864-L886` | Primary Source |
+
+---
+
 # KAN-690 Forensic Proof Packet (SEC-AUTH-006 / CWE-287)
 
 Ticket: KAN-690 (`[SEC-AUTH-006][CRITICAL] OIDC/OAuth2 Callback Unconditionally Issues AAL2 Sessions with mfa_pending=False, Bypassing Enrolled MFA and AAL2 Step-Up`)
@@ -39,5 +51,3 @@ Branch: `fix/KAN-690-oidc-aal-mfa-pending` (branched directly from `fix/KAN-689-
   - `pytest kanban/tests/api/test_sec_auth_006.py kanban/tests/api/test_sec_auth_005.py kanban/tests/api/test_sec_auth_001.py kanban/tests/auth/ -n 8 -q --cov=...`: `375 passed in 58.35s`; touched files: `kanban/auth/oidc/flow.py` `97%`, `kanban/auth/identity_service.py` `98%`, `kanban/auth/ldap/router.py` `99%`, `kanban/tests/api/test_sec_auth_006.py` `100%` (`98%` total).
 - `docs/qa/KAN-690/contract-sample.json`: Authorized vs hardened `SEC-AUTH-006` session contract examples.
 - `docs/qa/KAN-690/changed-files-manifest.txt`: `sha256sum` over all changed files and proof artifacts, verified with `sha256sum -c`.
-
-Note on Specialist Reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

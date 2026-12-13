@@ -1,15 +1,29 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_44_harden_phase56_rls_policies.down.sql` | `L1-L124` | Migration |
+| `database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql` | `L1-L286` | Migration |
+| `database/migrations/versions/p6_44_harden_phase56_rls_policies.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py` | `L1-L93` | Test |
+| `database/tests/test_sec_dbrls_007.py` | `L1-L1101` | Test |
+
+---
+
 # Message to Reality Checker - KAN-787 (SEC-DBRLS-007)
 
 ## Summary of Fix
 Implemented Alembic migration `p6_44_harden_phase56_rls_policies` (revising `p6_43_harden_ai_provider_secret_rls`, single linear head at 109 migrations) to close CWE-269 privilege escalation vulnerabilities across four Phase 5-6 PostgreSQL RLS policy sets without breaking any legitimate workflow callers:
 
-1. **`approved_wasm_modules_update_rls`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L14-L33)):
+1. **`approved_wasm_modules_update_rls`** ([p6_44_harden_phase56_rls_policies.up.sql](../../database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L14-L33)):
    - Mirrored the admin role (`SERVER_ADMIN`/`WORKSPACE_ADMIN` for `project_id IS NULL`; `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` for `project_id IS NOT NULL`) and `app_current_aal_level() >= 2` predicate from `WITH CHECK` into `USING`, preventing Project A admins or non-admins from hijacking workspace-wide or Project B WASM rows via `UPDATE`.
-2. **`workflow_transition_executions` & `workflow_hook_invocations`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L35-L129)):
+2. **`workflow_transition_executions` & `workflow_hook_invocations`** ([p6_44_harden_phase56_rls_policies.up.sql](../../database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L35-L129)):
    - Replaced read-only `VIEW (1)` capability check on `INSERT` and `UPDATE` with `EDIT (4)` / `TRANSITION (8)` capability or project/workspace/server admin role, enforced matching `issues.workspace_id` / `issues.project_id` on `workflow_transition_executions`, and restricted `workflow_hook_invocations_delete_rls` strictly to `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN` scoped to the execution's `project_id`.
-3. **`workflow_gate_transcripts`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L131-L184)):
+3. **`workflow_gate_transcripts`** ([p6_44_harden_phase56_rls_policies.up.sql](../../database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L131-L184)):
    - Replaced read-only `VIEW (1)` capability check on `INSERT` and `UPDATE` with `EDIT (4)` / `TRANSITION (8)` capability or project/workspace/server admin role plus `issues.workspace_id` / `issues.project_id` match, and restricted `workflow_gate_transcripts_delete_rls` strictly to `PROJECT_ADMIN`/`WORKSPACE_ADMIN`/`SERVER_ADMIN`.
-4. **`commit_attestations`** ([p6_44_harden_phase56_rls_policies.up.sql](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L186-L259)):
+4. **`commit_attestations`** ([p6_44_harden_phase56_rls_policies.up.sql](../../database/migrations/sql/p6_44_harden_phase56_rls_policies.up.sql#L186-L259)):
    - Scoped `commit_attestations_select_rls` via `project_repo_bindings` + `app_has_object_capability(prb.project_id, 1)` + `cardinality(app_effective_principal_set()) > 0`.
    - Restricted `INSERT`, `UPDATE`, and `DELETE` via `project_repo_bindings` strictly to non-ephemeral (`NULLIF(current_setting('app.ephemeral_project_id', true), '') IS NULL`) `SERVER_ADMIN`/`WORKSPACE_ADMIN`/`PROJECT_ADMIN` or project `ADMIN (64)` capability, blocking plain `WORKSPACE_MEMBER`, `VIEWER`, ephemeral tokens, and cross-project principals from forging or tampering `verified = TRUE` attestations.
 

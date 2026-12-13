@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/protocol.py` | `L22-L1100` | Primary Source |
+| `mcp/tests/test_sec_mcp_005.py` | `L1-L500` | Test |
+
+---
+
 # KAN-681 (SEC-MCP-005) Forensic Verification Orientation
 
 ## Summary of Hardening Changes
@@ -5,7 +16,7 @@
   - **Streaming Incremental Request Body Cap (`mcp/protocol.py:L647-L670`, `L748-L751`):** Added `McpProtocolHandler._read_bounded_body` (wired from `handle_request`, replacing `await request.body()`). Pre-checks `Content-Length` (rejecting malformed or negative values with `400`, and values above `request_body_limit_bytes` with `413 Payload Too Large` before reading a single chunk), then streams `request.stream()` incrementally and aborts immediately with `413` the moment `total_bytes > limit` without buffering oversized chunked payloads in memory.
   - **Unified Rate Limiting on `initialize` & `tools/call` (`mcp/protocol.py:L68-L73`, `L672-L735`, `L922-L951`, `L1060-L1066`, `L1135-L1142`):** Added `MCP_INITIALIZE_RATE_LIMIT` (`30` hits per `60s`, `fail_mode="closed"`), `_get_request_app_state`, `_resolve_active_rate_limiter`, and shared `_enforce_rate_limit`. `_handle_initialize` enforces `MCP_INITIALIZE_RATE_LIMIT` keyed by `_resolve_initialize_principal_key` (authenticated `principal_id`, else `token_sha256`, else client IP) before calling `create_session()`, returning `429 RATE_LIMITED` with `Retry-After` on bursts or `503 RATE_LIMIT_UNAVAILABLE` when a closed limiter fails.
   - **Per-Principal Session Quotas (`mcp/protocol.py:L76`, `L269`, `L397-L468`, `L953-L1080`):** Added `DEFAULT_MAX_SESSIONS_PER_PRINCIPAL = 32`, `SessionQuotaExceededError`, `Session.principal_key`, `_principal_sessions` index, `_drop_principal_index`, and `_prune_expired_principal_sessions` on `InMemorySessionStore`. Active sessions are tracked per principal, idle-expired sessions are pruned before checking quota, global LRU eviction and `delete_session` update the index cleanly, and exceeding `max_sessions_per_principal` raises `SessionQuotaExceededError` (mapped by `_handle_initialize` to `429 SESSION_QUOTA_EXCEEDED`), preventing an attacker from evicting other callers' active sessions.
-- **Specialist Gate Note:** `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (not available directly in worker tool declarations). Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
+- Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
 
 ## Requirement-to-Proof Mapping
 1. **Authorized Happy-Path Non-Regression:** `mcp/tests/test_sec_mcp_005.py::test_case_1_authorized_happy_path_non_regression` verifies chunked streaming `initialize`, `tools/call`, and `DELETE` session cleanup succeed (`200`/`204`).

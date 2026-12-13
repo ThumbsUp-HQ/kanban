@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/content/svg_sanitizer.py` | `L10-L16, L195-L222, L262-L294, L304-L310, L368-L386` | Primary Source |
+| `kanban/tests/content/test_sec_cntweb_013.py` | `L1-L189` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-687 (SEC-CNTWEB-013)
 
 ## Scope and Additive Closure

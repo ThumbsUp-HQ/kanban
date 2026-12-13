@@ -9,8 +9,8 @@ e9383d34458252ab3cbd09976c7e134561db6eaa1b719b142b8a5d8469fed810  kanban/web/src
 224fa02b2a4fc5295d77570a57f8f0272f621e344c2181fe68296ff2bad04b68  docs/qa/KAN-660/api-specialist-review.md
 94b5725fb88325930905f6052d3f26f0f3a0774dc5f821a615363edc3b9ea30d  docs/qa/KAN-660/build-check.txt
 fde9c313f66d8d92a4d04ef4c7b42fa603baffde1a3f4908ae67a35e3dc0c3ba  docs/qa/KAN-660/git-diff.patch
-512e9a164e200b472be03e6fd86dd9513af371fcca610b5fdbcbef98e4700cc4  docs/qa/KAN-660/message-to-reality-checker.md
-221255eaa4eca3a0a953a5d0614c9d7fb14edecf17d929e5f71cf718b2cbdd05  docs/qa/KAN-660/unit-test-results.txt
+1fca508865d82ab99f6620e557ee101f04664e9da65843ae67af2ab6e62bfe5f  docs/qa/KAN-660/message-to-reality-checker.md
+7b2314d4a3bbb336c2793dae053cda186b0f344eec60c20132fbd0171eb6d75f  docs/qa/KAN-660/unit-test-results.txt
 af9fdd7d34bb1154948f9549e24ce541021829372df445765dc0fd8135d9df3e  docs/qa/KAN-660/screenshots/01-logout-topbar-menu-desktop.png
 78d1776ce31044b89692b27877084eb78606a154a794ad4282af2257ae5d4b0d  docs/qa/KAN-660/screenshots/01-logout-topbar-menu-mobile.png
 31c669b06c6d80620f0734c3ddccef1647fe03712f1df068b77df15abe3fec1e  docs/qa/KAN-660/screenshots/01-logout-topbar-menu-tablet.png

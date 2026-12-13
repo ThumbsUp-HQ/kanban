@@ -1,3 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_38_shred_confirmation_tokens.down.sql` | `L1-L4` | Migration |
+| `database/migrations/sql/p6_38_shred_confirmation_tokens.up.sql` | `L1-L62` | Migration |
+| `database/migrations/versions/p6_38_shred_confirmation_tokens.py` | `L1-L28` | Migration |
+| `database/models/__init__.py` | `L96-L102, L208-L214` | Primary Source |
+| `database/models/shred_token.py` | `L1-L117` | Primary Source |
+| `database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py` | `L1-L24` | Test |
+| `kanban/api/v1/admin/audit_shred.py` | `L12-L18, L32-L43, L142-L150` | Primary Source |
+| `kanban/services/crypto_shred.py` | `L5-L555` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_002.py` | `L1-L738` | Test |
+| `kanban/tests/security/test_audit_crypto_shred.py` | `L60-L66, L184-L190, L259-L265` | Test |
+
+---
+
 # KAN-692 (SEC-RBAC-002) Forensic Audit Orientation for Reality-Checker
 
 ## Summary of Additive Hardening
@@ -33,4 +52,3 @@ This change closes `SEC-RBAC-002` (`CWE-862`, `A01:2021 - Broken Access Control`
 - `docs/qa/KAN-692/build-check.txt` & `docs/qa/KAN-692/build-or-typecheck.txt` - Unedited output of `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `kanban-ctl db check-migrations --static-only`, and `scripts.check_no_dashes --all` (all exit 0).
 - `docs/qa/KAN-692/contract-sample.json` - Wire contract samples (`N/A - Non-UI Ticket` for screenshots).
 - `docs/qa/KAN-692/changed-files-manifest.txt` - SHA-256 manifest verified via `sha256sum -c`.
-- Note on Specialist Reviews (`api-specialist-review.md`, `ui-specialist-review.md`): Swarm worker toolset does not expose `invoke_subagent`; wire compatibility is preserved and coordinator handles native `invoke_subagent` dual specialist & Reality-Checker gates.

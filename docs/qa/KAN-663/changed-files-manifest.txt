@@ -12,9 +12,9 @@ c3fc1b39aab647e2df9270ecf9edbfbb1586bb1ce4133f3384f92141a3dc0cf9  kanban/web/src
 5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-663/api-specialist-review.md
 3b6ba82cbafd49214cc11136623a19c76d3e5ab1bb2600e8a51732795c31dfdc  docs/qa/KAN-663/build-check.txt
 8a25a18677c38d3d2c0bd37ed25840834761794861464ac2c961a2e573e0d251  docs/qa/KAN-663/git-diff.patch
-61d6a0b117ab21b0552b78ca643e3fe6736c8196e4ccf8b3d21937f977f80980  docs/qa/KAN-663/message-to-reality-checker.md
+524ef5203856eda83e16ec512edf49fff9afbad7f32980239197e03343ca458b  docs/qa/KAN-663/message-to-reality-checker.md
 dde427fc6e728063961061854b23ece1887408babe3f2f08f444125c367c39d8  docs/qa/KAN-663/playwright-e2e.txt
-e90196d8b65ba70dc767009204eebdb9241812acea9c49e870b4ea76f2c38284  docs/qa/KAN-663/unit-test-results.txt
+d7c84721c29c082e129d75ec2560ee9d076d4b51ab2621bc724993fcfbcdd9e5  docs/qa/KAN-663/unit-test-results.txt
 da7d081d5a617969b318a9d10f38722d4568f260cac7421d5bef5b6b71363724  docs/qa/KAN-663/screenshots/01-sec-webui-001-desktop.png
 11e1ab379c692b9f2876d99166365d0dd22656c1293320fe2d5840a04307d7c4  docs/qa/KAN-663/screenshots/01-sec-webui-001-mobile.png
 22111fed2edeb65321ff0caf783e45c972a222f5bf1fe4a76eb20d769fa65246  docs/qa/KAN-663/screenshots/01-sec-webui-001-tablet.png

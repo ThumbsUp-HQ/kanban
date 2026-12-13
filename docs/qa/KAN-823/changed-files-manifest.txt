@@ -1,11 +1,11 @@
 827b2ac13ec4916c0bdc3ff2f3cfb6a6fdb63eab0da79f2c752571b419ad82a6  kanban/api/v1/auth_mfa.py
 cfac16b45b3dba1e0510e26c78c4bbfaf99b23e8c3654de3f38afc1f424d7960  kanban/auth/mfa/webauthn.py
 1e96f014f18d25afd3d95e348979f5a43588d5d1e7e406bc3ddccb2e924821d5  kanban/tests/api/test_sec_auth_008.py
-d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-check.txt
-d0b55db2ae299f506cacb36be4c3f84aa89b23e8787730153ac008ab3bd89465  docs/qa/KAN-823/build-or-typecheck.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-823/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-823/build-or-typecheck.txt
 99a537746a1ea2e3060137fe96f721d5d31280ce2b09ff5260dbed764fb759d7  docs/qa/KAN-823/contract-sample.json
 6a91d91d0131d56fab905ba4b9f8fad104d4f1c5efc2c3bc0047ef89eaec1311  docs/qa/KAN-823/git-diff.patch
-cb9ea99a5b1a448f55a84d89e23ccfc945b743f52e04eb6d7587340fedc2262e  docs/qa/KAN-823/message-to-reality-checker.md
+c0981972739c2b2f4f8157f3dc3764a4cb475d1117e9919814e5aafa3df0942c  docs/qa/KAN-823/message-to-reality-checker.md
 2fdd99c1c57a8c9f3eac47b0f98b2daaa911d24a4090ddbe4a1ffcd483ab5151  docs/qa/KAN-823/unit-test-results.txt
 2ce546b54816f147420287e9ca44ab4dd984e8b5eb7c645172a57fff239886ce  docs/qa/KAN-823/api-specialist-review.md
 eabb73145c3bd88bb3355acc232e3a59eb5f4060dc681513ef771ff86e611648  docs/qa/KAN-823/ui-specialist-review.md

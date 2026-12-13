@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/services/activity_feed.py` | `L8-L13, L42-L48, L55-L67` | Primary Source |
+| `kanban/services/query_engine.py` | `L7-L671` | Primary Source |
+| `kanban/services/search.py` | `L14-L337` | Primary Source |
+| `kanban/tests/api/test_activity_feed.py` | `L611-L627` | Test |
+| `kanban/tests/api/test_search.py` | `L658-L673` | Test |
+| `kanban/tests/api/test_sec_domain_010.py` | `L1-L483` | Test |
+
+---
+
 # Verification Packet for KAN-829 (SEC-DOMAIN-010)
 
 - **Status:** Merged and verified on `main` (`>=95%` coverage, `0` warnings, API + UI Dual Specialist Gate `APPROVED`)

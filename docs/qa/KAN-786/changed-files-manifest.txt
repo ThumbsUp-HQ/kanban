@@ -6,8 +6,8 @@ f0b49cf4e5ec1d641ab4c58383159d65cc4200e6a9d0d1398ed62fcc40e33683  database/tests
 b44d89bede82485b28b614cae4f4c4ceb17e0fe755ecb7fa272a6703bdd4ad16  kanban/ai_config/service.py
 4ab58bf3a2ebf036d95a9264b6e4b66efa7b3af6e475d642a70ee9325237b7e5  kanban/tests/security/test_ai_provider_kek_enforcement.py
 3f6c0efdac3c9d0c8d32aff2787a95b1fa57288c2044307ff25bb7c9fb0b379a  docs/qa/KAN-786/api-specialist-review.md
-4d8073beb33732b8d31cae737757e50b7c91755a5fc7172f8b3857f3a10017ac  docs/qa/KAN-786/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-786/build-check.txt
 fcda143ccba72346d4f577ba12f05122582320370d682a21e95b9c9abb0f0e3c  docs/qa/KAN-786/git-diff.patch
-a43acac8cde7d7ccbcfb92045849ef4784885d2a0a098acc457df507c9a16b0d  docs/qa/KAN-786/message-to-reality-checker.md
+bc909e65f85c922efaaf5a850801c388401e12a45c46739bd1a3ce6c5f2e6f9b  docs/qa/KAN-786/message-to-reality-checker.md
 f4704ae07aca1dd2cf9fc279a62170dc5e950defd393b7e2e32630cf1709f437  docs/qa/KAN-786/ui-specialist-review.md
-a49ca77a18f2f188ac7e32dccff73940f40bdd1875c4f3925e111720d19c8a10  docs/qa/KAN-786/unit-test-results.txt
+06cf3522166ee474c6db5767c6e68cdb30fbb78929e0cca1dccd18fd433ced5e  docs/qa/KAN-786/unit-test-results.txt

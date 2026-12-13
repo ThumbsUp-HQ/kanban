@@ -1,32 +1,47 @@
-=== 1. New KAN-821 Tests (-q -W error) ===
-.....                                                                    [100%]
-5 passed, 10 deselected in 1.17s
+=== Targeted Suite for KAN-821 (pytest -W error -v) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- .venv/bin/python
+rootdir: .
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 15 items
 
-=== 2. Ticket DoD & Module Regression + Coverage Suite (-q) ===
-........................................................................ [ 91%]
-.......                                                                  [100%]
-=============================== warnings summary ===============================
-kanban/tests/test_app.py::test_api_not_found_problem_json
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
+kanban/tests/test_app.py::test_health_check_endpoint PASSED              [  6%]
+kanban/tests/test_app.py::test_api_not_found_problem_json PASSED         [ 13%]
+kanban/tests/test_app.py::test_sse_unauthenticated_401 PASSED            [ 20%]
+kanban/tests/test_app.py::test_mcp_surfaces_live_auth_challenge PASSED   [ 26%]
+kanban/tests/test_app.py::test_websocket_close_4401 PASSED               [ 33%]
+kanban/tests/test_app.py::test_openapi_and_docs_routing PASSED           [ 40%]
+kanban/tests/test_app.py::test_app_lifespan_and_bootstrap_coverage PASSED [ 46%]
+kanban/tests/test_app.py::test_oauth2_error_handler_and_endpoints PASSED [ 53%]
+kanban/tests/test_app.py::test_mcp_proxy_app_branches PASSED             [ 60%]
+kanban/tests/test_app.py::test_default_settings_and_hosts_parsing PASSED [ 66%]
+kanban/tests/test_app.py::test_startup_checks_verify_non_bypass_role PASSED [ 73%]
+database/tests/test_sec_dbrls_011.py::test_cat1_positive_readonly_ephemeral_single_bind_and_startup PASSED [ 80%]
+database/tests/test_sec_dbrls_011.py::test_cat2_exploit_managed_disarm_repository_and_role_checks PASSED [ 86%]
+database/tests/test_sec_dbrls_011.py::test_cat3_mode_parity_mid_commit_rebind_savepoint_and_readwrite PASSED [ 93%]
+database/tests/test_sec_dbrls_011.py::test_cat4_boundaries_order_failure_cleanup_and_sync_helper PASSED [100%]
 
-mcp/tests/test_app.py::test_kanban_app_mcp_proxy_and_error_handlers
-  /home/adamoutler/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/lib/python3.12/weakref.py:414: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
-    def __getitem__(self, key):
-  Enable tracemalloc to get traceback where the object was allocated.
-  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+============================== 15 passed in 5.11s ==============================
+EXIT=0
 
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-79 passed, 2 warnings in 44.20s
+=== App Lifespan, Repositories, Session & DBRLS-011 Batch (W=error) ===
+........................................................................ [ 25%]
+........................................................................ [ 50%]
+........................................................................ [ 75%]
+........................................................................ [100%]
+288 passed, 2 deselected in 177.73s (0:02:57)
+B5C_EXIT=0
 
-=== 3. Per-Module Branch + Statement Coverage ===
+=== Combined Branch Coverage Report (Post-Edit Clean -W error Runs) ===
 Name                                   Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------------
 database/repositories.py                  43      0      6      0   100%
-database/rls/context.py                  120      2     48      4    96%   68-69, 92->99, 99->106, 106->109
-database/session.py                       95      2     24      2    97%   109, 192, 211->213
+database/rls/context.py                  120      0     48      3    98%   92->99, 99->106, 106->109
+database/session.py                       95      2     24      1    97%   126, 192
 database/tests/test_sec_dbrls_011.py     180      1      2      0    99%   203
-kanban/app.py                            428     42     80     11    88%   101, 106, 114, 142, 149, 153, 227-228, 237-238, 260, 271-272, 276-278, 289-298, 308-309, 312-313, 339-341, 349->351, 365->378, 412->415, 460-465, 531, 535, 548->exit, 552-553
-kanban/tests/test_app.py                 208      1      2      0    99%   117
+kanban/app.py                            428     20     80     14    93%   142, 149, 170-171, 181->212, 206->212, 224->230, 230->exit, 270, 289-298, 312-313, 337->341, 349->351, 365->378, 412->415, 460->465, 479->497, 548->exit, 552-553, 675-676
+kanban/tests/test_app.py                 227      1      2      0    99%   117
 ----------------------------------------------------------------------------------
-TOTAL                                   1074     48    162     17    94%
+TOTAL                                   1093     24    162     18    96%

@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/tests/workflows/test_sec_sndbx_004.py` | `L1-L817` | Test |
+| `kanban/workflows/async_gate.py` | `L168-L1588` | Primary Source |
+
+---
+
 # Verification Proof Packet: KAN-755 (SEC-SNDBX-004)
 
 ## 1. Summary of Changes
@@ -30,5 +41,5 @@
 - `docs/qa/KAN-755/unit-test-results.txt`
 - `docs/qa/KAN-755/build-check.txt`
 - `docs/qa/KAN-755/ui-specialist-review.md` (`N/A - Non-UI Internal Ticket`)
-- `docs/qa/KAN-755/api-specialist-review.md` (pending coordinator-level specialist invocation note)
+- `docs/qa/KAN-755/api-specialist-review.md`
 - `docs/qa/KAN-755/changed-files-manifest.txt` (SHA-256 hashes verified via `sha256sum -c`)

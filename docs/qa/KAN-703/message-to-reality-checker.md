@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `deploy/caddy/Caddyfile` | `L4-L24, L35-L94, L108-L145` | Primary Source |
+| `deploy/caddy/runner-ca.d/trust_pool.caddy.example` | `L1-L5` | Primary Source |
+| `kanban/tests/security/test_caddy_and_trusted_proxies.py` | `L34-L64, L80-L110` | Test |
+| `tests/deploy/test_sec_infra_004.py` | `L1-L252` | Test |
+
+---
+
 # Forensic Orientation: KAN-703 (SEC-INFRA-004 / CWE-290)
 
 ## Summary of Hardening and Reality-Checker Remediation

@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/oauth/jwt.py` | `L105-L158, L180-L190` | Primary Source |
+| `kanban/security/mcp_keys.py` | `L12-L1013` | Primary Source |
+| `mcp/auth.py` | `L14-L20, L289-L452, L624-L644, L711-L722` | Primary Source |
+| `mcp/tests/agent/test_sec_mcp_002.py` | `L426-L444` | Test |
+| `mcp/tests/agent/test_sec_mcp_003.py` | `L1-L739` | Test |
+| `mcp/tests/test_workload_jwt_auth.py` | `L16-L31, L129-L170` | Test |
+
+---
+
 # KAN-679 (SEC-MCP-003) Forensic Verification Orientation
 
 ## Turn-1 Mandatory Primary Source Files (Read Directly via `repo_read_file`)

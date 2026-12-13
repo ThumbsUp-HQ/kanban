@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `deploy/standalone/entrypoint.py` | `L10-L1417` | Primary Source |
+| `kanban/api/v1/system_status.py` | `L61-L66, L480-L488, L826-L838` | Primary Source |
+| `kanban/standalone/export_service.py` | `L286-L296` | Primary Source |
+| `kanban/tests/standalone/test_entrypoint_env.py` | `L280-L291, L296-L319, L325-L339, L377-L386, L409-L418` | Test |
+| `tests/deploy/test_sec_infra_005.py` | `L1-L347` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-744 (SEC-INFRA-005)
 
 ## Summary of Remediation

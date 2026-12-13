@@ -8,6 +8,6 @@ c85d316aea7e7c1e9f4cfe8b1207116c7e537b4659c36c9d34e5dec72a200c4c  docs/qa/KAN-77
 1c54f5ec86b4d6aa8b8f2e229fc31a3e60c2e332d3f103ba52538329bef3d020  docs/qa/KAN-771/build-check.txt
 1c54f5ec86b4d6aa8b8f2e229fc31a3e60c2e332d3f103ba52538329bef3d020  docs/qa/KAN-771/build-or-typecheck.txt
 b58fca6d5e3ebd51b2d1726f6b217333bffee5f76be84e756b101b64ac443b49  docs/qa/KAN-771/git-diff.patch
-49da27cc57d89696d064fbc8e42bb8b093fbe71f95b70080beb75d2bb8de105d  docs/qa/KAN-771/message-to-reality-checker.md
+3148619ffe1546ded9400ffd8469f2b3757ec03b079ec3f5d6b3d1dc255e68de  docs/qa/KAN-771/message-to-reality-checker.md
 abec0359911210a80425661bfcee788cc8e115ab6bfddc72f6673d0af5d9c39f  docs/qa/KAN-771/ui-specialist-review.md
-91e2e5f90b50b2a7a00362e555f77c2a0938a00c95fbc522bca90d6a332fd2a9  docs/qa/KAN-771/unit-test-results.txt
+f810e52b01e98b0e85eb9abcbc8402bdeea378a592ea011fb4f61389e564f593  docs/qa/KAN-771/unit-test-results.txt

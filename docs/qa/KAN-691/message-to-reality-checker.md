@@ -1,3 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_50_agent_kill_switch_era_rpc.down.sql` | `L1-L207` | Migration |
+| `database/migrations/sql/p6_50_agent_kill_switch_era_rpc.up.sql` | `L1-L341` | Migration |
+| `database/migrations/versions/p6_50_agent_kill_switch_era_rpc.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py` | `L1-L24` | Test |
+| `kanban/admin/acl_service.py` | `L177-L207, L256-L262, L333-L347` | Primary Source |
+| `kanban/api/v1/objects_access.py` | `L8-L21, L85-L104, L291-L320` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_001.py` | `L22-L28, L41-L48, L502-L899, L1084-L1089` | Test |
+
+---
+
 # KAN-691 (SEC-RBAC-001) Forensic Audit Orientation for Reality-Checker
 
 ## Summary of Remediation

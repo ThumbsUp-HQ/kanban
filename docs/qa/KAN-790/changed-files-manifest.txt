@@ -8,7 +8,7 @@ e19571ab5ba4c29b225f9e90b912d6c4e88b3221899ad422724600c8367899af  database/tests
 27f8cc0e83653abbf8eaf7e2359bb3528b828e75f98e26b1b46fb908692c529b  docs/qa/KAN-790/api-specialist-review.md
 5cbaf6b086288b9006243dfe81747e215e900b2726226e0fd2440f589b993bbe  docs/qa/KAN-790/build-check.txt
 6bd65124fd4d988bcb3d5fa98f447d80fd5ae3e6676daad89849122fd8ed48e4  docs/qa/KAN-790/git-diff.patch
-bae35c5e0e3e5156ad388775005e78e96e405ca6dc71485a7b5aa8f4eb97c407  docs/qa/KAN-790/message-to-reality-checker.md
+fa73b1b32bf0509984e032587febb49372b46833c283134774c56580c686a78b  docs/qa/KAN-790/message-to-reality-checker.md
 8754fd170f024ff3e49bfa4496f4e43fc747856aa5d1ee40e46c7b622f5cb0ce  docs/qa/KAN-790/ui-specialist-review.md
 76370a6a7eecdf1eb2f8f191afc7f63d7139b7ebe8dad76d4292f8d7544825dd  docs/qa/KAN-790/unit-test-results.txt
 34feea950fc698c505657c90a0da80680755c1244c6f4de4f3cbc3a6fa750938  kanban/issues/tree_service.py

@@ -12,10 +12,10 @@ Commit `a433d905` cleanly closes the critical credential-persistence and privile
 ## Technical Audit
 
 ### 1. Interactive Session + Fresh AAL2 Gate on `POST /api/v1/mcp-keys`
-- **File:** `kanban/api/v1/mcp_keys.py` (`L33-L38`, `L358-L385`)
+- **File:** `kanban/api/v1/mcp_keys.py` (`L33-L38`, `L411-L433`)
 - **Verified Implementation:**
   - Defines explicit policy constants (`L33-L38`): `REQUIRED_AAL2_LEVEL = 2`, `AAL2_MAX_AGE_SECONDS = 900`, `MAX_KEY_SCOPES = 16`, `MAX_KEY_CIDRS = 64`, `MAX_KEY_PROJECTS = 256`, `MAX_KEY_TOOLS = 256`.
-  - At the entry of `mint_unified_mcp_key` (`L372-L382`), immediately checks:
+  - At the entry of `mint_unified_mcp_key` (`L419-L429`), immediately checks:
     ```python
     if (
         caller.is_mcp_credential
@@ -24,26 +24,26 @@ Commit `a433d905` cleanly closes the critical credential-persistence and privile
     ):
     ```
     and raises `ProblemException(code="FORBIDDEN", status=403, title="Interactive Session Required", detail="Minting MCP API keys requires an interactive browser session with fresh AAL2.")`. This blocks all Bearer-authenticated callers (OAuth 2.1 JWTs, Workload OIDC JWTs, existing narrow MCP API keys) and any credential-boundary-scoped or sessionless callers before any database lookup or key minting occurs.
-  - Enforces fresh AAL2 via `caller = await require_aal2(max_age_seconds=AAL2_MAX_AGE_SECONDS)(request, caller)` (`L384`), rejecting AAL1 sessions with `403 AAL2_REQUIRED` and stale AAL2 sessions (`> 900s`) with `403 AAL2_STALE`.
+  - Enforces fresh AAL2 via `caller = await require_aal2(max_age_seconds=AAL2_MAX_AGE_SECONDS)(request, caller)` (`L431`), rejecting AAL1 sessions with `403 AAL2_REQUIRED` and stale AAL2 sessions (`> 900s`) with `403 AAL2_STALE`.
   - Passes `caller_aal_level=caller.aal_level` downstream into `mint_mcp_api_key` without trusting client-supplied claims.
 
 ### 2. Bounded Request Schema Validation
-- **File:** `kanban/api/v1/mcp_keys.py` (`L46-L125`)
+- **File:** `kanban/api/v1/mcp_keys.py` (`L95-L174`)
 - **Verified Implementation:**
-  - `UnifiedMcpKeyMintRequest` retains `ConfigDict(extra="forbid")` (`L49`) and adds explicit Pydantic `@field_validator` upper bounds:
-    - `allowed_cidrs`: max `64` entries (`MAX_KEY_CIDRS`) + `ipaddress.ip_network(..., strict=False)` validation (`L72-L86`).
-    - `scopes`: max `16` entries (`MAX_KEY_SCOPES`) (`L88-L95`).
-    - `allowed_project_ids`: max `256` entries (`MAX_KEY_PROJECTS`) (`L97-L107`).
-    - `allowed_projects`: max `256` entries (`MAX_KEY_PROJECTS`) (`L109-L116`).
-    - `allowed_tools` and `disabled_tools`: max `256` entries (`MAX_KEY_TOOLS`) (`L118-L125`).
-  - Overflow payloads fail deterministically with `422 Unprocessable Entity` before touching RLS queries or project-ref resolution loops (`L399-L410`).
+  - `UnifiedMcpKeyMintRequest` retains `ConfigDict(extra="forbid")` (`L98`) and adds explicit Pydantic `@field_validator` upper bounds:
+    - `allowed_cidrs`: max `64` entries (`MAX_KEY_CIDRS`) + `ipaddress.ip_network(..., strict=False)` validation (`L121-L135`).
+    - `scopes`: max `16` entries (`MAX_KEY_SCOPES`) (`L137-L144`).
+    - `allowed_project_ids`: max `256` entries (`MAX_KEY_PROJECTS`) (`L146-L156`).
+    - `allowed_projects`: max `256` entries (`MAX_KEY_PROJECTS`) (`L158-L165`).
+    - `allowed_tools` and `disabled_tools`: max `256` entries (`MAX_KEY_TOOLS`) (`L167-L174`).
+  - Overflow payloads fail deterministically with `422 Unprocessable Entity` before touching RLS queries or project-ref resolution loops (`L446-L460`).
 
 ### 3. Fail-Closed AAL1 Default in `mint_mcp_api_key`
-- **File:** `kanban/security/mcp_keys.py` (`L307-L318`)
+- **File:** `kanban/security/mcp_keys.py` (`L327-L338`)
 - **Verified Implementation:**
-  - When `caller_aal_level is None`, queries `SELECT NULLIF(current_setting('app.aal_level', true), '')::integer` (`L310-L311`).
-  - Replaces the prior fail-open `REQUIRED_SERVICE_BOT_AAL` (`2`) default with fail-closed `1` when `sess_aal` is `None`, non-`int`, or `bool` (`L312-L314`), and also falls back to `1` on `SQLAlchemyError` (`L315-L316`).
-  - Guarantees that downstream AAL2 checks (such as `admin:destructive` at `L321-L328` and service-bot / elevated-scope checks) can never be bypassed by an unset GUC or transient DB error.
+  - When `caller_aal_level is None`, queries `SELECT NULLIF(current_setting('app.aal_level', true), '')::integer` (`L330-L331`).
+  - Replaces the prior fail-open `REQUIRED_SERVICE_BOT_AAL` (`2`) default with fail-closed `1` when `sess_aal` is `None`, non-`int`, or `bool` (`L332-L334`), and also falls back to `1` on `SQLAlchemyError` (`L335-L336`).
+  - Guarantees that downstream AAL2 checks (such as `admin:destructive` at `L341-L352` and service-bot / elevated-scope checks) can never be bypassed by an unset GUC or transient DB error.
 
 ### 4. API & Security Contract Compatibility
 - **Error Semantics:** Standard RFC 9457 `ProblemException` payloads (`403 FORBIDDEN`, `403 AAL2_REQUIRED`, `403 AAL2_STALE`, `422` validation errors) remain consistent with `/api/v1/mcp-keys` and the rest of `/api/v1/*`.

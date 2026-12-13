@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/scoping.py` | `L12-L18, L539-L669, L680-L702` | Primary Source |
+| `mcp/surfaces/agent/complete_work.py` | `L24-L30, L212-L235, L285-L291` | Primary Source |
+| `mcp/tests/agent/test_sec_mcp_006.py` | `L1-L425` | Test |
+
+---
+
 # KAN-682 Forensic Proof Packet (SEC-MCP-006 / CWE-863)
 
 Ticket: KAN-682 (`[SEC-MCP-006][HIGH] Project-Pinned Connection Scope Bypasses on Batch identifiers, create_ticket Early Return, and Unchecked Parameters`)
@@ -37,5 +49,3 @@ In Mode C project-pinned connections (`/mcp/{surface}/w/{ws}/p/{project}`), `enf
   - `pytest mcp/tests/ -n 8 -q --cov=mcp --cov-report=term-missing`: `522 passed in 47.51s`, total `mcp` coverage `96%`; touched files: `mcp/scoping.py` `98%`, `mcp/surfaces/agent/complete_work.py` `99%`, `mcp/tests/agent/test_sec_mcp_006.py` `97%`.
 - `docs/qa/KAN-682/contract-sample.json`: Machine-readable `SEC-MCP-006` contract evidence sample.
 - `docs/qa/KAN-682/changed-files-manifest.txt`: `sha256sum` over all changed files and proof artifacts, verified with `sha256sum -c`.
-
-Note on Specialist Reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

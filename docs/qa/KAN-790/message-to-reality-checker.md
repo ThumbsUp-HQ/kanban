@@ -1,3 +1,28 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_47_harden_rbac_triggers_and_era.down.sql` | `L1-L319` | Migration |
+| `database/migrations/sql/p6_47_harden_rbac_triggers_and_era.up.sql` | `L1-L659` | Migration |
+| `database/migrations/versions/p6_47_harden_rbac_triggers_and_era.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_47_harden_rbac_triggers_and_era_migration.py` | `L1-L93` | Test |
+| `database/tests/test_granular_rbac_rls.py` | `L40-L46, L377-L383` | Test |
+| `database/tests/test_sec_dbrls_008.py` | `L151-L166` | Test |
+| `database/tests/test_sec_dbrls_010.py` | `L1-L597` | Test |
+| `kanban/issues/tree_service.py` | `L670-L690` | Primary Source |
+| `kanban/realtime/rls_filter.py` | `L250-L266` | Primary Source |
+| `kanban/services/activity_feed.py` | `L12-L23, L278-L301` | Primary Source |
+| `kanban/services/assignees.py` | `L136-L152, L419-L443` | Primary Source |
+| `kanban/services/issue_provenance.py` | `L215-L223` | Primary Source |
+| `kanban/services/modules.py` | `L86-L100` | Primary Source |
+| `kanban/services/notifications.py` | `L14-L23, L384-L393, L452-L469` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_003.py` | `L480-L487, L526-L533` | Test |
+| `kanban/tests/api/test_workspaces_api.py` | `L1260-L1267, L1285-L1291` | Test |
+
+---
+
 # Verification Proof Packet - KAN-790 (SEC-DBRLS-010, CWE-863)
 
 ## Executive Summary

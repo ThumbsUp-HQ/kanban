@@ -5,9 +5,9 @@
 c85be0fd061efa2b0a7395e7adf1330139c63baa4247fe6c5f3b52d4921808f6  kanban/services/public_share_service.py
 d7f6e126e41080c1f10dcb774f2586e7bba04564feb72a1950f9c7f9d364b0a9  kanban/tests/api/test_sec_pubshr_002.py
 74b05a43fbc10e40cea2d641aaaafe63058af638a012a598bab8213e5d20dd01  docs/qa/KAN-783/unit-test-results.txt
-e7ca43f0ed626f2ed32c356e9c008b9aa2eb6c40cbf274fed0b158d7fcc8e0e5  docs/qa/KAN-783/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-783/build-check.txt
 c38bdcdc75c80e7d31776e8483a692ccbbdeec8a4b490512e9c06f25d3e28f59  docs/qa/KAN-783/contract-sample.json
-a6e705e08be58e3028a18410192c0234f0c0883be8c326be8b531b8801dfe960  docs/qa/KAN-783/message-to-reality-checker.md
+b01cecc08dd56b2ec3d3102d50060faaff5a321846775f10632169885339724e  docs/qa/KAN-783/message-to-reality-checker.md
 044c4c9ae880bfea1078aeb988361734c1a1e3632cd960a15b0824274ef06fd2  docs/qa/KAN-783/git-diff.patch
 26d0b5fea49bed93ab9783b840f38ebfa1ec4903ea4b85443e529f4fbb112dd3  docs/qa/KAN-783/api-specialist-review.md
 ed2c47badd432edc95185fb5b289a3e99234ac90d82f5b870697e1fd98c2ac5c  docs/qa/KAN-783/ui-specialist-review.md

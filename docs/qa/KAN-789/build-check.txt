@@ -1,13 +1,10 @@
-=== 1. ruff check . ===
+=== ruff check . ===
 All checks passed!
-
-=== 2. ruff format --check . ===
-3817 files already formatted
-
-=== 3. mypy (touched modules) ===
-Success: no issues found in 10 source files
-
-=== 4. lint-imports ===
+=== ruff format --check . ===
+4175 files already formatted
+=== mypy ===
+Success: no issues found in 1785 source files
+=== lint-imports --no-cache ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -23,16 +20,20 @@ Success: no issues found in 10 source files
 Contracts
 ---------
 
-Analyzed 1409 files, 5695 dependencies.
+Analyzed 1508 files, 6374 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (73 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-
-=== 5. check_no_dashes --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-dbrls-391274d9/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-
-=== 6. check-migrations --static-only ===
-OK: All 111 migrations valid. Single head: p6_46_harden_tenant_rls_membership
+=== check_no_dashes --all ===
+Notice: skipping docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== check-migrations --static-only ===
+OK: All 119 migrations valid. Single head: p6_52_restore_agency_agents_reality_checker
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest kanban/web/src/features/docs-center/wikiManifest.ts + wiki ../thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+=== check_compose_networks ===
+PASS: Docker Compose network isolation and hardening policies verified.
+STATIC_EXIT=0

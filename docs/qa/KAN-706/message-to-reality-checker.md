@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/auth/sessions/resolver.py` | `L130-L140, L195-L207, L239-L246` | Primary Source |
+| `kanban/security/ephemeral_mcp_tokens.py` | `L358-L364, L420-L426, L454-L460` | Primary Source |
+| `kanban/security/mcp_keys.py` | `L752-L759, L816-L823` | Primary Source |
+| `kanban/tests/api/test_sec_auth_013.py` | `L1-L540` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet: KAN-706 (SEC-AUTH-013)
 
 - **Ticket:** `KAN-706` (`[SEC-AUTH-013][HIGH] REST Bearer Resolution Accepts Ephemeral and Canary Validation Tokens Without Consuming Call Budgets`, CWE-863)
@@ -38,4 +51,4 @@
   - `mypy`: `Success: no issues found in 1643 source files`
   - `lint-imports`: `Contracts: 2 kept, 0 broken`
   - `python -m scripts.check_no_dashes --all`: `EXIT_CODE=0`
-- **Visual / UI & Specialist Reviews:** `N/A - Non-UI Ticket (zero frontend component/style changes)`; `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
+- **Visual / UI:** `N/A - Non-UI Ticket (zero frontend component/style changes)`.

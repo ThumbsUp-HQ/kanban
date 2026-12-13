@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/issue_workflow.py` | `L32-L38, L52-L69, L274-L280, L349-L355` | Primary Source |
+| `kanban/api/v1/transitions.py` | `L17-L23, L120-L132` | Primary Source |
+| `kanban/tests/workflows/test_sec_sndbx_009.py` | `L1-L946` | Test |
+| `kanban/workflows/engine.py` | `L52-L759` | Primary Source |
+
+---
+
 # KAN-792 (SEC-SNDBX-009) Verification Guide for Reality-Checker
 
 ## Summary of Additive Security Hardening
@@ -26,4 +39,3 @@ KAN-792 closes `SEC-SNDBX-009` (`CWE-841`) across `TransitionEngine`, `transitio
 
 ## Notes on Proof Artifacts
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` before final ticket closure.

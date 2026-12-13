@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_51_harden_role_bindings_server_admin_rls.down.sql` | `L1-L32` | Migration |
+| `database/migrations/sql/p6_51_harden_role_bindings_server_admin_rls.up.sql` | `L1-L36` | Migration |
+| `database/migrations/versions/p6_51_harden_role_bindings_server_admin_rls.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_51_harden_role_bindings_server_admin_rls_migration.py` | `L1-L44` | Test |
+| `kanban/tests/api/test_sec_rbac_004.py` | `L434-L470, L500-L521` | Test |
+
+---
+
 # Forensic Verification Proof Packet - KAN-707 (SEC-RBAC-004)
 
 **Ticket:** KAN-707 (`[SEC-RBAC-004][HIGH] WORKSPACE_ADMIN Can Escalate to SERVER_ADMIN via Principal Provisioning`)

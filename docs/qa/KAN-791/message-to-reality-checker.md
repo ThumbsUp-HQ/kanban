@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/issue_workflow.py` | `L11-L26, L30-L36, L465-L471, L475-L533` | Primary Source |
+| `kanban/tests/workflows/test_rework_circuit_breaker.py` | `L94-L106` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_008.py` | `L1-L815` | Test |
+| `kanban/workflows/hooks_service.py` | `L8-L1083` | Primary Source |
+
+---
+
 # KAN-791 (SEC-SNDBX-008) Verification Guide for Reality-Checker
 
 ## Summary of Additive Security Hardening
@@ -28,4 +41,3 @@ KAN-791 closes `SEC-SNDBX-008` (`CWE-862`) in `api_reset_rework_breaker` and `Wo
 
 ## Notes on Proof Artifacts
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` before final ticket closure.

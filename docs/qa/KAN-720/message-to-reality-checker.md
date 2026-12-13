@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/providers/gemini.py` | `L46-L1019` | Primary Source |
+| `agent/providers/net_guard.py` | `L5-L62, L69-L284` | Primary Source |
+| `agent/providers/openai_provider.py` | `L53-L839` | Primary Source |
+| `agent/tests/test_sec_agent_006.py` | `L1-L1460` | Test |
+| `agent/validation/service.py` | `L32-L1202` | Primary Source |
+
+---
+
 # Forensic Verification Orientation for KAN-720 (SEC-AGENT-006)
 
 ## Vulnerability Summary (CWE-918)

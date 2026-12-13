@@ -8,6 +8,6 @@ aaec87a3cc4fd190adf75cf3c7ad1cc471e2fb5b0a3966896299a79fb0d10fd1  docs/qa/KAN-80
 55072a11e5f04a6f7f7542d4446aa3819b9adefbbafd79a3bfe06f56d8f65901  docs/qa/KAN-807/build-or-typecheck.txt
 194c43e9951bdde649da4346e9573b5781f4245d8c22b050563805c9e62bd7eb  docs/qa/KAN-807/contract-sample.json
 628d9bdde9349492c2c83b00dee008bbfb3b84b92d0680a8399136d5d68a9bd9  docs/qa/KAN-807/git-diff.patch
-2ace0bf9cc3a080ca6242c8842a1cebb1e4878f1867bf9672bb83702cdd895c6  docs/qa/KAN-807/message-to-reality-checker.md
+7ae4ecc6cf460000e1963adeb1ad10baad4d8f3afeba14561eb97e74b25c1a80  docs/qa/KAN-807/message-to-reality-checker.md
 2f6cfcb00a53cc8a33ffe57bcf2dae75b2e538c834fc1b41d4a25f62eec7cf4a  docs/qa/KAN-807/ui-specialist-review.md
 128947fe2c22dd1eb70f2b9317884ce1e31461764f881cb4f9cc91211a089936  docs/qa/KAN-807/unit-test-results.txt

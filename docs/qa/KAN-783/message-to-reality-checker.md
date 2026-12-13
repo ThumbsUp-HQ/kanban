@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_43_public_share_archived_filter.down.sql` | `L1-L58` | Migration |
+| `database/migrations/sql/p6_43_public_share_archived_filter.up.sql` | `L1-L59` | Migration |
+| `database/migrations/versions/p6_43_public_share_archived_filter.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_43_public_share_archived_filter_migration.py` | `L1-L24` | Test |
+| `kanban/services/public_share_service.py` | `L32-L2573` | Primary Source |
+| `kanban/tests/api/test_sec_pubshr_002.py` | `L1-L824` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-783 (`SEC-PUBSHR-002`)
 
 ## Summary of Additive Fix (`CWE-200`)
@@ -21,4 +36,3 @@
 
 - Branch `fix/KAN-783-public-share-archived-filter` is stacked directly on `fix/KAN-729-public-share-dos-bounds` (`5b7f216c`), so `docs/qa/KAN-783/git-diff.patch` (`git diff 5b7f216c..HEAD`) contains strictly KAN-783 hunks and `p6_43_public_share_archived_filter` revises `p6_42_attachment_references`. When `@merge-ci` linearizes `KAN-729` (`p6_42_attachment_references`) onto `main`, `p6_43_public_share_archived_filter` should be linearized directly onto `p6_42_attachment_references` (keeping linear single-head Alembic history).
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` prior to ticket closure.

@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/remote_runners.py` | `L7-L827` | Primary Source |
+| `kanban/tests/api/test_sec_runnr_004.py` | `L1-L702` | Test |
+| `kanban/tests/runners/test_remote_runners.py` | `L59-L664` | Test |
+| `kanban/tests/runners/test_wss_hub.py` | `L29-L823` | Test |
+
+---
+
 # KAN-699 Reality-Checker Verification Packet (SEC-RUNNR-004)
 
 - **Ticket:** `KAN-699` (`[SEC-RUNNR-004][CRITICAL] Spoofable Proxy mTLS Headers & Fingerprint-Only Authentication/PoP Bypass on Runner WebSocket`)
@@ -37,5 +50,3 @@
 - **Diff & Integrity:** `git-diff.patch` (diffed strictly against `fix/KAN-668-whiteout-case-hardlink`) and `changed-files-manifest.txt` verified via `sha256sum -c`.
 
 ## Coordinator Follow-Up Required
-
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` calls (`backend-architect`/`api-tester` and `ui-designer`/`ux-architect`), which are not available in this worker toolset.

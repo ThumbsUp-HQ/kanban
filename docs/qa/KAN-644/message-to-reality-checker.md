@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/sse.py` | `L24-L30, L74-L108, L126-L149, L191-L198` | Primary Source |
+| `kanban/api/ws.py` | `L32-L38, L343-L351, L380-L395, L415-L433` | Primary Source |
+| `kanban/realtime/hub.py` | `L24-L1020` | Primary Source |
+| `kanban/realtime/replay.py` | `L9-L23, L32-L47, L263-L286, L325-L332` | Primary Source |
+| `kanban/tests/realtime/test_sec_rltime_006.py` | `L1-L411` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-644 (`SEC-RLTIME-006`)
 
 ## Summary of Additive Security Hardening
@@ -26,4 +40,3 @@
 - `docs/qa/KAN-644/contract-sample.json`: Canonical wire payloads for valid Unicode/BIGINT happy path and rejected surrogate/overflow/superscript inputs.
 - `docs/qa/KAN-644/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- Specialist reviews (`api-specialist-review.md`, `ui-specialist-review.md`): Pending coordinator-level `invoke_subagent` gate prior to merge/closure.

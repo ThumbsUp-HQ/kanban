@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/issues/workflow_service.py` | `L258-L991` | Primary Source |
+| `kanban/tests/workflows/test_sec_sndbx_001.py` | `L1-L1332` | Test |
+| `kanban/tests/workflows/test_transition_engine.py` | `L639-L695, L1495-L1501, L1510-L1538, L1546-L1558` | Test |
+| `kanban/workflows/async_gate.py` | `L7-L1884` | Primary Source |
+| `kanban/workflows/engine.py` | `L461-L948` | Primary Source |
+| `mcp/tests/agent/test_workflow_tools.py` | `L179-L194` | Test |
+
+---
+
 # Forensic Audit Guide for Reality-Checker: KAN-771 (SEC-SNDBX-001)
 
 ## Summary

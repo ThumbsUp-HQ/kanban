@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/e2e/qa/kan-633-mobile-project-reorder.spec.ts` | `L1-L491` | Test |
+| `kanban/web/src/app/AppShell.css` | `L270-L494` | Primary Source |
+| `kanban/web/src/app/WorkspaceProjectCard.tsx` | `L1-L513` | Primary Source |
+| `kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx` | `L268-L279, L295-L310, L369-L375, L541-L547, L561-L932` | Test |
+| `kanban/web/src/app/routes.tsx` | `L495-L529, L548-L557, L706-L713` | Primary Source |
+
+---
+
 # Verification Packet for KAN-633 (Mobile & Top-Right Workspace Home Project Reorder)
 
 ## Summary of Changes
@@ -26,4 +40,3 @@
   - `home-reorder-mobile-dark-390x844.png`
 - `docs/qa/KAN-633/git-diff.patch`: Scoped strictly to `KAN-633` code/test changes against `40e445b4`.
 - `docs/qa/KAN-633/api-specialist-review.md`: `N/A - Pure Frontend UI & Client Interaction`.
-- **Note for Coordinator / Reality Checker:** `ui-specialist-review.md` (`ui-designer` / `ux-architect`) requires coordinator-level native `invoke_subagent` invocation because swarm workers do not have `invoke_subagent` in their tool schema.

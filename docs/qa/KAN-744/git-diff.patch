@@ -640,10 +640,10 @@ index c88bbd1e..ce22de46 100644
              mock_report = MagicMock()
 diff --git a/tests/deploy/test_sec_infra_005.py b/tests/deploy/test_sec_infra_005.py
 new file mode 100644
-index 00000000..48967e3f
+index 00000000..8a4057e3
 --- /dev/null
 +++ b/tests/deploy/test_sec_infra_005.py
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,347 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression & contract tests for KAN-744 (SEC-INFRA-005).
@@ -796,6 +796,14 @@ index 00000000..48967e3f
 +        server.stop()
 +
 +
++def _mock_root_ops_peer(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Stub geteuid, chown, and SO_PEERCRED for non-root OpsSocketServer tests."""
++    peer_65532 = struct.pack("3i", 1234, 65532, 65532)
++    monkeypatch.setattr("os.geteuid", lambda: 0)
++    monkeypatch.setattr("os.chown", lambda *_a, **_k: None)
++    monkeypatch.setattr("socket.socket.getsockopt", lambda *_a, **_k: peer_65532)
++
++
 +# -----------------------------------------------------------------------------
 +# Case 2: Exploit / Bypass Closure (SEC-INFRA-005 Negative Security Invariant)
 +# -----------------------------------------------------------------------------
@@ -831,6 +839,7 @@ index 00000000..48967e3f
 +    monkeypatch.undo()
 +
 +    # 3. Active server rejects unauthenticated, wrong token, wrong peer UID, and path overrides
++    _mock_root_ops_peer(monkeypatch)
 +    kr = _make_keyring()
 +    server = OpsSocketServer(run_dir=str(tmp_path / "active"), keyring=kr)
 +    server.start()
@@ -956,6 +965,7 @@ index 00000000..48967e3f
 +    assert execute_privileged_op() == 1
 +
 +    # 2. Socket rejects oversized request and non-dict JSON request, and sets 30.0s timeout
++    _mock_root_ops_peer(monkeypatch)
 +    server = OpsSocketServer(run_dir=str(tmp_path / "limits"), max_workers=2)
 +    server.start()
 +    try:

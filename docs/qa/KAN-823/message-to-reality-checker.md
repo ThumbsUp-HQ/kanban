@@ -1,8 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/auth_mfa.py` | `L8-L14, L20-L26, L242-L328, L347-L354, L407-L418` | Primary Source |
+| `kanban/auth/mfa/webauthn.py` | `L809-L818` | Primary Source |
+| `kanban/tests/api/test_sec_auth_008.py` | `L1-L482` | Test |
+
+---
+
 # Verification Proof Packet: KAN-823 (SEC-AUTH-008)
 
 - **Branch:** `fix/KAN-823-mfa-aal2-freshness-lock` (branched from `40e445b4`)
 - **Ticket:** `KAN-823` (`[SEC-AUTH-008][HIGH] Stale AAL2 Factor Overwrite in enroll_totp and Concurrent Last-Factor Deletion Race for Admins`)
-- **Specialist Gate Note:** Pure backend Auth/API security hardening with zero UI changes; `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
 
 ## Requirement-to-Proof Mapping
 

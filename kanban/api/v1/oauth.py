@@ -2982,21 +2982,27 @@ async def activate_device(
                 else code_row.allowed_projects
             )
             target_proj_id: uuid.UUID | None = None
+            missing_target_proj = False
             if t_proj_key is not None:
-                if eff_projs and len(eff_projs) == 1:
-                    target_proj_id = eff_projs[0]
+                raw_proj_id = (
+                    await session.execute(
+                        text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+                        {"ws_id": caller.workspace_id, "ident": t_proj_key},
+                    )
+                ).scalar_one_or_none()
+                if raw_proj_id is None:
+                    missing_target_proj = True
                 else:
                     target_proj_id = (
-                        await session.execute(
-                            text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
-                            {"ws_id": caller.workspace_id, "ident": t_proj_key},
-                        )
-                    ).scalar_one_or_none()
+                        raw_proj_id
+                        if isinstance(raw_proj_id, uuid.UUID)
+                        else uuid.UUID(str(raw_proj_id))
+                    )
             admin_err = await _check_admin_oauth_access(
                 session,
                 caller,
                 project_id=target_proj_id,
-                check_role=True,
+                check_role=not missing_target_proj,
             )
             if admin_err is not None:
                 err_code, err_detail = admin_err
@@ -3005,6 +3011,27 @@ async def activate_device(
                     status=403,
                     title="Admin Authorization Denied",
                     detail=err_detail,
+                )
+            if missing_target_proj:
+                raise ProblemException(
+                    code="FORBIDDEN",
+                    status=403,
+                    title="Admin Authorization Denied",
+                    detail="Target project in device authorization resource was not found.",
+                )
+            if (
+                target_proj_id is not None
+                and eff_projs is not None
+                and (len(eff_projs) != 1 or eff_projs[0] != target_proj_id)
+            ):
+                raise ProblemException(
+                    code="FORBIDDEN",
+                    status=403,
+                    title="Admin Authorization Denied",
+                    detail=(
+                        "Allowed projects must match the project targeted by the "
+                        "admin device authorization resource."
+                    ),
                 )
 
     is_aal2 = (

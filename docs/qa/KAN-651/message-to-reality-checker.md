@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/repos/mirror.py` | `L773-L783` | Primary Source |
+| `kanban/repos/url_policy.py` | `L38-L44, L62-L75, L259-L302, L307-L314, L322-L328` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_007.py` | `L1-L369` | Test |
+
+---
+
 # Forensic Verification Packet - KAN-651 (SEC-CNTWEB-007)
 
 - **Ticket:** `KAN-651` (`SEC-CNTWEB-007` / `CWE-88`)

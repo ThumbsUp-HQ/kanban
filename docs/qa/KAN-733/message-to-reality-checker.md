@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/webhooks_scm.py` | `L10-L914` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_001.py` | `L1-L858` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-733 (`SEC-CNTWEB-001`)
 
 ## Summary of Hardening (Additive, Non-Disruptive)
@@ -31,4 +42,3 @@
 - `build-check.txt` (and `build-or-typecheck.txt`) - Raw console output of `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python -m scripts.check_no_dashes --all`.
 - `contract-sample.json` - Sample authorized and fail-closed request/response payloads.
 - `changed-files-manifest.txt` - SHA-256 manifest verified via `sha256sum -c`.
-- Note on Specialist Gate: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (`backend-architect` and `ui-designer`/`ux-architect`) before final Dual-Gate closure.

@@ -1,3 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_43_harden_ai_provider_secret_rls.down.sql` | `L1-L62` | Migration |
+| `database/migrations/sql/p6_43_harden_ai_provider_secret_rls.up.sql` | `L1-L148` | Migration |
+| `database/migrations/versions/p6_43_harden_ai_provider_secret_rls.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_43_harden_ai_provider_secret_rls_migration.py` | `L1-L88` | Test |
+| `database/tests/test_sec_dbrls_006.py` | `L1-L427` | Test |
+| `kanban/ai_config/service.py` | `L1330-L1348` | Primary Source |
+| `kanban/tests/security/test_ai_provider_kek_enforcement.py` | `L17-L26, L168-L218` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet - KAN-786 (SEC-DBRLS-006, CWE-269)
 
 ## Summary of Changes

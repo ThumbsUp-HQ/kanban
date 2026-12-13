@@ -1,10 +1,10 @@
 90797e2179d379a60f8cbbd8e059c5c6a8df52cbae0f4743fe5c67ccd8609a26  kanban/admin/principal_service.py
 9aa559f5ce67deda185b19ede5a7def367d308bab1a5bc5eced50695ff01b436  kanban/tests/api/test_sec_rbac_005.py
-14ce837c7cf3b0f7caeeac4d81692f247c8f7264d31f4b236a6adb5f7d37e078  docs/qa/KAN-708/build-check.txt
-14ce837c7cf3b0f7caeeac4d81692f247c8f7264d31f4b236a6adb5f7d37e078  docs/qa/KAN-708/build-or-typecheck.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-708/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-708/build-or-typecheck.txt
 f4226b60eac6e8caea8ae20e86f5155c421a696429f2c550406b1aa1abb0b0d1  docs/qa/KAN-708/contract-sample.json
 80e52bde6088f53e9e4195c0ffd36026cd75605fa84f5e5db3a2a8ca48044f07  docs/qa/KAN-708/git-diff.patch
-ab2a61ae90679dd6aa79ce64506263a6fb506b16c600c05971a6ae2af1a0f9dc  docs/qa/KAN-708/message-to-reality-checker.md
+2dc6c740162449e088479452c349a60da4140c29b1de9460fb648526b057f803  docs/qa/KAN-708/message-to-reality-checker.md
 12afffbb1e24857d9ec7c8125d798a183ae1048011bec9a7cfa1f04cfba6ecd9  docs/qa/KAN-708/unit-test-results.txt
 0d7015fcc84ccaa95dd9eb99acef01e2d2f47331b4ed25c64f17bc8b6fbbf086  docs/qa/KAN-708/api-specialist-review.md
 e258b042c61954344ff1baab2036c20f5cb7fba1f3ba5a713147bc2f15ee38df  docs/qa/KAN-708/ui-specialist-review.md

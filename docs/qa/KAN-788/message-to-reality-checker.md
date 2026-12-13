@@ -1,3 +1,23 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_45_harden_workspace_null_rls.down.sql` | `L1-L611` | Migration |
+| `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` | `L1-L1409` | Migration |
+| `database/migrations/versions/p6_45_harden_workspace_null_rls.py` | `L1-L28` | Migration |
+| `database/rls/context.py` | `L9-L15, L54-L61, L80-L114, L143-L161` | Primary Source |
+| `database/tests/migrations/test_p6_45_harden_workspace_null_rls_migration.py` | `L1-L63` | Test |
+| `database/tests/test_sec_dbrls_008.py` | `L1-L888` | Test |
+| `kanban/api/v1/oauth.py` | `L122-L2275` | Primary Source |
+| `kanban/auth/oidc/workload.py` | `L14-L22, L226-L257` | Primary Source |
+| `kanban/oauth/device.py` | `L11-L859` | Primary Source |
+| `kanban/security/ephemeral_mcp_tokens.py` | `L7-L536` | Primary Source |
+| `kanban/tests/security/test_ephemeral_mcp_tokens.py` | `L946-L994` | Test |
+
+---
+
 # KAN-788 Verification Proof Packet - SEC-DBRLS-008 (`CWE-863`)
 
 - **Ticket:** `KAN-788` (`[SEC-DBRLS-008][HIGH] Fail-Open app_current_workspace_id() IS NULL RLS Bypass Across 14 Tables & Empty Credential Allowlist Collapse`)

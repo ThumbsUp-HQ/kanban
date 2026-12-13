@@ -7,6 +7,6 @@ d49257b52c8a92238bd3e36e54e39a95a236254bb8f2db88e4f3209e9e8aef1e  kanban/tests/w
 b9d56e3e06d60069a2b9ba75a6a8e80b9b6a389e2a74499aa68d048c8fa2ace6  docs/qa/KAN-773/build-check.txt
 b9d56e3e06d60069a2b9ba75a6a8e80b9b6a389e2a74499aa68d048c8fa2ace6  docs/qa/KAN-773/build-or-typecheck.txt
 b2b03f54d1de3876ed12caf0d8ad6ed5a6cb0465ef09ba429abb45a634ed5679  docs/qa/KAN-773/git-diff.patch
-6a2eca3211c7227a527566f82397d7d0042bcf966167bb960078bc3e284230a7  docs/qa/KAN-773/message-to-reality-checker.md
+0b0600d637a26523d5a5e7f62ea2e91185fab315fe2d9d4f804fc0a104ef3b11  docs/qa/KAN-773/message-to-reality-checker.md
 b324343b033f2c23d9199afa54d45400483b305b07661deade073e2f63c62c19  docs/qa/KAN-773/ui-specialist-review.md
-1f0588e0400a7ed542c8f167f94a82f98e04a090ff9093395e13df9c25f4e1e3  docs/qa/KAN-773/unit-test-results.txt
+5e6a020c9bc9d16f8f91ec71dbf1cc89c8d8d90a06a78ac473ca4664cf19abca  docs/qa/KAN-773/unit-test-results.txt

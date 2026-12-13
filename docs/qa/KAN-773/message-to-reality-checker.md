@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py` | `L15-L1010` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_002.py` | `L23-L30, L37-L46, L102-L132, L690-L708` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_003.py` | `L1-L1029` | Test |
+| `kanban/workflows/attestation_gate.py` | `L13-L1347` | Primary Source |
+| `kanban/workflows/engine.py` | `L1227-L1233, L1268-L1291` | Primary Source |
+
+---
+
 # Forensic Orientation for Reality-Checker (KAN-773 / SEC-SNDBX-003)
 
 ## Summary of Hardening Changes

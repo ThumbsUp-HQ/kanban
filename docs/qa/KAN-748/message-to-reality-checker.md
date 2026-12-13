@@ -1,3 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_42_harden_outbox_rls_and_replay.down.sql` | `L1-L142` | Migration |
+| `database/migrations/sql/p6_42_harden_outbox_rls_and_replay.up.sql` | `L1-L174` | Migration |
+| `database/migrations/versions/p6_42_harden_outbox_rls_and_replay.py` | `L1-L28` | Migration |
+| `database/outbox/broker.py` | `L100-L111` | Primary Source |
+| `database/outbox/pg_broker.py` | `L14-L149` | Primary Source |
+| `database/outbox/relay.py` | `L73-L95` | Primary Source |
+| `database/outbox/valkey_broker.py` | `L6-L21, L62-L87, L92-L174, L180-L207` | Primary Source |
+| `database/tests/migrations/test_p6_42_harden_outbox_rls_and_replay_migration.py` | `L1-L86` | Test |
+| `database/tests/test_p1_18_relay_concurrency.py` | `L40-L52` | Test |
+| `database/tests/test_sec_dbrls_005.py` | `L1-L687` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet - KAN-748 (SEC-DBRLS-005, CWE-863)
 
 ## Summary of Changes

@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_41_harden_email_automerge_and_switch.down.sql` | `L1-L241` | Migration |
+| `database/migrations/sql/p6_41_harden_email_automerge_and_switch.up.sql` | `L1-L230` | Migration |
+| `database/migrations/versions/p6_41_harden_email_automerge_and_switch.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_41_harden_email_automerge_and_switch_migration.py` | `L1-L84` | Test |
+| `database/tests/test_sec_dbrls_004.py` | `L1-L573` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet - KAN-747 (SEC-DBRLS-004, CWE-287)
 
 ## Summary of Changes

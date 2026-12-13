@@ -926,7 +926,7 @@ async def test_sec_auth_003_resource_and_boundary_limits(
     )
     ucode = r_dev.json()["user_code"]
 
-    # Admin of S3B cannot approve S3A admin device code
+    # Admin of S3B cannot approve S3A admin device code (even with allowed_projects=[proj_b])
     await _bind_browser_session(api_env, other_pa, aal_level=2)
     r_wrong_pa = await api_env.client.post(
         "/api/v1/oauth/device/activate",
@@ -934,6 +934,32 @@ async def test_sec_auth_003_resource_and_boundary_limits(
     )
     assert r_wrong_pa.status_code == 403
     assert r_wrong_pa.json()["code"] == "FORBIDDEN"
+
+    r_swap_pa = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": ucode,
+            "approved": True,
+            "scopes": ["admin:read"],
+            "allowed_projects": [str(proj_b)],
+        },
+    )
+    assert r_swap_pa.status_code == 403
+    assert r_swap_pa.json()["code"] == "FORBIDDEN"
+
+    # Even a WORKSPACE_ADMIN cannot approve an S3A code while swapping allowed_projects to S3B
+    await _bind_browser_session(api_env, ws_admin, aal_level=2)
+    r_swap_ws = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": ucode,
+            "approved": True,
+            "scopes": ["admin:read"],
+            "allowed_projects": [str(proj_b)],
+        },
+    )
+    assert r_swap_ws.status_code == 403
+    assert r_swap_ws.json()["code"] == "FORBIDDEN"
 
     # Admin of S3A approves S3A admin device code without specifying allowed_projects
     await _bind_browser_session(api_env, proj_admin, aal_level=2)

@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `deploy/caddy/Caddyfile` | `L4-L24, L33-L94, L108-L145` | Primary Source |
+| `tests/deploy/test_sec_infra_003.py` | `L1-L366` | Test |
+
+---
+
 # Forensic Orientation: KAN-702 (SEC-INFRA-003 / CWE-284)
 
 ## Summary of Hardening

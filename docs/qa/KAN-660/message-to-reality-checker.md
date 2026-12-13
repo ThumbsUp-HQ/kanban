@@ -1,3 +1,20 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/e2e/auth/sec-webauth-001.spec.ts` | `L1-L168` | Test |
+| `kanban/web/src/api/client.ts` | `L285-L295, L406-L417, L425-L432` | Primary Source |
+| `kanban/web/src/app/CommandPalette.tsx` | `L16-L699` | Primary Source |
+| `kanban/web/src/app/Topbar.test.tsx` | `L460-L466, L505-L511, L537-L543` | Test |
+| `kanban/web/src/app/Topbar.tsx` | `L23-L29, L254-L288` | Primary Source |
+| `kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx` | `L2-L8, L14-L21, L25-L31, L429-L457` | Test |
+| `kanban/web/src/app/__tests__/SEC_WEBAUTH_001.test.tsx` | `L1-L340` | Test |
+| `kanban/web/src/features/auth/LoginPage.tsx` | `L21-L27, L49-L55, L91-L115` | Primary Source |
+
+---
+
 # Reality Checker Verification Packet - KAN-660 (SEC-WEBAUTH-001)
 
 Ticket: KAN-660 (`[SEC-WEBAUTH-001][HIGH] Incomplete Logout & 204/401 Cache and CSRF Teardown Causes Cross-User Cache Leakage and Passkey Auto-Login Loop`, `CWE-613`)
@@ -25,5 +42,4 @@ Branch: `fix/KAN-660-logout-cache-csrf-clear` (branched cleanly from `b1f30469`)
 - `build-check.txt`: Verbatim `pnpm --dir kanban/web typecheck`, `lint`, `check:api`, `build`, and `uv run python3 -m scripts.check_no_dashes --all` (`0` errors, `0` warnings).
 - `screenshots/`: 6 annotated Playwright screenshots (`desktop` 1440x900, `tablet` 1024x768, `mobile` 390x844) capturing both authenticated Topbar logout menu and post-logout `/login?logged_out=1` passkey-suppressed view (`6/6` E2E specs passed with zero console errors or unmatched API calls).
 - `api-specialist-review.md`: `N/A - Pure Frontend Ticket`.
-- `ui-specialist-review.md`: Pending coordinator-level native `invoke_subagent` review (`ui-designer` / `ux-architect`).
 - `changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.

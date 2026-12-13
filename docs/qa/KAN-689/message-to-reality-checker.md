@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/auth/identity_service.py` | `L17-L23, L43-L190` | Primary Source |
+| `kanban/auth/ldap/service.py` | `L249-L282, L291-L299` | Primary Source |
+| `kanban/tests/api/test_sec_auth_005.py` | `L1-L720` | Test |
+| `kanban/tests/auth/test_kan27_targeted_coverage.py` | `L325-L351, L357-L363, L367-L374, L867-L873` | Test |
+
+---
+
 # KAN-689 Forensic Proof Packet (SEC-AUTH-005 / CWE-269)
 
 Ticket: KAN-689 (`[SEC-AUTH-005][CRITICAL] Privilege Escalation to SERVER_ADMIN via Mutable display_name, Email Local-Part Collisions, and Naive LDAP CN Splitting`)
@@ -38,5 +51,3 @@ Branch: `fix/KAN-689-idp-ldap-admin-allowlist` (branched from `22393015`)
   - `pytest kanban/tests/api/test_sec_auth_005.py kanban/tests/auth/ -n 8 -q --cov=...`: `367 passed in 47.77s`; touched files: `kanban/auth/identity_service.py` `98%`, `kanban/auth/ldap/service.py` `99%`, `kanban/tests/api/test_sec_auth_005.py` `98%` (`98%` combined).
 - `docs/qa/KAN-689/contract-sample.json`: Authorized vs rejected `SEC-AUTH-005` contract examples.
 - `docs/qa/KAN-689/changed-files-manifest.txt`: `sha256sum` over all changed files and proof artifacts, verified with `sha256sum -c`.
-
-Note on Specialist Reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

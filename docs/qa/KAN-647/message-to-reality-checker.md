@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/importer/plane_db_exporter.py` | `L9-L1277` | Primary Source |
+| `kanban/tests/ops/test_sec_opsio_001.py` | `L1-L590` | Test |
+
+---
+
 # Forensic Verification Orientation: KAN-647 (`SEC-OPSIO-001`)
 
 ## Summary of Hardening

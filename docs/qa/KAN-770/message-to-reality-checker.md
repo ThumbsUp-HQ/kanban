@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/repos/signature_verifier.py` | `L12-L470` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_003.py` | `L1-L445` | Test |
+| `kanban/tests/repos/test_commit_signature_verifier.py` | `L261-L267, L282-L299, L305-L311` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-770 (`SEC-CNTWEB-003`)
 
 ## Summary of Hardening (Additive, Non-Disruptive)

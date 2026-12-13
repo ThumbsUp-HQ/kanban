@@ -6,4 +6,4 @@ cac78cbbeb2096fc84071a0341c3c009f66f2bfb2667382448555f3f12aed05e  kanban/content
 b6dca6cc4db55a68bb37796f26c7c3ef983e995a155c4150b3099ef0b10e7c56  docs/qa/KAN-686/build-check.txt
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-686/ui-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-686/api-specialist-review.md
-046255a42ea9c7353de49216210209dd7bba2ed590ca3318fd981951c847d55e  docs/qa/KAN-686/message-to-reality-checker.md
+e8bcaa87247cdaaef1e248f0cf7858d0ecd79d52574dadf7eea052162dbd59db  docs/qa/KAN-686/message-to-reality-checker.md

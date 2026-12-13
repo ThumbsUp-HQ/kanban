@@ -5,9 +5,9 @@ b7a6f9ba8cf9438fd5c309e935e4689348ba5dc2e2415535b18af887597c3efe  Makefile
 52431a2602b70a47ff09069221e1417e7be55889fcece40218a1763b56920623  kanban/tests/contracts/test_storage_and_url_contracts.py
 b20054dea709dff2d8d8bcabdceefd283b8d80770b377d08fd82424f5cf59edc  tests/deploy/test_sec_infra_009.py
 5f7eb3016d4f1639fbc9e674b4636c68ad5703f1f495f176b995b0cdde8a072a  docs/qa/KAN-698/git-diff.patch
-405c26e09db545e0e1cd3a1ba5bd05a92c6ba9c85e671640793da997cf49dcd6  docs/qa/KAN-698/unit-test-results.txt
+a6740b6f394c3b86130815d37d82098ff030c7d6131398db9227c378ab35e099  docs/qa/KAN-698/unit-test-results.txt
 26263ebcc9b0c6a3812f49069de75937bc25624fa9aee66ee102a5f5bbea8662  docs/qa/KAN-698/build-check.txt
 26263ebcc9b0c6a3812f49069de75937bc25624fa9aee66ee102a5f5bbea8662  docs/qa/KAN-698/build-or-typecheck.txt
 ba8e8a587e1b583449f003037351d6e7202ea535e6ca976472d43c607af58f68  docs/qa/KAN-698/ui-specialist-review.md
 95c72e7106a6e0e3071b35f6d9977439a453fa612f4b0af54545ab4e2fded7aa  docs/qa/KAN-698/api-specialist-review.md
-de93970bd128461c2d0a3a9654da395b6bc3f1312cd3ac54af4750330e527f76  docs/qa/KAN-698/message-to-reality-checker.md
+18951cff7c4db5e8f578ae9bdaf68e2728891c235a54418c33265601bde44066  docs/qa/KAN-698/message-to-reality-checker.md

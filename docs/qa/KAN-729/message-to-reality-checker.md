@@ -1,3 +1,21 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_42_attachment_references.down.sql` | `L1-L33` | Migration |
+| `database/migrations/sql/p6_42_attachment_references.up.sql` | `L1-L343` | Migration |
+| `database/migrations/versions/p6_42_attachment_references.py` | `L1-L28` | Migration |
+| `database/models/__init__.py` | `L9-L15, L134-L140` | Primary Source |
+| `database/models/attachments.py` | `L122-L169` | Primary Source |
+| `database/tests/migrations/test_p6_42_attachment_references_migration.py` | `L1-L24` | Test |
+| `kanban/api/v1/public_shares.py` | `L30-L707` | Primary Source |
+| `kanban/services/public_share_service.py` | `L21-L2610` | Primary Source |
+| `kanban/tests/api/test_sec_pubshr_001.py` | `L1-L856` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-729 (`SEC-PUBSHR-001`)
 
 ## Summary of Additive Fix (`CWE-400`)
@@ -22,4 +40,3 @@
 
 - Branch `fix/KAN-729-public-share-dos-bounds` is stacked cleanly on `main` (`22393015`), so `p6_42_attachment_references` sets `down_revision = "p6_41_harden_email_automerge_and_switch"`. When `@merge-ci` merges onto current `main` (which includes `p6_42_harden_outbox_rls_and_replay` from `KAN-748`), `down_revision` and `test_p6_42_attachment_references_migration.py` should be linearized cleanly onto the latest `main` head.
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` prior to ticket closure.

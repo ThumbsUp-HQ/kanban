@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/webhooks.py` | `L9-L15, L26-L32, L133-L154, L329-L336` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_008.py` | `L1-L664` | Test |
+| `kanban/tests/webhooks/test_outbound_webhook_dispatcher.py` | `L24-L33, L131-L141, L597-L613, L629-L634` | Test |
+| `kanban/webhooks/outbound_dispatcher.py` | `L7-L544` | Primary Source |
+
+---
+
 # Forensic Verification Packet - KAN-652 (SEC-CNTWEB-008)
 
 - **Ticket:** `KAN-652` (`SEC-CNTWEB-008` / `CWE-918`)

@@ -3,10 +3,10 @@
 5727f08fe03c7cb10b6044c2b42ca33b4904c1febcf6ec6ae7865e21a4a2b870  database/session.py
 c877d61e50271a0a0285a2eda7d5fd4169dd205ecd6b570bac61302546c96139  database/tests/test_sec_dbrls_011.py
 a6cff390f93e4bf2d809cb6f2be0459d632a6b9612b7a1f1ec6bbb5b2f5f48e6  docs/qa/KAN-821/api-specialist-review.md
-6e00fd3a9ff2be0450826dd199ba7d3b870bf5d7d8cb1b974645e80cfcaaf45d  docs/qa/KAN-821/build-check.txt
-d4f60f455a10110ece5bd75e19f1383aa27003e31e43b599966f3e38a01b453c  docs/qa/KAN-821/git-diff.patch
-1f08ccb6d698c855e5c1331bd773d9098d4d630c277aa79fe4db51697a0325c1  docs/qa/KAN-821/message-to-reality-checker.md
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-821/build-check.txt
+153f37a5b3b5f4161a879021285092a87fe7598d25a39524296df937d52846ab  docs/qa/KAN-821/git-diff.patch
+047d80774097f6d65f127aed99dd33b217c686b9fc60476b72e02f5aae700a10  docs/qa/KAN-821/message-to-reality-checker.md
 bc28f72d34561a1df68cd61b891d7477c82c9b487bf59d54df23efc1c9a80bec  docs/qa/KAN-821/ui-specialist-review.md
-c85127d3875b6d442358fd63ba6104f450ca7f462aa3078d12d35d83db0a0249  docs/qa/KAN-821/unit-test-results.txt
+e16aebc9d0e9879dfed7d069189bd63059054d7dde16f1386eeb6711c3c0bfca  docs/qa/KAN-821/unit-test-results.txt
 debe96a991b003a9ce6b67c78c7c41c5182554ee351ffe8e2ecfad80bbaad14a  kanban/app.py
-f1f9bccf8cc757466c69400c2a6b4558e04fd69ae146e35a291affb679883f68  kanban/tests/test_app.py
+b3fc3935c85d6c9e925a3fea19361d926d025113c4336217cb2f9a57d28efa62  kanban/tests/test_app.py

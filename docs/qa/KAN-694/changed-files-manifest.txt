@@ -4,8 +4,8 @@ c9b70a2013010fcf87eab2cad464a0b59c68486329ca4d3aa3092cb85e6c2cdf  kanban/web/src
 221c5635617c42274bca6e420947dfbbe564e7ccf415613dccd9066c064a412b  docs/qa/KAN-694/api-specialist-review.md
 74a2ecf0ed2e0603af109811602caa26a312ee59be45778f59c45cac27b057d0  docs/qa/KAN-694/build-check.txt
 8903aa639d77603319ad4b14e55f2e426deebfb58d555f73d893e86be50d4382  docs/qa/KAN-694/git-diff.patch
-425f52b06f54329df581a2ac8035b4edfb290e8db0772027ae9d2a15a0db67c0  docs/qa/KAN-694/message-to-reality-checker.md
-698c70330855739a417d9fe5b5a0e0e2e1eaaecf45071086d6c104768844c05d  docs/qa/KAN-694/unit-test-results.txt
+e4476358a94f9fc3f06c88d652735e3bf5b90c054b21ab944188ec1a151aca1a  docs/qa/KAN-694/message-to-reality-checker.md
+ec11134fb03d7ee6d92d75d37129612f5ee83fd349726eab82fa9f6ef147f165  docs/qa/KAN-694/unit-test-results.txt
 ef5a3fe59bebcde7ec2362bdd692644939318045de496ec187c9de4e900b4f37  docs/qa/KAN-694/screenshots/01-safe-svg-story-viewport-desktop.png
 e45238f5a05e2051609f395d5e228f6fc287d59e1ca96ec2a64e2b20c7d03930  docs/qa/KAN-694/screenshots/01-safe-svg-story-viewport-mobile.png
 7d9644a219734f44f9c0934c6c36989c18f20774d4081f3be8b986463ab4cb6d  docs/qa/KAN-694/screenshots/01-safe-svg-story-viewport-tablet.png

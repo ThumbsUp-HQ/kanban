@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/remote_runners.py` | `L23-L29, L52-L58, L334-L340, L407-L427, L801-L822` | Primary Source |
+| `kanban/runners/pki.py` | `L5-L544` | Primary Source |
+| `kanban/tests/api/test_sec_runnr_011.py` | `L1-L441` | Test |
+
+---
+
 # Reality Checker Verification Packet - KAN-799 (SEC-RUNNR-011)
 
 Ticket: KAN-799 (`[SEC-RUNNR-011][HIGH] Workspace Runner CA Private Key Scalar Leakage (128 of 256 Bits) in Public CA Certificate Serial Number`, `CWE-200`)

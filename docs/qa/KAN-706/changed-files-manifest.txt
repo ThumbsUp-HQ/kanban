@@ -2,11 +2,11 @@ f391731dbb9120e29b0d5e875d163a90c00c5cdcf7062990be6e6b1548ccec4c  kanban/auth/se
 57b70f1e79b58b8032d5dd0124e4efbc134be26bf04aefbabf506253dbc65fa3  kanban/security/mcp_keys.py
 17a634fc979a388dd3dbccd5540ff3b9cda75819d66567f5f280bcf4e6cd16c8  kanban/security/ephemeral_mcp_tokens.py
 ede9c3cdef1dbb483216fee0ec62f5a4200efc56ae0ada87a44510e166ac8a12  kanban/tests/api/test_sec_auth_013.py
-db73c2301449aab5d5ca0cae9583a992374ec9501d741788f919415b1518b8e1  docs/qa/KAN-706/build-check.txt
-db73c2301449aab5d5ca0cae9583a992374ec9501d741788f919415b1518b8e1  docs/qa/KAN-706/build-or-typecheck.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-706/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-706/build-or-typecheck.txt
 e993cbf90facfdc6bfa7206273ac4c9f0217441202b734037c77afbf89bf92b0  docs/qa/KAN-706/contract-sample.json
 c22dd221bd664f36f76532b7e2bc95402947a7156926ca68edceacbaaa2f4dfb  docs/qa/KAN-706/git-diff.patch
-db3a2c6c483490d8b72f12b4901c56459f148a5a4ec6673041f1f346299a112e  docs/qa/KAN-706/message-to-reality-checker.md
-3305118d2dfc831a8e11255be51c0394988023b551557ad46d4e762607516472  docs/qa/KAN-706/unit-test-results.txt
+99fddeb8940f0159a2dbf9602098a250a5cd6800d3cdd4f96a617b924b1a7444  docs/qa/KAN-706/message-to-reality-checker.md
+637350f3b742fe28a5a53361db5d9b2f4956c37d1fa1f03c93cc6a2da8423af0  docs/qa/KAN-706/unit-test-results.txt
 204308a9cf871676cc8640bc399ececc834ef7ec2295121d954bef18f4fe1322  docs/qa/KAN-706/api-specialist-review.md
 d361133ae66ef450c2c1fc33fd69f1a7954ad54c2828c1c2e953574eebf5effd  docs/qa/KAN-706/ui-specialist-review.md

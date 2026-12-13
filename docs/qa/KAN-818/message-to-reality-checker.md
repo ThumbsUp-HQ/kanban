@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/services/search.py` | `L65-L1008` | Primary Source |
+| `kanban/services/synaptic_rescorer.py` | `L19-L26, L39-L45, L311-L330, L334-L346, L393-L444` | Primary Source |
+| `kanban/tests/api/test_sec_domain_004.py` | `L1-L899` | Test |
+| `kanban/tests/services/test_synaptic_search.py` | `L211-L1290` | Test |
+
+---
+
 # KAN-818 Reality-Checker Verification Packet (SEC-DOMAIN-004)
 
 - **Ticket:** `KAN-818` (`[SEC-DOMAIN-004][HIGH] Explicit-Deny ACL Bypass (EXISTS vs BIT_OR) and Workspace Context Overwrite in Hybrid Search and Synaptic Rescoring`, `CWE-863`)
@@ -22,4 +35,3 @@
 - Search & synaptic regression suite (`test_sec_domain_004.py`, `test_search.py`, `test_synaptic_search.py`, `test_predicate_compiler_fts_hnsw.py`): `35 passed in 21.31s` (`-q -W error`, 0 warnings).
 - Branch+statement coverage (`docs/qa/KAN-818/unit-test-results.txt`): `kanban/services/search.py` `96%`, `kanban/services/synaptic_rescorer.py` `97%`, `kanban/tests/api/test_sec_domain_004.py` `100%`, combined `97%`.
 - Static gates (`docs/qa/KAN-818/build-check.txt`): `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python -m scripts.check_no_dashes --all` all exit `0`.
-- Specialist review note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

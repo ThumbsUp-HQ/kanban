@@ -40,7 +40,7 @@ db8192f98909d21f22452766dec88f40bc7d644b5a3871a8840d69f38eeff88b  mcp/surfaces/a
 40c05ff117877ad43fc7f1da75a2f3858f4cfa8cf47d920096b833e5cbfb4e2e  docs/qa/KAN-808/build-or-typecheck.txt
 edb75a95fd8ba80f976347763a6c0ff348d9cb0bae89129d00548f9ada8f1d7d  docs/qa/KAN-808/contract-sample.json
 51b16fb21288ea09a7ac4f41b9ce318f3689e537355f3b765d6bc5fd7c2ed76e  docs/qa/KAN-808/git-diff.patch
-aea765801eae923799e324eb075bc9e811c2e69a2e9145cb0cbe871564cf55b9  docs/qa/KAN-808/message-to-reality-checker.md
+3c60645df6be8afe0c588afe2479855dce4779fca53e1f1e46c5153cbc9e043a  docs/qa/KAN-808/message-to-reality-checker.md
 88e210147b62717940d5351c29654145a8c005fa9df22fa7932fe54d765e9e26  docs/qa/KAN-808/ui-specialist-review.md
 166de2b281d94e2f3f33d2ebc4628158be8d5d95c9c7d2c8978c09a0233d0940  docs/qa/KAN-808/unit-test-results.txt
 55084469dcc648982d2a4e6dd653809b854300f87659dd62efbcd9e4a774a036  mcp/cli/schema_cli.py

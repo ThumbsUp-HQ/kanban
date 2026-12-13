@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/notifications.py` | `L21-L36, L59-L65, L74-L80` | Primary Source |
+| `kanban/api/v1/subscriptions.py` | `L12-L18, L22-L28, L50-L56, L67-L73, L83-L89` | Primary Source |
+| `kanban/services/notifications.py` | `L14-L20, L51-L103, L213-L219, L248-L260, L266-L272` | Primary Source |
+| `kanban/tests/realtime/test_sec_rltime_005.py` | `L1-L551` | Test |
+
+---
+
 # KAN-795 Reality-Checker Verification Packet (SEC-RLTIME-005)
 
 - **Ticket:** `KAN-795` (`[SEC-RLTIME-005][HIGH] Missing Write-Scope Enforcement on Notifications/Subscriptions APIs and Workspace Mismatch in mark_all_read`, `CWE-863`)
@@ -22,4 +35,3 @@
 - Full notifications, subscriptions & realtime regression suite: `109 passed in 88.73s` (`-q -W error`, 0 warnings).
 - Branch+statement coverage (`docs/qa/KAN-795/unit-test-results.txt`): `kanban/api/v1/notifications.py` `100%`, `kanban/api/v1/subscriptions.py` `100%`, `kanban/services/notifications.py` `99%`, `kanban/tests/realtime/test_sec_rltime_005.py` `100%`, combined `99%`.
 - Static gates (`docs/qa/KAN-795/build-check.txt`): `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python -m scripts.check_no_dashes --all` all exit `0`.
-- Specialist review note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

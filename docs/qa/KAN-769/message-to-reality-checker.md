@@ -1,3 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/media_proxy.py` | `L3-L16, L46-L52, L58-L94, L118-L139` | Primary Source |
+| `kanban/media_proxy/client.py` | `L12-L757` | Primary Source |
+| `kanban/media_proxy/signing.py` | `L14-L284` | Primary Source |
+| `kanban/media_proxy/ssrf.py` | `L40-L60, L77-L114, L128-L136, L149-L186` | Primary Source |
+| `kanban/settings.py` | `L271-L283` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_002.py` | `L1-L613` | Test |
+| `kanban/tests/media_proxy/test_kan583_media_proxy.py` | `L443-L449, L540-L551, L652-L658` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-769 (`SEC-CNTWEB-002`)
 
 ## Summary of Hardening (Additive, Non-Disruptive)
@@ -32,4 +48,3 @@
 - `build-check.txt` (and `build-or-typecheck.txt`) - Raw console output of `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python -m scripts.check_no_dashes --all`.
 - `contract-sample.json` - Sample authorized and fail-closed responses.
 - `changed-files-manifest.txt` - SHA-256 manifest verified via `sha256sum -c`.
-- Note on Specialist Gate: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (`backend-architect` and `ui-designer`/`ux-architect`) before final Dual-Gate closure.

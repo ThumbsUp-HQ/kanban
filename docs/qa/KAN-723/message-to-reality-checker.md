@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ai_config/service.py` | `L75-L1570` | Primary Source |
+| `kanban/api/v1/admin/ai_providers.py` | `L108-L1394` | Primary Source |
+| `kanban/tests/api/test_sec_agent_009.py` | `L1-L860` | Test |
+
+---
+
 # Forensic Verification Orientation for KAN-723 (SEC-AGENT-009)
 
 ## Vulnerability Summary (CWE-200)
@@ -17,4 +29,4 @@ Updating `base_url` on a saved `AIProviderConfig` via `PATCH` in `kanban/ai_conf
 - `docs/qa/KAN-723/unit-test-results.txt`: Standalone `6/6` passed in `3.86s`, `kanban-agent validate-tool-call --help` CLI smoke check, `77/77` passed in `9.01s` across `agent/tests/` runtime & fixture non-regression suites, and `66/66` passed in `31.13s` across `kanban/tests/api/test_sec_agent_009.py`, `kanban/tests/ai_config/`, `test_ai_providers_api.py`, `test_sec_agent_001.py`, and `test_ai_provider_kek_enforcement.py` (`97%` cov on `kanban/ai_config/service.py`, `98%` cov on `kanban/api/v1/admin/ai_providers.py`, `99%` cov on `kanban/tests/api/test_sec_agent_009.py`, `98%` combined, all `-q -W error` with 0 warnings). Note: `test_workspace_project_ai_agents.py` has 2 pre-existing `b1f30469` failures (`InsufficientPrivilegeError: permission denied for function ai_provider_secret` from `p6_43` / `KAN-786`, tracked separately on `main`).
 - `docs/qa/KAN-723/build-check.txt`: All 5 static gates (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `python -m scripts.check_no_dashes --all`) passed with exit code 0.
 - `docs/qa/KAN-723/contract-sample.json`: Authorized same-origin PATCH, key-clearing cross-origin PATCH, fail-closed `PROBE_ORIGIN_MISMATCH`, and `422 INVALID_BASE_URL` SSRF rejection samples.
-- Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`. Note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
+- Visual screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`. API and UI specialist reviews are archived in `docs/qa/KAN-723/api-specialist-review.md` and `docs/qa/KAN-723/ui-specialist-review.md`.

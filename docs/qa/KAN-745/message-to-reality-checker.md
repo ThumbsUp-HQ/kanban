@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_39_mcp_api_keys_personal_rls.up.sql` | `L1-L163` | Migration |
+| `database/migrations/sql/p6_39_mcp_api_keys_personal_rls.down.sql` | `L1-L60` | Migration |
+| `database/migrations/versions/p6_39_mcp_api_keys_personal_rls.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_39_mcp_api_keys_personal_rls_migration.py` | `L1-L192` | Test |
+| `database/tests/test_sec_dbrls_002.py` | `L1-L492` | Test |
+
+---
+
 # Forensic Audit Guide for Reality-Checker: KAN-745 (`SEC-DBRLS-002`)
 
 ## Summary

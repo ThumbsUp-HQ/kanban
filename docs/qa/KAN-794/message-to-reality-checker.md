@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/realtime/hub.py` | `L587-L653, L659-L668, L811-L819, L1108-L1154` | Primary Source |
+| `kanban/realtime/replay.py` | `L14-L300` | Primary Source |
+| `kanban/realtime/rls_filter.py` | `L19-L36, L44-L58, L65-L84, L140-L244` | Primary Source |
+| `kanban/tests/realtime/test_rls_event_filter.py` | `L30-L41, L162-L183` | Test |
+| `kanban/tests/realtime/test_sec_rltime_001.py` | `L20-L26, L310-L324, L400-L413, L525-L537` | Test |
+| `kanban/tests/realtime/test_sec_rltime_004.py` | `L1-L857` | Test |
+
+---
+
 # KAN-794 Reality-Checker Verification Packet (SEC-RLTIME-004)
 
 - **Ticket:** `KAN-794` (`[SEC-RLTIME-004][HIGH] Fail-Open RLS Authorization on Object-Less Outbox Events and Unfiltered Security Event Replay`, `CWE-863`)
@@ -25,4 +40,3 @@
 - Full realtime + achievement regression suite: `pytest kanban/tests/realtime/ kanban/tests/achievements/test_metric_evaluator.py -q -W error --cov=... --cov-report=term-missing` -> `105 passed in 75.95s` (0 warnings).
 - Coverage (`--cov-report=term-missing`): `kanban/realtime/rls_filter.py` `100%`, `kanban/realtime/replay.py` `99%`, `kanban/realtime/hub.py` `97%`, `kanban/tests/realtime/test_sec_rltime_004.py` `99%`, combined `98%`.
 - Static gates (`docs/qa/KAN-794/build-check.txt`): `ruff check .`, `ruff format --check .` (3790 files), `mypy` (1583 files), `lint-imports` (2 kept, 0 broken), and `python -m scripts.check_no_dashes --all` all exit `0`.
-- Specialist review note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (`N/A - Non-UI Internal Realtime Filter` or coordinator delegation).

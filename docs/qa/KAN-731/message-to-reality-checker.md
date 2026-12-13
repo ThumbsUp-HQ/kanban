@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/workspaces.py` | `L33-L43, L49-L59, L568-L663, L898-L964, L969-L984` | Primary Source |
+| `kanban/tests/api/test_feature_toggles_kan602.py` | `L208-L221` | Test |
+| `kanban/tests/api/test_sec_domain_002.py` | `L1-L541` | Test |
+
+---
+
 # Verification Packet: KAN-731 (SEC-DOMAIN-002)
 
 ## Scope Summary
@@ -37,5 +49,3 @@ Closed `SEC-DOMAIN-002` (`CWE-863`, `A01:2021`) in `kanban/api/v1/workspaces.py`
   - `.venv/bin/python -m scripts.check_no_dashes --all`: exit 0
 
 ## Remaining Coordinator Gate Notes
-
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` (`backend-architect`/`api-tester` and `ui-designer`/`ux-architect`), as subagent invocation is not exposed in the worker toolset.

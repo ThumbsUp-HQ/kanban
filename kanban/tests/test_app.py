@@ -69,10 +69,10 @@ async def test_api_not_found_problem_json(test_settings: Settings) -> None:
         # Non-GET method on unknown API path with valid CSRF tokens
         sess_resp = await client.get("/api/v1/auth/session")
         csrf_token = sess_resp.json()["csrf_token"]
+        client.cookies.set("__Host-kb_csrf", csrf_token)
         post_resp = await client.post(
             "/api/v2/nonexistent",
             headers={"X-CSRF-Token": csrf_token},
-            cookies={"__Host-kb_csrf": csrf_token},
         )
         assert post_resp.status_code == 404
         assert post_resp.headers.get("content-type") == "application/problem+json"
@@ -142,6 +142,27 @@ async def test_openapi_and_docs_routing(test_settings: Settings) -> None:
         assert "ReDoc" in redoc_resp.text
 
 
+def _make_mock_session_factory() -> MagicMock:
+    """Create a MagicMock session factory whose async sessions return sync mock results."""
+    mock_result = MagicMock()
+    mock_result.scalar.return_value = None
+    mock_result.first.return_value = None
+    mock_result.fetchall.return_value = []
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db_session = MagicMock()
+    mock_db_session.execute = AsyncMock(return_value=mock_result)
+    mock_db_cm = MagicMock()
+    mock_db_cm.__aenter__ = AsyncMock(return_value=mock_db_session)
+    mock_db_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_session_target = MagicMock()
+    mock_session_target.engine = None
+    mock_session_target._engine = None  # noqa: SLF001
+    mock_session_target.admin_session.return_value = mock_db_cm
+    mock_session_target.system_session.return_value = mock_db_cm
+    mock_session_target.session.return_value = mock_db_cm
+    return mock_session_target
+
+
 @pytest.mark.asyncio
 async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> None:
     """Test application lifespan context and bootstrap state coverage."""
@@ -149,7 +170,7 @@ async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> N
 
     # Lifespan startup with realtime hub, owned engine, and background jobs enabled
     mock_hub = AsyncMock()
-    mock_session_target = MagicMock()
+    mock_session_target = _make_mock_session_factory()
     mock_owned_engine = AsyncMock()
     app.state.realtime_hub = mock_hub
     app.state.enable_background_jobs = True

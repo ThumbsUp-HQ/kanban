@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/e2e/editor/sec-webui-002.spec.ts` | `L1-L142` | Test |
+| `kanban/web/src/editor/media/__tests__/SEC_WEBUI_002.test.tsx` | `L1-L285` | Test |
+| `kanban/web/src/editor/media/safeSvg.ts` | `L146-L208, L329-L335, L340-L395, L422-L497` | Primary Source |
+
+---
+
 # Reality Checker Verification Packet - KAN-694 (SEC-WEBUI-002)
 
 Ticket: KAN-694 (`[SEC-WEBUI-002][HIGH] Client-side SVG use-element DAG guard bypassed by duplicate IDs and direct use-to-use chains`, `CWE-776`)
@@ -21,5 +33,4 @@ Branch: `fix/KAN-694-safe-svg-use-cycle` (branched cleanly from `e815794a`)
 - `build-check.txt`: Verbatim `typecheck`, `lint --max-warnings 0`, `check:api`, `build`, and `scripts.check_no_dashes --all` (`0` errors, `0` warnings).
 - `screenshots/`: 6 annotated Playwright screenshots across `desktop` (`1440x900`), `tablet` (`1024x768`), and `mobile` (`390x844`) verifying both valid `url(#g1)` gradient SVGs and fail-closed `SVG_USE_CYCLE` rejection of direct `<use>`-to-`<use>` cycles (`6/6` E2E specs passed).
 - `api-specialist-review.md`: `N/A - Pure Frontend Ticket`.
-- `ui-specialist-review.md`: Pending coordinator-level native `invoke_subagent` review (`ui-designer` / `ux-architect`).
 - `changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.

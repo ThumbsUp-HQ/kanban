@@ -8,6 +8,6 @@ a81c63f69deceb578ead187d575303fc18d396d2232d7200d78c473ed9851c66  kanban/tests/w
 546dfedbf31bbbf91c95d25e1645b46c5a4b5dd089ebea757cbd0960dd2f7e62  docs/qa/KAN-756/static-gates.txt
 546dfedbf31bbbf91c95d25e1645b46c5a4b5dd089ebea757cbd0960dd2f7e62  docs/qa/KAN-756/build-check.txt
 e188fe148c64d693d57529a3b461a9414ed969d9adb1dca582c5268f1885efc8  docs/qa/KAN-756/contract-sample.json
-d466fc583a9d1586af7bf4142779433a11846c9776542598dbb381287530ab47  docs/qa/KAN-756/message-to-reality-checker.md
+199fe1f2928619cd938cbaa7c9a3d01c3538de7e03ca03f854c5ba596b8f824f  docs/qa/KAN-756/message-to-reality-checker.md
 88e17fb39d9954bd9ea5170a1d55a3c395ebdaa40e71bec44b11d3d07ac072b0  docs/qa/KAN-756/api-specialist-review.md
 9a32fc3aaf56649e73d4a29e9b8220450d4bd6533ddace5913744af16386c296  docs/qa/KAN-756/ui-specialist-review.md

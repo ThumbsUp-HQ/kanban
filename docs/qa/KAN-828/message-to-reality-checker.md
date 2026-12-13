@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/reports.py` | `L41-L47, L342-L351` | Primary Source |
+| `kanban/api/v1/schemas/modules.py` | `L11-L52, L86-L92, L132-L138` | Primary Source |
+| `kanban/issues/tree_service.py` | `L35-L41, L292-L305` | Primary Source |
+| `kanban/services/issues.py` | `L1761-L1770, L1815-L1821, L1862-L1881` | Primary Source |
+| `kanban/services/modules.py` | `L20-L31, L39-L57, L184-L194, L279-L292, L387-L402` | Primary Source |
+| `kanban/tests/api/test_sec_domain_009.py` | `L1-L517` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-828 (SEC-DOMAIN-009)
 
 ## Summary
@@ -25,4 +40,3 @@ Closed `SEC-DOMAIN-009` (`CWE-862`: Missing `issue:create` Granular Permission C
   - Combined 10-file regression + branch coverage suite: `92/92 passed` (`131.21s`), `96%` total coverage (`100%` `schemas/modules.py`, `99%` `test_sec_domain_009.py`, `98%` `reports.py`, `98%` `services/modules.py`, `95%` `tree_service.py`, `95%` `services/issues.py`).
 - `build-check.txt`: All 5 static gates exit `0` (`ruff check .`, `ruff format --check .` 4014 files, `mypy` 1655 files, `lint-imports` 2 kept/0 broken, `python -m scripts.check_no_dashes --all`).
 - `contract-sample.json`: Authorized and rejected request/response payloads (`N/A - Non-UI Ticket (zero frontend component/style changes)`).
-- Note on Dual Specialist Gate: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent(TypeName="backend-architect" | "api-tester")` and `invoke_subagent(TypeName="ui-designer" | "ux-architect")` before closing KAN-828.

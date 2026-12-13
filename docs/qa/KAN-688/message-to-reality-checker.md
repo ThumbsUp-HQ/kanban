@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/security/push_protection.py` | `L62-L103, L335-L341, L547-L571, L651-L657` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_014.py` | `L1-L251` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-688 (SEC-CNTWEB-014)
 
 ## Scope and Additive Closure

@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/logging.py` | `L23-L275` | Primary Source |
+| `kanban/security/scrubber.py` | `L30-L38, L71-L77, L106-L140, L213-L235` | Primary Source |
+
+---
+
 # KAN-724 Forensic Proof Packet (SEC-PERIM-001 / CWE-532)
 
 Ticket: KAN-724 (`[SEC-PERIM-001][HIGH] Log and Outbound Scrubber Leaks via Escaped-Newline PEM Truncation, Snake-Case KV Bypass, and Asymmetric Redaction`)

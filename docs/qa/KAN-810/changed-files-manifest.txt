@@ -9,6 +9,6 @@ d86dc8c7ced0fe2d74acebc95a073a825a44a6a19d16e7f733d68a3fd21f0477  agent/tests/pr
 c79406e603fb9cc4b25c7beb81832d87b62f83170fe439d635ea4f0dd64c6df6  docs/qa/KAN-810/build-check.txt
 787bf202809631e51d32e130343f2c23ffb1ae6b962f2657feedd901c3b3e5a4  docs/qa/KAN-810/contract-sample.json
 cc201e3765bdf1e157dc97aa3a58b02453890b625fd0642ebf6fbbbe53ef8327  docs/qa/KAN-810/git-diff.patch
-6fb67514cc48b0051e4e1ecb7bc8f224b83b9a066073cb31a9eab34c5f73fc82  docs/qa/KAN-810/message-to-reality-checker.md
+36a3891b5c6a28cfb629f3bed1a06e6c27e4c245b71f1cf29b02cd7b6aa7278a  docs/qa/KAN-810/message-to-reality-checker.md
 7a1bfb73c7467377bdfbe5b736fc1d8d9eeca5250f0e9c5576e83ac9698296ef  docs/qa/KAN-810/ui-specialist-review.md
-07f19900dcb0c65e40e24f3981a303ee7a4f06daa7731de90c2cce718e460050  docs/qa/KAN-810/unit-test-results.txt
+4f9697494fb40e3c0d565ec88cdb34f1eccf14034ab2157ce0d434f7e070ff13  docs/qa/KAN-810/unit-test-results.txt

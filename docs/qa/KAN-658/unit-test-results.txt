@@ -1,36 +1,16 @@
-=== KAN-658 Security Suite (-W error, -q) ===
-....                                                                     [100%]
-4 passed in 6.71s
-=== Auth, MCP Keys, Boundary & Workload Regression + Branch Coverage Batch 1 ===
-........................................................................ [ 98%]
-.                                                                        [100%]
-73 passed in 56.32s
-=== OAuth 2.1, Session, MFA, CSRF & Validation Regression + Branch Coverage Batch 2 ===
-........................................................................ [ 58%]
-...................................................                      [100%]
-=============================== warnings summary ===============================
-kanban/tests/auth/test_csrf.py: 20 warnings
-kanban/tests/auth/test_sessions.py: 1 warning
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
+=== OAuth & Device Flow / Auth Security Batch (W=error) ===
+........................................................................ [ 40%]
+........................................................................ [ 81%]
+................................                                         [100%]
+176 passed in 170.19s (0:02:50)
+B1_EXIT=0
 
-kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
-kanban/tests/auth/test_sessions.py::test_case_9_security_logout
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-123 passed, 25 warnings in 65.93s (0:01:05)
-=== Storage Contracts Suite (local isolated PG) ===
-..........                                                               [100%]
-10 passed, 1 deselected in 3.88s
-=== Combined Branch + Statement Coverage (Touched Files) ===
-Combined 2 files
-Name                          Stmts   Miss Branch BrPart  Cover   Missing
--------------------------------------------------------------------------
-kanban/api/v1/oauth.py         1078     38    358     27    95%   774-776, 800-801, 806-807, 809-810, 1060, 1090->1095, 1093-1094, 1096-1097, 1127-1129, 1192-1198, 1328-1329, 1381->1384, 1384->1388, 1388->1391, 1448, 1512->1515, 1737-1739, 1828-1830, 1832, 1837->1836, 1846->1879, 1858-1860, 1869-1870, 1916->1919, 1996->2011, 2017->2021, 2161, 2177, 2276, 2617->2620
-kanban/security/mcp_keys.py     612      6    358     31    96%   362->376, 373, 407->534, 422->534, 464->482, 515->534, 590->593, 611, 648->668, 691->694, 694->710, 910->916, 921->936, 926, 931->923, 933->936, 950->959, 959->972, 966->972, 1001->1005, 1051->1061, 1054-1055, 1070->1098, 1080->1098, 1099->1108, 1116->1119, 1258->1263, 1261, 1268->1270, 1381->1413, 1388->1413, 1434->1436
--------------------------------------------------------------------------
-TOTAL                          1690     44    716     58    96%
+=== Combined Branch Coverage Report (Post-Edit Clean -W error Runs) ===
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+kanban/api/v1/oauth.py                       1163     44    406     35    95%   146, 188, 850-852, 876-877, 882-883, 885-886, 1135, 1165->1170, 1168-1169, 1171-1172, 1196-1198, 1261-1267, 1401-1402, 1454->1457, 1457->1461, 1461->1464, 1521, 1575->1583, 1600->1603, 1728->1736, 1842-1844, 1851->1861, 1986, 1988, 1993->1992, 2014-2016, 2025-2026, 2070, 2170->2177, 2182->2193, 2258-2265, 2274->2278, 2418, 2434, 2533, 2874->2877, 2994, 3016
+kanban/security/mcp_keys.py                   635      5    376     22    97%   384->398, 395, 429->556, 444->556, 486->504, 537->556, 612->615, 633, 670->690, 713->716, 716->732, 994->1003, 1010->1016, 1013->1011, 1093->1103, 1096-1097, 1159->1162, 1301->1306, 1304, 1311->1313, 1424->1456, 1431->1456, 1477->1479
+kanban/tests/api/test_sec_auth_004.py         211      0     12      0   100%
+kanban/tests/oauth/test_oauth_coverage.py     693      0      2      0   100%
+---------------------------------------------------------------------------------------
+TOTAL                                        2702     49    796     57    97%

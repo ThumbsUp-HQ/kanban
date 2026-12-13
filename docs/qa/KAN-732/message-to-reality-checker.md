@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/reports.py` | `L10-L803` | Primary Source |
+| `kanban/reports/__init__.py` | `L27-L33, L53-L58` | Primary Source |
+| `kanban/reports/sandbox.py` | `L1-L51, L269-L357, L369-L648` | Primary Source |
+| `kanban/tests/api/test_sec_domain_003.py` | `L1-L729` | Test |
+
+---
+
 # Verification Proof Packet: KAN-732 (SEC-DOMAIN-003)
 
 ## 1. Summary of Changes
@@ -30,6 +43,6 @@
 - `docs/qa/KAN-732/unit-test-results.txt`
 - `docs/qa/KAN-732/build-check.txt`
 - `docs/qa/KAN-732/contract-sample.json`
-- `docs/qa/KAN-732/ui-specialist-review.md` (pending coordinator-level specialist invocation note)
-- `docs/qa/KAN-732/api-specialist-review.md` (pending coordinator-level specialist invocation note)
+- `docs/qa/KAN-732/ui-specialist-review.md`
+- `docs/qa/KAN-732/api-specialist-review.md`
 - `docs/qa/KAN-732/changed-files-manifest.txt` (SHA-256 hashes verified via `sha256sum -c`)

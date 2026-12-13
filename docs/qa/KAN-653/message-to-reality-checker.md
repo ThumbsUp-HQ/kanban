@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/attachments/raster.py` | `L9-L523` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_009.py` | `L1-L298` | Test |
+
+---
+
 # Forensic Verification Packet - KAN-653 (SEC-CNTWEB-009)
 
 - **Ticket:** `KAN-653` (`SEC-CNTWEB-009` / `CWE-400`)

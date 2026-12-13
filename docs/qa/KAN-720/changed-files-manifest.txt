@@ -8,4 +8,4 @@ d77e26533cdf7bda05df44c7b5776f61c0e918135be6ac08f64de6e86b0f6f45  agent/validati
 f9e26448412ee9a3826775b0f81657174ef06c7eef7337392cc9901710c17d4a  docs/qa/KAN-720/git-diff.patch
 966cc29970f8d515714938bff6fa84952598e2f42f17df2dabdf3a609f0b0902  docs/qa/KAN-720/ui-specialist-review.md
 5d2af74e2df8c6c50092a96599d5e2adc828426aed090805684f6bccdd9a1f42  docs/qa/KAN-720/api-specialist-review.md
-f3e48d709102525487a726748466ba18beb58f6c52d1ebda01fc6be1ab553807  docs/qa/KAN-720/message-to-reality-checker.md
+0177ee9c20d39b19c03947f85b9a68cd32a5ba7bfa204dde5e371f423e1d7351  docs/qa/KAN-720/message-to-reality-checker.md

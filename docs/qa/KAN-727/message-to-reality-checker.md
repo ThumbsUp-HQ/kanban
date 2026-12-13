@@ -1,8 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/tests/security/test_sec_perim_004.py` | `L1-L266` | Test |
+| `kanban/web_static.py` | `L7-L523` | Primary Source |
+
+---
+
 # Verification Proof Packet: KAN-727 (SEC-PERIM-004)
 
 - **Ticket:** KAN-727 (`SEC-PERIM-004`, High, `CWE-59`)
 - **Branch:** `fix/KAN-727-web-static-precompressed-bounds` (cleanly branched from `2bb29ef2`)
-- **UI / API Specialist Gate Note:** `ui-specialist-review.md` and `api-specialist-review.md` require coordinator-level `invoke_subagent` on `2bb29ef2` / `main`.
 
 ## Requirement-to-Implementation Mapping
 

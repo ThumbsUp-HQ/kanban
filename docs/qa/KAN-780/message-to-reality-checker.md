@@ -1,8 +1,20 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/destructive.py` | `L13-L19, L272-L294` | Primary Source |
+| `kanban/services/destructive_lifecycle.py` | `L315-L1321` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_012.py` | `L1-L729` | Test |
+
+---
+
 # Verification Packet for KAN-780 (SEC-RBAC-012)
 
 ## Summary of Changes
 
-Closed `SEC-RBAC-012` (`CWE-367`, `A01:2021`) across [destructive_lifecycle.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/services/destructive_lifecycle.py) and [destructive.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-rbac-b551a9f1/kanban/api/v1/admin/destructive.py), branched cleanly from `e0efb1f0` onto `fix/KAN-780-destructive-lifecycle-toctou`.
+Closed `SEC-RBAC-012` (`CWE-367`, `A01:2021`) across [destructive_lifecycle.py](../../kanban/services/destructive_lifecycle.py) and [destructive.py](../../kanban/api/v1/admin/destructive.py), branched cleanly from `e0efb1f0` onto `fix/KAN-780-destructive-lifecycle-toctou`.
 
 ## Requirement-to-Proof Matrix
 
@@ -32,4 +44,3 @@ Closed `SEC-RBAC-012` (`CWE-367`, `A01:2021`) across [destructive_lifecycle.py](
 - `docs/qa/KAN-780/contract-sample.json`: Authorized happy-path and rejected Stage-2 TOCTOU / bounded `permanent_purge` contracts (`Visual browser screenshots: N/A - Non-UI Ticket`).
 - `docs/qa/KAN-780/git-diff.patch`: Clean unified diff generated via `git diff --cached e0efb1f0`.
 - `docs/qa/KAN-780/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.
-- Note on specialist reviews: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.

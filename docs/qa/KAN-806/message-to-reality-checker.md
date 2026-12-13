@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/realtime/__init__.py` | `L12-L18, L40-L46` | Primary Source |
+| `kanban/realtime/hub.py` | `L29-L1579` | Primary Source |
+| `kanban/tests/realtime/test_sec_rltime_001.py` | `L1-L875` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-806 (`SEC-RLTIME-001`)
 
 ## Summary of Additive Security Hardening
@@ -25,4 +37,3 @@
 - `docs/qa/KAN-806/contract-sample.json`: Canonical wire payloads for happy-path delivery, slow-consumer eviction (`4408`), and security revocation (`4401`).
 - `docs/qa/KAN-806/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.
 - Visual browser screenshots: `N/A - Non-UI Ticket (zero frontend component/style changes)`.
-- Specialist reviews (`api-specialist-review.md`, `ui-specialist-review.md`): Pending coordinator-level `invoke_subagent` gate prior to merge/closure.

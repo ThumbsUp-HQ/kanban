@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/auth.py` | `L237-L258, L561-L567, L856-L870` | Primary Source |
+| `mcp/scoping.py` | `L63-L914` | Primary Source |
+| `mcp/tests/agent/test_sec_mcp_002.py` | `L1-L608` | Test |
+
+---
+
 # KAN-809 (SEC-MCP-002) Verification Orientation for Reality-Checker
 
 ## Summary of Fix
@@ -24,4 +36,3 @@ Closed `SEC-MCP-002` (`CWE-863`, `A01:2021 - Broken Access Control`) additively 
    - Full MCP suite (`mcp/tests/`): 505/505 passed (`mcp/scoping.py` 98%, `mcp/auth.py` 96%).
    - Static gates (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`): all exit 0 (`docs/qa/KAN-809/build-or-typecheck.txt`).
    - Visual browser screenshots: N/A - Non-UI Ticket (zero frontend component/style changes).
-   - Note: `docs/qa/KAN-809/api-specialist-review.md` and `docs/qa/KAN-809/ui-specialist-review.md` require coordinator-level `invoke_subagent`.

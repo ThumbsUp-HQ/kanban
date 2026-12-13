@@ -1,5 +1,5 @@
 80fe1801aa8de7d70e456d6da1a764de4cc6a922d4527ac5f2e93bd817a01243  kanban/web/src/app/AppShell.tsx
-96fa333bccf209b48fcdca1040d51bda2df24bd593ea0e0f9241b8089f656f70  kanban/web/src/app/routes.tsx
+af7c8264c1362dd709c95c7911f86e1a0dccaf4e809b71dd8ebc72e0dc8de979  kanban/web/src/app/routes.tsx
 85bf725ae3c088947a97681201d71141bfc574377d8484bbb40e26e35c4334a5  kanban/web/src/features/auth/AuthContext.tsx
 344908b2e7de137213b8845612701ee2ea4a7ecbe5cd2241488bafcab069f78d  kanban/web/src/features/auth/AuthContext.test.tsx
 b50994c75e4f242168303aac3a86e6ffe92fd667e021465a8050988a0a94bba8  kanban/web/src/features/auth/useSessionGuard.ts
@@ -11,9 +11,9 @@ b50994c75e4f242168303aac3a86e6ffe92fd667e021465a8050988a0a94bba8  kanban/web/src
 482a8c4a22363ec7b87ed1a1b024f402270af66b8c764e731948361e569f017d  kanban/web/src/realtime/context.tsx
 9155e805ff62b1f1e7b0227b35c899c4854afd4cf38fa0edded4e9ecea76e587  docs/qa/KAN-661/api-specialist-review.md
 9fc386ebb53dd55fca78a19eb373fc93acf54357bbc00aefb36b9bb5bfe778df  docs/qa/KAN-661/ui-specialist-review.md
-5d2c8d45d394c2250166dbfe5ca3dbdffd714d09d87c11a62bae24313663ce1c  docs/qa/KAN-661/message-to-reality-checker.md
-a9ad2941799fdf3c5a9031a735f384721159b95bb11eafa936bba9e948172a6f  docs/qa/KAN-661/build-check.txt
-74eddd369f9a267bb97bd3bc3a67a2d9f64c493d3e3c7feafd0c2c6a743b6ab9  docs/qa/KAN-661/unit-test-results.txt
+38d5cd8b15be49ae2e2621f40d52d926d16c8e0f2c649d61b37f4c6d04e7a08d  docs/qa/KAN-661/message-to-reality-checker.md
+93020f08835111995b62415ed4a5734f9fac48a2aa3b0f560ab6a626bac54b50  docs/qa/KAN-661/build-check.txt
+2bdc9cf8bb1c777152e8c6e9da33d7c1e439b593f8d92c04eb7088154eb50399  docs/qa/KAN-661/unit-test-results.txt
 c91fc684bacaf899656e495cd7a2715155f65e00faa14a74583dd6a703509153  docs/qa/KAN-661/git-diff.patch
 f4125e348f3fd652380464a97f5acbcc775f0ab2d687a8a204db8e58df463b9d  docs/qa/KAN-661/screenshots/01-prefill-scrubbed-verify-desktop-1440x900.png
 e6b090530a0903ee8f8e6db58a99eb784f76a6ac2fd222f7b02b546904f874ac  docs/qa/KAN-661/screenshots/01-prefill-scrubbed-verify-mobile-390x844.png

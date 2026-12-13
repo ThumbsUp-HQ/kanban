@@ -119,7 +119,8 @@ async def test_case_1_positive_job_dispatch_and_result(
     assert res["stdout_b64"] == b64_out
 
 
-def test_case_2_cross_runner_result_forgery_blocked(
+@pytest.mark.asyncio
+async def test_case_2_cross_runner_result_forgery_blocked(
     hub_with_two_runners: tuple[RunnerWssHub, ConnectedRunner, ConnectedRunner],
 ) -> None:
     """Case 2: Runner 2 attempting to submit job.result for Runner 1's job is blocked."""
@@ -129,7 +130,7 @@ def test_case_2_cross_runner_result_forgery_blocked(
     # Assign job to runner_1
     runner_1.active_jobs.add(job_id)
     hub._job_to_runner[job_id] = runner_1.runner_id
-    loop = asyncio.new_event_loop()
+    loop = asyncio.get_running_loop()
     fut: asyncio.Future[dict[str, Any]] = loop.create_future()
     hub._pending_jobs[job_id] = fut
 

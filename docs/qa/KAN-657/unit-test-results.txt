@@ -1,36 +1,42 @@
-=== KAN-657 Security Suite (-W error, -q) ===
-....                                                                     [100%]
-4 passed in 3.83s
-=== Auth, Governance & Workload Regression + Branch Coverage Batch 1 ===
-........................................................................ [ 98%]
-.                                                                        [100%]
-=============================== warnings summary ===============================
-kanban/tests/auth/test_csrf.py: 20 warnings
-kanban/tests/auth/test_sessions.py: 1 warning
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
+=== Targeted Suite for KAN-657 (pytest -W error -v) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- .venv/bin/python
+rootdir: .
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 13 items
 
-kanban/tests/auth/test_sessions.py::test_case_1_positive_login_and_cookie_attributes
-kanban/tests/auth/test_sessions.py::test_case_9_security_logout
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-kanban/tests/auth/test_sessions.py::test_case_10_mfa_pending_enforcement
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-auth-f19265d0/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_authorized_happy_path_non_regression PASSED [  7%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_exploit_and_bypass_closure PASSED [ 15%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_environment_and_mode_compatibility PASSED [ 23%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_resource_and_boundary_limits PASSED [ 30%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_unified_mcp_keys_self_service_lifecycle PASSED [ 38%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_global_scope_tier_privilege_escalation_guard PASSED [ 46%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_admin_surface_and_destructive_guards PASSED [ 53%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_capability_delete_bitmask_aal2_guard PASSED [ 61%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_project_admin_governance_leak_prevention PASSED [ 69%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_unified_mcp_keys_filters_and_validation PASSED [ 76%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_governance_rbac_and_aal2_filters PASSED [ 84%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_unified_mcp_keys_edge_cases_and_governance_coverage PASSED [ 92%]
+kanban/tests/api/test_unified_mcp_keys_api.py::test_unified_mcp_keys_unit_branch_coverage PASSED [100%]
 
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-73 passed, 25 warnings in 54.23s
-=== OAuth 2.1 & Device Flow Regression + Branch Coverage Batch 2 ===
-........................................................................ [ 94%]
-....                                                                     [100%]
-76 passed in 50.96s
-=== Storage Contracts Suite (local isolated PG) ===
-..........                                                               [100%]
-10 passed, 1 deselected in 6.20s
-=== Combined Branch + Statement Coverage (Touched Files) ===
-Combined 2 files
-Name                        Stmts   Miss Branch BrPart  Cover   Missing
------------------------------------------------------------------------
-kanban/api/v1/mcp_keys.py     265      3    102      6    97%   84->86, 125->135, 174, 457->447, 460-461, 505->508, 579->605
-kanban/api/v1/oauth.py       1019     42    332     25    95%   774-776, 800-801, 806-807, 809-810, 1060, 1090->1095, 1093-1094, 1096-1097, 1127-1129, 1192-1198, 1317, 1381->1384, 1520->1534, 1554-1560, 1616-1618, 1707-1709, 1711, 1716->1715, 1725->1758, 1737-1739, 1748-1749, 1795->1798, 1875->1890, 1896->1900, 2040, 2056, 2155, 2496->2499
------------------------------------------------------------------------
-TOTAL                        1284     45    434     31    95%
+============================== 13 passed in 6.11s ==============================
+EXIT=0
+
+=== OAuth & Device Flow / Auth Security Batch (W=error) ===
+........................................................................ [ 40%]
+........................................................................ [ 81%]
+................................                                         [100%]
+176 passed in 170.19s (0:02:50)
+B1_EXIT=0
+
+=== Combined Branch Coverage Report (Post-Edit Clean -W error Runs) ===
+Name                                            Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------------
+kanban/api/v1/mcp_keys.py                         265      3    102      6    97%   84->86, 125->135, 174, 457->447, 460-461, 505->508, 579->605
+kanban/api/v1/oauth.py                           1163     44    406     35    95%   146, 188, 850-852, 876-877, 882-883, 885-886, 1135, 1165->1170, 1168-1169, 1171-1172, 1196-1198, 1261-1267, 1401-1402, 1454->1457, 1457->1461, 1461->1464, 1521, 1575->1583, 1600->1603, 1728->1736, 1842-1844, 1851->1861, 1986, 1988, 1993->1992, 2014-2016, 2025-2026, 2070, 2170->2177, 2182->2193, 2258-2265, 2274->2278, 2418, 2434, 2533, 2874->2877, 2994, 3016
+kanban/tests/api/test_sec_auth_003.py             307      0     10      1    99%   112->117
+kanban/tests/api/test_unified_mcp_keys_api.py     353      0      2      1    99%   68->73
+-------------------------------------------------------------------------------------------
+TOTAL                                            2088     47    520     43    96%

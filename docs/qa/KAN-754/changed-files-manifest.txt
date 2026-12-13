@@ -5,6 +5,6 @@ f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-75
 f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-754/build-check.txt
 f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-754/build-or-typecheck.txt
 5d36839e602d7b078e0d228ff4b6ee6ea3039575eb6768a3cce8f5664c2f6c94  docs/qa/KAN-754/git-diff.patch
-5d96ba116fc7bbb9e74e44202a3e64a0604094b4040171db5838c0fc17ee7743  docs/qa/KAN-754/message-to-reality-checker.md
+eee4216911d6131f0fda86c7cc9497edf9014d3b373260fdd4b3b31247b6c4b7  docs/qa/KAN-754/message-to-reality-checker.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-754/ui-specialist-review.md
 7055f952c26b86cabf482ca8ab7f10c367380aa8f8f6d112c1d98be6a30671e7  docs/qa/KAN-754/unit-test-results.txt

@@ -1,3 +1,20 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/remote_runner/daemon.py` | `L204-L211, L225-L233, L259-L302, L307-L343` | Primary Source |
+| `agent/tests/remote_runner/test_daemon_e2e.py` | `L274-L294, L310-L317, L341-L347` | Test |
+| `agent/tests/remote_runner/test_sec_runnr_013_daemon.py` | `L1-L413` | Test |
+| `kanban/api/v1/remote_runners.py` | `L39-L45, L724-L744, L834-L844, L850-L866, L972-L989` | Primary Source |
+| `kanban/runners/hub.py` | `L33-L691` | Primary Source |
+| `kanban/tests/api/test_sec_runnr_013.py` | `L1-L507` | Test |
+| `kanban/tests/runners/test_wss_hub.py` | `L253-L260, L273-L279, L298-L306` | Test |
+| `kanban/tests/security/test_runner_hub_frame_ownership.py` | `L98-L106, L119-L126, L130-L136, L174-L180` | Test |
+
+---
+
 # KAN-659 Reality-Checker Verification Packet (SEC-RUNNR-013)
 
 - **Ticket:** `KAN-659` (`[SEC-RUNNR-013][HIGH] Server-Side Unbounded Tool-Event Memory / Handshake Timeout DoS, Daemon PoP Signing Oracle & Reconnect Crash Loop`)
@@ -46,5 +63,3 @@
 - **Diff & Integrity:** `git-diff.patch` (diffed strictly against `fix/KAN-699-runner-ws-mtls-pop`) and `changed-files-manifest.txt` verified via `sha256sum -c`.
 
 ## Coordinator Follow-Up Required
-
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` calls (`backend-architect`/`api-tester` and `ui-designer`/`ux-architect`), which are not available in this worker toolset.

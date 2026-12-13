@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/issue_csv.py` | `L7-L770` | Primary Source |
+| `kanban/csv/aes_zip.py` | `L36-L448` | Primary Source |
+| `kanban/tests/api/test_sec_domain_006.py` | `L1-L687` | Test |
+
+---
+
 # Verification Packet for KAN-820 (SEC-DOMAIN-006)
 
 - **Branch:** `fix/KAN-820-csv-aes-zip-bounds` (branched cleanly from `b1f30469`)
@@ -30,4 +42,3 @@
   - `kanban/tests/api/test_sec_domain_006.py`: `100%`
   - Combined TOTAL: `97%`
 - **Static Gates (`build-check.txt` / `build-or-typecheck.txt`):** `ruff check .` (All checks passed), `ruff format --check .` (3968 files formatted), `mypy` (1635 source files, 0 issues), `lint-imports` (2 kept, 0 broken), `python -m scripts.check_no_dashes --all` (exit 0).
-- **Open Coordinator Items:** Specialist review files (`api-specialist-review.md`, `ui-specialist-review.md`) require coordinator-level `invoke_subagent`.

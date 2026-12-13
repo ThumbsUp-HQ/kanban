@@ -4,6 +4,6 @@
 2ff009df87f96387e0dae97b36b02efd73ee8a00879f2dd90ab812ea9b06af60  docs/qa/KAN-702/build-check.txt
 240370bbd2b5192b238600cebf2f539b1e2d4c590c1b00acef08de135a1ca2a3  docs/qa/KAN-702/build-or-typecheck.txt
 2412d9677b4b50fcec790dea6750e9bad9d213150c8c45f166704a11b7a27a39  docs/qa/KAN-702/git-diff.patch
-291bf6f5da790072c32a7a11b9a9ede717f2f9f438de5971c519b28293f60826  docs/qa/KAN-702/message-to-reality-checker.md
+5c77a9d11fbe20abad8267e0bec51bc7c4621983af84014c110b069d0c0c311a  docs/qa/KAN-702/message-to-reality-checker.md
 5f4a9d4badb215b55a0393f37bb0f80648f40b7d36bf6489a38146608221b603  docs/qa/KAN-702/ui-specialist-review.md
 049901cfa0a22cf2ca6e03a7f9254418b7b1511f4fe8b29ecabf94694d2b2330  docs/qa/KAN-702/unit-test-results.txt

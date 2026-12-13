@@ -6,6 +6,6 @@ fa639df745507e02e18414431dd93e7477d5224c7166cd9ab1d6eacdfa42cef3  database/tests
 93fb71b8429adbac613c19ed34f78af62ca4e8028881b7f0df94f40e17bfb969  docs/qa/KAN-745/api-specialist-review.md
 d260be9ea982ae3b83f51b5997b501720a74ab6ac73185c78a1cd07d77137b24  docs/qa/KAN-745/build-check.txt
 2598c78573a3efa9d30780a403ca2b1d69c907820c777e015455a72d1622f985  docs/qa/KAN-745/git-diff.patch
-61e9f795395730e28254a633e5d4a24ca49a56c6d399a163c3cd50e93fd27496  docs/qa/KAN-745/message-to-reality-checker.md
+a05c3d6a954949db4993a1ff4edada2922a1c2c445c977f8447fb85bda966878  docs/qa/KAN-745/message-to-reality-checker.md
 0b6a938474c700dad1d6e93bcb7d3fcfbd46ddcf8cfd7dc7ba6209fde5d190cd  docs/qa/KAN-745/ui-specialist-review.md
-b8ec0d36d2b3591ad4d8eb45ba3e2b31c759c29ce7358c227082a1d3a2f67e20  docs/qa/KAN-745/unit-test-results.txt
+a095bcfebf95d625383f3b5eed2de115e94135587b45c6911e7153cf5ce59b34  docs/qa/KAN-745/unit-test-results.txt

@@ -4,6 +4,6 @@ e6010450870c31becd5dd19ded9259f57f1806f54c85a565ce62b4e6809f94f5  kanban/api/v1/
 87b2a85608bcaa64c291c7c80a7e5388595b3bdfef99ed83de296c66d5791f1d  docs/qa/KAN-799/api-specialist-review.md
 74c33dd08ae08bb71cd7c4769ec8b89770fbf083769d7b716a27149df1c9d7e5  docs/qa/KAN-799/build-check.txt
 85c5cdd69b70e4403d755cb77a9f14001789d47e301700482a1afbd1ab7412cc  docs/qa/KAN-799/git-diff.patch
-91dfff5e398c971c8bce852b5f13b0faf54ad2edbd3c337f5c12732a085dc7ca  docs/qa/KAN-799/message-to-reality-checker.md
+64e5a9231f7d32ec412aa52b98253d5a613f084c699505b58a1ffb105a07c10e  docs/qa/KAN-799/message-to-reality-checker.md
 2ca6a73cadaffd73c1bb86f01b3fc387bf2f6da06f651e5b1edfb6098403dd5e  docs/qa/KAN-799/ui-specialist-review.md
 6caf12b527df8ce573f9496a000b1a8ab365a39c8a173aa862f9753bd1ef555a  docs/qa/KAN-799/unit-test-results.txt

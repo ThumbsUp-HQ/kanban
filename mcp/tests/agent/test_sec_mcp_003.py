@@ -16,7 +16,7 @@ import base64
 import json
 import time
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -43,6 +43,24 @@ _PUBLIC_ENV_KEYS = (
     "KB_PUBLIC_BASE_URL",
     "KANBAN_PUBLIC_BASE_URL",
 )
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+_CREATED_INTERNAL_CLIENTS: list[KanbanApiClient] = []
+
+
+@pytest.fixture(autouse=True)
+async def _cleanup_internal_clients() -> AsyncIterator[None]:
+    """Deterministically close KanbanApiClient instances created during each test."""
+    _CREATED_INTERNAL_CLIENTS.clear()
+    try:
+        yield
+    finally:
+        while _CREATED_INTERNAL_CLIENTS:
+            client = _CREATED_INTERNAL_CLIENTS.pop()
+            await client.aclose()
 
 
 @pytest.fixture(autouse=True)
@@ -176,6 +194,7 @@ def _build_mcp_test_app(
         eff_settings,
         transport=httpx.MockTransport(_transport_handler),
     )
+    _CREATED_INTERNAL_CLIENTS.append(internal_client)
 
     inner_settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
     kwargs: dict[str, Any] = {"settings": inner_settings, "kanban_app": None}

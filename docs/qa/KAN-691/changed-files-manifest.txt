@@ -10,6 +10,6 @@ f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-69
 f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-691/build-or-typecheck.txt
 7120d391032c1f39b716bc07b439b64974a6cfb9704cccd10fef5a17a4d40e92  docs/qa/KAN-691/contract-sample.json
 54cef7f9bfd2d254bf7287f5a65add343eda34b5d6b467b11a8aeb1d1154aadf  docs/qa/KAN-691/git-diff.patch
-38bba13da34cdddd31ec1abb3dc8300ae8240df40048cda94a696a019a0a57c7  docs/qa/KAN-691/message-to-reality-checker.md
+0fca3383933aa8d32c42c66da2fa9e3cce32545fbaefa61e1e9f50038aa0af43  docs/qa/KAN-691/message-to-reality-checker.md
 fe32ae81337cc4765e184549a8d1a89a229b40a08f1d826ab159feab059ce25b  docs/qa/KAN-691/ui-specialist-review.md
 1baa69faa6bf6bb30ccc47161d14581ce98ddcc74097bf070ec5d7f6636953f8  docs/qa/KAN-691/unit-test-results.txt

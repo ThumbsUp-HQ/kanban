@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/user_settings.py` | `L28-L34, L739-L838` | Primary Source |
+| `kanban/tests/api/test_agent_onboarding_preferences.py` | `L588-L594` | Test |
+| `kanban/tests/api/test_sec_domain_005.py` | `L1-L272` | Test |
+
+---
+
 # Forensic Verification Orientation: KAN-819 (`SEC-DOMAIN-005`)
 
 ## Summary of Hardening
@@ -20,5 +32,4 @@
 ## Verification Results
 - **Test Execution (`docs/qa/KAN-819/unit-test-results.txt`)**: `76 passed in 91.63s` (`0` warnings, `TESTS_EXIT=0`) across `test_sec_domain_005.py`, `test_sec_domain_001.py`, `test_user_personal_settings.py`, `test_agent_onboarding_preferences.py`, `test_user_avatar_fallback.py`, `test_user_project_order.py`, `test_workspaces_api.py`, `test_achievements_api.py`, `test_workspace_admin_project_rbac.py`, and `test_storage_and_url_contracts.py`. Branch+statement coverage: `kanban/api/v1/user_settings.py` **97%**, `kanban/tests/api/test_sec_domain_005.py` **100%**, combined **97%**.
 - **Static Gates (`docs/qa/KAN-819/build-check.txt`)**: `ruff check .`, `ruff format --check .` (3928 files), `mypy` (1630 files, 0 errors), `lint-imports` (2 kept, 0 broken), and `python -m scripts.check_no_dashes --all` all exited `0` (`STATIC_GATES_EXIT=0`).
-- **Dual Specialist Reviews (`api-specialist-review.md` / `ui-specialist-review.md`)**: Requires coordinator-level `invoke_subagent`.
 - **Visual Screenshots**: `N/A - Non-UI Ticket (zero frontend component/style changes)`.

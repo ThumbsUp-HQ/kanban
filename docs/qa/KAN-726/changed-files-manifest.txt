@@ -6,4 +6,4 @@ f4ff9d9727720023316b826b03a465985a02627dc8f5540a8967ab31365ab9ec  docs/qa/KAN-72
 8cf154bf442c0ec4ee2ac7470e43aa77dc7bdf6a11a26d56f30637d75554441f  docs/qa/KAN-726/build-or-typecheck.txt
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-726/ui-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-726/api-specialist-review.md
-d3011d3a5ec24df6eccc9fdaba0643c57395741da5ab485a3c5fc6b3f40b1911  docs/qa/KAN-726/message-to-reality-checker.md
+50a12c7cfe721f6b2c4aeee80ac4c26944df4200d74dc5d19668009428f93f7a  docs/qa/KAN-726/message-to-reality-checker.md

@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/providers/circuit_breaker.py` | `L6-L318` | Primary Source |
+| `agent/providers/router.py` | `L275-L525` | Primary Source |
+| `agent/tests/test_sec_agent_005.py` | `L1-L518` | Test |
+
+---
+
 # Verification Orientation for reality-checker - KAN-719 (SEC-AGENT-005)
 
 ## Summary of Hardening Changes

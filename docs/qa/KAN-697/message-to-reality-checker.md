@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `Makefile` | `L50-L65` | Primary Source |
+| `deploy/compose/docker-compose.yml` | `L77-L325` | Primary Source |
+| `deploy/compose/init-db-roles.sh` | `L1-L65` | Primary Source |
+| `docker-compose.yml` | `L57-L320` | Primary Source |
+| `tests/deploy/test_sec_infra_008.py` | `L1-L246` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-697 (SEC-INFRA-008)
 
 ## Summary of Remediation

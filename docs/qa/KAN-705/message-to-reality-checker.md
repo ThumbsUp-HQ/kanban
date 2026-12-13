@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/oauth.py` | `L77-L92, L1207-L1224, L1839-L1846` | Primary Source |
+| `kanban/security/mcp_keys.py` | `L87-L114, L898-L906, L939-L951, L1041-L1049, L1103-L1113` | Primary Source |
+| `kanban/tests/api/test_sec_auth_012.py` | `L1-L660` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet: KAN-705 (SEC-AUTH-012)
 
 - **Ticket:** `KAN-705` (`[SEC-AUTH-012][HIGH] Silent ValueError Suppression Widens Project-Scoped OAuth/Workload Tokens to Workspace-Wide Access`, CWE-755)
@@ -37,4 +49,4 @@
   - `mypy`: `Success: no issues found in 1585 source files`
   - `lint-imports`: `Contracts: 2 kept, 0 broken`
   - `python -m scripts.check_no_dashes --all`: `EXIT_CODE=0`
-- **Visual / UI & Specialist Reviews:** `N/A - Non-UI Ticket (zero frontend component/style changes)`; `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
+- **Visual / UI:** `N/A - Non-UI Ticket (zero frontend component/style changes)`.

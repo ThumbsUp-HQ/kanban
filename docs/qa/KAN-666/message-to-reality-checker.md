@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/pyproject.toml` | `L35-L41` | Primary Source |
+| `agent/runners/cli_pipe.py` | `L7-L838` | Primary Source |
+| `agent/runners/seccomp_cli.kafel` | `L1-L70` | Primary Source |
+| `agent/tests/test_sec_runnr_001.py` | `L1-L865` | Test |
+
+---
+
 # Forensic Proof Packet: KAN-666 (SEC-RUNNR-001)
 
 ## Vulnerability Summary & Remediation Mapping

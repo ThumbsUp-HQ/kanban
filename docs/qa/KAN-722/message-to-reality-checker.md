@@ -1,3 +1,19 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/harnesses/remote_runner.py` | `L12-L18, L91-L113, L117-L124` | Primary Source |
+| `agent/tests/harnesses/test_remote_runner_harness.py` | `L160-L166, L309-L321` | Test |
+| `agent/tests/test_sec_agent_008.py` | `L1-L268` | Test |
+| `kanban/agents/cli_policy.py` | `L18-L217` | Primary Source |
+| `kanban/agents/schemas.py` | `L93-L123, L133-L151, L192-L199` | Primary Source |
+| `kanban/agents/service.py` | `L81-L96, L103-L115, L249-L255, L325-L335` | Primary Source |
+| `kanban/tests/api/test_sec_agent_008.py` | `L1-L305` | Test |
+
+---
+
 # Forensic Verification Orientation for KAN-722 (SEC-AGENT-008)
 
 ## Vulnerability Summary (CWE-88)

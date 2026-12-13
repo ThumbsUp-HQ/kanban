@@ -1,4 +1,4 @@
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-cntweb-4bcaca49/kanban/web
+ RUN  v5.1.0 kanban/web
       Coverage enabled with v8
    Start at 16:27:12
    Duration 902ms

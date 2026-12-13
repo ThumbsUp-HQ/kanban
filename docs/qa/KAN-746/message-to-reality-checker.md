@@ -1,3 +1,32 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/bootstrap/roles.sql` | `L6-L26` | Primary Source |
+| `database/migrations/sql/p6_40_harden_security_definer_rpcs.down.sql` | `L1-L646` | Migration |
+| `database/migrations/sql/p6_40_harden_security_definer_rpcs.up.sql` | `L1-L1017` | Migration |
+| `database/migrations/versions/p6_40_harden_security_definer_rpcs.py` | `L1-L28` | Migration |
+| `database/outbox/relay.py` | `L73-L95, L248-L254` | Primary Source |
+| `database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py` | `L1-L77` | Test |
+| `database/tests/test_sec_dbrls_003.py` | `L1-L745` | Test |
+| `kanban/api/v1/oauth.py` | `L36-L3017` | Primary Source |
+| `kanban/api/v1/remote_runners.py` | `L7-L1019` | Primary Source |
+| `kanban/api/v1/user_settings.py` | `L14-L1462` | Primary Source |
+| `kanban/api/v1/workspaces.py` | `L19-L1326` | Primary Source |
+| `kanban/auth/local/service.py` | `L120-L153, L199-L205` | Primary Source |
+| `kanban/auth/mfa/policy.py` | `L5-L24, L143-L160, L276-L303, L363-L379, L410-L417` | Primary Source |
+| `kanban/issues/lease_sweeper.py` | `L69-L95` | Primary Source |
+| `kanban/tests/api/test_entity_icons.py` | `L718-L745` | Test |
+| `kanban/tests/api/test_workspaces_api.py` | `L384-L1291` | Test |
+| `kanban/tests/auth/test_local_login.py` | `L784-L800` | Test |
+| `kanban/tests/issues/test_issue_leases_and_fencing.py` | `L37-L43, L124-L139, L218-L238, L505-L606` | Test |
+| `kanban/tests/runners/test_pki_and_enrollment.py` | `L26-L32, L543-L601` | Test |
+| `kanban/tests/webhooks/test_outbound_webhook_dispatcher.py` | `L7-L691` | Test |
+
+---
+
 # Verification Proof Packet - KAN-746 (SEC-DBRLS-003)
 
 Ticket: KAN-746 ([SEC-DBRLS-003][HIGH] Unchecked SECURITY DEFINER RPCs Owned by kanban_migrator (BYPASSRLS) & kb_auth_owner Enable Privilege Escalation and Secret Theft)

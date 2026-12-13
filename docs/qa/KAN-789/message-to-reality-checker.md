@@ -1,3 +1,24 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/scaffold.py` | `L42-L84` | Migration |
+| `database/migrations/sql/p6_46_harden_tenant_rls_membership.down.sql` | `L1-L154` | Migration |
+| `database/migrations/sql/p6_46_harden_tenant_rls_membership.up.sql` | `L1-L562` | Migration |
+| `database/migrations/versions/p6_46_harden_tenant_rls_membership.py` | `L1-L28` | Migration |
+| `database/tests/migrations/test_p6_46_harden_tenant_rls_membership_migration.py` | `L1-L69` | Test |
+| `database/tests/test_sec_dbrls_009.py` | `L1-L705` | Test |
+| `kanban/api/deps.py` | `L8-L14, L217-L255, L298-L348` | Primary Source |
+| `kanban/api/v1/agent_definitions.py` | `L5-L11, L18-L37, L137-L142, L154-L160` | Primary Source |
+| `kanban/auth/sessions/resolver.py` | `L23-L30, L37-L93, L199-L204, L217-L228` | Primary Source |
+| `kanban/tests/api/test_global_and_scoped_resolution.py` | `L461-L473` | Test |
+| `kanban/tests/api/test_sec_dbrls_009_api.py` | `L1-L338` | Test |
+| `kanban/webhooks/outbound_dispatcher.py` | `L18-L24, L424-L487` | Primary Source |
+
+---
+
 # KAN-789 Verification Proof Packet - SEC-DBRLS-009 (`CWE-639`)
 
 - **Ticket:** `KAN-789` (`[SEC-DBRLS-009][HIGH] Workspace-Only RLS Policies & Unchecked project_id IS NULL Webhooks Allow Cross-Tenant Read/Write via X-KB-Scope-Workspace`)

@@ -1,3 +1,27 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/issue_archive.py` | `L5-L18, L33-L42, L48-L60, L64-L93` | Primary Source |
+| `kanban/api/v1/issue_delete.py` | `L16-L22, L71-L90, L131-L142` | Primary Source |
+| `kanban/api/v1/issue_move.py` | `L5-L19, L29-L54` | Primary Source |
+| `kanban/api/v1/issue_workpad.py` | `L15-L21, L38-L44, L87-L112` | Primary Source |
+| `kanban/api/v1/issues.py` | `L16-L22, L216-L236` | Primary Source |
+| `kanban/api/v1/schemas/issue_move.py` | `L35-L44` | Primary Source |
+| `kanban/api/v1/schemas/issues.py` | `L210-L219` | Primary Source |
+| `kanban/issues/lease_service.py` | `L8-L19, L29-L56, L95-L116, L174-L180, L225-L245` | Primary Source |
+| `kanban/issues/workpad_service.py` | `L13-L19, L86-L92, L98-L104` | Primary Source |
+| `kanban/services/issue_archive.py` | `L11-L17, L34-L41, L58-L64, L132-L145, L160-L166` | Primary Source |
+| `kanban/services/issue_delete.py` | `L28-L34, L195-L202, L227-L233, L381-L388, L395-L401` | Primary Source |
+| `kanban/services/issue_move.py` | `L11-L17, L271-L284, L304-L311` | Primary Source |
+| `kanban/tests/api/test_sec_domain_007.py` | `L1-L683` | Test |
+| `kanban/tests/issues/test_issue_leases_and_fencing.py` | `L124-L139, L218-L238` | Test |
+| `kanban/workflows/async_gate.py` | `L1180-L1186` | Primary Source |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-826 (SEC-DOMAIN-007)
 
 ## Summary
@@ -28,4 +52,3 @@ Closed `SEC-DOMAIN-007` (`CWE-362`: Agent Lease Fencing Bypassed Across REST Iss
   - Combined 14-file regression + branch coverage run: `103/103 passed` (`142.97s`), `97%` combined coverage (`100%` on `issue_archive.py`, `issue_delete.py`, `issue_move.py`, `schemas/issue_move.py`, `test_sec_domain_007.py`; `99%` on `schemas/issues.py`; `98%` on `issue_workpad.py`; `97%` on `lease_service.py`, `workpad_service.py`, `services/issue_archive.py`; `96%` on `api/v1/issues.py`; `95%` on `services/issue_delete.py`, `services/issue_move.py`).
 - `build-check.txt`: All 5 static gates exit `0` (`ruff check .`, `ruff format --check .` 3983 files, `mypy` 1642 files, `lint-imports` 2 kept/0 broken, `python -m scripts.check_no_dashes --all`).
 - `contract-sample.json`: Authorized and rejected request/response contract payloads (`N/A - Non-UI Ticket (zero frontend component/style changes)`).
-- Note on Dual Specialist Gate: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent(TypeName="backend-architect" | "api-tester")` and `invoke_subagent(TypeName="ui-designer" | "ux-architect")` before closing KAN-826.

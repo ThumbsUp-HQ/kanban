@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/auth/identity_service.py` | `L534-L541` | Primary Source |
+| `kanban/auth/oidc/flow.py` | `L65-L94, L664-L672, L752-L762, L778-L795` | Primary Source |
+| `kanban/tests/api/test_sec_auth_011.py` | `L1-L796` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet: KAN-704 (SEC-AUTH-011)
 
 - **Ticket:** `KAN-704` (`[SEC-AUTH-011][HIGH] Unverified GitHub Emails Forced to email_verified=True and String 'false' Coerced to True in OIDC/OAuth2 Callback`, CWE-287)

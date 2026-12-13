@@ -1,3 +1,23 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/src/app/AppShell.tsx` | `L235-L242` | Primary Source |
+| `kanban/web/src/app/routes.tsx` | `L2452-L2488, L2686-L2704` | Primary Source |
+| `kanban/web/src/features/auth/AuthContext.test.tsx` | `L27-L34` | Test |
+| `kanban/web/src/features/auth/AuthContext.tsx` | `L52-L58` | Primary Source |
+| `kanban/web/src/features/auth/useSessionGuard.test.tsx` | `L37-L63` | Test |
+| `kanban/web/src/features/auth/useSessionGuard.ts` | `L41-L361` | Primary Source |
+| `kanban/web/src/features/oauth/DeviceActivatePage.css` | `L277-L347` | Primary Source |
+| `kanban/web/src/features/oauth/DeviceActivatePage.tsx` | `L2-L507` | Primary Source |
+| `kanban/web/src/features/oauth/__tests__/DeviceActivatePage.test.tsx` | `L65-L656` | Test |
+| `kanban/web/src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx` | `L1-L458` | Test |
+| `kanban/web/src/realtime/context.tsx` | `L47-L54` | Primary Source |
+
+---
+
 # Reality-Checker Forensic Orientation - KAN-661 (`SEC-WEBAUTH-002`)
 
 **Ticket:** `KAN-661` (`[SEC-WEBAUTH-002][HIGH] RFC 8628 Device Activation Pre-Selects All Scopes/Projects, Retains user_code in URL History, and Lacks /oauth/device Guard Parity`)

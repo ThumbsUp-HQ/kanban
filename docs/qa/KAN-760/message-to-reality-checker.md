@@ -1,3 +1,20 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/budget.py` | `L153-L200` | Primary Source |
+| `agent/harnesses/in_app_sdk.py` | `L2436-L2457` | Primary Source |
+| `agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py` | `L655-L669` | Test |
+| `agent/tests/harnesses/test_in_app_sdk.py` | `L156-L163, L326-L336` | Test |
+| `agent/tests/harnesses/test_in_app_sdk_loop.py` | `L246-L253` | Test |
+| `agent/validation/service.py` | `L683-L702` | Primary Source |
+| `kanban/api/v1/sticky_promo_ai.py` | `L5-L28, L40-L187, L365-L411` | Primary Source |
+| `kanban/tests/api/test_sec_agent_011.py` | `L1-L886` | Test |
+
+---
+
 # Verification Packet - KAN-760 (SEC-AGENT-011)
 
 ## Scope & Branch Lineage
@@ -39,6 +56,3 @@
     - `agent/harnesses/in_app_sdk.py`: `97%` (`1121` Stmts, `10` Miss, `396` Branch, `36` BrPart)
     - `kanban/tests/api/test_sec_agent_011.py`: `99%` (`314` Stmts, `1` Miss, `14` Branch, `2` BrPart)
     - Total: `98%` (`2139` Stmts, `17` Miss, `608` Branch, `48` BrPart)
-
-## Specialist Gate Note
-- `docs/qa/KAN-760/api-specialist-review.md` and `docs/qa/KAN-760/ui-specialist-review.md` require coordinator-level `invoke_subagent` calls (not available to swarm workers) and remain to be generated at the coordinator QA gate.

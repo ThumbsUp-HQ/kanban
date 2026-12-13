@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/services/mentions.py` | `L8-L425` | Primary Source |
+| `kanban/tests/realtime/test_sec_rltime_008.py` | `L1-L518` | Test |
+| `kanban/tests/services/test_mentions.py` | `L14-L20, L94-L105` | Test |
+
+---
+
 # Reality-Checker Forensic Orientation: KAN-646 (SEC-RLTIME-008)
 
 ## Summary of Additive Security Hardening (`CWE-200`)
@@ -17,4 +29,3 @@
 - `build-check.txt` / `build-or-typecheck.txt`: Raw outputs of `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python -m scripts.check_no_dashes --all` (all exit 0).
 - `contract-sample.json`: Canonical authorized vs. probed/blocked contract examples. Screenshots: N/A - Non-UI Ticket.
 - `changed-files-manifest.txt`: SHA-256 integrity manifest verified via `sha256sum -c`.
-- Note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` before final ticket closure.

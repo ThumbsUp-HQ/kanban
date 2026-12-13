@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/logging.py` | `L23-L275` | Primary Source |
+| `kanban/security/scrubber.py` | `L30-L626` | Primary Source |
+| `kanban/tests/security/test_sec_perim_006.py` | `L1-L159` | Test |
+
+---
+
 # Verification Proof Packet: KAN-754 (SEC-PERIM-006)
 
 - **Ticket:** KAN-754 (`SEC-PERIM-006`, High, `CWE-1333`)

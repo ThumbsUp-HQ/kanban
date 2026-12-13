@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/ai_providers.py` | `L20-L26, L35-L41, L217-L262, L831-L840` | Primary Source |
+| `kanban/api/v1/agent_definitions.py` | `L26-L42, L185-L197` | Primary Source |
+| `kanban/tests/agents/test_agent_definitions_api.py` | `L41-L2010` | Test |
+| `kanban/tests/api/test_agent_definitions.py` | `L56-L63` | Test |
+| `kanban/tests/api/test_ai_providers_commit_sync.py` | `L75-L81` | Test |
+| `kanban/tests/api/test_sec_agent_010.py` | `L1-L670` | Test |
+
+---
+
 # Verification Packet - KAN-759 (SEC-AGENT-010)
 
 ## Scope & Branch Lineage
@@ -42,6 +57,3 @@
     - `kanban/tests/api/test_sec_agent_010.py`: `99%` (`214` Stmts, `1` Miss, `10` Branch, `1` BrPart)
     - Total across measured files: `98%`
   - `kanban/tests/agents/test_agent_definitions_api.py` (`-k` excluding 3 `test_kan557_*` cases that hit pre-existing `b1f30469` `ai_provider_secret` PostgreSQL RPC privilege bug fixed separately on `main` in `#381`, `-q -W error`): `31 passed, 3 deselected in 13.40s`.
-
-## Specialist Gate Note
-- `docs/qa/KAN-759/api-specialist-review.md` and `docs/qa/KAN-759/ui-specialist-review.md` require coordinator-level `invoke_subagent` calls (not available to swarm workers) and remain to be generated at the coordinator QA gate.

@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/content/html_to_gfm.py` | `L618-L641, L756-L766, L774-L780, L787-L794, L832-L838` | Primary Source |
+| `kanban/content/normalize.py` | `L19-L25, L220-L227, L320-L327` | Primary Source |
+| `kanban/tests/content/test_sec_cntweb_012.py` | `L1-L177` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-686 (SEC-CNTWEB-012)
 
 ## Scope and Additive Closure

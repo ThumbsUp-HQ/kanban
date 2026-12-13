@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/webhooks_scm.py` | `L12-L18, L122-L239, L294-L359, L913-L966, L972-L983` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_001.py` | `L682-L709` | Test |
+| `kanban/tests/api/test_sec_cntweb_004.py` | `L1-L625` | Test |
+| `kanban/tests/webhooks/test_inbound_scm_webhooks.py` | `L319-L333, L526-L532, L547-L554, L593-L606` | Test |
+
+---
+
 # Message to Reality-Checker - KAN-830 (SEC-CNTWEB-004)
 
 ## Scope and Additive Closure
@@ -20,4 +33,4 @@
 - `unit-test-results.txt` - Verbatim `coverage run --branch -m pytest -q -W error` across `kanban/tests/api/test_sec_cntweb_004.py`, `test_sec_cntweb_001.py`, `test_inbound_scm_webhooks.py`, and `kanban/tests/content/` (`266 passed`, `97%` `webhooks_scm.py`, `100%` `test_sec_cntweb_004.py`, `98%` combined).
 - `build-check.txt` - Verbatim outputs of `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `python3 -m scripts.check_no_dashes --all`.
 - `contract-sample.json` - Sample authorized webhook request/response and rejected error/dedup responses.
-- `changed-files-manifest.txt` - SHA-256 manifest verified via `sha256sum -c` (note: `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`).
+- `changed-files-manifest.txt` - SHA-256 manifest verified via `sha256sum -c`.

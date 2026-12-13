@@ -9,6 +9,6 @@ ca69501c2f3e187035e4f5bfe65fe36d1ef9d3e773590643727492f653b4e919  docs/qa/KAN-64
 cedb4e905b3905fafe215a84e4999605f9a45be82e8536e98e1190fd6570f698  docs/qa/KAN-649/build-check.txt
 cedb4e905b3905fafe215a84e4999605f9a45be82e8536e98e1190fd6570f698  docs/qa/KAN-649/build-or-typecheck.txt
 9e148a69a1d640ee30485866ebdda2fcc9b039adcf109096e82ca771261f5f09  docs/qa/KAN-649/git-diff.patch
-034f7436f7684b7b5b9539e9661fddb3c73f7a24a38c7673a6f20242f8023483  docs/qa/KAN-649/message-to-reality-checker.md
+02f98e3d8cacca55707a7349551c1199343575f47bd323ca39ef8b52a0116681  docs/qa/KAN-649/message-to-reality-checker.md
 9af5efb3d73e43cac399ce3c1b3772f60f173f09248984b095ff3c20c5fe2eab  docs/qa/KAN-649/ui-specialist-review.md
-ee250a1950aa9aaf183cc3ab40ab5b1a6ee74ff4564552942b99ae32e7db5200  docs/qa/KAN-649/unit-test-results.txt
+e1508b0daadef2fc8001674e24896c8572391c6a1ce0595a15163e96b49c8db9  docs/qa/KAN-649/unit-test-results.txt

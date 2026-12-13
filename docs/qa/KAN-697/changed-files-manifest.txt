@@ -4,9 +4,9 @@ a3b68db68fab8c5d08a90d75f103ecef0a372859da499213efb1037be31d8353  docker-compose
 b7a6f9ba8cf9438fd5c309e935e4689348ba5dc2e2415535b18af887597c3efe  Makefile
 a03d4f7cb59c5f783efc5b7cffe5ac8b0a2b52ca140c046a18ba357d0a822d74  tests/deploy/test_sec_infra_008.py
 298b14932b5c33bf4bf1421c6ad0e230ad106bad60fef471e28f0016c2ba8efe  docs/qa/KAN-697/git-diff.patch
-c799472f43518d60ffb65e39213cfd8a7c6b79ee238327706e9d2c7526d29c18  docs/qa/KAN-697/unit-test-results.txt
+4320a156b11cc0b3d79b5a5a1c9ed17f1f0a91aeecd88a3e84a2c4ed63bc4be8  docs/qa/KAN-697/unit-test-results.txt
 c218c5a22e1c9f0a0e5624caae4f8a73566b509e38e20e5fa25ef85eee373738  docs/qa/KAN-697/build-check.txt
 c218c5a22e1c9f0a0e5624caae4f8a73566b509e38e20e5fa25ef85eee373738  docs/qa/KAN-697/build-or-typecheck.txt
 389d81a81ed6eab285d007f66bf63b1f256440a35d3beb917facad26593eb7b8  docs/qa/KAN-697/ui-specialist-review.md
 9cd4b97cf66f0115630ba349d6e623485aaf66d214f54323812c7c5f66886520  docs/qa/KAN-697/api-specialist-review.md
-14f8df6f3c77d8df6da523aec8b6d64ff18b3667fcbbdd1e4ca20dc6ce7bbf43  docs/qa/KAN-697/message-to-reality-checker.md
+bcf9c5a5d57a7b7e5dae191d2f8a407dd5829931245021290e90d941394341ab  docs/qa/KAN-697/message-to-reality-checker.md

@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/remote_runner/cli.py` | `L1-L350` | Primary Source |
+| `agent/remote_runner/config.py` | `L5-L14, L21-L118, L171-L208` | Primary Source |
+| `agent/tests/remote_runner/test_config_and_enroll.py` | `L109-L117` | Test |
+| `agent/tests/test_sec_runnr_005.py` | `L1-L486` | Test |
+| `deploy/runner/docker-compose.runner.example.yml` | `L15-L35` | Primary Source |
+
+---
+
 # Verification Packet: KAN-761 (SEC-RUNNR-005)
 
 ## Scope Summary

@@ -1,3 +1,21 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/app.py` | `L361-L380, L408-L417` | Primary Source |
+| `kanban/security/ratelimit/decorator.py` | `L56-L108, L122-L128` | Primary Source |
+| `kanban/security/ratelimit/pg.py` | `L35-L101` | Primary Source |
+| `kanban/security/ratelimit/valkey.py` | `L3-L40, L48-L53, L87-L374, L380-L432, L440-L454` | Primary Source |
+| `kanban/settings.py` | `L109-L123` | Primary Source |
+| `kanban/tests/security/fakes.py` | `L32-L51, L63-L69, L76-L96, L105-L111` | Test |
+| `kanban/tests/security/test_ratelimit_decorator.py` | `L289-L304` | Test |
+| `kanban/tests/security/test_ratelimit_pg.py` | `L231-L267` | Test |
+| `kanban/tests/security/test_sec_perim_002.py` | `L1-L678` | Test |
+
+---
+
 # Verification Proof Packet: KAN-725 (SEC-PERIM-002)
 
 - **Ticket:** KAN-725 (`SEC-PERIM-002`, High, `CWE-400` / Operational Availability and Resource Exhaustion)

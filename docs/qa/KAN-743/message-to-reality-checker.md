@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/workspace_settings.py` | `L288-L344` | Primary Source |
+| `kanban/security/boundary.py` | `L169-L180` | Primary Source |
+| `kanban/security/permissions.py` | `L156-L180` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_010.py` | `L1-L479` | Test |
+| `kanban/tests/security/test_credential_boundary_rest.py` | `L808-L815` | Test |
+
+---
+
 # Reality-Checker Forensic Proof Packet - KAN-743 (SEC-RBAC-010)
 
 ## Summary
@@ -52,4 +66,3 @@
 - `docs/qa/KAN-743/changed-files-manifest.txt`
 
 ## Specialist Review Note
-- `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent` execution prior to ticket closure.

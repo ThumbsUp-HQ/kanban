@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/tests/workflows/test_mutations.py` | `L11-L17, L135-L151, L259-L270` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_005.py` | `L1-L750` | Test |
+| `kanban/workflows/async_gate.py` | `L17-L23, L679-L694, L1780-L1873` | Primary Source |
+| `kanban/workflows/mutations.py` | `L2-L8, L15-L28, L106-L533` | Primary Source |
+
+---
+
 # Verification Proof Packet: KAN-756 (SEC-SNDBX-005)
 
 ## 1. Summary of Changes
@@ -41,4 +54,3 @@
 - `docs/qa/KAN-756/static-gates.txt` & `docs/qa/KAN-756/build-check.txt`
 - `docs/qa/KAN-756/contract-sample.json`
 - `docs/qa/KAN-756/changed-files-manifest.txt` (`sha256sum -c` verified)
-- `api-specialist-review.md` & `ui-specialist-review.md` left for coordinator-level native `invoke_subagent` (internal non-UI ticket).

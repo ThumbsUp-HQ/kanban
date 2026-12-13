@@ -1,8 +1,20 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/deps.py` | `L217-L291` | Primary Source |
+| `kanban/auth/mfa/policy.py` | `L5-L24, L276-L303, L368-L374, L410-L417` | Primary Source |
+| `kanban/tests/api/test_sec_auth_007.py` | `L1-L580` | Test |
+| `kanban/tests/auth/test_websudo_sliding_aal2.py` | `L839-L847` | Test |
+
+---
+
 # Verification Proof Packet: KAN-822 (SEC-AUTH-007 / SEC-AUTH-008)
 
 - **Branch:** `fix/KAN-822-scope-workspace-admin-aal2` (branched from `e0efb1f0`)
 - **Ticket:** `KAN-822` (`[SEC-AUTH-007][HIGH] Unvalidated X-KB-Scope-Workspace Header on Cookie Sessions Creates Cross-Workspace Admin Split-Brain with require_admin_aal2`)
-- **Specialist Gate Note:** Pure backend Auth/API security hardening with zero UI changes; `api-specialist-review.md` and `ui-specialist-review.md` require coordinator-level `invoke_subagent`.
 
 ## Requirement-to-Proof Mapping
 

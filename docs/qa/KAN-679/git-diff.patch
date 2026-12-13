@@ -651,10 +651,10 @@ index 389a5897..f993659b 100644
              headers={"Authorization": f"Bearer {jwt_multi_uuid}"},
 diff --git a/mcp/tests/agent/test_sec_mcp_003.py b/mcp/tests/agent/test_sec_mcp_003.py
 new file mode 100644
-index 00000000..2c984825
+index 00000000..b8658b95
 --- /dev/null
 +++ b/mcp/tests/agent/test_sec_mcp_003.py
-@@ -0,0 +1,720 @@
+@@ -0,0 +1,739 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Regression and security tests for KAN-679 (SEC-MCP-003, CWE-613).
@@ -673,7 +673,7 @@ index 00000000..2c984825
 +import json
 +import time
 +import uuid
-+from typing import Any
++from typing import TYPE_CHECKING, Any
 +from unittest.mock import AsyncMock, MagicMock
 +
 +import httpx
@@ -700,6 +700,24 @@ index 00000000..2c984825
 +    "KB_PUBLIC_BASE_URL",
 +    "KANBAN_PUBLIC_BASE_URL",
 +)
++
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
++_CREATED_INTERNAL_CLIENTS: list[KanbanApiClient] = []
++
++
++@pytest.fixture(autouse=True)
++async def _cleanup_internal_clients() -> AsyncIterator[None]:
++    """Deterministically close KanbanApiClient instances created during each test."""
++    _CREATED_INTERNAL_CLIENTS.clear()
++    try:
++        yield
++    finally:
++        while _CREATED_INTERNAL_CLIENTS:
++            client = _CREATED_INTERNAL_CLIENTS.pop()
++            await client.aclose()
 +
 +
 +@pytest.fixture(autouse=True)
@@ -833,6 +851,7 @@ index 00000000..2c984825
 +        eff_settings,
 +        transport=httpx.MockTransport(_transport_handler),
 +    )
++    _CREATED_INTERNAL_CLIENTS.append(internal_client)
 +
 +    inner_settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
 +    kwargs: dict[str, Any] = {"settings": inner_settings, "kanban_app": None}
@@ -966,7 +985,7 @@ index 00000000..2c984825
 +        assert resp_oauth.status_code == 200
 +        assert len(calls) == 2
 +
-+    # Direct introspect_subject_token positive parity with UUID + human project keys
++    # Direct introspect_subject_token positive parity with UUID allowlist resolved to keys
 +    wl_key_tok = _mint_jwt(
 +        issuer=origin,
 +        audience=f"{origin}/mcp/agent",
@@ -974,7 +993,7 @@ index 00000000..2c984825
 +        kind="workload",
 +        sub=str(uuid.uuid4()),
 +        workspace_id=str(uuid.uuid4()),
-+        allowed_projects=[str(uuid.uuid4()), "KANBA"],
++        allowed_projects=[str(uuid.uuid4())],
 +    )
 +    res = await introspect_subject_token(
 +        _mock_async_session(jti_revoked=False),

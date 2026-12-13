@@ -3,10 +3,10 @@ b574b8ad2828e708cc67258d213dd518b2dafb686173aa171fa9fa32426c712c  kanban/api/v1/
 5653eaca6cdee12e58d79931163f66e300d12f8a0e0dc65fb95af09ec97854d3  kanban/security/access_manifest.py
 87b5b1f13f699aa3a500e52fc12fa782eb8bdef2fbbd875902eba0e564afed0e  kanban/tests/security/test_access_manifest.py
 5f58effc98d173b912c9fd2b600453675893489b2f5b93f3cca30c7ad16dd9b5  kanban/tests/api/test_sec_rbac_013.py
-96d53c84325986cfd5978d55a92b87829251a1d4eb2b5b86d282c5b3c7d4183c  docs/qa/KAN-781/build-check.txt
+566cf8eeadbc184673083efe1794550de0895db6f0f70a244cc20327a314791d  docs/qa/KAN-781/build-check.txt
 8af322d297c1e4649db0a210a544d6fc63818980b0dbd9d01bf2e8f34c9a80f8  docs/qa/KAN-781/contract-sample.json
 88513e5dfbac28dc007470f2b08d84a383da4169467c75d7cf3190e02f6aadd3  docs/qa/KAN-781/git-diff.patch
-3b079347f022dd0599dcf46a30cd90d75ca887a3821a146726848f8781beb14f  docs/qa/KAN-781/message-to-reality-checker.md
+8f9770a6bded8aa0d531f297c65255ec946f2a517d59de5cba135af12c5ac923  docs/qa/KAN-781/message-to-reality-checker.md
 c91fa81347865980b55e17a63178ca29e61b76bec8e9edddef832a3f67a15f00  docs/qa/KAN-781/unit-test-results.txt
 56a51c57086349f7685897703c2fc5ad8759886f022550de9a0e54cced40aaa2  docs/qa/KAN-781/api-specialist-review.md
 323cf2f632823c8a1d05493261aa5e6c87d087bae067996d1fb635e4170c9888  docs/qa/KAN-781/ui-specialist-review.md

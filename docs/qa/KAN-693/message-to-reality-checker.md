@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/security/granular_permissions.py` | `L22-L32, L426-L497, L561-L573, L577-L604` | Primary Source |
+| `kanban/tests/api/test_sec_rbac_003.py` | `L1-L669` | Test |
+
+---
+
 # Forensic Verification Proof Packet - KAN-693 (SEC-RBAC-003)
 
 **Ticket:** KAN-693 (`[SEC-RBAC-003][CRITICAL] evaluate_granular_permissions Short-Circuits SERVER_ADMIN Before OBO, Scopes, and CredentialBoundary`)
@@ -36,5 +47,3 @@
 - `docs/qa/KAN-693/contract-sample.json`
 - `docs/qa/KAN-693/message-to-reality-checker.md`
 - `docs/qa/KAN-693/changed-files-manifest.txt` (`sha256sum -c` verified)
-
-*Note: Specialist gate artifacts (`api-specialist-review.md` and `ui-specialist-review.md`) require coordinator-level `invoke_subagent` invocation outside swarm-worker tool scope.*

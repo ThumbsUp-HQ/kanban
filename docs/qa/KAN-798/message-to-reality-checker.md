@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/runners/hub.py` | `L453-L468, L639-L647, L673-L687, L710-L722` | Primary Source |
+| `kanban/tests/api/test_sec_runnr_010.py` | `L1-L367` | Test |
+
+---
+
 # KAN-798 (SEC-RUNNR-010) - Forensic Orientation for Reality Checker
 
 ## Scope & Summary

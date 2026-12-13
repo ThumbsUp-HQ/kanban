@@ -1410,7 +1410,7 @@ index 19d4f558..e03d8624 100644
  
  @pytest.mark.asyncio
 diff --git a/kanban/tests/security/test_runner_hub_frame_ownership.py b/kanban/tests/security/test_runner_hub_frame_ownership.py
-index 83cf5985..d57019a8 100644
+index 83cf5985..9049d6a6 100644
 --- a/kanban/tests/security/test_runner_hub_frame_ownership.py
 +++ b/kanban/tests/security/test_runner_hub_frame_ownership.py
 @@ -98,8 +98,9 @@ async def test_case_1_positive_job_dispatch_and_result(
@@ -1425,7 +1425,26 @@ index 83cf5985..d57019a8 100644
  
      # Runner 1 sends result
      b64_out = base64.b64encode(b"success").decode("ascii")
-@@ -170,7 +171,7 @@ def test_case_3_cross_runner_tool_event_forgery_blocked(
+@@ -118,7 +119,8 @@ async def test_case_1_positive_job_dispatch_and_result(
+     assert res["stdout_b64"] == b64_out
+ 
+ 
+-def test_case_2_cross_runner_result_forgery_blocked(
++@pytest.mark.asyncio
++async def test_case_2_cross_runner_result_forgery_blocked(
+     hub_with_two_runners: tuple[RunnerWssHub, ConnectedRunner, ConnectedRunner],
+ ) -> None:
+     """Case 2: Runner 2 attempting to submit job.result for Runner 1's job is blocked."""
+@@ -128,7 +130,7 @@ def test_case_2_cross_runner_result_forgery_blocked(
+     # Assign job to runner_1
+     runner_1.active_jobs.add(job_id)
+     hub._job_to_runner[job_id] = runner_1.runner_id
+-    loop = asyncio.new_event_loop()
++    loop = asyncio.get_running_loop()
+     fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+     hub._pending_jobs[job_id] = fut
+ 
+@@ -170,7 +172,7 @@ def test_case_3_cross_runner_tool_event_forgery_blocked(
              },
          )
      assert exc_info.value.code == "CROSS_RUNNER_FORGERY_DETECTED"

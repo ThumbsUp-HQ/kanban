@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/context/transition_context.py` | `L161-L167` | Primary Source |
+| `agent/remote_runner/executor.py` | `L21-L27, L174-L189, L207-L216, L234-L245` | Primary Source |
+| `agent/runners/cli_pipe.py` | `L11-L17, L21-L27, L659-L666, L700-L706` | Primary Source |
+| `agent/runners/repo_snapshot.py` | `L7-L674` | Primary Source |
+| `agent/tests/test_sec_runnr_007.py` | `L1-L425` | Test |
+
+---
+
 # Verification Packet: KAN-763 (SEC-RUNNR-007)
 
 ## Scope Summary

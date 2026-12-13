@@ -1,10 +1,10 @@
 === Isolated SEC_WEBUI_001.test.tsx ===
 
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+> @kanban/web@0.1.0 test:unit kanban/web
 > vitest run --run src/editor/media/__tests__/SEC_WEBUI_001.test.tsx
 
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+ RUN  v5.1.0 kanban/web
 
 stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI-001 hardening > Case 1: Authorized Happy-Path Non-Regression preserves attachment, raster data, and proxy URLs
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -31,11 +31,11 @@ stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI
 
 === Targeted Regression + Coverage (14 Files, Touched Modules) ===
 
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+> @kanban/web@0.1.0 test:unit kanban/web
 > vitest run --run src/editor/media/__tests__/SEC_WEBUI_001.test.tsx src/editor/media/mediaUrlResolver.test.ts src/editor/media/MediaNodeViews.test.tsx src/editor/media/MediaViewport.test.tsx src/features/activity/SafeMarkdownPreview.test.tsx src/features/activity/drawerActivityCoverage.test.tsx src/components/attachments/__tests__/PdfAttachmentCard.test.tsx src/editor/MarkdownEditor.test.tsx src/editor/__tests__/MarkdownEditor.test.tsx src/editor/clipboard/autoConvertPaste.test.tsx src/components/ui/gfmAlerts.test.tsx src/features/stickies/StickiesViews.test.tsx src/features/system/useSystemStatus.test.tsx src/app/useSystemStatus.test.tsx --coverage --coverage.include=src/editor/media/mediaUrlResolver.ts --coverage.include=src/features/activity/SafeMarkdownPreview.tsx --coverage.include=src/components/attachments/PdfAttachmentCard.tsx --coverage.include=src/editor/MarkdownEditor.tsx --coverage.include=src/app/useSystemStatus.ts
 
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+ RUN  v5.1.0 kanban/web
       Coverage enabled with v8
 
  ✓ src/editor/media/mediaUrlResolver.test.ts (8 tests) 28ms
@@ -1083,11 +1083,11 @@ All files          |   98.75 |    95.38 |    98.7 |   98.72 |
 -------------------|---------|----------|---------|---------|-------------------
 === Full Web Unit Regression Suite (324 files) ===
 
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+> @kanban/web@0.1.0 test:unit kanban/web
 > vitest run --run --silent --reporter=dot
 
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/127e1607-79a5-458d-a3f4-7dd2bce80a10/swarm-b-infra-fea48e82/kanban/web
+ RUN  v5.1.0 kanban/web
 
 ······Not implemented: navigation to another Document
 ···········Not implemented: navigation to another Document

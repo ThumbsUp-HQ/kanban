@@ -1,3 +1,54 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/internal/mcp_ephemeral.py` | `L75-L88` | Primary Source |
+| `kanban/api/v1/admin/acl.py` | `L118-L124` | Primary Source |
+| `kanban/tests/security/test_ephemeral_mcp_tokens.py` | `L898-L923, L946-L994` | Test |
+| `kanban/tests/security/test_internal_route_isolation.py` | `L296-L323` | Test |
+| `mcp/admin/tools/manage_ai_and_agent_runners.py` | `L9-L808` | Primary Source |
+| `mcp/admin/tools/manage_custom_fields_and_scripts.py` | `L9-L456` | Primary Source |
+| `mcp/admin/tools/manage_workflow_interceptors.py` | `L11-L590` | Primary Source |
+| `mcp/auth.py` | `L14-L870` | Primary Source |
+| `mcp/cli/schema_cli.py` | `L839-L854` | Primary Source |
+| `mcp/help.py` | `L6-L13, L107-L113, L121-L148, L175-L187` | Primary Source |
+| `mcp/internal_client.py` | `L7-L557` | Primary Source |
+| `mcp/protocol.py` | `L22-L1916` | Primary Source |
+| `mcp/surfaces/admin/architect_project.py` | `L9-L15, L140-L152` | Primary Source |
+| `mcp/surfaces/admin/manage_access_policies.py` | `L7-L16, L165-L184, L220-L228` | Primary Source |
+| `mcp/surfaces/admin/manage_auth_cards.py` | `L10-L16, L247-L271, L328-L352, L357-L363, L381-L387` | Primary Source |
+| `mcp/surfaces/admin/manage_cycles_and_modules.py` | `L10-L883` | Primary Source |
+| `mcp/surfaces/admin/manage_principals_and_groups.py` | `L10-L384` | Primary Source |
+| `mcp/surfaces/admin/override_ticket_provenance.py` | `L9-L289` | Primary Source |
+| `mcp/surfaces/agent/add_comment.py` | `L10-L16, L132-L138` | Primary Source |
+| `mcp/surfaces/agent/begin_work.py` | `L9-L15, L155-L164` | Primary Source |
+| `mcp/surfaces/agent/complete_work.py` | `L12-L18, L24-L30, L212-L235, L285-L291, L312-L321` | Primary Source |
+| `mcp/surfaces/agent/create_ticket.py` | `L10-L16, L365-L377` | Primary Source |
+| `mcp/surfaces/agent/link_objects.py` | `L9-L15, L154-L160, L167-L173, L190-L196, L248-L257` | Primary Source |
+| `mcp/surfaces/agent/read_ticket.py` | `L10-L415` | Primary Source |
+| `mcp/surfaces/agent/transition_ticket.py` | `L11-L17, L184-L194` | Primary Source |
+| `mcp/surfaces/agent/update_ticket.py` | `L12-L611` | Primary Source |
+| `mcp/surfaces/agent/workpad.py` | `L9-L15, L112-L121` | Primary Source |
+| `mcp/surfaces/docs/create.py` | `L10-L345` | Primary Source |
+| `mcp/surfaces/docs/link_knowledge.py` | `L5-L239` | Primary Source |
+| `mcp/surfaces/docs/manage_stickies.py` | `L9-L213` | Primary Source |
+| `mcp/surfaces/docs/promote_sticky_to_doc.py` | `L11-L17, L64-L94, L119-L130, L154-L160` | Primary Source |
+| `mcp/surfaces/docs/read_doc.py` | `L10-L16, L87-L149, L275-L296` | Primary Source |
+| `mcp/surfaces/docs/search.py` | `L10-L757` | Primary Source |
+| `mcp/surfaces/docs/update.py` | `L11-L854` | Primary Source |
+| `mcp/surfaces/docs/upsert_doc.py` | `L9-L15, L80-L110, L182-L191, L274-L285` | Primary Source |
+| `mcp/tests/agent/test_sec_mcp_001.py` | `L1-L1435` | Test |
+| `mcp/tests/test_auth.py` | `L629-L635, L647-L653` | Test |
+| `mcp/tests/test_ephemeral_auth.py` | `L1217-L1338` | Test |
+| `mcp/tests/test_internal_client.py` | `L62-L265` | Test |
+| `mcp/tests/test_kan808_coverage.py` | `L1-L1050` | Test |
+| `mcp/tests/test_protocol.py` | `L326-L332, L856-L862, L879-L908, L1046-L1052` | Test |
+| `tests/mcp/test_gate_sync_delivery.py` | `L122-L127` | Test |
+
+---
+
 # KAN-808 (SEC-MCP-001) Verification Orientation for Reality-Checker
 
 ## Summary of Fix & Remediation

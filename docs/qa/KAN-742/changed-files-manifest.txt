@@ -6,6 +6,6 @@ eccc54e01ae0b917bb0c8d7151955017e1f944c9f30c3cbf7a4f7010e71e0a47  kanban/api/dep
 f8ca8a2892029543822e9e56a56676a12230f84ca2fc7f1326581e29f0d19e94  docs/qa/KAN-742/build-check.txt
 26e3bda1fdd8ee709759807af56061df75aada544f273e6a94ae21c8bed014f9  docs/qa/KAN-742/contract-sample.json
 e66b2f10a7c68aa8fb1724f4f79a88bee66d5a1909aa7a5eba2d49ebe4a0c4fe  docs/qa/KAN-742/git-diff.patch
-9c6add14553258df68180a2a988f75a8e2a8f3e4df13d4e06d696d283895f725  docs/qa/KAN-742/message-to-reality-checker.md
+a61f5d5773b54ca1e56ce9baa05f5132615500da7a8ffb9943f7ecf63a343dd6  docs/qa/KAN-742/message-to-reality-checker.md
 98256509e4ab0f98c6dccae8409da6e5785134b855f44607de877eacb2268ee1  docs/qa/KAN-742/ui-specialist-review.md
 20c01df2c030614ae40b5321e3a24569408cedf07360d6ec6da4a0136e75855a  docs/qa/KAN-742/unit-test-results.txt

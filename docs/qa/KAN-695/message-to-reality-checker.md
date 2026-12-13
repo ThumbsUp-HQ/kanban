@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `.dockerignore` | `L21-L30` | Primary Source |
+| `.forgejo/workflows/ci.yml` | `L420-L443` | Primary Source |
+| `Dockerfile` | `L56-L64` | Primary Source |
+| `Makefile` | `L1-L4, L38-L66` | Primary Source |
+| `tests/deploy/test_sec_infra_002.py` | `L43-L51` | Test |
+| `tests/deploy/test_sec_infra_006.py` | `L1-L206` | Test |
+
+---
+
 # Forensic Verification Proof Packet: KAN-695 (SEC-INFRA-006)
 
 ## Summary of Remediation
