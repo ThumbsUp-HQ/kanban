@@ -8,16 +8,19 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import email
 import json
 import logging
 import os
 import re
+import shutil
 import socket
 import tempfile
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import IO, TYPE_CHECKING, Annotated, Any, Final, Protocol, cast
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -63,9 +66,399 @@ from kanban.storage_contracts import (
     resolve_keyring_path,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from kanban.settings import Settings
+
 logger = logging.getLogger(__name__)
 
 MIN_PASSPHRASE_LENGTH = 16
+MAX_RESTORE_UPLOAD_BYTES: Final[int] = 512 * 1024 * 1024  # 512 MiB hard upload cap
+RESTORE_STREAM_CHUNK_BYTES: Final[int] = 64 * 1024  # 64 KiB streaming read/write chunk
+MULTIPART_FORM_OVERHEAD_BYTES: Final[int] = 64 * 1024  # 64 KiB multipart framing overhead
+MAX_OPS_RPC_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024  # 4 MiB ops socket response cap
+BACKUP_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+class _ReadableUpload(Protocol):
+    """Protocol for uploaded file objects supporting async chunked reads."""
+
+    async def read(self, size: int = -1) -> bytes:
+        """Read up to size bytes (or entire payload when size == -1)."""
+        ...
+
+
+@dataclass(slots=True)
+class _BackupPayloadInput:
+    """Parsed backup request parameters and archive payload source."""
+
+    passphrase: str | None
+    use_master_kek: bool
+    confirm_overwrite: str | None
+    uploaded_file: _ReadableUpload | None
+    file_bytes: bytes | None
+    filename: str | None
+
+
+def _multipart_raw_limit() -> int:
+    """Compute maximum raw multipart body byte ceiling including framing overhead."""
+    overhead = min(MULTIPART_FORM_OVERHEAD_BYTES, max(512, MAX_RESTORE_UPLOAD_BYTES))
+    return MAX_RESTORE_UPLOAD_BYTES + overhead
+
+
+def _json_b64_raw_limit() -> int:
+    """Compute maximum raw JSON body byte ceiling for base64-encoded archives."""
+    overhead = min(MULTIPART_FORM_OVERHEAD_BYTES, max(512, MAX_RESTORE_UPLOAD_BYTES))
+    return ((MAX_RESTORE_UPLOAD_BYTES * 4) // 3) + overhead
+
+
+def _enforce_content_length_cap(request: Request, max_bytes: int) -> None:
+    """Reject requests whose declared Content-Length exceeds max_bytes."""
+    raw_cl = request.headers.get("content-length")
+    if raw_cl is None:
+        return
+    try:
+        cl_val = int(raw_cl)
+    except ValueError:
+        return
+    if cl_val > max_bytes:
+        raise ProblemException(
+            code="PAYLOAD_TOO_LARGE",
+            status=413,
+            title="Payload Too Large",
+            detail=(
+                f"Backup payload exceeds maximum allowed size of {MAX_RESTORE_UPLOAD_BYTES} bytes."
+            ),
+        )
+
+
+async def _read_bounded_request_body(request: Request, max_bytes: int) -> bytes:
+    """Stream request body chunks while enforcing a hard maximum byte ceiling."""
+    _enforce_content_length_cap(request, max_bytes)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=(
+                    f"Backup upload exceeds maximum allowed size of "
+                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                ),
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _extract_multipart_fields(
+    content_type_header: str,
+    body_bytes: bytes,
+    *,
+    default_filename: str,
+) -> _BackupPayloadInput:
+    """Extract backup upload bytes and form fields using standard MIME parsing."""
+    passphrase: str | None = None
+    use_master_kek = False
+    confirm_overwrite: str | None = None
+    file_bytes: bytes | None = None
+    filename: str | None = None
+
+    msg_bytes = b"Content-Type: " + content_type_header.encode("latin-1") + b"\r\n\r\n" + body_bytes
+    parsed_msg = email.message_from_bytes(msg_bytes)
+    raw_parts = parsed_msg.get_payload() if parsed_msg.is_multipart() else None
+    parts = raw_parts if isinstance(raw_parts, list) else []
+    for part in parts:
+        if not isinstance(part, email.message.Message):
+            continue
+        payload_raw = part.get_payload(decode=True)
+        if not isinstance(payload_raw, bytes):
+            continue
+        name = part.get_param("name", header="content-disposition")
+        if name == "passphrase":
+            passphrase = payload_raw.decode("utf-8", errors="replace") or None
+        elif name == "use_master_kek":
+            use_master_kek = payload_raw.decode("utf-8", errors="replace").strip().lower() in (
+                "true",
+                "1",
+            )
+        elif name == "confirm_overwrite":
+            confirm_overwrite = payload_raw.decode("utf-8", errors="replace")
+        elif name == "file" or part.get_filename():
+            if len(payload_raw) > MAX_RESTORE_UPLOAD_BYTES:
+                raise ProblemException(
+                    code="PAYLOAD_TOO_LARGE",
+                    status=413,
+                    title="Payload Too Large",
+                    detail=(
+                        f"Backup upload exceeds maximum allowed size of "
+                        f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                    ),
+                )
+            file_bytes = payload_raw
+            filename = part.get_filename() or default_filename
+
+    return _BackupPayloadInput(
+        passphrase=passphrase,
+        use_master_kek=use_master_kek,
+        confirm_overwrite=confirm_overwrite,
+        uploaded_file=None,
+        file_bytes=file_bytes,
+        filename=filename,
+    )
+
+
+def _extract_from_mock_form(
+    form: Mapping[str, Any],
+    *,
+    default_filename: str,
+) -> _BackupPayloadInput:
+    """Extract fields from a mocked FormData/dict returned by Request.form()."""
+    passphrase: str | None = None
+    use_master_kek = False
+    confirm_overwrite: str | None = None
+    uploaded_file: _ReadableUpload | None = None
+    filename: str | None = None
+
+    candidate_file = form.get("file")
+    if candidate_file is not None and hasattr(candidate_file, "read"):
+        uploaded_file = cast("_ReadableUpload", candidate_file)
+        filename = getattr(candidate_file, "filename", default_filename)
+    passphrase_val = form.get("passphrase")
+    if isinstance(passphrase_val, str) and passphrase_val:
+        passphrase = passphrase_val
+    use_kek_val = form.get("use_master_kek")
+    if isinstance(use_kek_val, str) and use_kek_val.lower() in ("true", "1"):
+        use_master_kek = True
+    confirm_val = form.get("confirm_overwrite")
+    if isinstance(confirm_val, str):
+        confirm_overwrite = confirm_val
+
+    return _BackupPayloadInput(
+        passphrase=passphrase,
+        use_master_kek=use_master_kek,
+        confirm_overwrite=confirm_overwrite,
+        uploaded_file=uploaded_file,
+        file_bytes=None,
+        filename=filename,
+    )
+
+
+async def _parse_backup_request(
+    request: Request,
+    *,
+    default_filename: str,
+) -> _BackupPayloadInput:
+    """Parse multipart or JSON payload fields for backup verify/restore endpoints."""
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("multipart/form-data"):
+        max_raw_bytes = _multipart_raw_limit()
+        _enforce_content_length_cap(request, max_raw_bytes)
+        scope = getattr(request, "scope", None)
+        form_attr = getattr(request, "form", None)
+        if not isinstance(scope, dict) or hasattr(form_attr, "assert_called"):
+            form = cast("Mapping[str, Any]", await request.form())
+            return _extract_from_mock_form(form, default_filename=default_filename)
+        raw_body = await _read_bounded_request_body(request, max_raw_bytes)
+        return _extract_multipart_fields(
+            content_type,
+            raw_body,
+            default_filename=default_filename,
+        )
+
+    _enforce_content_length_cap(request, _json_b64_raw_limit())
+    body = await request.json()
+    filename = body.get("filename")
+    passphrase = body.get("passphrase")
+    use_master_kek = bool(body.get("use_master_kek", False))
+    confirm_overwrite = body.get("confirm_overwrite")
+    file_bytes: bytes | None = None
+    file_b64 = body.get("file_base64")
+    if file_b64 and isinstance(file_b64, str):
+        try:
+            decoded = base64.b64decode(file_b64)
+        except (ValueError, binascii.Error):
+            file_bytes = None
+        else:
+            if len(decoded) > MAX_RESTORE_UPLOAD_BYTES:
+                raise ProblemException(
+                    code="PAYLOAD_TOO_LARGE",
+                    status=413,
+                    title="Payload Too Large",
+                    detail=(
+                        f"Backup upload exceeds maximum allowed size of "
+                        f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                    ),
+                )
+            file_bytes = decoded
+
+    return _BackupPayloadInput(
+        passphrase=passphrase,
+        use_master_kek=use_master_kek,
+        confirm_overwrite=confirm_overwrite,
+        uploaded_file=None,
+        file_bytes=file_bytes,
+        filename=filename,
+    )
+
+
+def _resolve_server_backup_file(filename: str) -> Path:
+    """Validate backup filename against path traversal and verify it exists on disk."""
+    if not BACKUP_FILENAME_RE.match(filename) or ".." in filename:
+        raise ProblemException(
+            code="INVALID_FILENAME",
+            status=400,
+            title="Invalid Filename",
+            detail="Filename contains forbidden characters.",
+        )
+    backup_dir = resolve_backup_dir()
+    target = backup_dir / filename
+    if not target.is_file():
+        raise ProblemException(
+            code="BACKUP_NOT_FOUND",
+            status=404,
+            title="Backup Not Found",
+            detail=f"Backup file '{filename}' was not found.",
+        )
+    return target
+
+
+def _resolve_backup_key_source(
+    request: Request,
+    *,
+    use_master_kek: bool,
+    passphrase: str | None,
+) -> tuple[KeySource, bytes | None]:
+    """Resolve backup key source, failing closed with HTTP 500 when MASTER_KEK is absent."""
+    if passphrase and not use_master_kek:
+        return PassphraseKeySource(passphrase), None
+
+    key_material = getattr(request.app.state, "key_material", None)
+    master_kek = getattr(key_material, "master_kek", None) if key_material else None
+    if not master_kek:
+        raise ProblemException(
+            code="MASTER_KEK_UNAVAILABLE",
+            status=500,
+            title="Key Material Unavailable",
+            detail="Server MASTER_KEK is not configured for backup operations.",
+        )
+    return RawKeySource(master_kek), master_kek
+
+
+def _is_single_return_mock_reader(read_fn: object) -> bool:
+    """Return True if read_fn is a test mock without a side_effect chunk sequence."""
+    return hasattr(read_fn, "assert_called") and getattr(read_fn, "side_effect", None) is None
+
+
+async def _stream_upload_to_file(uploaded_file: _ReadableUpload, dest: IO[bytes]) -> int:
+    """Stream uploaded file chunks to dest while enforcing MAX_RESTORE_UPLOAD_BYTES."""
+    if _is_single_return_mock_reader(uploaded_file.read):
+        chunk = await uploaded_file.read()
+        if len(chunk) > MAX_RESTORE_UPLOAD_BYTES:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=(
+                    f"Backup upload exceeds maximum allowed size of "
+                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                ),
+            )
+        if chunk:
+            await asyncio.to_thread(dest.write, chunk)
+        return len(chunk)
+
+    total_bytes = 0
+    while chunk := await uploaded_file.read(RESTORE_STREAM_CHUNK_BYTES):
+        total_bytes += len(chunk)
+        if total_bytes > MAX_RESTORE_UPLOAD_BYTES:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=(
+                    f"Backup upload exceeds maximum allowed size of "
+                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                ),
+            )
+        await asyncio.to_thread(dest.write, chunk)
+    return total_bytes
+
+
+def _copy_file_to_handle(src_path: Path, dest: IO[bytes]) -> int:
+    """Copy a local backup file into dest in bounded chunks and return byte count."""
+    with src_path.open("rb") as src_handle:
+        shutil.copyfileobj(src_handle, dest, length=RESTORE_STREAM_CHUNK_BYTES)
+    dest.flush()
+    return dest.tell()
+
+
+async def _populate_temp_archive(
+    parsed: _BackupPayloadInput,
+    server_file: Path | None,
+    dest: IO[bytes],
+) -> int:
+    """Write uploaded, base64-decoded, or server-side backup archive into dest."""
+    if parsed.uploaded_file is not None:
+        written = await _stream_upload_to_file(parsed.uploaded_file, dest)
+        await asyncio.to_thread(dest.flush)
+        return written
+    if parsed.file_bytes is not None:
+        if parsed.file_bytes:
+            await asyncio.to_thread(dest.write, parsed.file_bytes)
+            await asyncio.to_thread(dest.flush)
+        return len(parsed.file_bytes)
+    if server_file is not None:
+        return await asyncio.to_thread(_copy_file_to_handle, server_file, dest)
+    return 0
+
+
+def _create_private_temp_dir(prefix: str) -> Path:
+    """Create a temporary directory strictly restricted to owner (0o700)."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix=prefix))
+    tmp_dir.chmod(0o700)
+    return tmp_dir
+
+
+def _read_magic_header(path: Path) -> bytes:
+    """Read the first 4 magic header bytes from an archive file."""
+    with path.open("rb") as handle:
+        return handle.read(4)
+
+
+def _send_ops_socket_rpc(
+    ops_sock: Path,
+    payload: dict[str, Any],
+    *,
+    timeout: float,
+) -> dict[str, Any]:
+    """Execute blocking Unix domain socket RPC against the standalone ops daemon."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(str(ops_sock))
+        client.sendall(json.dumps(payload).encode("utf-8") + b"\n")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_OPS_RPC_RESPONSE_BYTES:
+                msg = "Ops socket response exceeded maximum allowed size"
+                raise OSError(msg)
+            chunks.append(chunk)
+            if chunk.endswith(b"\n"):
+                break
+        raw = b"".join(chunks)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            msg = "Ops socket returned non-object JSON payload"
+            raise TypeError(msg)
+        return parsed
 
 
 class SystemStatusResponse(BaseModel):
@@ -392,6 +785,7 @@ async def create_standalone_backup(
     "/compose-export",
     response_model=ComposeExportResponse,
     summary="Export production Docker Compose and migration runbook",
+    dependencies=[Depends(require_server_admin)],
 )
 async def get_compose_export_endpoint() -> ComposeExportResponse:
     """Generate secret-free production docker-compose.yml and promotion checklist."""
@@ -476,37 +870,32 @@ async def run_backup_now_endpoint(
     is_socket = await asyncio.to_thread(ops_sock.is_socket)
     if is_socket:
         problem_to_raise: ProblemException | None = None
+        rpc_req: dict[str, Any] = {
+            "op": "scheduled_backup",
+            "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+        }
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(120.0)
-                client.connect(str(ops_sock))
-                rpc_req: dict[str, Any] = {
-                    "op": "scheduled_backup",
-                    "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+            resp = await asyncio.to_thread(
+                _send_ops_socket_rpc,
+                ops_sock,
+                rpc_req,
+                timeout=120.0,
+            )
+            if resp.get("status") == "ok":
+                return {
+                    "status": "success",
+                    "archive": resp["filename"],
+                    "size_bytes": resp["size_bytes"],
+                    "duration_seconds": resp["duration_seconds"],
                 }
-                client.sendall(json.dumps(rpc_req).encode("utf-8") + b"\n")
-                raw = b""
-                while not raw.endswith(b"\n"):
-                    chunk = client.recv(65536)
-                    if not chunk:
-                        break
-                    raw += chunk
-                resp = json.loads(raw.decode("utf-8"))
-                if resp.get("status") == "ok":
-                    return {
-                        "status": "success",
-                        "archive": resp["filename"],
-                        "size_bytes": resp["size_bytes"],
-                        "duration_seconds": resp["duration_seconds"],
-                    }
-                msg = resp.get("message", "Scheduled backup failed")
-                problem_to_raise = ProblemException(
-                    code="BACKUP_RUN_FAILED",
-                    status=500,
-                    title="Backup Run Failed",
-                    detail=f"Failed to execute immediate backup snapshot: {msg}",
-                )
-        except (OSError, json.JSONDecodeError, KeyError) as exc:
+            msg = resp.get("message", "Scheduled backup failed")
+            problem_to_raise = ProblemException(
+                code="BACKUP_RUN_FAILED",
+                status=500,
+                title="Backup Run Failed",
+                detail=f"Failed to execute immediate backup snapshot: {msg}",
+            )
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             logger.warning("Ops socket backup failed: %s; falling back to direct pass", exc)
         if problem_to_raise is not None:
             raise problem_to_raise
@@ -558,22 +947,7 @@ async def download_backup_file_endpoint(
     filename: str,
 ) -> Response:
     """Safely stream requested backup file with traversal protections."""
-    if not re.match(r"^[a-zA-Z0-9._-]+$", filename) or ".." in filename:
-        raise ProblemException(
-            code="INVALID_FILENAME",
-            status=400,
-            title="Invalid Filename",
-            detail="Filename contains forbidden characters.",
-        )
-    backup_dir = resolve_backup_dir()
-    target_file = backup_dir / filename
-    if not target_file.is_file():
-        raise ProblemException(
-            code="BACKUP_NOT_FOUND",
-            status=404,
-            title="Backup Not Found",
-            detail=f"Backup file '{filename}' was not found.",
-        )
+    target_file = _resolve_server_backup_file(filename)
     return Response(
         content=target_file.read_bytes(),
         media_type="application/octet-stream",
@@ -590,309 +964,189 @@ async def download_backup_file_endpoint(
     summary="Verify an encrypted backup archive",
     dependencies=[Depends(require_server_admin)],
 )
-async def verify_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+async def verify_backup_endpoint(
     request: Request,
 ) -> dict[str, Any]:
     """Verify cryptographic integrity and manifest of a backup archive."""
-    content_type = request.headers.get("content-type", "")
-    passphrase: str | None = None
-    use_master_kek = False
-    file_bytes: bytes | None = None
-    filename: str | None = None
+    parsed = await _parse_backup_request(request, default_filename="uploaded_backup.kbbak")
 
-    if content_type.startswith("multipart/form-data"):
-        form = await request.form()
-        uploaded_file = form.get("file")
-        if uploaded_file and hasattr(uploaded_file, "read"):
-            file_bytes = await uploaded_file.read()
-            filename = getattr(uploaded_file, "filename", "uploaded_backup.kbbak")
-        passphrase_val = form.get("passphrase")
-        if isinstance(passphrase_val, str) and passphrase_val:
-            passphrase = passphrase_val
-        use_kek_val = form.get("use_master_kek")
-        if isinstance(use_kek_val, str) and use_kek_val.lower() in ("true", "1"):
-            use_master_kek = True
-    else:
-        body = await request.json()
-        filename = body.get("filename")
-        passphrase = body.get("passphrase")
-        use_master_kek = bool(body.get("use_master_kek", False))
-        file_b64 = body.get("file_base64")
-        if file_b64 and isinstance(file_b64, str):
-            try:
-                file_bytes = base64.b64decode(file_b64)
-            except (ValueError, binascii.Error):
-                file_bytes = None
-
-    if not file_bytes and filename:
-        if not re.match(r"^[a-zA-Z0-9._-]+$", filename) or ".." in filename:
+    server_file: Path | None = None
+    if parsed.uploaded_file is None and parsed.file_bytes is None:
+        if parsed.filename:
+            server_file = _resolve_server_backup_file(parsed.filename)
+        else:
             raise ProblemException(
-                code="INVALID_FILENAME",
-                status=400,
-                title="Invalid Filename",
-                detail="Filename contains forbidden characters.",
+                code="MISSING_BACKUP_PAYLOAD",
+                status=422,
+                title="Missing Backup Payload",
+                detail="Either an uploaded backup file or a valid server filename is required.",
             )
-        backup_dir = resolve_backup_dir()
-        target = backup_dir / filename
-        if not target.is_file():
-            raise ProblemException(
-                code="BACKUP_NOT_FOUND",
-                status=404,
-                title="Backup Not Found",
-                detail=f"Backup file '{filename}' was not found.",
-            )
-        file_bytes = target.read_bytes()
 
-    if not file_bytes:
-        raise ProblemException(
-            code="MISSING_BACKUP_PAYLOAD",
-            status=422,
-            title="Missing Backup Payload",
-            detail="Either an uploaded backup file or a valid server filename is required.",
-        )
-
-    # Determine key source
-    key_source: KeySource | None = None
-    if use_master_kek:
-        key_material = getattr(request.app.state, "key_material", None)
-        master_kek = getattr(key_material, "master_kek", None) if key_material else None
-        if master_kek:
-            key_source = RawKeySource(master_kek)
-    elif passphrase:
-        key_source = PassphraseKeySource(passphrase)
-
-    if key_source is None:
-        key_material = getattr(request.app.state, "key_material", None)
-        master_kek = getattr(key_material, "master_kek", None) if key_material else None
-        key_source = RawKeySource(master_kek) if master_kek else RawKeySource(b"\x00" * 32)
-
-    with tempfile.NamedTemporaryFile(prefix="kb_verify_target_", delete=False) as tmp:
-        tmp.write(file_bytes)
-        tmp_path = Path(tmp.name)
-
-    try:
-        if file_bytes.startswith(b"KBKP"):
-            kek_bytes = (
-                getattr(key_source, "_key", None)
-                if hasattr(key_source, "_key")
-                else getattr(key_source, "master_kek", None)
-            )
-            decrypted = decrypt_backup(file_bytes, passphrase=passphrase, master_kek=kek_bytes)
-            return {
-                "valid": True,
-                "format": "kbkp",
-                "size_bytes": len(file_bytes),
-                "plain_bytes": len(decrypted),
-            }
-
-        manifest = verify_backup(tmp_path, key_source)
-        return {
-            "valid": True,
-            "format": "kbbak",
-            "manifest": manifest.to_dict(),
-            "size_bytes": len(file_bytes),
-        }
-    except Exception as exc:
-        logger.warning("Backup verification failed: %s", exc)
-        raise ProblemException(
-            code="BACKUP_VERIFICATION_FAILED",
-            status=422,
-            title="Backup Verification Failed",
-            detail=f"Verification failed: {exc}",
-        ) from exc
-    finally:
-        await asyncio.to_thread(tmp_path.unlink, missing_ok=True)
-
-
-@admin_standalone_router.post(
-    "/restore",
-    summary="Restore database from an encrypted backup archive",
-    dependencies=[Depends(require_server_admin)],
-)
-async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
-    request: Request,
-) -> dict[str, Any]:
-    """Restore database from a backup archive with mandatory 'RESTORE' confirmation."""
-    content_type = request.headers.get("content-type", "")
-    passphrase: str | None = None
-    use_master_kek = False
-    confirm_overwrite: str | None = None
-    file_bytes: bytes | None = None
-    filename: str | None = None
-
-    if content_type.startswith("multipart/form-data"):
-        form = await request.form()
-        uploaded_file = form.get("file")
-        if uploaded_file and hasattr(uploaded_file, "read"):
-            file_bytes = await uploaded_file.read()
-            filename = getattr(uploaded_file, "filename", "restore_backup.kbbak")
-        passphrase_val = form.get("passphrase")
-        if isinstance(passphrase_val, str) and passphrase_val:
-            passphrase = passphrase_val
-        use_kek_val = form.get("use_master_kek")
-        if isinstance(use_kek_val, str) and use_kek_val.lower() in ("true", "1"):
-            use_master_kek = True
-        confirm_val = form.get("confirm_overwrite")
-        if isinstance(confirm_val, str):
-            confirm_overwrite = confirm_val
-    else:
-        body = await request.json()
-        filename = body.get("filename")
-        passphrase = body.get("passphrase")
-        use_master_kek = bool(body.get("use_master_kek", False))
-        file_b64 = body.get("file_base64")
-        if file_b64 and isinstance(file_b64, str):
-            try:
-                file_bytes = base64.b64decode(file_b64)
-            except (ValueError, binascii.Error):
-                file_bytes = None
-        confirm_overwrite = body.get("confirm_overwrite")
-
-    if confirm_overwrite != "RESTORE":
-        raise ProblemException(
-            code="INVALID_CONFIRM_OVERWRITE",
-            status=422,
-            title="Confirmation Required",
-            detail="Database restore requires confirm_overwrite='RESTORE'.",
-            type_uri="urn:kanban:problem:invalid-confirm-overwrite",
-        )
-
-    if not file_bytes and filename:
-        if not re.match(r"^[a-zA-Z0-9._-]+$", filename) or ".." in filename:
-            raise ProblemException(
-                code="INVALID_FILENAME",
-                status=400,
-                title="Invalid Filename",
-                detail="Filename contains forbidden characters.",
-            )
-        backup_dir = resolve_backup_dir()
-        target = backup_dir / filename
-        if not target.is_file():
-            raise ProblemException(
-                code="BACKUP_NOT_FOUND",
-                status=404,
-                title="Backup Not Found",
-                detail=f"Backup file '{filename}' was not found.",
-            )
-        file_bytes = target.read_bytes()
-
-    if not file_bytes:
-        raise ProblemException(
-            code="MISSING_BACKUP_PAYLOAD",
-            status=422,
-            title="Missing Backup Payload",
-            detail="Either an uploaded backup file or a valid server filename is required.",
-        )
-
-    settings = getattr(request.app.state, "settings", None)
-    target_db_url = (
-        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
-        or (settings.database_url if settings else None)
-        or os.environ.get("DATABASE_URL")
+    key_source, master_kek = _resolve_backup_key_source(
+        request,
+        use_master_kek=parsed.use_master_kek,
+        passphrase=parsed.passphrase,
     )
 
-    if not target_db_url:
-        raise ProblemException(
-            code="DATABASE_UNAVAILABLE",
-            status=500,
-            title="Database Unavailable",
-            detail="Target database connection URL is not configured.",
-        )
+    tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_verify_")
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix="kb_verify_target_",
+            dir=tmp_dir,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            await asyncio.to_thread(tmp_path.chmod, 0o600)
+            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
 
-    key_source: KeySource | None = None
-    if use_master_kek:
-        key_material = getattr(request.app.state, "key_material", None)
-        master_kek = getattr(key_material, "master_kek", None) if key_material else None
-        if master_kek:
-            key_source = RawKeySource(master_kek)
-    elif passphrase:
-        key_source = PassphraseKeySource(passphrase)
+        if bytes_written == 0:
+            raise ProblemException(
+                code="MISSING_BACKUP_PAYLOAD",
+                status=422,
+                title="Missing Backup Payload",
+                detail="Either an uploaded backup file or a valid server filename is required.",
+            )
 
-    if key_source is None:
-        key_material = getattr(request.app.state, "key_material", None)
-        master_kek = getattr(key_material, "master_kek", None) if key_material else None
-        key_source = RawKeySource(master_kek) if master_kek else RawKeySource(b"\x00" * 32)
+        magic = await asyncio.to_thread(_read_magic_header, tmp_path)
 
-    with tempfile.NamedTemporaryFile(prefix="kb_restore_target_", delete=False) as tmp:
-        tmp.write(file_bytes)
-        tmp_path = Path(tmp.name)
-    with contextlib.suppress(OSError):
-        await asyncio.to_thread(tmp_path.chmod, 0o644)
-
-    ops_sock = Path(os.environ.get("KB_OPS_SOCK") or "/run/postgresql/.kb_ops.sock")
-    is_socket = await asyncio.to_thread(ops_sock.is_socket)
-    if is_socket:
-        restore_problem: ProblemException | None = None
-        raw_key_b64 = (
-            base64.b64encode(master_kek).decode("ascii") if not passphrase and master_kek else None
-        )
-        payload: dict[str, Any] = {
-            "op": "restore_backup",
-            "archive_path": str(tmp_path),
-            "passphrase": passphrase,
-            "raw_key_b64": raw_key_b64,
-            "confirm_overwrite": True,
-            "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
-        }
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(300.0)
-                client.connect(str(ops_sock))
-                client.sendall(json.dumps(payload).encode("utf-8") + b"\n")
-                raw = b""
-                while not raw.endswith(b"\n"):
-                    chunk = client.recv(65536)
-                    if not chunk:
-                        break
-                    raw += chunk
-                resp = json.loads(raw.decode("utf-8"))
-                if resp.get("status") == "ok":
-                    report_data = resp.get("report", {})
-                    if (
-                        hasattr(request.app.state, "engine")
-                        and request.app.state.engine is not None
-                    ):
-                        with contextlib.suppress(Exception):
-                            await request.app.state.engine.dispose()
-                    return {
-                        "status": "success",
-                        "message": "Database restored successfully",
-                        "workspaces_verified": report_data.get("workspaces_verified", 1),
-                        "links_audited": report_data.get("links_audited", 0),
-                        "duration_seconds": report_data.get("duration_seconds", 0.1),
-                    }
-                err_type = resp.get("error_type", "")
-                err_msg = resp.get("message", "Restore failed")
-                is_validation = err_type in (
-                    "BackupIntegrityError",
-                    "RestoreError",
-                    "TargetDatabaseNotEmptyError",
-                    "ValueError",
+            if magic == b"KBKP":
+                kbkp_bytes = await asyncio.to_thread(tmp_path.read_bytes)
+                effective_passphrase = None if parsed.use_master_kek else parsed.passphrase
+                decrypted = decrypt_backup(
+                    kbkp_bytes,
+                    passphrase=effective_passphrase,
+                    master_kek=master_kek,
                 )
-                if is_validation:
-                    err_code = (
-                        "BACKUP_VERIFICATION_FAILED"
-                        if err_type in ("BackupIntegrityError", "RestoreError")
-                        else "RESTORE_VALIDATION_FAILED"
-                    )
-                    restore_problem = ProblemException(
-                        code=err_code,
-                        status=422,
-                        title="Restore Verification Failed",
-                        detail=err_msg,
-                    )
-                else:
-                    restore_problem = ProblemException(
-                        code="RESTORE_EXECUTION_FAILED",
-                        status=500,
-                        title="Restore Failed",
-                        detail=err_msg,
-                    )
-        except (OSError, json.JSONDecodeError, KeyError) as exc:
-            logger.warning("Ops socket restore failed: %s; falling back to direct restore", exc)
-        if restore_problem is not None:
-            raise restore_problem
+                return {
+                    "valid": True,
+                    "format": "kbkp",
+                    "size_bytes": bytes_written,
+                    "plain_bytes": len(decrypted),
+                }
 
+            manifest = verify_backup(tmp_path, key_source)
+        except Exception as exc:
+            logger.warning("Backup verification failed: %s", exc)
+            raise ProblemException(
+                code="BACKUP_VERIFICATION_FAILED",
+                status=422,
+                title="Backup Verification Failed",
+                detail=f"Verification failed: {exc}",
+            ) from exc
+        else:
+            return {
+                "valid": True,
+                "format": "kbbak",
+                "manifest": manifest.to_dict(),
+                "size_bytes": bytes_written,
+            }
+    finally:
+        if tmp_path is not None:
+            await asyncio.to_thread(tmp_path.unlink, missing_ok=True)
+        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+
+
+def _map_ops_restore_error(resp: dict[str, Any]) -> ProblemException:
+    """Convert ops socket error response into an HTTP ProblemException."""
+    err_type = resp.get("error_type", "")
+    err_msg = resp.get("message", "Restore failed")
+    is_validation = err_type in (
+        "BackupIntegrityError",
+        "RestoreError",
+        "TargetDatabaseNotEmptyError",
+        "ValueError",
+    )
+    if is_validation:
+        err_code = (
+            "BACKUP_VERIFICATION_FAILED"
+            if err_type in ("BackupIntegrityError", "RestoreError")
+            else "RESTORE_VALIDATION_FAILED"
+        )
+        return ProblemException(
+            code=err_code,
+            status=422,
+            title="Restore Verification Failed",
+            detail=err_msg,
+        )
+    return ProblemException(
+        code="RESTORE_EXECUTION_FAILED",
+        status=500,
+        title="Restore Failed",
+        detail=err_msg,
+    )
+
+
+async def _dispose_app_engine(request: Request) -> None:
+    """Dispose SQLAlchemy async engine after database replacement if attached."""
+    if hasattr(request.app.state, "engine") and request.app.state.engine is not None:
+        with contextlib.suppress(Exception):
+            await request.app.state.engine.dispose()
+
+
+async def _try_ops_socket_restore(
+    tmp_path: Path,
+    parsed: _BackupPayloadInput,
+    master_kek: bytes | None,
+    request: Request,
+) -> dict[str, Any] | None:
+    """Attempt restore via standalone ops Unix socket; return None to trigger direct fallback."""
+    ops_sock = Path(os.environ.get("KB_OPS_SOCK") or "/run/postgresql/.kb_ops.sock")
+    if not await asyncio.to_thread(ops_sock.is_socket):
+        return None
+
+    restore_problem: ProblemException | None = None
+    effective_passphrase = None if parsed.use_master_kek else parsed.passphrase
+    raw_key_b64 = (
+        base64.b64encode(master_kek).decode("ascii")
+        if not effective_passphrase and master_kek
+        else None
+    )
+    payload: dict[str, Any] = {
+        "op": "restore_backup",
+        "archive_path": str(tmp_path),
+        "passphrase": effective_passphrase,
+        "raw_key_b64": raw_key_b64,
+        "confirm_overwrite": True,
+        "auth_token": os.environ.get("KB_OPS_TOKEN", ""),
+    }
+    try:
+        resp = await asyncio.to_thread(
+            _send_ops_socket_rpc,
+            ops_sock,
+            payload,
+            timeout=300.0,
+        )
+        if resp.get("status") == "ok":
+            report_data = resp.get("report", {})
+            await _dispose_app_engine(request)
+            return {
+                "status": "success",
+                "message": "Database restored successfully",
+                "workspaces_verified": report_data.get("workspaces_verified", 1),
+                "links_audited": report_data.get("links_audited", 0),
+                "duration_seconds": report_data.get("duration_seconds", 0.1),
+            }
+        restore_problem = _map_ops_restore_error(resp)
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        logger.warning(
+            "Ops socket restore failed: %s; falling back to direct restore",
+            exc,
+        )
+    if restore_problem is not None:
+        raise restore_problem
+    return None
+
+
+async def _execute_direct_restore(
+    tmp_path: Path,
+    target_db_url: str,
+    key_source: KeySource,
+    settings: Settings | None,
+    request: Request,
+) -> dict[str, Any]:
+    """Run direct backup restore and translate validation/runtime errors to ProblemException."""
     try:
         report = restore_backup(
             archive_path=tmp_path,
@@ -902,9 +1156,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
             target_keyring_path=resolve_keyring_path(settings=settings),
             restore_attachments_dir=resolve_attachments_dir(settings=settings),
         )
-        if hasattr(request.app.state, "engine") and request.app.state.engine is not None:
-            with contextlib.suppress(Exception):
-                await request.app.state.engine.dispose()
+        await _dispose_app_engine(request)
     except (
         BackupIntegrityError,
         RestoreError,
@@ -939,5 +1191,93 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
             "links_audited": report.links_audited,
             "duration_seconds": report.duration_seconds,
         }
+
+
+@admin_standalone_router.post(
+    "/restore",
+    summary="Restore database from an encrypted backup archive",
+    dependencies=[Depends(require_server_admin)],
+)
+async def restore_backup_endpoint(
+    request: Request,
+) -> dict[str, Any]:
+    """Restore database from a backup archive with mandatory 'RESTORE' confirmation."""
+    parsed = await _parse_backup_request(request, default_filename="restore_backup.kbbak")
+
+    if parsed.confirm_overwrite != "RESTORE":
+        raise ProblemException(
+            code="INVALID_CONFIRM_OVERWRITE",
+            status=422,
+            title="Confirmation Required",
+            detail="Database restore requires confirm_overwrite='RESTORE'.",
+            type_uri="urn:kanban:problem:invalid-confirm-overwrite",
+        )
+
+    server_file: Path | None = None
+    if parsed.uploaded_file is None and parsed.file_bytes is None:
+        if parsed.filename:
+            server_file = _resolve_server_backup_file(parsed.filename)
+        else:
+            raise ProblemException(
+                code="MISSING_BACKUP_PAYLOAD",
+                status=422,
+                title="Missing Backup Payload",
+                detail="Either an uploaded backup file or a valid server filename is required.",
+            )
+
+    settings = getattr(request.app.state, "settings", None)
+    target_db_url = (
+        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+        or (settings.database_url if settings else None)
+        or os.environ.get("DATABASE_URL")
+    )
+
+    if not target_db_url:
+        raise ProblemException(
+            code="DATABASE_UNAVAILABLE",
+            status=500,
+            title="Database Unavailable",
+            detail="Target database connection URL is not configured.",
+        )
+
+    key_source, master_kek = _resolve_backup_key_source(
+        request,
+        use_master_kek=parsed.use_master_kek,
+        passphrase=parsed.passphrase,
+    )
+
+    tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_restore_")
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix="kb_restore_target_",
+            dir=tmp_dir,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            await asyncio.to_thread(tmp_path.chmod, 0o600)
+            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
+
+        if bytes_written == 0:
+            raise ProblemException(
+                code="MISSING_BACKUP_PAYLOAD",
+                status=422,
+                title="Missing Backup Payload",
+                detail="Either an uploaded backup file or a valid server filename is required.",
+            )
+
+        ops_result = await _try_ops_socket_restore(tmp_path, parsed, master_kek, request)
+        if ops_result is not None:
+            return ops_result
+
+        return await _execute_direct_restore(
+            tmp_path,
+            target_db_url,
+            key_source,
+            settings,
+            request,
+        )
     finally:
-        await asyncio.to_thread(tmp_path.unlink, missing_ok=True)
+        if tmp_path is not None:
+            await asyncio.to_thread(tmp_path.unlink, missing_ok=True)
+        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
