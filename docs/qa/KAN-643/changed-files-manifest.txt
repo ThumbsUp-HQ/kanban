@@ -1,0 +1,11 @@
+f8063c388a6c6fbc0e98caef097b9eef0aa7c1a4ecfc182c53f16b3a3d77e6c4  kanban/cli/ctl.py
+62bcb72e8d632dbe0e763024e261722d7ae55e6ca7e7a05503e702adb8739168  kanban/cli/ops.py
+c5b50d3d99b99596f528c4e0cb6e078c5a4a54fbf8c2287d4aefe4f4cb0eea2b  kanban/standalone/export_service.py
+8325db2e2e6aaa33beec0c468a7d5b0f55bf5c2b8ef15eb587f395669d78b425  kanban/tests/ops/test_ops_coverage.py
+e0a1e857aab3f5c53f3cf641473f39cdf45167f521eda49eaf23a5407e756e8b  kanban/tests/ops/test_sec_opsio_011.py
+7842cdc164d020a2b202e005c7a284ded589885f8da4bdb0765e7aa6875f2c0a  docs/qa/KAN-643/unit-test-results.txt
+62d31557d0528f733a5b078c6efb66fe80b1b772f3d9ab5cee14e17a87efd85d  docs/qa/KAN-643/build-check.txt
+c802dbc89ea556039cd0ad9a3527936abdf835db5ba897166267f347b6cee0c0  docs/qa/KAN-643/ui-specialist-review.md
+43f4d19d0d653fa1bc7e593e7c38a40c43c6c875198d26f2ab52b7ecc081a0d7  docs/qa/KAN-643/api-specialist-review.md
+e53379ae8fda4f1210ce408e47cb2dc2c5cb7726186c47ed4d1eb888760dd8d9  docs/qa/KAN-643/message-to-reality-checker.md
+4cdb87f260bd20dceeea13b71b2932a7853e045b35a969502f44d892d24091a3  docs/qa/KAN-643/git-diff.patch

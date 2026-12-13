@@ -337,11 +337,13 @@ def test_cli_key_resolution_edge_cases(tmp_path: Path, monkeypatch: pytest.Monke
 
     empty_p = tmp_path / "empty_pass.txt"
     empty_p.write_text("   \n", encoding="utf-8")
+    empty_p.chmod(0o600)
     with pytest.raises(ValueError, match="Passphrase file is empty"):
         _resolve_key_source(None, str(empty_p))
 
     valid_p = tmp_path / "valid_pass.txt"
     valid_p.write_text("valid_passphrase_secret\n", encoding="utf-8")
+    valid_p.chmod(0o600)
     src = _resolve_key_source(None, str(valid_p))
     assert isinstance(src, PassphraseKeySource)
 
@@ -500,6 +502,7 @@ def test_cli_fallback_key_source_prompts(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     empty_pass = tmp_path / "empty_pass_file"
     empty_pass.write_text("   \n", encoding="utf-8")
+    empty_pass.chmod(0o600)
     monkeypatch.setenv("KB_BACKUP_PASSPHRASE_FILE", str(empty_pass))
     with patch("sys.stdin.isatty", return_value=False):
         assert _resolve_fallback_key_source() is None
