@@ -12,6 +12,7 @@ import contextlib
 import ipaddress
 import json
 import os
+import uuid
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
@@ -149,6 +150,20 @@ _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
         b"strict-transport-security",
     }
 )
+_PUBLIC_SHARE_PREFIX: Final[str] = "/api/v1/public/shares"
+_PUBLIC_SHARE_CACHE_CONTROL: Final[bytes] = b"no-store, max-age=0"
+_PUBLIC_SHARE_ROBOTS_TAG: Final[bytes] = b"noindex, nofollow, noarchive"
+_PUBLIC_SHARE_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
+    {
+        b"cache-control",
+        b"x-robots-tag",
+    }
+)
+
+
+def _is_public_share_path(path: str) -> bool:
+    """Return True when the request targets the unauthenticated public share API."""
+    return path == _PUBLIC_SHARE_PREFIX or path.startswith(f"{_PUBLIC_SHARE_PREFIX}/")
 
 
 def _extract_host(host_header: str) -> str:
@@ -404,41 +419,58 @@ class SecurityHeadersMiddleware:
         self.settings = settings
         self._default_csp_bytes = build_csp_policy(settings).encode("latin1")
 
+    async def _check_standalone_cleartext(
+        self,
+        scope: Scope,
+        send: Send,
+        *,
+        is_public_share: bool,
+    ) -> bool:
+        """Block non-HTTPS standalone requests from untrusted hosts; return True if rejected."""
+        if self.settings.deployment_mode != "standalone" or not self.settings.block_cleartext_http:
+            return False
+        headers = Headers(scope=scope)
+        if _is_https_request(scope, headers):
+            return False
+        host_header = headers.get("host")
+        if not host_header:
+            await self._send_problem(
+                send,
+                status=400,
+                title="Bad Request",
+                detail="Host header is required",
+                is_public_share=is_public_share,
+            )
+            return True
+
+        host_name = _extract_host(host_header)
+        if not _is_host_allowed(host_name, self.settings.standalone_cleartext_hosts):
+            await self._send_problem(
+                send,
+                status=403,
+                title="CLEARTEXT_HTTP_BLOCKED",
+                detail=(
+                    "Standalone mode serves cleartext HTTP only to localhost. "
+                    "Put a TLS reverse proxy in front or add the host to "
+                    "KB_STANDALONE_CLEARTEXT_HOSTS."
+                ),
+                is_public_share=is_public_share,
+            )
+            return True
+        return False
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Process incoming ASGI HTTP request and enforce security headers."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        # Check standalone cleartext block only when explicitly enabled via KB_BLOCK_CLEARTEXT_HTTP
-        if self.settings.deployment_mode == "standalone" and self.settings.block_cleartext_http:
-            headers = Headers(scope=scope)
-            if not _is_https_request(scope, headers):
-                host_header = headers.get("host")
-                if not host_header:
-                    await self._send_problem(
-                        send,
-                        status=400,
-                        title="Bad Request",
-                        detail="Host header is required",
-                    )
-                    return
-
-                host_name = _extract_host(host_header)
-                if not _is_host_allowed(host_name, self.settings.standalone_cleartext_hosts):
-                    await self._send_problem(
-                        send,
-                        status=403,
-                        title="CLEARTEXT_HTTP_BLOCKED",
-                        detail=(
-                            "Standalone mode serves cleartext HTTP only to localhost. "
-                            "Put a TLS reverse proxy in front or add the host to "
-                            "KB_STANDALONE_CLEARTEXT_HOSTS."
-                        ),
-                    )
-                    return
-
         path = str(scope.get("path", ""))
+        is_public_share = _is_public_share_path(path)
+
+        if await self._check_standalone_cleartext(scope, send, is_public_share=is_public_share):
+            return
+
         qs = scope.get("query_string", b"").decode("latin1")
         is_oauth_popup = path.startswith("/oauth/authorize") or (
             path == "/login"
@@ -459,23 +491,38 @@ class SecurityHeadersMiddleware:
                 ],
                 coop_unsafe_none=is_oauth_popup,
                 corp_cross_origin=True,
+                is_public_share=is_public_share,
             )
             await send({"type": "http.response.start", "status": 204, "headers": cors_headers})
             await send({"type": "http.response.body", "body": b""})
             return
 
+        response_started = False
+
         # Wrap send to inject security headers
         async def send_wrapper(message: Message) -> None:
+            nonlocal response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 message["headers"] = self._inject_security_headers(
                     message.get("headers", []),
                     coop_unsafe_none=is_oauth_popup,
                     corp_cross_origin=is_cross_origin_oauth,
                     add_oauth_cors=is_cross_origin_oauth,
+                    is_public_share=is_public_share,
                 )
             await send(message)
 
-        await self.app(scope, receive, send_wrapper)
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            if is_public_share and not response_started:
+                await self._send_internal_error_problem(
+                    scope,
+                    send,
+                    is_public_share=True,
+                )
+            raise
 
     def _inject_security_headers(
         self,
@@ -484,6 +531,7 @@ class SecurityHeadersMiddleware:
         coop_unsafe_none: bool = False,
         corp_cross_origin: bool = False,
         add_oauth_cors: bool = False,
+        is_public_share: bool = False,
     ) -> list[tuple[bytes, bytes]]:
         """Construct canonical security headers while preserving route-specific CSP."""
         custom_csp: bytes | None = None
@@ -494,7 +542,9 @@ class SecurityHeadersMiddleware:
             existing_names.add(lname)
             if lname == b"content-security-policy":
                 custom_csp = value
-            elif lname not in _SECURITY_HEADER_NAMES:
+            elif lname not in _SECURITY_HEADER_NAMES and not (
+                is_public_share and lname in _PUBLIC_SHARE_HEADER_NAMES
+            ):
                 raw_headers.append((name, value))
 
         csp_val = custom_csp if custom_csp is not None else self._default_csp_bytes
@@ -525,6 +575,10 @@ class SecurityHeadersMiddleware:
             hsts_value = f"max-age={self.settings.hsts_max_age}; includeSubDomains".encode("latin1")
             raw_headers.append((b"strict-transport-security", hsts_value))
 
+        if is_public_share:
+            raw_headers.append((b"cache-control", _PUBLIC_SHARE_CACHE_CONTROL))
+            raw_headers.append((b"x-robots-tag", _PUBLIC_SHARE_ROBOTS_TAG))
+
         return raw_headers
 
     async def _send_problem(
@@ -533,6 +587,8 @@ class SecurityHeadersMiddleware:
         status: int,
         title: str,
         detail: str,
+        *,
+        is_public_share: bool = False,
     ) -> None:
         body = json.dumps(
             {
@@ -543,17 +599,13 @@ class SecurityHeadersMiddleware:
             }
         ).encode("utf-8")
 
-        raw_headers: list[tuple[bytes, bytes]] = [
-            (b"content-type", b"application/problem+json"),
-            (b"content-length", str(len(body)).encode("ascii")),
-            (b"content-security-policy", self._default_csp_bytes),
-            (b"x-content-type-options", b"nosniff"),
-            (b"referrer-policy", b"no-referrer"),
-            (b"x-frame-options", b"DENY"),
-            (b"cross-origin-opener-policy", b"same-origin"),
-            (b"cross-origin-resource-policy", b"same-origin"),
-            (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
-        ]
+        raw_headers = self._inject_security_headers(
+            [
+                (b"content-type", b"application/problem+json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+            is_public_share=is_public_share,
+        )
 
         await send(
             {
@@ -566,5 +618,51 @@ class SecurityHeadersMiddleware:
             {
                 "type": "http.response.body",
                 "body": body,
+            }
+        )
+
+    async def _send_internal_error_problem(
+        self,
+        scope: Scope,
+        send: Send,
+        *,
+        is_public_share: bool,
+    ) -> None:
+        """Emit an RFC 7807 500 response stamped with security and public share headers."""
+        state = scope.get("state")
+        raw_req_id = state.get("request_id") if isinstance(state, dict) else None
+        req_id = (
+            raw_req_id
+            if isinstance(raw_req_id, str) and raw_req_id.isascii() and raw_req_id
+            else uuid.uuid4().hex
+        )
+        body = json.dumps(
+            {
+                "type": "urn:kanban:problem:INTERNAL_ERROR",
+                "title": "Internal Server Error",
+                "status": 500,
+                "code": "INTERNAL_ERROR",
+                "request_id": req_id,
+            }
+        ).encode("utf-8")
+        raw_headers = self._inject_security_headers(
+            [
+                (b"content-type", b"application/problem+json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"x-request-id", req_id.encode("ascii")),
+            ],
+            is_public_share=is_public_share,
+        )
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 500,
+                "headers": raw_headers,
+            }
+        )
+        await send(
+            {
+                "type": "http.response.body",
+                "body": b"" if scope.get("method") == "HEAD" else body,
             }
         )

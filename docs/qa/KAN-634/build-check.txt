@@ -1,0 +1,36 @@
+=== RUFF CHECK ===
+All checks passed!
+RUFF_CHECK_EXIT_CODE=0
+=== RUFF FORMAT CHECK ===
+4177 files already formatted
+RUFF_FORMAT_EXIT_CODE=0
+=== MYPY ===
+Success: no issues found in 1700 source files
+MYPY_EXIT_CODE=0
+=== LINT-IMPORTS ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1509 files, 6387 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (77 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+LINT_IMPORTS_EXIT_CODE=0
+=== CHECK NO DASHES ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan634-8c564ec6/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+CHECK_NO_DASHES_EXIT_CODE=0

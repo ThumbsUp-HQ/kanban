@@ -1,0 +1,83 @@
+{
+  "ticket": "KAN-634",
+  "rule_id": "SEC-PUBSHR-008",
+  "authorized_happy_path_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "content-security-policy": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "share_name": "External Roadmap",
+      "default_view": "board",
+      "project": {
+        "identifier": "PUB",
+        "name": "Public Roadmap"
+      }
+    }
+  },
+  "rejected_invalid_uuid_422": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/attachments/not-a-valid-uuid"
+    },
+    "status": 422,
+    "headers": {
+      "content-type": "application/problem+json",
+      "content-security-policy": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "type": "urn:kanban:problem:VALIDATION_FAILED",
+      "title": "Validation Failed",
+      "status": 422,
+      "code": "VALIDATION_FAILED",
+      "detail": "Request validation failed",
+      "request_id": "385dc4fc612546ea8ba77c81e709bf68",
+      "errors": [
+        {
+          "path": "path.attachment_id",
+          "message": "Input should be a valid UUID, invalid character: found `n` at 0"
+        }
+      ],
+      "doc_href": "/docs/rest-api-architecture-and-openapi-guide#consistent-rfc-7807-error-responses",
+      "help_summary": "One or more request parameters failed schema validation."
+    }
+  },
+  "unexpected_server_error_500": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/issues"
+    },
+    "status": 500,
+    "headers": {
+      "content-type": "application/problem+json",
+      "content-security-policy": "default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify;",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "cache-control": "no-store, max-age=0",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "type": "urn:kanban:problem:INTERNAL_ERROR",
+      "title": "Internal Server Error",
+      "status": 500,
+      "code": "INTERNAL_ERROR",
+      "request_id": "b4026931a856481187643f07524ac1e5"
+    }
+  }
+}
