@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 from sqlalchemy import or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from database.models.custom_field import CustomFieldDefinition, IssueCustomFieldValue
 from database.models.issues import Issue, IssueAssignee, IssueComment, IssueLabel
 from database.models.projects import Project, ProjectLabel, ProjectPriority, WorkflowState
 from database.models.wasm_module import ApprovedWasmModule
@@ -186,6 +187,91 @@ def _cache_wasm_bytes(
         _WASM_BYTES_CACHE.popitem(last=False)
 
 
+def compute_issue_toctou_snapshot_digest_from_parts(
+    *,
+    description_markdown: str | None,
+    summary: str | None,
+    editable_custom_fields: Sequence[tuple[uuid.UUID | str, Any]] = (),
+    comments: Sequence[
+        tuple[uuid.UUID | str, str | None, dt.datetime | None, dt.datetime | None]
+    ] = (),
+) -> bytes:
+    """Compute deterministic 32-byte composite TOCTOU snapshot digest for an issue."""
+    desc_sha256 = hashlib.sha256((description_markdown or "").encode("utf-8")).hexdigest()
+    summary_sha256 = hashlib.sha256((summary or "").encode("utf-8")).hexdigest()
+
+    cf_canonical = sorted(
+        (
+            str(field_id),
+            json.dumps(value_json, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        )
+        for field_id, value_json in editable_custom_fields
+    )
+
+    def _iso_utc(ts: dt.datetime | None) -> str | None:
+        if ts is None:
+            return None
+        norm = ts.astimezone(dt.UTC) if ts.tzinfo is not None else ts.replace(tzinfo=dt.UTC)
+        return norm.isoformat()
+
+    comments_canonical = sorted(
+        (
+            str(comment_id),
+            hashlib.sha256((body or "").encode("utf-8")).hexdigest(),
+            _iso_utc(edited_at),
+            _iso_utc(deleted_at),
+        )
+        for comment_id, body, edited_at, deleted_at in comments
+    )
+
+    payload = {
+        "v": 1,
+        "description_sha256": desc_sha256,
+        "summary_sha256": summary_sha256,
+        "editable_custom_fields": cf_canonical,
+        "comments": comments_canonical,
+    }
+    canonical_bytes = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return hashlib.sha256(b"kb-issue-toctou-snapshot-v1\x00" + canonical_bytes).digest()
+
+
+async def compute_issue_toctou_snapshot_digest(
+    session: AsyncSession,
+    issue: Issue,
+) -> bytes:
+    """Query active editable custom fields and comments, returning 32-byte composite digest."""
+    cf_stmt = (
+        select(IssueCustomFieldValue.field_id, IssueCustomFieldValue.value_json)
+        .join(
+            CustomFieldDefinition,
+            CustomFieldDefinition.id == IssueCustomFieldValue.field_id,
+        )
+        .where(
+            IssueCustomFieldValue.issue_id == issue.id,
+            CustomFieldDefinition.is_enabled.is_(True),
+            CustomFieldDefinition.field_kind == "editable",
+        )
+    )
+    cf_rows = list((await session.execute(cf_stmt)).all())
+
+    comment_stmt = select(
+        IssueComment.id,
+        IssueComment.body_markdown,
+        IssueComment.edited_at,
+        IssueComment.deleted_at,
+    ).where(IssueComment.issue_id == issue.id)
+    comment_rows = list((await session.execute(comment_stmt)).all())
+
+    return compute_issue_toctou_snapshot_digest_from_parts(
+        description_markdown=issue.description_markdown,
+        summary=issue.summary,
+        editable_custom_fields=[(row[0], row[1]) for row in cf_rows],
+        comments=[(row[0], row[1], row[2], row[3]) for row in comment_rows],
+    )
+
+
 class TransitionEngine:
     """Synchronous Tier A validator/mutator transition engine and gate coordinator (KB-P5-17a)."""
 
@@ -277,7 +363,12 @@ class TransitionEngine:
         )
 
         # Lock issue row
-        locked_stmt = select(Issue).where(Issue.id == issue.id).with_for_update()
+        locked_stmt = (
+            select(Issue)
+            .where(Issue.id == issue.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         locked_issue = (await session.execute(locked_stmt)).scalar_one_or_none()
         if locked_issue is None:  # pragma: no cover
             not_found()
@@ -375,9 +466,8 @@ class TransitionEngine:
                 detail=f"Transition hop depth exceeds maximum limit of {MAX_TRANSITION_HOP_DEPTH}",
             )
 
-        # 3. Insert execution record
-        desc_bytes = (issue.description_markdown or "").encode("utf-8")
-        issue_body_sha256 = issue.description_sha256 or hashlib.sha256(desc_bytes).digest()
+        # 3. Insert execution record with composite TOCTOU snapshot digest
+        issue_body_sha256 = await compute_issue_toctou_snapshot_digest(session, issue)
 
         execution = WorkflowTransitionExecution(
             id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),

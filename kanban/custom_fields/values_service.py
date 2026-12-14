@@ -171,11 +171,25 @@ async def _assert_issue_mutable_for_custom_fields(
     session: AsyncSession,
     caller: PrincipalContext,
     issue: Issue,
-) -> None:
-    """Enforce lease/fencing, archived/transition-held 409 locks, EDIT cap, and field RBAC."""
+    *,
+    fencing_token: int | None = None,
+) -> Issue:
+    """Lock target Issue FOR UPDATE, then enforce lease/fencing, locks, EDIT cap, and RBAC."""
     from kanban.issues.lease_service import validate_caller_lease_and_fencing  # noqa: PLC0415
 
-    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=None)
+    locked_issue = (
+        await session.execute(
+            select(Issue)
+            .where(Issue.id == issue.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if locked_issue is None:  # pragma: no cover
+        not_found()
+    issue = locked_issue
+
+    await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
 
     obj = await session.get(ObjectRecord, issue.id, populate_existing=True)
     if obj is not None and obj.archived_at is not None:
@@ -204,6 +218,7 @@ async def _assert_issue_mutable_for_custom_fields(
         object_readable=True,
         object_id=issue.id,
     )
+    return issue
 
 
 async def find_project_field(
@@ -295,17 +310,20 @@ class IssueCustomFieldValueService:
     """Service managing per-issue editable custom field reads and writes."""
 
     @classmethod
-    async def put_single_field(
+    async def put_single_field(  # noqa: PLR0913, PLR0917
         cls,
         session: AsyncSession,
         caller: PrincipalContext,
         issue_key: str,
         field_ref: str,
         raw_value: object,
+        fencing_token: int | None = None,
     ) -> CustomFieldValueItem:
         """Set or clear a single editable custom field value on an issue."""
         issue = await resolve_issue_ref(session, caller, issue_key)
-        await _assert_issue_mutable_for_custom_fields(session, caller, issue)
+        issue = await _assert_issue_mutable_for_custom_fields(
+            session, caller, issue, fencing_token=fencing_token
+        )
 
         defn = await _find_project_field(session, issue.workspace_id, issue.project_id, field_ref)
         if defn is None or not defn.is_enabled:
@@ -363,12 +381,15 @@ class IssueCustomFieldValueService:
         caller: PrincipalContext,
         issue_key: str,
         values_map: Mapping[str, object],
+        fencing_token: int | None = None,
     ) -> list[CustomFieldValueItem]:
         """Batch-update editable custom fields on an issue atomically."""
         _assert_no_surrogates_or_422(dict(values_map))
 
         issue = await resolve_issue_ref(session, caller, issue_key)
-        await _assert_issue_mutable_for_custom_fields(session, caller, issue)
+        issue = await _assert_issue_mutable_for_custom_fields(
+            session, caller, issue, fencing_token=fencing_token
+        )
 
         changes = await cls.apply_to_issue_in_tx(
             session,
@@ -519,7 +540,7 @@ class IssueCustomFieldValueService:
             await session.flush()
 
     @classmethod
-    async def apply_to_issue_in_tx(
+    async def apply_to_issue_in_tx(  # noqa: PLR0913
         cls,
         session: AsyncSession,
         *,
@@ -527,9 +548,16 @@ class IssueCustomFieldValueService:
         issue: Issue,
         values_map: Mapping[str, object],
         is_create: bool = False,
+        fencing_token: int | None = None,
     ) -> list[tuple[str, Any, Any]]:
         """Validate and upsert/delete editable custom fields for an existing issue."""
         del is_create
+        if fencing_token is not None:
+            from kanban.issues.lease_service import validate_caller_lease_and_fencing  # noqa: PLC0415
+
+            await validate_caller_lease_and_fencing(
+                session, caller, issue, fencing_token=fencing_token
+            )
         _assert_no_surrogates_or_422(dict(values_map))
 
         prepared: list[tuple[CustomFieldDefinition, Any]] = []

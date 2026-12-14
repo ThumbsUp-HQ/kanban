@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
-import hashlib
 import hmac
 import logging
 import uuid
@@ -35,7 +34,10 @@ from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_exec
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
-from kanban.workflows.engine import TransitionOutcome
+from kanban.workflows.engine import (
+    TransitionOutcome,
+    compute_issue_toctou_snapshot_digest,
+)
 from kanban.workflows.gate_types import (
     GateDecision,
     GateEventType,
@@ -537,7 +539,14 @@ class AgentGateDispatcher:
         now = dt.datetime.now(dt.UTC)
 
         # 1. Lock issue
-        issue = await session.get(Issue, execution.issue_id, with_for_update=True)
+        issue = (
+            await session.execute(
+                select(Issue)
+                .where(Issue.id == execution.issue_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
         if issue is None:  # pragma: no cover
             not_found()
 
@@ -822,7 +831,12 @@ class GateCoordinator:
             )
 
         # 2. Lock issue and resolve metadata
-        issue_stmt = select(Issue).where(Issue.id == execution.issue_id).with_for_update()
+        issue_stmt = (
+            select(Issue)
+            .where(Issue.id == execution.issue_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         issue = (await session.execute(issue_stmt)).scalar_one_or_none()
         if issue is None:  # pragma: no cover
             not_found()
@@ -1044,14 +1058,13 @@ class GateCoordinator:
                 now=now,
             )
 
-        # 6. Last agent hook approved: check TOCTOU invariants
-        current_desc_bytes = (issue.description_markdown or "").encode("utf-8")
-        current_desc_sha256 = (
-            issue.description_sha256 or hashlib.sha256(current_desc_bytes).digest()
-        )
+        # 6. Last agent hook approved: check composite TOCTOU invariants
+        current_snapshot_sha256 = await compute_issue_toctou_snapshot_digest(session, issue)
 
         if (
-            current_desc_sha256 != execution.issue_body_sha256_snapshot
+            not hmac.compare_digest(
+                current_snapshot_sha256, bytes(execution.issue_body_sha256_snapshot)
+            )
             or issue.state_id != execution.from_state_id
         ):
             # TOCTOU MISMATCH: STALE SNAPSHOT!
@@ -1418,7 +1431,12 @@ class GateCoordinator:
         if execution.status != "pending_async" or invocation.status != "running":
             return execution
 
-        issue_stmt = select(Issue).where(Issue.id == execution.issue_id).with_for_update()
+        issue_stmt = (
+            select(Issue)
+            .where(Issue.id == execution.issue_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         issue = (await session.execute(issue_stmt)).scalar_one_or_none()
         if issue is None:  # pragma: no cover
             not_found()
@@ -1503,14 +1521,13 @@ class GateCoordinator:
                     now=now,
                 )
 
-            # Last hook with fail_open_warn -> check TOCTOU and commit
-            current_desc_bytes = (issue.description_markdown or "").encode("utf-8")
-            current_desc_sha256 = (
-                issue.description_sha256 or hashlib.sha256(current_desc_bytes).digest()
-            )
+            # Last hook with fail_open_warn -> check composite TOCTOU and commit
+            current_snapshot_sha256 = await compute_issue_toctou_snapshot_digest(session, issue)
 
             if (
-                current_desc_sha256 != execution.issue_body_sha256_snapshot
+                not hmac.compare_digest(
+                    current_snapshot_sha256, bytes(execution.issue_body_sha256_snapshot)
+                )
                 or issue.state_id != execution.from_state_id
             ):
                 execution.status = "cancelled"

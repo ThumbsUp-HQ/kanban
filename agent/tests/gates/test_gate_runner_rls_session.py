@@ -283,14 +283,21 @@ async def setup_gate_environment(
         # 6. Issue
         seq = await conn.scalar(text("SELECT allocate_issue_sequence(:proj)"), {"proj": proj_id})
         issue_ckey = f"PRJ-{seq}"
+        from kanban.workflows.engine import (  # noqa: PLC0415
+            compute_issue_toctou_snapshot_digest_from_parts,
+        )
+
         desc = (
             "## Definition of Done\n- [ ] Incomplete task\n"
             if incomplete_ticket
             else "## Definition of Done\n- [x] DoD pass\n## Verification Proof\nproof.png"
         )
-        body_snap = hashlib.sha256(desc.encode("utf-8")).digest()
         summary = (
             "Incomplete ticket without proof" if incomplete_ticket else "Complete verified feature"
+        )
+        body_snap = compute_issue_toctou_snapshot_digest_from_parts(
+            description_markdown=desc,
+            summary=summary,
         )
         await conn.execute(
             text(
