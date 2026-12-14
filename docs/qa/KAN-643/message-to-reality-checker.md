@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/cli/ctl.py` | `L7-L12, L23-L41` | Primary Source |
+| `kanban/cli/ops.py` | `L7-L510` | Primary Source |
+| `kanban/standalone/export_service.py` | `L16-L22, L28-L34, L53-L89, L371-L382, L686-L694` | Primary Source |
+| `kanban/tests/ops/test_ops_coverage.py` | `L337-L349, L502-L508` | Test |
+| `kanban/tests/ops/test_sec_opsio_011.py` | `L1-L917` | Test |
+
+---
 # Verification Packet - KAN-643 (SEC-OPSIO-011)
 
 ## Scope

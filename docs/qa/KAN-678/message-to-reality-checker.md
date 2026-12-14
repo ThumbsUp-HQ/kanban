@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/internal/mcp_introspect.py` | `L8-L14, L66-L77, L149-L170, L191-L195` | Primary Source |
+| `mcp/auth.py` | `L64-L74, L154-L160, L768-L779, L808-L826` | Primary Source |
+| `mcp/protocol.py` | `L864-L898, L1118-L1124, L1421-L1427, L1813-L1819` | Primary Source |
+| `mcp/surfaces/admin/destructive_lifecycle.py` | `L133-L145` | Primary Source |
+| `mcp/tests/admin/test_destructive_lifecycle.py` | `L39-L45` | Test |
+| `mcp/tests/agent/test_sec_mcp_008.py` | `L1-L903` | Test |
+
+---
 # Reality-Checker Audit Note: KAN-678 (SEC-MCP-008)
 
 ## Scope & Remediation Summary

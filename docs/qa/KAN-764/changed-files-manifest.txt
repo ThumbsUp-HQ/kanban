@@ -7,7 +7,7 @@ ef40c888cf1035ba6d7d1833adc397bdc0a466ab9a74ea379b2435118f688d93  kanban/web/src
 68a074cca2dc6d2f3218082d6ed3f0db5a971c4989e18a66bc5436b165e3e3dd  docs/qa/KAN-764/unit-test-results.txt
 7ab41a62f246862d5f401a5333a373ffc4c8093b6a1b260e7be73fb25b1ebdff  docs/qa/KAN-764/build-check.txt
 5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-764/api-specialist-review.md
-9061dbd521640ff6564423fec8b153577d2866931e83ee6afbc6bc5642b4fb08  docs/qa/KAN-764/message-to-reality-checker.md
+6817066db4982247ba1737cbeed66e9f2476bc7d819a3cc303d9599ec3924837  docs/qa/KAN-764/message-to-reality-checker.md
 64181482c8d2fef74360852ac4a2063f1233da40c98fd83c0af3da87a981cc02  docs/qa/KAN-764/git-diff.patch
 ce4b926af953c8ad2bff21df3d46e3f09c2cd7a171fec91fbc1d13df60705a2b  docs/qa/KAN-764/screenshots/01-desktop-light-authenticated-switcher.png
 64581a26f22aaa5603f50724ebb9b9b93bf49cc9d0733b1bf47ccd2845d6f605  docs/qa/KAN-764/screenshots/02-desktop-dark-workspace-switched.png

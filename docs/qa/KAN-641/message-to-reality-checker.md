@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ops/compose_export.py` | `L14-L747` | Primary Source |
+| `kanban/standalone/export_service.py` | `L52-L880` | Primary Source |
+| `kanban/tests/contracts/test_storage_and_url_contracts.py` | `L441-L452` | Test |
+| `kanban/tests/ops/test_compose_export.py` | `L95-L115` | Test |
+| `kanban/tests/ops/test_sec_opsio_009.py` | `L1-L491` | Test |
+
+---
 # Verification Proof Packet: KAN-641 (SEC-OPSIO-009)
 
 ## Summary of Changes
@@ -23,6 +36,6 @@ Closed `SEC-OPSIO-009` (`CWE-250`: Over-Privileged Secret Sharing, Superuser DB 
 ## Verification Artifacts
 
 - `docs/qa/KAN-641/unit-test-results.txt`: 121/121 tests passed (`-W error`, `PYTEST_EXIT=0`, unfiltered across `test_sec_opsio_009.py`, `test_compose_export.py`, `test_sec_opsio_007.py`, `test_sec_opsio_011.py`, `test_ops_coverage.py`, `test_storage_and_url_contracts.py`, `kanban/tests/standalone/test_compose_export.py`, `kanban/tests/standalone/test_entrypoint_env.py`); `kanban/ops/compose_export.py` at `97%` coverage (121 Stmts, 4 Miss, 10 Branch, 0 BrPart) and `kanban/standalone/export_service.py` at `99%` coverage (236 Stmts, 0 Miss, 76 Branch, 3 BrPart), combined `98%`.
-- `docs/qa/KAN-641/build-check.txt`: `ruff format --check .` (4309 files), `ruff check .` (0 issues), `mypy` on all 5 touched Python files (0 issues; pre-existing `main` branch errors in untouched `test_sec_opsio_007.py` excluded), `lint-imports` (2 kept, 0 broken), `scripts.check_no_dashes --all` (0), and `scripts.check_compose_networks` (PASS), `BUILD_CHECK_EXIT=0`.
+- `docs/qa/KAN-641/build-check.txt`: `ruff format --check .`, `ruff check .` (0 issues), repo-wide `mypy` (0 issues across all source files), `lint-imports` (2 kept, 0 broken), `scripts.check_no_dashes --all` (0), and `scripts.check_compose_networks` (PASS), `BUILD_CHECK_EXIT=0`.
 - `docs/qa/KAN-641/git-diff.patch`: Diff of `kanban/` from `HEAD`.
 - `docs/qa/KAN-641/changed-files-manifest.txt`: SHA-256 manifest verified via `sha256sum -c`.

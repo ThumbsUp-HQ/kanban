@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ai_config/net_guard.py` | `L34-L56, L115-L144, L298-L315` | Primary Source |
+| `kanban/ai_config/service.py` | `L299-L329, L1311-L1317, L1439-L1445, L1482-L1496` | Primary Source |
+| `kanban/tests/ai_config/test_service.py` | `L619-L1606` | Test |
+| `kanban/tests/api/admin/test_ai_providers_api.py` | `L5-L11, L827-L837, L850-L860, L885-L895, L904-L914` | Test |
+| `kanban/tests/api/test_sec_agent_012.py` | `L1-L556` | Test |
+| `kanban/tests/security/test_ai_provider_kek_enforcement.py` | `L14-L20, L206-L216` | Test |
+
+---
 # Verification Proof Packet: KAN-717 (SEC-AGENT-012)
 
 ## Summary of Hardening Changes

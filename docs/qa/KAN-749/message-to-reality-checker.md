@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/custom_fields/executor.py` | `L44-L50, L792-L798, L1112-L1123, L1183-L1189` | Primary Source |
+| `kanban/custom_fields/service.py` | `L4-L11, L48-L54, L159-L215, L463-L475, L639-L671, L688-L717` | Primary Source |
+| `kanban/tests/custom_fields/test_executor_unit.py` | `L285-L300` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_011.py` | `L1-L1352` | Test |
+| `kanban/workflows/engine.py` | `L10-L16, L137-L189, L845-L882` | Primary Source |
+
+---
 # Verification Proof Packet - KAN-749 (SEC-SNDBX-011)
 
 ## Summary of Changes

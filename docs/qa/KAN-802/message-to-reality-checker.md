@@ -1,3 +1,13 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/imports.py` | `L4-L17, L32-L46, L74-L259, L333-L339, L414-L487` | Primary Source |
+| `kanban/tests/ops/test_sec_opsio_003.py` | `L1-L815` | Test |
+
+---
 # Verification Packet - KAN-802 (SEC-OPSIO-003)
 
 ## Scope

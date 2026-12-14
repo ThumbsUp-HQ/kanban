@@ -4,5 +4,5 @@ ab8b9a1cb73f4b93010ba1182a6e267da9df4ecf155344d3c0ec84fb2a7f8b19  kanban/tests/o
 310a1821cbce1de61f82cc7f5e8c9a1b41429434f18b8cd85f92a4b7993468f0  docs/qa/KAN-676/build-check.txt
 d1e0ab52dd341705a0a67ae001975edf3c4319477cac738d009dea6d7e15884b  docs/qa/KAN-676/ui-specialist-review.md
 d474f1c87efa913724874698a286506351316f66d65fd5ba1847ce543d9a0f52  docs/qa/KAN-676/api-specialist-review.md
-fc79b1eadad5cb4dbd85bc53d814566cc44a9ac513fb1ca6ecdc697b9c03da98  docs/qa/KAN-676/message-to-reality-checker.md
+651cfb4c1309eeacc6f867a8bc707bf44a4672dd3eeb270b20049daee0574e19  docs/qa/KAN-676/message-to-reality-checker.md
 690f7e92f22568c9df2fa73db3b965f736dcf3c21794f69eba3bf489f91f18c4  docs/qa/KAN-676/git-diff.patch

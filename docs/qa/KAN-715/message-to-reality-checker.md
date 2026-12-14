@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/auth.py` | `L26-L41, L305-L355, L430-L491` | Primary Source |
+| `mcp/metadata.py` | `L4-L24, L30-L506, L591-L614, L620-L634` | Primary Source |
+| `mcp/tests/agent/test_sec_mcp_003.py` | `L563-L570, L577-L584, L626-L635` | Test |
+| `mcp/tests/test_docs_kan18_coverage.py` | `L48-L74` | Test |
+| `mcp/tests/test_metadata.py` | `L117-L144, L150-L156` | Test |
+| `mcp/tests/test_sec_mcp_010.py` | `L1-L703` | Test |
+
+---
 # Reality-Checker Audit Note: KAN-715 (SEC-MCP-010)
 
 ## Scope & Remediation Summary

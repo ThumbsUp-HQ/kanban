@@ -1,3 +1,13 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/attachments/pdf.py` | `L1-L1581` | Primary Source |
+| `kanban/tests/api/test_sec_cntweb_017.py` | `L1-L1038` | Test |
+
+---
 # KAN-673 (SEC-CNTWEB-017) Verification Proof Packet for Reality Checker
 
 ## Summary of Changes

@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/src/App.tsx` | `L8-L13, L60-L68, L85-L93` | Primary Source |
+| `kanban/web/src/api/realtime.test.ts` | `L92-L101, L555-L561, L607-L613` | Test |
+| `kanban/web/src/api/realtime.ts` | `L136-L146, L153-L168, L176-L186` | Primary Source |
+| `kanban/web/src/app/routes.tsx` | `L58-L64, L2274-L2304, L2487-L2497` | Primary Source |
+| `kanban/web/src/realtime/__tests__/SEC_WEBAUTH_005.test.tsx` | `L1-L734` | Test |
+| `kanban/web/src/realtime/context.tsx` | `L8-L25, L36-L89, L105-L131, L141-L184, L204-L252` | Primary Source |
+
+---
 # Verification Proof Packet: KAN-765 (SEC-WEBAUTH-005)
 
 Ticket: KAN-765 - [SEC-WEBAUTH-005][MEDIUM] Router-Blind RealtimeProvider Breaks /share/:token Isolation, Fails Open on Null Session, and Exposes window.__kanbanRealtimeClient (CWE-200)

@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/src/components/security/maskedSecret.ts` | `L1-L112` | Primary Source |
+| `kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx` | `L1-L2094` | Primary Source |
+| `kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx` | `L1-L1066` | Test |
+| `kanban/web/src/features/reports/ReportExportModal.tsx` | `L8-L506` | Primary Source |
+| `kanban/web/src/features/reports/__tests__/ReportExportModal.test.tsx` | `L627-L636` | Test |
+| `kanban/web/src/features/views/CsvImportExportModal.tsx` | `L7-L600` | Primary Source |
+| `kanban/web/src/features/workflows/GitRepoBindingsSection.tsx` | `L1-L19, L57-L122, L357-L382, L505-L516, L529-L553` | Primary Source |
+
+---
 # KAN-766 (SEC-WEBUI-003) Verification Proof Packet
 
 ## Ticket Summary

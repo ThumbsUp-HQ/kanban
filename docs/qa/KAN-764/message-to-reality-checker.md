@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/web/src/app/AppShell.tsx` | `L6-L12, L205-L219` | Primary Source |
+| `kanban/web/src/app/Sidebar.tsx` | `L332-L341, L406-L426, L433-L457` | Primary Source |
+| `kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx` | `L363-L369, L383-L389` | Test |
+| `kanban/web/src/features/auth/__tests__/SEC_WEBAUTH_004.test.tsx` | `L1-L956` | Test |
+| `kanban/web/src/features/auth/useSessionGuard.test.tsx` | `L400-L416` | Test |
+| `kanban/web/src/features/auth/useSessionGuard.ts` | `L65-L137, L236-L243, L276-L335, L341-L483` | Primary Source |
+
+---
 # Verification Proof Packet: KAN-764 (SEC-WEBAUTH-004)
 
 Ticket: KAN-764 - [SEC-WEBAUTH-004][MEDIUM] Fail-Open useSessionGuard on Non-401/Network Errors, Non-Reactive kb:auth-unauthorized, and Stale Workspace Channel (CWE-636)

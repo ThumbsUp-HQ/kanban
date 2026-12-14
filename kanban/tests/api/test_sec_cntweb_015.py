@@ -189,7 +189,9 @@ def _disable_test_fallback_and_keys(
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
     monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
-    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
+    # Keep rate-limiter HMAC key available so RateLimitMiddleware passes through
+    # to the target routers, which must fail closed 500 KEY_MATERIAL_UNAVAILABLE.
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", base64.b64encode(b"s" * 32).decode("ascii"))
     monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
     monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
     monkeypatch.setattr(

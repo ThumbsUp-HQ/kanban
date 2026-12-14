@@ -1,3 +1,15 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `deploy/compose/docker-compose.yml` | `L21-L29, L65-L82, L136-L151` | Primary Source |
+| `docker-compose.yml` | `L20-L28, L58-L64, L78-L84, L135-L150, L299-L307` | Primary Source |
+| `kanban/tests/security/test_caddy_and_trusted_proxies.py` | `L125-L136` | Test |
+| `tests/deploy/test_sec_infra_013.py` | `L1-L386` | Primary Source |
+
+---
 # Verification Proof Packet: KAN-785 (SEC-INFRA-013)
 
 ## Summary of Changes

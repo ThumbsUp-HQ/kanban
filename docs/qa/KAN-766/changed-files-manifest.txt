@@ -8,7 +8,7 @@ af21343f9757e202817c9263aea68d3df38704a6e7c1b71e124ab11a803c1ddb  kanban/web/src
 5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-766/api-specialist-review.md
 8e48f51f1674358c77e83bab7ddd7efc53b1d0d784157cc3ee4b6d286798f185  docs/qa/KAN-766/build-check.txt
 e2604be878a420d9e3e2a66874ad173d5fe23dcee8a33339d144966d5c48efd2  docs/qa/KAN-766/git-diff.patch
-6e3b36153a22bd70e0da7fcd9c99e065f634e8bcdcca493d14892bfd1946151e  docs/qa/KAN-766/message-to-reality-checker.md
+fc175c7cc8d495fb49387bdd621e22df4fb1d0f44195e9a527ffe70cf2e2957a  docs/qa/KAN-766/message-to-reality-checker.md
 7887e35e7d5b1096b8188cb75d1fff56b8b8d42ef3d60f90bd9913072c4b341d  docs/qa/KAN-766/unit-test-results.txt
 e7b9a8c2e9682bc0ef8170100cdd78186c381083857f0ff2cd8753594b4baaea  docs/qa/KAN-766/screenshots/01-auth-card-masked-desktop.png
 4bbd6ee4127ed2e514fca6dfc767cf14bd79d0488168e746b93f1cae0d843d43  docs/qa/KAN-766/screenshots/01-auth-card-masked-mobile.png

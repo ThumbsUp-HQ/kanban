@@ -4,7 +4,7 @@ f146ab687f37bae63a246f1e2c3b72be9f82e8fda820c268e602509dd392dca7  docker-compose
 0b474751564af84650414feca0d9ff70159d9d0da374dcb4a49c7bcfee500d98  tests/deploy/test_sec_infra_013.py
 6c70d384ceb4866df088e478d0f6f44537ec8173f5dc3dca5ac573ccd1e991a0  docs/qa/KAN-785/unit-test-results.txt
 31888651c4f6e2c8012c723643a2938c648c316bceb1b9f9ebc38548788700c5  docs/qa/KAN-785/build-check.txt
-39a1fac55e161fad12d7096d84b9ea52cdf8b18271e80ebc447b8976b83ea34e  docs/qa/KAN-785/message-to-reality-checker.md
+00263c63ba5b9c095ec657d9c1a131361fe6b378960cb800072849112fc47db1  docs/qa/KAN-785/message-to-reality-checker.md
 69dc4c80d91dd49804d796d87543d66c8a6f424f4e9f6cd78d3b3bd4dc077ed2  docs/qa/KAN-785/git-diff.patch
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-785/api-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-785/ui-specialist-review.md

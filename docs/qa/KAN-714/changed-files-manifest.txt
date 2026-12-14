@@ -2,7 +2,7 @@
 47b32a4fe93ac7abe26c4c14e51410734f476b7151b9fed4df6da5682e028529  docs/qa/KAN-714/build-check.txt
 65bd36a99a9a1a598cd79b39a1a08c24a8d3d61530f0e710a703c3c3d2895439  docs/qa/KAN-714/contract-sample.json
 514ddf4195dc3faae20a97cdbd71bceee22a423a0249366185a9c27ff2a26fc6  docs/qa/KAN-714/git-diff.patch
-8f3457b1c6a4cb67670a9404bd0a15d18a4065fd37d600a17aac5fabcce816af  docs/qa/KAN-714/message-to-reality-checker.md
+908b27c688023be3077c84411ad9d94dcd33a2724ebc8131c9b06d498afa4241  docs/qa/KAN-714/message-to-reality-checker.md
 7d2c15874620adba04641f5565637c3a4b724295728a59bb8937f018d2b6506a  docs/qa/KAN-714/unit-test-results.txt
 c711d464b04d3ff4c0a8694f4aa6dc2d67a8b56f840b0ce98dfe0610df84fa52  kanban/web/src/features/settings/ConnectOAuthAppModal.css
 dc0baad36a0fb6f50270c889e5b808c960ac91c5023333547084b6b9365091c9  kanban/web/src/features/settings/ConnectOAuthAppModal.tsx

@@ -1,3 +1,25 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/admin/tools/manage_ai_and_agent_runners.py` | `L416-L424` | Primary Source |
+| `mcp/protocol.py` | `L49-L55, L65-L212, L1864-L1883` | Primary Source |
+| `mcp/scoping.py` | `L732-L755, L773-L778, L838-L843` | Primary Source |
+| `mcp/tests/admin/test_bind_project_repo.py` | `L205-L212, L221-L228` | Test |
+| `mcp/tests/admin/test_configure_workspace.py` | `L179-L202` | Test |
+| `mcp/tests/admin/test_manage_access_policies.py` | `L165-L180, L314-L320` | Test |
+| `mcp/tests/agent/test_sec_mcp_009.py` | `L1-L1061` | Test |
+| `mcp/tests/test_protocol.py` | `L754-L760, L786-L812` | Test |
+| `kanban/web/src/features/settings/ConnectOAuthAppModal.css` | `L166-L182` | Primary Source |
+| `kanban/web/src/features/settings/ConnectOAuthAppModal.tsx` | `L35-L46, L53-L61, L128-L134, L366-L402` | Primary Source |
+| `kanban/web/src/features/settings/McpAccessStudio.css` | `L960-L990` | Primary Source |
+| `kanban/web/src/features/settings/McpAccessStudio.tsx` | `L66-L1927` | Primary Source |
+| `kanban/web/src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx` | `L1064-L1159` | Test |
+| `kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx` | `L10-L17, L2853-L3152` | Test |
+
+---
 # Reality-Checker Audit Note: KAN-714 (SEC-MCP-009)
 
 ## Scope & Remediation Summary

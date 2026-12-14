@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `agent/qa_validator/auditor.py` | `L201-L210` | Primary Source |
+| `agent/qa_validator/bundle_inspector.py` | `L3-L12, L53-L96, L212-L288, L516-L522, L552-L558, L568-L574` | Primary Source |
+| `agent/sparkle/output_filter.py` | `L15-L66, L78-L275` | Primary Source |
+| `agent/sticky_promo/structurer.py` | `L20-L26, L299-L313, L445-L457, L464-L474` | Primary Source |
+| `agent/tests/test_sec_agent_013.py` | `L1-L510` | Test |
+
+---
 # Verification Packet - KAN-718 (SEC-AGENT-013)
 
 ## Scope

@@ -7,6 +7,6 @@ d4145608b70f51701894cd08b488be885e91068bad19e05dec208aa42285412b  kanban/tests/s
 569f454fd4022d3f0de28544734763decba65650d4da1302588dcba4444ff1ac  docs/qa/KAN-710/build-check.txt
 adc9c8c54ad30a648247b58627a87e13b32a059315097afd281152126be3a2e6  docs/qa/KAN-710/contract-sample.json
 373e9e36cbd4bcc7b05222806d28bc55a6eb41357f6346648f04c4db040165af  docs/qa/KAN-710/git-diff.patch
-94fbcadde92128ed7b1ac35b584509cf256e3c059706ad30bb2655b0e73b7555  docs/qa/KAN-710/message-to-reality-checker.md
+ac896c8f732ec7952d5dcdbbc546980b5ac4a7684aafb8d201e1a9d3dbee4a64  docs/qa/KAN-710/message-to-reality-checker.md
 8afbc6eb9452259103631ee3b3604ba298976b36b50ef68a13beee9eb3fd8777  docs/qa/KAN-710/ui-specialist-review.md
 2ae2c82850682ada012786a5c36850a84f59653c8f90522fcf75feacb89631dc  docs/qa/KAN-710/unit-test-results.txt

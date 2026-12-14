@@ -1,3 +1,22 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/custom_fields/approvals.py` | `L23-L29, L123-L198, L353-L451, L459-L484, L519-L560` | Primary Source |
+| `kanban/custom_fields/executor.py` | `L14-L20, L33-L40, L531-L621, L1110-L1120, L1130-L1142` | Primary Source |
+| `kanban/tests/custom_fields/test_approvals_matrix.py` | `L379-L385` | Test |
+| `kanban/tests/custom_fields/test_custom_field_approvals_api.py` | `L221-L232, L253-L279, L499-L510, L539-L553, L644-L655, L692-L716` | Test |
+| `kanban/tests/custom_fields/test_executor_cache.py` | `L250-L256, L295-L301, L352-L358, L399-L405` | Test |
+| `kanban/tests/custom_fields/test_executor_unit.py` | `L466-L477` | Test |
+| `kanban/tests/custom_fields/test_manifest_and_formula_security.py` | `L480-L491, L525-L531` | Test |
+| `kanban/tests/custom_fields/test_preset_formulas_e2e.py` | `L388-L395` | Test |
+| `kanban/tests/custom_fields/test_safe_formula_unit.py` | `L8-L14, L96-L107, L141-L152` | Test |
+| `kanban/tests/security/test_workspace_admin_project_rbac.py` | `L204-L217, L228-L247` | Test |
+| `kanban/tests/workflows/test_sec_sndbx_010.py` | `L1-L1329` | Test |
+
+---
 # Verification Proof Packet - KAN-713 (SEC-SNDBX-010)
 
 ## Summary of Changes

@@ -5,5 +5,5 @@ d24f2b39afcfd107411c601193a8385a731c95e06eaa95770afb9f8eac5f8d94  kanban/securit
 914526282caa9608e1c915864ed43708652d1d2e1688fcdefecb82f7bc02ab02  docs/qa/KAN-712/build-check.txt
 29875e784ea6c5ee6636363a607537bcfd17082674c54de5a91f7f5c5efbf7b8  docs/qa/KAN-712/ui-specialist-review.md
 60d72febedeaca774cd99792995e12a70bac719f3c17eb0b944974439ce9a65b  docs/qa/KAN-712/api-specialist-review.md
-e00e19c2b3294629d705c4aa2e6b2945109ffc4d2cd2331ffe8c5f99ac8da6f5  docs/qa/KAN-712/message-to-reality-checker.md
+f731c98744f3338cbb38d9e7f4ed357547448d3ebfede58f28e5e0ac1a7bb698  docs/qa/KAN-712/message-to-reality-checker.md
 ebb613cafe13dd83e737f2549f8f5431c4009a5568dbc2cdac831b8debe58617  docs/qa/KAN-712/git-diff.patch

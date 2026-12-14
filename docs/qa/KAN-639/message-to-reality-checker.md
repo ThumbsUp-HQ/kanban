@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ops/backup_service.py` | `L38-L44, L57-L63, L511-L603, L804-L810, L816-L827, L1085-L1248` | Primary Source |
+| `kanban/ops/compose_export.py` | `L7-L20, L463-L545, L562-L568` | Primary Source |
+| `kanban/tests/ops/test_backup_restore.py` | `L472-L478` | Test |
+| `kanban/tests/ops/test_compose_export.py` | `L2-L13, L23-L31, L43-L49, L204-L230` | Test |
+| `kanban/tests/ops/test_ops_coverage.py` | `L11-L17, L167-L223, L328-L357, L759-L766` | Test |
+| `kanban/tests/ops/test_sec_opsio_007.py` | `L1-L1001` | Test |
+
+---
 # Verification Packet - KAN-639 (SEC-OPSIO-007)
 
 ## Scope

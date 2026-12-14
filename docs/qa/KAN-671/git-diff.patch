@@ -194,10 +194,10 @@ index 913f6e49..4fdbb528 100644
  def _extract_delivery_id(provider: str, request: Request, raw_body: bytes) -> str:
 diff --git a/kanban/tests/api/test_sec_cntweb_015.py b/kanban/tests/api/test_sec_cntweb_015.py
 new file mode 100644
-index 00000000..ea7890d0
+index 00000000..6ee874ff
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_cntweb_015.py
-@@ -0,0 +1,1490 @@
+@@ -0,0 +1,1492 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Regression and security tests for SEC-CNTWEB-015 (KAN-671).
@@ -389,7 +389,9 @@ index 00000000..ea7890d0
 +    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
 +    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
 +    monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
-+    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    # Keep rate-limiter HMAC key available so RateLimitMiddleware passes through
++    # to the target routers, which must fail closed 500 KEY_MATERIAL_UNAVAILABLE.
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", base64.b64encode(b"s" * 32).decode("ascii"))
 +    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
 +    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
 +    monkeypatch.setattr(

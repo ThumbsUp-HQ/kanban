@@ -1,3 +1,13 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/auth_mfa.py` | `L692-L698, L711-L731` | Primary Source |
+| `kanban/tests/api/test_sec_auth_020.py` | `L1-L691` | Test |
+
+---
 # KAN-812 (SEC-AUTH-020) Verification Proof Packet for Reality Checker
 
 ## Scope and Summary of Changes

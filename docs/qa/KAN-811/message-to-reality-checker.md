@@ -1,3 +1,25 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/sse.py` | `L116-L122` | Primary Source |
+| `kanban/api/v1/auth_local.py` | `L83-L89` | Primary Source |
+| `kanban/api/v1/auth_oidc.py` | `L23-L29, L158-L167` | Primary Source |
+| `kanban/api/v1/auth_session.py` | `L219-L225, L415-L421` | Primary Source |
+| `kanban/api/v1/auth_webauthn.py` | `L762-L768` | Primary Source |
+| `kanban/api/v1/workspaces.py` | `L508-L520` | Primary Source |
+| `kanban/api/ws.py` | `L282-L288` | Primary Source |
+| `kanban/auth/ldap/router.py` | `L213-L221` | Primary Source |
+| `kanban/auth/oidc/flow.py` | `L7-L1183` | Primary Source |
+| `kanban/auth/sessions/cookies.py` | `L8-L33, L44-L52, L122-L324, L395-L420` | Primary Source |
+| `kanban/auth/sessions/csrf.py` | `L129-L136, L367-L373` | Primary Source |
+| `kanban/auth/sessions/resolver.py` | `L109-L115` | Primary Source |
+| `kanban/tests/api/test_sec_auth_019.py` | `L1-L1925` | Test |
+| `kanban/tests/auth/test_kan27_targeted_coverage.py` | `L5-L10, L697-L746, L1183-L1202, L1501-L1511` | Test |
+
+---
 # KAN-811 (SEC-AUTH-019) - Reality-Checker Verification Packet (Round-2)
 
 - **Ticket:** KAN-811 (`[SEC-AUTH-019][MEDIUM] Untrusted X-Forwarded-Proto/Host Headers Downgrade Session Cookies and Poison OIDC Redirect URIs`, `CWE-614`)

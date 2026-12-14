@@ -1,3 +1,16 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/security/headers.py` | `L45-L53, L202-L315, L342-L351, L369-L376` | Primary Source |
+| `kanban/tests/security/test_caddy_and_trusted_proxies.py` | `L400-L415` | Test |
+| `kanban/tests/security/test_headers.py` | `L186-L204, L215-L232` | Test |
+| `kanban/tests/security/test_sec_perim_008.py` | `L1-L547` | Test |
+| `kanban/tests/test_security_headers.py` | `L236-L247, L254-L280` | Test |
+
+---
 # KAN-710 (SEC-PERIM-008) Verification Proof Packet for Reality Checker
 
 ## Scope and Summary of Changes

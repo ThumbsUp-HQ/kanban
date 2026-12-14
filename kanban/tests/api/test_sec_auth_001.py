@@ -26,6 +26,7 @@ Covers:
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import uuid
 from datetime import UTC, datetime
@@ -83,6 +84,20 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
     monkeypatch.setenv("KANBAN_AUTH_EGRESS_ALLOW_PRIVATE", "true")
+
+    from kanban.security.ssrf import DefaultAsyncHostResolver  # noqa: PLC0415
+
+    orig_resolve = DefaultAsyncHostResolver.resolve
+
+    async def _deterministic_oidc_resolve(
+        self: DefaultAsyncHostResolver,
+        host: str,
+    ) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+        if host in {"token.actions.githubusercontent.com", "idp.example.com"}:
+            return [ipaddress.ip_address("140.82.112.22")]
+        return list(await orig_resolve(self, host))
+
+    monkeypatch.setattr(DefaultAsyncHostResolver, "resolve", _deterministic_oidc_resolve)
 
 
 async def _enroll_totp(session: AsyncSession, user_id: uuid.UUID) -> None:

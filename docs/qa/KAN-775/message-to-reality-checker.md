@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/oauth.py` | `L1483-L1865` | Primary Source |
+| `database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql` | `L1-L4` | Migration |
+| `database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql` | `L1-L47` | Migration |
+| `database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py` | `L1-L30` | Migration |
+| `database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py` | `L1-L75` | Test |
+| `kanban/oauth/device.py` | `L28-L586` | Primary Source |
+| `kanban/tests/api/test_sec_auth_015.py` | `L1-L2593` | Test |
+
+---
 # KAN-775 (SEC-AUTH-015) Verification Proof Packet for Reality Checker
 
 ## Scope and Summary of Changes

@@ -1,3 +1,13 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/ops/compose_export.py` | `L8-L846` | Primary Source |
+| `kanban/tests/ops/test_sec_opsio_010.py` | `L1-L431` | Test |
+
+---
 # Verification Proof Packet: KAN-642 (SEC-OPSIO-010)
 
 ## Summary of Changes

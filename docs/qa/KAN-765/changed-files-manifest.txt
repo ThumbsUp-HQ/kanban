@@ -7,7 +7,7 @@ f82a5f7dfa91d8b97d1cf512086a817546dc000d55bdd38842974d87d3e6d6ea  kanban/web/src
 ada6cfaf9e25b3d01a3d1c2bfe715841b7656114cf1c49083e15c489b0259575  docs/qa/KAN-765/unit-test-results.txt
 57cd67af6d6deae2ca73d7b8c146a9e52f41c1df8a91019d3dac1e99273cc2e4  docs/qa/KAN-765/build-check.txt
 5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-765/api-specialist-review.md
-a91de2106c86219faac5ac7a053e61c300428c6aab113ae865784320176e65d1  docs/qa/KAN-765/message-to-reality-checker.md
+e4e6b0567225a24ac5764eca2033efd10c162c348a749b735c6dd8c056d1b0d0  docs/qa/KAN-765/message-to-reality-checker.md
 28c74eea07461962d0e8b37f99c7ff8d8fcfe437ca9f15ce23a5c3246163b851  docs/qa/KAN-765/git-diff.patch
 cc451d27a9c110046a9d2c5092e93778b3874d1f20b23b995fea136295869659  docs/qa/KAN-765/screenshots/01-desktop-dark-authenticated-board.png
 5ab6f448b4a5cb1dd341949aa4510e4ebbd6508f37ba1c02ad3badeb3203b56f  docs/qa/KAN-765/screenshots/01-desktop-light-authenticated-board.png

@@ -1,3 +1,18 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/api/v1/admin/workload_identities.py` | `L11-L17, L23-L31, L47-L83, L435-L453, L496-L502, L511-L518` | Primary Source |
+| `kanban/auth/oidc/config.py` | `L5-L427, L445-L451, L489-L501, L508-L516` | Primary Source |
+| `kanban/auth/oidc/discovery.py` | `L4-L76, L98-L559, L585-L608, L617-L676` | Primary Source |
+| `kanban/auth/oidc/flow.py` | `L30-L799` | Primary Source |
+| `kanban/tests/api/test_sec_auth_017.py` | `L1-L1038` | Test |
+| `kanban/tests/auth/test_oidc_discovery.py` | `L4-L13, L339-L348` | Test |
+| `kanban/tests/auth/test_workload_oidc_exchange.py` | `L485-L492` | Test |
+
+---
 # KAN-777 (SEC-AUTH-017) - Reality-Checker Verification Packet
 
 - **Ticket:** KAN-777 (`[SEC-AUTH-017][MEDIUM] SSRF in OIDC/Workload Discovery and JWKS Fetching via Unvalidated Discovered Endpoints and Permissive URL Filter`, `CWE-918`)

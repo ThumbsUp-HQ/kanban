@@ -1,3 +1,27 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.down.sql` | `L1-L52` | Migration |
+| `database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.up.sql` | `L1-L136` | Migration |
+| `database/migrations/versions/p6_55_global_workload_jti_issuer_uniqueness.py` | `L1-L28` | Migration |
+| `database/models/workload_identity.py` | `L140-L146, L159-L168` | Primary Source |
+| `database/tests/migrations/test_p6_55_global_workload_jti_issuer_uniqueness_migration.py` | `L1-L63` | Test |
+| `kanban/auth/oidc/workload.py` | `L245-L255` | Primary Source |
+| `kanban/oauth/jwt.py` | `L7-L13, L22-L28, L107-L176, L200-L227, L255-L260` | Primary Source |
+| `kanban/security/mcp_keys.py` | `L842-L871, L888-L919` | Primary Source |
+| `kanban/tests/achievements/test_token_attribution.py` | `L50-L56` | Test |
+| `kanban/tests/api/test_sec_auth_002.py` | `L83-L89` | Test |
+| `kanban/tests/api/test_sec_auth_004.py` | `L80-L87` | Test |
+| `kanban/tests/api/test_sec_auth_010.py` | `L87-L94` | Test |
+| `kanban/tests/api/test_sec_auth_012.py` | `L90-L97` | Test |
+| `kanban/tests/api/test_sec_auth_013.py` | `L89-L96` | Test |
+| `kanban/tests/api/test_sec_auth_018.py` | `L1-L984` | Test |
+| `kanban/tests/oauth/test_oauth_flow.py` | `L69-L76, L2340-L2349, L2476-L2482, L2496-L2502, L2514-L2520` | Test |
+
+---
 # KAN-778 (SEC-AUTH-018) Verification Packet for Reality Checker
 
 ## Scope & Hardening Summary

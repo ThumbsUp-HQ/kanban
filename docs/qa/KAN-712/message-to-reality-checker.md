@@ -1,3 +1,14 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/security/ratelimit/base.py` | `L75-L142` | Primary Source |
+| `kanban/security/ratelimit/decorator.py` | `L5-L17, L27-L103, L202-L208` | Primary Source |
+| `kanban/tests/security/test_sec_perim_010.py` | `L1-L575` | Test |
+
+---
 # Verification Proof Packet - KAN-712 (SEC-PERIM-010)
 
 ## Summary of Changes

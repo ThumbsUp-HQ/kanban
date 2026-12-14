@@ -37,8 +37,10 @@ def app_with_static(tmp_path: Path) -> ASGIApp:
 @pytest.mark.asyncio
 async def test_rfc9728_protected_resource_metadata_endpoints(
     app_with_static: ASGIApp,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test RFC 9728 protected-resource metadata is properly routed on live app server."""
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "localhost")
     transport = httpx.ASGITransport(app=app_with_static)
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         # 1. Agent surface metadata
@@ -84,8 +86,11 @@ async def test_rfc9728_protected_resource_metadata_endpoints(
 @pytest.mark.asyncio
 async def test_mcp_surfaces_unauthenticated_401(
     app_with_static: ASGIApp,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test unauthenticated requests to live /mcp/* return 401 with WWW-Authenticate header."""
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info")
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
     transport = httpx.ASGITransport(app=app_with_static)
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         for surface in ("agent", "docs", "admin"):

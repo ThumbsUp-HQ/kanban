@@ -1,3 +1,13 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `mcp/protocol.py` | `L7-L1264` | Primary Source |
+| `mcp/tests/test_sec_mcp_011.py` | `L1-L946` | Test |
+
+---
 # Reality-Checker Audit Note: KAN-716 (SEC-MCP-011)
 
 ## Scope & Remediation Summary
