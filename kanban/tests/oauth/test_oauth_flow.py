@@ -2346,6 +2346,9 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
     monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
     monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info,localhost,127.0.0.1,test")
+    raw_app = getattr(api_env.client._transport, "app", None)  # noqa: SLF001
+    if raw_app is not None and getattr(raw_app.state, "settings", None) is not None:
+        monkeypatch.setattr(raw_app.state.settings, "public_origin", None)
     client = api_env.client
 
     ws_slug_row = (

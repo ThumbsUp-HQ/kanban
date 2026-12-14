@@ -1,7 +1,7 @@
 3d5d16a10553342d943f2a72d65e0658b9b438e6d0e994c75d2df172265e41c8  kanban/realtime/replay.py
 8f0981d1b0d910a1a8d0177a6afb0397d9bcacdd168d0244345f045e629b628c  kanban/tests/realtime/test_sec_rltime_011.py
-ae4bd8aedcc0ea28cac662fc71f3bd90d24b753734e1d85794e7ac050c52cfe2  kanban/web/src/api/realtime.ts
-91b0c53dc07b28bd0c426ced083e0247cfb006eb6a85d8989223729c88eeeec7  kanban/web/src/api/realtime.test.ts
+263a5b937db3eaaa1fec520479a05a72df6957bd80d32949924d2c87aa558192  kanban/web/src/api/realtime.ts
+a0253efb724826853963bd8155b4adb88b1b421f78bcdfbf6b5177d767384976  kanban/web/src/api/realtime.test.ts
 2713c75e0ac15398f177069b222f0bf68aefd6bfed4070c0cb8a9fecdac6c583  docs/qa/KAN-801/build-check.txt
 88071999511c7b397be85420fc79f9e874bc9fc990fb137d3601577b010d2352  docs/qa/KAN-801/contract-sample.json
 51f85a37c99f787fd16c07c2809adc2a01389369ac04a5a6398a4c7d4d36d313  docs/qa/KAN-801/git-diff.patch

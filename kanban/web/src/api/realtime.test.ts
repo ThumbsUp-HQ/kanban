@@ -832,7 +832,10 @@ describe('bindQueryInvalidation', () => {
       vi.stubGlobal('WebSocket', FakeWebSocket);
       vi.stubGlobal('EventSource', FakeEventSource);
       try {
-        const c = new RealtimeClient({ random: () => 0.5 });
+        const c = new RealtimeClient({
+          random: () => 0.5,
+          session: { authenticated: true, mfa_pending: false },
+        });
         c.subscribe('project:p1', () => undefined);
         c.connect();
         ws().open();
