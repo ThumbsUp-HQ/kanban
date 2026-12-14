@@ -441,7 +441,12 @@ def _assert_agent_runtime_parity(
         f"{label} agent-runtime must not mount .env.production via env_file "
         "(leaks DB/Valkey/pepper/session secrets to internet-egressing container)"
     )
-    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
+    if label in {
+        "docker-compose.yml",
+        "deploy/compose/docker-compose.yml",
+        "kanban/ops/compose_export.py",
+        "kanban/standalone/export_service.py",
+    }:
         assert "KANBAN_SERVICE_KEY_FILE" in agent_env, (
             f"{label} agent-runtime missing scoped KANBAN_SERVICE_KEY_FILE"
         )

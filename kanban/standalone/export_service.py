@@ -52,6 +52,12 @@ KEY_BYTES: Final[int] = 32
 HEADER_LENGTH: Final[int] = len(KBKP_MAGIC) + 1 + 1 + SALT_BYTES + NONCE_BYTES  # 34 bytes
 
 DEFAULT_STATUS_PATH: Final[Path] = Path("/run/kanban/standalone_status.json")
+POSTGRES_IMAGE: Final[str] = (
+    "pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f"
+)
+DEFAULT_EGRESS_ALLOWLIST: Final[str] = (
+    "api.openai.com,generativelanguage.googleapis.com,api.anthropic.com"
+)
 
 _DB_QUERY_PW_RE: Final[re.Pattern[str]] = re.compile(
     r"((?:^|[?&\s])password=)([^\s&]*)",
@@ -444,25 +450,40 @@ def generate_compose_export() -> ComposeExportPayload:
 # Architecture:
 # - postgres: Isolated on internal data_net with persistent volume
 # - kanban (Web & API): Bridges edge_net, app_net, data_net, and egress_llm_net
+#   using least-privilege kanban_app role (NOBYPASSRLS; FORCE RLS enforced)
+# - kanban-migrate: Isolated on data_net using kanban_migrator
+# - outbox-relay: Isolated on data_net using kanban_relay (NOBYPASSRLS)
+# - agent-runtime: Uses scoped KANBAN_SERVICE_KEY_FILE (never root MASTER_KEK)
 # - mcp-server: Isolated on internal app_net (FORBIDDEN from data_net)
 # - sandbox: Isolated on internal sandbox_net (FORBIDDEN from data_net)
 # ----------------------------------------------------------------------------
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: __POSTGRES_IMAGE__
     container_name: kanban-postgres
     restart: unless-stopped
+    read_only: true
+    user: "999:999"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 200
+    mem_limit: 1024m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=999,gid=999
     environment:
       POSTGRES_DB: kanban
-      POSTGRES_USER: ${POSTGRES_USER:-kanban}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - kanban_db_data:/var/lib/postgresql/data
     networks:
       - data_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kanban} -d kanban"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d kanban"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -471,12 +492,22 @@ services:
     image: thumbs-up-kanban:latest
     container_name: kanban-migrate
     restart: "no"
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 100
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     depends_on:
       postgres:
         condition: service_healthy
     command: ["alembic", "upgrade", "head"]
     environment:
-      KANBAN_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-kanban}:${POSTGRES_PASSWORD}@postgres:5432/kanban"
+      KANBAN_MIGRATOR_DATABASE_URL: "postgresql+asyncpg://kanban_migrator:${KANBAN_MIGRATOR_DB_PASSWORD}@postgres:5432/kanban"
     networks:
       - data_net
 
@@ -484,6 +515,14 @@ services:
     image: thumbs-up-kanban:latest
     container_name: kanban-app
     restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 200
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -493,20 +532,30 @@ services:
       - "${PORT:-8080}:8080"
     # CASCADING CONTRACT [STOR-07]: Ephemeral runtime sockets & status only.
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-02, STOR-03, STOR-04, STOR-05]: Persistent stateful volumes.
     volumes:
       - attachments_data:/var/lib/kanban/data/attachments
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
       - backups_data:/var/lib/kanban/data/backups
       - imports_data:/var/lib/kanban/data/imports
+    command:
+      - "uvicorn"
+      - "kanban.app:create_app"
+      - "--factory"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--no-proxy-headers"
     environment:
-      KANBAN_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-kanban}:${POSTGRES_PASSWORD}@postgres:5432/kanban"
+      KANBAN_DATABASE_URL: "postgresql+asyncpg://kanban_app:${KANBAN_APP_DB_PASSWORD}@postgres:5432/kanban"
       KANBAN_MASTER_KEK: "${MASTER_KEK}"
       KANBAN_AUTH_PEPPER: "${AUTH_PEPPER}"
       KANBAN_SESSION_HMAC_KEY: "${SESSION_HMAC_KEY}"
       KANBAN_PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
       KANBAN_AIR_GAP_MODE: "${AIR_GAP_MODE:-false}"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
@@ -519,23 +568,57 @@ services:
       - data_net
       - egress_llm_net
 
+  outbox-relay:
+    image: thumbs-up-kanban:latest
+    container_name: kanban-outbox-relay
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 100
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    depends_on:
+      kanban-migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "database.outbox.relay"]
+    environment:
+      KANBAN_RELAY_DATABASE_URL: "postgresql+asyncpg://kanban_relay:${KANBAN_RELAY_DB_PASSWORD}@postgres:5432/kanban"
+    networks:
+      - data_net
+
   agent-runtime:
     image: thumbs-up-kanban:latest
     container_name: kanban-agent-runtime
     restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 100
+    mem_limit: 1024m
     depends_on:
       - kanban
     command: ["kanban-agent", "run-gate-worker"]
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban.
     volumes:
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
     environment:
       KANBAN_API_BASE_URL: "http://kanban:8080"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
-      KANBAN_MASTER_KEK: "${MASTER_KEK}"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
+      KANBAN_EGRESS_ALLOWLIST: "${KANBAN_EGRESS_ALLOWLIST:-__EGRESS_ALLOWLIST__}"
+    secrets:
+      - agent_runtime_key
     networks:
       - app_net
       - egress_llm_net
@@ -544,6 +627,16 @@ services:
     image: thumbs-up-kanban:latest
     container_name: kanban-mcp
     restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 100
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     depends_on:
       - kanban
     command:
@@ -554,11 +647,10 @@ services:
       - "0.0.0.0"
       - "--port"
       - "8000"
-      - "--proxy-headers"
-      - "--forwarded-allow-ips=*"
+      - "--no-proxy-headers"
     environment:
       KANBAN_API_BASE_URL: "http://kanban:8080"
-      KANBAN_MASTER_KEK: "${MASTER_KEK}"
+      KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
     networks:
       - app_net
 
@@ -576,8 +668,8 @@ services:
     mem_limit: 256m
     # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
     tmpfs:
-      - /tmp
-      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
     command: ["run"]
@@ -594,12 +686,21 @@ networks:
     driver: bridge
   app_net:
     internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
   data_net:
     internal: true
   sandbox_net:
     internal: true
   egress_llm_net:
     driver: bridge
+    labels:
+      com.kanban.egress_policy: "allowlisted-llm-providers-only"
+
+secrets:
+  agent_runtime_key:
+    file: ./secrets/agent_runtime_key.txt
 
 volumes:
   kanban_db_data:
@@ -621,11 +722,14 @@ volumes:
 
 PORT=8080
 PUBLIC_BASE_URL=https://kanban.example.com
+KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32
 AIR_GAP_MODE=false
 
-# Database Credentials
+# Database Credentials (postgres superuser isolated strictly to postgres container)
 POSTGRES_PASSWORD=replace-with-secure-postgres-password
 KANBAN_APP_DB_PASSWORD=replace-with-secure-app-password
+KANBAN_MIGRATOR_DB_PASSWORD=replace-with-secure-migrator-password
+KANBAN_RELAY_DB_PASSWORD=replace-with-secure-relay-password
 
 # Platform Keyring (Base64URL encoded 32-byte keys - carry over MASTER_KEK & AUTH_PEPPER!)
 MASTER_KEK=replace-with-carried-over-base64url-32byte-master-kek
@@ -644,22 +748,34 @@ restoring an existing standalone database! Regenerating `MASTER_KEK` bricks
 envelope-encrypted OAuth/OIDC/LDAP/AI/TOTP secrets, and regenerating
 `AUTH_PEPPER` (`KB_AUTH_PEPPER`) locks out all Local Admin Argon2id passwords.
 Carry over `MASTER_KEK` and `KB_AUTH_PEPPER` from
-`/var/lib/kanban/data/secrets/keyring.json`, and generate fresh values **only**
-for `SESSION_HMAC_KEY` and database passwords:
+`/var/lib/kanban/data/secrets/keyring.json`, derive a scoped
+`secrets/agent_runtime_key.txt` subkey for `agent-runtime`, and generate fresh
+values **only** for `SESSION_HMAC_KEY` and least-privilege database role passwords:
 ```bash
 # Extract existing MASTER_KEK and KB_AUTH_PEPPER from standalone keyring.json
+# and derive scoped HKDF subkey for agent-runtime (never expose root MASTER_KEK)
+mkdir -p secrets && chmod 700 secrets
 docker exec kanban-standalone python3 -c "
-import json
+import base64, json
+from kanban.security.keys import derive_subkey
 kr = json.load(open('/var/lib/kanban/data/secrets/keyring.json'))
 print('MASTER_KEK=' + kr['MASTER_KEK'])
 print('AUTH_PEPPER=' + kr['KB_AUTH_PEPPER'])
+kek = base64.urlsafe_b64decode(kr['MASTER_KEK'] + '=' * (-len(kr['MASTER_KEK']) % 4))
+agent_key = base64.urlsafe_b64encode(
+    derive_subkey(kek, 'internal-service-v2/agent-runtime')
+).decode().rstrip('=')
+open('secrets/agent_runtime_key.txt', 'w').write(agent_key + '\\n')
 " > .env
+chmod 600 secrets/agent_runtime_key.txt
 
-# Generate fresh rotated SESSION_HMAC_KEY and database passwords
+# Generate fresh rotated SESSION_HMAC_KEY and least-privilege database role passwords
 python3 -c "import secrets, base64; print('SESSION_HMAC_KEY=' + \
 base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('='))" >> .env
 python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_hex(24))" >> .env
 python3 -c "import secrets; print('KANBAN_APP_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+python3 -c "import secrets; print('KANBAN_MIGRATOR_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+python3 -c "import secrets; print('KANBAN_RELAY_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
 chmod 600 .env
 ```
 
@@ -675,15 +791,40 @@ docker exec kanban-standalone kanban-ctl backup create \
   --attachments-dir /var/lib/kanban/data/attachments
 ```
 
-#### Step 3: Boot PostgreSQL Container & Restore Database + Attachments
-Start PostgreSQL 16 and restore both the database dump and content-addressed
-attachments/icons into `attachments_data`:
+#### Step 3: Boot PostgreSQL Container, Initialize Roles & Restore Database + Attachments
+Start PostgreSQL 16, ensure least-privilege `kanban_app` (`NOBYPASSRLS`),
+`kanban_migrator`, and `kanban_relay` (`NOBYPASSRLS`) roles exist, and restore
+both the database dump and content-addressed attachments/icons into `attachments_data`:
 ```bash
 # Start the PostgreSQL database service
 docker compose up -d postgres
 
 # Wait for PostgreSQL healthcheck
-docker compose exec postgres pg_isready -U kanban_migrator -d kanban
+docker compose exec postgres pg_isready -U postgres -d kanban
+
+# Initialize least-privilege database roles (kanban_app & kanban_relay strictly NOBYPASSRLS)
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d kanban \
+  -v app_pw="${KANBAN_APP_DB_PASSWORD}" \
+  -v migrator_pw="${KANBAN_MIGRATOR_DB_PASSWORD}" \
+  -v relay_pw="${KANBAN_RELAY_DB_PASSWORD}" <<'EOSQL'
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_migrator') THEN
+    CREATE ROLE kanban_migrator LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_app') THEN
+    CREATE ROLE kanban_app LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+    CREATE ROLE kanban_relay LOGIN;
+  END IF;
+END $$;
+ALTER ROLE kanban_migrator
+  NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD :'migrator_pw';
+ALTER ROLE kanban_app
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
+ALTER ROLE kanban_relay
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
+EOSQL
 
 # Restore database, attachments, and entity icons from .kbbak (or pg_restore for .kbkp)
 TARGET_DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/kanban" \
@@ -728,7 +869,12 @@ docker compose ps
 
     return ComposeExportPayload(
         filename="docker-compose.yml",
-        compose_yaml=compose_yaml.strip() + "\n",
+        compose_yaml=(
+            compose_yaml.replace("__POSTGRES_IMAGE__", POSTGRES_IMAGE)
+            .replace("__EGRESS_ALLOWLIST__", DEFAULT_EGRESS_ALLOWLIST)
+            .strip()
+            + "\n"
+        ),
         env_template=env_template.strip() + "\n",
         migration_steps_markdown=migration_steps_markdown.strip() + "\n",
         single_container_compose_yaml=single_container_compose_yaml.strip() + "\n",
