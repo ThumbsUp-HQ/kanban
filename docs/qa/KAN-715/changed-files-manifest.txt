@@ -1,7 +1,9 @@
+7d334022d848b56ec0b92ddf6eb8089d691155529729279ee4e8783371df560b  docs/qa/KAN-715/api-specialist-review.md
 c99bc5f1ef594b5d01c9aa3acc4d11cb37c40a9a8385b32f880a6add1e038f83  docs/qa/KAN-715/build-check.txt
 8abac45d91546de9b96823b5f516f5f601f16b47785237c4c14ed427b7c8133e  docs/qa/KAN-715/contract-sample.json
 ad6d8d869f497a8fa3abd31f28b142469e0a056b00d46f385d53c1ee9bfbcaab  docs/qa/KAN-715/git-diff.patch
 3ffa90c866551489ed74a04b091243483c45e7cc5d5e2ebc98007e356942f8ec  docs/qa/KAN-715/message-to-reality-checker.md
+7181c0856dc18d21f3dc26e07cee241f8ec2239bc57f6c3a1fb4c7a84b59789d  docs/qa/KAN-715/ui-specialist-review.md
 e1498e863373ced616c8a934b96d1c1b82f18aaa60598f121c061607ce338fe5  docs/qa/KAN-715/unit-test-results.txt
 a2c3ae99befee84e1cd044a25e269e807f61936d0e6ff81f8b5f52c690477d13  mcp/auth.py
 74f23d1c6d5a61255569c3d7bf1caf6b7d33279bcca4d65f18cd169fbc843bf0  mcp/metadata.py
