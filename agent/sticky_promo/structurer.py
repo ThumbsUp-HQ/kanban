@@ -20,6 +20,7 @@ from agent.sticky_promo.schemas import (
     StickyDocProposal,
     render_canonical_doc_markdown,
 )
+from kanban.content.normalize import normalize_to_markdown
 from kanban.content.unicode_guard import strip_invisible_and_control_chars
 from kanban.security.scrubber import outbound_secret_scrubber
 
@@ -298,12 +299,15 @@ def deterministic_fallback_structuring(
 
     # Step 4: Lossless Fenced-Block Integrity Check
     preserved, block_warnings, missing_blocks = verify_fenced_blocks_preserved(
-        scrubbed_markdown,
+        sanitized_source,
         rendered_markdown,
     )
     all_warnings = list(warnings or []) + block_warnings
     if not preserved:
-        rendered_markdown = append_missing_fenced_blocks(rendered_markdown, missing_blocks)
+        rendered_markdown = normalize_to_markdown(
+            append_missing_fenced_blocks(rendered_markdown, missing_blocks),
+            mode="markdown",
+        )
 
     total_latency_ms = (time.monotonic() - start_time) * 1000.0
 
@@ -441,13 +445,13 @@ async def structure_sticky_to_doc_proposal(  # noqa: PLR0913
 
     # Step 4: Lossless Fenced-Block Integrity Check
     preserved, warnings, missing_blocks = verify_fenced_blocks_preserved(
-        scrubbed_markdown,
+        sanitized_source,
         rendered_markdown,
     )
     trace_steps.append(
         ToolCallStep(
             tool="fenced_block_check",
-            args={"source_blocks_count": len(extract_fenced_blocks(scrubbed_markdown))},
+            args={"source_blocks_count": len(extract_fenced_blocks(sanitized_source))},
             result={
                 "preserved": preserved,
                 "warnings": warnings,
@@ -460,8 +464,11 @@ async def structure_sticky_to_doc_proposal(  # noqa: PLR0913
         if strict_blocks:
             msg = f"Fenced blocks modified or omitted: {len(missing_blocks)} blocks missing"
             raise FencedBlockModifiedError(msg)
-        # Deterministic append/fallback so diagrams are never lost
-        rendered_markdown = append_missing_fenced_blocks(rendered_markdown, missing_blocks)
+        # Deterministic append/fallback so diagrams are never lost, then re-normalize
+        rendered_markdown = normalize_to_markdown(
+            append_missing_fenced_blocks(rendered_markdown, missing_blocks),
+            mode="markdown",
+        )
 
     total_latency_ms = (time.monotonic() - start_time) * 1000.0
 

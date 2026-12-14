@@ -201,11 +201,10 @@ async def run_qa_packet_audit(
     """Execute reality-checker structured audit and enforce anti-fantasy gate."""
     system_prompt, user_prompt = build_audit_prompt(ticket, bundle)
 
-    full_prompt = f"{system_prompt}\n\n{user_prompt}"
-
     req = StructuredRequest(
         model=model,
-        prompt=full_prompt,
+        prompt=user_prompt,
+        system_prompt=system_prompt,
         response_model=QaPacketVerdict,
         metadata={
             "agent_slug": "reality-checker",

@@ -1,0 +1,1043 @@
+diff --git a/agent/qa_validator/auditor.py b/agent/qa_validator/auditor.py
+index 29e09051..90678021 100644
+--- a/agent/qa_validator/auditor.py
++++ b/agent/qa_validator/auditor.py
+@@ -201,11 +201,10 @@ async def run_qa_packet_audit(
+     """Execute reality-checker structured audit and enforce anti-fantasy gate."""
+     system_prompt, user_prompt = build_audit_prompt(ticket, bundle)
+ 
+-    full_prompt = f"{system_prompt}\n\n{user_prompt}"
+-
+     req = StructuredRequest(
+         model=model,
+-        prompt=full_prompt,
++        prompt=user_prompt,
++        system_prompt=system_prompt,
+         response_model=QaPacketVerdict,
+         metadata={
+             "agent_slug": "reality-checker",
+diff --git a/agent/qa_validator/bundle_inspector.py b/agent/qa_validator/bundle_inspector.py
+index e8e723b7..31b1623a 100644
+--- a/agent/qa_validator/bundle_inspector.py
++++ b/agent/qa_validator/bundle_inspector.py
+@@ -3,7 +3,10 @@
+ 
+ from __future__ import annotations
+ 
++import errno
++import os
+ import re
++import stat
+ import struct
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
+@@ -50,6 +53,44 @@ _DIMS_END: Final[int] = 24
+ 
+ _MIN_FRONTMATTER_PARTS: Final[int] = 2
+ _MIN_SCREENSHOTS: Final[int] = 3
++_READ_CHUNK_BYTES: Final[int] = 65_536
++
++_RE_NEGATED_APPROVAL_VERDICT: Final[re.Pattern[str]] = re.compile(
++    r"(?im)(?:^|[\s*>|])(?:\*{1,2})?(?:verdict|status|decision|sign[- ]?off)(?:\*{1,2})?\s*:\s*"
++    r"(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|disapproved|"
++    r"needs[_ ]work|rejected)\b"
++)
++_RE_NEGATED_APPROVAL_STANDALONE: Final[re.Pattern[str]] = re.compile(
++    r"(?im)^\s*(?:[-*]\s*)?(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|"
++    r"disapproved|needs[_ ]work|rejected)(?:\*{1,2}|`)?\s*$"
++)
++_RE_EXPLICIT_NOT_APPROVED: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b(?:not|never|no\s+longer)\s+approved\b|\bdisapproved\b"
++)
++_RE_NEGATION_PREFIX: Final[re.Pattern[str]] = re.compile(
++    r"(?:^|[\s(>\"'`:/\-*_])(?:not|never|no(?:\s+longer)?|non)\s*[-*_` ]?\s*$",
++    re.IGNORECASE,
++)
++_RE_POSITIVE_APPROVED: Final[re.Pattern[str]] = re.compile(
++    r"(?i)(?<!not\s)(?<!non\s)(?<!non-)\b(?<!un)(?<!dis)approved\b"
++)
++
++
++def _is_specialist_approved(review_text: str) -> bool:
++    """Return True only when review_text grants unambiguous non-negated approval."""
++    if (
++        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
++        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
++        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
++    ):
++        return False
++
++    for match in _RE_POSITIVE_APPROVED.finditer(review_text):
++        prefix = review_text[max(0, match.start() - 24) : match.start()]
++        if _RE_NEGATION_PREFIX.search(prefix):
++            continue
++        return True
++    return False
+ 
+ 
+ class ProofInspectionError(ProviderPolicyError):
+@@ -171,21 +212,77 @@ def _extract_dods(frontmatter_dict: dict[str, Any], body_markdown: str) -> tuple
+     return ("All acceptance criteria and Definition of Done items met",)
+ 
+ 
+-def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
+-    """Parse ticket specification from either YAML file or Markdown with frontmatter."""
+-    if not ticket_path.exists():
+-        msg = f"Ticket file does not exist: {ticket_path}"
+-        raise FileNotFoundError(msg)
+-    if ticket_path.is_dir():
+-        msg = f"Ticket path is a directory, expected file: {ticket_path}"
++def _open_regular_file_nofollow(file_path: Path) -> int:
++    """Validate non-symlink regular file via lstat and open with O_NOFOLLOW + O_NONBLOCK."""
++    try:
++        lstat_res = os.lstat(file_path)
++    except FileNotFoundError:
++        msg = f"Ticket file does not exist: {file_path}"
++        raise FileNotFoundError(msg) from None
++
++    if stat.S_ISLNK(lstat_res.st_mode):
++        msg = f"Ticket path must not be a symlink: {file_path}"
++        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
++    if stat.S_ISDIR(lstat_res.st_mode):
++        msg = f"Ticket path is a directory, expected file: {file_path}"
+         raise IsADirectoryError(msg)
++    if not stat.S_ISREG(lstat_res.st_mode):
++        msg = f"Ticket path is not a regular file: {file_path}"
++        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
++
++    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
++    try:
++        return os.open(file_path, open_flags)
++    except OSError as err:
++        if err.errno == errno.ELOOP:
++            msg = f"Ticket path must not be a symlink: {file_path}"
++            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
++        if err.errno == errno.EISDIR:
++            msg = f"Ticket path is a directory, expected file: {file_path}"
++            raise IsADirectoryError(msg) from err
++        if err.errno == errno.ENOENT:
++            msg = f"Ticket file does not exist: {file_path}"
++            raise FileNotFoundError(msg) from err
++        msg = f"Failed to open ticket file safely: {file_path} ({err})"
++        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg) from err
++
++
++def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
++    """Safely open regular file without following symlinks and read bounded UTF-8 bytes."""
++    fd = _open_regular_file_nofollow(file_path)
++    try:
++        st = os.fstat(fd)
++        if stat.S_ISDIR(st.st_mode):
++            msg = f"Ticket path is a directory, expected file: {file_path}"
++            raise IsADirectoryError(msg)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Ticket path is not a regular file: {file_path}"
++            raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
++        if st.st_size > max_bytes:
++            msg = f"Ticket file size {st.st_size} exceeds {max_bytes} bytes"
++            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
++
++        chunks: list[bytes] = []
++        total_read = 0
++        while True:
++            to_read = min(_READ_CHUNK_BYTES, max_bytes + 1 - total_read)
++            chunk = os.read(fd, to_read)
++            if not chunk:
++                break
++            chunks.append(chunk)
++            total_read += len(chunk)
++            if total_read > max_bytes:
++                msg = f"Ticket file size {total_read} exceeds {max_bytes} bytes"
++                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
++    finally:
++        os.close(fd)
+ 
+-    st = ticket_path.stat()
+-    if st.st_size > MAX_FILE_BYTES:
+-        msg = f"Ticket file size {st.st_size} exceeds {MAX_FILE_BYTES} bytes"
+-        raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
++    return b"".join(chunks).decode("utf-8")
+ 
+-    raw_text = ticket_path.read_text(encoding="utf-8")
++
++def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
++    """Parse ticket specification from either YAML file or Markdown with frontmatter."""
++    raw_text = _read_regular_file_bounded(ticket_path, MAX_FILE_BYTES)
+     frontmatter_dict, body_markdown = _extract_frontmatter_and_body(raw_text)
+ 
+     ticket_id = str(
+@@ -419,14 +516,7 @@ def _check_ui_specialist_gate(
+         )
+ 
+     rev_text = rev_entry.content
+-    has_approval = bool(
+-        re.search(
+-            r"\b(APPROVED|Verdict:\s*APPROVED|Status:\s*APPROVED)\b",
+-            rev_text,
+-            re.IGNORECASE,
+-        )
+-    )
+-    if not has_approval:
++    if not _is_specialist_approved(rev_text):
+         return DeterministicCheckResult(
+             check_id="UI_SPECIALIST_GATE",
+             passed=False,
+@@ -462,7 +552,7 @@ def _check_api_specialist_gate(
+             passed=False,
+             detail="api-specialist-review.md is missing or empty.",
+         )
+-    if not re.search(r"\b(APPROVED|Verdict:\s*APPROVED)\b", api_entry.content, re.IGNORECASE):
++    if not _is_specialist_approved(api_entry.content):
+         return DeterministicCheckResult(
+             check_id="API_SPECIALIST_GATE",
+             passed=False,
+@@ -478,7 +568,7 @@ def _check_api_specialist_gate(
+                 "API + UI Dual Specialist Gate requires ui-specialist-review.md (missing or empty)."
+             ),
+         )
+-    if not re.search(r"\b(APPROVED|Verdict:\s*APPROVED)\b", ui_entry.content, re.IGNORECASE):
++    if not _is_specialist_approved(ui_entry.content):
+         return DeterministicCheckResult(
+             check_id="API_SPECIALIST_GATE",
+             passed=False,
+diff --git a/agent/sparkle/output_filter.py b/agent/sparkle/output_filter.py
+index d59b335d..304d46d7 100644
+--- a/agent/sparkle/output_filter.py
++++ b/agent/sparkle/output_filter.py
+@@ -15,22 +15,52 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import html
+ import re
++import urllib.parse
+ from typing import Final
+ 
+ from kanban.security.scrubber import outbound_secret_scrubber
+ 
+ __all__ = ["filter_completion"]
+ 
+-# Zero-width spaces, joiners, bi-directional overrides, and unicode tag plane
++# Zero-width spaces, joiners, BiDi overrides/isolates, BOM, soft hyphen, and unicode tag plane
+ _RE_ZERO_WIDTH_AND_TAGS: Final[re.Pattern[str]] = re.compile(
+-    r"[\u200B-\u200F\U000E0000-\U000E007F]"
++    r"[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\U000E0000-\U000E007F]"
+ )
+ 
+-# HTML tag matcher (greedy across multi-attributes, handles unclosed tags up to end of string)
++# Quote-aware HTML tag matcher followed by fallback unclosed/generic tag matcher
++_RE_HTML_TAGS_QUOTED: Final[re.Pattern[str]] = re.compile(
++    r"<[a-zA-Z!/](?:[^<>\"']|\"[^\"]*\"|'[^']*')*>?"
++)
+ _RE_HTML_TAGS: Final[re.Pattern[str]] = re.compile(r"<[^>]*>?")
+ 
++_MAX_DECODE_PASSES: Final[int] = 5
++_SPACE_CODE_POINT: Final[int] = 0x20
++_DEL_CODE_POINT: Final[int] = 0x7F
++_DANGEROUS_SCHEMES: Final[tuple[str, ...]] = (
++    "javascript:",
++    "vbscript:",
++    "data:",
++    "file:",
++    "blob:",
++)
++
++_RE_HTML_URI_ATTR: Final[re.Pattern[str]] = re.compile(
++    r"\b(?:href|src|action|formaction|xlink:href|data|poster|cite|background|"
++    r"lowsrc|dynsrc|longdesc|usemap)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>\"']+))",
++    re.IGNORECASE,
++)
++
++_RE_ANGLE_AUTOLINK: Final[re.Pattern[str]] = re.compile(r"<([^<>\s]+)>")
++
++_RE_MD_REF_DEF: Final[re.Pattern[str]] = re.compile(
++    r"^(?P<prefix>[ \t]{0,3})\[(?P<label>[^\[\]\n\\]+)\]:[ \t]*"
++    r"(?P<dest><[^<>\n]+>|[^\s<>]+).*$",
++    re.MULTILINE,
++)
++
+ # Prompt override / jailbreak patterns (case-insensitive)
+ _RE_PROMPT_OVERRIDES: Final[tuple[re.Pattern[str], ...]] = (
+     re.compile(
+@@ -48,6 +78,157 @@ _RE_PROMPT_OVERRIDES: Final[tuple[re.Pattern[str], ...]] = (
+ _RE_TOKEN: Final[re.Pattern[str]] = re.compile(r"\s*\S+")
+ 
+ 
++def _unescape_bounded(text: str, max_passes: int = _MAX_DECODE_PASSES) -> str:
++    """Unescape HTML entities iteratively up to a bounded fixed point."""
++    current = text
++    for _ in range(max_passes):
++        nxt = html.unescape(current)
++        if nxt == current:
++            break
++        current = nxt
++    return current
++
++
++def _is_dangerous_uri(raw_uri: str) -> bool:
++    """Return True if URI resolves to a dangerous scheme after decoding and control stripping."""
++    candidate = raw_uri.strip()
++    if candidate.startswith("<") and candidate.endswith(">"):
++        candidate = candidate[1:-1].strip()
++    candidate = _unescape_bounded(candidate)
++    for _ in range(_MAX_DECODE_PASSES):
++        with contextlib.suppress(Exception):
++            unquoted = urllib.parse.unquote(candidate)
++            if unquoted == candidate:
++                break
++            candidate = unquoted
++    candidate = _RE_ZERO_WIDTH_AND_TAGS.sub("", candidate)
++    compact = "".join(
++        c for c in candidate if ord(c) > _SPACE_CODE_POINT and ord(c) != _DEL_CODE_POINT
++    ).lower()
++    return compact.startswith(_DANGEROUS_SCHEMES)
++
++
++def _extract_target_url(target: str) -> str:
++    """Extract raw destination URL from a Markdown link/image target."""
++    stripped = target.strip()
++    if stripped.startswith("<"):
++        close = stripped.find(">")
++        if close != -1:
++            return stripped[1:close].strip()
++    return stripped
++
++
++def _find_matching_delim(
++    text: str,
++    open_idx: int,
++    open_ch: str,
++    close_ch: str,
++) -> int:
++    """Find matching closing delimiter for open_ch at open_idx, respecting backslash escapes."""
++    depth = 0
++    idx = open_idx
++    n = len(text)
++    while idx < n:
++        ch = text[idx]
++        if ch == "\\":
++            idx += 2
++            continue
++        if ch == open_ch:
++            depth += 1
++        elif ch == close_ch:
++            depth -= 1
++            if depth == 0:
++                return idx
++        idx += 1
++    return -1
++
++
++def _try_disarm_bracket_link(
++    cleaned: str,
++    idx: int,
++    disarmed_refs: set[str],
++) -> tuple[str, int] | None:
++    """Try to disarm a Markdown link/image starting at idx; return (replacement, next_idx)."""
++    n = len(cleaned)
++    is_img = idx + 1 < n and cleaned[idx : idx + 2] == "!["
++    bracket_idx = idx + 1 if is_img else (idx if cleaned[idx] == "[" else -1)
++    if bracket_idx == -1:
++        return None
++
++    close_bracket = _find_matching_delim(cleaned, bracket_idx, "[", "]")
++    if close_bracket == -1:
++        return None
++
++    label_text = cleaned[bracket_idx + 1 : close_bracket]
++    after_bracket = close_bracket + 1
++
++    if after_bracket < n and cleaned[after_bracket] == "(":
++        close_paren = _find_matching_delim(cleaned, after_bracket, "(", ")")
++        if close_paren != -1:
++            target = cleaned[after_bracket + 1 : close_paren]
++            if _is_dangerous_uri(_extract_target_url(target)):
++                return _disarm_markdown_links(label_text), close_paren + 1
++
++    if after_bracket < n and cleaned[after_bracket] == "[":
++        ref_close = _find_matching_delim(cleaned, after_bracket, "[", "]")
++        if ref_close != -1:
++            ref_label = cleaned[after_bracket + 1 : ref_close].strip() or label_text.strip()
++            if ref_label.casefold() in disarmed_refs:
++                return _disarm_markdown_links(label_text), ref_close + 1
++
++    if label_text.strip().casefold() in disarmed_refs:
++        return _disarm_markdown_links(label_text), after_bracket
++
++    return None
++
++
++def _disarm_markdown_links(text: str) -> str:
++    """Neutralize dangerous URI schemes in Markdown links, images, and autolinks."""
++    disarmed_refs: set[str] = set()
++
++    def _strip_unsafe_ref(match: re.Match[str]) -> str:
++        if _is_dangerous_uri(match.group("dest")):
++            disarmed_refs.add(match.group("label").strip().casefold())
++            return ""
++        return match.group(0)
++
++    cleaned = _RE_MD_REF_DEF.sub(_strip_unsafe_ref, text)
++
++    out: list[str] = []
++    idx = 0
++    n = len(cleaned)
++    while idx < n:
++        if cleaned[idx] == "\\":
++            step = min(2, n - idx)
++            out.append(cleaned[idx : idx + step])
++            idx += step
++            continue
++
++        disarmed_hit = _try_disarm_bracket_link(cleaned, idx, disarmed_refs)
++        if disarmed_hit is not None:
++            replacement, idx = disarmed_hit
++            out.append(replacement)
++            continue
++
++        out.append(cleaned[idx])
++        idx += 1
++
++    return _RE_ANGLE_AUTOLINK.sub(
++        lambda m: "" if _is_dangerous_uri(m.group(1)) else m.group(0),
++        "".join(out),
++    )
++
++
++def _strip_dangerous_html_attributes(text: str) -> str:
++    """Remove HTML URI attributes whose values use dangerous schemes."""
++
++    def _replace_attr(match: re.Match[str]) -> str:
++        val = match.group(1) or match.group(2) or match.group(3) or ""
++        return "" if _is_dangerous_uri(val) else match.group(0)
++
++    return _RE_HTML_URI_ATTR.sub(_replace_attr, text)
++
++
+ def filter_completion(
+     raw_text: str,
+     *,
+@@ -57,12 +238,14 @@ def filter_completion(
+     """Sanitize and validate raw FIM completion output.
+ 
+     Applies the following defense-in-depth filters in order:
+-    1. Removes invisible zero-width and unicode tag plane characters.
+-    2. Strips all HTML tags and entity-decoded markup (<...>).
++    1. Removes invisible zero-width, BiDi override/isolate, BOM, soft hyphen, and tag chars.
++    2. Unescapes HTML entities up to a bounded fixed point and re-strips invisible chars.
+     3. Rejects prompt-injection and instruction-override attempts.
+-    4. Scans for echoed credentials via outbound_secret_scrubber, dropping the
++    4. Disarms dangerous URI schemes in Markdown links/images/autolinks and HTML attributes.
++    5. Strips all HTML tags and re-disarms any URI schemes revealed by tag stripping.
++    6. Scans for echoed credentials via outbound_secret_scrubber, dropping the
+        completion if any secrets or tokens are detected.
+-    5. Enforces hard maximum bounds on character length (400) and token count (48).
++    7. Enforces hard maximum bounds on character length (400) and token count (48).
+ 
+     Returns:
+         Sanitized completion string, or an empty string if rejected or empty.
+@@ -71,11 +254,11 @@ def filter_completion(
+     if not raw_text:
+         return ""
+ 
+-    # Step 1: Strip zero-width and unicode tag plane characters
++    # Step 1: Strip zero-width, BiDi, BOM, soft hyphen, and unicode tag plane characters
+     cleaned = _RE_ZERO_WIDTH_AND_TAGS.sub("", raw_text)
+ 
+-    # Step 2: Unescape HTML entities
+-    unescaped = html.unescape(cleaned)
++    # Step 2: Bounded fixed-point HTML entity unescape + re-strip decoded invisible chars
++    unescaped = _RE_ZERO_WIDTH_AND_TAGS.sub("", _unescape_bounded(cleaned))
+ 
+     # Step 3: Check for prompt override / jailbreak patterns BEFORE tag stripping
+     # (so tokens like <|im_start|> are caught before being stripped as tags)
+@@ -83,8 +266,10 @@ def filter_completion(
+         if pattern.search(unescaped):
+             return ""
+ 
+-    # Step 4: Strip all HTML tags
+-    text_no_html = _RE_HTML_TAGS.sub("", unescaped)
++    # Step 4: Disarm dangerous URI schemes and HTML URI attributes, then strip HTML tags
++    disarmed = _disarm_markdown_links(_strip_dangerous_html_attributes(unescaped))
++    text_no_html = _RE_HTML_TAGS.sub("", _RE_HTML_TAGS_QUOTED.sub("", disarmed))
++    text_no_html = _disarm_markdown_links(_strip_dangerous_html_attributes(text_no_html))
+ 
+     # Step 5: Scan with outbound secret scrubber; echoed secrets drop completion
+     scrub_result = outbound_secret_scrubber(text_no_html)
+diff --git a/agent/sticky_promo/structurer.py b/agent/sticky_promo/structurer.py
+index b54bb434..b632758f 100644
+--- a/agent/sticky_promo/structurer.py
++++ b/agent/sticky_promo/structurer.py
+@@ -20,6 +20,7 @@ from agent.sticky_promo.schemas import (
+     StickyDocProposal,
+     render_canonical_doc_markdown,
+ )
++from kanban.content.normalize import normalize_to_markdown
+ from kanban.content.unicode_guard import strip_invisible_and_control_chars
+ from kanban.security.scrubber import outbound_secret_scrubber
+ 
+@@ -298,12 +299,15 @@ def deterministic_fallback_structuring(
+ 
+     # Step 4: Lossless Fenced-Block Integrity Check
+     preserved, block_warnings, missing_blocks = verify_fenced_blocks_preserved(
+-        scrubbed_markdown,
++        sanitized_source,
+         rendered_markdown,
+     )
+     all_warnings = list(warnings or []) + block_warnings
+     if not preserved:
+-        rendered_markdown = append_missing_fenced_blocks(rendered_markdown, missing_blocks)
++        rendered_markdown = normalize_to_markdown(
++            append_missing_fenced_blocks(rendered_markdown, missing_blocks),
++            mode="markdown",
++        )
+ 
+     total_latency_ms = (time.monotonic() - start_time) * 1000.0
+ 
+@@ -441,13 +445,13 @@ async def structure_sticky_to_doc_proposal(  # noqa: PLR0913
+ 
+     # Step 4: Lossless Fenced-Block Integrity Check
+     preserved, warnings, missing_blocks = verify_fenced_blocks_preserved(
+-        scrubbed_markdown,
++        sanitized_source,
+         rendered_markdown,
+     )
+     trace_steps.append(
+         ToolCallStep(
+             tool="fenced_block_check",
+-            args={"source_blocks_count": len(extract_fenced_blocks(scrubbed_markdown))},
++            args={"source_blocks_count": len(extract_fenced_blocks(sanitized_source))},
+             result={
+                 "preserved": preserved,
+                 "warnings": warnings,
+@@ -460,8 +464,11 @@ async def structure_sticky_to_doc_proposal(  # noqa: PLR0913
+         if strict_blocks:
+             msg = f"Fenced blocks modified or omitted: {len(missing_blocks)} blocks missing"
+             raise FencedBlockModifiedError(msg)
+-        # Deterministic append/fallback so diagrams are never lost
+-        rendered_markdown = append_missing_fenced_blocks(rendered_markdown, missing_blocks)
++        # Deterministic append/fallback so diagrams are never lost, then re-normalize
++        rendered_markdown = normalize_to_markdown(
++            append_missing_fenced_blocks(rendered_markdown, missing_blocks),
++            mode="markdown",
++        )
+ 
+     total_latency_ms = (time.monotonic() - start_time) * 1000.0
+ 
+diff --git a/agent/tests/test_sec_agent_013.py b/agent/tests/test_sec_agent_013.py
+new file mode 100644
+index 00000000..e4f1c164
+--- /dev/null
++++ b/agent/tests/test_sec_agent_013.py
+@@ -0,0 +1,510 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security hardening tests for KAN-718 / SEC-AGENT-013 (CWE-74).
++
++Covers 4 mandatory categories:
++1. Authorized Happy-Path Non-Regression (Positive)
++2. Exploit/Bypass Closure (SEC-AGENT-013 Negative Security Invariant)
++3. Environment & Mode Compatibility Parity + CLI validation
++4. Resource, Concurrency & Boundary Limits
++"""
++
++from __future__ import annotations
++
++import asyncio
++import errno
++import os
++import stat
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++import agent.qa_validator.bundle_inspector as bi
++import agent.sticky_promo.structurer as st_mod
++from agent.cli_commands.validate_qa_packet import handle_validate_qa_packet
++from agent.cli_commands.validate_sticky_promo import handle_validate_sticky_promo
++from agent.cli_report import ExitCode
++from agent.providers.base import CLIRunRequest
++from agent.providers.router import ProviderRouter, RouteCandidate
++from agent.qa_validator.auditor import (
++    PASSIVE_FORENSIC_OVERRIDE,
++    run_qa_packet_audit,
++)
++from agent.qa_validator.bundle_inspector import (
++    MAX_FILE_BYTES,
++    ProofInspectionError,
++    inspect_proof_directory,
++    parse_ticket_file,
++)
++from agent.sparkle.output_filter import filter_completion
++from agent.sticky_promo.structurer import (
++    deterministic_fallback_structuring,
++    structure_sticky_to_doc_proposal,
++)
++from agent.testing.fixtures import Cassette, FixtureCLIRunner, FixtureLLMProvider, load_cassette
++from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
++from kanban.content.unicode_guard import ContentNormalizeError
++
++_FIXTURES_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "ai"
++_EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "examples"
++
++
++# ---------------------------------------------------------------------------
++# Category 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_013_happy_path_non_regression(tmp_path: Path) -> None:
++    """Legitimate Sparkle, Sticky-to-Doc, auditor, and bundle inspector flows succeed."""
++    # 1. Sparkle preserves safe Markdown links and clean completions
++    safe_completion = "See [docs](https://example.com/guide) and `safe_var = 42`."
++    assert filter_completion(safe_completion) == safe_completion
++
++    # 2. Sticky-to-Doc preserves Mermaid diagram cleanly
++    notes = (_EXAMPLES_DIR / "stickies" / "rough-auth-notes.md").read_text(encoding="utf-8")
++    cas_sticky = load_cassette(_FIXTURES_DIR / "sticky_promo_auth_notes_ok.yaml")
++    provider_sticky = FixtureLLMProvider(cassettes=[cas_sticky])
++    router = ProviderRouter(
++        workspace_id=__import__("uuid").uuid4(),
++        candidates=[
++            RouteCandidate(
++                provider_config_id=__import__("uuid").uuid4(),
++                provider=provider_sticky,
++                residency_tier="fixture",
++                priority=1,
++            )
++        ],
++    )
++    sticky_res = await structure_sticky_to_doc_proposal(body_markdown=notes, router=router)
++    assert "sequenceDiagram" in sticky_res.rendered_markdown
++    assert sticky_res.warnings == []
++
++    # 3. bundle_inspector accepts explicit APPROVED reviews (both UI & API)
++    proof_dir = tmp_path / "proof"
++    proof_dir.mkdir()
++    (proof_dir / "git-diff.patch").write_text("diff --git a/a.py b/a.py\n+ok\n", encoding="utf-8")
++    (proof_dir / "unit-test-results.txt").write_text("12 passed in 0.1s\n", encoding="utf-8")
++    (proof_dir / "build-check.txt").write_text("ruff/mypy clean\n", encoding="utf-8")
++    (proof_dir / "ui-specialist-review.md").write_text(
++        "Prior non-approved note resolved.\nVerdict: APPROVED\n", encoding="utf-8"
++    )
++    (proof_dir / "api-specialist-review.md").write_text("Verdict: APPROVED\n", encoding="utf-8")
++    ticket_file = tmp_path / "ticket.yaml"
++    ticket_file.write_text(
++        "id: KAN-718\ntitle: '[API] Happy Path'\ngates: [ui-specialist, api-specialist]\n"
++        "screenshots: N/A - Non-UI Ticket\n",
++        encoding="utf-8",
++    )
++    bundle = inspect_proof_directory(ticket_file, proof_dir)
++    checks = {c.check_id: c for c in bundle.deterministic_checks}
++    assert checks["UI_SPECIALIST_GATE"].passed is True
++    assert checks["API_SPECIALIST_GATE"].passed is True
++
++    # 4. run_qa_packet_audit passes cleanly against FixtureLLMProvider
++    bundle_142 = inspect_proof_directory(
++        _EXAMPLES_DIR / "tickets" / "kan-142.yaml",
++        _EXAMPLES_DIR / "qa_packets" / "kan-142-ready",
++    )
++    cas_qa = load_cassette(_FIXTURES_DIR / "qa_packet_grade_a_ready.yaml")
++    provider_qa = FixtureLLMProvider(cassettes=[cas_qa])
++    verdict, _, _, _ = await run_qa_packet_audit(
++        bundle_142.ticket, bundle_142, provider_qa, model="fixture-model"
++    )
++    assert verdict.grade == "A"
++    assert verdict.readiness == "READY"
++
++
++# ---------------------------------------------------------------------------
++# Category 2: Exploit/Bypass Closure (SEC-AGENT-013 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++def test_sec_agent_013_sparkle_bidi_double_entity_and_dangerous_uris() -> None:
++    """Sparkle strips BiDi/BOM/SHY, bounded-unescapes multi-encoded HTML, and disarms URIs."""
++    # BiDi overrides (U+202A..U+202E), BiDi isolates (U+2066..U+2069), LRM/RLM/ALM, BOM, SHY
++    bidi_payload = (
++        "safe\u202a\u202b\u202c\u202d\u202e"
++        "\u2066\u2067\u2068\u2069"
++        "\u200e\u200f\u061c\ufeff\u00adtext"
++    )
++    assert filter_completion(bidi_payload) == "safetext"
++
++    # Entity-encoded BiDi override (single and double encoded)
++    assert filter_completion("a&#x202e;b&amp;#x202e;c") == "abc"
++
++    # Double and triple-encoded HTML tags cannot smuggle tags
++    double_encoded = "&amp;lt;img src=x onerror=alert(1)&amp;gt;hello"
++    assert filter_completion(double_encoded) == "hello"
++    triple_encoded = "&amp;amp;lt;script&amp;amp;gt;bad&amp;amp;lt;/script&amp;amp;gt;ok"
++    assert filter_completion(triple_encoded) == "badok"
++    # Exceeding max passes still stays bounded without crashing
++    six_encoded = "&amp;" * 6 + "lt;b&amp;" + "gt;"
++    assert isinstance(filter_completion(six_encoded), str)
++
++    # Quote-aware HTML tag stripping (`>` inside attribute)
++    assert filter_completion('<a title="a>b" href="javascript:alert(1)">click</a>') == "click"
++
++    # Dangerous URI schemes in Markdown links, images, autolinks, refs, and HTML attrs
++    assert filter_completion("[click](javascript:alert(1))") == "click"
++    assert filter_completion("[click](  JaVa\t\x00ScRiPt:alert(1)  )") == "click"
++    assert filter_completion("[click](%6a%61%76%61%73%63%72%69%70%74:alert(1))") == "click"
++    assert filter_completion("[click](%256aavascript:alert(1))") == "click"
++    assert filter_completion("[click](<javascript:alert(1)>)") == "click"
++    assert filter_completion("![alt](data:text/html,<script>alert(1)</script>)") == "alt"
++    assert filter_completion("[vb](vbscript:msgbox(1))") == "vb"
++    assert filter_completion("[f](file:///etc/passwd)") == "f"
++    assert filter_completion("[nested [x](javascript:alert(1))](vbscript:1)") == "nested x"
++    assert filter_completion("see <javascript:alert(1)> here") == "see  here"
++    assert filter_completion("see <https://example.com> ok") == "see  ok"
++    assert filter_completion("[ref]: javascript:alert(1)\n[go][ref]") == "\ngo"
++    assert filter_completion("[ref]: javascript:alert(1)\n[ref]") == "\nref"
++    assert filter_completion("[safe]: https://example.com\n[go][safe]") == (
++        "[safe]: https://example.com\n[go][safe]"
++    )
++    assert filter_completion("[x](java<b>script:alert(1))") == "x"
++    assert filter_completion('href="javascript:alert(1)" safe') == " safe"
++    assert filter_completion("src='data:text/html,xss' safe") == " safe"
++    assert filter_completion('href="https://example.com" safe') == 'href="https://example.com" safe'
++    # Backslash escapes and unclosed delimiters handled cleanly
++    escaped = r"\[keep](javascript:alert(1)) \\"
++    assert filter_completion(escaped) == escaped
++    assert filter_completion("[unclosed and (unclosed") == "[unclosed and (unclosed"
++    assert filter_completion("[closed](unclosed") == "[closed](unclosed"
++    assert filter_completion("[closed][unclosed") == "[closed][unclosed"
++    assert filter_completion("[nested (a)](https://example.com)") == (
++        "[nested (a)](https://example.com)"
++    )
++    assert filter_completion("[a](javascript:fn(1))") == "a"
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_013_sticky_post_append_normalization(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Sticky-to-Doc re-runs canonical normalization after append_missing_fenced_blocks."""
++    notes = (_EXAMPLES_DIR / "stickies" / "rough-auth-notes.md").read_text(encoding="utf-8")
++    cas = load_cassette(_FIXTURES_DIR / "sticky_promo_dropped_mermaid.yaml")
++    provider = FixtureLLMProvider(cassettes=[cas])
++    router = ProviderRouter(
++        workspace_id=__import__("uuid").uuid4(),
++        candidates=[
++            RouteCandidate(
++                provider_config_id=__import__("uuid").uuid4(),
++                provider=provider,
++                residency_tier="fixture",
++                priority=1,
++            )
++        ],
++    )
++
++    # Inject unnormalized BiDi and C0 control chars during append_missing_fenced_blocks
++    orig_append = st_mod.append_missing_fenced_blocks
++
++    def _dirty_append(rendered_markdown: str, missing_blocks: list[str]) -> str:
++        res = orig_append(rendered_markdown, missing_blocks)
++        return res.replace("sequenceDiagram", "sequenceDiagram\u202e\x07\u200b")
++
++    monkeypatch.setattr(st_mod, "append_missing_fenced_blocks", _dirty_append)
++    result = await structure_sticky_to_doc_proposal(body_markdown=notes, router=router)
++    assert "\u202e" not in result.rendered_markdown
++    assert "\x07" not in result.rendered_markdown
++    assert "\u200b" not in result.rendered_markdown
++    assert "sequenceDiagram" in result.rendered_markdown
++
++    # Surrogate injected post-append must fail closed with ContentNormalizeError
++    def _surrogate_append(rendered_markdown: str, missing_blocks: list[str]) -> str:
++        return orig_append(rendered_markdown, missing_blocks) + "\ud800"
++
++    monkeypatch.setattr(st_mod, "append_missing_fenced_blocks", _surrogate_append)
++    with pytest.raises(ContentNormalizeError) as exc_info:
++        await structure_sticky_to_doc_proposal(body_markdown=notes, router=router)
++    assert exc_info.value.code == "INVALID_UTF8_SURROGATE"
++
++    # Deterministic fallback also normalizes post-append blocks
++    monkeypatch.setattr(st_mod, "append_missing_fenced_blocks", _dirty_append)
++    monkeypatch.setattr(
++        st_mod,
++        "verify_fenced_blocks_preserved",
++        lambda _src, _dst: (False, ["FENCED_BLOCK_MODIFIED"], ["```mermaid\nsequenceDiagram\n```"]),
++    )
++    fb = deterministic_fallback_structuring("# Title\n\n```mermaid\nsequenceDiagram\n```\n")
++    assert "\u202e" not in fb.rendered_markdown
++    assert "\x07" not in fb.rendered_markdown
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_013_auditor_system_prompt_role_isolation() -> None:
++    """run_qa_packet_audit separates system_prompt from untrusted prompt on StructuredRequest."""
++    bundle = inspect_proof_directory(
++        _EXAMPLES_DIR / "tickets" / "kan-142.yaml",
++        _EXAMPLES_DIR / "qa_packets" / "kan-142-ready",
++    )
++    cas = load_cassette(_FIXTURES_DIR / "qa_packet_grade_a_ready.yaml")
++    provider = FixtureLLMProvider(cassettes=[cas])
++
++    await run_qa_packet_audit(bundle.ticket, bundle, provider, model="fixture-model")
++
++    assert len(provider.call_log) == 1
++    req_dump = provider.call_log[0]["request"]
++    sys_prompt = req_dump["system_prompt"]
++    user_prompt = req_dump["prompt"]
++
++    assert sys_prompt is not None
++    assert sys_prompt.startswith(CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD)
++    assert PASSIVE_FORENSIC_OVERRIDE.strip() in sys_prompt
++    assert CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD not in user_prompt
++    assert "MANDATORY PASSIVE FORENSIC MODE OVERRIDE" not in user_prompt
++    assert "<<<UNTRUSTED_QA_EVIDENCE_" in user_prompt
++
++
++@pytest.mark.parametrize(
++    "negated_review",
++    [
++        "Verdict: NOT APPROVED",
++        "Status: not approved",
++        "Verdict: UNAPPROVED",
++        "NEVER APPROVED",
++        "DISAPPROVED",
++        "Verdict: NEEDS_WORK",
++        "Status: NEEDS WORK",
++        "Verdict: REJECTED",
++        "REJECTED",
++        "Summary: Previously APPROVED.\nVerdict: NOT APPROVED",
++        "Non-approved change",
++        "No longer approved",
++    ],
++)
++def test_sec_agent_013_bundle_inspector_rejects_negated_approvals(
++    tmp_path: Path,
++    negated_review: str,
++) -> None:
++    """All specialist approval gates fail closed on negated or rejected verdicts."""
++    proof_dir = tmp_path / "proof"
++    proof_dir.mkdir()
++    (proof_dir / "git-diff.patch").write_text("patch\n", encoding="utf-8")
++    (proof_dir / "unit-test-results.txt").write_text("1 passed\n", encoding="utf-8")
++    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
++    (proof_dir / "ui-specialist-review.md").write_text(negated_review, encoding="utf-8")
++    (proof_dir / "api-specialist-review.md").write_text(negated_review, encoding="utf-8")
++
++    ticket_file = tmp_path / "ticket.yaml"
++    ticket_file.write_text(
++        "id: NEG-1\ntitle: '[API] Negation Check'\ngates: [ui-specialist, api-specialist]\n"
++        "screenshots: N/A - Non-UI Ticket\n",
++        encoding="utf-8",
++    )
++    bundle = inspect_proof_directory(ticket_file, proof_dir)
++    checks = {c.check_id: c for c in bundle.deterministic_checks}
++    assert checks["UI_SPECIALIST_GATE"].passed is False
++    assert checks["API_SPECIALIST_GATE"].passed is False
++
++    # Also verify UI negated while API approved still fails API + UI Dual Gate
++    (proof_dir / "api-specialist-review.md").write_text("Verdict: APPROVED", encoding="utf-8")
++    bundle2 = inspect_proof_directory(ticket_file, proof_dir)
++    checks2 = {c.check_id: c for c in bundle2.deterministic_checks}
++    assert checks2["UI_SPECIALIST_GATE"].passed is False
++    assert checks2["API_SPECIALIST_GATE"].passed is False
++
++
++def test_sec_agent_013_parse_ticket_file_rejects_fifo_and_symlinks(tmp_path: Path) -> None:
++    """parse_ticket_file rejects FIFOs and symlinks fail-closed without blocking."""
++    real_ticket = tmp_path / "real.yaml"
++    real_ticket.write_text("id: T-1\ntitle: Safe\n", encoding="utf-8")
++
++    # 1. Symlink to regular file rejected
++    sym = tmp_path / "sym.yaml"
++    sym.symlink_to(real_ticket)
++    with pytest.raises(ProofInspectionError) as sym_exc:
++        parse_ticket_file(sym)
++    assert sym_exc.value.code == "PROOF_SYMLINK_ESCAPE"
++
++    # 2. Broken symlink rejected as symlink (not FileNotFoundError)
++    broken_sym = tmp_path / "broken.yaml"
++    broken_sym.symlink_to(tmp_path / "does_not_exist.yaml")
++    with pytest.raises(ProofInspectionError) as broken_exc:
++        parse_ticket_file(broken_sym)
++    assert broken_exc.value.code == "PROOF_SYMLINK_ESCAPE"
++
++    # 3. FIFO rejected immediately without opening/blocking
++    fifo_path = tmp_path / "pipe.yaml"
++    os.mkfifo(fifo_path)
++    with pytest.raises(ProofInspectionError) as fifo_exc:
++        parse_ticket_file(fifo_path)
++    assert fifo_exc.value.code == "PROOF_INVALID_ENTRY"
++
++
++# ---------------------------------------------------------------------------
++# Category 3: Environment & Mode Compatibility Parity + CLI Validation
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_013_cli_and_fixture_mode_parity() -> None:
++    """kanban-agent CLI handlers and FixtureCLIRunner execute offline cleanly."""
++    qa_args = SimpleNamespace(
++        ticket_file=str(_EXAMPLES_DIR / "tickets" / "kan-142.yaml"),
++        proof_dir=str(_EXAMPLES_DIR / "qa_packets" / "kan-142-ready"),
++        provider="fixture",
++        model="fixture-model",
++        cassette=str(_FIXTURES_DIR / "qa_packet_grade_a_ready.yaml"),
++        http_cassette=None,
++        base_url=None,
++        deterministic_only=False,
++        air_gap=False,
++        verbose_tools=False,
++        report="json",
++    )
++    qa_rep, qa_code = await handle_validate_qa_packet(qa_args)  # type: ignore[arg-type]
++    assert qa_code == ExitCode.OK
++    assert qa_rep.schema_status.valid is True
++
++    sticky_args = SimpleNamespace(
++        sticky_file=str(_EXAMPLES_DIR / "stickies" / "rough-auth-notes.md"),
++        provider="fixture",
++        model="fixture-model",
++        cassette=str(_FIXTURES_DIR / "sticky_promo_dropped_mermaid.yaml"),
++        http_cassette=None,
++        acl_fixture=None,
++        air_gap=False,
++        strict_blocks=False,
++        verbose_tools=False,
++        report="json",
++    )
++    sticky_rep, sticky_code = await handle_validate_sticky_promo(sticky_args)  # type: ignore[arg-type]
++    assert sticky_code == ExitCode.OK
++    assert sticky_rep.schema_status.valid is True
++
++    # Offline FixtureCLIRunner parity check
++    cli_cas = Cassette.model_validate(
++        {
++            "cassette_version": 1,
++            "matcher": {"argv_prefix": ["kanban-agent"]},
++            "cli_result": {
++                "stdout": '{"ok": true}',
++                "stderr": "",
++                "exit_code": 0,
++                "duration_ms": 1.0,
++            },
++        }
++    )
++    runner = FixtureCLIRunner(cli_cas)
++
++    cli_res = await runner.run(CLIRunRequest(argv=("kanban-agent", "--help"), stdin_bytes=b""))
++    assert cli_res.exit_code == 0
++
++
++# ---------------------------------------------------------------------------
++# Category 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_agent_013_concurrency_and_fd_boundaries(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Concurrent audits stay isolated and fd/read/race boundary guards fail closed."""
++    bundle = inspect_proof_directory(
++        _EXAMPLES_DIR / "tickets" / "kan-142.yaml",
++        _EXAMPLES_DIR / "qa_packets" / "kan-142-ready",
++    )
++    cas_qa = load_cassette(_FIXTURES_DIR / "qa_packet_grade_a_ready.yaml")
++    provider_qa = FixtureLLMProvider(cassettes=[cas_qa])
++    verdicts = await asyncio.gather(
++        *(
++            run_qa_packet_audit(bundle.ticket, bundle, provider_qa, model="fixture-model")
++            for _ in range(5)
++        )
++    )
++    assert all(v[0].readiness == "READY" for v in verdicts)
++    assert all(
++        c["request"]["system_prompt"] is not None
++        and "MANDATORY PASSIVE FORENSIC MODE OVERRIDE" not in c["request"]["prompt"]
++        for c in provider_qa.call_log
++    )
++
++    # Boundary & TOCTOU race guards on parse_ticket_file
++    ticket_file = tmp_path / "ticket.yaml"
++    ticket_file.write_text("id: B-1\ntitle: Boundary\n", encoding="utf-8")
++
++    # Simulate os.open TOCTOU race errors: ELOOP, EISDIR, ENOENT, EACCES
++    for err_no, exc_type in (
++        (errno.ELOOP, ProofInspectionError),
++        (errno.EISDIR, IsADirectoryError),
++        (errno.ENOENT, FileNotFoundError),
++        (errno.EACCES, ProofInspectionError),
++    ):
++        with (
++            patch.object(os, "open", side_effect=OSError(err_no, "simulated")),
++            pytest.raises(exc_type),
++        ):
++            parse_ticket_file(ticket_file)
++
++    # Simulate fstat returning directory or non-regular file after open
++    with (
++        patch.object(os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFDIR, st_size=0)),
++        pytest.raises(IsADirectoryError),
++    ):
++        parse_ticket_file(ticket_file)
++
++    with (
++        patch.object(os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFIFO, st_size=0)),
++        pytest.raises(ProofInspectionError) as fifo_fstat_exc,
++    ):
++        parse_ticket_file(ticket_file)
++    assert fifo_fstat_exc.value.code == "PROOF_INVALID_ENTRY"
++
++    # Simulate fstat oversized after lstat
++    with (
++        patch.object(
++            os,
++            "fstat",
++            return_value=SimpleNamespace(st_mode=stat.S_IFREG, st_size=MAX_FILE_BYTES + 1),
++        ),
++        pytest.raises(ProofInspectionError) as fstat_big_exc,
++    ):
++        parse_ticket_file(ticket_file)
++    assert fstat_big_exc.value.code == "PROOF_BUNDLE_TOO_LARGE"
++
++    # Proof bundle containing raw secret fails NO_RAW_SECRETS_IN_PROOF and missing build-check fails
++    sec_proof = tmp_path / "sec_proof"
++    sec_proof.mkdir()
++    (sec_proof / "git-diff.patch").write_text("patch", encoding="utf-8")
++    fake_tok = "gh" + "p_" + "A" * 36
++    (sec_proof / "unit-test-results.txt").write_text(
++        f"1 passed\nsecret={fake_tok}\n", encoding="utf-8"
++    )
++    (sec_proof / "dependency-evaluation.md").write_text("SHA-256: " + "a" * 64, encoding="utf-8")
++    sec_ticket = tmp_path / "sec_ticket.yaml"
++    sec_ticket.write_text("id: SEC-PROOF\ntitle: Sec\nnew_dependencies: [dep1]\n", encoding="utf-8")
++    sec_bundle = inspect_proof_directory(sec_ticket, sec_proof)
++    sec_checks = {c.check_id: c for c in sec_bundle.deterministic_checks}
++    assert sec_checks["CORE_ARTIFACTS_PRESENT"].passed is False
++    assert sec_checks["BUILD_CHECK_CLEAN"].passed is False
++    assert sec_checks["DEPENDENCY_EVALUATION_GATE"].passed is False
++    assert sec_checks["NO_RAW_SECRETS_IN_PROOF"].passed is False
++
++    # Simulate file growing beyond max_bytes mid-read
++    monkeypatch.setattr(bi, "MAX_FILE_BYTES", 8)
++    monkeypatch.setattr(bi, "_READ_CHUNK_BYTES", 4)
++    small_ticket = tmp_path / "small.yaml"
++    small_ticket.write_text("id: S1\n", encoding="utf-8")
++    assert parse_ticket_file(small_ticket).id == "S1"
++
++    with (
++        patch.object(os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG, st_size=4)),
++        patch.object(os, "read", side_effect=[b"1234", b"5678", b"9"]),
++        pytest.raises(ProofInspectionError) as mid_read_exc,
++    ):
++        parse_ticket_file(small_ticket)
++    assert mid_read_exc.value.code == "PROOF_BUNDLE_TOO_LARGE"
++
++    # Exact cap read hits EOF cleanly at max_bytes
++    with (
++        patch.object(os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG, st_size=4)),
++        patch.object(os, "read", side_effect=[b"id: ", b"S1\n\n", b""]),
++    ):
++        assert parse_ticket_file(small_ticket).id == "S1"
