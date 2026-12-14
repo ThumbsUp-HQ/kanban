@@ -1,0 +1,58 @@
+=== 1. Feature & Storage Contracts + Coverage (-W error) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan709-0a850524/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan709-0a850524
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 30 items
+
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_happy_path_atomic_fd_validation_and_load[384] PASSED [  3%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_happy_path_atomic_fd_validation_and_load[256] PASSED [  6%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_nofollow_blocks_symlink_and_toctou_eloop PASSED [ 10%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_fifo_and_non_regular_fds PASSED [ 13%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_rejects_oversized_fd_and_bounded_read_toctou_growth PASSED [ 16%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[420-too permissive] PASSED [ 20%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[432-too permissive] PASSED [ 23%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[388-too permissive] PASSED [ 26%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[448-must not have execute permissions] PASSED [ 30%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[493-must not have execute permissions] PASSED [ 33%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[2432-too permissive] PASSED [ 36%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[1408-too permissive] PASSED [ 40%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[896-too permissive] PASSED [ 43%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_fstat_rejects_non_0600_0400_modes_and_uid_mismatch[128-too permissive] PASSED [ 46%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_rejects_symlink_and_group_or_world_writable_parents PASSED [ 50%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_bad_utf8_and_os_read_error_fail_closed PASSED [ 53%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_tmp_path_sticky_parent_relative_and_standalone_fallback PASSED [ 56%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_exact_64kib_boundary_and_concurrent_zero_fd_leak PASSED [ 60%]
+kanban/tests/security/test_sec_perim_007.py::test_sec_perim_007_key_material_schema_env_and_subkey_boundaries PASSED [ 63%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 70%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 73%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 76%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 83%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 86%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 90%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 93%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                      Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------
+kanban/security/keys.py     262      8     86      7    96%   91, 137-138, 188-189, 191-192, 200, 205->exit, 395->405
+---------------------------------------------------------------------
+TOTAL                       262      8     86      7    96%
+============================= 30 passed in 11.37s ==============================
+
+=== 2. Full kanban/tests/security/ + test_sec_opsio_002.py Regression (-W error) ===
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+......................................                                   [100%]
+398 passed in 21.64s
