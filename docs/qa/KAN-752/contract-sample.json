@@ -1,0 +1,66 @@
+{
+  "ticket": "KAN-752",
+  "requirement_id": "SEC-RLTIME-009",
+  "cwe": "CWE-613",
+  "title": "SSE full-queue close sentinel drop prevention and cancellation-safe slot lifecycle",
+  "authorized_happy_path": {
+    "sse_open_stream": {
+      "request": "GET /sse?channels=project:<uuid>",
+      "response_status": 200,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Connection": "keep-alive",
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "X-Accel-Buffering": "no"
+      },
+      "initial_frame": ": open\n\n",
+      "live_event_frame": "id: 9001\nevent: issue.updated\ndata: {\"channel\":\"project:<uuid>\",...}\n\n",
+      "on_client_disconnect": {
+        "hub_active_connection_count": 0,
+        "slot_leaked": false
+      }
+    }
+  },
+  "rejected_hostile_or_revoked_inputs": {
+    "full_queue_1024_session_revocation": {
+      "queue_state_before_revocation": {
+        "qsize": 1024,
+        "full": true,
+        "closed": false
+      },
+      "trigger": "RealtimeHub.handle_security_event(security.session_revoked) / SSEConnection.close()",
+      "queue_state_after_revocation": {
+        "closed": true,
+        "qsize": 1,
+        "head_item": null,
+        "post_close_enqueue_accepted": false
+      },
+      "resumed_stream_result": {
+        "buffered_post_revocation_events_yielded": 0,
+        "generator_terminated_cleanly": true,
+        "hub_active_connection_count": 0
+      }
+    },
+    "pre_stream_channel_resolution_exception": {
+      "trigger": "RuntimeError or asyncio.CancelledError inside _bind_sse_channels / resolve_channel",
+      "result": {
+        "hub_active_connection_count": 0,
+        "all_16_slots_preserved": true
+      }
+    },
+    "pre_iteration_client_abort": {
+      "trigger": "ASGI http.disconnect or external Task.cancel() during http.response.start before __anext__",
+      "result": {
+        "hub_active_connection_count": 0,
+        "idempotent_unregister": true
+      }
+    },
+    "capacity_and_validation_responses_preserved": {
+      "unauthenticated": "401 UNAUTHENTICATED",
+      "lone_surrogate": "422 INVALID_UTF8_SURROGATE",
+      "channel_limit_exceeded": "422 CHANNEL_LIMIT_EXCEEDED",
+      "connection_limit_16_exceeded": "429 CONNECTION_LIMIT_EXCEEDED"
+    }
+  },
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

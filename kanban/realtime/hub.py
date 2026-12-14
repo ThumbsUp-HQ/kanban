@@ -297,33 +297,53 @@ class SSEConnection:
     subscribed_channels: set[str] = field(default_factory=set)
     queue: asyncio.Queue[str | None] = field(default_factory=lambda: asyncio.Queue(maxsize=1024))
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    closed: bool = False
+
+    def _enqueue_frame(self, frame: str) -> bool:
+        """Enqueue a formatted SSE frame if open; drop silently when closed or full."""
+        if self.closed:
+            return False
+        try:
+            self.queue.put_nowait(frame)
+        except asyncio.QueueFull:
+            return False
+        return True
 
     async def send_json(self, data: dict[str, Any]) -> None:
         """Format arbitrary JSON as an SSE event message frame."""
+        if self.closed:
+            return
         msg_type = data.get("type", "message")
         raw = json.dumps(data, separators=(",", ":"), sort_keys=True)
-        frame = f"event: {msg_type}\ndata: {raw}\n\n"
-        with contextlib.suppress(asyncio.QueueFull):
-            self.queue.put_nowait(frame)
+        self._enqueue_frame(f"event: {msg_type}\ndata: {raw}\n\n")
 
     async def send_event(self, envelope: OutboxEnvelope, channel: str) -> None:
         """Format OutboxEnvelope as canonical SSE message frame."""
+        if self.closed:
+            return
         body = _build_event_payload(envelope, channel)
         raw = json.dumps(body, separators=(",", ":"), sort_keys=True)
-        frame = f"id: {envelope.seq}\nevent: {envelope.topic}\ndata: {raw}\n\n"
-        with contextlib.suppress(asyncio.QueueFull):
-            self.queue.put_nowait(frame)
+        self._enqueue_frame(f"id: {envelope.seq}\nevent: {envelope.topic}\ndata: {raw}\n\n")
 
     async def send_heartbeat(self) -> None:
         """Send SSE heartbeat comment."""
-        with contextlib.suppress(asyncio.QueueFull):
-            self.queue.put_nowait(": heartbeat\n\n")
+        self._enqueue_frame(": heartbeat\n\n")
 
-    async def close(self, code: int = 1000, reason: str = "") -> None:
-        """Signal end of SSE event stream."""
-        del code, reason
+    def _close_and_drain(self) -> None:
+        """Mark stream closed, discard queued frames, and enqueue end-of-stream sentinel."""
+        self.closed = True
+        while True:
+            try:
+                self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
         with contextlib.suppress(asyncio.QueueFull):
             self.queue.put_nowait(None)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        """Close SSE stream, discard queued frames, and enqueue end-of-stream sentinel."""
+        del code, reason
+        self._close_and_drain()
 
 
 class RealtimeHub:
@@ -551,6 +571,8 @@ class RealtimeHub:
                 and writer_task is not asyncio.current_task()
             ):
                 writer_task.cancel()
+        elif isinstance(conn, SSEConnection):
+            conn._close_and_drain()  # noqa: SLF001
 
     def get_connection(self, conn_id: uuid.UUID) -> RealtimeConnection | None:
         """Lookup active connection by ID."""
@@ -1281,6 +1303,10 @@ class RealtimeHub:
 
         if not matched_conns:
             return
+
+        for conn in matched_conns:
+            if isinstance(conn, SSEConnection):
+                conn._close_and_drain()  # noqa: SLF001
 
         await asyncio.gather(
             *(self.unregister_connection(conn.id) for conn in matched_conns),
