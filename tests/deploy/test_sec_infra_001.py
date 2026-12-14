@@ -463,31 +463,34 @@ def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
         assert _normalize_target_path(keyring_path) == str(secrets_dir.resolve() / "keyring.json")
 
         # 2. Backup carryover with env keys set returns immediately without touching disk
-        monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
-        monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pep_b64")
+        env_kek_b64 = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
+        env_pep_b64 = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
+        monkeypatch.setenv("KB_MASTER_KEK_B64", env_kek_b64)
+        monkeypatch.setenv("KB_AUTH_PEPPER_B64", env_pep_b64)
         carry_env = _read_secrets_carryover(keyring_path)
-        assert carry_env == {"MASTER_KEK": "env_kek_b64", "KB_AUTH_PEPPER": "env_pep_b64"}
+        assert carry_env == {"MASTER_KEK": env_kek_b64, "KB_AUTH_PEPPER": env_pep_b64}
 
         # 3. Without env keys, unreadable keyring_path MUST fail closed with BackupError
         monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
         monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
         monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
         monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
-        with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+        with pytest.raises(BackupError, match=r"Failed to (?:read|load) secrets carryover keyring"):
             _read_secrets_carryover(keyring_path)
     finally:
         secrets_dir.chmod(0o700)
 
-    # 4. Invalid JSON or non-dict JSON fails closed; absent keyring allows fallback
+    # 4. Invalid JSON, non-dict JSON, or absent explicit keyring fails closed
     keyring_path.write_text("{not-json", encoding="utf-8")
-    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+    keyring_path.chmod(0o600)
+    with pytest.raises(BackupError, match=r"Failed to (?:read|load) secrets carryover keyring"):
         _read_secrets_carryover(keyring_path)
     keyring_path.write_text("[]", encoding="utf-8")
-    with pytest.raises(BackupError, match="keyring JSON root must be an object"):
+    keyring_path.chmod(0o600)
+    with pytest.raises(BackupError, match=r"[Kk]eyring JSON root must be an object"):
         _read_secrets_carryover(keyring_path)
-    absent_carry = _read_secrets_carryover(secrets_dir / "absent_keyring.json")
-    assert len(absent_carry["MASTER_KEK"]) >= 32
-    assert len(absent_carry["KB_AUTH_PEPPER"]) >= 32
+    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
+        _read_secrets_carryover(secrets_dir / "absent_keyring.json")
 
 
 def test_sec_infra_001_ops_socket_scheduled_backup_carryover(
@@ -713,7 +716,9 @@ def test_sec_infra_001_ops_socket_restore_splits_root_and_postgres(
     assert (str(kr_path), 0, 0) in chown_records
     assert (str(secrets_dir), 0, 0) in chown_records
     data_dir_flags = [
-        flag for path_str, flag in chown_follow_flags if path_str.startswith(str(data_dir))
+        flag
+        for path_str, flag in chown_follow_flags
+        if path_str.startswith(str(data_dir)) and "kb_restore_root_" not in path_str
     ]
     assert data_dir_flags
     assert all(flag is False for flag in data_dir_flags)
@@ -1281,7 +1286,7 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
     custom_secrets = tmp_path / "custom_secrets"
     custom_kr = custom_secrets / "keyring.json"
     kr = load_or_create_keyring(custom_kr)
-    orig_exists = Path.exists
+    orig_open = os.open
 
     for env_var in ("KANBAN_KEYRING_FILE", "KB_KEYRING_PATH"):
         for k in (
@@ -1314,16 +1319,19 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
             finally:
                 custom_secrets.chmod(0o700)
 
+        def _eacces_on_keyring(
+            path: str | bytes | os.PathLike[str],
+            flags: int,
+            mode: int = 0o777,
+            *,
+            dir_fd: int | None = None,
+        ) -> int:
+            if os.fspath(path) in (str(custom_kr), custom_kr.name):
+                raise PermissionError(errno.EACCES, "EACCES")
+            return orig_open(path, flags, mode, dir_fd=dir_fd)
+
         with monkeypatch.context() as mp:
-            mp.setattr(
-                Path,
-                "exists",
-                lambda self, target=custom_kr, base=orig_exists: (
-                    (_ for _ in ()).throw(PermissionError("EACCES"))
-                    if self == target
-                    else base(self)
-                ),
-            )
+            mp.setattr("os.open", _eacces_on_keyring)
             km_sim = load_key_material()
             assert km_sim.master_kek == kr.master_kek
             assert km_sim.auth_pepper == kr.auth_pepper
@@ -1340,48 +1348,50 @@ def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify stat() and parent inspection OSErrors raise KeyMaterialError in keys.py."""
+    """Verify file and parent inspection OSErrors raise KeyMaterialError in keys.py."""
     from kanban.security.keys import (  # noqa: PLC0415
         KeyMaterialError,
-        _validate_file_attributes,
-        _validate_posix_ownership_and_parent,
+        validate_keyring_file_permissions,
     )
 
     custom_secrets = tmp_path / "custom_secrets"
     custom_kr = custom_secrets / "keyring.json"
     load_or_create_keyring(custom_kr)
+    orig_open = os.open
+
+    def _open_deny_file(
+        path: str | bytes | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if os.fspath(path) in (str(custom_kr), custom_kr.name):
+            err_msg = "open denied"
+            raise PermissionError(errno.EACCES, err_msg)
+        return orig_open(path, flags, mode, dir_fd=dir_fd)
 
     with monkeypatch.context() as mp:
-        orig_stat = Path.stat
-        stat_calls = 0
+        mp.setattr("os.open", _open_deny_file)
+        with pytest.raises(KeyMaterialError, match="Failed to inspect keyring file"):
+            validate_keyring_file_permissions(custom_kr)
 
-        def _stat_fail_4th(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-            nonlocal stat_calls
-            if self == custom_kr:
-                stat_calls += 1
-                if stat_calls >= 4:
-                    err_msg = "stat denied"
-                    raise PermissionError(err_msg)
-            return orig_stat(self, follow_symlinks=follow_symlinks)
+    def _open_deny_parent(
+        path: str | bytes | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if os.fspath(path) in (str(custom_secrets), custom_secrets.name):
+            err_msg = "parent denied"
+            raise PermissionError(errno.EACCES, err_msg)
+        return orig_open(path, flags, mode, dir_fd=dir_fd)
 
-        mp.setattr(Path, "stat", _stat_fail_4th)
-        with pytest.raises(KeyMaterialError, match="Failed to stat keyring file"):
-            _validate_file_attributes(custom_kr)
-
-    valid_st = custom_kr.stat()
     with monkeypatch.context() as mp:
-        orig_exists_parent = Path.exists
-        mp.setattr(
-            Path,
-            "exists",
-            lambda self: (
-                (_ for _ in ()).throw(PermissionError("parent denied"))
-                if self == custom_secrets
-                else orig_exists_parent(self)
-            ),
-        )
+        mp.setattr("os.open", _open_deny_parent)
         with pytest.raises(KeyMaterialError, match="Failed to inspect keyring parent directory"):
-            _validate_posix_ownership_and_parent(custom_kr, valid_st)
+            validate_keyring_file_permissions(custom_kr)
 
 
 @pytest.mark.asyncio

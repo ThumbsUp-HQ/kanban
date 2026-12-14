@@ -33,6 +33,7 @@ import os
 import stat
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,13 @@ if TYPE_CHECKING:
 
 from database.session import RLSSessionFactory
 from deploy.standalone import entrypoint as ep
+from kanban.api.middleware.json_limits import (
+    BACKUP_UPLOAD_MAX_BODY_BYTES,
+    DEFAULT_MAX_BODY_BYTES,
+    JsonLimitsMiddleware,
+    is_backup_upload_path,
+    max_body_bytes_for_path,
+)
 from kanban.api.problems import ProblemException, problem_exception_handler
 from kanban.api.request_id import RequestIdMiddleware
 from kanban.api.v1 import build_v1_router
@@ -1713,3 +1721,365 @@ async def test_cat4_asgi_multipart_streams_to_disk_without_email_buffering(  # n
         )
         assert r_close_only.status_code == 422
         assert _list_private_restore_dirs() == before_dirs
+
+
+@pytest.mark.asyncio
+async def test_cat4_json_limits_middleware_allows_large_multipart_and_caps_json(  # noqa: PLR0915
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Category 4 (KAN-636-rc3 Finding 1): JsonLimitsMiddleware allows >2 MiB multipart only."""
+    assert is_backup_upload_path("/api/v1/admin/standalone/restore") is True
+    assert is_backup_upload_path("/api/v1/admin/standalone/backup/verify") is True
+    assert is_backup_upload_path("/api/v1/admin/standalone/../restore") is False
+    assert is_backup_upload_path("/api/v1/admin/standalone/other") is False
+    assert (
+        max_body_bytes_for_path(
+            "/api/v1/admin/standalone/restore", media_type="multipart/form-data"
+        )
+        == BACKUP_UPLOAD_MAX_BODY_BYTES
+    )
+    assert (
+        max_body_bytes_for_path(
+            "/api/v1/admin/standalone/backup/verify", media_type="multipart/form-data"
+        )
+        == BACKUP_UPLOAD_MAX_BODY_BYTES
+    )
+    assert (
+        max_body_bytes_for_path("/api/v1/admin/standalone/restore", media_type="application/json")
+        == DEFAULT_MAX_BODY_BYTES
+    )
+    assert max_body_bytes_for_path("/api/v1/admin/standalone/restore") == DEFAULT_MAX_BODY_BYTES
+
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+asyncpg://kanban_test@/kanban_test?host=/tmp/kb-pgsock",
+    )
+
+    ws_id, server_admin_id, _, _ = await _setup_workspace_and_roles(db_session)
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+    app.add_middleware(JsonLimitsMiddleware)
+
+    three_mib = 3 * 1024 * 1024
+    three_mib_payload = b"K" * three_mib
+    observed_verify_sizes: list[int] = []
+    observed_restore_sizes: list[int] = []
+
+    def _spy_verify(path: Path, _ks: KeySource) -> SimpleNamespace:
+        observed_verify_sizes.append(path.stat().st_size)
+        return SimpleNamespace(to_dict=lambda: {"version": 1})
+
+    def _spy_restore(*, archive_path: Path, **_kwargs: object) -> SimpleNamespace:
+        observed_restore_sizes.append(archive_path.stat().st_size)
+        return SimpleNamespace(workspaces_verified=1, links_audited=0, duration_seconds=0.1)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        csrf = await _login(client, session_service, db_session, (server_admin_id, ws_id))
+
+        async def _stream_3mib(extra_fields: dict[str, str]) -> AsyncIterator[bytes]:
+            yield (
+                b'--r3mp\r\nContent-Disposition: form-data; name="file"; filename="big.kbbak"\r\n'
+                b"Content-Type: application/octet-stream\r\n\r\n"
+            )
+            chunk_sz = 256 * 1024
+            for offset in range(0, len(three_mib_payload), chunk_sz):
+                yield three_mib_payload[offset : offset + chunk_sz]
+            for name, val in extra_fields.items():
+                yield (
+                    f'\r\n--r3mp\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}'
+                ).encode()
+            yield b"\r\n--r3mp--\r\n"
+
+        # 1. > 2 MiB (3 MiB) streaming multipart upload succeeds on both /backup/verify and /restore
+        with patch("kanban.api.v1.system_status.verify_backup", side_effect=_spy_verify):
+            r_v = await client.post(
+                "/api/v1/admin/standalone/backup/verify",
+                content=_stream_3mib({"passphrase": "strong-passphrase-16+"}),
+                headers={
+                    CSRF_HEADER_NAME: csrf,
+                    "Content-Type": "multipart/form-data; boundary=r3mp",
+                },
+            )
+        assert r_v.status_code == 200
+        assert r_v.json()["size_bytes"] == three_mib
+        assert observed_verify_sizes == [three_mib]
+
+        with patch("kanban.api.v1.system_status.restore_backup", side_effect=_spy_restore):
+            r_r = await client.post(
+                "/api/v1/admin/standalone/restore",
+                content=_stream_3mib(
+                    {"confirm_overwrite": "RESTORE", "passphrase": "strong-passphrase-16+"}
+                ),
+                headers={
+                    CSRF_HEADER_NAME: csrf,
+                    "Content-Type": "multipart/form-data; boundary=r3mp",
+                },
+            )
+        assert r_r.status_code == 200
+        assert r_r.json()["status"] == "success"
+        assert observed_restore_sizes == [three_mib]
+
+        # 2. Buffered application/json > 2 MiB MUST STILL fail 413 at JsonLimitsMiddleware
+        oversized_json = b'{"file_base64":"' + (b"A" * (DEFAULT_MAX_BODY_BYTES + 1024)) + b'"}'
+        for endpoint in (
+            "/api/v1/admin/standalone/backup/verify",
+            "/api/v1/admin/standalone/restore",
+        ):
+            r_json_over = await client.post(
+                endpoint,
+                content=oversized_json,
+                headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
+            )
+            assert r_json_over.status_code == 413
+            assert r_json_over.json()["code"] == "PAYLOAD_TOO_LARGE"
+
+        # 3. Non-multipart binary stream > 2 MiB also blocked at 2 MiB
+        r_octet_over = await client.post(
+            "/api/v1/admin/standalone/restore",
+            content=b"X" * (DEFAULT_MAX_BODY_BYTES + 64),
+            headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/octet-stream"},
+        )
+        assert r_octet_over.status_code == 413
+        assert r_octet_over.json()["code"] == "PAYLOAD_TOO_LARGE"
+
+        # 4. Multipart Content-Length exceeding BACKUP_UPLOAD_MAX_BODY_BYTES rejected 413
+        r_mp_over_cl = await client.post(
+            "/api/v1/admin/standalone/restore",
+            content=b"--x--\r\n",
+            headers={
+                CSRF_HEADER_NAME: csrf,
+                "Content-Type": "multipart/form-data; boundary=x",
+                "Content-Length": str(BACKUP_UPLOAD_MAX_BODY_BYTES + 1),
+            },
+        )
+        assert r_mp_over_cl.status_code == 413
+        assert r_mp_over_cl.json()["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_cat3_disk_backed_staging_and_stale_dir_sweep(  # noqa: PLR0915
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Category 3 (KAN-636-rc3 Finding 2): Disk-backed staging under backup_dir & stale sweep."""
+    # 1. system_status._create_private_temp_dir anchors inside backup_dir/.staging when configured
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
+    created = system_status_api._create_private_temp_dir("kb_verify_")  # noqa: SLF001
+    try:
+        assert created.parent == backup_dir / ".staging"
+        assert stat.S_IMODE(created.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(created.stat().st_mode) == 0o700
+    finally:
+        created.rmdir()
+
+    # 2. Fallback to tempfile.gettempdir() when backup_dir is a symlink or unwritable
+    sym_backup = tmp_path / "sym_backups"
+    sym_backup.symlink_to(backup_dir)
+    monkeypatch.setenv("KB_BACKUP_DIR", str(sym_backup))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    fallback_dir = system_status_api._create_private_temp_dir("kb_restore_")  # noqa: SLF001
+    try:
+        assert fallback_dir.parent == tmp_path
+    finally:
+        fallback_dir.rmdir()
+
+    ro_backup = tmp_path / "ro_backups"
+    ro_backup.mkdir()
+    ro_backup.chmod(0o500)
+    monkeypatch.setenv("KB_BACKUP_DIR", str(ro_backup))
+    try:
+        with patch("kanban.api.v1.system_status.os.access", return_value=False):
+            fallback_ro = system_status_api._create_private_temp_dir("kb_verify_")  # noqa: SLF001
+            try:
+                assert fallback_ro.parent == tmp_path
+            finally:
+                fallback_ro.rmdir()
+    finally:
+        ro_backup.chmod(0o700)
+
+    # 3. system_status.sweep_stale_staging_dirs removes only stale kb_verify_*/kb_restore_* dirs
+    staging_root = backup_dir / ".staging"
+    staging_root.mkdir(exist_ok=True)
+    stale_v = staging_root / "kb_verify_stale1"
+    stale_r = staging_root / "kb_restore_stale2"
+    fresh_v = staging_root / "kb_verify_fresh1"
+    unrelated = staging_root / "keep_me"
+    symlink_dir = staging_root / "kb_verify_sym"
+    for d in (stale_v, stale_r, fresh_v, unrelated):
+        d.mkdir()
+    symlink_dir.symlink_to(fresh_v)
+    old_ts = time.time() - 7200.0
+    os.utime(stale_v, (old_ts, old_ts))
+    os.utime(stale_r, (old_ts, old_ts))
+
+    removed_sys = system_status_api.sweep_stale_staging_dirs(staging_root)
+    assert removed_sys == 2
+    assert not stale_v.exists()
+    assert not stale_r.exists()
+    assert fresh_v.exists()
+    assert unrelated.exists()
+    assert symlink_dir.is_symlink()
+    assert system_status_api.sweep_stale_staging_dirs(tmp_path / "nonexistent") == 0
+    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
+    assert system_status_api.sweep_stale_staging_dirs() == 0
+    with patch.object(Path, "iterdir", side_effect=OSError("io")):
+        assert system_status_api.sweep_stale_staging_dirs(staging_root) == 0
+    orig_path_stat = Path.stat
+    stat_calls = 0
+
+    def _stat_err_on_mtime(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        nonlocal stat_calls
+        if self == fresh_v and follow_symlinks:
+            stat_calls += 1
+            if stat_calls >= 2:
+                err_msg = "stat"
+                raise OSError(err_msg)
+        return orig_path_stat(self, follow_symlinks=follow_symlinks)
+
+    with patch.object(Path, "stat", _stat_err_on_mtime):
+        assert system_status_api.sweep_stale_staging_dirs(staging_root) == 0
+    sym_staging_bk = tmp_path / "sym_staging_bk"
+    sym_staging_bk.mkdir()
+    (sym_staging_bk / ".staging").symlink_to(backup_dir)
+    monkeypatch.setenv("KB_BACKUP_DIR", str(sym_staging_bk))
+    assert system_status_api._resolve_staging_parent() == tmp_path  # noqa: SLF001
+
+    # 4. entrypoint._stage_archive_for_postgres anchors on KB_DATA_DIR/backups and handles KeyError
+    data_dir = tmp_path / "ep_data"
+    (data_dir / "backups").mkdir(parents=True)
+    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("KB_BACKUP_DIR", raising=False)
+    src_arc = data_dir / "backups" / "src.kbbak"
+    src_arc.write_bytes(b"ARCHIVE_BYTES")
+    with patch("deploy.standalone.entrypoint.pwd.getpwnam", side_effect=KeyError("postgres")):
+        staged_dir, staged_file = ep._stage_archive_for_postgres(src_arc)  # noqa: SLF001
+    try:
+        assert staged_dir.parent == data_dir / "backups"
+        assert staged_dir.name.startswith("kb_pg_restore_")
+        assert staged_file.read_bytes() == b"ARCHIVE_BYTES"
+        assert stat.S_IMODE(staged_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(staged_file.stat().st_mode) == 0o600
+    finally:
+        staged_file.unlink(missing_ok=True)
+        staged_dir.rmdir()
+
+    # Auto-create backups subdir when KB_DATA_DIR is newly pointed, and fallback on OSError/symlink
+    fresh_ep_data = tmp_path / "fresh_ep_data"
+    monkeypatch.setenv("KB_DATA_DIR", str(fresh_ep_data))
+    assert ep._resolve_pg_staging_dir() == fresh_ep_data / "backups"  # noqa: SLF001
+    sym_ep_data = tmp_path / "sym_ep_data"
+    sym_ep_data.mkdir()
+    (sym_ep_data / "backups").symlink_to(backup_dir)
+    monkeypatch.setenv("KB_DATA_DIR", str(sym_ep_data))
+    assert ep._resolve_pg_staging_dir() == tmp_path  # noqa: SLF001
+    with patch.object(Path, "mkdir", side_effect=OSError("ro")):
+        monkeypatch.setenv("KB_DATA_DIR", str(tmp_path / "ro_ep_data"))
+        assert ep._resolve_pg_staging_dir() == tmp_path  # noqa: SLF001
+    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
+
+    # 5. entrypoint.sweep_stale_staging_dirs sweeps stale pg/root/verify/restore staging dirs
+    stale_pg = data_dir / "backups" / "kb_pg_restore_old"
+    stale_root = data_dir / "backups" / "kb_restore_root_old"
+    fresh_pg = data_dir / "backups" / "kb_pg_restore_fresh"
+    sym_pg = data_dir / "backups" / "kb_pg_restore_sym"
+    for d in (stale_pg, stale_root, fresh_pg):
+        d.mkdir()
+    sym_pg.symlink_to(fresh_pg)
+    os.utime(stale_pg, (old_ts, old_ts))
+    os.utime(stale_root, (old_ts, old_ts))
+    removed_ep = ep.sweep_stale_staging_dirs(
+        [data_dir / "backups", data_dir / "backups", tmp_path / "absent"]
+    )
+    assert removed_ep == 2
+    assert not stale_pg.exists()
+    assert not stale_root.exists()
+    assert fresh_pg.exists()
+    assert sym_pg.is_symlink()
+    assert ep.sweep_stale_staging_dirs() >= 0
+    with patch.object(Path, "iterdir", side_effect=OSError("io")):
+        assert ep.sweep_stale_staging_dirs([data_dir / "backups"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_cat2_backup_request_rejects_non_json_invalid_json_and_non_dict_with_422(
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Category 2 (KAN-636-rc3 Finding 3): Non-JSON/malformed/non-dict payloads return 422."""
+    monkeypatch.setenv("KB_BACKUP_DIR", str(tmp_path / "backups"))
+    ws_id, server_admin_id, _, _ = await _setup_workspace_and_roles(db_session)
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+    app.add_middleware(JsonLimitsMiddleware)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        csrf = await _login(client, session_service, db_session, (server_admin_id, ws_id))
+
+        for endpoint in (
+            "/api/v1/admin/standalone/backup/verify",
+            "/api/v1/admin/standalone/restore",
+        ):
+            # 1. Unsupported Content-Type -> 422 INVALID_CONTENT_TYPE
+            for bad_ct in ("text/plain", "application/x-www-form-urlencoded"):
+                r_ct = await client.post(
+                    endpoint,
+                    content=b"filename=test.kbbak",
+                    headers={CSRF_HEADER_NAME: csrf, "Content-Type": bad_ct},
+                )
+                assert r_ct.status_code == 422
+                assert r_ct.json()["code"] == "INVALID_CONTENT_TYPE"
+
+            # Missing Content-Type -> 422 INVALID_CONTENT_TYPE
+            r_no_ct = await client.post(
+                endpoint,
+                content=b"not-json-plain-text",
+                headers={CSRF_HEADER_NAME: csrf},
+            )
+            assert r_no_ct.status_code == 422
+            assert r_no_ct.json()["code"] == "INVALID_CONTENT_TYPE"
+
+            # 2. Malformed JSON -> 422 INVALID_JSON
+            r_bad_json = await client.post(
+                endpoint,
+                content=b"{broken-json",
+                headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
+            )
+            assert r_bad_json.status_code == 422
+            assert r_bad_json.json()["code"] == "INVALID_JSON"
+
+            # 3. Non-dict JSON body (array, string, number) -> 422 VALIDATION_FAILED
+            for non_dict_body in (b"[]", b'"just-a-string"', b"123"):
+                r_non_dict = await client.post(
+                    endpoint,
+                    content=non_dict_body,
+                    headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
+                )
+                assert r_non_dict.status_code == 422
+                assert r_non_dict.json()["code"] == "VALIDATION_FAILED"
+
+    # Also verify _parse_backup_request directly catches invalid JSON decode errors as 422
+    mock_req = MagicMock()
+    mock_req.headers = {"content-type": "application/json"}
+    mock_req.json = AsyncMock(side_effect=json.JSONDecodeError("Expecting value", "{", 1))
+    with (
+        tempfile.NamedTemporaryFile() as tmp_f,
+        pytest.raises(ProblemException) as exc_json,
+    ):
+        await system_status_api._parse_backup_request(  # noqa: SLF001
+            mock_req, default_filename="b.kbbak", dest=tmp_f
+        )
+    assert exc_json.value.status == 422
+    assert exc_json.value.code == "INVALID_JSON"

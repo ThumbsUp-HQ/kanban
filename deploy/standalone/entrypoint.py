@@ -420,14 +420,101 @@ _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
 )
 _ENV_LOCK = threading.Lock()
 RESTORE_STAGE_CHUNK_BYTES: int = 65_536
+STALE_STAGING_MAX_AGE_SECONDS: float = 3600.0
+
+
+def _resolve_pg_staging_dir() -> Path:
+    """Resolve disk-backed staging root on persistent volume, falling back to tempdir."""
+    from kanban.storage_contracts import (  # noqa: PLC0415
+        BACKUPS_DIR_ENV_VARS,
+        CANONICAL_BACKUPS_DIR,
+        DATA_DIR_ENV_VARS,
+        resolve_backups_dir,
+    )
+
+    has_env = any(
+        os.environ.get(name, "").strip() for name in (*DATA_DIR_ENV_VARS, *BACKUPS_DIR_ENV_VARS)
+    )
+    if has_env or CANONICAL_BACKUPS_DIR.is_dir():
+        try:
+            candidate = resolve_backups_dir()
+            if has_env and not candidate.exists() and not candidate.is_symlink():
+                candidate.mkdir(parents=True, exist_ok=True)
+            if (
+                not candidate.is_symlink()
+                and candidate.is_dir()
+                and os.access(candidate, os.W_OK | os.X_OK)
+            ):
+                return candidate
+        except OSError:
+            pass
+    return Path(tempfile.gettempdir())
+
+
+def _sweep_stale_root(
+    root: Path,
+    prefixes: tuple[str, ...],
+    now: float,
+    max_age_seconds: float,
+) -> int:
+    """Remove stale staging directories matching prefixes inside a single root."""
+    if root.is_symlink() or not root.is_dir():
+        return 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        if not entry.name.startswith(prefixes) or entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            if (now - entry.stat().st_mtime) >= max_age_seconds:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def sweep_stale_staging_dirs(
+    staging_dirs: Sequence[Path] | None = None,
+    *,
+    max_age_seconds: float = STALE_STAGING_MAX_AGE_SECONDS,
+) -> int:
+    """Sweep stale kb_pg_restore_*, kb_restore_root_*, kb_verify_*, and kb_restore_* dirs."""
+    if staging_dirs is not None:
+        roots = list(staging_dirs)
+    else:
+        pg_root = _resolve_pg_staging_dir()
+        roots = [pg_root, pg_root / ".staging", Path(tempfile.gettempdir())]
+    now = time.time()
+    removed = 0
+    seen_roots: set[Path] = set()
+    prefixes = ("kb_pg_restore_", "kb_restore_root_", "kb_verify_", "kb_restore_")
+    for root in roots:
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
+        removed += _sweep_stale_root(root, prefixes, now, max_age_seconds)
+    return removed
 
 
 def _stage_archive_for_postgres(archive_path: Path) -> tuple[Path, Path]:
-    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 temp dir."""
-    pg_entry = pwd.getpwnam("postgres")
-    pg_uid = pg_entry.pw_uid
-    pg_gid = pg_entry.pw_gid
-    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_"))
+    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 staging dir."""
+    try:
+        pg_entry = pwd.getpwnam("postgres")
+    except KeyError:
+        pg_uid: int | None = None
+        pg_gid: int | None = None
+    else:
+        pg_uid = pg_entry.pw_uid
+        pg_gid = pg_entry.pw_gid
+    staging_root = _resolve_pg_staging_dir()
+    with contextlib.suppress(Exception):
+        sweep_stale_staging_dirs([staging_root])
+    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_", dir=str(staging_root)))
     staged_file = staged_dir / "restore_archive.bin"
     try:
         staged_dir.chmod(0o700)
@@ -439,9 +526,11 @@ def _stage_archive_for_postgres(archive_path: Path) -> tuple[Path, Path]:
         with os.fdopen(fd, "wb") as dst_handle, archive_path.open("rb") as src_handle:
             shutil.copyfileobj(src_handle, dst_handle, length=RESTORE_STAGE_CHUNK_BYTES)
         staged_file.chmod(0o600)
-        os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
+        if pg_uid is not None and pg_gid is not None:
+            os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
         staged_dir.chmod(0o700)
-        os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
+        if pg_uid is not None and pg_gid is not None:
+            os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
     except Exception:
         staged_file.unlink(missing_ok=True)
         shutil.rmtree(staged_dir, ignore_errors=True)
@@ -529,7 +618,10 @@ def _restore_files_as_root(req: dict[str, Any]) -> tuple[bool, int]:
     if keyring_path.is_symlink() or keyring_path.parent.is_symlink():
         msg = f"Refusing to restore keyring into symlinked path: {keyring_path}"
         raise RestoreError(msg)
-    with tempfile.TemporaryDirectory(prefix="kb_restore_root_") as tmp_dir_str:
+    staging_root = _resolve_pg_staging_dir()
+    with tempfile.TemporaryDirectory(
+        prefix="kb_restore_root_", dir=str(staging_root)
+    ) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         tmp_dir.chmod(0o700)
         extract_dir, _manifest = _unpack_archive_for_restore(archive_path, key_source, tmp_dir)
@@ -1377,6 +1469,10 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
     )
     if not _init_and_harden_standalone_dirs(data_dir, keyring_path):
         return 78
+    with contextlib.suppress(Exception):
+        sweep_stale_staging_dirs(
+            [data_dir / "backups", data_dir / "backups" / ".staging", Path(tempfile.gettempdir())]
+        )
 
     current_digest = _compute_migrations_digest()
     mig_digest_file = pgdata / ".alembic_head"

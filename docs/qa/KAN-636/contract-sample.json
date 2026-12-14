@@ -85,7 +85,7 @@
     },
     "upload_size_cap_exceeded": {
       "endpoint": "POST /api/v1/admin/standalone/restore",
-      "trigger": "Declared Content-Length or streamed multipart/base64 payload exceeds MAX_RESTORE_UPLOAD_BYTES",
+      "trigger": "Declared Content-Length or streamed multipart/base64 payload exceeds MAX_RESTORE_UPLOAD_BYTES (512 MiB + 64 KiB on multipart/form-data; 2 MiB on application/json)",
       "response": {
         "status": 413,
         "body": {
@@ -93,6 +93,54 @@
           "status": 413,
           "title": "Payload Too Large",
           "detail": "Backup upload exceeds maximum allowed size of 536870912 bytes."
+        }
+      }
+    },
+    "invalid_content_type_422": {
+      "endpoints": [
+        "POST /api/v1/admin/standalone/backup/verify",
+        "POST /api/v1/admin/standalone/restore"
+      ],
+      "trigger": "Missing or non-multipart / non-JSON Content-Type (e.g. text/plain)",
+      "response": {
+        "status": 422,
+        "body": {
+          "code": "INVALID_CONTENT_TYPE",
+          "status": 422,
+          "title": "Invalid Content-Type",
+          "detail": "Backup request must use multipart/form-data or application/json."
+        }
+      }
+    },
+    "invalid_json_422": {
+      "endpoints": [
+        "POST /api/v1/admin/standalone/backup/verify",
+        "POST /api/v1/admin/standalone/restore"
+      ],
+      "trigger": "Malformed JSON body with application/json Content-Type",
+      "response": {
+        "status": 422,
+        "body": {
+          "code": "INVALID_JSON",
+          "status": 422,
+          "title": "Invalid JSON",
+          "detail": "Failed to parse JSON backup request body: ..."
+        }
+      }
+    },
+    "non_object_json_422": {
+      "endpoints": [
+        "POST /api/v1/admin/standalone/backup/verify",
+        "POST /api/v1/admin/standalone/restore"
+      ],
+      "trigger": "Valid non-object JSON payload (e.g. [] or 123)",
+      "response": {
+        "status": 422,
+        "body": {
+          "code": "VALIDATION_FAILED",
+          "status": 422,
+          "title": "Validation Failed",
+          "detail": "JSON backup request body must be a JSON object."
         }
       }
     }
