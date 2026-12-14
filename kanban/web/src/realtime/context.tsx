@@ -8,6 +8,7 @@ import React, {
   type JSX,
   type ReactNode,
 } from 'react';
+import { useInRouterContext, useLocation } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   RealtimeClient,
@@ -18,6 +19,7 @@ import {
   type RealtimeSessionState,
 } from '../api/realtime';
 import { type RealtimeState } from '../api/RealtimeStatus';
+import { isStoryEnabled } from '../config/storyMode';
 
 export interface RealtimeContextValue {
   client: RealtimeClient;
@@ -34,42 +36,54 @@ export interface RealtimeProviderProps {
   children: ReactNode;
 }
 
-function isPublicAuthRoute(): boolean {
-  /* v8 ignore next 3 */
-  if (typeof window === 'undefined') {
+const PUBLIC_AUTH_ROUTE_PREFIXES: readonly string[] = [
+  '/login',
+  '/setup',
+  '/activate',
+  '/oauth/device',
+  '/share',
+  '/docs',
+  '/help',
+  '/__dev',
+];
+
+export function isPublicAuthRoute(pathname?: string): boolean {
+  const rawPath =
+    pathname ??
+    /* v8 ignore next */
+    (typeof window !== 'undefined' ? window.location.pathname : '');
+  if (!rawPath) {
     return false;
   }
-  const path = window.location.pathname;
-  return (
-    path === '/login' ||
-    path.startsWith('/login/') ||
-    path === '/setup' ||
-    path.startsWith('/setup/') ||
-    path === '/activate' ||
-    path.startsWith('/activate/') ||
-    path === '/oauth/device' ||
-    path.startsWith('/oauth/device/') ||
-    path === '/share' ||
-    path.startsWith('/share/')
+  const queryIdx = rawPath.indexOf('?');
+  const noQuery = queryIdx >= 0 ? rawPath.slice(0, queryIdx) : rawPath;
+  const hashIdx = noQuery.indexOf('#');
+  const cleanPath = hashIdx >= 0 ? noQuery.slice(0, hashIdx) : noQuery;
+  return PUBLIC_AUTH_ROUTE_PREFIXES.some(
+    (prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`),
   );
 }
 
-/**
- * Universal Realtime provider mounting client WebSocket / SSE connection
- * and binding TanStack Query cache invalidations across the tree.
- * Strictly gated so NO /ws or /sse connection is opened unless
- * session?.authenticated === true && session?.mfa_pending !== true (KAN-7).
- */
-export function RealtimeProvider({
+interface RealtimeProviderInnerProps extends RealtimeProviderProps {
+  pathname: string;
+}
+
+function RealtimeProviderInner({
   client: propClient,
   autoConnect = true,
   bindInvalidation = true,
   session: propSession,
+  pathname,
   children,
-}: RealtimeProviderProps): JSX.Element {
+}: RealtimeProviderInnerProps): JSX.Element {
   const queryClient = useQueryClient();
   const [client] = useState<RealtimeClient>(() => propClient ?? getRealtimeClient());
   const [state, setState] = useState<RealtimeState>(() => client.state);
+  const isPublicRoute = isPublicAuthRoute(pathname);
+  const devBridgeEnabled = isStoryEnabled(
+    import.meta.env.DEV,
+    import.meta.env.VITE_ENABLE_STORY,
+  );
 
   const sessionQuery = useQuery<RealtimeSessionState | null>({
     queryKey: ['auth', 'session'],
@@ -91,29 +105,27 @@ export function RealtimeProvider({
     },
     staleTime: 5000,
     retry: false,
-    enabled: propSession === undefined && autoConnect && !isPublicAuthRoute(),
+    enabled: propSession === undefined && autoConnect && !isPublicRoute,
   });
 
   const effectiveSession: RealtimeSessionState = useMemo(() => {
+    if (isPublicRoute) {
+      return { authenticated: false, mfa_pending: false };
+    }
     if (propSession !== undefined) {
       return propSession ?? { authenticated: false, mfa_pending: false };
-    }
-    if (isPublicAuthRoute()) {
-      return { authenticated: false, mfa_pending: false };
     }
     const data = sessionQuery.data;
     if (data?.authenticated === true && data.mfa_pending !== true) {
       return data;
     }
     return { authenticated: false, mfa_pending: false };
-  }, [propSession, sessionQuery.data]);
+  }, [isPublicRoute, propSession, sessionQuery.data]);
 
   const isPermitted =
-    effectiveSession.authenticated === true && effectiveSession.mfa_pending !== true;
-
-  useEffect(() => {
-    client.setSession(effectiveSession);
-  }, [client, effectiveSession]);
+    !isPublicRoute &&
+    effectiveSession.authenticated === true &&
+    effectiveSession.mfa_pending !== true;
 
   useEffect(() => {
     return client.onStateChange((nextState) => {
@@ -129,10 +141,27 @@ export function RealtimeProvider({
   }, [client, queryClient, bindInvalidation]);
 
   useEffect(() => {
-    (window as unknown as { __kanbanRealtimeClient?: RealtimeClient }).__kanbanRealtimeClient = client;
-  }, [client]);
+    /* v8 ignore next 3 */
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const win = window as unknown as { __kanbanRealtimeClient?: RealtimeClient };
+    if (!devBridgeEnabled || isPublicRoute) {
+      if (win.__kanbanRealtimeClient === client) {
+        delete win.__kanbanRealtimeClient;
+      }
+      return undefined;
+    }
+    win.__kanbanRealtimeClient = client;
+    return () => {
+      if (win.__kanbanRealtimeClient === client) {
+        delete win.__kanbanRealtimeClient;
+      }
+    };
+  }, [client, devBridgeEnabled, isPublicRoute]);
 
   useEffect(() => {
+    client.setSession(effectiveSession, { autoConnect: false });
     if (autoConnect && isPermitted) {
       if (client.state === 'closed') {
         client.connect();
@@ -140,7 +169,16 @@ export function RealtimeProvider({
     } else if (!isPermitted && client.state !== 'closed') {
       client.close();
     }
-  }, [client, autoConnect, isPermitted]);
+  }, [client, effectiveSession, autoConnect, isPermitted]);
+
+  useEffect(() => {
+    return () => {
+      client.setSession(null, { autoConnect: false });
+      if (client.state !== 'closed') {
+        client.close();
+      }
+    };
+  }, [client]);
 
   useEffect(() => {
     /* v8 ignore next 3 */
@@ -164,6 +202,49 @@ export function RealtimeProvider({
   const value = useMemo<RealtimeContextValue>(() => ({ client, state }), [client, state]);
 
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+}
+
+function RealtimeProviderRouted(props: RealtimeProviderProps): JSX.Element {
+  const location = useLocation();
+  return <RealtimeProviderInner {...props} pathname={location.pathname} />;
+}
+
+function RealtimeProviderStatic(props: RealtimeProviderProps): JSX.Element {
+  const [, setRevision] = useState(0);
+
+  useEffect(() => {
+    /* v8 ignore next 3 */
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const syncPath = () => {
+      setRevision((prev) => prev + 1);
+    };
+    window.addEventListener('popstate', syncPath);
+    return () => {
+      window.removeEventListener('popstate', syncPath);
+    };
+  }, []);
+
+  /* v8 ignore next */
+  const currentWindowPath = typeof window !== 'undefined' ? window.location.pathname : '';
+
+  return <RealtimeProviderInner {...props} pathname={currentWindowPath} />;
+}
+
+/**
+ * Universal Realtime provider mounting client WebSocket / SSE connection
+ * and binding TanStack Query cache invalidations across the authenticated shell tree.
+ * Strictly gated so NO /ws or /sse connection is opened unless
+ * session?.authenticated === true && session?.mfa_pending !== true (KAN-7)
+ * and never active on public/anonymous routes (KAN-765).
+ */
+export function RealtimeProvider(props: RealtimeProviderProps): JSX.Element {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RealtimeProviderRouted {...props} />;
+  }
+  return <RealtimeProviderStatic {...props} />;
 }
 
 /**
