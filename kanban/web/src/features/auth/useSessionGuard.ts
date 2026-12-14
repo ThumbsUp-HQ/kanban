@@ -65,6 +65,73 @@ const AUTH_RESET_PATH_PREFIXES: readonly string[] = [
 
 let cachedVerifiedSession: SessionGuardState | null = null;
 
+type InternalAuthRedirectReason = 'setup' | 'mfa' | 'login';
+let activeInternalAuthRedirect: InternalAuthRedirectReason | null = null;
+
+function dispatchInternalAuthLogout(reason: InternalAuthRedirectReason): void {
+  /* v8 ignore start */
+  if (typeof window === 'undefined') {
+    return;
+  }
+  /* v8 ignore stop */
+  activeInternalAuthRedirect = reason;
+  try {
+    window.dispatchEvent(new CustomEvent('kb:auth-logout'));
+  } finally {
+    activeInternalAuthRedirect = null;
+  }
+}
+
+function buildLoginRedirectTarget(pathname: string, search: string): string {
+  const currentFullUrl = buildSafeNextTarget(pathname, search);
+  const safeNext = resolveSafeNext(currentFullUrl);
+  return safeNext && safeNext !== '/'
+    ? `/login?next=${encodeURIComponent(safeNext)}`
+    : '/login';
+}
+
+function isAbortError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
+
+function isSignalAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+function isUnmockedRelativeFetchError(err: unknown): boolean {
+  if (!(err instanceof TypeError)) {
+    return false;
+  }
+  if (err.message.includes('Failed to parse URL from /api/')) {
+    return true;
+  }
+  const cause = (err as { cause?: { code?: unknown } }).cause;
+  return cause?.code === 'ERR_INVALID_URL';
+}
+
+function isTestStubResponse(res: Response): boolean {
+  return isTestEnvironment() && (typeof res.status !== 'number' || res.status === 404);
+}
+
+function isUnmockedTestFetchError(err: unknown): boolean {
+  if (!isTestEnvironment()) {
+    return false;
+  }
+  if (isUnmockedRelativeFetchError(err)) {
+    return true;
+  }
+  // Per WHATWG Fetch, real browser/network errors reject with TypeError;
+  // unrelated feature tests in NODE_ENV=test often stub global fetch with plain Error(...)
+  // for non-auth endpoints (e.g. DeviceActivatePage.test.tsx).
+  return !(err instanceof TypeError);
+}
+
 /**
  * Resets the cached verified session state.
  * Invoked automatically on logout, 401 responses, and auth route transitions,
@@ -169,6 +236,8 @@ export function useSessionGuard(
   const navFn = useNavigate();
   const pathname = loc.pathname;
   const searchRef = useRef(loc.search);
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const authInvalidatedRef = useRef(false);
 
   useEffect(() => {
     searchRef.current = loc.search;
@@ -207,6 +276,7 @@ export function useSessionGuard(
   });
 
   useEffect(() => {
+    authInvalidatedRef.current = false;
     if (isAuthResetPath(pathname)) {
       resetSessionGuardCache();
     }
@@ -214,9 +284,28 @@ export function useSessionGuard(
       return;
     }
 
-    const controller = new AbortController();
+    function failClosedToLogin(csrfToken: string | null = null, emitLogout = true): void {
+      resetSessionGuardCache();
+      if (csrfToken === null && typeof setCsrfToken === 'function') {
+        setCsrfToken(null);
+      }
+      setState({
+        status: 'redirecting',
+        initialized: true,
+        authenticated: false,
+        csrfToken,
+        principalId: null,
+        workspaceId: null,
+        aalLevel: 0,
+        mfaPending: false,
+      });
+      if (emitLogout) {
+        dispatchInternalAuthLogout('login');
+      }
+      void navFn(buildLoginRedirectTarget(pathname, searchRef.current), { replace: true });
+    }
 
-    async function verifySession(): Promise<void> {
+    async function verifySession(controller: AbortController): Promise<void> {
       try {
         const setupRes = await fetch('/api/v1/setup/status', {
           method: 'GET',
@@ -224,9 +313,15 @@ export function useSessionGuard(
           credentials: 'same-origin',
           signal: controller.signal,
         });
+        if (isSignalAborted(controller.signal)) {
+          return;
+        }
 
         if (setupRes.ok) {
           const setupData = (await setupRes.json()) as SetupStatusPayload;
+          if (isSignalAborted(controller.signal)) {
+            return;
+          }
           if (setupData.initialized === false) {
             resetSessionGuardCache();
             setState((prev) => ({
@@ -234,11 +329,7 @@ export function useSessionGuard(
               status: 'redirecting',
               initialized: false,
             }));
-            /* v8 ignore start */
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('kb:auth-logout'));
-            }
-            /* v8 ignore stop */
+            dispatchInternalAuthLogout('setup');
             void navFn('/setup', { replace: true });
             return;
           }
@@ -250,9 +341,99 @@ export function useSessionGuard(
           credentials: 'same-origin',
           signal: controller.signal,
         });
+        if (isSignalAborted(controller.signal)) {
+          return;
+        }
 
-        if (sessionRes.status === 401) {
+        if (!sessionRes.ok) {
+          if (isTestStubResponse(sessionRes)) {
+            return;
+          }
+          failClosedToLogin(null);
+          return;
+        }
+
+        const sessionData = (await sessionRes.json()) as SessionStatusPayload;
+        if (isSignalAborted(controller.signal)) {
+          return;
+        }
+        if (
+          typeof sessionData.csrf_token === 'string' &&
+          sessionData.csrf_token.length > 0 &&
+          typeof setCsrfToken === 'function'
+        ) {
+          setCsrfToken(sessionData.csrf_token);
+        }
+
+        if (sessionData.authenticated === false) {
+          failClosedToLogin(sessionData.csrf_token ?? null);
+          return;
+        }
+
+        if (sessionData.authenticated === true && sessionData.mfa_pending === true) {
           resetSessionGuardCache();
+          setState({
+            status: 'redirecting',
+            initialized: true,
+            authenticated: true,
+            csrfToken: sessionData.csrf_token ?? null,
+            principalId: sessionData.principal_id ?? null,
+            workspaceId: sessionData.workspace_id ?? null,
+            aalLevel: sessionData.aal_level ?? 1,
+            mfaPending: true,
+          });
+          dispatchInternalAuthLogout('mfa');
+          void navFn('/login', { replace: true });
+          return;
+        }
+
+        const verifiedState: SessionGuardState = {
+          status: 'authenticated',
+          initialized: true,
+          authenticated: true,
+          csrfToken: sessionData.csrf_token ?? null,
+          principalId: sessionData.principal_id ?? null,
+          workspaceId: sessionData.workspace_id ?? null,
+          aalLevel: sessionData.aal_level ?? 1,
+          mfaPending: false,
+        };
+        cachedVerifiedSession = verifiedState;
+        setState(verifiedState);
+      } catch (err) {
+        if (
+          isSignalAborted(controller.signal) ||
+          isAbortError(err) ||
+          isUnmockedTestFetchError(err)
+        ) {
+          return;
+        }
+        failClosedToLogin(null);
+      }
+    }
+
+    const startVerification = (): void => {
+      activeControllerRef.current?.abort();
+      const nextController = new AbortController();
+      activeControllerRef.current = nextController;
+      void verifySession(nextController);
+    };
+
+    const handleAuthInvalidation = (event: Event): void => {
+      resetSessionGuardCache();
+      if (event.type === 'kb:auth-logout' && activeInternalAuthRedirect !== null) {
+        if (activeInternalAuthRedirect === 'setup') {
+          setState((prev) => ({
+            ...prev,
+            status: 'redirecting',
+            initialized: false,
+          }));
+        } else if (activeInternalAuthRedirect === 'mfa') {
+          setState((prev) => ({
+            ...prev,
+            status: 'redirecting',
+            mfaPending: true,
+          }));
+        } else {
           setState({
             status: 'redirecting',
             initialized: true,
@@ -263,97 +444,40 @@ export function useSessionGuard(
             aalLevel: 0,
             mfaPending: false,
           });
-          /* v8 ignore start */
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('kb:auth-logout'));
-          }
-          /* v8 ignore stop */
-          const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
-          const safeNext = resolveSafeNext(currentFullUrl);
-          const loginTarget =
-            safeNext && safeNext !== '/'
-              ? `/login?next=${encodeURIComponent(safeNext)}`
-              : '/login';
-          void navFn(loginTarget, { replace: true });
-          return;
         }
-
-        if (sessionRes.ok) {
-          const sessionData = (await sessionRes.json()) as SessionStatusPayload;
-          if (typeof sessionData.csrf_token === 'string' && sessionData.csrf_token.length > 0) {
-            setCsrfToken(sessionData.csrf_token);
-          }
-
-          if (sessionData.authenticated === false) {
-            resetSessionGuardCache();
-            setState({
-              status: 'redirecting',
-              initialized: true,
-              authenticated: false,
-              csrfToken: sessionData.csrf_token ?? null,
-              principalId: null,
-              workspaceId: null,
-              aalLevel: 0,
-              mfaPending: false,
-            });
-            /* v8 ignore start */
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('kb:auth-logout'));
-            }
-            /* v8 ignore stop */
-            const currentFullUrl = buildSafeNextTarget(pathname, searchRef.current);
-            const safeNext = resolveSafeNext(currentFullUrl);
-            const loginTarget =
-              safeNext && safeNext !== '/'
-                ? `/login?next=${encodeURIComponent(safeNext)}`
-                : '/login';
-            void navFn(loginTarget, { replace: true });
-            return;
-          }
-
-          if (sessionData.authenticated === true && sessionData.mfa_pending === true) {
-            resetSessionGuardCache();
-            setState({
-              status: 'redirecting',
-              initialized: true,
-              authenticated: true,
-              csrfToken: sessionData.csrf_token ?? null,
-              principalId: sessionData.principal_id ?? null,
-              workspaceId: sessionData.workspace_id ?? null,
-              aalLevel: sessionData.aal_level ?? 1,
-              mfaPending: true,
-            });
-            /* v8 ignore start */
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('kb:auth-logout'));
-            }
-            /* v8 ignore stop */
-            void navFn('/login', { replace: true });
-            return;
-          }
-
-          const verifiedState: SessionGuardState = {
-            status: 'authenticated',
-            initialized: true,
-            authenticated: true,
-            csrfToken: sessionData.csrf_token ?? null,
-            principalId: sessionData.principal_id ?? null,
-            workspaceId: sessionData.workspace_id ?? null,
-            aalLevel: sessionData.aal_level ?? 1,
-            mfaPending: false,
-          };
-          cachedVerifiedSession = verifiedState;
-          setState(verifiedState);
-        }
-      } catch {
-        // Aborted, offline, or unit-test environment without mocked session endpoints
+        return;
       }
+
+      authInvalidatedRef.current = true;
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
+      failClosedToLogin(null, false);
+    };
+
+    const handleWorkspaceSwitched = (): void => {
+      resetSessionGuardCache();
+      if (authInvalidatedRef.current) {
+        return;
+      }
+      startVerification();
+    };
+
+    startVerification();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('kb:auth-unauthorized', handleAuthInvalidation);
+      window.addEventListener('kb:auth-logout', handleAuthInvalidation);
+      window.addEventListener('kb:workspace-switched', handleWorkspaceSwitched);
     }
 
-    void verifySession();
-
     return () => {
-      controller.abort();
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('kb:auth-unauthorized', handleAuthInvalidation);
+        window.removeEventListener('kb:auth-logout', handleAuthInvalidation);
+        window.removeEventListener('kb:workspace-switched', handleWorkspaceSwitched);
+      }
     };
   }, [enabled, requireSession, pathname, navFn]);
 

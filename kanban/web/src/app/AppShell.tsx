@@ -6,6 +6,7 @@
 import React, {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type JSX,
@@ -204,11 +205,15 @@ export function AppShell({
     /\/projects\/([^/]+)/.exec(location.pathname) ??
     /\/w\/[^/]+\/p\/([^/]+)/.exec(location.pathname);
   const activeProjectKey = projectPathMatch?.[1] ?? projectKey;
-  useRealtimeSubscription([
-    isAuthReady && activeProjectKey ? `project:${activeProjectKey}` : null,
-    isAuthReady && projectId ? `project:${projectId}` : null,
-    isAuthReady && sessionGuard.workspaceId ? `workspace:${sessionGuard.workspaceId}` : null,
-  ]);
+  const subscriptionChannels = useMemo(
+    () => [
+      isAuthReady && activeProjectKey ? `project:${activeProjectKey}` : null,
+      isAuthReady && projectId ? `project:${projectId}` : null,
+      isAuthReady && sessionGuard.workspaceId ? `workspace:${sessionGuard.workspaceId}` : null,
+    ],
+    [isAuthReady, activeProjectKey, projectId, sessionGuard.workspaceId],
+  );
+  useRealtimeSubscription(subscriptionChannels);
   const realtimeClient = useRealtimeClient();
   const queryClient = useQueryClient();
   gates.useGateRealtimeSync({
