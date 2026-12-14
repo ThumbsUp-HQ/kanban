@@ -1,0 +1,76 @@
+{
+  "ticket": "KAN-775",
+  "finding_id": "SEC-AUTH-015",
+  "cwe": "CWE-362",
+  "modules": [
+    "kanban.api.v1.oauth",
+    "kanban.oauth.device"
+  ],
+  "samples": {
+    "authorized_happy_path_pkce_auth_code": {
+      "grant_type": "authorization_code",
+      "client_type": "public",
+      "http_status": 200,
+      "response_keys": [
+        "access_token",
+        "token_type",
+        "expires_in",
+        "refresh_token",
+        "scope"
+      ],
+      "token_type": "Bearer"
+    },
+    "authorized_happy_path_confidential_device_poll": {
+      "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+      "client_type": "confidential",
+      "client_auth": "http_basic_or_form_post",
+      "http_status": 200,
+      "response_keys": [
+        "access_token",
+        "token_type",
+        "expires_in",
+        "refresh_token",
+        "scope"
+      ]
+    },
+    "exploit_closure_concurrent_auth_code_race": {
+      "grant_type": "authorization_code",
+      "concurrency": 5,
+      "outcomes": {
+        "200_ok": 1,
+        "400_invalid_grant": 4
+      },
+      "grant_family_revoked_on_replay": true
+    },
+    "exploit_closure_concurrent_refresh_token_race": {
+      "grant_type": "refresh_token",
+      "concurrency": 5,
+      "outcomes": {
+        "200_ok": 1,
+        "400_invalid_grant": 4
+      },
+      "grant_family_revoked_on_replay": true
+    },
+    "exploit_closure_concurrent_device_code_poll_race": {
+      "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+      "concurrency": 5,
+      "outcomes": {
+        "200_ok": 1,
+        "400_invalid_grant": 4
+      }
+    },
+    "exploit_closure_unauthenticated_confidential_device_poll": {
+      "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+      "client_type": "confidential",
+      "client_secret_supplied": false,
+      "http_status": 401,
+      "error": "invalid_client"
+    },
+    "exploit_closure_disabled_client_device_poll": {
+      "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+      "client_status": "disabled",
+      "http_status": 401,
+      "error": "invalid_client"
+    }
+  }
+}

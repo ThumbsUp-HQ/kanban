@@ -1483,6 +1483,31 @@ async def _resolve_refresh_target(  # noqa: C901, PLR0912
     return eff_resource, req_tier, eff_ws_id, eff_allowed_projects
 
 
+def _authenticate_token_client(
+    client_record: OAuthClient | None,
+    *,
+    eff_client_id: str,
+    eff_client_secret: str | None,
+    mismatch_description: str,
+) -> tuple[OAuthClient, str]:
+    """Verify OAuth client active status, client_id binding, and confidential secret."""
+    err_inv_client = "invalid_client"
+    err_inv_grant = "invalid_grant"
+    if client_record is None or client_record.status != "active":
+        desc = "Client is invalid or inactive"
+        raise OAuth2Error(err_inv_client, desc, 401)
+    if eff_client_id and eff_client_id != client_record.client_id:
+        raise OAuth2Error(err_inv_grant, mismatch_description, 400)
+    if client_record.client_type == "confidential":
+        if not eff_client_secret:
+            desc = "Confidential client authentication required"
+            raise OAuth2Error(err_inv_client, desc, 401)
+        if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
+            desc = "Invalid client secret"
+            raise OAuth2Error(err_inv_client, desc, 401)
+    return client_record, client_record.client_id
+
+
 @oauth_root_router.post(
     "/oauth/token",
     summary="OAuth 2.1 Token Exchange (Authorization Code & Refresh Token)",
@@ -1497,7 +1522,6 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
     form = await _parse_request_payload(request)
     eff_grant_type = str(form.get("grant_type", ""))
     err_inv_client = "invalid_client"
-    err_inv_grant = "invalid_grant"
 
     # Client authentication extraction (client_secret_basic vs client_secret_post vs none)
     auth_header = request.headers.get("authorization", "")
@@ -1580,7 +1604,11 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
                     ),
                     {"ws": str(ctx_row[0]), "pid": str(ctx_row[1])},
                 )
-        stmt = select(OAuthAuthorizationCode).where(OAuthAuthorizationCode.code_sha256 == code_sha)
+        stmt = (
+            select(OAuthAuthorizationCode)
+            .where(OAuthAuthorizationCode.code_sha256 == code_sha)
+            .with_for_update()
+        )
         code_record = (await session.execute(stmt)).scalar_one_or_none()
 
         if code_record is None:
@@ -1606,25 +1634,13 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
 
         # Client authentication and authorization code binding verification
         stmt_client = select(OAuthClient).where(OAuthClient.id == code_record.client_id)
-        client_record = (await session.execute(stmt_client)).scalar_one_or_none()
-        if client_record is None or client_record.status != "active":
-            desc = "Client is invalid or inactive"
-            raise OAuth2Error(err_inv_client, desc, 401)
-
-        if eff_client_id and eff_client_id != client_record.client_id:
-            desc = "client_id mismatch with authorization code"
-            raise OAuth2Error(err_inv_grant, desc, 400)
-
-        eff_client_id = client_record.client_id
-
-        # Confidential client requires client_secret verification
-        if client_record.client_type == "confidential":
-            if not eff_client_secret:
-                desc = "Confidential client authentication required"
-                raise OAuth2Error(err_inv_client, desc, 401)
-            if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
-                desc = "Invalid client secret"
-                raise OAuth2Error(err_inv_client, desc, 401)
+        raw_client = (await session.execute(stmt_client)).scalar_one_or_none()
+        client_record, eff_client_id = _authenticate_token_client(
+            raw_client,
+            eff_client_id=eff_client_id,
+            eff_client_secret=eff_client_secret,
+            mismatch_description="client_id mismatch with authorization code",
+        )
 
         # Validate redirect_uri exact match
         if code_record.redirect_uri != eff_redirect_uri:
@@ -1733,7 +1749,11 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
                     ),
                     {"ws": str(rt_ctx[0]), "pid": str(rt_ctx[1])},
                 )
-        stmt_rt = select(OAuthRefreshToken).where(OAuthRefreshToken.token_sha256 == rt_sha)
+        stmt_rt = (
+            select(OAuthRefreshToken)
+            .where(OAuthRefreshToken.token_sha256 == rt_sha)
+            .with_for_update()
+        )
         existing_rt = (await session.execute(stmt_rt)).scalar_one_or_none()
 
         if existing_rt is None or existing_rt.expires_at <= now:
@@ -1752,21 +1772,13 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
 
         # Client lookup, active status & authentication for refresh token
         stmt_client = select(OAuthClient).where(OAuthClient.id == existing_rt.client_id)
-        client_record = (await session.execute(stmt_client)).scalar_one_or_none()
-        if client_record is None or client_record.status != "active":
-            desc = "Client is invalid or inactive"
-            raise OAuth2Error(err_inv_client, desc, 401)
-        if eff_client_id and eff_client_id != client_record.client_id:
-            desc = "client_id mismatch with refresh token"
-            raise OAuth2Error(err_inv_grant, desc, 400)
-        if client_record.client_type == "confidential":
-            if not eff_client_secret:
-                desc = "Confidential client authentication required"
-                raise OAuth2Error(err_inv_client, desc, 401)
-            if not verify_client_secret(eff_client_secret, client_record.client_secret_hash):
-                desc = "Invalid client secret"
-                raise OAuth2Error(err_inv_client, desc, 401)
-        eff_client_id = client_record.client_id
+        raw_client = (await session.execute(stmt_client)).scalar_one_or_none()
+        _, eff_client_id = _authenticate_token_client(
+            raw_client,
+            eff_client_id=eff_client_id,
+            eff_client_secret=eff_client_secret,
+            mismatch_description="client_id mismatch with refresh token",
+        )
 
         # Fetch parent grant and validate resource before rotating token
         stmt_grant = select(OAuthGrant).where(OAuthGrant.id == existing_rt.grant_id)
@@ -1847,6 +1859,7 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             session,
             device_code=eff_dev_code,
             client_id_str=eff_client_id,
+            client_secret=eff_client_secret,
         )
         if _is_real_pg_session(session):
             session.info["rls_bound"] = True
