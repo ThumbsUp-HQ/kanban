@@ -30,11 +30,14 @@ from kanban.auth.identity import (
     IdentityResolver,
     RejectAllIdentityResolver,
 )
-from kanban.auth.oidc.config import OidcCardConfig
+from kanban.auth.oidc.config import OidcCardConfig, resolve_and_validate_oidc_url
 from kanban.auth.oidc.discovery import (
     ERR_RESPONSE_TOO_LARGE,
+    ERR_SSRF_BLOCKED,
     JwksCache,
     OidcError,
+    _build_pinned_request,
+    _is_mock_http_client,
     fetch_discovery,
 )
 from kanban.auth.oidc.tokens import build_private_key_jwt, validate_id_token
@@ -44,9 +47,12 @@ from kanban.auth.sessions.cookies import (
 )
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.keys import derive_subkey
+from kanban.security.ssrf import AsyncHostResolver, PinnedConnectionTransport, SSRFBlockedError
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Awaitable, Callable, Sequence
+    from ipaddress import IPv4Address, IPv6Address
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -178,6 +184,16 @@ class OidcFlow:
         session_service: SessionService | None = None,
         http_client: httpx.AsyncClient | None = None,
         public_origin: str | None = None,
+        dns_resolver: (
+            AsyncHostResolver
+            | Callable[
+                [str],
+                Sequence[str | IPv4Address | IPv6Address]
+                | Awaitable[Sequence[str | IPv4Address | IPv6Address]],
+            ]
+            | None
+        ) = None,
+        pinned_transport: PinnedConnectionTransport | None = None,
     ) -> None:
         """Initialize OidcFlow orchestrator."""
         self._key_material = key_material
@@ -185,6 +201,8 @@ class OidcFlow:
         self._identity_resolver = identity_resolver or RejectAllIdentityResolver()
         self._session_service = session_service
         self._http_client = http_client
+        self._dns_resolver = dns_resolver
+        self._pinned_transport = pinned_transport
         self._public_origin = (
             public_origin or os.environ.get("KANBAN_PUBLIC_ORIGIN", "http://localhost:8000")
         ).rstrip("/")
@@ -324,7 +342,13 @@ class OidcFlow:
 
         # Resolve authorization endpoint
         if config.kind == "OIDC":
-            discovery = await fetch_discovery(str(config.issuer), client=self._http_client)
+            discovery = await fetch_discovery(
+                str(config.issuer),
+                client=self._http_client,
+                allowed_cidrs=config.allowed_private_cidrs,
+                resolver=self._dns_resolver,
+                pinned_transport=self._pinned_transport,
+            )
             auth_endpoint = discovery.authorization_endpoint
         else:
             auth_endpoint = str(config.authorization_endpoint)
@@ -520,7 +544,13 @@ class OidcFlow:
 
         # Resolve endpoints
         if config.kind == "OIDC":
-            discovery = await fetch_discovery(str(config.issuer), client=self._http_client)
+            discovery = await fetch_discovery(
+                str(config.issuer),
+                client=self._http_client,
+                allowed_cidrs=config.allowed_private_cidrs,
+                resolver=self._dns_resolver,
+                pinned_transport=self._pinned_transport,
+            )
             token_endpoint = discovery.token_endpoint
             jwks_uri = discovery.jwks_uri
             issuer_pinned = discovery.issuer
@@ -572,9 +602,34 @@ class OidcFlow:
             token_payload["client_assertion"] = client_jwt
 
         # POST to token endpoint
-        async def _do_token_post(c: httpx.AsyncClient) -> httpx.Response:
-            return await c.post(
+        allow_mock = _is_mock_http_client(self._http_client)
+        try:
+            clean_token_ep, token_pinned_ip = await resolve_and_validate_oidc_url(
                 token_endpoint,
+                field_name="token_endpoint",
+                allowed_cidrs=config.allowed_private_cidrs,
+                resolver=self._dns_resolver,
+                allow_offline_mock=allow_mock,
+            )
+        except (ValueError, SSRFBlockedError, ProblemException) as err:
+            detail = getattr(err, "detail", None) or str(err)
+            raise OidcError(ERR_SSRF_BLOCKED, str(detail)) from err
+
+        async def _do_token_post(c: httpx.AsyncClient) -> httpx.Response:
+            c_obj: object = c
+            if isinstance(c_obj, httpx.AsyncClient) and token_pinned_ip is not None:
+                p_url, p_headers, p_ext = _build_pinned_request(
+                    clean_token_ep, token_pinned_ip, token_headers
+                )
+                return await c.post(
+                    p_url,
+                    data=token_payload,
+                    headers=p_headers,
+                    extensions=p_ext,
+                    timeout=httpx.Timeout(5.0),
+                )
+            return await c.post(
+                clean_token_ep,
                 data=token_payload,
                 headers=token_headers,
                 timeout=httpx.Timeout(5.0),
@@ -583,7 +638,7 @@ class OidcFlow:
         if self._http_client is not None:
             token_resp = await _do_token_post(self._http_client)
         else:
-            async with httpx.AsyncClient(follow_redirects=False) as default_client:
+            async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as default_client:
                 token_resp = await _do_token_post(default_client)
 
         if len(token_resp.content) > MAX_TOKEN_RESPONSE_BYTES:
@@ -643,7 +698,14 @@ class OidcFlow:
                     detail="Missing JWKS URI or issuer in discovery",
                 )
 
-            jwks = await self._jwks_cache.get_keyset(card.id, jwks_uri, client=self._http_client)
+            jwks = await self._jwks_cache.get_keyset(
+                card.id,
+                jwks_uri,
+                client=self._http_client,
+                allowed_cidrs=config.allowed_private_cidrs,
+                resolver=self._dns_resolver,
+                pinned_transport=self._pinned_transport,
+            )
             claims = validate_id_token(
                 raw_id_token,
                 jwks,
@@ -691,20 +753,47 @@ class OidcFlow:
                     detail="OAuth2 card requires userinfo_endpoint",
                 )
 
-            async def _do_userinfo_get(c: httpx.AsyncClient) -> httpx.Response:
-                return await c.get(
+            try:
+                clean_userinfo_ep, userinfo_pinned_ip = await resolve_and_validate_oidc_url(
                     userinfo_endpoint,
-                    headers={
-                        "Authorization": f"Bearer {access_token}",
-                        "Accept": "application/json",
-                    },
+                    field_name="userinfo_endpoint",
+                    allowed_cidrs=config.allowed_private_cidrs,
+                    resolver=self._dns_resolver,
+                    allow_offline_mock=allow_mock,
+                )
+            except (ValueError, SSRFBlockedError, ProblemException) as err:
+                detail = getattr(err, "detail", None) or str(err)
+                raise OidcError(ERR_SSRF_BLOCKED, str(detail)) from err
+
+            ui_headers = {
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            }
+
+            async def _do_userinfo_get(c: httpx.AsyncClient) -> httpx.Response:
+                c_obj: object = c
+                if isinstance(c_obj, httpx.AsyncClient) and userinfo_pinned_ip is not None:
+                    p_url, p_headers, p_ext = _build_pinned_request(
+                        clean_userinfo_ep, userinfo_pinned_ip, ui_headers
+                    )
+                    return await c.get(
+                        p_url,
+                        headers=p_headers,
+                        extensions=p_ext,
+                        timeout=httpx.Timeout(5.0),
+                    )
+                return await c.get(
+                    clean_userinfo_ep,
+                    headers=ui_headers,
                     timeout=httpx.Timeout(5.0),
                 )
 
             if self._http_client is not None:
                 userinfo_resp = await _do_userinfo_get(self._http_client)
             else:
-                async with httpx.AsyncClient(follow_redirects=False) as default_client:
+                async with httpx.AsyncClient(
+                    follow_redirects=False, trust_env=False
+                ) as default_client:
                     userinfo_resp = await _do_userinfo_get(default_client)
 
             if len(userinfo_resp.content) > MAX_TOKEN_RESPONSE_BYTES:

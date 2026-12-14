@@ -1,0 +1,109 @@
+{
+  "ticket": "KAN-777",
+  "finding_id": "SEC-AUTH-017",
+  "cwe": "CWE-918",
+  "contracts": {
+    "workload_identity_policy_create": {
+      "endpoint": "POST /api/v1/admin/workload-identities",
+      "happy_path": {
+        "request": {
+          "name": "CI Runner Policy",
+          "issuer": "https://idp.example.com",
+          "client_id": "ci-client",
+          "subject_pattern": "repo:org/*",
+          "surface": "agent",
+          "scopes": ["agent:read"]
+        },
+        "response_status": 201,
+        "response_sample": {
+          "issuer": "https://idp.example.com",
+          "surface": "agent",
+          "scopes": ["agent:read"],
+          "enabled": true
+        }
+      },
+      "ssrf_rejected": {
+        "request": {
+          "name": "Metadata Probe",
+          "issuer": "https://169.254.169.254/latest/meta-data/",
+          "client_id": "c1",
+          "subject_pattern": "*",
+          "surface": "agent",
+          "scopes": ["agent:read"]
+        },
+        "response_status": 422,
+        "response_sample": {
+          "code": "INVALID_OIDC_ISSUER",
+          "status": 422,
+          "title": "Invalid OIDC Issuer"
+        }
+      }
+    },
+    "workload_identity_policy_update": {
+      "endpoint": "PATCH /api/v1/admin/workload-identities/{policy_id}",
+      "ssrf_dns_rebinding_rejected": {
+        "request": {
+          "issuer": "https://internal-rebind.example.com"
+        },
+        "resolved_ip": "10.0.0.5",
+        "response_status": 422,
+        "response_sample": {
+          "code": "INVALID_OIDC_ISSUER",
+          "status": 422,
+          "title": "Invalid OIDC Issuer"
+        }
+      }
+    },
+    "oidc_card_config": {
+      "model": "OidcCardConfig",
+      "env_vars": [
+        "KB_OIDC_ALLOWED_CIDRS",
+        "KB_OIDC_ALLOWED_PRIVATE_CIDRS"
+      ],
+      "happy_path_lan_idp": {
+        "kind": "OIDC",
+        "issuer": "https://192.168.50.10/auth",
+        "allowed_private_cidrs": ["192.168.50.10/32"],
+        "client_id": "lan-client",
+        "scopes": ["openid", "profile"]
+      },
+      "hard_denied_ranges_even_with_allowlist": [
+        "169.254.0.0/16",
+        "fe80::/10",
+        "fd00:ec2::254/128",
+        "0.0.0.0/8",
+        "::/128",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "ff00::/8"
+      ]
+    },
+    "oidc_discovery_and_jwks": {
+      "functions": [
+        "kanban.auth.oidc.discovery.fetch_discovery",
+        "kanban.auth.oidc.discovery.JwksCache.get_keyset"
+      ],
+      "validated_discovered_endpoints": [
+        "authorization_endpoint",
+        "token_endpoint",
+        "jwks_uri",
+        "userinfo_endpoint",
+        "end_session_endpoint",
+        "revocation_endpoint"
+      ],
+      "pinned_transport": "PinnedConnectionTransport (connects strictly to single validated IP with TLS sni_hostname and Host header)",
+      "limits": {
+        "max_discovery_bytes": 1048576,
+        "max_jwks_bytes": 524288,
+        "redirects_allowed": false
+      },
+      "error_codes": [
+        "ERR_SSRF_BLOCKED",
+        "ERR_REDIRECT_REFUSED",
+        "ERR_RESPONSE_TOO_LARGE",
+        "ERR_DISCOVERY_FAILED",
+        "ERR_JWKS_FETCH_FAILED"
+      ]
+    }
+  }
+}

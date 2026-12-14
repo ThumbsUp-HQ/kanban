@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import uuid
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -337,6 +339,10 @@ async def test_default_client_fallback(fake_idp: FakeIdP, monkeypatch: pytest.Mo
         return real_async_client(**kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+    monkeypatch.setattr(
+        "kanban.auth.oidc.config.DefaultAsyncHostResolver.resolve",
+        AsyncMock(return_value=[ipaddress.ip_address("93.184.216.34")]),
+    )
 
     # 1. fetch_discovery with client=None
     doc = await fetch_discovery(fake_idp.issuer, client=None)

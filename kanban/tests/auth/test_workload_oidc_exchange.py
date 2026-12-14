@@ -485,6 +485,8 @@ async def test_admin_workload_identities_crud(
     make_user: Callable[..., Awaitable[SeededUser]],
 ) -> None:
     """Verify Depends(require_admin_aal2) CRUD routes for workload identities."""
+    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    app.state.oidc_dns_resolver = lambda _h: ["93.184.216.34"]
     admin = await make_user("admin_wl_user", workspace_role="WORKSPACE_ADMIN")
     await _as_admin_aal2(api_env, admin)
 
