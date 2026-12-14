@@ -63,11 +63,12 @@ export function isSafeUrl(url: string): boolean {
     return false;
   }
   // CASCADING CONTRACT [URI-02]: Allow attachment://att_<uuid>, attachment://<uuid>, and /api/v1/attachments/<uuid>.
+  // Security (SEC-WEBUI-006): Ban blob: on anchor links (matches server html_to_gfm.py);
+  // internal sanitized SVG/diagram <img> previews use isSafeImageUrl / direct MediaViewport props.
   return (
     lower.startsWith('https://') ||
     lower.startsWith('http://') ||
     lower.startsWith('mailto:') ||
-    lower.startsWith('blob:') ||
     lower.startsWith('attachment://') ||
     lower.startsWith('#') ||
     lower.startsWith('/api/') ||
@@ -76,8 +77,35 @@ export function isSafeUrl(url: string): boolean {
   );
 }
 
-function isGateTranscriptUrl(url: string): boolean {
-  return url.includes('?gateTranscript=');
+export function isSafeImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('//') || lower.startsWith('/\\') || lower.startsWith('\\')) {
+    return false;
+  }
+  return lower.startsWith('blob:') || isSafeUrl(trimmed);
+}
+
+export function isGateTranscriptUrl(url: string): boolean {
+  const trimmed = url.trim();
+  const isSafeRelative =
+    trimmed.startsWith('?') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\'));
+  if (!isSafeRelative) {
+    return false;
+  }
+  try {
+    const origin =
+      typeof window !== 'undefined' &&
+      window.location.origin &&
+      window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://kanban.local';
+    const parsed = new URL(trimmed, origin);
+    return parsed.origin === origin && parsed.searchParams.has('gateTranscript');
+  } catch {
+    return false;
+  }
 }
 
 function extractPlainText(nodes: MdastNode[] | undefined): string {
@@ -119,6 +147,37 @@ interface InlineOptions {
   readonly resolveAttachmentUrl?: ((attachmentId: string) => string) | undefined;
 }
 
+function computeSuppressedHtmlRanges(nodes: MdastNode[]): Set<number> {
+  const suppressed = new Set<number>();
+  const openStack: { tag: 'script' | 'style'; idx: number }[] = [];
+
+  nodes.forEach((node, idx) => {
+    if (node.type !== 'html') return;
+    const rawTag = (node.value ?? '').trim();
+    const openMatch = /^<(script|style)\b/i.exec(rawTag);
+    if (openMatch?.[1] && !rawTag.endsWith('/>') && !/<\/(?:script|style)\s*>$/i.test(rawTag)) {
+      openStack.push({ tag: openMatch[1].toLowerCase() as 'script' | 'style', idx });
+      return;
+    }
+    const closeMatch = /^<\/(script|style)\s*>$/i.exec(rawTag);
+    if (closeMatch?.[1]) {
+      const targetTag = closeMatch[1].toLowerCase();
+      for (let s = openStack.length - 1; s >= 0; s -= 1) {
+        const entry = openStack[s];
+        if (entry?.tag === targetTag) {
+          openStack.splice(s, 1);
+          for (let k = entry.idx; k <= idx; k += 1) {
+            suppressed.add(k);
+          }
+          break;
+        }
+      }
+    }
+  });
+
+  return suppressed;
+}
+
 export function renderInlineNodes(
   nodes: MdastNode[] | undefined,
   keyPrefix: string,
@@ -138,20 +197,11 @@ export function renderInlineNodes(
     resolveAttachmentUrl,
   };
   const out: ReactNode[] = [];
-  let suppressedTagDepth = 0;
+  const suppressedIndices = suppressRawHtml ? computeSuppressedHtmlRanges(nodes) : null;
 
   nodes.forEach((node, idx) => {
     const key = `${keyPrefix}-${String(idx)}`;
-    if (suppressRawHtml && node.type === 'html') {
-      const rawTag = (node.value ?? '').trim();
-      if (/^<(?:script|style)\b/i.test(rawTag) && !/<\/(?:script|style)>$/i.test(rawTag)) {
-        suppressedTagDepth += 1;
-      } else if (/^<\/(?:script|style)>$/i.test(rawTag) && suppressedTagDepth > 0) {
-        suppressedTagDepth -= 1;
-      }
-      return;
-    }
-    if (suppressedTagDepth > 0) {
+    if (suppressRawHtml && (node.type === 'html' || suppressedIndices?.has(idx))) {
       return;
     }
 
@@ -194,7 +244,7 @@ export function renderInlineNodes(
         }
         const imgUrl = node.url ?? '';
         const imgAlt = node.alt ?? '';
-        if (imgUrl && isSafeUrl(imgUrl)) {
+        if (imgUrl && isSafeImageUrl(imgUrl)) {
           out.push(
             <MediaViewport
               key={key}
@@ -268,17 +318,18 @@ export function renderInlineNodes(
               out.push(linkChildren);
             }
           } else if (isGateTranscriptUrl(linkUrl)) {
+            const safeGateUrl = linkUrl.trim();
             out.push(
               <a
                 key={key}
-                href={linkUrl}
+                href={safeGateUrl}
                 className="safe-md__link safe-md__link--in-app"
                 title={node.title ?? undefined}
                 onClick={(e) => {
                   e.preventDefault();
-                  const nextUrl = linkUrl.startsWith('?')
-                    ? `${window.location.pathname}${linkUrl}${window.location.hash}`
-                    : linkUrl;
+                  const nextUrl = safeGateUrl.startsWith('?')
+                    ? `${window.location.pathname}${safeGateUrl}${window.location.hash}`
+                    : safeGateUrl;
                   window.history.pushState({}, '', nextUrl);
                   window.dispatchEvent(new PopStateEvent('popstate'));
                 }}
@@ -286,7 +337,10 @@ export function renderInlineNodes(
                 {linkChildren}
               </a>,
             );
-          } else if (linkUrl.startsWith('#') || (linkUrl.startsWith('/') && !linkUrl.startsWith('//'))) {
+          } else if (
+            linkUrl.trim().startsWith('#') ||
+            (linkUrl.trim().startsWith('/') && !linkUrl.trim().startsWith('//'))
+          ) {
             out.push(
               <a
                 key={key}
@@ -744,6 +798,9 @@ export function renderBlockNodes(
         break;
 
       case 'html': {
+        if (ctx.suppressRawHtml) {
+          break;
+        }
         const raw = (node.value ?? '').trim();
         if (/^<!--[\s\S]*-->$/.test(raw)) {
           break;
@@ -782,9 +839,6 @@ export function renderBlockNodes(
           blocks.push(renderDetailsBlock(raw, inner, ctx, `details-${String(idx)}`));
           i = endIdx + 1;
           continue;
-        }
-        if (ctx.suppressRawHtml) {
-          break;
         }
         blocks.push(
           <p key={`raw-${String(idx)}`} className="safe-md__p">
