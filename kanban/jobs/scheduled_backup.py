@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from kanban.ops.backup_crypto import RawKeySource
-from kanban.ops.backup_service import BackupSummary, create_backup
+from kanban.ops.backup_service import BackupError, BackupSummary, create_backup
 from kanban.settings import get_settings
 from kanban.storage_contracts import (
     CANONICAL_BACKUPS_DIR,
@@ -212,6 +212,41 @@ def prune_old_backups(
     return pruned
 
 
+def resolve_scheduled_backup_db_url(db_url: str | None = None) -> str | None:
+    """Resolve DB URL for scheduled backups, preferring dedicated backup/migrator URLs.
+
+    Preference order (SEC-OPSIO-005):
+    1. Explicit non-empty ``db_url`` argument.
+    2. ``KANBAN_BACKUP_DATABASE_URL`` (or ``KB_BACKUP_DATABASE_URL``).
+    3. ``KANBAN_MIGRATOR_DATABASE_URL`` (or ``KB_MIGRATOR_DATABASE_URL``) or
+       ``settings.migrator_database_url``.
+    4. Fallback to ``settings.database_url`` / ``DATABASE_URL`` (enforced fail-closed
+       via ``pg_roles`` ``BYPASSRLS`` / ``rolsuper`` verification before ``pg_dump``).
+    """
+    if db_url and db_url.strip():
+        return db_url.strip()
+
+    for env_name in (
+        "KANBAN_BACKUP_DATABASE_URL",
+        "KB_BACKUP_DATABASE_URL",
+        "KANBAN_MIGRATOR_DATABASE_URL",
+        "KB_MIGRATOR_DATABASE_URL",
+    ):
+        candidate = os.environ.get(env_name)
+        if candidate and candidate.strip():
+            return candidate.strip()
+
+    settings = get_settings()
+    settings_migrator = getattr(settings, "migrator_database_url", None)
+    if isinstance(settings_migrator, str) and settings_migrator.strip():
+        return settings_migrator.strip()
+
+    fallback = settings.database_url or os.environ.get("DATABASE_URL")
+    if fallback and fallback.strip():
+        return fallback.strip()
+    return None
+
+
 def run_scheduled_backup_pass(  # noqa: PLR0913
     db_url: str | None = None,
     key_source: KeySource | None = None,
@@ -230,10 +265,7 @@ def run_scheduled_backup_pass(  # noqa: PLR0913
     out_filename = f"kanban-backup-{timestamp}.kbbak"
     out_path = target_dir / out_filename
 
-    effective_db_url = db_url
-    if not effective_db_url:
-        settings = get_settings()
-        effective_db_url = settings.database_url or os.environ.get("DATABASE_URL")
+    effective_db_url = resolve_scheduled_backup_db_url(db_url)
 
     if not effective_db_url:
         logger.error("Cannot run scheduled backup: database_url is unavailable")
@@ -271,9 +303,25 @@ def run_scheduled_backup_pass(  # noqa: PLR0913
             keyring_path=effective_keyring_path,
             attachments_dir=effective_attachments_dir,
         )
+    except BackupError:
+        logger.exception("Scheduled backup aborted fail-closed; skipping snapshot pruning")
+        raise
     except Exception:
-        logger.exception("Scheduled backup creation failed")
+        logger.exception("Scheduled backup creation failed; skipping snapshot pruning")
         return None
+
+    archive_path = getattr(summary, "archive_path", None)
+    size_bytes = getattr(summary, "size_bytes", None)
+    if (
+        isinstance(archive_path, Path)
+        and isinstance(size_bytes, int)
+        and (not archive_path.is_file() or size_bytes <= 0)
+    ):
+        msg = (
+            f"Scheduled backup produced missing or empty archive {archive_path}; "
+            "refusing to prune existing backups."
+        )
+        raise BackupError(msg)
 
     # Update schedule last_run and next_run
     now = datetime.now(UTC)

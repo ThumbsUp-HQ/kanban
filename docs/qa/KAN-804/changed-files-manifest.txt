@@ -1,0 +1,9 @@
+64b4f4654133b720271162832e26a4fcd9c440de6b4f1409684aa5ce44a39b53  kanban/jobs/scheduled_backup.py
+b651cafc1c5854ef8f4c93c3a282d334c7c93495ffd7d79ec8c04cab2060c591  kanban/ops/backup_service.py
+d4cfc8054c479802b777b31b427178c3b3876daa3d0e96b03fa96569012f015a  kanban/tests/ops/test_sec_opsio_005.py
+88f0b5bfb6a0d28c026c60d9185999b2efa19aba4c86767d6c70a81fd3ebf697  docs/qa/KAN-804/unit-test-results.txt
+a2f3eaba245679622be546d72d372c0348d275b9091474399ba2f2cfc6d30fc0  docs/qa/KAN-804/build-check.txt
+847f7607ec56f95075339faf42480db3baedd9024b22e634a754e082aacf6c07  docs/qa/KAN-804/ui-specialist-review.md
+847f7607ec56f95075339faf42480db3baedd9024b22e634a754e082aacf6c07  docs/qa/KAN-804/api-specialist-review.md
+4c1204946affef2841baec370e1dda162833dd2713c4fa49aec7949ef4d760d8  docs/qa/KAN-804/message-to-reality-checker.md
+268452ecf1eaf6d1a9f8943bd539fa08ceff3eabe5677a783b183b07bf8be668  docs/qa/KAN-804/git-diff.patch

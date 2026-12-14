@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import shutil
 import stat
 import subprocess
@@ -44,6 +45,8 @@ from kanban.standalone.export_service import decrypt_backup
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Iterator
 
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
 logger = logging.getLogger("kanban.ops.backup_service")
 
 MANIFEST_FORMAT_VERSION: Final[int] = 1
@@ -60,6 +63,9 @@ DIR_MODE_PRIVATE: Final[int] = 0o700
 MAX_CARRYOVER_FILE_BYTES: Final[int] = 65536
 MAX_BACKUP_TAR_MEMBERS: int = 100_000
 MAX_BACKUP_TAR_EXTRACTED_BYTES: int = 4 * 1024 * 1024 * 1024  # 4 GiB
+_WORKSPACES_COPY_RE: Final[re.Pattern[str]] = re.compile(
+    r'^COPY\s+(?:"?public"?\.)?"?workspaces"?\b.*\bFROM\s+stdin;$'
+)
 
 
 class BackupError(Exception):
@@ -90,6 +96,7 @@ class BackupManifest:
     sha256_attachments_index: str
     includes_keyring_secrets: bool
     attachments_count: int = 0
+    workspaces_count: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert manifest to JSON-serializable dictionary."""
@@ -102,6 +109,8 @@ class BackupManifest:
         if fmt != MANIFEST_FORMAT_VERSION:
             msg = f"Unsupported backup manifest format_version: {fmt}"
             raise BackupIntegrityError(msg)
+        raw_ws_count = data.get("workspaces_count")
+        workspaces_count = int(raw_ws_count) if raw_ws_count is not None else None
         return cls(
             format_version=int(data["format_version"]),
             created_at=str(data["created_at"]),
@@ -111,6 +120,7 @@ class BackupManifest:
             sha256_attachments_index=str(data.get("sha256_attachments_index", "")),
             includes_keyring_secrets=bool(data.get("includes_keyring_secrets", False)),
             attachments_count=int(data.get("attachments_count", 0)),
+            workspaces_count=workspaces_count,
         )
 
 
@@ -421,8 +431,50 @@ def _normalize_async_dsn(db_url: str) -> str:
     return url.set(drivername=drivername).render_as_string(hide_password=False)
 
 
-async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
-    """Query PostgreSQL server version and Alembic current revision asynchronously."""
+async def _assert_backup_role_bypass_rls(conn: AsyncConnection) -> str:
+    """Assert current_user has BYPASSRLS or SUPERUSER privilege for full-instance pg_dump."""
+    role_row = (
+        (
+            await conn.execute(
+                text(
+                    "SELECT current_user::text AS role_name, "
+                    "(SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user) "
+                    "AS can_bypass;"
+                )
+            )
+        )
+        .mappings()
+        .one()
+    )
+    role_name = str(role_row["role_name"])
+    if not bool(role_row["can_bypass"]):
+        msg = (
+            f"Refusing full-instance backup as PostgreSQL role {role_name!r} without "
+            "BYPASSRLS or SUPERUSER privilege (SEC-OPSIO-005): pg_dump --enable-row-security "
+            "would silently dump 0 RLS-protected tenant rows. Configure "
+            "KANBAN_BACKUP_DATABASE_URL or KANBAN_MIGRATOR_DATABASE_URL with a BYPASSRLS role."
+        )
+        raise BackupError(msg)
+    return role_name
+
+
+async def _count_live_workspaces(conn: AsyncConnection) -> int | None:
+    """Return total rows in public.workspaces when the table exists, else None."""
+    has_table = (
+        await conn.execute(text("SELECT to_regclass('public.workspaces') IS NOT NULL;"))
+    ).scalar()
+    if not has_table:
+        return None
+    count = (await conn.execute(text("SELECT count(*) FROM public.workspaces;"))).scalar()
+    return int(count or 0)
+
+
+async def _inspect_db_metadata(
+    db_url: str,
+    *,
+    tenant_state_out: dict[str, int | None] | None = None,
+) -> tuple[str, str]:
+    """Query PostgreSQL server version, role RLS bypass, tenant count, and Alembic revision."""
     async_dsn = _normalize_async_dsn(db_url)
     engine = create_async_engine(async_dsn)
     try:
@@ -430,12 +482,22 @@ async def _inspect_db_metadata(db_url: str) -> tuple[str, str]:
             pg_ver_row = await conn.execute(text("SELECT version();"))
             pg_server_ver = str(pg_ver_row.scalar() or "unknown")
 
-            try:
+            await _assert_backup_role_bypass_rls(conn)
+            ws_count = await _count_live_workspaces(conn)
+            if tenant_state_out is not None:
+                tenant_state_out["workspace_count"] = ws_count
+
+            has_alembic = (
+                await conn.execute(
+                    text("SELECT to_regclass('public.alembic_version') IS NOT NULL;")
+                )
+            ).scalar()
+            if has_alembic:
                 alembic_row = await conn.execute(
                     text("SELECT version_num FROM alembic_version LIMIT 1;")
                 )
                 alembic_rev = str(alembic_row.scalar() or "none")
-            except Exception:  # noqa: BLE001
+            else:
                 alembic_rev = "none"
 
             return pg_server_ver, alembic_rev
@@ -1090,6 +1152,83 @@ def _run_sync[T](coro: Coroutine[Any, Any, T]) -> T:
         return future.result()
 
 
+def _count_dumped_workspaces_sql(sql_text: str) -> int:
+    """Count public.workspaces rows inside pg_restore SQL output."""
+    in_copy = False
+    rows = 0
+    for line in sql_text.splitlines():
+        if not in_copy:
+            if _WORKSPACES_COPY_RE.match(line):
+                in_copy = True
+            continue
+        if line == r"\.":
+            return rows
+        rows += 1
+    if in_copy:
+        msg = "Truncated COPY block while verifying workspaces in pg_dump archive"
+        raise BackupError(msg)
+    return rows
+
+
+def _count_dumped_workspaces(pgdump_file: Path) -> int:
+    """Extract public.workspaces COPY stream via pg_restore and count dumped rows."""
+    if not pgdump_file.is_file() or pgdump_file.stat().st_size == 0:
+        msg = f"pg_dump produced missing or empty dump file: {pgdump_file}"
+        raise BackupError(msg)
+
+    pg_restore_bin = resolve_pg_restore_bin()
+    cmd = [
+        pg_restore_bin,
+        "--data-only",
+        "--schema=public",
+        "--table=workspaces",
+        "-f",
+        "-",
+        str(pgdump_file),
+    ]
+    try:
+        proc = subprocess.run(  # noqa: S603 - zero-shell subprocess invocation with validated arguments
+            cmd,
+            check=True,
+            capture_output=True,
+        )
+    except subprocess.CalledProcessError as err:
+        stderr_msg = err.stderr.decode("utf-8", errors="replace")
+        msg = (
+            "Failed to verify dumped workspace rows via pg_restore "
+            f"(exit code {err.returncode}): {stderr_msg}"
+        )
+        raise BackupError(msg) from err
+    except FileNotFoundError as err:
+        msg = f"pg_restore executable not found at {pg_restore_bin}"
+        raise BackupError(msg) from err
+    except OSError as err:
+        msg = f"pg_restore executable failed to launch at {pg_restore_bin}: {err}"
+        raise BackupError(msg) from err
+
+    return _count_dumped_workspaces_sql(proc.stdout.decode("utf-8", errors="replace"))
+
+
+def _verify_dumped_workspace_parity(
+    pgdump_file: Path,
+    live_workspace_count: int | None,
+) -> int | None:
+    """Verify dumped workspaces row count matches non-empty live database state."""
+    if live_workspace_count is None:
+        return None
+    if live_workspace_count == 0:
+        return 0
+    dumped_count = _count_dumped_workspaces(pgdump_file)
+    if dumped_count == 0 or dumped_count < live_workspace_count:
+        msg = (
+            f"Backup tenant row parity check failed (SEC-OPSIO-005): live database has "
+            f"{live_workspace_count} workspace(s), but pg_dump archive contains "
+            f"{dumped_count}. Refusing to write incomplete backup archive."
+        )
+        raise BackupError(msg)
+    return dumped_count
+
+
 def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
     db_url: str,
     out_path: Path,
@@ -1102,7 +1241,11 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
     """Create an encrypted backup archive atomically with permissions 0600."""
     start_time = time.monotonic()
     carryover_secrets = _read_secrets_carryover(keyring_path) if include_secrets else None
-    pg_server_ver, alembic_rev = _run_sync(_inspect_db_metadata(db_url))
+    tenant_state: dict[str, int | None] = {}
+    pg_server_ver, alembic_rev = _run_sync(
+        _inspect_db_metadata(db_url, tenant_state_out=tenant_state)
+    )
+    live_workspace_count = tenant_state.get("workspace_count")
     pg_dump_bin = resolve_pg_dump_bin()
 
     with tempfile.TemporaryDirectory(prefix="kb_backup_work_") as tmp_stage_str:
@@ -1113,6 +1256,9 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
 
         pgdump_file = work_dir / "database.pgdump"
         sha256_pgdump = _execute_pg_dump(pg_dump_bin, db_url, pgdump_file)
+        verified_workspaces_count = _verify_dumped_workspace_parity(
+            pgdump_file, live_workspace_count
+        )
         att_sha256, att_count = _index_attachments(attachments_dir, work_dir)
 
         if carryover_secrets is not None:
@@ -1131,6 +1277,7 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
             sha256_attachments_index=att_sha256,
             includes_keyring_secrets=include_secrets,
             attachments_count=att_count,
+            workspaces_count=verified_workspaces_count,
         )
 
         manifest_path = work_dir / "manifest.json"
