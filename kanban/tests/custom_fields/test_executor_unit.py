@@ -285,9 +285,16 @@ async def test_execute_for_issue_tier_and_format_branches() -> None:
             )
         assert exc_info.value.code == "WASM_BINARY_INVALID"
 
-        # 9. Raw wasm bytecode run error
+        # 9. Unapproved raw wasm bytecode fails closed; approved raw wasm bytecode run error
         defn_valid_hex = create_mock_defn(script_source="0061736d01000000")
-        mock_res_db.scalar_one_or_none.side_effect = [defn_valid_hex]
+        mock_res_db.scalar_one_or_none.side_effect = [defn_valid_hex, None]
+        with pytest.raises(ProblemException) as exc_info:
+            await executor.execute_for_issue(
+                "ISSUE-1", defn_valid_hex.id, caller, session=session, force_refresh=True
+            )
+        assert exc_info.value.code == "WASM_MODULE_NOT_FOUND"
+
+        mock_res_db.scalar_one_or_none.side_effect = [defn_valid_hex, mock_wasm_mod]
         with patch.object(
             executor._tier_a, "run", side_effect=WasmRunError("Trapped", code="TRAP_UNREACHABLE")
         ):

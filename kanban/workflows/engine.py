@@ -10,6 +10,7 @@ import json
 import logging
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol
@@ -136,7 +137,53 @@ class WasmRunnerProtocol(Protocol):
         ...
 
 
-_WASM_BYTES_CACHE: dict[bytes, bytes] = {}
+_WASM_BYTES_CACHE_MAX_ENTRIES: Final[int] = 64
+_WASM_BYTES_CACHE_MAX_BYTES: Final[int] = 16 * 1024 * 1024
+_WASM_BYTES_CACHE: OrderedDict[tuple[uuid.UUID, bytes], bytes] = OrderedDict()
+
+
+def invalidate_wasm_bytes_cache(
+    workspace_id: uuid.UUID | None = None,
+    wasm_module_sha256: bytes | None = None,
+) -> int:
+    """Evict cached Wasm binaries by workspace and/or sha256 (or all if omitted)."""
+    if workspace_id is None and wasm_module_sha256 is None:
+        count = len(_WASM_BYTES_CACHE)
+        _WASM_BYTES_CACHE.clear()
+        return count
+
+    sha_key = bytes(wasm_module_sha256) if wasm_module_sha256 is not None else None
+    if workspace_id is not None and sha_key is not None:
+        return 1 if _WASM_BYTES_CACHE.pop((workspace_id, sha_key), None) is not None else 0
+
+    keys_to_remove = [
+        key
+        for key in _WASM_BYTES_CACHE
+        if (workspace_id is None or key[0] == workspace_id)
+        and (sha_key is None or key[1] == sha_key)
+    ]
+    for key in keys_to_remove:
+        _WASM_BYTES_CACHE.pop(key, None)
+    return len(keys_to_remove)
+
+
+def _cache_wasm_bytes(
+    cache_key: tuple[uuid.UUID, bytes],
+    wasm_bytes: bytes,
+    *,
+    max_entries: int = _WASM_BYTES_CACHE_MAX_ENTRIES,
+    max_bytes: int = _WASM_BYTES_CACHE_MAX_BYTES,
+) -> None:
+    """Insert Wasm module bytes into the tenant-isolated bounded LRU cache."""
+    if max_entries <= 0 or max_bytes <= 0 or len(wasm_bytes) > max_bytes:
+        _WASM_BYTES_CACHE.pop(cache_key, None)
+        return
+    _WASM_BYTES_CACHE.pop(cache_key, None)
+    _WASM_BYTES_CACHE[cache_key] = wasm_bytes
+    while len(_WASM_BYTES_CACHE) > max_entries or (
+        sum(len(v) for v in _WASM_BYTES_CACHE.values()) > max_bytes
+    ):
+        _WASM_BYTES_CACHE.popitem(last=False)
 
 
 class TransitionEngine:
@@ -798,20 +845,38 @@ class TransitionEngine:
         workspace_id: uuid.UUID,
         wasm_module_sha256: bytes | None,
     ) -> bytes | None:
-        """Query approved wasm module binary by sha256 with in-memory caching."""
+        """Query approved wasm module binary by (workspace_id, sha256) with bounded LRU caching.
+
+        Verifies active workspace ApprovedWasmModule existence on cache hits so
+        revoked or cross-tenant modules always fail closed.
+        """
         if wasm_module_sha256 is None:
             return None
-        cached = _WASM_BYTES_CACHE.get(wasm_module_sha256)
+        sha_bytes = bytes(wasm_module_sha256)
+        cache_key = (workspace_id, sha_bytes)
+        cached = _WASM_BYTES_CACHE.get(cache_key)
         if cached is not None:
-            return cached
+            active_stmt = select(ApprovedWasmModule.id).where(
+                ApprovedWasmModule.workspace_id == workspace_id,
+                ApprovedWasmModule.sha256 == sha_bytes,
+            )
+            active_id = (await session.execute(active_stmt)).scalar_one_or_none()
+            if active_id is not None:
+                _WASM_BYTES_CACHE.move_to_end(cache_key)
+                return cached
+            _WASM_BYTES_CACHE.pop(cache_key, None)
+            return None
+
         stmt = select(ApprovedWasmModule.wasm_bytes).where(
             ApprovedWasmModule.workspace_id == workspace_id,
-            ApprovedWasmModule.sha256 == wasm_module_sha256,
+            ApprovedWasmModule.sha256 == sha_bytes,
         )
         res = (await session.execute(stmt)).scalar_one_or_none()
-        if res is not None:
-            _WASM_BYTES_CACHE[wasm_module_sha256] = bytes(res)
-        return res
+        if res is None:
+            return None
+        wasm_bytes = bytes(res)
+        _cache_wasm_bytes(cache_key, wasm_bytes)
+        return wasm_bytes
 
     async def _handle_hook_failure(  # noqa: PLR0913, PLR0917
         self,
