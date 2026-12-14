@@ -32,29 +32,41 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
+from starlette.requests import Request
 
 from database.models import Issue, ObjectRecord, RbacRoleModel, RbacRolePermission, WorkflowState
-from database.session import RLSContext, RLSSessionFactory
+from database.session import RLSContext, RLSSessionFactory, bind_rls_context
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.issue_move import IssueMoveRequest
 from kanban.api.v1.schemas.issue_provenance import IssueOverrideCreatorRequest
-from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2_freshness
+from kanban.auth.mfa.policy import (
+    ADMIN_AAL2_MAX_AGE_SECONDS,
+    assert_admin_routes_protected,
+    require_aal2,
+    require_aal2_freshness,
+    require_server_admin_aal2,
+    require_workspace_or_server_admin_aal2,
+)
 from kanban.auth.sessions.csrf import (
     CSRF_COOKIE_NAME,
     CSRF_HEADER_NAME,
     PRE_SESSION_ID,
     generate_csrf_token,
 )
+from kanban.auth.sessions.resolver import SessionCookieResolver
 from kanban.auth.sessions.service import SessionService
 from kanban.security.boundary import CredentialBoundary
 from kanban.security.granular_permissions import GranularPermission
+from kanban.security.mcp_keys import mint_mcp_api_key
 from kanban.services.issue_archive import archive_issue, unarchive_issue
 from kanban.services.issue_move import move_issue
 from kanban.services.issue_provenance import (
@@ -619,7 +631,7 @@ async def test_sec_domain_015_case2_exploit_audit_spoof_and_aal2_expiry_closure(
 # ---------------------------------------------------------------------------
 
 
-async def test_sec_domain_015_case3_mode_and_role_parity(
+async def test_sec_domain_015_case3_mode_and_role_parity(  # noqa: PLR0915
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     make_project: Callable[..., Awaitable[uuid.UUID]],
@@ -648,6 +660,7 @@ async def test_sec_domain_015_case3_mode_and_role_parity(
     i_wip1 = await _create_issue(owner_client, "D15C", "Parity WIP 1", state_id=started_state)
     i_wip2 = await _create_issue(owner_client, "D15C", "Parity WIP 2")
     i_wip3 = await _create_issue(owner_client, "D15C", "Parity WIP 3")
+    i_wip4 = await _create_issue(owner_client, "D15C", "Parity WIP 4")
     assert i_wip1["key"] != i_wip2["key"]
 
     # 3a. WORKSPACE_ADMIN (without explicit project role) succeeds on admin_override unarchive
@@ -711,21 +724,26 @@ async def test_sec_domain_015_case3_mode_and_role_parity(
     assert r_slide_prov.status_code == 200, r_slide_prov.text
 
     # 3d. Headless admin CredentialBoundary(surface="admin", has_aal2_provenance=True)
-    # succeeds when fresh and rejects when stale
+    # matching SessionCookieResolver._resolve_subject_token (session_id=None, aal2_verified_at=None)
+    # succeeds on both WIP override and provenance override, and rejects when populated timestamps
+    # are expired or boundary is missing.
+    admin_boundary = CredentialBoundary(
+        scope_tier="workspace",
+        surface="admin",
+        workspace_allowlist=[api_env.workspace_id],
+        capability_mask=255,
+        has_aal2_provenance=True,
+    )
     admin_cred_client = _set_principal(
         api_env,
         srv_admin,
         aal_level=2,
-        aal2_verified_at=now,
+        session_id=None,
+        aal2_verified_at=None,
+        aal2_expires_at=None,
         is_mcp_credential=True,
         scopes=("admin:write",),
-        credential_boundary=CredentialBoundary(
-            scope_tier="workspace",
-            surface="admin",
-            workspace_allowlist=[api_env.workspace_id],
-            capability_mask=255,
-            has_aal2_provenance=True,
-        ),
+        credential_boundary=admin_boundary,
     )
     r_cred_wip = await admin_cred_client.post(
         f"/api/v1/issues/{i_wip3['key']}/move",
@@ -735,6 +753,75 @@ async def test_sec_domain_015_case3_mode_and_role_parity(
         },
     )
     assert r_cred_wip.status_code == 200, r_cred_wip.text
+
+    r_cred_prov = await admin_cred_client.patch(
+        f"/api/v1/issues/{i_wip3['key']}/created-by",
+        json={
+            "created_by": str(target_u.id),
+            "reason": "Verified admin API key provenance override",
+        },
+    )
+    assert r_cred_prov.status_code == 200, r_cred_prov.text
+
+    # Admin credential with populated expired aal2_expires_at (even with aal2_verified_at=None)
+    # or expired aal2_verified_at must fail closed with 403 AAL2_STALE
+    for stale_key_cfg in (
+        {"aal2_verified_at": None, "aal2_expires_at": now - timedelta(seconds=1)},
+        {
+            "aal2_verified_at": now - timedelta(seconds=ADMIN_AAL2_MAX_AGE_SECONDS + 1),
+            "aal2_expires_at": None,
+        },
+    ):
+        stale_adm_cred = _set_principal(
+            api_env,
+            srv_admin,
+            aal_level=2,
+            session_id=None,
+            is_mcp_credential=True,
+            scopes=("admin:write",),
+            credential_boundary=admin_boundary,
+            **stale_key_cfg,
+        )
+        r_exp_wip = await stale_adm_cred.post(
+            f"/api/v1/issues/{i_wip4['key']}/move",
+            json={
+                "target_state_id": str(started_state),
+                "wip_override_reason": "Expired admin API key WIP override",
+            },
+        )
+        assert r_exp_wip.status_code == 403, r_exp_wip.text
+        assert r_exp_wip.json()["code"] == "AAL2_STALE"
+
+        r_exp_prov = await stale_adm_cred.patch(
+            f"/api/v1/issues/{i_wip3['key']}/created-by",
+            json={
+                "created_by": str(proj_owner.id),
+                "reason": "Expired admin API key provenance override",
+            },
+        )
+        assert r_exp_prov.status_code == 403, r_exp_prov.text
+        assert r_exp_prov.json()["code"] == "AAL2_STALE"
+
+    # Admin MCP credential missing CredentialBoundary fails closed with 403 AAL2_REQUIRED
+    missing_bnd_client = _set_principal(
+        api_env,
+        srv_admin,
+        aal_level=2,
+        session_id=None,
+        aal2_verified_at=None,
+        is_mcp_credential=True,
+        scopes=("admin:write",),
+        credential_boundary=None,
+    )
+    r_missing_bnd = await missing_bnd_client.post(
+        f"/api/v1/issues/{i_wip4['key']}/move",
+        json={
+            "target_state_id": str(started_state),
+            "wip_override_reason": "Missing boundary admin API key override",
+        },
+    )
+    assert r_missing_bnd.status_code == 403
+    assert r_missing_bnd.json()["code"] == "AAL2_REQUIRED"
 
     # 3e. Naive UTC datetime timestamps parity (899s fresh vs 901s stale, naive expires_at)
     factory = _rls_factory(api_env)
@@ -780,6 +867,100 @@ async def test_sec_domain_015_case3_mode_and_role_parity(
                 ),
             )
         assert exc_naive_exp.value.code == "AAL2_STALE"
+
+        # Future aal2_expires_at with aal2_verified_at=None succeeds for verified admin credential
+        await require_aal2_freshness(
+            rls_sess,
+            PrincipalContext(
+                principal_id=srv_admin.id,
+                workspace_id=api_env.workspace_id,
+                aal_level=2,
+                session_id=None,
+                aal2_verified_at=None,
+                aal2_expires_at=now + timedelta(seconds=60),
+                is_mcp_credential=True,
+                credential_boundary=admin_boundary,
+            ),
+        )
+
+
+async def test_sec_domain_015_case3f_real_kb_adm_key_via_resolver(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Case 3f: Real minted kb_adm_* key via SessionCookieResolver passes WIP and provenance."""
+    srv_admin = await make_user("d15_c3f_srv", workspace_role="SERVER_ADMIN")
+    target_u = await make_user("d15_c3f_tgt")
+    proj_id = await make_project(
+        "D15F",
+        created_by=srv_admin,
+        roles={srv_admin: "PROJECT_ADMIN", target_u: "MEMBER"},
+    )
+    started_state = await _get_state_id(api_env, proj_id, "started")
+    await api_env.seed.execute(
+        text("UPDATE workflow_states SET wip_hard_limit = 1 WHERE id = :sid"),
+        {"sid": started_state},
+    )
+    await api_env.seed.commit()
+
+    adm_client = as_principal(srv_admin, aal_level=2)
+    await _create_issue(adm_client, "D15F", "Real key WIP 1", state_id=started_state)
+    i_target = await _create_issue(adm_client, "D15F", "Real key WIP 2")
+
+    if not api_env.seed.in_transaction():
+        await api_env.seed.begin()
+    await bind_rls_context(
+        api_env.seed,
+        RLSContext(principal_id=srv_admin.id, workspace_id=api_env.workspace_id, aal_level=2),
+    )
+    _, raw_adm_key = await mint_mcp_api_key(
+        api_env.seed,
+        workspace_id=api_env.workspace_id,
+        principal_id=srv_admin.id,
+        surface="admin",
+        scopes=["admin:read", "admin:write"],
+        scope_tier="workspace",
+        owner_kind="service_bot",
+        capability_mask=255,
+        created_by_id=srv_admin.id,
+        caller_aal_level=2,
+    )
+    assert raw_adm_key.startswith("kb_adm_")
+    await api_env.seed.commit()
+
+    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    real_resolver = SessionCookieResolver(app.state.session_service, app.state.session_factory)
+    orig_resolve = api_env.resolver.resolve
+    orig_principal = api_env.resolver.principal
+    api_env.resolver.resolve = real_resolver.resolve  # type: ignore[method-assign]
+    api_env.resolver.principal = None
+    try:
+        headers = {"Authorization": f"Bearer {raw_adm_key}"}
+        r_wip = await api_env.client.post(
+            f"/api/v1/issues/{i_target['key']}/move",
+            headers=headers,
+            json={
+                "target_state_id": str(started_state),
+                "wip_override_reason": "Real kb_adm Bearer WIP override",
+            },
+        )
+        assert r_wip.status_code == 200, r_wip.text
+
+        r_prov = await api_env.client.patch(
+            f"/api/v1/issues/{i_target['key']}/created-by",
+            headers=headers,
+            json={
+                "created_by": str(target_u.id),
+                "reason": "Real kb_adm Bearer provenance override",
+            },
+        )
+        assert r_prov.status_code == 200, r_prov.text
+        assert r_prov.json()["provenance"]["created_by"]["id"] == str(target_u.id)
+    finally:
+        api_env.resolver.resolve = orig_resolve  # type: ignore[method-assign]
+        api_env.resolver.principal = orig_principal
 
 
 # ---------------------------------------------------------------------------
@@ -1127,3 +1308,268 @@ async def test_sec_domain_015_case4_savepoint_rls_and_service_boundaries(  # noq
         # Ensure ObjectRecord cleanup check doesn't leave dirty state
         obj = await session.get(ObjectRecord, uuid.UUID(i_done_clean["id"]))
         assert obj is not None
+
+
+async def test_sec_domain_015_case4b_reason_sanitization_and_bounds(  # noqa: PLR0915
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Case 4b: Unarchive, move, and provenance reason sanitization, CWE-117, and 500-char caps."""
+    admin = await make_user("d15_c4b_adm", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("d15_c4b_mem")
+    proj_id = await make_project(
+        "D15G",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
+    )
+    done_state = await _get_state_id(api_env, proj_id, "completed")
+    started_state = await _get_state_id(api_env, proj_id, "started")
+    await api_env.seed.execute(
+        text("UPDATE workflow_states SET wip_hard_limit = 1 WHERE id = :sid"),
+        {"sid": started_state},
+    )
+    await api_env.seed.commit()
+
+    adm_client = as_principal(admin, aal_level=2)
+    iss_arc = await _create_issue(adm_client, "D15G", "Reason boundary target", state_id=done_state)
+    await _create_issue(adm_client, "D15G", "Reason WIP 1", state_id=started_state)
+    iss_wip2 = await _create_issue(adm_client, "D15G", "Reason WIP 2")
+
+    # 1. None reason omits payload["reason"]
+    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
+    r_none = await adm_client.post(
+        f"/api/v1/issues/{iss_arc['key']}/unarchive",
+        json={"reason": None, "admin_override": False},
+    )
+    assert r_none.status_code == 200, r_none.text
+    await api_env.seed.rollback()
+    p_none = (
+        await api_env.seed.execute(
+            text(
+                "SELECT payload FROM activity_records "
+                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
+                "ORDER BY chain_seq DESC LIMIT 1"
+            ),
+            {"oid": uuid.UUID(iss_arc["id"])},
+        )
+    ).scalar_one()
+    assert "reason" not in p_none
+
+    # 2. Whitespace/zero-width/control-char-only reason strips empty -> omits payload["reason"]
+    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
+    r_empty = await adm_client.post(
+        f"/api/v1/issues/{iss_arc['key']}/unarchive",
+        json={"reason": "  \u200b\x00\x07\n\t  "},
+    )
+    assert r_empty.status_code == 200, r_empty.text
+    await api_env.seed.rollback()
+    p_empty = (
+        await api_env.seed.execute(
+            text(
+                "SELECT payload FROM activity_records "
+                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
+                "ORDER BY chain_seq DESC LIMIT 1"
+            ),
+            {"oid": uuid.UUID(iss_arc["id"])},
+        )
+    ).scalar_one()
+    assert "reason" not in p_empty
+
+    # 3. Control chars, BiDi override, and newlines are neutralized via normalize_plain_text
+    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
+    r_ctrl = await adm_client.post(
+        f"/api/v1/issues/{iss_arc['key']}/unarchive",
+        json={"reason": "Control\x00\x07\x1b[31m\n\tchars \u202espoof"},
+    )
+    assert r_ctrl.status_code == 200, r_ctrl.text
+    await api_env.seed.rollback()
+    p_ctrl = (
+        await api_env.seed.execute(
+            text(
+                "SELECT payload FROM activity_records "
+                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
+                "ORDER BY chain_seq DESC LIMIT 1"
+            ),
+            {"oid": uuid.UUID(iss_arc["id"])},
+        )
+    ).scalar_one()
+    assert p_ctrl["reason"] == "Control[31m chars spoof"
+
+    # 4. Exact 500-char boundary succeeds
+    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
+    r_500 = await adm_client.post(
+        f"/api/v1/issues/{iss_arc['key']}/unarchive",
+        json={"reason": "a" * 500},
+    )
+    assert r_500.status_code == 200, r_500.text
+
+    # 5. Oversized reasons (501 chars, >16384 bytes ActivityPayloadTooLarge, >65536 bytes) -> 422
+    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
+    for oversized, expected_code in (
+        ("b" * 501, "REASON_TOO_LONG"),
+        ("c" * 20000, "REASON_TOO_LONG"),
+        ("d" * 70000, "INVALID_CONTENT"),
+    ):
+        r_over = await adm_client.post(
+            f"/api/v1/issues/{iss_arc['key']}/unarchive",
+            json={"reason": oversized},
+        )
+        assert r_over.status_code == 422, f"{len(oversized)}: {r_over.text}"
+        assert r_over.json()["code"] == expected_code
+
+    # Confirm issue stayed archived and no extra ISSUE_UNARCHIVED row was created
+    await api_env.seed.rollback()
+    arc_at = (
+        await api_env.seed.execute(
+            text("SELECT archived_at FROM objects WHERE id = :oid"),
+            {"oid": uuid.UUID(iss_arc["id"])},
+        )
+    ).scalar_one()
+    assert arc_at is not None
+
+    # 6. Lone UTF-16 surrogate rejected cleanly with 422 INVALID_CONTENT across all three services
+    factory = _rls_factory(api_env)
+    ctx_adm = RLSContext(
+        principal_id=admin.id,
+        workspace_id=api_env.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    caller_adm = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=api_env.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
+    async with factory.session(ctx_adm) as session:
+        with pytest.raises(ProblemException) as exc_unarc_surr:
+            await unarchive_issue(
+                session,
+                caller_adm,
+                iss_arc["key"],
+                reason="bad\ud800surrogate",
+                admin_override=True,
+            )
+        assert exc_unarc_surr.value.status == 422
+        assert exc_unarc_surr.value.code == "INVALID_CONTENT"
+
+        with pytest.raises(ProblemException) as exc_mv_surr:
+            await move_issue(
+                session,
+                caller_adm,
+                iss_wip2["key"],
+                IssueMoveRequest(
+                    target_state_id=started_state,
+                    wip_override_reason="bad\ud800surrogate_reason",
+                ),
+            )
+        assert exc_mv_surr.value.status == 422
+        assert exc_mv_surr.value.code == "INVALID_CONTENT"
+
+        with pytest.raises(ProblemException) as exc_prov_surr:
+            await override_issue_created_by(
+                session,
+                caller_adm,
+                iss_wip2["key"],
+                IssueOverrideCreatorRequest(
+                    created_by=str(member.id),
+                    reason="bad\ud800surrogate_reason",
+                ),
+            )
+        assert exc_prov_surr.value.status == 422
+        assert exc_prov_surr.value.code == "INVALID_CONTENT"
+
+
+async def test_sec_domain_015_case5_mfa_policy_branch_coverage(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """Case 5: Cover remaining branches in kanban.auth.mfa.policy for >=95% coverage."""
+    ws_admin = await make_user("d15_c5_ws", workspace_role="WORKSPACE_ADMIN")
+    srv_admin = await make_user("d15_c5_srv", workspace_role="SERVER_ADMIN")
+    factory = _rls_factory(api_env)
+
+    # 1. Missing session_factory in _require_admin_roles_aal2 raises RuntimeError
+    app_no_factory = FastAPI()
+    req_no_factory = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/admin/test",
+            "headers": [],
+            "app": app_no_factory,
+        }
+    )
+    ws_ctx = PrincipalContext(
+        principal_id=ws_admin.id,
+        workspace_id=api_env.workspace_id,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
+    with pytest.raises(RuntimeError, match="Session factory is not configured"):
+        await require_workspace_or_server_admin_aal2(req_no_factory, ws_ctx)
+
+    # 2. require_workspace_or_server_admin_aal2 and require_server_admin_aal2 role gating
+    app_with_factory = FastAPI()
+    app_with_factory.state.session_factory = factory
+    req_with_factory = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/admin/test",
+            "headers": [],
+            "app": app_with_factory,
+        }
+    )
+    res_ws_ok = await require_workspace_or_server_admin_aal2(req_with_factory, ws_ctx)
+    assert res_ws_ok.principal_id == ws_admin.id
+
+    with pytest.raises(ProblemException) as exc_ws_srv:
+        await require_server_admin_aal2(req_with_factory, ws_ctx)
+    assert exc_ws_srv.value.code == "INSUFFICIENT_CAPABILITY"
+
+    srv_ctx = PrincipalContext(
+        principal_id=srv_admin.id,
+        workspace_id=api_env.workspace_id,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
+    res_srv_ok = await require_server_admin_aal2(req_with_factory, srv_ctx)
+    assert res_srv_ok.principal_id == srv_admin.id
+
+    # 3. _RequireAal2 edge branches (no max_age, naive verified_at, missing session_factory)
+    dep_no_age = require_aal2()
+    res_no_age = await dep_no_age(req_with_factory, ws_ctx)
+    assert res_no_age.principal_id == ws_admin.id
+
+    dep_with_age = require_aal2(max_age_seconds=900)
+    naive_ctx = PrincipalContext(
+        principal_id=ws_admin.id,
+        workspace_id=api_env.workspace_id,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    res_naive = await dep_with_age(req_with_factory, naive_ctx)
+    assert res_naive.principal_id == ws_admin.id
+
+    sid_ctx = PrincipalContext(
+        principal_id=ws_admin.id,
+        workspace_id=api_env.workspace_id,
+        aal_level=2,
+        session_id=uuid.uuid4(),
+        aal2_verified_at=datetime.now(UTC),
+    )
+    res_no_factory = await dep_with_age(req_no_factory, sid_ctx)
+    assert res_no_factory.principal_id == ws_admin.id
+
+    # 4. assert_admin_routes_protected non-APIRoute fallback branch
+    fake_app = SimpleNamespace(
+        routes=[
+            SimpleNamespace(path="/api/v1/admin/raw", dependant=None),
+            SimpleNamespace(path="/api/v1/issues", dependant=None),
+        ]
+    )
+    assert assert_admin_routes_protected(fake_app) == ["/api/v1/admin/raw"]
