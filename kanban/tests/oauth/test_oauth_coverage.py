@@ -314,6 +314,7 @@ async def test_oauth_token_unsupported_grant_type() -> None:
             "type": "http",
             "method": "POST",
             "server": ("127.0.0.1", 8080),
+            "client": ("127.0.0.1", 54321),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }
@@ -334,6 +335,7 @@ async def test_oauth_token_exchange_invalid_requests() -> None:
             "type": "http",
             "method": "POST",
             "server": ("127.0.0.1", 8080),
+            "client": ("127.0.0.1", 54321),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }
@@ -382,6 +384,7 @@ async def test_oauth_token_exchange_policy_and_cidr_restrictions(
             "type": "http",
             "method": "POST",
             "server": ("127.0.0.1", 8080),
+            "client": ("127.0.0.1", 54321),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }

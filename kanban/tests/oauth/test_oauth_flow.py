@@ -2344,6 +2344,8 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
 ) -> None:
     """Full Gemini MCP OAuth 2.1 handshake with 1200-char state & proxy (KAN-395)."""
     monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info,localhost,127.0.0.1,test")
     client = api_env.client
 
     ws_slug_row = (

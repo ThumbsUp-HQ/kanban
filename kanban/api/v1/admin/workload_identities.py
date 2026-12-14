@@ -48,9 +48,12 @@ Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 def _validate_https_issuer(v: str) -> str:
     """Validate that workload identity issuer uses HTTPS scheme and passes SSRF URL/IP policy."""
+    if not v or not v.strip().lower().startswith("https://"):
+        msg = "Workload identity issuer must use HTTPS scheme. (https:// required)"
+        raise ValueError(msg)
     validated = _validate_safe_url(v, "issuer")
     if validated is None:
-        msg = "Workload identity issuer must use HTTPS scheme."
+        msg = "Workload identity issuer must use HTTPS scheme. (https:// required)"
         raise ValueError(msg)
     return validated
 

@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/admin/workload_identities.py b/kanban/api/v1/admin/workload_identities.py
-index bffd015b..d9578a61 100644
+index bffd015b..97ee99da 100644
 --- a/kanban/api/v1/admin/workload_identities.py
 +++ b/kanban/api/v1/admin/workload_identities.py
 @@ -11,7 +11,7 @@ import uuid
@@ -21,19 +21,23 @@ index bffd015b..d9578a61 100644
  
  MAX_POLICY_SCOPES: Final[int] = 16
  MAX_SCOPE_LEN: Final[int] = 64
-@@ -45,12 +47,34 @@ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+@@ -45,12 +47,37 @@ Session = Annotated[AsyncSession, Depends(get_rls_session)]
  
  
  def _validate_https_issuer(v: str) -> str:
 -    """Validate that workload identity issuer uses HTTPS scheme with a non-empty host."""
 -    v_strip = v.strip()
 -    if not v_strip.startswith("https://") or len(v_strip) <= len("https://"):
+-        msg = "Workload identity issuer must use HTTPS scheme."
 +    """Validate that workload identity issuer uses HTTPS scheme and passes SSRF URL/IP policy."""
-+    validated = _validate_safe_url(v, "issuer")
-+    if validated is None:
-         msg = "Workload identity issuer must use HTTPS scheme."
++    if not v or not v.strip().lower().startswith("https://"):
++        msg = "Workload identity issuer must use HTTPS scheme. (https:// required)"
          raise ValueError(msg)
 -    return v_strip
++    validated = _validate_safe_url(v, "issuer")
++    if validated is None:
++        msg = "Workload identity issuer must use HTTPS scheme. (https:// required)"
++        raise ValueError(msg)
 +    return validated
 +
 +
@@ -60,7 +64,7 @@ index bffd015b..d9578a61 100644
  
  
  def _validate_non_blank_str(v: str, field_label: str) -> str:
-@@ -408,17 +432,19 @@ async def list_workload_policies(
+@@ -408,17 +435,19 @@ async def list_workload_policies(
  )
  async def create_workload_policy(
      body: WorkloadPolicyCreateRequest,
@@ -81,7 +85,7 @@ index bffd015b..d9578a61 100644
          client_id=body.client_id,
          subject_pattern=body.subject_pattern,
          required_claims_json=body.required_claims_json,
-@@ -467,6 +493,7 @@ async def get_workload_policy(
+@@ -467,6 +496,7 @@ async def get_workload_policy(
  async def update_workload_policy(
      policy_id: uuid.UUID,
      body: WorkloadPolicyUpdateRequest,
@@ -89,7 +93,7 @@ index bffd015b..d9578a61 100644
      caller: Caller,
      session: Session,
  ) -> WorkloadPolicyResponse:
-@@ -481,6 +508,8 @@ async def update_workload_policy(
+@@ -481,6 +511,8 @@ async def update_workload_policy(
          raise not_found()
  
      update_data = body.model_dump(exclude_unset=True)

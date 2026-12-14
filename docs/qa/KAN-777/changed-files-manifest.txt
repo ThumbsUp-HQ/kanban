@@ -1,4 +1,4 @@
-9a68d99933727c57198384f09330600cbc8733f6f46fafaaacbf5fd343845a30  kanban/api/v1/admin/workload_identities.py
+1178daa4af8cc4d2f81cd4f9ea018f679cb766d81fec2a90ea95b629576eae27  kanban/api/v1/admin/workload_identities.py
 ec05f2613259bcd26728e594e724d27e34159a1a2bfa889eb5c4e72bad92deda  kanban/auth/oidc/config.py
 326d190237fef4e11b9288b75a4fe0afbcd90b24d3f402726f93e1b9aab7e662  kanban/auth/oidc/discovery.py
 722ccc0972f408fb495bec03802b0381c68b9d40a04c3491f4c867ba80d96bce  kanban/auth/oidc/flow.py
@@ -8,7 +8,7 @@ ec05f2613259bcd26728e594e724d27e34159a1a2bfa889eb5c4e72bad92deda  kanban/auth/oi
 d5e270a5ddc7a809420d89d9eb241e26cf3e299c4144c24a3cc6d199383f1503  docs/qa/KAN-777/api-specialist-review.md
 d837c45b95f096a4f3aca0b33c1bc2679f38a19847d796e47bc34875fbc26478  docs/qa/KAN-777/build-check.txt
 ac9ccda083493765424cfd3f9108be79154f54b5a3c6eea531414f4cd5d84fb1  docs/qa/KAN-777/contract-sample.json
-5213ae97760dcebf318ea276e0bf7b027d6f29eb2b3d92738c146e35bb9c659c  docs/qa/KAN-777/git-diff.patch
+10a6c5d1c22100255eddd5dbb2d2c2ad893a15cf590d52c96196c9956232833e  docs/qa/KAN-777/git-diff.patch
 1aff7ebb48325947a90d34885495eb9d7be75f7ad387424e9d06a4280846e69a  docs/qa/KAN-777/message-to-reality-checker.md
 0b2880dd4ec6f65fc9c242ee3fbb4c56b0bc6a1bb470aabcfcb35b928c32207c  docs/qa/KAN-777/ui-specialist-review.md
 e5bbf565f3b6ac80d94294893e47ee9d0c32c0c7f020b245697812297491d4c5  docs/qa/KAN-777/unit-test-results.txt

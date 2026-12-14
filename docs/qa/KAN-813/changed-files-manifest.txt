@@ -10,3 +10,4 @@ fea22b154042be1442a83f2f35e716ef41be7534094fea4fe28a0afd780a69aa  docs/qa/KAN-81
 a1cd57f8ffb5c7c37a37d42c03a9e1b09c2f7e836497d74ea2a6121200c3a6f6  docs/qa/KAN-813/contract-sample.json
 32c987c86328ca26e654971092c54536ef073c0c16c5b39464dc9720db81f8f7  docs/qa/KAN-813/message-to-reality-checker.md
 a4c03d55583a2f9c3a009313c47444260d10a2aebb4300082e58772d54172177  docs/qa/KAN-813/git-diff.patch
+5dd165212156e026b982f59c8caae79eac55b587bc34564298015baccc9e7ed3  docs/qa/KAN-813/ui-specialist-review.md
