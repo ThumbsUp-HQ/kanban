@@ -186,18 +186,19 @@ def test_host_extraction_ipv6_and_ports() -> None:
 
 @pytest.mark.asyncio
 async def test_standalone_https_passes_cleartext_block(dummy_dist: Path) -> None:
-    """Test HTTPS request bypasses standalone cleartext blocking."""
+    """Test HTTPS request via trusted proxy bypasses standalone cleartext blocking."""
     settings = Settings(
         web_dist=dummy_dist,
         deployment_mode="standalone",
         block_cleartext_http=True,
         standalone_cleartext_hosts=frozenset({"localhost"}),
+        trusted_proxies="127.0.0.1/32",
     )
     app = create_app(settings)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
-        # Request with X-Forwarded-Proto: https passes even for non-whitelisted host
+        # Request with X-Forwarded-Proto: https from trusted proxy passes for non-whitelisted host
         r_fwd = await client.get(
             "/api/v1/health",
             headers={"Host": "public.example.com:8080", "X-Forwarded-Proto": "https"},
@@ -214,15 +215,18 @@ def test_forwarded_https_proto_parsing() -> None:
 
 
 def test_is_https_request_helpers() -> None:
-    """Test _is_https_request with scheme and various forwarding headers."""
+    """Test _is_https_request with scheme and trusted-proxy forwarding headers."""
+    trusted_scope = {"type": "http", "scheme": "http", "client": ("127.0.0.1", 12345)}
+
     headers_https = Headers({"x-forwarded-proto": "https"})
-    assert _is_https_request({"type": "http", "scheme": "http"}, headers_https) is True
+    assert _is_https_request(trusted_scope, headers_https, trusted_proxies="127.0.0.1/32") is True
+    assert _is_https_request({"type": "http", "scheme": "http"}, headers_https) is False
 
     headers_scheme = Headers({"x-forwarded-scheme": "https"})
-    assert _is_https_request({"type": "http", "scheme": "http"}, headers_scheme) is True
+    assert _is_https_request(trusted_scope, headers_scheme, trusted_proxies="127.0.0.1/32") is True
 
     headers_fwd = Headers({"forwarded": "proto=https"})
-    assert _is_https_request({"type": "http", "scheme": "http"}, headers_fwd) is True
+    assert _is_https_request(trusted_scope, headers_fwd, trusted_proxies="127.0.0.1/32") is True
 
     headers_direct = Headers()
     assert _is_https_request({"type": "http", "scheme": "https"}, headers_direct) is True

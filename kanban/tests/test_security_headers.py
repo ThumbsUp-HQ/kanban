@@ -236,11 +236,12 @@ async def test_non_http_scope_passes_through(dummy_dist: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_standalone_reverse_proxy_https_allowed(dummy_dist: Path) -> None:
-    """Test standalone mode permits external host access when terminated via HTTPS reverse proxy."""
+    """Test standalone mode permits external host access when terminated via trusted HTTPS proxy."""
     settings = Settings(
         web_dist=dummy_dist,
         deployment_mode="standalone",
         block_cleartext_http=True,
+        trusted_proxies="127.0.0.1/32",
     )
     app = create_app(settings)
     transport = httpx.ASGITransport(app=app)
@@ -253,19 +254,27 @@ async def test_standalone_reverse_proxy_https_allowed(dummy_dist: Path) -> None:
         assert resp_blocked.status_code == 403
         assert resp_blocked.json()["title"] == "CLEARTEXT_HTTP_BLOCKED"
 
-        # X-Forwarded-Proto: https allows external host
+        # X-Forwarded-Proto: https from trusted proxy allows external host
         resp_xfp = await client.get(
             "/api/v1/health",
             headers={"Host": ext_host, "X-Forwarded-Proto": "https"},
         )
         assert resp_xfp.status_code == 200
 
-        # X-Forwarded-Proto with proxy chain containing https
-        resp_chain = await client.get(
+        # X-Forwarded-Proto where trusted proxy appends http after spoofed https fails closed
+        resp_chain_http = await client.get(
             "/api/v1/health",
             headers={"Host": ext_host, "X-Forwarded-Proto": "https, http"},
         )
-        assert resp_chain.status_code == 200
+        assert resp_chain_http.status_code == 403
+        assert resp_chain_http.json()["title"] == "CLEARTEXT_HTTP_BLOCKED"
+
+        # X-Forwarded-Proto where rightmost trusted proxy value is https succeeds
+        resp_chain_https = await client.get(
+            "/api/v1/health",
+            headers={"Host": ext_host, "X-Forwarded-Proto": "http, https"},
+        )
+        assert resp_chain_https.status_code == 200
 
         # X-Forwarded-Scheme: https
         resp_xfs = await client.get(
