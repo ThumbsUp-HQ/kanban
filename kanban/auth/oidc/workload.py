@@ -245,10 +245,11 @@ async def validate_workload_jwt(  # noqa: C901, PLR0912, PLR0913, PLR0915
             .values(
                 workspace_id=policy.workspace_id,
                 policy_id=policy.id,
+                issuer=configured_iss,
                 jti=token_jti,
                 expires_at=datetime.fromtimestamp(float(token_exp), tz=UTC),
             )
-            .on_conflict_do_nothing(index_elements=["policy_id", "jti"])
+            .on_conflict_do_nothing()
             .returning(WorkloadJtiReplay.id)
         )
         res_replay = (await session.execute(stmt_replay)).scalar_one_or_none()

@@ -842,6 +842,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         from urllib.parse import urlsplit  # noqa: PLC0415
 
         from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
+        from kanban.oauth.server import resolve_public_base_url  # noqa: PLC0415
 
         eff_issuer = expected_issuer
         if eff_issuer is None:
@@ -850,17 +851,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                 "KANBAN_PUBLIC_ORIGIN",
                 "KB_PUBLIC_BASE_URL",
                 "KANBAN_PUBLIC_BASE_URL",
+                "PUBLIC_BASE_URL",
             ):
                 env_val = os.environ.get(env_key, "").strip()
                 if env_val:
                     eff_issuer = env_val.rstrip("/")
                     break
+        if eff_issuer is None:
+            eff_issuer = resolve_public_base_url()
 
         try:
             claims = verify_access_token(
                 token,
                 expected_surface_url=expected_surface_url,
                 expected_issuer=eff_issuer,
+                require_issuer=True,
                 require_audience=True,
             )
         except OAuthTokenError as exc:
@@ -883,28 +888,32 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         if surface is not None and (token_surface != surface or aud_surface != surface):
             return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
-        if eff_issuer is not None:
-            parsed_aud = urlsplit(token_aud)
-            parsed_iss = urlsplit(eff_issuer.rstrip("/"))
-            if (
-                not parsed_aud.scheme
-                or not parsed_aud.netloc
-                or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
-                or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
-            ):
+        if surface is None and aud_surface is not None and token_surface != aud_surface:
+            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+
+        clean_eff_iss = eff_issuer.strip().rstrip("/")
+        parsed_aud = urlsplit(token_aud)
+        parsed_iss = urlsplit(clean_eff_iss)
+        if (
+            not parsed_aud.scheme
+            or not parsed_aud.netloc
+            or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
+            or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
+        ):
+            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+        if claims.get("token_kind") == "workload":
+            target_wl_surface = surface if surface is not None else token_surface
+            if target_wl_surface not in ("agent", "docs"):
                 return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
-            if claims.get("token_kind") == "workload" and surface is not None:
-                expected_wl_aud = f"{eff_issuer.rstrip('/')}/mcp/{surface}"
-                if token_aud != expected_wl_aud:
-                    return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+            expected_wl_aud = f"{clean_eff_iss}/mcp/{target_wl_surface}"
+            if token_aud != expected_wl_aud:
+                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
 
         jti_ok, jti_uuid = _parse_optional_uuid_claim(claims.get("jti"))
         if not jti_ok:
             return McpIntrospectionResult(active=False)
 
         if claims.get("token_kind") == "workload":
-            if token_surface not in ("agent", "docs"):
-                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
             if jti_uuid is None:
                 return McpIntrospectionResult(active=False)
 

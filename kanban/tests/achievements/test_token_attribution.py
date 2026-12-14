@@ -50,6 +50,7 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
+    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://kanban.local")
 
 
 def test_principal_context_actor_channel_resolution() -> None:

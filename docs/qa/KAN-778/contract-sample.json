@@ -1,0 +1,52 @@
+{
+  "ticket": "KAN-778",
+  "title": "SEC-AUTH-018: Cross-Policy Workload JTI Replay and Omitted Issuer/Audience Verification in JWT Introspection",
+  "cwe": "CWE-294",
+  "contracts": {
+    "workload_oidc_token_exchange": {
+      "endpoint": "POST /oauth/token",
+      "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+      "first_exchange": {
+        "status": 200,
+        "body": {
+          "access_token": "<es256-jwt>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 900,
+          "scope": "agent:read"
+        }
+      },
+      "cross_policy_replay_same_or_cross_workspace": {
+        "status": 401,
+        "body": {
+          "error": "WORKLOAD_TOKEN_REPLAYED",
+          "error_description": "Workload token JTI '<jti>' has already been exchanged"
+        },
+        "db_invariant": "workload_jti_replays UNIQUE (issuer, jti) with normalized rtrim(issuer, '/') enforced inside SECURITY DEFINER record_workload_jti_replay"
+      }
+    },
+    "jwt_introspection": {
+      "function": "kanban.security.mcp_keys.introspect_subject_token",
+      "resolved_expected_issuer": "expected_issuer -> env(KB_PUBLIC_ORIGIN|KANBAN_PUBLIC_ORIGIN|KB_PUBLIC_BASE_URL|KANBAN_PUBLIC_BASE_URL|PUBLIC_BASE_URL) -> resolve_public_base_url()",
+      "canonical_audiences_when_surface_none": [
+        "{issuer}",
+        "{issuer}/api",
+        "{issuer}/mcp",
+        "{issuer}/mcp/{agent|docs|admin}",
+        "{issuer}/mcp/{agent|docs|admin}/w/{workspace_slug}",
+        "{issuer}/mcp/{agent|docs|admin}/w/{workspace_slug}/p/{project_key}",
+        "{issuer}/mcp/w/{workspace_slug}",
+        "{issuer}/mcp/w/{workspace_slug}/p/{project_key}"
+      ],
+      "foreign_issuer_result": {
+        "active": false,
+        "rest_status": 401
+      },
+      "non_canonical_audience_result": {
+        "active": false,
+        "reason": "SURFACE_KEY_MISMATCH",
+        "rest_status": 401
+      }
+    }
+  }
+}
