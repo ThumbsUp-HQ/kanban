@@ -14,47 +14,12 @@ import {
   getMermaidThemeKey,
   type MermaidThemeTokens,
 } from './mermaidTheme';
-import { toTrustedScriptUrl } from '../media/safeSvg';
+import { createMermaidWorkerScriptUrl } from '../clipboard/trustedTypes';
+import mermaidWorkerUrl from './mermaid.worker.ts?worker&url';
 import type {
   MermaidWorkerRequest,
   MermaidWorkerResponse,
 } from './mermaid.worker';
-
-let isWorkerWrapperInstalled = false;
-
-export function _resetWorkerWrapperForTesting(): void {
-  isWorkerWrapperInstalled = false;
-}
-
-export function _installTrustedWorkerWrapperForTesting(): void {
-  installTrustedWorkerWrapper();
-}
-
-function installTrustedWorkerWrapper(): void {
-  if (isWorkerWrapperInstalled || typeof window === 'undefined') {
-    return;
-  }
-  const win = window as unknown as { trustedTypes?: unknown; Worker?: typeof Worker };
-  if (!win.trustedTypes || typeof win.Worker === 'undefined') {
-    return;
-  }
-  const OriginalWorker = win.Worker;
-  const PatchedWorker = function (
-    this: Worker,
-    scriptURL: string | URL,
-    options?: WorkerOptions,
-  ): Worker {
-    const trusted = toTrustedScriptUrl(scriptURL);
-    return new OriginalWorker(trusted, {
-      ...options,
-      type: 'module',
-    });
-  } as unknown as typeof Worker;
-
-  PatchedWorker.prototype = OriginalWorker.prototype;
-  win.Worker = PatchedWorker;
-  isWorkerWrapperInstalled = true;
-}
 
 export const MAX_MERMAID_CACHE_ENTRIES = 64;
 
@@ -80,9 +45,26 @@ interface PendingJob {
 
 export type WorkerFactory = () => Worker;
 
+/**
+ * Resolves the static same-origin Mermaid worker bundle URL across Vite build,
+ * Vite dev server, and Vitest/jsdom environments.
+ */
+export function getMermaidWorkerUrl(overrideUrl?: string | URL): URL {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : 'http://localhost';
+  const raw = overrideUrl ?? mermaidWorkerUrl;
+  const rawUrl = raw instanceof URL ? raw : new URL(raw, origin);
+  if (rawUrl.protocol === 'file:') {
+    return new URL('/src/editor/mermaid/mermaid.worker.ts', origin);
+  }
+  return rawUrl;
+}
+
 function defaultWorkerFactory(): Worker {
-  installTrustedWorkerWrapper();
-  return new Worker(new URL('./mermaid.worker.ts', import.meta.url), {
+  const trustedUrl = createMermaidWorkerScriptUrl(getMermaidWorkerUrl());
+  return new Worker(trustedUrl, {
     type: 'module',
   });
 }

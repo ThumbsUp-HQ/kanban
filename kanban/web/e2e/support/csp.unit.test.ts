@@ -17,8 +17,10 @@ describe('PRODUCTION_CSP constant', () => {
       "form-action 'self'",
       "frame-ancestors 'none'",
       "require-trusted-types-for 'script'",
-      'trusted-types kanban-sanitizer dompurify',
+      'trusted-types kanban-sanitizer kanban-worker dompurify',
     ];
+
+    expect(PRODUCTION_CSP).not.toContain('allow-duplicates');
 
     const directives = PRODUCTION_CSP.split(';').map((d) => d.trim()).filter(Boolean);
 

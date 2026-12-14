@@ -1,0 +1,1702 @@
+diff --git a/kanban/security/headers.py b/kanban/security/headers.py
+index dc69d599..15d8206e 100644
+--- a/kanban/security/headers.py
++++ b/kanban/security/headers.py
+@@ -67,7 +67,7 @@ CSP_POLICY: Final[str] = (
+     "form-action 'self'; "
+     "frame-ancestors 'none'; "
+     "require-trusted-types-for 'script'; "
+-    "trusted-types kanban-sanitizer dompurify;"
++    "trusted-types kanban-sanitizer kanban-worker dompurify;"
+ )
+ 
+ 
+diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
+index f0595b96..fdb29922 100644
+--- a/kanban/tests/security/test_headers.py
++++ b/kanban/tests/security/test_headers.py
+@@ -47,6 +47,8 @@ def dummy_dist(tmp_path: Path) -> Path:
+ async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> None:
+     """Test all responses carry canonical CSP with manifest-src 'self' and hardening headers."""
+     assert "manifest-src 'self';" in CSP_POLICY
++    assert "trusted-types kanban-sanitizer kanban-worker dompurify;" in CSP_POLICY
++    assert "'allow-duplicates'" not in CSP_POLICY
+ 
+     settings = Settings(web_dist=dummy_dist, deployment_mode="production")
+     app = create_app(settings)
+diff --git a/kanban/web/e2e/editor/sec-webui-005.spec.ts b/kanban/web/e2e/editor/sec-webui-005.spec.ts
+new file mode 100644
+index 00000000..67ee7a0a
+--- /dev/null
++++ b/kanban/web/e2e/editor/sec-webui-005.spec.ts
+@@ -0,0 +1,168 @@
++/**
++ * SEC-WEBUI-005 (KAN-768) Playwright E2E & Multi-Viewport Annotated Screenshot Suite.
++ * Verifies rich Markdown paste + sanitized SVG + Mermaid worker rendering under strict
++ * Trusted Types CSP (trusted-types kanban-sanitizer kanban-worker dompurify; no 'allow-duplicates')
++ * and untouched native window.Worker across Desktop (1440x900), Tablet (1024x768), and Mobile (390x844).
++ */
++
++import { test, expect } from '../support/test';
++import { mockApi, loadFixture } from '../support/mockApi';
++import { annotatedScreenshot } from '../support/annotate';
++
++test.describe('SEC-WEBUI-005 (KAN-768) Trusted Types & Worker Isolation', () => {
++  test('01-sec-webui-005-paste-mermaid: Mermaid worker + rich HTML paste share consolidated policies without Worker monkey-patch', async ({
++    page,
++  }, testInfo) => {
++    const response = await page.goto('/__dev/editor');
++    expect(response?.status()).toBe(200);
++    await expect(page.locator('[data-testid="editor-story"]')).toBeVisible();
++
++    const workerIsNative = await page.evaluate(() =>
++      Function.prototype.toString.call(window.Worker).includes('[native code]'),
++    );
++    expect(workerIsNative).toBe(true);
++
++    // 1. Load Mermaid diagrams first (exercises 'kanban-worker' + 'kanban-sanitizer')
++    await page.locator('[data-testid="btn-load-mermaid"]').click();
++    const mermaidImg = page.locator('.mermaid-block img[src^="blob:"]').first();
++    await expect(mermaidImg).toBeVisible({ timeout: 10000 });
++    await expect(page.locator('.mermaid-block svg')).toHaveCount(0);
++
++    // Verify window.Worker remains untouched native constructor after spawning worker
++    const stillNative = await page.evaluate(() =>
++      Function.prototype.toString.call(window.Worker).includes('[native code]'),
++    );
++    expect(stillNative).toBe(true);
++
++    // 2. Paste rich HTML in the same document context (exercises 'kanban-sanitizer' without collision)
++    const editor = page.locator('[data-testid="story-editor-wysiwyg"] .ProseMirror');
++    await editor.click();
++    await page.keyboard.press('ControlOrMeta+End');
++    await page.keyboard.press('Enter');
++    await page.locator('[data-testid="btn-paste-rich-html"]').click();
++
++    const pastedTable = page.locator('[data-testid="story-editor-wysiwyg"] table').first();
++    await expect(pastedTable).toBeVisible({ timeout: 5000 });
++    const pill = page.locator('[data-testid="story-editor-sanitized-pill"]');
++    await expect(pill).toBeVisible();
++
++    const secondMermaidImg = page.locator('.mermaid-block img[src^="blob:"]').last();
++    await pill.scrollIntoViewIfNeeded();
++    await expect(secondMermaidImg).toBeVisible();
++    await annotatedScreenshot(page, testInfo, {
++      name: '01-sec-webui-005-paste-mermaid',
++      annotations: [
++        {
++          selector: '.mermaid-block:last-of-type img[src^="blob:"]',
++          label: 'Mermaid via kanban-worker',
++          note: 'TrustedScriptURL passed directly to native Worker (no monkey-patch)',
++        },
++        {
++          selector: '[data-testid="story-editor-sanitized-pill"]',
++          label: 'Sanitized Paste Pill',
++          note: 'DOMPurify-backed kanban-sanitizer shared without policy collision',
++        },
++      ],
++    });
++  });
++
++  test('02-sec-webui-005-svg-mermaid-docs: SafeMarkdownPreview renders fenced SVG + Mermaid under updated CSP', async ({
++    page,
++    context,
++  }, testInfo) => {
++    await context.addCookies([
++      {
++        name: 'kb_csrf',
++        value: 'sec-webui-005-csrf',
++        domain: '127.0.0.1',
++        path: '/',
++      },
++    ]);
++
++    const markdownBody = [
++      '```svg',
++      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 56">',
++      '  <defs><linearGradient id="g5"><stop offset="0%" stop-color="#0f766e"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs>',
++      '  <rect x="4" y="4" width="232" height="48" rx="8" fill="url(#g5)"/>',
++      '  <text x="120" y="33" text-anchor="middle" fill="#ffffff" font-size="13" font-family="Inter, sans-serif">Sanitized SVG Blob</text>',
++      '</svg>',
++      '```',
++      '',
++      '```mermaid',
++      'flowchart LR',
++      '  CSP["Strict CSP"] --> Sanitizer["kanban-sanitizer"]',
++      '  CSP --> Worker["kanban-worker"]',
++      '```',
++    ].join('\n');
++
++    await mockApi(page, {
++      'GET /api/v1/setup/status': { json: { initialized: true } },
++      'GET /api/v1/auth/session': {
++        json: {
++          authenticated: true,
++          principal_id: '11111111-1111-1111-1111-111111111111',
++          workspace_id: '22222222-2222-2222-2222-222222222222',
++          aal_level: 2,
++          mfa_pending: false,
++          csrf_token: 'sec-webui-005-csrf',
++        },
++      },
++      'GET /api/v1/auth/me': loadFixture('me-adam'),
++      'GET /api/v1/me': loadFixture('me-adam'),
++      'GET /api/v1/users/me': loadFixture('me-adam'),
++      'GET /api/v1/notifications': { json: [] },
++      'GET /api/v1/system/status': loadFixture('system-status-prod'),
++      'GET /api/v1/workspaces': {
++        json: [{ id: '22222222-2222-2222-2222-222222222222', name: 'kanban', slug: 'kanban' }],
++      },
++      'GET /api/v1/workspaces/current': {
++        json: { id: '22222222-2222-2222-2222-222222222222', name: 'kanban', slug: 'kanban' },
++      },
++      'GET /api/v1/projects': {
++        json: [{ id: '33333333-3333-3333-3333-333333333333', key: 'KAN', name: 'kanban' }],
++      },
++      'GET /api/v1/objects/:objectId/access': loadFixture('access-project-kan'),
++      'GET /api/v1/projects/:projectKey': loadFixture('project-kan'),
++      'GET /api/v1/projects/:projectKey/docs/tree': loadFixture('docs-tree-kan'),
++      'GET /api/v1/pages/:pageId/versions': loadFixture('page-versions-auth-studio'),
++      'GET /api/v1/pages/:pageId': () => {
++        const fixture = loadFixture<Record<string, unknown>>('page-auth-studio');
++        return {
++          status: 200,
++          json: {
++            ...fixture,
++            title: 'Trusted Types & Worker Isolation',
++            body_markdown: markdownBody,
++            capabilities: ['VIEW'],
++          },
++        };
++      },
++    });
++
++    await page.goto('/projects/KAN/docs/page-auth-studio');
++    await expect(page.locator('.docs-workspace-view')).toBeVisible();
++
++    const blobImgs = page.locator('.docs-workspace-view img[src^="blob:"]');
++    await expect(blobImgs).toHaveCount(2, { timeout: 10000 });
++    await expect(blobImgs.nth(0)).toBeVisible();
++    await expect(blobImgs.nth(1)).toBeVisible();
++    await expect(page.locator('.docs-workspace-view .mermaid-block svg')).toHaveCount(0);
++    await blobImgs.nth(0).scrollIntoViewIfNeeded();
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-sec-webui-005-svg-mermaid-docs',
++      annotations: [
++        {
++          selector: '.docs-workspace-view img[src^="blob:"]',
++          label: 'Sanitized Fenced SVG',
++          note: 'DOMPurify + Trusted Types kanban-sanitizer blob preview',
++        },
++        {
++          selector: '.mermaid-block img[src^="blob:"]',
++          label: 'Isolated Mermaid Diagram',
++          note: 'Static worker URL validated by kanban-worker policy',
++        },
++      ],
++    });
++  });
++});
+diff --git a/kanban/web/e2e/support/csp.ts b/kanban/web/e2e/support/csp.ts
+index e3619586..f57bcddd 100644
+--- a/kanban/web/e2e/support/csp.ts
++++ b/kanban/web/e2e/support/csp.ts
+@@ -3,4 +3,4 @@
+  * Exact specification defined in S5.4 and shared with Vite preview server.
+  */
+ export const PRODUCTION_CSP =
+-  "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify";
++  "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:image/png data:image/webp; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify";
+diff --git a/kanban/web/e2e/support/csp.unit.test.ts b/kanban/web/e2e/support/csp.unit.test.ts
+index d233b2d7..34b50243 100644
+--- a/kanban/web/e2e/support/csp.unit.test.ts
++++ b/kanban/web/e2e/support/csp.unit.test.ts
+@@ -17,9 +17,11 @@ describe('PRODUCTION_CSP constant', () => {
+       "form-action 'self'",
+       "frame-ancestors 'none'",
+       "require-trusted-types-for 'script'",
+-      'trusted-types kanban-sanitizer dompurify',
++      'trusted-types kanban-sanitizer kanban-worker dompurify',
+     ];
+ 
++    expect(PRODUCTION_CSP).not.toContain('allow-duplicates');
++
+     const directives = PRODUCTION_CSP.split(';').map((d) => d.trim()).filter(Boolean);
+ 
+     expect(directives.length).toBe(expectedDirectives.length);
+diff --git a/kanban/web/src/editor/clipboard/trustedTypes.test.ts b/kanban/web/src/editor/clipboard/trustedTypes.test.ts
+index 1083def8..b92ac9a1 100644
+--- a/kanban/web/src/editor/clipboard/trustedTypes.test.ts
++++ b/kanban/web/src/editor/clipboard/trustedTypes.test.ts
+@@ -1,24 +1,60 @@
+ /**
+- * Unit Tests for Trusted Types Policies (KB-P3-46, S5.4).
++ * Unit Tests for Trusted Types Policies (KB-P3-46, SEC-WEBUI-005).
+  */
+ 
+-import { describe, it, expect } from 'vitest';
+-import { ensureTrustedTypesPolicies } from './trustedTypes';
++import { describe, it, expect, afterEach } from 'vitest';
++import {
++  ensureTrustedTypesPolicies,
++  createSanitizedTrustedHtml,
++  createMermaidWorkerScriptUrl,
++  validateMermaidWorkerUrl,
++  _resetPolicyForTesting,
++} from './trustedTypes';
+ 
+ describe('trustedTypes', () => {
++  afterEach(() => {
++    _resetPolicyForTesting();
++  });
++
+   it('handles environment without window.trustedTypes gracefully', () => {
+     const result = ensureTrustedTypesPolicies();
+-    expect(result).toHaveProperty('hasTrustedTypes');
++    expect(result.hasTrustedTypes).toBe(false);
++    expect(result.sanitizerPolicy).toBeNull();
++    expect(result.workerPolicy).toBeNull();
++    expect(createSanitizedTrustedHtml('<b>plain</b>')).toBe('<b>plain</b>');
++    expect(createMermaidWorkerScriptUrl('/src/editor/mermaid/mermaid.worker.ts')).toBe(
++      `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++    );
+   });
+ 
+-  it('registers and retrieves policies when window.trustedTypes is available', () => {
++  it('handles malformed window.trustedTypes without createPolicy gracefully', () => {
++    const originalTT = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++    try {
++      (window as unknown as { trustedTypes: unknown }).trustedTypes = {};
++      const result = ensureTrustedTypesPolicies();
++      expect(result.hasTrustedTypes).toBe(false);
++      expect(result.sanitizerPolicy).toBeNull();
++      expect(result.workerPolicy).toBeNull();
++    } finally {
++      (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTT;
++    }
++  });
++
++  it('registers singleton kanban-sanitizer, kanban-worker, and dompurify policies cleanly', () => {
+     const createdPolicies = new Map<string, unknown>();
+ 
+     const fakeTrustedTypes = {
+-      createPolicy: (name: string, rules: { createHTML?: (s: string) => string }) => {
++      createPolicy: (
++        name: string,
++        rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string },
++      ) => {
++        if (createdPolicies.has(name)) {
++          throw new TypeError(`Duplicate policy ${name}`);
++        }
+         const policy = {
+           name,
+-          createHTML: rules.createHTML ?? ((s: string) => s),
++          ...(rules.createHTML ? { createHTML: rules.createHTML } : {}),
++          ...(rules.createScriptURL ? { createScriptURL: rules.createScriptURL } : {}),
+         };
+         createdPolicies.set(name, policy);
+         return policy;
+@@ -30,10 +66,36 @@ describe('trustedTypes', () => {
+       (window as unknown as { trustedTypes: unknown }).trustedTypes = fakeTrustedTypes;
+       const res = ensureTrustedTypesPolicies();
+       expect(res.hasTrustedTypes).toBe(true);
+-      expect(res.sanitizerPolicy).not.toBeNull();
+       expect(res.sanitizerPolicy?.name).toBe('kanban-sanitizer');
+-      expect(res.sanitizerPolicy?.createHTML('<b>test</b>')).toBe('<b>test</b>');
+-      expect(res.dompurifyPolicy?.createHTML('<i>clean</i>')).toBe('<i>clean</i>');
++      expect(res.workerPolicy?.name).toBe('kanban-worker');
++      expect(res.dompurifyPolicy?.name).toBe('dompurify');
++
++      expect(res.sanitizerPolicy?.createHTML('<b>test</b><script>alert(1)</script>')).toBe(
++        '<b>test</b>',
++      );
++      expect(
++        res.sanitizerPolicy?.createHTML(
++          '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>',
++        ),
++      ).toContain('<rect');
++      expect(
++        res.sanitizerPolicy?.createHTML(
++          '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>',
++        ),
++      ).not.toContain('onload');
++
++      expect(res.workerPolicy?.createScriptURL('/assets/mermaid.worker-abc.js')).toBe(
++        `${window.location.origin}/assets/mermaid.worker-abc.js`,
++      );
++      expect(createSanitizedTrustedHtml('<i>clean</i>')).toBe('<i>clean</i>');
++      expect(createMermaidWorkerScriptUrl('/src/editor/mermaid/mermaid.worker.ts')).toBe(
++        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++      );
++
++      // Idempotent second call must not recreate policies
++      const res2 = ensureTrustedTypesPolicies();
++      expect(res2.sanitizerPolicy).toBe(res.sanitizerPolicy);
++      expect(res2.workerPolicy).toBe(res.workerPolicy);
+     } finally {
+       (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTT;
+     }
+@@ -51,8 +113,67 @@ describe('trustedTypes', () => {
+       (window as unknown as { trustedTypes: unknown }).trustedTypes = fakeTrustedTypes;
+       const res = ensureTrustedTypesPolicies();
+       expect(res.hasTrustedTypes).toBe(true);
++      expect(res.sanitizerPolicy).toBeNull();
++      expect(res.workerPolicy).toBeNull();
++      // Worker URL still passes validation and returns normalized href fallback
++      expect(createMermaidWorkerScriptUrl('/assets/mermaid.worker-123.js')).toBe(
++        `${window.location.origin}/assets/mermaid.worker-123.js`,
++      );
+     } finally {
+       (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTT;
+     }
+   });
++
++  it('validateMermaidWorkerUrl rejects invalid origins, schemes, credentials, queries, hashes, and paths', () => {
++    const badInputs: (string | URL)[] = [
++      '',
++      '   ',
++      '/assets/mermaid.worker-1.js\n',
++      '/assets\\mermaid.worker-1.js',
++      '/assets/../assets/mermaid.worker-1.js',
++      '/assets/%2e%2e/mermaid.worker-1.js',
++      'https://evil.example/assets/mermaid.worker-1.js',
++      '//evil.example/assets/mermaid.worker-1.js',
++      'blob:http://localhost:3000/123',
++      'data:text/javascript,alert(1)',
++      'javascript:alert(1)',
++      `http://user:pass@${window.location.host}/assets/mermaid.worker-1.js`,
++      '/assets/mermaid.worker-1.js?evil=1',
++      '/assets/mermaid.worker-1.js?worker_file&type=module',
++      '/src/editor/mermaid/mermaid.worker.ts?evil=1',
++      '/assets/mermaid.worker-1.js#hash',
++      '/assets/other.js',
++      '/api/v1/attachments/mermaid.worker-1.js',
++      new URL('https://evil.example/assets/mermaid.worker-1.js'),
++    ];
++    for (const bad of badInputs) {
++      expect(() => validateMermaidWorkerUrl(bad)).toThrow(TypeError);
++    }
++
++    const origLocation = window.location;
++    try {
++      Object.defineProperty(window, 'location', {
++        configurable: true,
++        value: { origin: 'null' },
++      });
++      expect(() => validateMermaidWorkerUrl('/assets/mermaid.worker-1.js')).toThrow(TypeError);
++
++      Object.defineProperty(window, 'location', {
++        configurable: true,
++        value: { origin: 'not a valid url' },
++      });
++      expect(() => validateMermaidWorkerUrl('/assets/mermaid.worker-1.js')).toThrow(TypeError);
++
++      Object.defineProperty(window, 'location', {
++        configurable: true,
++        value: { origin: 'file://' },
++      });
++      expect(() => validateMermaidWorkerUrl('/assets/mermaid.worker-1.js')).toThrow(TypeError);
++    } finally {
++      Object.defineProperty(window, 'location', {
++        configurable: true,
++        value: origLocation,
++      });
++    }
++  });
+ });
+diff --git a/kanban/web/src/editor/clipboard/trustedTypes.ts b/kanban/web/src/editor/clipboard/trustedTypes.ts
+index e9d589e0..8742c1b6 100644
+--- a/kanban/web/src/editor/clipboard/trustedTypes.ts
++++ b/kanban/web/src/editor/clipboard/trustedTypes.ts
+@@ -1,63 +1,244 @@
+ /**
+- * Trusted Types Policies for Client-Side Sanitization (KB-P3-46, S5.4).
+- * Registers 'kanban-sanitizer' and 'dompurify' policies under strict CSP.
++ * Trusted Types Policies for Client-Side Sanitization & Worker Isolation (KB-P3-46, SEC-WEBUI-005).
++ * Consolidates singleton registration of:
++ * - 'kanban-sanitizer': DOMPurify-backed createHTML ONLY (never createScriptURL, never identity pass-through)
++ * - 'kanban-worker': strict same-origin static Mermaid worker bundle createScriptURL ONLY
++ * - 'dompurify': test-environment shim when DOMPurify loads before window.trustedTypes
+  */
+ 
+ import DOMPurify from 'dompurify';
+ 
++export function getDomPurify(): typeof DOMPurify {
++  /* v8 ignore next 3 */
++  if (typeof DOMPurify.sanitize !== 'function') {
++    return (DOMPurify as unknown as (w: Window) => typeof DOMPurify)(window);
++  }
++  return DOMPurify;
++}
++
++export const ALLOWED_SVG_TAGS: readonly string[] = Object.freeze([
++  'svg',
++  'g',
++  'path',
++  'rect',
++  'circle',
++  'ellipse',
++  'line',
++  'polyline',
++  'polygon',
++  'text',
++  'tspan',
++  'defs',
++  'linearGradient',
++  'radialGradient',
++  'stop',
++  'clipPath',
++  'marker',
++  'use',
++  'title',
++  'desc',
++]);
++
++export const FORBIDDEN_SVG_TAGS: readonly string[] = Object.freeze([
++  'script',
++  'foreignObject',
++  'iframe',
++  'image',
++  'style',
++  'animate',
++  'animateTransform',
++  'animateMotion',
++  'set',
++  'feImage',
++  'filter',
++]);
++
++const SVG_DOC_PREFIX_PATTERN = /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s/>]/i;
++const VITE_DEV_MERMAID_WORKER_PATH = '/src/editor/mermaid/mermaid.worker.ts';
++const VITE_DEV_MERMAID_WORKER_QUERY = '?worker_file&type=module';
++const VITE_PROD_MERMAID_WORKER_PATTERN = /^\/assets\/mermaid\.worker(?:-[A-Za-z0-9_-]+)?\.js$/;
++const UNSAFE_URL_CONTROL_OR_BACKSLASH = /[\u0000-\u0020\u007f\\]/;
++const ENCODED_TRAVERSAL_PATTERN = /%2e|%2f|%5c/i;
++
+ export interface TrustedTypePolicyLike {
+   name: string;
+   createHTML: (input: string) => string;
+ }
+ 
+-let kanbanSanitizerPolicy: TrustedTypePolicyLike | null = null;
+-let dompurifyPolicy: TrustedTypePolicyLike | null = null;
++export interface TrustedWorkerPolicyLike {
++  name: string;
++  createScriptURL: (input: string) => string;
++}
+ 
+ export interface TrustedTypesPoliciesResult {
+   hasTrustedTypes: boolean;
+   sanitizerPolicy: TrustedTypePolicyLike | null;
++  workerPolicy: TrustedWorkerPolicyLike | null;
+   dompurifyPolicy: TrustedTypePolicyLike | null;
+ }
+ 
++interface TrustedTypePolicyFactoryLike {
++  createPolicy: (
++    name: string,
++    rules: {
++      createHTML?: (s: string) => string;
++      createScriptURL?: (s: string) => string;
++    },
++  ) => TrustedTypePolicyLike | TrustedWorkerPolicyLike;
++}
++
++let kanbanSanitizerPolicy: TrustedTypePolicyLike | null = null;
++let kanbanWorkerPolicy: TrustedWorkerPolicyLike | null = null;
++let dompurifyPolicy: TrustedTypePolicyLike | null = null;
++let sanitizerPolicyAttempted = false;
++let workerPolicyAttempted = false;
++let dompurifyPolicyAttempted = false;
++
++/**
++ * Resets cached singleton Trusted Types policies for unit test isolation.
++ */
++export function _resetPolicyForTesting(): void {
++  kanbanSanitizerPolicy = null;
++  kanbanWorkerPolicy = null;
++  dompurifyPolicy = null;
++  sanitizerPolicyAttempted = false;
++  workerPolicyAttempted = false;
++  dompurifyPolicyAttempted = false;
++}
++
++function sanitizeHtmlOrSvg(markup: string): string {
++  const purify = getDomPurify();
++  if (SVG_DOC_PREFIX_PATTERN.test(markup)) {
++    return purify.sanitize(markup, {
++      PARSER_MEDIA_TYPE: 'image/svg+xml' as never,
++      USE_PROFILES: { svg: true, svgFilters: false },
++      ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
++      FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
++      FORBID_ATTR: ['style'],
++      ADD_TAGS: ['use'],
++      ADD_ATTR: ['href', 'xlink:href'],
++      RETURN_TRUSTED_TYPE: false,
++    });
++  }
++  return purify.sanitize(markup, {
++    RETURN_TRUSTED_TYPE: false,
++  });
++}
++
++/**
++ * Strictly validates that a worker script URL resolves to the static same-origin
++ * Mermaid worker bundle (Vite dev path or production hashed /assets/mermaid.worker-*.js).
++ * Throws TypeError fail-closed on arbitrary paths, cross-origin URLs, blob:/data:, or query/hash smuggling.
++ */
++export function validateMermaidWorkerUrl(input: string | URL): string {
++  const raw = typeof input === 'string' ? input : input.href;
++  if (
++    raw.length === 0 ||
++    UNSAFE_URL_CONTROL_OR_BACKSLASH.test(raw) ||
++    raw.includes('..') ||
++    ENCODED_TRAVERSAL_PATTERN.test(raw)
++  ) {
++    throw new TypeError(`Rejected unsafe Mermaid worker script URL: ${raw}`);
++  }
++
++  const origin = typeof window !== 'undefined' ? window.location.origin : '';
++  if (!origin || origin === 'null') {
++    throw new TypeError('Refusing Mermaid worker script URL without a valid same-origin context.');
++  }
++
++  let baseOriginUrl: URL;
++  let parsed: URL;
++  try {
++    baseOriginUrl = new URL(origin);
++    parsed = new URL(raw, origin);
++  } catch {
++    throw new TypeError(`Malformed Mermaid worker script URL: ${raw}`);
++  }
++
++  if (baseOriginUrl.protocol !== 'http:' && baseOriginUrl.protocol !== 'https:') {
++    throw new TypeError(`Unsupported origin protocol for Mermaid worker: ${baseOriginUrl.protocol}`);
++  }
++  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
++    throw new TypeError(`Disallowed Mermaid worker script URL scheme: ${parsed.protocol}`);
++  }
++  if (parsed.origin !== origin) {
++    throw new TypeError(`Cross-origin Mermaid worker script URL rejected: ${parsed.origin}`);
++  }
++  if (parsed.username !== '' || parsed.password !== '') {
++    throw new TypeError('Credentialed Mermaid worker script URL rejected.');
++  }
++  if (parsed.hash !== '') {
++    throw new TypeError('Fragment smuggling in Mermaid worker script URL rejected.');
++  }
++
++  const isDevWorker =
++    parsed.pathname === VITE_DEV_MERMAID_WORKER_PATH &&
++    (parsed.search === '' || parsed.search === VITE_DEV_MERMAID_WORKER_QUERY);
++  const isProdWorker =
++    VITE_PROD_MERMAID_WORKER_PATTERN.test(parsed.pathname) && parsed.search === '';
++  if (!isDevWorker && !isProdWorker) {
++    throw new TypeError(
++      `Non-Mermaid-worker script path or disallowed query rejected: ${parsed.pathname}${parsed.search}`,
++    );
++  }
++
++  return parsed.href;
++}
++
+ /**
+- * Ensures 'kanban-sanitizer' and 'dompurify' Trusted Types policies are registered.
+- * Feature-detects window.trustedTypes for safe execution across all environments.
++ * Ensures singleton 'kanban-sanitizer', 'kanban-worker', and (in test mode) 'dompurify'
++ * Trusted Types policies are registered without duplicate collisions.
+  */
+ export function ensureTrustedTypesPolicies(): TrustedTypesPoliciesResult {
+   if (typeof window === 'undefined' || !('trustedTypes' in window) || !window.trustedTypes) {
+     return {
+       hasTrustedTypes: false,
+       sanitizerPolicy: null,
++      workerPolicy: null,
+       dompurifyPolicy: null,
+     };
+   }
+ 
+-  const tt = window.trustedTypes as unknown as {
+-    createPolicy: (
+-      name: string,
+-      rules: { createHTML?: (s: string) => string },
+-    ) => TrustedTypePolicyLike;
+-  };
++  const tt = window.trustedTypes as unknown as TrustedTypePolicyFactoryLike;
++  if (typeof tt.createPolicy !== 'function') {
++    return {
++      hasTrustedTypes: false,
++      sanitizerPolicy: null,
++      workerPolicy: null,
++      dompurifyPolicy: null,
++    };
++  }
+ 
+-  if (!kanbanSanitizerPolicy) {
++  if (!sanitizerPolicyAttempted) {
++    sanitizerPolicyAttempted = true;
+     try {
+       kanbanSanitizerPolicy = tt.createPolicy('kanban-sanitizer', {
+-        createHTML: (html: string) =>
+-          DOMPurify.sanitize(html, { RETURN_TRUSTED_TYPE: false }),
+-      });
++        createHTML: sanitizeHtmlOrSvg,
++      }) as TrustedTypePolicyLike;
+     } catch {
+-      // Policy might already be registered in this browser context
++      kanbanSanitizerPolicy = null;
+     }
+   }
+ 
+-  if (!dompurifyPolicy) {
++  if (!workerPolicyAttempted) {
++    workerPolicyAttempted = true;
++    try {
++      kanbanWorkerPolicy = tt.createPolicy('kanban-worker', {
++        createScriptURL: (url: string): string => validateMermaidWorkerUrl(url),
++      }) as TrustedWorkerPolicyLike;
++    } catch {
++      kanbanWorkerPolicy = null;
++    }
++  }
++
++  if (!dompurifyPolicyAttempted) {
++    dompurifyPolicyAttempted = true;
+     try {
+       /* v8 ignore next */
+       if (import.meta.env.MODE === 'test') {
+         dompurifyPolicy = tt.createPolicy('dompurify', {
+-          createHTML: (html: string) =>
+-            DOMPurify.sanitize(html, { RETURN_TRUSTED_TYPE: false }),
+-        });
++          createHTML: sanitizeHtmlOrSvg,
++        }) as TrustedTypePolicyLike;
+       }
+     } catch {
+       // Policy might already be registered by DOMPurify
+@@ -67,6 +248,31 @@ export function ensureTrustedTypesPolicies(): TrustedTypesPoliciesResult {
+   return {
+     hasTrustedTypes: true,
+     sanitizerPolicy: kanbanSanitizerPolicy,
+-    dompurifyPolicy: dompurifyPolicy,
++    workerPolicy: kanbanWorkerPolicy,
++    dompurifyPolicy,
+   };
+ }
++
++/**
++ * Produces a DOMPurify-sanitized TrustedHTML (or string fallback when Trusted Types is absent).
++ */
++export function createSanitizedTrustedHtml(markup: string): string {
++  const { sanitizerPolicy } = ensureTrustedTypesPolicies();
++  if (sanitizerPolicy) {
++    return sanitizerPolicy.createHTML(markup);
++  }
++  return markup;
++}
++
++/**
++ * Validates and converts the static Mermaid worker bundle URL via the 'kanban-worker'
++ * Trusted Types policy (or validated same-origin URL string fallback when Trusted Types is absent).
++ */
++export function createMermaidWorkerScriptUrl(url: string | URL): string {
++  const validatedHref = validateMermaidWorkerUrl(url);
++  const { workerPolicy } = ensureTrustedTypesPolicies();
++  if (workerPolicy && typeof workerPolicy.createScriptURL === 'function') {
++    return workerPolicy.createScriptURL(validatedHref);
++  }
++  return validatedHref;
++}
+diff --git a/kanban/web/src/editor/media/__tests__/SEC_WEBUI_002.test.tsx b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_002.test.tsx
+index f56da7b6..00829555 100644
+--- a/kanban/web/src/editor/media/__tests__/SEC_WEBUI_002.test.tsx
++++ b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_002.test.tsx
+@@ -195,7 +195,10 @@ describe('SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening', () => {
+           noUrlApiRes.revoke();
+         }).not.toThrow();
+       }
+-      expect(toTrustedScriptUrl('/assets/worker.js')).toBe('/assets/worker.js');
++      expect(toTrustedScriptUrl('/assets/mermaid.worker-abc123.js')).toBe(
++        `${window.location.origin}/assets/mermaid.worker-abc123.js`,
++      );
++      expect(() => toTrustedScriptUrl('/assets/worker.js')).toThrow(TypeError);
+     } finally {
+       if (origCreateDesc) {
+         Object.defineProperty(URL, 'createObjectURL', origCreateDesc);
+diff --git a/kanban/web/src/editor/media/__tests__/SEC_WEBUI_005.test.tsx b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_005.test.tsx
+new file mode 100644
+index 00000000..95a7afd5
+--- /dev/null
++++ b/kanban/web/src/editor/media/__tests__/SEC_WEBUI_005.test.tsx
+@@ -0,0 +1,550 @@
++/**
++ * SEC-WEBUI-005 Security Regression & Boundary Suite (KAN-768, CWE-693).
++ * Covers:
++ * 1. Authorized Happy-Path Non-Regression (SVG + Mermaid + rich HTML paste w/ 2-step Cmd+Z undo in BOTH init orders under strict no-'allow-duplicates' Trusted Types)
++ * 2. Exploit / Bypass Closure ('kanban-sanitizer' has no createScriptURL and is DOMPurify-backed, never identity pass-through; 'kanban-worker' strictly allowlists static Mermaid worker URL and throws TypeError fail-closed; window.Worker is never monkey-patched)
++ * 3. Environment & Mode Compatibility Parity (Firefox/Safari fallback without window.trustedTypes, Vite dev vs hashed production asset URL, CSP directive parity)
++ * 4. Resource, Concurrency & Boundary Limits (idempotent singleton registration across repeated calls and worker respawns)
++ */
++
++import React from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, cleanup } from '@testing-library/react';
++import { EditorState, TextSelection } from 'prosemirror-state';
++import { EditorView } from 'prosemirror-view';
++import { history, undo } from 'prosemirror-history';
++import { editorSchema } from '../../schema';
++import { parseMarkdown } from '../../parseMarkdown';
++import { serializeMarkdown } from '../../serializeMarkdown';
++import { createSourceSlicePlugin } from '../../sourceSlicePlugin';
++import { autoConvertPastePlugin } from '../../clipboard/autoConvertPaste';
++import {
++  ensureTrustedTypesPolicies,
++  createMermaidWorkerScriptUrl,
++  _resetPolicyForTesting,
++} from '../../clipboard/trustedTypes';
++import { createSafeSvgBlobUrl, toTrustedScriptUrl } from '../safeSvg';
++import { MermaidWorkerClient, getMermaidWorkerUrl } from '../../mermaid/mermaidClient';
++import { SafeMarkdownPreview } from '../../../features/activity/SafeMarkdownPreview';
++import { PRODUCTION_CSP } from '../../../../e2e/support/csp';
++
++const ALLOWED_CSP_POLICIES = new Set(['kanban-sanitizer', 'kanban-worker', 'dompurify']);
++
++interface StrictTrustedTypesHarness {
++  readonly factory: {
++    createPolicy: (
++      name: string,
++      rules: {
++        createHTML?: (input: string) => string;
++        createScriptURL?: (input: string) => string;
++      },
++    ) => {
++      name: string;
++      createHTML?: (input: string) => string;
++      createScriptURL?: (input: string) => string;
++    };
++  };
++  readonly registrationCounts: Map<string, number>;
++  readonly policies: Map<
++    string,
++    {
++      name: string;
++      createHTML?: (input: string) => string;
++      createScriptURL?: (input: string) => string;
++    }
++  >;
++}
++
++/**
++ * Simulates strict Chromium CSP `trusted-types kanban-sanitizer kanban-worker dompurify`
++ * WITHOUT `'allow-duplicates'`: throws TypeError on unlisted or duplicate policy names,
++ * and wraps created values in branded TrustedHTML / TrustedScriptURL objects.
++ */
++function createStrictTrustedTypesHarness(): StrictTrustedTypesHarness {
++  const registrationCounts = new Map<string, number>();
++  const policies = new Map<
++    string,
++    {
++      name: string;
++      createHTML?: (input: string) => string;
++      createScriptURL?: (input: string) => string;
++    }
++  >();
++
++  const factory = {
++    createPolicy: (
++      name: string,
++      rules: {
++        createHTML?: (input: string) => string;
++        createScriptURL?: (input: string) => string;
++      },
++    ) => {
++      if (!ALLOWED_CSP_POLICIES.has(name)) {
++        throw new TypeError(`Refused to create TrustedTypePolicy '${name}': not in CSP allowlist`);
++      }
++      if (policies.has(name)) {
++        throw new TypeError(
++          `Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "${name}" already exists.`,
++        );
++      }
++      registrationCounts.set(name, (registrationCounts.get(name) ?? 0) + 1);
++
++      const policy: {
++        name: string;
++        createHTML?: (input: string) => string;
++        createScriptURL?: (input: string) => string;
++      } = { name };
++
++      if (typeof rules.createHTML === 'function') {
++        const htmlFn = rules.createHTML;
++        policy.createHTML = (input: string): string => {
++          const sanitized = htmlFn(input);
++          return ({
++            __trustedType: 'TrustedHTML',
++            toString: () => sanitized,
++            valueOf: () => sanitized,
++          }) as unknown as string;
++        };
++      }
++
++      if (typeof rules.createScriptURL === 'function') {
++        const scriptUrlFn = rules.createScriptURL;
++        policy.createScriptURL = (input: string): string => {
++          const validated = scriptUrlFn(input);
++          return ({
++            __trustedType: 'TrustedScriptURL',
++            toString: () => validated,
++            valueOf: () => validated,
++          }) as unknown as string;
++        };
++      }
++
++      policies.set(name, policy);
++      return policy;
++    },
++  };
++
++  return { factory, registrationCounts, policies };
++}
++
++class PolyfilledClipboardEvent extends Event {
++  clipboardData: DataTransfer;
++  constructor(
++    type: string,
++    init?: { clipboardData?: DataTransfer; bubbles?: boolean; cancelable?: boolean },
++  ) {
++    super(type, init);
++    this.clipboardData = init?.clipboardData ?? ({} as DataTransfer);
++  }
++}
++
++const SafeClipboardEvent =
++  typeof ClipboardEvent !== 'undefined' ? ClipboardEvent : PolyfilledClipboardEvent;
++
++function createMockDataTransfer(html: string, text: string): DataTransfer {
++  const store: Record<string, string> = {
++    'text/html': html,
++    'text/plain': text,
++  };
++  const emptyFiles = [] as unknown as FileList;
++  return {
++    getData: (format: string) => store[format] ?? '',
++    types: Object.keys(store),
++    files: emptyFiles,
++    items: {
++      length: 0,
++      add: () => undefined,
++      remove: () => undefined,
++      clear: () => undefined,
++    } as unknown as DataTransferItemList,
++    clearData: () => undefined,
++    setData: () => undefined,
++    dropEffect: 'none',
++    effectAllowed: 'none',
++  } as unknown as DataTransfer;
++}
++
++function runPasteAndTwoStepUndo(): {
++  convertedMd: string;
++  undo1Text: string;
++  undo2Text: string;
++} {
++  const container = document.createElement('div');
++  document.body.appendChild(container);
++
++  const { doc } = parseMarkdown('Initial line.');
++  const state = EditorState.create({
++    doc,
++    schema: editorSchema,
++    plugins: [history(), createSourceSlicePlugin(), autoConvertPastePlugin()],
++  });
++  const view = new EditorView(container, { state });
++  const endPos = view.state.doc.content.size - 1;
++  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, endPos)));
++
++  const dt = createMockDataTransfer(
++    '<h2>Architecture</h2><p><strong>Hardened</strong> flow</p>',
++    'Architecture Hardened flow',
++  );
++  const event = new SafeClipboardEvent('paste', {
++    clipboardData: dt,
++    bubbles: true,
++    cancelable: true,
++  });
++  let handled = false;
++  view.someProp('handlePaste', (fn) => {
++    handled = Boolean(fn(view, event, view.state.doc.slice(0, 0)));
++    return handled;
++  });
++  expect(handled).toBe(true);
++  const convertedMd = serializeMarkdown(view.state.doc, 'Initial line.');
++
++  // Step 1 Cmd+Z: revert Markdown conversion to clean visible plain text
++  undo(view.state, (tr) => {
++    view.dispatch(tr);
++  });
++  const undo1Text = view.state.doc.textContent;
++
++  // Step 2 Cmd+Z: revert plain text back to pre-paste state
++  undo(view.state, (tr) => {
++    view.dispatch(tr);
++  });
++  const undo2Text = view.state.doc.textContent;
++
++  view.destroy();
++  container.remove();
++  return { convertedMd, undo1Text, undo2Text };
++}
++
++describe('SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation', () => {
++  let originalTrustedTypesDesc: PropertyDescriptor | undefined;
++  let originalWorker: typeof Worker;
++
++  beforeEach(() => {
++    originalTrustedTypesDesc = Object.getOwnPropertyDescriptor(window, 'trustedTypes');
++    originalWorker = window.Worker;
++    _resetPolicyForTesting();
++  });
++
++  afterEach(() => {
++    cleanup();
++    _resetPolicyForTesting();
++    window.Worker = originalWorker;
++    globalThis.Worker = originalWorker;
++    if (originalTrustedTypesDesc) {
++      Object.defineProperty(window, 'trustedTypes', originalTrustedTypesDesc);
++    } else {
++      delete (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++    }
++    vi.restoreAllMocks();
++  });
++
++  describe('1. Authorized Happy-Path Non-Regression (Both Initialization Orders)', () => {
++    const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
++      <defs><linearGradient id="g"><stop offset="0%" stop-color="#2563eb"/></linearGradient></defs>
++      <rect width="120" height="60" fill="url(#g)"/>
++    </svg>`;
++
++    function installCapturingWorkerClass(): { spawnedUrls: unknown[]; NativeWorkerRef: typeof Worker } {
++      const spawnedUrls: unknown[] = [];
++      class CapturingWorker implements Worker {
++        public postMessage = vi.fn((msg: { requestId: string }) => {
++          queueMicrotask(() => {
++            this.onmessage?.({
++              data: {
++                requestId: msg.requestId,
++                ok: true,
++                svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="20"/></svg>',
++              },
++            } as MessageEvent);
++          });
++        });
++        public terminate = vi.fn();
++        public onmessage: ((event: MessageEvent) => void) | null = null;
++        public onerror: ((event: ErrorEvent) => void) | null = null;
++        public onmessageerror: ((event: MessageEvent) => void) | null = null;
++        public addEventListener = vi.fn();
++        public removeEventListener = vi.fn();
++        public dispatchEvent = vi.fn(() => true);
++        public constructor(url: string | URL) {
++          spawnedUrls.push(url);
++        }
++      }
++      const NativeWorkerRef = CapturingWorker as unknown as typeof Worker;
++      window.Worker = NativeWorkerRef;
++      globalThis.Worker = NativeWorkerRef;
++      return { spawnedUrls, NativeWorkerRef };
++    }
++
++    it('Order A: SVG + Mermaid render FIRST, then rich HTML paste + 2-step Cmd+Z undo under strict no-duplicates CSP', async () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++      const { spawnedUrls, NativeWorkerRef } = installCapturingWorkerClass();
++
++      // 1a. Render fenced SVG
++      const { container } = render(<SafeMarkdownPreview markdown={`\`\`\`svg\n${validSvg}\n\`\`\``} />);
++      expect(container.querySelector('img[src^="blob:"]')).not.toBeNull();
++
++      // 1b. Render Mermaid via defaultWorkerFactory
++      const client = new MermaidWorkerClient();
++      const mermaidRes = await client.render('graph TD\n  A --> B');
++      expect(mermaidRes.ok).toBe(true);
++      if (mermaidRes.ok) {
++        const blobRes = createSafeSvgBlobUrl(mermaidRes.svg);
++        expect(blobRes.ok).toBe(true);
++        if (blobRes.ok) blobRes.revoke();
++      }
++      expect(spawnedUrls).toHaveLength(1);
++      expect((spawnedUrls[0] as { __trustedType?: string }).__trustedType).toBe('TrustedScriptURL');
++      expect(String(spawnedUrls[0])).toBe(getMermaidWorkerUrl().href);
++      expect(window.Worker).toBe(NativeWorkerRef);
++      client.destroy();
++
++      // 2. Paste rich HTML + 2-step Cmd+Z undo
++      const { convertedMd, undo1Text, undo2Text } = runPasteAndTwoStepUndo();
++      expect(convertedMd).toContain('## Architecture');
++      expect(convertedMd).toContain('**Hardened** flow');
++      expect(undo1Text).toContain('Architecture');
++      expect(undo2Text).toBe('Initial line.');
++
++      expect(harness.registrationCounts.get('kanban-sanitizer')).toBe(1);
++      expect(harness.registrationCounts.get('kanban-worker')).toBe(1);
++    });
++
++    it('Order B: rich HTML paste + 2-step Cmd+Z undo FIRST, then SVG + Mermaid render under strict no-duplicates CSP', async () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++      const { spawnedUrls, NativeWorkerRef } = installCapturingWorkerClass();
++
++      // 1. Paste rich HTML + 2-step Cmd+Z undo FIRST
++      const { convertedMd, undo1Text, undo2Text } = runPasteAndTwoStepUndo();
++      expect(convertedMd).toContain('## Architecture');
++      expect(undo1Text).toContain('Architecture');
++      expect(undo2Text).toBe('Initial line.');
++
++      // 2a. Render fenced SVG SECOND
++      const { container } = render(<SafeMarkdownPreview markdown={`\`\`\`svg\n${validSvg}\n\`\`\``} />);
++      expect(container.querySelector('img[src^="blob:"]')).not.toBeNull();
++
++      // 2b. Render Mermaid SECOND
++      const client = new MermaidWorkerClient();
++      const mermaidRes = await client.render('graph LR\n  S --> T');
++      expect(mermaidRes.ok).toBe(true);
++      expect(spawnedUrls).toHaveLength(1);
++      expect((spawnedUrls[0] as { __trustedType?: string }).__trustedType).toBe('TrustedScriptURL');
++      expect(window.Worker).toBe(NativeWorkerRef);
++      client.destroy();
++
++      expect(harness.registrationCounts.get('kanban-sanitizer')).toBe(1);
++      expect(harness.registrationCounts.get('kanban-worker')).toBe(1);
++    });
++  });
++
++  describe('2. SEC-WEBUI-005 Exploit & Bypass Closure', () => {
++    it('kanban-sanitizer registers ONLY DOMPurify-backed createHTML (never createScriptURL, never identity pass-through)', () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++
++      const { sanitizerPolicy } = ensureTrustedTypesPolicies();
++      expect(sanitizerPolicy).not.toBeNull();
++      const rawPolicy = harness.policies.get('kanban-sanitizer');
++      expect(rawPolicy).toBeDefined();
++      expect(rawPolicy?.createScriptURL).toBeUndefined();
++      expect('createScriptURL' in (rawPolicy ?? {})).toBe(false);
++
++      const xssSvg = String(
++        sanitizerPolicy?.createHTML('<svg onload=alert(1)><rect width="10" height="10"/></svg>'),
++      );
++      expect(xssSvg).not.toContain('onload');
++      expect(xssSvg).not.toContain('alert(1)');
++      expect(xssSvg).toContain('<rect');
++
++      const xssImg = String(sanitizerPolicy?.createHTML('<img src=x onerror=alert(1)>'));
++      expect(xssImg).not.toContain('onerror');
++      expect(xssImg).not.toContain('alert(1)');
++    });
++
++    it('kanban-worker createScriptURL throws TypeError fail-closed on evil origins, blob:, data:, non-worker paths, and smuggling', () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++
++      const { workerPolicy } = ensureTrustedTypesPolicies();
++      expect(workerPolicy).not.toBeNull();
++      const rawWorkerPolicy = harness.policies.get('kanban-worker');
++      expect(rawWorkerPolicy?.createHTML).toBeUndefined();
++      expect('createHTML' in (rawWorkerPolicy ?? {})).toBe(false);
++
++      const maliciousUrls = [
++        'https://evil.example/w.js',
++        '//evil.example/assets/mermaid.worker-abc.js',
++        'blob:http://localhost:3000/550e8400-e29b-41d4-a716-446655440000',
++        'data:text/javascript,alert(1)',
++        'javascript:alert(1)',
++        '/api/v1/attachments/att_1234',
++        '/api/v1/attachments/mermaid.worker-abc.js',
++        '/assets/other.js',
++        '/assets/mermaid.worker-abc.js?token=leak',
++        '/assets/mermaid.worker-abc.js?worker_file&type=module',
++        '/src/editor/mermaid/mermaid.worker.ts?token=leak',
++        '/assets/mermaid.worker-abc.js#fragment',
++        '/assets/../other.js',
++        '/assets/%2e%2e/other.js',
++        '\\evil\\mermaid.worker-abc.js',
++        '',
++      ];
++
++      for (const bad of maliciousUrls) {
++        expect(() => workerPolicy?.createScriptURL(bad)).toThrow(TypeError);
++        expect(() => createMermaidWorkerScriptUrl(bad)).toThrow(TypeError);
++        expect(() => toTrustedScriptUrl(bad)).toThrow(TypeError);
++      }
++    });
++
++    it('window.Worker remains the untouched native constructor and is never monkey-patched', async () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++
++      class NativeWorkerSentinel implements Worker {
++        public postMessage = vi.fn();
++        public terminate = vi.fn();
++        public onmessage: ((event: MessageEvent) => void) | null = null;
++        public onerror: ((event: ErrorEvent) => void) | null = null;
++        public onmessageerror: ((event: MessageEvent) => void) | null = null;
++        public addEventListener = vi.fn();
++        public removeEventListener = vi.fn();
++        public dispatchEvent = vi.fn(() => true);
++      }
++
++      const untouched = NativeWorkerSentinel as unknown as typeof Worker;
++      window.Worker = untouched;
++      globalThis.Worker = untouched;
++
++      const client = new MermaidWorkerClient();
++      const renderPromise = client.render('graph TD\n  A --> B');
++      expect(window.Worker).toBe(untouched);
++      expect(globalThis.Worker).toBe(untouched);
++      client.destroy();
++      await renderPromise;
++      expect(window.Worker).toBe(untouched);
++    });
++  });
++
++  describe('3. Environment & Mode Compatibility Parity', () => {
++    it('supports browsers without window.trustedTypes (Firefox/Safari fallback) while keeping strict worker URL checks', () => {
++      delete (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++
++      const policies = ensureTrustedTypesPolicies();
++      expect(policies.hasTrustedTypes).toBe(false);
++      expect(policies.sanitizerPolicy).toBeNull();
++      expect(policies.workerPolicy).toBeNull();
++
++      const svgRes = createSafeSvgBlobUrl('<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>');
++      expect(svgRes.ok).toBe(true);
++      if (svgRes.ok) svgRes.revoke();
++
++      const { convertedMd } = runPasteAndTwoStepUndo();
++      expect(convertedMd).toContain('## Architecture');
++
++      expect(createMermaidWorkerScriptUrl('/src/editor/mermaid/mermaid.worker.ts')).toBe(
++        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++      );
++      expect(createMermaidWorkerScriptUrl('/assets/mermaid.worker-DpboCUmS.js')).toBe(
++        `${window.location.origin}/assets/mermaid.worker-DpboCUmS.js`,
++      );
++      expect(() => createMermaidWorkerScriptUrl('https://evil.example/w.js')).toThrow(TypeError);
++    });
++
++    it('accepts both Vite dev and production hashed Mermaid worker URLs and verifies CSP directive parity', () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++
++      const devUrl = createMermaidWorkerScriptUrl('/src/editor/mermaid/mermaid.worker.ts');
++      const prodUrl = createMermaidWorkerScriptUrl('/assets/mermaid.worker-DpboCUmS.js');
++      expect((devUrl as unknown as { toString: () => string }).toString()).toBe(
++        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++      );
++      expect((prodUrl as unknown as { toString: () => string }).toString()).toBe(
++        `${window.location.origin}/assets/mermaid.worker-DpboCUmS.js`,
++      );
++
++      expect(PRODUCTION_CSP).toContain('trusted-types kanban-sanitizer kanban-worker dompurify');
++      expect(PRODUCTION_CSP).not.toContain('allow-duplicates');
++    });
++  });
++
++  describe('4. Resource, Concurrency & Boundary Limits', () => {
++    it('repeated concurrent policy resolutions and worker respawns register each policy at most once', async () => {
++      const harness = createStrictTrustedTypesHarness();
++      Object.defineProperty(window, 'trustedTypes', {
++        configurable: true,
++        writable: true,
++        value: harness.factory,
++      });
++
++      class RespawnableFakeWorker implements Worker {
++        public postMessage = vi.fn((msg: { requestId: string }) => {
++          queueMicrotask(() => {
++            this.onmessage?.({
++              data: {
++                requestId: msg.requestId,
++                ok: true,
++                svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="5"/></svg>',
++              },
++            } as MessageEvent);
++          });
++        });
++        public terminate = vi.fn();
++        public onmessage: ((event: MessageEvent) => void) | null = null;
++        public onerror: ((event: ErrorEvent) => void) | null = null;
++        public onmessageerror: ((event: MessageEvent) => void) | null = null;
++        public addEventListener = vi.fn();
++        public removeEventListener = vi.fn();
++        public dispatchEvent = vi.fn(() => true);
++      }
++      window.Worker = RespawnableFakeWorker;
++      globalThis.Worker = RespawnableFakeWorker;
++
++      for (let i = 0; i < 10; i++) {
++        ensureTrustedTypesPolicies();
++      }
++
++      const svgRes = createSafeSvgBlobUrl(
++        '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>',
++      );
++      expect(svgRes.ok).toBe(true);
++      if (svgRes.ok) svgRes.revoke();
++
++      await Promise.all([
++        new MermaidWorkerClient().render('graph TD\n  A --> B'),
++        new MermaidWorkerClient().render('graph TD\n  B --> C'),
++      ]);
++
++      expect(harness.registrationCounts.get('kanban-sanitizer')).toBe(1);
++      expect(harness.registrationCounts.get('kanban-worker')).toBe(1);
++    });
++  });
++});
+diff --git a/kanban/web/src/editor/media/safeSvg.test.ts b/kanban/web/src/editor/media/safeSvg.test.ts
+index ed92c327..8e72f295 100644
+--- a/kanban/web/src/editor/media/safeSvg.test.ts
++++ b/kanban/web/src/editor/media/safeSvg.test.ts
+@@ -387,26 +387,35 @@ describe('safeSvg Sanitizer & DAG Guard', () => {
+       const resFallback = createSafeSvgBlobUrl('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>');
+       expect(resFallback.ok).toBe(true);
+ 
+-      // Test toTrustedScriptUrl with URL and string under policy and fallback
+-      expect(toTrustedScriptUrl('https://example.com/lib.js')).toBe('https://example.com/lib.js');
+-      expect(toTrustedScriptUrl(new URL('https://example.com/lib.js'))).toBe('https://example.com/lib.js');
++      // Test toTrustedScriptUrl with valid Mermaid worker URL and fail-closed rejection of arbitrary URLs
++      const expectedWorkerHref = `${window.location.origin}/assets/mermaid.worker-test.js`;
++      expect(toTrustedScriptUrl('/assets/mermaid.worker-test.js')).toBe(expectedWorkerHref);
++      expect(toTrustedScriptUrl(new URL('/src/editor/mermaid/mermaid.worker.ts', window.location.origin))).toBe(
++        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++      );
++      expect(() => toTrustedScriptUrl('https://example.com/lib.js')).toThrow(TypeError);
+     } finally {
+       (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
+       _resetPolicyForTesting();
+     }
+ 
+-    // Now test with policy that supports createScriptURL
++    // Now test with policy that supports createScriptURL on 'kanban-worker' and createHTML on 'kanban-sanitizer'
+     const policyWithScriptUrl = {
+-      createPolicy: vi.fn((_name: string, rules: { createHTML: (s: string) => string; createScriptURL?: ((u: string) => string) | undefined }) => ({
+-        createHTML: rules.createHTML,
++      createPolicy: vi.fn((_name: string, rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string }) => ({
++        createHTML: (s: string) => rules.createHTML?.(s) ?? s,
+         createScriptURL: (u: string) => rules.createScriptURL?.(u) ?? `trusted-url-${u}`,
+       })),
+     };
+     (window as unknown as { trustedTypes: unknown }).trustedTypes = policyWithScriptUrl;
+     _resetPolicyForTesting();
+     try {
+-      expect(toTrustedScriptUrl('https://example.com/script.js')).toBe('https://example.com/script.js');
+-      expect(toTrustedScriptUrl(new URL('https://example.com/worker.js'))).toBe('https://example.com/worker.js');
++      expect(toTrustedScriptUrl('/assets/mermaid.worker-abc123.js')).toBe(
++        `${window.location.origin}/assets/mermaid.worker-abc123.js`,
++      );
++      expect(toTrustedScriptUrl(new URL('/src/editor/mermaid/mermaid.worker.ts', window.location.origin))).toBe(
++        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
++      );
++      expect(() => toTrustedScriptUrl('https://example.com/script.js')).toThrow(TypeError);
+     } finally {
+       (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
+       _resetPolicyForTesting();
+diff --git a/kanban/web/src/editor/media/safeSvg.ts b/kanban/web/src/editor/media/safeSvg.ts
+index 2ae0d65d..5ebaafc5 100644
+--- a/kanban/web/src/editor/media/safeSvg.ts
++++ b/kanban/web/src/editor/media/safeSvg.ts
+@@ -4,49 +4,21 @@
+  * cycle/depth/expansion guard emitting sandboxed blob: URLs for <img>.
+  */
+ 
+-import DOMPurifyFactory from 'dompurify';
++import {
++  ALLOWED_SVG_TAGS,
++  FORBIDDEN_SVG_TAGS,
++  _resetPolicyForTesting,
++  createMermaidWorkerScriptUrl,
++  createSanitizedTrustedHtml,
++  getDomPurify,
++} from '../clipboard/trustedTypes';
++
++export { ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
+ 
+ export const MAX_CLIENT_SVG_BYTES = 2097152; // 2 MiB
+ export const MAX_SVG_USE_DEPTH = 4;
+ export const MAX_SVG_EXPANDED_NODES = 500;
+ 
+-export const ALLOWED_SVG_TAGS: readonly string[] = Object.freeze([
+-  'svg',
+-  'g',
+-  'path',
+-  'rect',
+-  'circle',
+-  'ellipse',
+-  'line',
+-  'polyline',
+-  'polygon',
+-  'text',
+-  'tspan',
+-  'defs',
+-  'linearGradient',
+-  'radialGradient',
+-  'stop',
+-  'clipPath',
+-  'marker',
+-  'use',
+-  'title',
+-  'desc',
+-]);
+-
+-export const FORBIDDEN_SVG_TAGS: readonly string[] = Object.freeze([
+-  'script',
+-  'foreignObject',
+-  'iframe',
+-  'image',
+-  'style',
+-  'animate',
+-  'animateTransform',
+-  'animateMotion',
+-  'set',
+-  'feImage',
+-  'filter',
+-]);
+-
+ export type SafeSvgErrorCode =
+   | 'SVG_TOO_LARGE'
+   | 'SVG_EMPTY'
+@@ -70,81 +42,10 @@ export interface SafeSvgFailure {
+ 
+ export type SafeSvgResult = SafeSvgSuccess | SafeSvgFailure;
+ 
+-interface TrustedHTMLInstance {
+-  readonly __brand?: unique symbol;
+-}
+-
+-interface TrustedScriptURLInstance {
+-  readonly __brand: unique symbol;
+-}
+-
+-interface TrustedTypePolicy {
+-  createHTML(input: string): TrustedHTMLInstance;
+-  createScriptURL?(input: string): TrustedScriptURLInstance;
+-}
+-
+-interface TrustedTypePolicyFactory {
+-  createPolicy(
+-    name: string,
+-    rules: {
+-      createHTML: (input: string) => string;
+-      createScriptURL?: ((input: string) => string) | undefined;
+-    },
+-  ): TrustedTypePolicy;
+-}
+-
+-interface WindowWithTrustedTypes extends Window {
+-  trustedTypes?: TrustedTypePolicyFactory | undefined;
+-}
+-
+-let cachedSanitizerPolicy: TrustedTypePolicy | null = null;
+-let policyResolutionAttempted = false;
+-
+-export function _resetPolicyForTesting(): void {
+-  cachedSanitizerPolicy = null;
+-  policyResolutionAttempted = false;
+-}
+-
+-function getSanitizerPolicy(): TrustedTypePolicy | null {
+-  if (policyResolutionAttempted) {
+-    return cachedSanitizerPolicy;
+-  }
+-  policyResolutionAttempted = true;
+-  if (typeof window !== 'undefined') {
+-    const win = window as WindowWithTrustedTypes;
+-    if (win.trustedTypes && typeof win.trustedTypes.createPolicy === 'function') {
+-      try {
+-        cachedSanitizerPolicy = win.trustedTypes.createPolicy('kanban-sanitizer', {
+-          createHTML: (html: string): string => html,
+-          createScriptURL: (url: string): string => url,
+-        });
+-      } catch {
+-        cachedSanitizerPolicy = null;
+-      }
+-    }
+-  }
+-  return cachedSanitizerPolicy;
+-}
+-
+ export function toTrustedScriptUrl(url: string | URL): string {
+-  const policy = getSanitizerPolicy();
+-  const urlStr = typeof url === 'string' ? url : url.href;
+-  if (policy && typeof policy.createScriptURL === 'function') {
+-    return policy.createScriptURL(urlStr) as unknown as string;
+-  }
+-  return urlStr;
++  return createMermaidWorkerScriptUrl(url);
+ }
+ 
+-function toTrustedHtml(markup: string): string {
+-  const policy = getSanitizerPolicy();
+-  if (policy) {
+-    return policy.createHTML(markup) as unknown as string;
+-  }
+-  return markup;
+-}
+-
+-const DOMPurify = DOMPurifyFactory(window);
+-
+ const HREF_PERMITTED_TAGS: ReadonlySet<string> = new Set([
+   'use',
+   'lineargradient',
+@@ -252,7 +153,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
+   }
+ 
+   const parser = new DOMParser();
+-  const rawDoc = parser.parseFromString(toTrustedHtml(xmlToValidate), 'image/svg+xml');
++  const rawDoc = parser.parseFromString(createSanitizedTrustedHtml(xmlToValidate), 'image/svg+xml');
+   const rawParserError = rawDoc.querySelector('parsererror');
+   if (rawParserError) {
+     return {
+@@ -282,7 +183,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
+   const preSanitizedSvg = preSerializer.serializeToString(rawDoc);
+ 
+   // 3. DOMPurify sanitize under strict SVG profile, retaining local <use>
+-  const sanitizedMarkup = DOMPurify.sanitize(preSanitizedSvg, {
++  const sanitizedMarkup = getDomPurify().sanitize(preSanitizedSvg, {
+     USE_PROFILES: { svg: true, svgFilters: false },
+     ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
+     FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
+@@ -306,7 +207,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
+   if (markupToParse.includes('xlink:') && !markupToParse.includes('xmlns:xlink')) {
+     markupToParse = markupToParse.replace(/<svg\b/i, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
+   }
+-  const doc = parser.parseFromString(toTrustedHtml(markupToParse), 'image/svg+xml');
++  const doc = parser.parseFromString(createSanitizedTrustedHtml(markupToParse), 'image/svg+xml');
+ 
+   const parserError = doc.querySelector('parsererror');
+   if (parserError) {
+diff --git a/kanban/web/src/editor/mermaid/mermaidClient.test.ts b/kanban/web/src/editor/mermaid/mermaidClient.test.ts
+index 9cb59028..ca9d844f 100644
+--- a/kanban/web/src/editor/mermaid/mermaidClient.test.ts
++++ b/kanban/web/src/editor/mermaid/mermaidClient.test.ts
+@@ -6,9 +6,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ import {
+   MermaidWorkerClient,
+   MAX_MERMAID_CACHE_ENTRIES,
+-  _resetWorkerWrapperForTesting,
+-  _installTrustedWorkerWrapperForTesting,
++  getMermaidWorkerUrl,
+ } from './mermaidClient';
++import { _resetPolicyForTesting } from '../clipboard/trustedTypes';
+ 
+ class FakeWorker implements Worker {
+   public postMessage = vi.fn();
+@@ -395,56 +395,60 @@ describe('MermaidWorkerClient', () => {
+     }
+   });
+ 
+-  it('instantiates default client and default worker factory safely', async () => {
++  it('instantiates default client and default worker factory safely without monkey-patching window.Worker', async () => {
++    _resetPolicyForTesting();
+     const originalWorker = global.Worker;
++    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++    const capturedArgs: { url: unknown; options: unknown }[] = [];
++
++    class CapturingWorker extends FakeWorker {
++      public constructor(url: string | URL, options?: WorkerOptions) {
++        super();
++        capturedArgs.push({ url, options });
++      }
++    }
++
++    const strictTrustedTypes = {
++      createPolicy: vi.fn(
++        (name: string, rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string }) => ({
++          name,
++          createHTML: rules.createHTML,
++          createScriptURL: (u: string) => ({
++            __brand: 'TrustedScriptURL',
++            toString: () => rules.createScriptURL?.(u) ?? u,
++          }),
++        }),
++      ),
++    };
++
+     try {
+-      global.Worker = FakeWorker;
++      (window as unknown as { trustedTypes: unknown }).trustedTypes = strictTrustedTypes;
++      global.Worker = CapturingWorker;
+       const client = new MermaidWorkerClient();
+       expect(client.getCacheSize()).toBe(0);
+       const p = client.render('graph TD\n  A --> B');
++      // window.Worker must remain untouched (no global monkey-patch)
++      expect(global.Worker).toBe(CapturingWorker);
++      expect(window.Worker).toBe(CapturingWorker);
++      expect(capturedArgs).toHaveLength(1);
++      expect(String(capturedArgs[0]?.url)).toBe(getMermaidWorkerUrl().href);
++      expect(capturedArgs[0]?.options).toEqual({ type: 'module' });
+       client.destroy();
+       await p;
+     } finally {
+       global.Worker = originalWorker;
+-    }
+-  });
+-
+-  it('installs trusted worker wrapper when trustedTypes is available', () => {
+-    _resetWorkerWrapperForTesting();
+-    const origWorker = window.Worker;
+-    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
+-
+-    try {
+-      (window as unknown as { trustedTypes?: unknown }).trustedTypes = {};
+-      window.Worker = FakeWorker;
+-
+-      _installTrustedWorkerWrapperForTesting();
+-      expect(window.Worker).not.toBe(FakeWorker);
+-
+-      // Subsequent call does nothing
+-      _installTrustedWorkerWrapperForTesting();
+-
+-      // Test patched constructor creates worker
+-      const constructed = new window.Worker('http://localhost/worker.js');
+-      expect(constructed).toBeDefined();
+-    } finally {
+-      window.Worker = origWorker;
+       (window as unknown as { trustedTypes?: unknown }).trustedTypes = origTrustedTypes;
+-      _resetWorkerWrapperForTesting();
++      _resetPolicyForTesting();
+     }
+   });
+ 
+-  it('skips worker wrapper when trustedTypes is absent', () => {
+-    _resetWorkerWrapperForTesting();
+-    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++  it('resolves static Mermaid worker URL when import.meta.url is http(s) vs file://', () => {
++    const url = getMermaidWorkerUrl();
++    expect(url.pathname).toBe('/src/editor/mermaid/mermaid.worker.ts');
++    expect(url.origin).toBe(window.location.origin);
+ 
+-    try {
+-      delete (window as unknown as { trustedTypes?: unknown }).trustedTypes;
+-      _installTrustedWorkerWrapperForTesting();
+-      expect(_resetWorkerWrapperForTesting).toBeDefined();
+-    } finally {
+-      (window as unknown as { trustedTypes?: unknown }).trustedTypes = origTrustedTypes;
+-      _resetWorkerWrapperForTesting();
+-    }
++    const fromFile = getMermaidWorkerUrl(new URL('file:///workspace/src/editor/mermaid/mermaid.worker.ts'));
++    expect(fromFile.pathname).toBe('/src/editor/mermaid/mermaid.worker.ts');
++    expect(fromFile.origin).toBe(window.location.origin);
+   });
+ });
+diff --git a/kanban/web/src/editor/mermaid/mermaidClient.ts b/kanban/web/src/editor/mermaid/mermaidClient.ts
+index 18b72d92..a65ba547 100644
+--- a/kanban/web/src/editor/mermaid/mermaidClient.ts
++++ b/kanban/web/src/editor/mermaid/mermaidClient.ts
+@@ -14,48 +14,13 @@ import {
+   getMermaidThemeKey,
+   type MermaidThemeTokens,
+ } from './mermaidTheme';
+-import { toTrustedScriptUrl } from '../media/safeSvg';
++import { createMermaidWorkerScriptUrl } from '../clipboard/trustedTypes';
++import mermaidWorkerUrl from './mermaid.worker.ts?worker&url';
+ import type {
+   MermaidWorkerRequest,
+   MermaidWorkerResponse,
+ } from './mermaid.worker';
+ 
+-let isWorkerWrapperInstalled = false;
+-
+-export function _resetWorkerWrapperForTesting(): void {
+-  isWorkerWrapperInstalled = false;
+-}
+-
+-export function _installTrustedWorkerWrapperForTesting(): void {
+-  installTrustedWorkerWrapper();
+-}
+-
+-function installTrustedWorkerWrapper(): void {
+-  if (isWorkerWrapperInstalled || typeof window === 'undefined') {
+-    return;
+-  }
+-  const win = window as unknown as { trustedTypes?: unknown; Worker?: typeof Worker };
+-  if (!win.trustedTypes || typeof win.Worker === 'undefined') {
+-    return;
+-  }
+-  const OriginalWorker = win.Worker;
+-  const PatchedWorker = function (
+-    this: Worker,
+-    scriptURL: string | URL,
+-    options?: WorkerOptions,
+-  ): Worker {
+-    const trusted = toTrustedScriptUrl(scriptURL);
+-    return new OriginalWorker(trusted, {
+-      ...options,
+-      type: 'module',
+-    });
+-  } as unknown as typeof Worker;
+-
+-  PatchedWorker.prototype = OriginalWorker.prototype;
+-  win.Worker = PatchedWorker;
+-  isWorkerWrapperInstalled = true;
+-}
+-
+ export const MAX_MERMAID_CACHE_ENTRIES = 64;
+ 
+ export interface MermaidClientSuccess {
+@@ -80,9 +45,26 @@ interface PendingJob {
+ 
+ export type WorkerFactory = () => Worker;
+ 
++/**
++ * Resolves the static same-origin Mermaid worker bundle URL across Vite build,
++ * Vite dev server, and Vitest/jsdom environments.
++ */
++export function getMermaidWorkerUrl(overrideUrl?: string | URL): URL {
++  const origin =
++    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
++      ? window.location.origin
++      : 'http://localhost';
++  const raw = overrideUrl ?? mermaidWorkerUrl;
++  const rawUrl = raw instanceof URL ? raw : new URL(raw, origin);
++  if (rawUrl.protocol === 'file:') {
++    return new URL('/src/editor/mermaid/mermaid.worker.ts', origin);
++  }
++  return rawUrl;
++}
++
+ function defaultWorkerFactory(): Worker {
+-  installTrustedWorkerWrapper();
+-  return new Worker(new URL('./mermaid.worker.ts', import.meta.url), {
++  const trustedUrl = createMermaidWorkerScriptUrl(getMermaidWorkerUrl());
++  return new Worker(trustedUrl, {
+     type: 'module',
+   });
+ }

@@ -4,48 +4,20 @@
  * cycle/depth/expansion guard emitting sandboxed blob: URLs for <img>.
  */
 
-import DOMPurifyFactory from 'dompurify';
+import {
+  ALLOWED_SVG_TAGS,
+  FORBIDDEN_SVG_TAGS,
+  _resetPolicyForTesting,
+  createMermaidWorkerScriptUrl,
+  createSanitizedTrustedHtml,
+  getDomPurify,
+} from '../clipboard/trustedTypes';
+
+export { ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
 
 export const MAX_CLIENT_SVG_BYTES = 2097152; // 2 MiB
 export const MAX_SVG_USE_DEPTH = 4;
 export const MAX_SVG_EXPANDED_NODES = 500;
-
-export const ALLOWED_SVG_TAGS: readonly string[] = Object.freeze([
-  'svg',
-  'g',
-  'path',
-  'rect',
-  'circle',
-  'ellipse',
-  'line',
-  'polyline',
-  'polygon',
-  'text',
-  'tspan',
-  'defs',
-  'linearGradient',
-  'radialGradient',
-  'stop',
-  'clipPath',
-  'marker',
-  'use',
-  'title',
-  'desc',
-]);
-
-export const FORBIDDEN_SVG_TAGS: readonly string[] = Object.freeze([
-  'script',
-  'foreignObject',
-  'iframe',
-  'image',
-  'style',
-  'animate',
-  'animateTransform',
-  'animateMotion',
-  'set',
-  'feImage',
-  'filter',
-]);
 
 export type SafeSvgErrorCode =
   | 'SVG_TOO_LARGE'
@@ -70,80 +42,9 @@ export interface SafeSvgFailure {
 
 export type SafeSvgResult = SafeSvgSuccess | SafeSvgFailure;
 
-interface TrustedHTMLInstance {
-  readonly __brand?: unique symbol;
-}
-
-interface TrustedScriptURLInstance {
-  readonly __brand: unique symbol;
-}
-
-interface TrustedTypePolicy {
-  createHTML(input: string): TrustedHTMLInstance;
-  createScriptURL?(input: string): TrustedScriptURLInstance;
-}
-
-interface TrustedTypePolicyFactory {
-  createPolicy(
-    name: string,
-    rules: {
-      createHTML: (input: string) => string;
-      createScriptURL?: ((input: string) => string) | undefined;
-    },
-  ): TrustedTypePolicy;
-}
-
-interface WindowWithTrustedTypes extends Window {
-  trustedTypes?: TrustedTypePolicyFactory | undefined;
-}
-
-let cachedSanitizerPolicy: TrustedTypePolicy | null = null;
-let policyResolutionAttempted = false;
-
-export function _resetPolicyForTesting(): void {
-  cachedSanitizerPolicy = null;
-  policyResolutionAttempted = false;
-}
-
-function getSanitizerPolicy(): TrustedTypePolicy | null {
-  if (policyResolutionAttempted) {
-    return cachedSanitizerPolicy;
-  }
-  policyResolutionAttempted = true;
-  if (typeof window !== 'undefined') {
-    const win = window as WindowWithTrustedTypes;
-    if (win.trustedTypes && typeof win.trustedTypes.createPolicy === 'function') {
-      try {
-        cachedSanitizerPolicy = win.trustedTypes.createPolicy('kanban-sanitizer', {
-          createHTML: (html: string): string => html,
-          createScriptURL: (url: string): string => url,
-        });
-      } catch {
-        cachedSanitizerPolicy = null;
-      }
-    }
-  }
-  return cachedSanitizerPolicy;
-}
-
 export function toTrustedScriptUrl(url: string | URL): string {
-  const policy = getSanitizerPolicy();
-  const urlStr = typeof url === 'string' ? url : url.href;
-  if (policy && typeof policy.createScriptURL === 'function') {
-    return policy.createScriptURL(urlStr) as unknown as string;
-  }
-  return urlStr;
+  return createMermaidWorkerScriptUrl(url);
 }
-
-function toTrustedHtml(markup: string): string {
-  const policy = getSanitizerPolicy();
-  if (policy) {
-    return policy.createHTML(markup) as unknown as string;
-  }
-  return markup;
-}
-
-const DOMPurify = DOMPurifyFactory(window);
 
 const HREF_PERMITTED_TAGS: ReadonlySet<string> = new Set([
   'use',
@@ -252,7 +153,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
   }
 
   const parser = new DOMParser();
-  const rawDoc = parser.parseFromString(toTrustedHtml(xmlToValidate), 'image/svg+xml');
+  const rawDoc = parser.parseFromString(createSanitizedTrustedHtml(xmlToValidate), 'image/svg+xml');
   const rawParserError = rawDoc.querySelector('parsererror');
   if (rawParserError) {
     return {
@@ -282,7 +183,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
   const preSanitizedSvg = preSerializer.serializeToString(rawDoc);
 
   // 3. DOMPurify sanitize under strict SVG profile, retaining local <use>
-  const sanitizedMarkup = DOMPurify.sanitize(preSanitizedSvg, {
+  const sanitizedMarkup = getDomPurify().sanitize(preSanitizedSvg, {
     USE_PROFILES: { svg: true, svgFilters: false },
     ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
     FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
@@ -306,7 +207,7 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
   if (markupToParse.includes('xlink:') && !markupToParse.includes('xmlns:xlink')) {
     markupToParse = markupToParse.replace(/<svg\b/i, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
   }
-  const doc = parser.parseFromString(toTrustedHtml(markupToParse), 'image/svg+xml');
+  const doc = parser.parseFromString(createSanitizedTrustedHtml(markupToParse), 'image/svg+xml');
 
   const parserError = doc.querySelector('parsererror');
   if (parserError) {

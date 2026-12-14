@@ -387,26 +387,35 @@ describe('safeSvg Sanitizer & DAG Guard', () => {
       const resFallback = createSafeSvgBlobUrl('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>');
       expect(resFallback.ok).toBe(true);
 
-      // Test toTrustedScriptUrl with URL and string under policy and fallback
-      expect(toTrustedScriptUrl('https://example.com/lib.js')).toBe('https://example.com/lib.js');
-      expect(toTrustedScriptUrl(new URL('https://example.com/lib.js'))).toBe('https://example.com/lib.js');
+      // Test toTrustedScriptUrl with valid Mermaid worker URL and fail-closed rejection of arbitrary URLs
+      const expectedWorkerHref = `${window.location.origin}/assets/mermaid.worker-test.js`;
+      expect(toTrustedScriptUrl('/assets/mermaid.worker-test.js')).toBe(expectedWorkerHref);
+      expect(toTrustedScriptUrl(new URL('/src/editor/mermaid/mermaid.worker.ts', window.location.origin))).toBe(
+        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
+      );
+      expect(() => toTrustedScriptUrl('https://example.com/lib.js')).toThrow(TypeError);
     } finally {
       (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
       _resetPolicyForTesting();
     }
 
-    // Now test with policy that supports createScriptURL
+    // Now test with policy that supports createScriptURL on 'kanban-worker' and createHTML on 'kanban-sanitizer'
     const policyWithScriptUrl = {
-      createPolicy: vi.fn((_name: string, rules: { createHTML: (s: string) => string; createScriptURL?: ((u: string) => string) | undefined }) => ({
-        createHTML: rules.createHTML,
+      createPolicy: vi.fn((_name: string, rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string }) => ({
+        createHTML: (s: string) => rules.createHTML?.(s) ?? s,
         createScriptURL: (u: string) => rules.createScriptURL?.(u) ?? `trusted-url-${u}`,
       })),
     };
     (window as unknown as { trustedTypes: unknown }).trustedTypes = policyWithScriptUrl;
     _resetPolicyForTesting();
     try {
-      expect(toTrustedScriptUrl('https://example.com/script.js')).toBe('https://example.com/script.js');
-      expect(toTrustedScriptUrl(new URL('https://example.com/worker.js'))).toBe('https://example.com/worker.js');
+      expect(toTrustedScriptUrl('/assets/mermaid.worker-abc123.js')).toBe(
+        `${window.location.origin}/assets/mermaid.worker-abc123.js`,
+      );
+      expect(toTrustedScriptUrl(new URL('/src/editor/mermaid/mermaid.worker.ts', window.location.origin))).toBe(
+        `${window.location.origin}/src/editor/mermaid/mermaid.worker.ts`,
+      );
+      expect(() => toTrustedScriptUrl('https://example.com/script.js')).toThrow(TypeError);
     } finally {
       (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
       _resetPolicyForTesting();
