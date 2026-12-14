@@ -19,7 +19,7 @@ index dd58fd27..ade30762 100644
      "totp_at",
      "verify_totp",
 diff --git a/kanban/auth/mfa/policy.py b/kanban/auth/mfa/policy.py
-index 95923a2c..ec3e5876 100644
+index 95923a2c..2e80de89 100644
 --- a/kanban/auth/mfa/policy.py
 +++ b/kanban/auth/mfa/policy.py
 @@ -19,6 +19,8 @@ from kanban.api.problems import ProblemException
@@ -39,7 +39,7 @@ index 95923a2c..ec3e5876 100644
      "require_admin_aal2",
      "require_server_admin_aal2",
      "require_workspace_or_server_admin_aal2",
-@@ -237,6 +240,122 @@ def require_aal2(
+@@ -237,6 +240,130 @@ def require_aal2(
      return _RequireAal2(max_age_seconds=max_age_seconds, verification_only=verification_only)
  
  
@@ -47,38 +47,40 @@ index 95923a2c..ec3e5876 100644
 +    caller: PrincipalContext,
 +    *,
 +    max_age_seconds: int,
++    allow_missing_verified_at: bool = False,
 +) -> None:
 +    """Validate non-session AAL2 verification and expiry timestamps."""
++    now = datetime.now(UTC)
 +    verified_at = caller.aal2_verified_at
 +    if verified_at is None:
-+        raise ProblemException(
-+            code="AAL2_STALE",
-+            status=403,
-+            title="AAL2 Session Stale",
-+            detail=(
-+                "AAL2 verification timestamp is missing or stale. "
-+                "Your 15-minute Admin 2FA security window "
-+                "(Authenticator Assurance Level 2) requires re-verification "
-+                "with your Passkey or Authenticator app (TOTP) to continue."
-+            ),
-+        )
-+
-+    now = datetime.now(UTC)
-+    if verified_at.tzinfo is None:
-+        verified_at = verified_at.replace(tzinfo=UTC)
-+    age_seconds = (now - verified_at).total_seconds()
-+    if age_seconds > max_age_seconds:
-+        raise ProblemException(
-+            code="AAL2_STALE",
-+            status=403,
-+            title="AAL2 Session Stale",
-+            detail=(
-+                f"AAL2 verification is stale ({int(age_seconds)}s > {max_age_seconds}s). "
-+                "Your 15-minute Admin 2FA security window "
-+                "(Authenticator Assurance Level 2) has expired; please re-verify "
-+                "with your Passkey or Authenticator app (TOTP) to continue."
-+            ),
-+        )
++        if not allow_missing_verified_at:
++            raise ProblemException(
++                code="AAL2_STALE",
++                status=403,
++                title="AAL2 Session Stale",
++                detail=(
++                    "AAL2 verification timestamp is missing or stale. "
++                    "Your 15-minute Admin 2FA security window "
++                    "(Authenticator Assurance Level 2) requires re-verification "
++                    "with your Passkey or Authenticator app (TOTP) to continue."
++                ),
++            )
++    else:
++        if verified_at.tzinfo is None:
++            verified_at = verified_at.replace(tzinfo=UTC)
++        age_seconds = (now - verified_at).total_seconds()
++        if age_seconds > max_age_seconds:
++            raise ProblemException(
++                code="AAL2_STALE",
++                status=403,
++                title="AAL2 Session Stale",
++                detail=(
++                    f"AAL2 verification is stale ({int(age_seconds)}s > {max_age_seconds}s). "
++                    "Your 15-minute Admin 2FA security window "
++                    "(Authenticator Assurance Level 2) has expired; please re-verify "
++                    "with your Passkey or Authenticator app (TOTP) to continue."
++                ),
++            )
 +
 +    if caller.aal2_expires_at is not None:
 +        expires_at = caller.aal2_expires_at
@@ -110,6 +112,7 @@ index 95923a2c..ec3e5876 100644
 +    ``require_aal2`` for service helpers that hold an RLS ``AsyncSession`` and
 +    ``PrincipalContext`` without a FastAPI ``Request``.
 +    """
++    is_verified_admin_credential = False
 +    if caller.is_mcp_credential or caller.credential_boundary is not None:
 +        boundary = caller.credential_boundary
 +        if (
@@ -123,6 +126,7 @@ index 95923a2c..ec3e5876 100644
 +                title="AAL2 Authentication Required",
 +                detail=aal2_required_detail,
 +            )
++        is_verified_admin_credential = True
 +
 +    if caller.aal_level < AAL2_LEVEL:
 +        raise ProblemException(
@@ -156,17 +160,21 @@ index 95923a2c..ec3e5876 100644
 +            )
 +        return
 +
-+    _validate_aal2_timestamps(caller, max_age_seconds=max_age_seconds)
++    _validate_aal2_timestamps(
++        caller,
++        max_age_seconds=max_age_seconds,
++        allow_missing_verified_at=is_verified_admin_credential,
++    )
 +
 +
  async def require_admin_aal2(  # noqa: C901, PLR0912
      request: Request,
      principal: Annotated[PrincipalContext, Depends(get_principal)],
 diff --git a/kanban/services/issue_archive.py b/kanban/services/issue_archive.py
-index 1e447aa1..96e5a8d6 100644
+index 1e447aa1..c6d8a31e 100644
 --- a/kanban/services/issue_archive.py
 +++ b/kanban/services/issue_archive.py
-@@ -6,7 +6,7 @@ import logging
+@@ -6,11 +6,12 @@ import logging
  from datetime import UTC, datetime
  from typing import TYPE_CHECKING, Final
  
@@ -175,7 +183,45 @@ index 1e447aa1..96e5a8d6 100644
  
  from database.models import Issue as IssueModel
  from database.models import ObjectRecord, Project, WorkflowState
-@@ -145,10 +145,12 @@ async def unarchive_issue(  # noqa: PLR0913
+ from kanban.api.problems import ProblemException, not_found
++from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
+ from kanban.issues.lease_service import validate_caller_lease_and_fencing
+ from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+@@ -28,6 +29,32 @@ logger = logging.getLogger(__name__)
+ 
+ ARCHIVE_TERMINAL_GROUPS: Final[frozenset[str]] = frozenset({"completed", "cancelled"})
+ ARCHIVE_NOT_ALLOWED_DETAIL: Final[str] = "Only completed or canceled work items can be archived"
++MAX_UNARCHIVE_REASON_LEN: Final[int] = 500
++
++
++def _normalize_unarchive_reason(reason: str | None) -> str | None:
++    """Normalize optional unarchive reason via plain-text guard and enforce 500-char cap."""
++    if reason is None:
++        return None
++    try:
++        clean_reason = normalize_plain_text(reason).strip()
++    except (ContentNormalizeError, UnicodeEncodeError) as exc:
++        raise ProblemException(
++            code="INVALID_CONTENT",
++            status=422,
++            title="Invalid Content",
++            detail="Unarchive reason contains invalid characters or exceeds size limit",
++            field="reason",
++        ) from exc
++    if len(clean_reason) > MAX_UNARCHIVE_REASON_LEN:
++        raise ProblemException(
++            code="REASON_TOO_LONG",
++            status=422,
++            title="Unprocessable Entity",
++            detail=f"Reason must not exceed {MAX_UNARCHIVE_REASON_LEN} characters",
++            field="reason",
++        )
++    return clean_reason or None
+ 
+ 
+ async def archive_issue(
+@@ -145,10 +172,12 @@ async def unarchive_issue(  # noqa: PLR0913
  
      Enforces:
      1. Issue resolution through RLS (404 on non-existent, cross-workspace, deleted, unreadable).
@@ -192,7 +238,7 @@ index 1e447aa1..96e5a8d6 100644
      """
      issue = await resolve_issue_ref(session, caller, issue_ref)
      await require_capability(session, caller, issue.id, Capability.EDIT)
-@@ -160,6 +162,28 @@ async def unarchive_issue(  # noqa: PLR0913
+@@ -160,7 +189,30 @@ async def unarchive_issue(  # noqa: PLR0913
          project_id=issue.project_id,
          object_readable=True,
      )
@@ -219,29 +265,37 @@ index 1e447aa1..96e5a8d6 100644
 +                ),
 +            )
      await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
++    clean_reason = _normalize_unarchive_reason(reason)
  
      obj = await session.get(ObjectRecord, issue.id)
-@@ -177,7 +201,7 @@ async def unarchive_issue(  # noqa: PLR0913
+     if obj is None or obj.archived_at is None:
+@@ -175,9 +227,9 @@ async def unarchive_issue(  # noqa: PLR0913
+     await session.flush()
+ 
      payload: dict[str, JSONValue] = {}
-     if reason is not None:
-         payload["reason"] = reason
+-    if reason is not None:
+-        payload["reason"] = reason
 -    if admin_override:
++    if clean_reason is not None:
++        payload["reason"] = clean_reason
 +    if admin_override and has_admin_role:
          payload["admin_override"] = True
  
      await record_activity(
 diff --git a/kanban/services/issue_move.py b/kanban/services/issue_move.py
-index 84df8d56..8378faec 100644
+index 84df8d56..edfbd617 100644
 --- a/kanban/services/issue_move.py
 +++ b/kanban/services/issue_move.py
-@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
+@@ -10,7 +10,8 @@ from sqlalchemy import func, select, text
  from database.models import Issue, ObjectRecord, Project, WorkflowState
  from kanban.api.problems import ProblemException
  from kanban.api.v1.schemas.issue_move import IssueMoveRequest, IssueMoveResponse, WipWarning
+-from kanban.content.normalize import normalize_plain_text
 +from kanban.auth.mfa.policy import require_aal2_freshness
- from kanban.content.normalize import normalize_plain_text
++from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
  from kanban.issues.lease_service import resolve_fencing_token, validate_caller_lease_and_fencing
  from kanban.security.granular_permissions import GranularPermission, require_permissions
+ from kanban.security.permissions import Capability, require_capability
 @@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
  MIN_OVERRIDE_REASON_LEN: Final[int] = 10
  _HTTP_ACCEPTED: Final[int] = 202
@@ -250,7 +304,7 @@ index 84df8d56..8378faec 100644
  
  
  async def _verify_move_permissions(  # noqa: PLR0913
-@@ -232,13 +232,11 @@ async def _enforce_wip_limits(
+@@ -232,16 +232,23 @@ async def _enforce_wip_limits(
                  },
              )
  
@@ -268,19 +322,34 @@ index 84df8d56..8378faec 100644
 +        )
  
          raw_reason = req.wip_override_reason or ""
-         clean_reason = normalize_plain_text(raw_reason).strip()
+-        clean_reason = normalize_plain_text(raw_reason).strip()
++        try:
++            clean_reason = normalize_plain_text(raw_reason).strip()
++        except (ContentNormalizeError, UnicodeEncodeError) as exc:
++            raise ProblemException(
++                status=422,
++                code="INVALID_CONTENT",
++                title="Invalid Content",
++                detail="Override reason contains invalid characters or exceeds size limit",
++                field="wip_override_reason",
++            ) from exc
+         if (
+             len(clean_reason) < MIN_OVERRIDE_REASON_LEN
+             or len(clean_reason) > MAX_OVERRIDE_REASON_LEN
 diff --git a/kanban/services/issue_provenance.py b/kanban/services/issue_provenance.py
-index 847a7954..11b933a5 100644
+index 847a7954..768733ee 100644
 --- a/kanban/services/issue_provenance.py
 +++ b/kanban/services/issue_provenance.py
-@@ -19,6 +19,7 @@ from kanban.api.v1.schemas.issue_provenance import (
+@@ -19,7 +19,8 @@ from kanban.api.v1.schemas.issue_provenance import (
      IssueProvenance,
      RedactedCreatorSummary,
  )
+-from kanban.content.normalize import normalize_plain_text
 +from kanban.auth.mfa.policy import require_aal2_freshness
- from kanban.content.normalize import normalize_plain_text
++from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
  from kanban.services.activity import ActivityEventType
  from kanban.services.issue_keys import resolve_issue_ref
+ 
 @@ -32,7 +33,6 @@ if TYPE_CHECKING:
  
  MIN_REASON_LEN: Final = 10
@@ -289,7 +358,7 @@ index 847a7954..11b933a5 100644
  
  
  async def resolve_creator_summary(
-@@ -129,13 +129,11 @@ async def _verify_admin_override_auth(
+@@ -129,19 +129,26 @@ async def _verify_admin_override_auth(
              detail="Caller lacks PROJECT_ADMIN or SERVER_ADMIN role",
          )
  
@@ -308,6 +377,22 @@ index 847a7954..11b933a5 100644
  
  
  def _validate_override_reason(raw_reason: str | None) -> str:
+     """Validate that reason is plain text and between MIN_REASON_LEN and MAX_REASON_LEN."""
+     reason_str = raw_reason or ""
+-    clean_reason = normalize_plain_text(reason_str).strip()
++    try:
++        clean_reason = normalize_plain_text(reason_str).strip()
++    except (ContentNormalizeError, UnicodeEncodeError) as exc:
++        raise ProblemException(
++            status=422,
++            code="INVALID_CONTENT",
++            title="Invalid Content",
++            detail="Reason contains invalid characters or exceeds size limit",
++            field="reason",
++        ) from exc
+     if len(clean_reason) < MIN_REASON_LEN or len(clean_reason) > MAX_REASON_LEN:
+         raise ProblemException(
+             status=422,
 diff --git a/kanban/tests/api/test_issue_provenance.py b/kanban/tests/api/test_issue_provenance.py
 index 2b2f3998..2544d281 100644
 --- a/kanban/tests/api/test_issue_provenance.py
@@ -346,10 +431,10 @@ index 2b2f3998..2544d281 100644
          orig_execute = session.execute
 diff --git a/kanban/tests/api/test_sec_domain_015.py b/kanban/tests/api/test_sec_domain_015.py
 new file mode 100644
-index 00000000..245295d2
+index 00000000..41711466
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_domain_015.py
-@@ -0,0 +1,1129 @@
+@@ -0,0 +1,1575 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression and non-regression tests for KAN-670 (SEC-DOMAIN-015).
@@ -384,29 +469,41 @@ index 00000000..245295d2
 +
 +import uuid
 +from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
 +from typing import TYPE_CHECKING, Any
 +from unittest.mock import patch
 +
 +import pytest
++from fastapi import FastAPI
 +from sqlalchemy import select, text
 +from sqlalchemy.exc import DBAPIError
++from starlette.requests import Request
 +
 +from database.models import Issue, ObjectRecord, RbacRoleModel, RbacRolePermission, WorkflowState
-+from database.session import RLSContext, RLSSessionFactory
++from database.session import RLSContext, RLSSessionFactory, bind_rls_context
 +from kanban.api.deps import PrincipalContext
 +from kanban.api.problems import ProblemException
 +from kanban.api.v1.schemas.issue_move import IssueMoveRequest
 +from kanban.api.v1.schemas.issue_provenance import IssueOverrideCreatorRequest
-+from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2_freshness
++from kanban.auth.mfa.policy import (
++    ADMIN_AAL2_MAX_AGE_SECONDS,
++    assert_admin_routes_protected,
++    require_aal2,
++    require_aal2_freshness,
++    require_server_admin_aal2,
++    require_workspace_or_server_admin_aal2,
++)
 +from kanban.auth.sessions.csrf import (
 +    CSRF_COOKIE_NAME,
 +    CSRF_HEADER_NAME,
 +    PRE_SESSION_ID,
 +    generate_csrf_token,
 +)
++from kanban.auth.sessions.resolver import SessionCookieResolver
 +from kanban.auth.sessions.service import SessionService
 +from kanban.security.boundary import CredentialBoundary
 +from kanban.security.granular_permissions import GranularPermission
++from kanban.security.mcp_keys import mint_mcp_api_key
 +from kanban.services.issue_archive import archive_issue, unarchive_issue
 +from kanban.services.issue_move import move_issue
 +from kanban.services.issue_provenance import (
@@ -971,7 +1068,7 @@ index 00000000..245295d2
 +# ---------------------------------------------------------------------------
 +
 +
-+async def test_sec_domain_015_case3_mode_and_role_parity(
++async def test_sec_domain_015_case3_mode_and_role_parity(  # noqa: PLR0915
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
@@ -1000,6 +1097,7 @@ index 00000000..245295d2
 +    i_wip1 = await _create_issue(owner_client, "D15C", "Parity WIP 1", state_id=started_state)
 +    i_wip2 = await _create_issue(owner_client, "D15C", "Parity WIP 2")
 +    i_wip3 = await _create_issue(owner_client, "D15C", "Parity WIP 3")
++    i_wip4 = await _create_issue(owner_client, "D15C", "Parity WIP 4")
 +    assert i_wip1["key"] != i_wip2["key"]
 +
 +    # 3a. WORKSPACE_ADMIN (without explicit project role) succeeds on admin_override unarchive
@@ -1063,21 +1161,26 @@ index 00000000..245295d2
 +    assert r_slide_prov.status_code == 200, r_slide_prov.text
 +
 +    # 3d. Headless admin CredentialBoundary(surface="admin", has_aal2_provenance=True)
-+    # succeeds when fresh and rejects when stale
++    # matching SessionCookieResolver._resolve_subject_token (session_id=None, aal2_verified_at=None)
++    # succeeds on both WIP override and provenance override, and rejects when populated timestamps
++    # are expired or boundary is missing.
++    admin_boundary = CredentialBoundary(
++        scope_tier="workspace",
++        surface="admin",
++        workspace_allowlist=[api_env.workspace_id],
++        capability_mask=255,
++        has_aal2_provenance=True,
++    )
 +    admin_cred_client = _set_principal(
 +        api_env,
 +        srv_admin,
 +        aal_level=2,
-+        aal2_verified_at=now,
++        session_id=None,
++        aal2_verified_at=None,
++        aal2_expires_at=None,
 +        is_mcp_credential=True,
 +        scopes=("admin:write",),
-+        credential_boundary=CredentialBoundary(
-+            scope_tier="workspace",
-+            surface="admin",
-+            workspace_allowlist=[api_env.workspace_id],
-+            capability_mask=255,
-+            has_aal2_provenance=True,
-+        ),
++        credential_boundary=admin_boundary,
 +    )
 +    r_cred_wip = await admin_cred_client.post(
 +        f"/api/v1/issues/{i_wip3['key']}/move",
@@ -1087,6 +1190,75 @@ index 00000000..245295d2
 +        },
 +    )
 +    assert r_cred_wip.status_code == 200, r_cred_wip.text
++
++    r_cred_prov = await admin_cred_client.patch(
++        f"/api/v1/issues/{i_wip3['key']}/created-by",
++        json={
++            "created_by": str(target_u.id),
++            "reason": "Verified admin API key provenance override",
++        },
++    )
++    assert r_cred_prov.status_code == 200, r_cred_prov.text
++
++    # Admin credential with populated expired aal2_expires_at (even with aal2_verified_at=None)
++    # or expired aal2_verified_at must fail closed with 403 AAL2_STALE
++    for stale_key_cfg in (
++        {"aal2_verified_at": None, "aal2_expires_at": now - timedelta(seconds=1)},
++        {
++            "aal2_verified_at": now - timedelta(seconds=ADMIN_AAL2_MAX_AGE_SECONDS + 1),
++            "aal2_expires_at": None,
++        },
++    ):
++        stale_adm_cred = _set_principal(
++            api_env,
++            srv_admin,
++            aal_level=2,
++            session_id=None,
++            is_mcp_credential=True,
++            scopes=("admin:write",),
++            credential_boundary=admin_boundary,
++            **stale_key_cfg,
++        )
++        r_exp_wip = await stale_adm_cred.post(
++            f"/api/v1/issues/{i_wip4['key']}/move",
++            json={
++                "target_state_id": str(started_state),
++                "wip_override_reason": "Expired admin API key WIP override",
++            },
++        )
++        assert r_exp_wip.status_code == 403, r_exp_wip.text
++        assert r_exp_wip.json()["code"] == "AAL2_STALE"
++
++        r_exp_prov = await stale_adm_cred.patch(
++            f"/api/v1/issues/{i_wip3['key']}/created-by",
++            json={
++                "created_by": str(proj_owner.id),
++                "reason": "Expired admin API key provenance override",
++            },
++        )
++        assert r_exp_prov.status_code == 403, r_exp_prov.text
++        assert r_exp_prov.json()["code"] == "AAL2_STALE"
++
++    # Admin MCP credential missing CredentialBoundary fails closed with 403 AAL2_REQUIRED
++    missing_bnd_client = _set_principal(
++        api_env,
++        srv_admin,
++        aal_level=2,
++        session_id=None,
++        aal2_verified_at=None,
++        is_mcp_credential=True,
++        scopes=("admin:write",),
++        credential_boundary=None,
++    )
++    r_missing_bnd = await missing_bnd_client.post(
++        f"/api/v1/issues/{i_wip4['key']}/move",
++        json={
++            "target_state_id": str(started_state),
++            "wip_override_reason": "Missing boundary admin API key override",
++        },
++    )
++    assert r_missing_bnd.status_code == 403
++    assert r_missing_bnd.json()["code"] == "AAL2_REQUIRED"
 +
 +    # 3e. Naive UTC datetime timestamps parity (899s fresh vs 901s stale, naive expires_at)
 +    factory = _rls_factory(api_env)
@@ -1132,6 +1304,100 @@ index 00000000..245295d2
 +                ),
 +            )
 +        assert exc_naive_exp.value.code == "AAL2_STALE"
++
++        # Future aal2_expires_at with aal2_verified_at=None succeeds for verified admin credential
++        await require_aal2_freshness(
++            rls_sess,
++            PrincipalContext(
++                principal_id=srv_admin.id,
++                workspace_id=api_env.workspace_id,
++                aal_level=2,
++                session_id=None,
++                aal2_verified_at=None,
++                aal2_expires_at=now + timedelta(seconds=60),
++                is_mcp_credential=True,
++                credential_boundary=admin_boundary,
++            ),
++        )
++
++
++async def test_sec_domain_015_case3f_real_kb_adm_key_via_resolver(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 3f: Real minted kb_adm_* key via SessionCookieResolver passes WIP and provenance."""
++    srv_admin = await make_user("d15_c3f_srv", workspace_role="SERVER_ADMIN")
++    target_u = await make_user("d15_c3f_tgt")
++    proj_id = await make_project(
++        "D15F",
++        created_by=srv_admin,
++        roles={srv_admin: "PROJECT_ADMIN", target_u: "MEMBER"},
++    )
++    started_state = await _get_state_id(api_env, proj_id, "started")
++    await api_env.seed.execute(
++        text("UPDATE workflow_states SET wip_hard_limit = 1 WHERE id = :sid"),
++        {"sid": started_state},
++    )
++    await api_env.seed.commit()
++
++    adm_client = as_principal(srv_admin, aal_level=2)
++    await _create_issue(adm_client, "D15F", "Real key WIP 1", state_id=started_state)
++    i_target = await _create_issue(adm_client, "D15F", "Real key WIP 2")
++
++    if not api_env.seed.in_transaction():
++        await api_env.seed.begin()
++    await bind_rls_context(
++        api_env.seed,
++        RLSContext(principal_id=srv_admin.id, workspace_id=api_env.workspace_id, aal_level=2),
++    )
++    _, raw_adm_key = await mint_mcp_api_key(
++        api_env.seed,
++        workspace_id=api_env.workspace_id,
++        principal_id=srv_admin.id,
++        surface="admin",
++        scopes=["admin:read", "admin:write"],
++        scope_tier="workspace",
++        owner_kind="service_bot",
++        capability_mask=255,
++        created_by_id=srv_admin.id,
++        caller_aal_level=2,
++    )
++    assert raw_adm_key.startswith("kb_adm_")
++    await api_env.seed.commit()
++
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    real_resolver = SessionCookieResolver(app.state.session_service, app.state.session_factory)
++    orig_resolve = api_env.resolver.resolve
++    orig_principal = api_env.resolver.principal
++    api_env.resolver.resolve = real_resolver.resolve  # type: ignore[method-assign]
++    api_env.resolver.principal = None
++    try:
++        headers = {"Authorization": f"Bearer {raw_adm_key}"}
++        r_wip = await api_env.client.post(
++            f"/api/v1/issues/{i_target['key']}/move",
++            headers=headers,
++            json={
++                "target_state_id": str(started_state),
++                "wip_override_reason": "Real kb_adm Bearer WIP override",
++            },
++        )
++        assert r_wip.status_code == 200, r_wip.text
++
++        r_prov = await api_env.client.patch(
++            f"/api/v1/issues/{i_target['key']}/created-by",
++            headers=headers,
++            json={
++                "created_by": str(target_u.id),
++                "reason": "Real kb_adm Bearer provenance override",
++            },
++        )
++        assert r_prov.status_code == 200, r_prov.text
++        assert r_prov.json()["provenance"]["created_by"]["id"] == str(target_u.id)
++    finally:
++        api_env.resolver.resolve = orig_resolve  # type: ignore[method-assign]
++        api_env.resolver.principal = orig_principal
 +
 +
 +# ---------------------------------------------------------------------------
@@ -1479,3 +1745,268 @@ index 00000000..245295d2
 +        # Ensure ObjectRecord cleanup check doesn't leave dirty state
 +        obj = await session.get(ObjectRecord, uuid.UUID(i_done_clean["id"]))
 +        assert obj is not None
++
++
++async def test_sec_domain_015_case4b_reason_sanitization_and_bounds(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Case 4b: Unarchive, move, and provenance reason sanitization, CWE-117, and 500-char caps."""
++    admin = await make_user("d15_c4b_adm", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("d15_c4b_mem")
++    proj_id = await make_project(
++        "D15G",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
++    )
++    done_state = await _get_state_id(api_env, proj_id, "completed")
++    started_state = await _get_state_id(api_env, proj_id, "started")
++    await api_env.seed.execute(
++        text("UPDATE workflow_states SET wip_hard_limit = 1 WHERE id = :sid"),
++        {"sid": started_state},
++    )
++    await api_env.seed.commit()
++
++    adm_client = as_principal(admin, aal_level=2)
++    iss_arc = await _create_issue(adm_client, "D15G", "Reason boundary target", state_id=done_state)
++    await _create_issue(adm_client, "D15G", "Reason WIP 1", state_id=started_state)
++    iss_wip2 = await _create_issue(adm_client, "D15G", "Reason WIP 2")
++
++    # 1. None reason omits payload["reason"]
++    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
++    r_none = await adm_client.post(
++        f"/api/v1/issues/{iss_arc['key']}/unarchive",
++        json={"reason": None, "admin_override": False},
++    )
++    assert r_none.status_code == 200, r_none.text
++    await api_env.seed.rollback()
++    p_none = (
++        await api_env.seed.execute(
++            text(
++                "SELECT payload FROM activity_records "
++                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
++                "ORDER BY chain_seq DESC LIMIT 1"
++            ),
++            {"oid": uuid.UUID(iss_arc["id"])},
++        )
++    ).scalar_one()
++    assert "reason" not in p_none
++
++    # 2. Whitespace/zero-width/control-char-only reason strips empty -> omits payload["reason"]
++    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
++    r_empty = await adm_client.post(
++        f"/api/v1/issues/{iss_arc['key']}/unarchive",
++        json={"reason": "  \u200b\x00\x07\n\t  "},
++    )
++    assert r_empty.status_code == 200, r_empty.text
++    await api_env.seed.rollback()
++    p_empty = (
++        await api_env.seed.execute(
++            text(
++                "SELECT payload FROM activity_records "
++                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
++                "ORDER BY chain_seq DESC LIMIT 1"
++            ),
++            {"oid": uuid.UUID(iss_arc["id"])},
++        )
++    ).scalar_one()
++    assert "reason" not in p_empty
++
++    # 3. Control chars, BiDi override, and newlines are neutralized via normalize_plain_text
++    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
++    r_ctrl = await adm_client.post(
++        f"/api/v1/issues/{iss_arc['key']}/unarchive",
++        json={"reason": "Control\x00\x07\x1b[31m\n\tchars \u202espoof"},
++    )
++    assert r_ctrl.status_code == 200, r_ctrl.text
++    await api_env.seed.rollback()
++    p_ctrl = (
++        await api_env.seed.execute(
++            text(
++                "SELECT payload FROM activity_records "
++                "WHERE object_id = :oid AND event_type = 'ISSUE_UNARCHIVED' "
++                "ORDER BY chain_seq DESC LIMIT 1"
++            ),
++            {"oid": uuid.UUID(iss_arc["id"])},
++        )
++    ).scalar_one()
++    assert p_ctrl["reason"] == "Control[31m chars spoof"
++
++    # 4. Exact 500-char boundary succeeds
++    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
++    r_500 = await adm_client.post(
++        f"/api/v1/issues/{iss_arc['key']}/unarchive",
++        json={"reason": "a" * 500},
++    )
++    assert r_500.status_code == 200, r_500.text
++
++    # 5. Oversized reasons (501 chars, >16384 bytes ActivityPayloadTooLarge, >65536 bytes) -> 422
++    assert (await adm_client.post(f"/api/v1/issues/{iss_arc['key']}/archive")).status_code == 200
++    for oversized, expected_code in (
++        ("b" * 501, "REASON_TOO_LONG"),
++        ("c" * 20000, "REASON_TOO_LONG"),
++        ("d" * 70000, "INVALID_CONTENT"),
++    ):
++        r_over = await adm_client.post(
++            f"/api/v1/issues/{iss_arc['key']}/unarchive",
++            json={"reason": oversized},
++        )
++        assert r_over.status_code == 422, f"{len(oversized)}: {r_over.text}"
++        assert r_over.json()["code"] == expected_code
++
++    # Confirm issue stayed archived and no extra ISSUE_UNARCHIVED row was created
++    await api_env.seed.rollback()
++    arc_at = (
++        await api_env.seed.execute(
++            text("SELECT archived_at FROM objects WHERE id = :oid"),
++            {"oid": uuid.UUID(iss_arc["id"])},
++        )
++    ).scalar_one()
++    assert arc_at is not None
++
++    # 6. Lone UTF-16 surrogate rejected cleanly with 422 INVALID_CONTENT across all three services
++    factory = _rls_factory(api_env)
++    ctx_adm = RLSContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    caller_adm = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++    )
++    async with factory.session(ctx_adm) as session:
++        with pytest.raises(ProblemException) as exc_unarc_surr:
++            await unarchive_issue(
++                session,
++                caller_adm,
++                iss_arc["key"],
++                reason="bad\ud800surrogate",
++                admin_override=True,
++            )
++        assert exc_unarc_surr.value.status == 422
++        assert exc_unarc_surr.value.code == "INVALID_CONTENT"
++
++        with pytest.raises(ProblemException) as exc_mv_surr:
++            await move_issue(
++                session,
++                caller_adm,
++                iss_wip2["key"],
++                IssueMoveRequest(
++                    target_state_id=started_state,
++                    wip_override_reason="bad\ud800surrogate_reason",
++                ),
++            )
++        assert exc_mv_surr.value.status == 422
++        assert exc_mv_surr.value.code == "INVALID_CONTENT"
++
++        with pytest.raises(ProblemException) as exc_prov_surr:
++            await override_issue_created_by(
++                session,
++                caller_adm,
++                iss_wip2["key"],
++                IssueOverrideCreatorRequest(
++                    created_by=str(member.id),
++                    reason="bad\ud800surrogate_reason",
++                ),
++            )
++        assert exc_prov_surr.value.status == 422
++        assert exc_prov_surr.value.code == "INVALID_CONTENT"
++
++
++async def test_sec_domain_015_case5_mfa_policy_branch_coverage(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Case 5: Cover remaining branches in kanban.auth.mfa.policy for >=95% coverage."""
++    ws_admin = await make_user("d15_c5_ws", workspace_role="WORKSPACE_ADMIN")
++    srv_admin = await make_user("d15_c5_srv", workspace_role="SERVER_ADMIN")
++    factory = _rls_factory(api_env)
++
++    # 1. Missing session_factory in _require_admin_roles_aal2 raises RuntimeError
++    app_no_factory = FastAPI()
++    req_no_factory = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/admin/test",
++            "headers": [],
++            "app": app_no_factory,
++        }
++    )
++    ws_ctx = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++    )
++    with pytest.raises(RuntimeError, match="Session factory is not configured"):
++        await require_workspace_or_server_admin_aal2(req_no_factory, ws_ctx)
++
++    # 2. require_workspace_or_server_admin_aal2 and require_server_admin_aal2 role gating
++    app_with_factory = FastAPI()
++    app_with_factory.state.session_factory = factory
++    req_with_factory = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/admin/test",
++            "headers": [],
++            "app": app_with_factory,
++        }
++    )
++    res_ws_ok = await require_workspace_or_server_admin_aal2(req_with_factory, ws_ctx)
++    assert res_ws_ok.principal_id == ws_admin.id
++
++    with pytest.raises(ProblemException) as exc_ws_srv:
++        await require_server_admin_aal2(req_with_factory, ws_ctx)
++    assert exc_ws_srv.value.code == "INSUFFICIENT_CAPABILITY"
++
++    srv_ctx = PrincipalContext(
++        principal_id=srv_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++    )
++    res_srv_ok = await require_server_admin_aal2(req_with_factory, srv_ctx)
++    assert res_srv_ok.principal_id == srv_admin.id
++
++    # 3. _RequireAal2 edge branches (no max_age, naive verified_at, missing session_factory)
++    dep_no_age = require_aal2()
++    res_no_age = await dep_no_age(req_with_factory, ws_ctx)
++    assert res_no_age.principal_id == ws_admin.id
++
++    dep_with_age = require_aal2(max_age_seconds=900)
++    naive_ctx = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC).replace(tzinfo=None),
++    )
++    res_naive = await dep_with_age(req_with_factory, naive_ctx)
++    assert res_naive.principal_id == ws_admin.id
++
++    sid_ctx = PrincipalContext(
++        principal_id=ws_admin.id,
++        workspace_id=api_env.workspace_id,
++        aal_level=2,
++        session_id=uuid.uuid4(),
++        aal2_verified_at=datetime.now(UTC),
++    )
++    res_no_factory = await dep_with_age(req_no_factory, sid_ctx)
++    assert res_no_factory.principal_id == ws_admin.id
++
++    # 4. assert_admin_routes_protected non-APIRoute fallback branch
++    fake_app = SimpleNamespace(
++        routes=[
++            SimpleNamespace(path="/api/v1/admin/raw", dependant=None),
++            SimpleNamespace(path="/api/v1/issues", dependant=None),
++        ]
++    )
++    assert assert_admin_routes_protected(fake_app) == ["/api/v1/admin/raw"]
