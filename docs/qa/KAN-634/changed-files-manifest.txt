@@ -1,5 +1,5 @@
 ecc5e41a3c3b3aee8d3032a07d1f712f65d1b36f68a3537b99605d12d0a80fee  kanban/api/v1/public_shares.py
-3439e7061aedb04fdb924d7c239574c9ca440d54a26ed485e939c68d58f09756  kanban/security/headers.py
+d3b6e819dc5957f1dccf78b809f2779499b75271f1c995fb1e10e429dc2a9bcc  kanban/security/headers.py
 a29fb6bdcd0c7498be6149f3e788366080635574f62524542e217a8513dee76d  kanban/tests/api/test_sec_pubshr_008.py
 2585b5840e3cc62f9322cdbcf58952e52a03d03bfe887d91fe4dd2aac102f814  docs/qa/KAN-634/api-specialist-review.md
 bd6d09d05c758607b792ffe8078bf457d8a5b199ecf99b195233b547ffde0d66  docs/qa/KAN-634/build-check.txt
