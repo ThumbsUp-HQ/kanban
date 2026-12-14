@@ -34,13 +34,13 @@ import stat
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from kanban.cli.ops import main as ops_main
-from kanban.ops.backup_crypto import BackupIntegrityError, RawKeySource
+from kanban.ops.backup_crypto import BackupIntegrityError, KeySource, RawKeySource
 from kanban.ops.backup_service import (
     BackupError,
     BackupManifest,
@@ -908,10 +908,11 @@ def test_case_4_backup_service_symlink_attachment_and_keyring_branches(  # noqa:
     with pytest.raises(RestoreError, match="symlinked attachment"):
         _restore_attachments(work_dir, sym_att)
 
-    # Symlink file inside extract attachments is skipped cleanly
+    # Symlink file inside extract attachments fails closed with RestoreError (SEC-OPSIO-008)
     (work_dir / "attachments" / "sub" / "skip.lnk").symlink_to(real_att / "sub" / "file.txt")
     dest_att_2 = tmp_path / "dest_att_2"
-    assert _restore_attachments(work_dir, dest_att_2) == 1
+    with pytest.raises(RestoreError, match="symlinked attachment"):
+        _restore_attachments(work_dir, dest_att_2)
 
     # _ensure_real_attachment_parent_dirs symlink & non-dir errors
     parent_test = tmp_path / "parent_test"
@@ -986,8 +987,8 @@ async def test_case_4_assert_target_db_empty_and_kbkp_branches(tmp_path: Path) -
         test_passphrase = str(tmp_path.name)
         _, m1 = _unpack_archive_for_restore(
             kbkp_file,
-            SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32),
-            w1,  # type: ignore[arg-type]
+            cast("KeySource", SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32)),
+            w1,
         )
         assert m1.alembic_revision == "head"
 
@@ -995,7 +996,7 @@ async def test_case_4_assert_target_db_empty_and_kbkp_branches(tmp_path: Path) -
         w2.mkdir()
         _, m2 = _unpack_archive_for_restore(
             kbkp_file,
-            SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32),
-            w2,  # type: ignore[arg-type]
+            cast("KeySource", SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32)),
+            w2,
         )
         assert m2.pg_server_version == "PostgreSQL 16"

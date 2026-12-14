@@ -1,0 +1,1708 @@
+diff --git a/kanban/ops/backup_service.py b/kanban/ops/backup_service.py
+index 55a55086..43ef1e3f 100644
+--- a/kanban/ops/backup_service.py
++++ b/kanban/ops/backup_service.py
+@@ -25,7 +25,7 @@ import tempfile
+ import time
+ from dataclasses import dataclass
+ from datetime import UTC, datetime
+-from pathlib import Path
++from pathlib import Path, PurePosixPath
+ from typing import TYPE_CHECKING, Any, Final
+ 
+ from sqlalchemy import text
+@@ -42,7 +42,7 @@ from kanban.security.keys import KEY_LENGTH_BYTES, KeyMaterialError, load_key_ma
+ from kanban.standalone.export_service import decrypt_backup
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Coroutine
++    from collections.abc import Coroutine, Iterator
+ 
+ logger = logging.getLogger("kanban.ops.backup_service")
+ 
+@@ -58,6 +58,8 @@ _TEMP_ROOT_PATHS: Final[tuple[str, ...]] = (
+ FILE_MODE_PRIVATE: Final[int] = 0o600
+ DIR_MODE_PRIVATE: Final[int] = 0o700
+ MAX_CARRYOVER_FILE_BYTES: Final[int] = 65536
++MAX_BACKUP_TAR_MEMBERS: int = 100_000
++MAX_BACKUP_TAR_EXTRACTED_BYTES: int = 4 * 1024 * 1024 * 1024  # 4 GiB
+ 
+ 
+ class BackupError(Exception):
+@@ -579,16 +581,21 @@ def _read_secrets_carryover(
+     }
+ 
+ 
++def _write_fd_all(fd: int, payload: bytes | bytearray | memoryview) -> None:
++    """Write all bytes of payload to an open file descriptor."""
++    view = memoryview(payload)
++    written = 0
++    while written < len(view):
++        written += os.write(fd, view[written:])
++
++
+ def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> None:
+     """Create target_path atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
+     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+     fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
+     try:
+         os.fchmod(fd, FILE_MODE_PRIVATE)
+-        view = memoryview(payload_bytes)
+-        written = 0
+-        while written < len(view):
+-            written += os.write(fd, view[written:])
++        _write_fd_all(fd, payload_bytes)
+     except Exception:
+         with contextlib.suppress(OSError):
+             target_path.unlink(missing_ok=True)
+@@ -598,25 +605,126 @@ def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> No
+             os.close(fd)
+ 
+ 
+-def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
+-    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
++def _open_regular_read_nofollow(
++    src_item: Path,
++    *,
++    error_cls: type[Exception],
++    action: str,
++) -> int:
++    """Open src_item read-only with O_NOFOLLOW and verify S_ISREG via fstat."""
+     if src_item.is_symlink():
+-        msg = f"Refusing to archive symlinked attachment path: {src_item}"
+-        raise BackupError(msg)
++        msg = f"Refusing to {action} symlinked attachment path: {src_item}"
++        raise error_cls(msg)
+     read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+     try:
+         src_fd = os.open(str(src_item), read_flags)
+     except OSError as err:
+         if err.errno == errno.ELOOP:
+-            msg = f"Refusing to archive symlinked attachment path: {src_item}"
+-            raise BackupError(msg) from err
++            msg = f"Refusing to {action} symlinked attachment path: {src_item}"
++            raise error_cls(msg) from err
++        raise
++    try:
++        st = os.fstat(src_fd)
++    except Exception:
++        with contextlib.suppress(OSError):
++            os.close(src_fd)
+         raise
++    if not stat.S_ISREG(st.st_mode):
++        with contextlib.suppress(OSError):
++            os.close(src_fd)
++        msg = f"Refusing to {action} non-regular attachment path: {src_item}"
++        raise error_cls(msg)
++    return src_fd
++
++
++def _assert_path_in_tree(
++    candidate: Path,
++    root_resolved: Path,
++    *,
++    error_cls: type[Exception],
++    action: str,
++    expect_dir: bool,
++) -> None:
++    """Verify candidate is a non-symlink file or dir strictly contained within root_resolved."""
++    if candidate.is_symlink():
++        msg = f"Refusing to {action} symlinked attachment path: {candidate}"
++        raise error_cls(msg)
++    try:
++        st = os.lstat(candidate)
++    except OSError as err:
++        msg = f"Failed to inspect attachment path {candidate}: {err}"
++        raise error_cls(msg) from err
++    if stat.S_ISLNK(st.st_mode):
++        msg = f"Refusing to {action} symlinked attachment path: {candidate}"
++        raise error_cls(msg)
++    if expect_dir and not stat.S_ISDIR(st.st_mode):
++        msg = f"Refusing to {action} non-directory attachment path: {candidate}"
++        raise error_cls(msg)
++    if not expect_dir and not stat.S_ISREG(st.st_mode):
++        msg = f"Refusing to {action} non-regular attachment path: {candidate}"
++        raise error_cls(msg)
++    if not candidate.resolve().is_relative_to(root_resolved):
++        msg = f"Attachment path escapes root {root_resolved}: {candidate}"
++        raise error_cls(msg)
++
++
++def _iter_safe_tree_files(
++    root_dir: Path,
++    *,
++    error_cls: type[Exception],
++    action: str,
++) -> Iterator[Path]:
++    """Walk root_dir without following symlinks, yielding verified regular files."""
++    root_resolved = root_dir.resolve()
++    for root_str, dirnames, filenames in os.walk(root_dir, followlinks=False):
++        dirnames.sort()
++        root_path = Path(root_str)
++        if root_path != root_dir:
++            _assert_path_in_tree(
++                root_path,
++                root_resolved,
++                error_cls=error_cls,
++                action=action,
++                expect_dir=True,
++            )
++        for dirname in dirnames:
++            _assert_path_in_tree(
++                root_path / dirname,
++                root_resolved,
++                error_cls=error_cls,
++                action=action,
++                expect_dir=True,
++            )
++        for name in sorted(filenames):
++            item = root_path / name
++            _assert_path_in_tree(
++                item,
++                root_resolved,
++                error_cls=error_cls,
++                action=action,
++                expect_dir=False,
++            )
++            yield item
++
++
++def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
++    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
++    src_fd = _open_regular_read_nofollow(src_item, error_cls=BackupError, action="archive")
+     hasher = hashlib.sha256()
+     try:
+-        with target.open("wb") as dst_f:
++        if target.is_symlink():
++            msg = f"Refusing to archive into symlinked staging path: {target}"
++            raise BackupError(msg)
++        write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
++        dst_fd = os.open(str(target), write_flags, FILE_MODE_PRIVATE)
++        try:
++            with contextlib.suppress(OSError):
++                os.fchmod(dst_fd, FILE_MODE_PRIVATE)
+             while chunk := os.read(src_fd, 65536):
+                 hasher.update(chunk)
+-                dst_f.write(chunk)
++                _write_fd_all(dst_fd, chunk)
++        finally:
++            os.close(dst_fd)
+     finally:
+         os.close(src_fd)
+     return hasher.hexdigest()
+@@ -637,23 +745,25 @@ def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[st
+     _validate_no_symlinks_in_tree(attachments_dir, error_cls=BackupError, action="archive")
+     dest_dir = work_dir / "attachments"
+     dest_dir.mkdir(parents=True, exist_ok=True)
++    dest_root = dest_dir.resolve()
+     index: dict[str, str] = {}
+     count = 0
+ 
+-    for root_str, dirnames, filenames in os.walk(attachments_dir, followlinks=False):
+-        dirnames.sort()
+-        root_path = Path(root_str)
+-        for name in sorted(filenames):
+-            item = root_path / name
+-            if item.is_symlink():
+-                msg = f"Refusing to archive symlinked attachment path: {item}"
+-                raise BackupError(msg)
+-            if item.is_file():
+-                rel_name = item.relative_to(attachments_dir).as_posix()
+-                target = dest_dir / rel_name
+-                target.parent.mkdir(parents=True, exist_ok=True)
+-                index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
+-                count += 1
++    for item in _iter_safe_tree_files(attachments_dir, error_cls=BackupError, action="archive"):
++        rel_name = item.relative_to(attachments_dir).as_posix()
++        target = dest_dir / rel_name
++        _ensure_real_parent_dirs(
++            dest_dir,
++            Path(rel_name),
++            error_cls=BackupError,
++            action="archive into",
++            mode=DIR_MODE_PRIVATE,
++        )
++        if not target.resolve().is_relative_to(dest_root):
++            msg = f"Staged attachment path escapes staging root {dest_dir}: {target}"
++            raise BackupError(msg)
++        index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
++        count += 1
+ 
+     index_json = json.dumps(index, sort_keys=True).encode("utf-8")
+     index_sha256 = hashlib.sha256(index_json).hexdigest()
+@@ -665,6 +775,9 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
+     if not manifest.sha256_attachments_index:
+         return
+     att_dir = extract_dir / "attachments"
++    if att_dir.is_symlink():
++        msg = f"Refusing to verify symlinked attachment path: {att_dir}"
++        raise BackupIntegrityError(msg)
+     if not att_dir.is_dir():
+         if manifest.attachments_count > 0:
+             msg = (
+@@ -674,11 +787,11 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
+             raise BackupIntegrityError(msg)
+         return
+ 
++    _validate_no_symlinks_in_tree(att_dir, error_cls=BackupIntegrityError, action="verify")
+     index: dict[str, str] = {}
+-    for item in sorted(att_dir.rglob("*")):
+-        if item.is_file():
+-            rel_name = item.relative_to(att_dir).as_posix()
+-            index[rel_name] = _compute_file_sha256(item)
++    for item in _iter_safe_tree_files(att_dir, error_cls=BackupIntegrityError, action="verify"):
++        rel_name = item.relative_to(att_dir).as_posix()
++        index[rel_name] = _compute_file_sha256(item)
+ 
+     if len(index) != manifest.attachments_count:
+         msg = (
+@@ -698,21 +811,205 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
+ 
+ def _build_tar_archive(work_dir: Path, tar_out_path: Path) -> None:
+     """Build deterministic uncompressed tar archive containing work_dir items."""
++    tar_out_resolved = tar_out_path.resolve()
++
++    def _exclude_self_filter(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo | None:
++        candidate = (work_dir / tarinfo.name).resolve()
++        if candidate == tar_out_resolved:
++            return None
++        return tarinfo
++
+     with tarfile.open(tar_out_path, "w") as tar:
+         for entry in sorted(work_dir.iterdir(), key=lambda p: p.name):
+-            tar.add(entry, arcname=entry.name, recursive=True)
++            if entry.resolve() == tar_out_resolved:
++                continue
++            tar.add(entry, arcname=entry.name, recursive=True, filter=_exclude_self_filter)
++
++
++def _validate_tar_member_path(member: tarfile.TarInfo, dest_resolved: Path) -> Path:
++    """Validate tar member name has no traversal, null byte, absolute prefix, or escape."""
++    if not member.name or "\x00" in member.name:
++        msg = f"Path traversal attempt detected in archive entry: {member.name!r}"
++        raise BackupIntegrityError(msg)
++    if (
++        posixpath.isabs(member.name)
++        or member.name.startswith(("/", "\\"))
++        or ".." in PurePosixPath(member.name).parts
++    ):
++        msg = f"Path traversal attempt detected in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++
++    raw_target = dest_resolved / member.name
++    if raw_target.is_symlink():
++        msg = f"Refusing to extract over symlinked path: {member.name}"
++        raise BackupIntegrityError(msg)
++
++    target_path = raw_target.resolve()
++    if not target_path.is_relative_to(dest_resolved):
++        msg = f"Path traversal attempt detected in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++    if member.isreg() and target_path == dest_resolved:
++        msg = f"Path traversal attempt detected in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++    return target_path
++
++
++def _validate_tar_member(member: tarfile.TarInfo, dest_resolved: Path) -> Path:
++    """Validate a single tar member for containment, type allowlist, and size sanity."""
++    target_path = _validate_tar_member_path(member, dest_resolved)
++
++    if member.issym() or member.islnk() or member.isdev() or member.isfifo():
++        msg = f"Forbidden tar member type in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++    if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
++        msg = f"Unsupported non-regular tar member in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++    if getattr(member, "sparse", None) is not None:
++        msg = f"Forbidden sparse tar member in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++    if member.size < 0:
++        msg = f"Invalid negative size in archive entry: {member.name}"
++        raise BackupIntegrityError(msg)
++
++    try:
++        tarfile.data_filter(member, str(dest_resolved))
++    except tarfile.FilterError as err:
++        msg = f"Unsafe tar member rejected by data filter ({member.name}): {err}"
++        raise BackupIntegrityError(msg) from err
++
++    return target_path
++
++
++def _stream_tar_member_to_fd(
++    src_stream: Any,  # noqa: ANN401 - tarfile.ExFileObject compatible stream
++    out_fd: int,
++    member: tarfile.TarInfo,
++    actual_extracted_bytes: int,
++) -> tuple[int, int]:
++    """Copy tar member stream into out_fd while enforcing cumulative and declared limits."""
++    member_bytes = 0
++    with src_stream:
++        while chunk := src_stream.read(65536):
++            actual_extracted_bytes += len(chunk)
++            member_bytes += len(chunk)
++            if actual_extracted_bytes > MAX_BACKUP_TAR_EXTRACTED_BYTES:
++                msg = (
++                    "Archive extracted stream exceeds maximum byte limit "
++                    f"({MAX_BACKUP_TAR_EXTRACTED_BYTES})"
++                )
++                raise BackupIntegrityError(msg)
++            if member_bytes > member.size:
++                msg = f"Archive member stream exceeds declared size for {member.name}"
++                raise BackupIntegrityError(msg)
++            _write_fd_all(out_fd, chunk)
++    return actual_extracted_bytes, member_bytes
++
++
++def _extract_tar_regular_member(
++    tar: tarfile.TarFile,
++    member: tarfile.TarInfo,
++    target_path: Path,
++    *,
++    actual_extracted_bytes: int,
++) -> int:
++    """Stream-extract one regular tar member with O_NOFOLLOW and exact byte accounting."""
++    src_stream = tar.extractfile(member)
++    if src_stream is None:
++        msg = f"Failed to read regular tar member stream: {member.name}"
++        raise BackupIntegrityError(msg)
++
++    if target_path.is_symlink():
++        msg = f"Refusing to extract over symlinked path: {member.name}"
++        raise BackupIntegrityError(msg)
++
++    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        out_fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
++    except OSError as err:
++        msg = f"Failed to extract archive entry {member.name}: {err}"
++        raise BackupIntegrityError(msg) from err
++
++    try:
++        with contextlib.suppress(OSError):
++            os.fchmod(out_fd, FILE_MODE_PRIVATE)
++        actual_extracted_bytes, member_bytes = _stream_tar_member_to_fd(
++            src_stream,
++            out_fd,
++            member,
++            actual_extracted_bytes,
++        )
++    except Exception:
++        with contextlib.suppress(OSError):
++            os.close(out_fd)
++        with contextlib.suppress(OSError):
++            target_path.unlink(missing_ok=True)
++        raise
++    else:
++        os.close(out_fd)
++
++    if member_bytes != member.size:
++        with contextlib.suppress(OSError):
++            target_path.unlink(missing_ok=True)
++        msg = f"Archive member stream truncated for {member.name}"
++        raise BackupIntegrityError(msg)
++
++    return actual_extracted_bytes
+ 
+ 
+ def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
+-    """Extract tar archive ensuring zero path traversal outside dest_dir."""
++    """Extract tar archive ensuring zero path traversal, type safety, and size bounds."""
+     dest_resolved = dest_dir.resolve()
+-    with tarfile.open(tar_path, "r") as tar:
+-        for member in tar.getmembers():
+-            target_path = (dest_dir / member.name).resolve()
+-            if not str(target_path).startswith(str(dest_resolved)):
+-                msg = f"Path traversal attempt detected in archive entry: {member.name}"
+-                raise BackupIntegrityError(msg)
+-        tar.extractall(dest_dir, filter="data")
++    validated_members: list[tuple[tarfile.TarInfo, Path]] = []
++    declared_bytes = 0
++
++    try:
++        with tarfile.open(tar_path, "r") as tar:
++            member_count = 0
++            while (member := tar.next()) is not None:
++                member_count += 1
++                if member_count > MAX_BACKUP_TAR_MEMBERS:
++                    msg = f"Archive exceeds maximum member limit ({MAX_BACKUP_TAR_MEMBERS})"
++                    raise BackupIntegrityError(msg)
++
++                target_path = _validate_tar_member(member, dest_resolved)
++                declared_bytes += member.size
++                if declared_bytes > MAX_BACKUP_TAR_EXTRACTED_BYTES:
++                    msg = (
++                        "Archive exceeds maximum extracted byte limit "
++                        f"({MAX_BACKUP_TAR_EXTRACTED_BYTES})"
++                    )
++                    raise BackupIntegrityError(msg)
++                validated_members.append((member, target_path))
++
++            actual_extracted_bytes = 0
++            for member, target_path in validated_members:
++                if member.isdir():
++                    if target_path != dest_resolved:
++                        _ensure_real_parent_dirs(
++                            dest_resolved,
++                            Path(member.name) / "placeholder",
++                            error_cls=BackupIntegrityError,
++                            action="extract into",
++                            mode=DIR_MODE_PRIVATE,
++                        )
++                    continue
++
++                _ensure_real_parent_dirs(
++                    dest_resolved,
++                    Path(member.name),
++                    error_cls=BackupIntegrityError,
++                    action="extract into",
++                    mode=DIR_MODE_PRIVATE,
++                )
++                actual_extracted_bytes = _extract_tar_regular_member(
++                    tar,
++                    member,
++                    target_path,
++                    actual_extracted_bytes=actual_extracted_bytes,
++                )
++    except tarfile.TarError as err:
++        msg = f"Corrupt or invalid tar archive: {err}"
++        raise BackupIntegrityError(msg) from err
+ 
+ 
+ def _execute_pg_dump(pg_dump_bin: str, db_url: str, pgdump_file: Path) -> str:
+@@ -808,9 +1105,11 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
+     pg_server_ver, alembic_rev = _run_sync(_inspect_db_metadata(db_url))
+     pg_dump_bin = resolve_pg_dump_bin()
+ 
+-    with tempfile.TemporaryDirectory(prefix="kb_backup_work_") as tmp_work_str:
+-        work_dir = Path(tmp_work_str)
+-        work_dir.chmod(DIR_MODE_PRIVATE)
++    with tempfile.TemporaryDirectory(prefix="kb_backup_work_") as tmp_stage_str:
++        stage_dir = Path(tmp_stage_str)
++        stage_dir.chmod(DIR_MODE_PRIVATE)
++        work_dir = stage_dir / "work"
++        work_dir.mkdir(mode=DIR_MODE_PRIVATE)
+ 
+         pgdump_file = work_dir / "database.pgdump"
+         sha256_pgdump = _execute_pg_dump(pg_dump_bin, db_url, pgdump_file)
+@@ -837,7 +1136,7 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
+         manifest_path = work_dir / "manifest.json"
+         manifest_path.write_text(json.dumps(manifest.to_dict(), indent=2), encoding="utf-8")
+ 
+-        tar_path = work_dir / "archive.tar"
++        tar_path = stage_dir / "archive.tar"
+         _build_tar_archive(work_dir, tar_path)
+         plain_bytes = _atomic_write_encrypted_tar(tar_path, out_path, key_source)
+ 
+@@ -1250,61 +1549,94 @@ def _restore_secrets(
+ def _validate_no_symlinks_in_tree(
+     dest_dir: Path,
+     *,
+-    error_cls: type[BackupError] = RestoreError,
++    error_cls: type[Exception] = RestoreError,
+     action: str = "restore into",
+ ) -> None:
+     """Reject symlinks at dest_dir or anywhere inside its existing directory tree."""
+     if dest_dir.is_symlink():
+         msg = f"Refusing to {action} symlinked attachment path: {dest_dir}"
+         raise error_cls(msg)
++    dest_resolved = dest_dir.resolve()
+     for root_str, dirnames, filenames in os.walk(dest_dir, followlinks=False):
+         root_path = Path(root_str)
++        if root_path.is_symlink():
++            msg = f"Refusing to {action} symlinked attachment path: {root_path}"
++            raise error_cls(msg)
+         for name in (*dirnames, *filenames):
+             candidate = root_path / name
+             if candidate.is_symlink():
+                 msg = f"Refusing to {action} symlinked attachment path: {candidate}"
+                 raise error_cls(msg)
++            try:
++                st = os.lstat(candidate)
++            except OSError as err:
++                msg = f"Failed to inspect attachment path {candidate}: {err}"
++                raise error_cls(msg) from err
++            if stat.S_ISLNK(st.st_mode):
++                msg = f"Refusing to {action} symlinked attachment path: {candidate}"
++                raise error_cls(msg)
++            if not candidate.resolve().is_relative_to(dest_resolved):
++                msg = f"Attachment path escapes root {dest_dir}: {candidate}"
++                raise error_cls(msg)
+ 
+ 
+-def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:
+-    """Ensure every parent component between dest_dir and target is a real directory."""
+-    cur = dest_dir
++def _ensure_real_parent_dirs(
++    root_dir: Path,
++    rel: Path,
++    *,
++    error_cls: type[Exception] = RestoreError,
++    action: str = "restore into",
++    mode: int = 0o750,
++) -> None:
++    """Ensure every parent component between root_dir and target is a real directory."""
++    cur = root_dir
+     for part in rel.parts[:-1]:
+         cur = cur / part
+         if cur.is_symlink():
+-            msg = f"Refusing to restore into symlinked attachment path: {cur}"
+-            raise RestoreError(msg)
++            msg = f"Refusing to {action} symlinked attachment path: {cur}"
++            raise error_cls(msg)
+         if not cur.exists():
+-            cur.mkdir(mode=0o750)
++            cur.mkdir(mode=mode)
+         elif not cur.is_dir():
+-            msg = f"Refusing to restore into non-directory attachment path: {cur}"
+-            raise RestoreError(msg)
++            msg = f"Refusing to {action} non-directory attachment path: {cur}"
++            raise error_cls(msg)
++
++
++def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:
++    """Ensure every parent component between dest_dir and target is a real directory."""
++    _ensure_real_parent_dirs(
++        dest_dir,
++        rel,
++        error_cls=RestoreError,
++        action="restore into",
++        mode=0o750,
++    )
+ 
+ 
+ def _copy_attachment_nofollow(src_item: Path, target: Path) -> None:
+     """Write attachment file to target using O_NOFOLLOW without following symlinks."""
+-    if target.is_symlink():
+-        msg = f"Refusing to restore into symlinked attachment path: {target}"
+-        raise RestoreError(msg)
+-    write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
++    src_fd = _open_regular_read_nofollow(src_item, error_cls=RestoreError, action="restore from")
+     try:
+-        fd = os.open(str(target), write_flags, 0o640)
+-    except OSError as err:
+-        if err.errno == errno.ELOOP:
++        if target.is_symlink():
+             msg = f"Refusing to restore into symlinked attachment path: {target}"
+-            raise RestoreError(msg) from err
+-        raise
+-    try:
+-        with contextlib.suppress(OSError):
+-            os.fchmod(fd, 0o640)
+-        with src_item.open("rb") as src_f:
+-            while chunk := src_f.read(65536):
+-                view = memoryview(chunk)
+-                written = 0
+-                while written < len(view):
+-                    written += os.write(fd, view[written:])
++            raise RestoreError(msg)
++        write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
++        try:
++            fd = os.open(str(target), write_flags, 0o640)
++        except OSError as err:
++            if err.errno == errno.ELOOP:
++                msg = f"Refusing to restore into symlinked attachment path: {target}"
++                raise RestoreError(msg) from err
++            raise
++        try:
++            with contextlib.suppress(OSError):
++                os.fchmod(fd, 0o640)
++            while chunk := os.read(src_fd, 65536):
++                _write_fd_all(fd, chunk)
++        finally:
++            os.close(fd)
+     finally:
+-        os.close(fd)
++        os.close(src_fd)
+ 
+ 
+ def _restore_attachments(extract_dir: Path, dest_dir: Path | None) -> int:
+@@ -1312,22 +1644,36 @@ def _restore_attachments(extract_dir: Path, dest_dir: Path | None) -> int:
+     if dest_dir is None:
+         return 0
+     att_source = extract_dir / "attachments"
+-    if not att_source.is_dir():
++    if att_source.is_symlink():
++        msg = f"Refusing to restore from symlinked attachment path: {att_source}"
++        raise RestoreError(msg)
++    if not att_source.exists():
+         return 0
++    if not att_source.is_dir():
++        msg = f"Refusing to restore from non-directory attachment path: {att_source}"
++        raise RestoreError(msg)
++
++    _validate_no_symlinks_in_tree(att_source, error_cls=RestoreError, action="restore from")
+ 
+     if dest_dir.is_symlink():
+         msg = f"Refusing to restore into symlinked attachment path: {dest_dir}"
+         raise RestoreError(msg)
++    if dest_dir.exists() and not dest_dir.is_dir():
++        msg = f"Refusing to restore into non-directory attachment path: {dest_dir}"
++        raise RestoreError(msg)
+     dest_dir.mkdir(parents=True, exist_ok=True)
+-    _validate_no_symlinks_in_tree(dest_dir)
++    _validate_no_symlinks_in_tree(dest_dir, error_cls=RestoreError, action="restore into")
+ 
++    dest_resolved = dest_dir.resolve()
+     count = 0
+-    for item in sorted(att_source.rglob("*")):
+-        if item.is_symlink() or not item.is_file():
+-            continue
++    for item in _iter_safe_tree_files(att_source, error_cls=RestoreError, action="restore from"):
+         rel = item.relative_to(att_source)
+         _ensure_real_attachment_parent_dirs(dest_dir, rel)
+-        _copy_attachment_nofollow(item, dest_dir / rel)
++        target = dest_dir / rel
++        if not target.resolve().is_relative_to(dest_resolved):
++            msg = f"Restored attachment path escapes destination {dest_dir}: {target}"
++            raise RestoreError(msg)
++        _copy_attachment_nofollow(item, target)
+         count += 1
+     return count
+ 
+diff --git a/kanban/tests/ops/test_sec_opsio_007.py b/kanban/tests/ops/test_sec_opsio_007.py
+index fb0dc070..48485659 100644
+--- a/kanban/tests/ops/test_sec_opsio_007.py
++++ b/kanban/tests/ops/test_sec_opsio_007.py
+@@ -34,13 +34,13 @@ import stat
+ import tarfile
+ from pathlib import Path
+ from types import SimpleNamespace
+-from typing import Any
++from typing import Any, cast
+ from unittest.mock import AsyncMock, MagicMock, patch
+ 
+ import pytest
+ 
+ from kanban.cli.ops import main as ops_main
+-from kanban.ops.backup_crypto import BackupIntegrityError, RawKeySource
++from kanban.ops.backup_crypto import BackupIntegrityError, KeySource, RawKeySource
+ from kanban.ops.backup_service import (
+     BackupError,
+     BackupManifest,
+@@ -908,10 +908,11 @@ def test_case_4_backup_service_symlink_attachment_and_keyring_branches(  # noqa:
+     with pytest.raises(RestoreError, match="symlinked attachment"):
+         _restore_attachments(work_dir, sym_att)
+ 
+-    # Symlink file inside extract attachments is skipped cleanly
++    # Symlink file inside extract attachments fails closed with RestoreError (SEC-OPSIO-008)
+     (work_dir / "attachments" / "sub" / "skip.lnk").symlink_to(real_att / "sub" / "file.txt")
+     dest_att_2 = tmp_path / "dest_att_2"
+-    assert _restore_attachments(work_dir, dest_att_2) == 1
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(work_dir, dest_att_2)
+ 
+     # _ensure_real_attachment_parent_dirs symlink & non-dir errors
+     parent_test = tmp_path / "parent_test"
+@@ -986,8 +987,8 @@ async def test_case_4_assert_target_db_empty_and_kbkp_branches(tmp_path: Path) -
+         test_passphrase = str(tmp_path.name)
+         _, m1 = _unpack_archive_for_restore(
+             kbkp_file,
+-            SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32),
+-            w1,  # type: ignore[arg-type]
++            cast("KeySource", SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32)),
++            w1,
+         )
+         assert m1.alembic_revision == "head"
+ 
+@@ -995,7 +996,7 @@ async def test_case_4_assert_target_db_empty_and_kbkp_branches(tmp_path: Path) -
+         w2.mkdir()
+         _, m2 = _unpack_archive_for_restore(
+             kbkp_file,
+-            SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32),
+-            w2,  # type: ignore[arg-type]
++            cast("KeySource", SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32)),
++            w2,
+         )
+         assert m2.pg_server_version == "PostgreSQL 16"
+diff --git a/kanban/tests/ops/test_sec_opsio_008.py b/kanban/tests/ops/test_sec_opsio_008.py
+new file mode 100644
+index 00000000..2a38e619
+--- /dev/null
++++ b/kanban/tests/ops/test_sec_opsio_008.py
+@@ -0,0 +1,984 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and boundary tests for SEC-OPSIO-008 (KAN-640).
++
++Verifies closure of CWE-59 / CWE-22 / CWE-400 vulnerabilities in backup creation,
++tar archiving, tar extraction, and attachment restoration:
++1. Authorized Happy-Path Non-Regression (Positive): full create_backup, verify_backup,
++   and restore_backup round-trip carries over nested attachments/ and keyring secrets,
++   and decrypted inner tar contains zero archive.tar self-inclusion.
++2. Exploit / Bypass Closure (SEC-OPSIO-008 Negative Security Invariant):
++   - Symlinked file, symlinked subdirectory, symlinked root, FIFO/non-regular file, or
++     root-escaping path inside attachments_dir -> _index_attachments / create_backup
++     fails closed with BackupError and writes zero secret bytes to archive.
++   - Symlinked source/destination/subdir/file or root escape in _restore_attachments /
++     restore_backup fails closed with RestoreError (never silently skipping symlinks).
++   - Sibling-prefix traversal (../dest_evil/pwn), absolute paths, NUL bytes, '..' segments,
++     symlinks, hardlinks, FIFOs, devices, sparse members, negative sizes, truncated or
++     oversized/spoofed streams -> _safe_extract_tar / verify_backup / restore_backup
++     fails closed with BackupIntegrityError.
++3. Environment & Mode Compatibility Parity: kbkp and kbbak (RawKeySource and
++   PassphraseKeySource) round-trip parity with STOR-02 and STOR-06 artifacts.
++4. Resource, Concurrency & Boundary Limits: exact MAX_BACKUP_TAR_MEMBERS vs +1,
++   exact MAX_BACKUP_TAR_EXTRACTED_BYTES vs +1 (header pre-scan and stream copy),
++   and concurrent backup/verify/extract determinism.
++"""
++
++from __future__ import annotations
++
++import base64
++import concurrent.futures
++import errno
++import hashlib
++import io
++import json
++import os
++import stat
++import tarfile
++from contextlib import ExitStack
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from kanban.ops import backup_service
++from kanban.ops.backup_crypto import (
++    BackupIntegrityError,
++    KeySource,
++    PassphraseKeySource,
++    RawKeySource,
++    decrypt_stream,
++)
++from kanban.ops.backup_service import (
++    MAX_BACKUP_TAR_EXTRACTED_BYTES,
++    MAX_BACKUP_TAR_MEMBERS,
++    BackupError,
++    BackupManifest,
++    RestoreError,
++    _assert_path_in_tree,
++    _atomic_write_encrypted_tar,
++    _build_tar_archive,
++    _copy_and_hash_attachment_nofollow,
++    _copy_attachment_nofollow,
++    _ensure_real_parent_dirs,
++    _index_attachments,
++    _open_regular_read_nofollow,
++    _restore_attachments,
++    _safe_extract_tar,
++    _validate_no_symlinks_in_tree,
++    _verify_extracted_attachments_index,
++    create_backup,
++    restore_backup,
++    verify_backup,
++)
++from kanban.standalone.export_service import encrypt_backup
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++
++def _b64url_32(seed: int) -> str:
++    """Return deterministic 32-byte unpadded base64url key for tests."""
++    return base64.urlsafe_b64encode(bytes([seed]) * 32).decode("ascii").rstrip("=")
++
++
++def _write_keyring(path: Path, *, seeds: tuple[int, int, int] = (0x11, 0x22, 0x33)) -> None:
++    """Write a valid STOR-06 0600 keyring JSON file."""
++    path.parent.mkdir(parents=True, exist_ok=True)
++    payload = {
++        "version": 1,
++        "created_at": "2026-12-13T00:00:00Z",
++        "MASTER_KEK": _b64url_32(seeds[0]),
++        "KB_AUTH_PEPPER": _b64url_32(seeds[1]),
++        "SESSION_HMAC_KEY": _b64url_32(seeds[2]),
++        "db_roles": {"kanban_app": "app_pw", "kanban_migrator": "mig_pw"},
++    }
++    path.write_text(json.dumps(payload), encoding="utf-8")
++    path.chmod(0o600)
++
++
++def _patch_pg_io(pg_payload: bytes = b"PGDMP_SYNTHETIC_OK") -> ExitStack:
++    """Patch PostgreSQL subprocess and DB inspection calls for hermetic backup/restore tests."""
++    stack = ExitStack()
++
++    def _fake_pg_dump(_bin: str, _db: str, out_file: Path) -> str:
++        out_file.write_bytes(pg_payload)
++        return hashlib.sha256(pg_payload).hexdigest()
++
++    def _fake_run_sync(result: Any) -> Any:  # noqa: ANN401
++        return result
++
++    stack.enter_context(
++        patch(
++            "kanban.ops.backup_service._inspect_db_metadata",
++            new=MagicMock(return_value=("PostgreSQL 16.4", "rev_001")),
++        )
++    )
++    stack.enter_context(
++        patch(
++            "kanban.ops.backup_service._assert_target_db_empty_or_confirmed",
++            new=MagicMock(return_value=None),
++        )
++    )
++    stack.enter_context(
++        patch(
++            "kanban.ops.backup_service._verify_post_restore_invariants",
++            new=MagicMock(return_value=(1, 2)),
++        )
++    )
++    stack.enter_context(patch("kanban.ops.backup_service._run_sync", side_effect=_fake_run_sync))
++    stack.enter_context(
++        patch("kanban.ops.backup_service.resolve_pg_dump_bin", return_value="/usr/bin/pg_dump")
++    )
++    stack.enter_context(
++        patch("kanban.ops.backup_service._execute_pg_dump", side_effect=_fake_pg_dump)
++    )
++    stack.enter_context(
++        patch(
++            "kanban.ops.backup_service.resolve_pg_restore_bin",
++            return_value="/usr/bin/pg_restore",
++        )
++    )
++    stack.enter_context(patch("kanban.ops.backup_service._execute_pg_restore", return_value=None))
++    return stack
++
++
++def _decrypt_tar_members(archive_path: Path, key_source: KeySource, out_tar: Path) -> list[str]:
++    """Decrypt a .kbbak archive and return the list of inner tar member names."""
++    with archive_path.open("rb") as in_f, out_tar.open("wb") as out_f:
++        decrypt_stream(in_f, out_f, key_source)
++    with tarfile.open(out_tar, "r") as tar:
++        return [m.name for m in tar.getmembers()]
++
++
++def _write_crafted_tar(
++    tar_path: Path, entries: Sequence[tuple[tarfile.TarInfo, bytes | None]]
++) -> None:
++    """Write a tar file containing raw TarInfo headers and optional payloads."""
++    with tarfile.open(tar_path, "w") as tar:
++        for info, data in entries:
++            if data is not None:
++                tar.addfile(info, io.BytesIO(data))
++            else:
++                tar.addfile(info)
++
++
++def _mock_tar_single_member(member: tarfile.TarInfo) -> MagicMock:
++    """Return a context-managed mock TarFile yielding one synthetic TarInfo member."""
++    fake_tar = MagicMock()
++    fake_tar.__enter__ = MagicMock(return_value=fake_tar)
++    fake_tar.__exit__ = MagicMock(return_value=False)
++    fake_tar.next = MagicMock(side_effect=[member, None])
++    return fake_tar
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++def test_case_1_happy_path_roundtrip_and_no_tar_self_inclusion(tmp_path: Path) -> None:
++    """Full backup/verify/restore succeeds and inner tar never contains archive.tar."""
++    src_att = tmp_path / "src_attachments"
++    blob_payload = b"attachment-blob-bytes-0123456789"
++    blob_hex = hashlib.sha256(blob_payload).hexdigest()
++    blob_path = src_att / "sha256" / blob_hex[:2] / blob_hex[2:4] / blob_hex
++    blob_path.parent.mkdir(parents=True)
++    blob_path.write_bytes(blob_payload)
++
++    icon_path = src_att / "icons" / "workspace.svg"
++    icon_path.parent.mkdir(parents=True)
++    icon_bytes = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8"/></svg>'
++    icon_path.write_bytes(icon_bytes)
++
++    src_kr = tmp_path / "src_secrets" / "keyring.json"
++    _write_keyring(src_kr)
++
++    archive_path = tmp_path / "roundtrip.kbbak"
++    key_source = RawKeySource(b"\x44" * 32)
++
++    with _patch_pg_io():
++        summary = create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=archive_path,
++            key_source=key_source,
++            include_secrets=True,
++            keyring_path=src_kr,
++            attachments_dir=src_att,
++        )
++
++    assert summary.manifest.attachments_count == 2
++    assert summary.manifest.includes_keyring_secrets is True
++
++    inner_tar = tmp_path / "inspected_inner.tar"
++    member_names = _decrypt_tar_members(archive_path, key_source, inner_tar)
++    assert "archive.tar" not in member_names
++    assert not any(name.endswith("archive.tar") for name in member_names)
++    assert "manifest.json" in member_names
++    assert "database.pgdump" in member_names
++    assert "secrets_carryover.json" in member_names
++    assert f"attachments/sha256/{blob_hex[:2]}/{blob_hex[2:4]}/{blob_hex}" in member_names
++    assert "attachments/icons/workspace.svg" in member_names
++
++    assert verify_backup(archive_path, key_source).attachments_count == 2
++
++    dst_att = tmp_path / "dst_attachments"
++    dst_kr = tmp_path / "dst_secrets" / "keyring.json"
++    with _patch_pg_io():
++        report = restore_backup(
++            archive_path=archive_path,
++            target_db_url="postgresql://localhost/kanban_dst",
++            key_source=key_source,
++            confirm_overwrite=True,
++            target_keyring_path=dst_kr,
++            restore_attachments_dir=dst_att,
++        )
++
++    assert report.secrets_restored is True
++    assert report.attachments_restored == 2
++    assert (dst_att / "sha256" / blob_hex[:2] / blob_hex[2:4] / blob_hex).read_bytes() == (
++        blob_payload
++    )
++    assert (dst_att / "icons" / "workspace.svg").read_bytes() == icon_bytes
++    restored_kr = json.loads(dst_kr.read_text(encoding="utf-8"))
++    assert restored_kr["MASTER_KEK"] == _b64url_32(0x11)
++    assert restored_kr["KB_AUTH_PEPPER"] == _b64url_32(0x22)
++
++
++def test_case_1_build_tar_archive_excludes_tar_out_path_inside_work_dir(tmp_path: Path) -> None:
++    """Direct _build_tar_archive with tar_out_path inside work_dir never includes itself."""
++    direct_dir = tmp_path / "direct_work"
++    direct_dir.mkdir()
++    (direct_dir / "hello.txt").write_text("hi", encoding="utf-8")
++    (direct_dir / "nested").mkdir()
++    (direct_dir / "nested" / "sub.txt").write_text("sub", encoding="utf-8")
++    direct_tar = direct_dir / "archive.tar"
++
++    _build_tar_archive(direct_dir, direct_tar)
++    with tarfile.open(direct_tar, "r") as tar:
++        direct_names = [m.name for m in tar.getmembers()]
++    assert "archive.tar" not in direct_names
++    assert "hello.txt" in direct_names
++    assert "nested/sub.txt" in direct_names
++
++    # Also verify nested tar output path inside subdirectory is excluded by filter
++    sub_tar = direct_dir / "nested" / "inner.tar"
++    _build_tar_archive(direct_dir, sub_tar)
++    with tarfile.open(sub_tar, "r") as tar:
++        sub_names = [m.name for m in tar.getmembers()]
++    assert "nested/inner.tar" not in sub_names
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-OPSIO-008 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++def test_case_2_create_backup_rejects_symlink_file_and_subdir_zero_exfiltration(
++    tmp_path: Path,
++) -> None:
++    """Symlinked file, subdir, or root in attachments_dir fails closed with zero output."""
++    secret_file = tmp_path / "host_secret.txt"
++    secret_marker = b"TOP_SECRET_HOST_CREDENTIAL_DO_NOT_EXFILTRATE"
++    secret_file.write_bytes(secret_marker)
++
++    external_dir = tmp_path / "external_dir"
++    external_dir.mkdir()
++    (external_dir / "etc_shadow_copy.txt").write_bytes(secret_marker)
++
++    key_source = RawKeySource(b"\x55" * 32)
++
++    att_sym_file = tmp_path / "att_sym_file"
++    att_sym_file.mkdir()
++    (att_sym_file / "exfil.txt").symlink_to(secret_file)
++    out_file_1 = tmp_path / "out_sym_file.kbbak"
++    with _patch_pg_io(), pytest.raises(BackupError, match="symlinked attachment"):
++        create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=out_file_1,
++            key_source=key_source,
++            attachments_dir=att_sym_file,
++        )
++    assert not out_file_1.exists()
++
++    att_sym_dir = tmp_path / "att_sym_dir"
++    att_sym_dir.mkdir()
++    (att_sym_dir / "sub_escape").symlink_to(external_dir)
++    out_file_2 = tmp_path / "out_sym_dir.kbbak"
++    with _patch_pg_io(), pytest.raises(BackupError, match="symlinked attachment"):
++        create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=out_file_2,
++            key_source=key_source,
++            attachments_dir=att_sym_dir,
++        )
++    assert not out_file_2.exists()
++
++    sym_root = tmp_path / "sym_root"
++    sym_root.symlink_to(external_dir)
++    out_file_3 = tmp_path / "out_sym_root.kbbak"
++    with _patch_pg_io(), pytest.raises(BackupError, match="symlinked attachment"):
++        create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=out_file_3,
++            key_source=key_source,
++            attachments_dir=sym_root,
++        )
++    assert not out_file_3.exists()
++
++
++def test_case_2_index_attachments_containment_toctou_and_non_regular_guards(
++    tmp_path: Path,
++) -> None:
++    """_index_attachments and tree helpers reject FIFOs, lstat symlinks, and escapes."""
++    att_fifo = tmp_path / "att_fifo"
++    att_fifo.mkdir()
++    os.mkfifo(att_fifo / "pipe.fifo")
++    with pytest.raises(BackupError, match="non-regular attachment"):
++        _index_attachments(att_fifo, tmp_path / "work_fifo")
++
++    external_dir = tmp_path / "ext_dir"
++    external_dir.mkdir()
++    att_sym_dir = tmp_path / "att_sym_dir"
++    att_sym_dir.mkdir()
++    (att_sym_dir / "sub_escape").symlink_to(external_dir)
++    with (
++        patch("kanban.ops.backup_service._validate_no_symlinks_in_tree", return_value=None),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _index_attachments(att_sym_dir, tmp_path / "work_toctou_dir")
++
++    clean_att = tmp_path / "clean_att"
++    (clean_att / "nested").mkdir(parents=True)
++    sample = clean_att / "nested" / "ok.bin"
++    sample.write_bytes(b"ok")
++
++    fifo_stat = os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 0, 0, 0, 0, 0, 0, 0))
++    with (
++        patch("os.fstat", return_value=fifo_stat),
++        pytest.raises(BackupError, match="non-regular attachment"),
++    ):
++        _open_regular_read_nofollow(sample, error_cls=BackupError, action="archive")
++
++    with (
++        patch("os.fstat", side_effect=OSError(errno.EIO, "io")),
++        pytest.raises(OSError, match="io"),
++    ):
++        _open_regular_read_nofollow(sample, error_cls=BackupError, action="archive")
++
++    # _assert_path_in_tree lstat symlink, OSError, non-dir, non-reg, and escape checks
++    clean_root = clean_att.resolve()
++    sym_stat = os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0))
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.lstat", return_value=sym_stat),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _assert_path_in_tree(
++            sample,
++            clean_root,
++            error_cls=BackupError,
++            action="archive",
++            expect_dir=False,
++        )
++
++    with (
++        patch("os.lstat", side_effect=OSError(errno.EIO, "lstat fail")),
++        pytest.raises(BackupError, match="Failed to inspect attachment path"),
++    ):
++        _assert_path_in_tree(
++            sample,
++            clean_root,
++            error_cls=BackupError,
++            action="archive",
++            expect_dir=False,
++        )
++
++    with pytest.raises(BackupError, match="non-directory attachment"):
++        _assert_path_in_tree(
++            sample,
++            clean_root,
++            error_cls=BackupError,
++            action="archive",
++            expect_dir=True,
++        )
++
++    with pytest.raises(BackupError, match="escapes root"):
++        _assert_path_in_tree(
++            sample,
++            (tmp_path / "other_root").resolve(),
++            error_cls=BackupError,
++            action="archive",
++            expect_dir=False,
++        )
++
++
++def test_case_2_validate_no_symlinks_in_tree_lstat_and_escape_guards(tmp_path: Path) -> None:
++    """_validate_no_symlinks_in_tree and _index_attachments reject lstat symlinks and escapes."""
++    clean_att = tmp_path / "clean_att"
++    (clean_att / "nested").mkdir(parents=True)
++    sample = clean_att / "nested" / "ok.bin"
++    sample.write_bytes(b"ok")
++    sym_stat = os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0))
++
++    # _validate_no_symlinks_in_tree root-walk lstat symlink, OSError, and escape
++    orig_lstat = os.lstat
++
++    def _lstat_fail_sample(p: os.PathLike[str] | str) -> os.stat_result:
++        if Path(p) == sample:
++            raise OSError(errno.EIO, "lstat fail")
++        return orig_lstat(p)
++
++    def _lstat_sym_sample(p: os.PathLike[str] | str) -> os.stat_result:
++        if Path(p) == sample:
++            return sym_stat
++        return orig_lstat(p)
++
++    with (
++        patch("os.lstat", side_effect=_lstat_fail_sample),
++        pytest.raises(BackupError, match="Failed to inspect attachment path"),
++    ):
++        _validate_no_symlinks_in_tree(clean_att, error_cls=BackupError, action="archive")
++
++    with (
++        patch.object(Path, "is_symlink", side_effect=[False, True]),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _validate_no_symlinks_in_tree(clean_att, error_cls=BackupError, action="archive")
++
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.lstat", side_effect=_lstat_sym_sample),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _validate_no_symlinks_in_tree(clean_att, error_cls=BackupError, action="archive")
++
++    orig_resolve = Path.resolve
++
++    def _escape_tree_resolve(self: Path, *, strict: bool = False) -> Path:
++        if self != clean_att:
++            return Path("/outside/escape")
++        return orig_resolve(self, strict=strict)
++
++    with (
++        patch.object(Path, "resolve", _escape_tree_resolve),
++        pytest.raises(BackupError, match="escapes root"),
++    ):
++        _validate_no_symlinks_in_tree(clean_att, error_cls=BackupError, action="archive")
++
++    # _index_attachments staging target escape guard
++    def _escape_staging_resolve(self: Path, *, strict: bool = False) -> Path:
++        if self.name == "ok.bin" and "work_escape" in str(self):
++            return Path("/outside/staging/ok.bin")
++        return orig_resolve(self, strict=strict)
++
++    with (
++        patch.object(Path, "resolve", _escape_staging_resolve),
++        pytest.raises(BackupError, match="escapes staging root"),
++    ):
++        _index_attachments(clean_att, tmp_path / "work_escape")
++
++
++def test_case_2_restore_attachments_rejects_symlinks_and_containment_escapes(
++    tmp_path: Path,
++) -> None:
++    """_restore_attachments and verification reject staged/dest symlinks and escapes."""
++    ext_secret = tmp_path / "outside_target.txt"
++    ext_secret.write_bytes(b"original-host-file")
++    ext_dir = tmp_path / "outside_dir"
++    ext_dir.mkdir()
++
++    stage_1 = tmp_path / "stage_1"
++    (stage_1 / "attachments" / "sub").mkdir(parents=True)
++    (stage_1 / "attachments" / "sub" / "evil.lnk").symlink_to(ext_secret)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(stage_1, tmp_path / "dst_1")
++
++    stage_2 = tmp_path / "stage_2"
++    (stage_2 / "attachments").mkdir(parents=True)
++    (stage_2 / "attachments" / "dir_escape").symlink_to(ext_dir)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(stage_2, tmp_path / "dst_2")
++
++    stage_3 = tmp_path / "stage_3"
++    stage_3.mkdir()
++    (stage_3 / "attachments").symlink_to(ext_dir)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(stage_3, tmp_path / "dst_3")
++
++    stage_4 = tmp_path / "stage_4"
++    stage_4.mkdir()
++    (stage_4 / "attachments").write_bytes(b"not-a-dir")
++    with pytest.raises(RestoreError, match="non-directory attachment"):
++        _restore_attachments(stage_4, tmp_path / "dst_4")
++
++    stage_ok = tmp_path / "stage_ok"
++    (stage_ok / "attachments" / "sub").mkdir(parents=True)
++    good_src = stage_ok / "attachments" / "sub" / "good.txt"
++    good_src.write_bytes(b"clean")
++    non_dir_dst = tmp_path / "non_dir_dst"
++    non_dir_dst.write_bytes(b"file")
++    with pytest.raises(RestoreError, match="non-directory attachment"):
++        _restore_attachments(stage_ok, non_dir_dst)
++
++    dst_with_sym = tmp_path / "dst_with_sym"
++    dst_with_sym.mkdir()
++    (dst_with_sym / "pwn.txt").symlink_to(ext_secret)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(stage_ok, dst_with_sym)
++    assert ext_secret.read_bytes() == b"original-host-file"
++
++    stage_fifo = tmp_path / "stage_fifo"
++    (stage_fifo / "attachments").mkdir(parents=True)
++    os.mkfifo(stage_fifo / "attachments" / "pipe.fifo")
++    with pytest.raises(RestoreError, match="non-regular attachment"):
++        _restore_attachments(stage_fifo, tmp_path / "dst_fifo")
++
++    # _restore_attachments target escape guard
++    orig_resolve = Path.resolve
++
++    def _escape_restore_resolve(self: Path, *, strict: bool = False) -> Path:
++        if self.name == "good.txt" and "dst_escape" in str(self):
++            return Path("/outside/restore/good.txt")
++        return orig_resolve(self, strict=strict)
++
++    with (
++        patch.object(Path, "resolve", _escape_restore_resolve),
++        pytest.raises(RestoreError, match="escapes destination"),
++    ):
++        _restore_attachments(stage_ok, tmp_path / "dst_escape")
++
++
++def test_case_2_verify_extracted_attachments_and_nofollow_target_symlinks(
++    tmp_path: Path,
++) -> None:
++    """_verify_extracted_attachments_index and nofollow helpers reject symlinks."""
++    ext_secret = tmp_path / "outside_target.txt"
++    ext_secret.write_bytes(b"original-host-file")
++    ext_dir = tmp_path / "outside_dir"
++    ext_dir.mkdir()
++
++    stage_1 = tmp_path / "stage_1"
++    (stage_1 / "attachments" / "sub").mkdir(parents=True)
++    (stage_1 / "attachments" / "sub" / "evil.lnk").symlink_to(ext_secret)
++
++    stage_3 = tmp_path / "stage_3"
++    stage_3.mkdir()
++    (stage_3 / "attachments").symlink_to(ext_dir)
++
++    stage_ok = tmp_path / "stage_ok"
++    (stage_ok / "attachments" / "sub").mkdir(parents=True)
++    good_src = stage_ok / "attachments" / "sub" / "good.txt"
++    good_src.write_bytes(b"clean")
++
++    manifest = BackupManifest(
++        format_version=1,
++        created_at="2026-12-13T00:00:00Z",
++        alembic_revision="rev1",
++        pg_server_version="16",
++        sha256_pgdump="a" * 64,
++        sha256_attachments_index="b" * 64,
++        includes_keyring_secrets=False,
++        attachments_count=1,
++    )
++    with pytest.raises(BackupIntegrityError, match="symlinked attachment"):
++        _verify_extracted_attachments_index(stage_1, manifest)
++
++    with pytest.raises(BackupIntegrityError, match="symlinked attachment"):
++        _verify_extracted_attachments_index(stage_3, manifest)
++
++    sym_target = tmp_path / "sym_target.bin"
++    sym_target.symlink_to(ext_secret)
++    with pytest.raises(BackupError, match="symlinked staging path"):
++        _copy_and_hash_attachment_nofollow(good_src, sym_target)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _copy_attachment_nofollow(good_src, sym_target)
++
++
++def test_case_2_safe_extract_tar_rejects_sibling_prefix_and_bad_paths(tmp_path: Path) -> None:
++    """Sibling-prefix traversal, NUL bytes, '..', and empty names fail closed."""
++    dest_dir = tmp_path / "dest"
++    dest_dir.mkdir()
++    sibling_evil = tmp_path / "dest_evil"
++    key_source = RawKeySource(b"\x66" * 32)
++
++    sibling_tar = tmp_path / "sibling_prefix.tar"
++    ti_sib = tarfile.TarInfo(name="../dest_evil/pwn")
++    payload = b"pwned"
++    ti_sib.size = len(payload)
++    _write_crafted_tar(sibling_tar, [(ti_sib, payload)])
++
++    with pytest.raises(BackupIntegrityError, match="Path traversal"):
++        _safe_extract_tar(sibling_tar, dest_dir)
++    assert not (sibling_evil / "pwn").exists()
++
++    sibling_kbbak = tmp_path / "sibling_prefix.kbbak"
++    _atomic_write_encrypted_tar(sibling_tar, sibling_kbbak, key_source)
++    with pytest.raises(BackupIntegrityError, match="Path traversal"):
++        verify_backup(sibling_kbbak, key_source)
++    with _patch_pg_io(), pytest.raises(BackupIntegrityError, match="Path traversal"):
++        restore_backup(sibling_kbbak, "postgresql://localhost/dst", key_source)
++
++    for bad_name in ("", "bad\x00name", "sub/../escape", "\\evil", "."):
++        ti = tarfile.TarInfo(name=bad_name)
++        ti.type = tarfile.REGTYPE
++        ti.size = 1
++        with (
++            patch("tarfile.open", return_value=_mock_tar_single_member(ti)),
++            pytest.raises(BackupIntegrityError, match="Path traversal"),
++        ):
++            _safe_extract_tar(sibling_tar, dest_dir)
++
++
++def test_case_2_safe_extract_tar_rejects_special_members_and_spoofed_streams(
++    tmp_path: Path,
++) -> None:
++    """Symlinks, hardlinks, FIFOs, devices, sparse, negative size, and spoofed streams fail."""
++    dest_dir = tmp_path / "dest_spec"
++    dest_dir.mkdir()
++    key_source = RawKeySource(b"\x67" * 32)
++
++    sym_ti = tarfile.TarInfo(name="attachments/evil_sym")
++    sym_ti.type = tarfile.SYMTYPE
++    sym_ti.linkname = "/etc/passwd"
++
++    lnk_ti = tarfile.TarInfo(name="attachments/evil_hardlink")
++    lnk_ti.type = tarfile.LNKTYPE
++    lnk_ti.linkname = "/etc/passwd"
++
++    fifo_ti = tarfile.TarInfo(name="attachments/evil_fifo")
++    fifo_ti.type = tarfile.FIFOTYPE
++
++    chr_ti = tarfile.TarInfo(name="attachments/evil_chr")
++    chr_ti.type = tarfile.CHRTYPE
++
++    blk_ti = tarfile.TarInfo(name="attachments/evil_blk")
++    blk_ti.type = tarfile.BLKTYPE
++
++    cont_ti = tarfile.TarInfo(name="attachments/evil_cont")
++    cont_ti.type = tarfile.CONTTYPE
++    cont_ti.size = 0
++
++    for label, special_ti in [
++        ("sym", sym_ti),
++        ("lnk", lnk_ti),
++        ("fifo", fifo_ti),
++        ("chr", chr_ti),
++        ("blk", blk_ti),
++        ("cont", cont_ti),
++    ]:
++        spec_tar = tmp_path / f"special_{label}.tar"
++        _write_crafted_tar(spec_tar, [(special_ti, None)])
++        with pytest.raises(BackupIntegrityError, match=r"Forbidden|Unsupported"):
++            _safe_extract_tar(spec_tar, dest_dir)
++
++        spec_kbbak = tmp_path / f"special_{label}.kbbak"
++        _atomic_write_encrypted_tar(spec_tar, spec_kbbak, key_source)
++        with pytest.raises(BackupIntegrityError, match=r"Forbidden|Unsupported"):
++            verify_backup(spec_kbbak, key_source)
++
++
++def test_case_2_safe_extract_tar_rejects_negative_sparse_corrupt_and_spoofed_streams(
++    tmp_path: Path,
++) -> None:
++    """Negative size, sparse members, corrupt tar, and spoofed/truncated streams fail closed."""
++    dest_dir = tmp_path / "dest_spoof_base"
++    dest_dir.mkdir()
++    dummy_tar = tmp_path / "dummy.tar"
++
++    neg_ti = tarfile.TarInfo(name="neg.txt")
++    neg_ti.type = tarfile.REGTYPE
++    neg_ti.size = -1
++    with (
++        patch("tarfile.open", return_value=_mock_tar_single_member(neg_ti)),
++        pytest.raises(BackupIntegrityError, match="Invalid negative size"),
++    ):
++        _safe_extract_tar(dummy_tar, dest_dir)
++
++    sparse_ti = tarfile.TarInfo(name="sparse.bin")
++    sparse_ti.type = tarfile.REGTYPE
++    sparse_ti.size = 10
++    sparse_ti.sparse = [(0, 10)]  # type: ignore[assignment]
++    with (
++        patch("tarfile.open", return_value=_mock_tar_single_member(sparse_ti)),
++        pytest.raises(BackupIntegrityError, match="Forbidden sparse"),
++    ):
++        _safe_extract_tar(dummy_tar, dest_dir)
++
++    corrupt_tar = tmp_path / "corrupt.tar"
++    corrupt_tar.write_bytes(b"NOT_A_VALID_TAR_HEADER" * 20)
++    with pytest.raises(BackupIntegrityError, match="Corrupt or invalid tar archive"):
++        _safe_extract_tar(corrupt_tar, dest_dir)
++
++    normal_tar = tmp_path / "normal.tar"
++    n_ti = tarfile.TarInfo(name="spoofed.txt")
++    n_ti.size = 4
++    _write_crafted_tar(normal_tar, [(n_ti, b"abcd")])
++    dest_spoof = tmp_path / "dest_spoof"
++    dest_spoof.mkdir()
++    with (
++        patch.object(tarfile.TarFile, "extractfile", return_value=io.BytesIO(b"abcdefghij")),
++        pytest.raises(BackupIntegrityError, match="exceeds declared size"),
++    ):
++        _safe_extract_tar(normal_tar, dest_spoof)
++    assert not (dest_spoof / "spoofed.txt").exists()
++
++    with (
++        patch.object(tarfile.TarFile, "extractfile", return_value=io.BytesIO(b"ab")),
++        pytest.raises(BackupIntegrityError, match="truncated"),
++    ):
++        _safe_extract_tar(normal_tar, dest_spoof)
++    assert not (dest_spoof / "spoofed.txt").exists()
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity (kbkp + kbbak)
++# ---------------------------------------------------------------------------
++
++
++def test_case_3_kbkp_and_kbbak_passphrase_and_raw_mode_parity(tmp_path: Path) -> None:
++    """Both legacy KBKP and hardened KBBAK1 (raw & passphrase) restore cleanly."""
++    att_dir = tmp_path / "att_mode"
++    (att_dir / "sha256" / "aa" / "bb").mkdir(parents=True)
++    (att_dir / "sha256" / "aa" / "bb" / "blob.bin").write_bytes(b"passphrase-protected-blob")
++    (att_dir / "icons").mkdir(parents=True)
++    (att_dir / "icons" / "proj.svg").write_bytes(b"<svg/>")
++
++    pass_src = PassphraseKeySource(
++        "correct-horse-battery-staple",
++        memory_cost=1024,
++        time_cost=1,
++        parallelism=1,
++    )
++    kbbak_path = tmp_path / "mode_test.kbbak"
++    with _patch_pg_io():
++        summary = create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=kbbak_path,
++            key_source=pass_src,
++            attachments_dir=att_dir,
++        )
++    assert summary.manifest.attachments_count == 2
++    assert verify_backup(kbbak_path, pass_src).attachments_count == 2
++
++    dst_att = tmp_path / "dst_mode_att"
++    with _patch_pg_io():
++        rep_kbbak = restore_backup(
++            archive_path=kbbak_path,
++            target_db_url="postgresql://localhost/kanban_dst",
++            key_source=pass_src,
++            confirm_overwrite=True,
++            restore_attachments_dir=dst_att,
++        )
++    assert rep_kbbak.attachments_restored == 2
++    assert (dst_att / "sha256" / "aa" / "bb" / "blob.bin").read_bytes() == (
++        b"passphrase-protected-blob"
++    )
++
++    kbkp_bytes = encrypt_backup(b"PGDMP_LEGACY_KBKP", passphrase="legacy-kbkp-passphrase")  # noqa: S106
++    kbkp_path = tmp_path / "legacy.kbkp"
++    kbkp_path.write_bytes(kbkp_bytes)
++
++    with _patch_pg_io():
++        rep_kbkp = restore_backup(
++            archive_path=kbkp_path,
++            target_db_url="postgresql://localhost/kanban_dst",
++            key_source=PassphraseKeySource("legacy-kbkp-passphrase"),
++            confirm_overwrite=True,
++            restore_attachments_dir=tmp_path / "unused_kbkp_att",
++        )
++    assert rep_kbkp.attachments_restored == 0
++    assert rep_kbkp.workspaces_verified == 1
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_case_4_tar_member_and_byte_bounds_exact_cap_vs_plus_one(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exact MAX_BACKUP_TAR_MEMBERS and MAX_BACKUP_TAR_EXTRACTED_BYTES pass while +1 fails."""
++    assert MAX_BACKUP_TAR_MEMBERS == 100_000
++    assert MAX_BACKUP_TAR_EXTRACTED_BYTES == 4 * 1024 * 1024 * 1024
++
++    monkeypatch.setattr(backup_service, "MAX_BACKUP_TAR_MEMBERS", 4)
++    monkeypatch.setattr(backup_service, "MAX_BACKUP_TAR_EXTRACTED_BYTES", 1024 * 1024)
++
++    tar_4 = tmp_path / "exact_4.tar"
++    entries_4 = []
++    for i in range(4):
++        ti = tarfile.TarInfo(name=f"f{i}.txt")
++        ti.size = 2
++        entries_4.append((ti, b"ok"))
++    _write_crafted_tar(tar_4, entries_4)
++
++    dest_4 = tmp_path / "dest_4"
++    dest_4.mkdir()
++    _safe_extract_tar(tar_4, dest_4)
++    assert (dest_4 / "f3.txt").read_bytes() == b"ok"
++
++    tar_5 = tmp_path / "over_5.tar"
++    entries_5 = []
++    for i in range(5):
++        ti = tarfile.TarInfo(name=f"f{i}.txt")
++        ti.size = 2
++        entries_5.append((ti, b"ok"))
++    _write_crafted_tar(tar_5, entries_5)
++
++    dest_5 = tmp_path / "dest_5"
++    dest_5.mkdir()
++    with pytest.raises(BackupIntegrityError, match="maximum member limit"):
++        _safe_extract_tar(tar_5, dest_5)
++    assert list(dest_5.iterdir()) == []
++
++
++def test_case_4_tar_byte_bounds_exact_cap_vs_plus_one_header_and_stream(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exact MAX_BACKUP_TAR_EXTRACTED_BYTES passes while +1 fails on header and stream."""
++    monkeypatch.setattr(backup_service, "MAX_BACKUP_TAR_MEMBERS", 100)
++    monkeypatch.setattr(backup_service, "MAX_BACKUP_TAR_EXTRACTED_BYTES", 32)
++
++    tar_32 = tmp_path / "exact_32.tar"
++    ti_a = tarfile.TarInfo(name="a.bin")
++    ti_a.size = 16
++    ti_b = tarfile.TarInfo(name="b.bin")
++    ti_b.size = 16
++    _write_crafted_tar(tar_32, [(ti_a, b"A" * 16), (ti_b, b"B" * 16)])
++
++    dest_32 = tmp_path / "dest_32"
++    dest_32.mkdir()
++    _safe_extract_tar(tar_32, dest_32)
++    assert len((dest_32 / "a.bin").read_bytes()) == 16
++    assert len((dest_32 / "b.bin").read_bytes()) == 16
++
++    tar_33 = tmp_path / "over_33.tar"
++    ti_c = tarfile.TarInfo(name="c.bin")
++    ti_c.size = 17
++    _write_crafted_tar(tar_33, [(ti_a, b"A" * 16), (ti_c, b"C" * 17)])
++
++    dest_33 = tmp_path / "dest_33"
++    dest_33.mkdir()
++    with pytest.raises(BackupIntegrityError, match="maximum extracted byte limit"):
++        _safe_extract_tar(tar_33, dest_33)
++    assert list(dest_33.iterdir()) == []
++
++    dest_stream_over = tmp_path / "dest_stream_over"
++    dest_stream_over.mkdir()
++    ti_single = tarfile.TarInfo(name="big.bin")
++    ti_single.size = 32
++    tar_single = tmp_path / "single_32.tar"
++    _write_crafted_tar(tar_single, [(ti_single, b"Z" * 32)])
++    with (
++        patch.object(tarfile.TarFile, "extractfile", return_value=io.BytesIO(b"Z" * 33)),
++        pytest.raises(BackupIntegrityError, match="extracted stream exceeds maximum byte limit"),
++    ):
++        _safe_extract_tar(tar_single, dest_stream_over)
++    assert not (dest_stream_over / "big.bin").exists()
++
++
++def test_case_4_concurrent_backup_verify_and_extract_edge_branches(tmp_path: Path) -> None:
++    """Concurrent create_backup / verify_backup stay isolated and edge branches fail closed."""
++    key_source = RawKeySource(b"\x77" * 32)
++    att_root = tmp_path / "conc_att"
++    (att_root / "icons").mkdir(parents=True)
++    (att_root / "icons" / "badge.svg").write_bytes(b"<svg id='b'/>")
++
++    def _worker(idx: int) -> list[str]:
++        out_kbbak = tmp_path / f"worker_{idx}.kbbak"
++        create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=out_kbbak,
++            key_source=key_source,
++            attachments_dir=att_root,
++        )
++        manifest = verify_backup(out_kbbak, key_source)
++        assert manifest.attachments_count == 1
++        return _decrypt_tar_members(out_kbbak, key_source, tmp_path / f"worker_{idx}.tar")
++
++    with (
++        _patch_pg_io(b"PGDMP_CONCURRENT"),
++        concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool,
++    ):
++        results = list(pool.map(_worker, range(4)))
++
++    for names in results:
++        assert "archive.tar" not in names
++        assert "attachments/icons/badge.svg" in names
++
++
++def test_case_4_safe_extract_tar_defensive_dir_and_stream_error_branches(
++    tmp_path: Path,
++) -> None:
++    """Exercise defensive directory, symlink overwrite, filter, and open error branches."""
++    dest_dir = tmp_path / "edge_dest"
++    dest_dir.mkdir()
++    (dest_dir / "existing_link").symlink_to(tmp_path)
++    (dest_dir / "existing_file").write_bytes(b"x")
++    with pytest.raises(BackupIntegrityError, match="symlinked attachment path"):
++        _ensure_real_parent_dirs(
++            dest_dir,
++            Path("existing_link/file.txt"),
++            error_cls=BackupIntegrityError,
++            action="extract into",
++        )
++    with pytest.raises(BackupIntegrityError, match="non-directory attachment path"):
++        _ensure_real_parent_dirs(
++            dest_dir,
++            Path("existing_file/file.txt"),
++            error_cls=BackupIntegrityError,
++            action="extract into",
++        )
++
++    dir_tar = tmp_path / "with_dirs.tar"
++    dir_ti = tarfile.TarInfo(name="attachments/nested_dir")
++    dir_ti.type = tarfile.DIRTYPE
++    root_dot_ti = tarfile.TarInfo(name=".")
++    root_dot_ti.type = tarfile.DIRTYPE
++    file_ti = tarfile.TarInfo(name="attachments/nested_dir/item.txt")
++    file_ti.size = 4
++    _write_crafted_tar(dir_tar, [(root_dot_ti, None), (dir_ti, None), (file_ti, b"data")])
++
++    dir_dest = tmp_path / "dir_dest"
++    dir_dest.mkdir()
++    _safe_extract_tar(dir_tar, dir_dest)
++    assert (dir_dest / "attachments" / "nested_dir" / "item.txt").read_bytes() == b"data"
++
++    # Internal symlink at target_path passes containment check, blocked by is_symlink() guard
++    sym_extract_tar = tmp_path / "sym_overwrite.tar"
++    over_ti = tarfile.TarInfo(name="target_link.txt")
++    over_ti.size = 3
++    _write_crafted_tar(sym_extract_tar, [(over_ti, b"123")])
++    sym_dest = tmp_path / "sym_dest"
++    sym_dest.mkdir()
++    (sym_dest / "real_inside.txt").write_bytes(b"safe")
++    (sym_dest / "target_link.txt").symlink_to(sym_dest / "real_inside.txt")
++    with pytest.raises(BackupIntegrityError, match="symlinked path"):
++        _safe_extract_tar(sym_extract_tar, sym_dest)
++
++    normal_tar = tmp_path / "normal_edge.tar"
++    n_ti = tarfile.TarInfo(name="f.txt")
++    n_ti.size = 1
++    _write_crafted_tar(normal_tar, [(n_ti, b"x")])
++    with (
++        patch("tarfile.data_filter", side_effect=tarfile.FilterError("filtered")),
++        pytest.raises(BackupIntegrityError, match="rejected by data filter"),
++    ):
++        _safe_extract_tar(normal_tar, dir_dest)
++
++    with (
++        patch.object(tarfile.TarFile, "extractfile", return_value=None),
++        pytest.raises(BackupIntegrityError, match="Failed to read regular tar member stream"),
++    ):
++        _safe_extract_tar(normal_tar, dir_dest)
++
++    with (
++        patch("os.open", side_effect=PermissionError("denied")),
++        pytest.raises(BackupIntegrityError, match="Failed to extract archive entry"),
++    ):
++        _safe_extract_tar(normal_tar, dir_dest)
