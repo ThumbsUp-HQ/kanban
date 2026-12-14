@@ -363,7 +363,7 @@ describe('SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-
       u3();
     });
 
-    // (d) sessionRes non-ok (500) degrades without redirect, and mfa_pending without csrf_token sets csrfToken=null
+    // (d) sessionRes non-ok (500) fails closed and redirects, and mfa_pending without csrf_token sets csrfToken=null
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -383,7 +383,7 @@ describe('SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-
       </MemoryRouter>,
     );
     await flushAsyncEffects(8);
-    expect(screen.getByTestId('status-500').textContent).toBe('authenticated');
+    expect(screen.getByTestId('status-500').textContent).toBe('redirecting');
     act(() => {
       u4();
     });

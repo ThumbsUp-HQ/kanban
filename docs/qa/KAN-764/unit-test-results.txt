@@ -1,0 +1,49 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan764-ced0be19/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/auth/useSessionGuard.test.tsx (19 tests) 212ms
+ ✓ src/features/auth/__tests__/SEC_WEBAUTH_004.test.tsx (6 tests) 2023ms
+   ✓ SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Events & Workspace Channel Refresh (6)
+     ✓ 1. Happy-path non-regression: mounts AppShell, subscribes to workspace channel, and preserves /setup, MFA, and /share/:token 307ms
+     ✓ 2b. Exploit closure: non-2xx HTTP responses (403, 500, 503) and TypeError("Failed to fetch") clear cache and fail closed to /login 796ms
+     ✓ 2c. Exploit closure: switching workspaces via Sidebar while staying at "/" re-verifies session and refreshes workspace realtime channel 435ms
+ ✓ src/app/__tests__/SEC_WEBAUTH_003.test.tsx (8 tests) 1591ms
+   ✓ SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-662) (8)
+     ✓ 1. Authorized Happy-Path Non-Regression (Positive): renders AppShell with explicit authenticated=true and dev stories when story mode is enabled 344ms
+     ✓ 5. SessionGuard & AuthContext Edge Branches: buildSafeNextTarget, cachedVerifiedSession, 401 root, non-ok session, and non-ok setup 448ms
+     ✓ 6. AppShell Edge Branches: admin/analytics sections, switcher fetch error, PROJECTS_REORDERED_EVENT, and modal shortcut guard 409ms
+ ✓ src/app/AppShell.test.tsx (14 tests) 3175ms
+   ✓ AppShell (14)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 726ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 653ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 443ms
+ ✓ src/app/Sidebar.test.tsx (45 tests) 10903ms
+   ✓ Sidebar (40)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 901ms
+     ✓ sets aria-current on active workspace and project subitem links 1881ms
+     ✓ fetches dynamic projects from /api/v1/projects and opens CreateProjectModal via + Project button or custom event 576ms
+     ✓ highlights table, calendar, timeline subnav items and custom fields page 543ms
+     ✓ auto-collapses non-focused projects on route navigation or sub-route clicks while preserving manual toggles (KAN-53) 450ms
+     ✓ covers remaining branch variations for coverage threshold (KAN-53) 522ms
+     ✓ KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji 440ms
+     ✓ KAN-575: covers Sidebar mobile hotkey open/escape, toggle close, blur, and remote workspace/project autocomplete 425ms
+   ✓ KAN-576 workspace creation gating and dedupe (4)
+     ✓ covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks 659ms
+
+ Test Files  5 passed (5)
+      Tests  92 passed (92)
+   Start at  19:50:52
+   Duration  13.56s (tests 57%, environment 19%, import 15%, transform 7%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.04 |    95.75 |   97.14 |   99.44 |                   
+ app               |   98.96 |    95.57 |   96.72 |   99.45 |                   
+  AppShell.tsx     |     100 |    98.85 |     100 |     100 | 226,405           
+  Sidebar.tsx      |   98.54 |    94.19 |   95.65 |   99.23 | 440-442,583,2019  
+ features/auth     |   99.41 |    96.75 |     100 |    99.4 |                   
+  ...ssionGuard.ts |   99.41 |    96.75 |     100 |    99.4 | 105               
+-------------------|---------|----------|---------|---------|-------------------

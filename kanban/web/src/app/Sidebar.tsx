@@ -332,6 +332,10 @@ export function Sidebar({
   });
   const [transientProjectSwitcherOpen, setTransientProjectSwitcherOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const workspacesRef = useRef<WorkspaceNavData[]>(workspaces);
+  useEffect(() => {
+    workspacesRef.current = workspaces;
+  }, [workspaces]);
 
   const queryClient = useContext(QueryClientContext);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -402,7 +406,11 @@ export function Sidebar({
         credentials: 'same-origin',
       });
       if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { csrf_token?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          csrf_token?: string;
+          workspace_id?: string;
+          workspace_slug?: string;
+        };
         if (data.csrf_token) {
           setCsrfToken(data.csrf_token);
         }
@@ -412,7 +420,7 @@ export function Sidebar({
         setWorkspaces((prev) =>
           prev.map((w) => ({
             ...w,
-            is_current: w.id === targetId,
+            is_current: w.id === targetId || w.slug === targetId,
           })),
         );
 
@@ -425,9 +433,25 @@ export function Sidebar({
         setFetchedProjects(updatedProjectsResult.items);
         setProjectsHasMore(updatedProjectsResult.hasMore);
 
+        const switchedWs =
+          updatedWorkspaces.find(
+            (w) => w.id === (data.workspace_id ?? targetId) || w.slug === targetId,
+          ) ??
+          updatedWorkspaces.find((w) => w.is_current) ??
+          workspacesRef.current.find(
+            (w) => w.id === (data.workspace_id ?? targetId) || w.slug === targetId,
+          );
+        const resolvedWorkspaceId = data.workspace_id ?? switchedWs?.id ?? targetId;
+        const resolvedWorkspaceSlug = data.workspace_slug ?? switchedWs?.slug;
+
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
-            new CustomEvent('kb:workspace-switched', { detail: { workspaceId: targetId } }),
+            new CustomEvent('kb:workspace-switched', {
+              detail: {
+                workspaceId: resolvedWorkspaceId,
+                ...(resolvedWorkspaceSlug ? { workspaceSlug: resolvedWorkspaceSlug } : {}),
+              },
+            }),
           );
         }
 

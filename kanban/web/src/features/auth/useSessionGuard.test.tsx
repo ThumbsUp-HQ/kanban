@@ -400,14 +400,17 @@ describe('useSessionGuard & CSRF bootstrap', () => {
       });
     });
 
-    it('handles offline or fetch exceptions gracefully', () => {
-      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('Network drop'));
+    it('fails closed to redirecting on non-aborted fetch network exceptions', async () => {
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
       render(
         <MemoryRouter initialEntries={['/projects/KAN/issues']}>
           <TestGuardComponent enabled={true} />
         </MemoryRouter>,
       );
-      expect(screen.getByTestId('status').textContent).toBe('authenticated');
+      await waitFor(() => {
+        expect(screen.getByTestId('status').textContent).toBe('redirecting');
+        expect(screen.getByTestId('authenticated').textContent).toBe('false');
+      });
     });
 
     it('initializes to checking in non-test browser environments on protected paths', () => {
