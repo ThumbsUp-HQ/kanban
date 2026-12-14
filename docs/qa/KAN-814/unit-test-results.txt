@@ -1,0 +1,44 @@
+$ KB_TEST_DB_PREFIX=kan814 uv run coverage run --branch -m pytest -W error kanban/tests/api/test_sec_pubshr_006.py kanban/tests/api/test_sec_pubshr_005.py kanban/tests/api/test_sec_pubshr_001.py kanban/tests/api/test_sec_pubshr_002.py kanban/tests/api/test_sec_pubshr_003.py kanban/tests/api/test_sec_pubshr_004.py kanban/tests/api/test_sec_pubshr_008.py kanban/tests/api/test_sec_pubshr_009.py kanban/tests/api/test_public_shares_api.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan814-2481fd87
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 94 items
+
+kanban/tests/api/test_sec_pubshr_006.py ........                         [  8%]
+kanban/tests/api/test_sec_pubshr_005.py ....                             [ 12%]
+kanban/tests/api/test_sec_pubshr_001.py ....                             [ 17%]
+kanban/tests/api/test_sec_pubshr_002.py ..                               [ 19%]
+kanban/tests/api/test_sec_pubshr_003.py ..                               [ 21%]
+kanban/tests/api/test_sec_pubshr_004.py ...                              [ 24%]
+kanban/tests/api/test_sec_pubshr_008.py ........                         [ 32%]
+kanban/tests/api/test_sec_pubshr_009.py ................................ [ 67%]
+.....................                                                    [ 89%]
+kanban/tests/api/test_public_shares_api.py ...                           [ 92%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py .......    [100%]
+
+============================= 94 passed in 35.70s ==============================
+
+$ uv run coverage report -m --include="kanban/services/public_share_service.py,kanban/api/v1/schemas/public_share.py"
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/schemas/public_share.py       447     12     64      8    96%   172, 177-178, 191-192, 218, 229, 234-235, 244, 252-253
+kanban/services/public_share_service.py    1090     20    464     27    97%   701->703, 961->965, 1158-1159, 1261->1259, 1283-1284, 1574, 1708, 1711->1714, 1761->1760, 1840->1835, 1891, 1894->1897, 1957, 1961, 1981, 2009, 2162->2164, 2167->2169, 2215-2216, 2244-2245, 2247, 2325, 2470->2472, 2675->2678, 2726, 2867, 3133->3135, 3135->3137, 3137->3139, 3139->3141, 3142
+-------------------------------------------------------------------------------------
+TOTAL                                      1537     32    528     35    97%
+
+$ KB_TEST_DB_PREFIX=kan814 uv run pytest -W error kanban/tests/test_feature_comparison_parity.py kanban/tests/custom_fields/test_editable_custom_fields_api.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan814-2481fd87
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 13 items
+
+kanban/tests/test_feature_comparison_parity.py ..........                [ 76%]
+kanban/tests/custom_fields/test_editable_custom_fields_api.py ...        [100%]
+
+============================== 13 passed in 5.64s ==============================

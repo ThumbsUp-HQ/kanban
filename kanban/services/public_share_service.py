@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 import posixpath
 import re
 import secrets
@@ -30,7 +31,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -69,6 +70,12 @@ from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.public_share import (
     ISSUE_BEARING_VIEW_KEYS,
     MAX_ACTIVE_SHARES_PER_PROJECT,
+    MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN,
+    MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS,
+    MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS,
+    MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN,
+    PublicCustomFieldPrimitive,
+    PublicCustomFieldValueType,
     PublicShareAdminListResponse,
     PublicShareAdminResponse,
     PublicShareAgingWipIssue,
@@ -114,6 +121,7 @@ from kanban.api.v1.schemas.public_share import (
 from kanban.auth.mfa.policy import AAL2_LEVEL, require_aal2_freshness
 from kanban.security.envelope import KekProvider, SealedSecret, open_bound, seal_bound
 from kanban.security.permissions import Capability, require_capability
+from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.entity_icons import coerce_icon_type
 from kanban.services.features import get_project_effective_features
@@ -586,6 +594,218 @@ def _format_public_markdown(markdown: str, policy: PublicShareMetadataPolicy) ->
     if not policy.show_attachments:
         return strip_inline_attachments(markdown)
     return markdown
+
+
+_USER_CUSTOM_FIELD_FORMATS: Final[frozenset[str]] = frozenset(
+    {
+        "user",
+        "users",
+        "member",
+        "members",
+        "person",
+        "persons",
+        "principal",
+        "principals",
+        "assignee",
+        "assignees",
+    }
+)
+_PRINCIPAL_DICT_MARKERS: Final[frozenset[str]] = frozenset(
+    {
+        "email",
+        "user_email",
+        "mail",
+        "principal_id",
+        "user_id",
+        "assignee_id",
+        "member_id",
+        "assignee",
+        "member",
+        "person",
+        "principal",
+        "oauth_subject",
+        "sub",
+        "password_hash",
+        "hashed_password",
+        "ldap_dn",
+        "totp_secret",
+        "recovery_codes",
+        "display_name",
+        "avatar_url",
+        "username",
+        "handle",
+    }
+)
+_PRINCIPAL_KIND_VALUES: Final[frozenset[str]] = frozenset(
+    {"member", "external", "user", "principal", "assignee"}
+)
+_SENSITIVE_DICT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "email",
+        "user_email",
+        "mail",
+        "principal_id",
+        "user_id",
+        "assignee_id",
+        "member_id",
+        "oauth_subject",
+        "sub",
+        "password_hash",
+        "hashed_password",
+        "ldap_dn",
+        "totp_secret",
+        "recovery_codes",
+        "salt",
+        "token",
+        "secret",
+        "api_key",
+        "private_key",
+        "session_id",
+    }
+)
+_PUBLIC_USER_DICT_KEYS: Final[frozenset[str]] = frozenset(
+    {"display_name", "name", "kind", "avatar_url", "initials", "color_token"}
+)
+_RE_HTTP_ATTACHMENT_URL: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s<>\"')\]`]+", re.IGNORECASE
+)
+_RE_EMAIL_ADDR: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+)
+_OMIT_CUSTOM_FIELD: Final[object] = object()
+
+
+def _strip_http_attachment_urls(text: str) -> str:
+    """Strip http(s) URLs whose path targets /api/v1/attachments/... when show_attachments=False."""
+    if "http" not in text.lower():
+        return text
+
+    def _replace_url(match: re.Match[str]) -> str:
+        token = match.group(0)
+        uri_part = token.rstrip(".,;:!?")
+        trailing = token[len(uri_part) :]
+        parsed = urlsplit(uri_part)
+        candidate_path = parsed.path
+        if parsed.query:
+            candidate_path = f"{candidate_path}?{parsed.query}"
+        if candidate_path.startswith("/") and _is_attachment_uri(candidate_path):
+            return trailing
+        return token
+
+    return _RE_HTTP_ATTACHMENT_URL.sub(_replace_url, text)
+
+
+def _scrub_public_cf_string(text: str, policy: PublicShareMetadataPolicy) -> str:
+    """Scrub secrets, emails, and (when show_attachments=False) attachment URIs from strings."""
+    cleaned = scrub_text(text) if text else text
+    if cleaned:
+        cleaned = _RE_EMAIL_ADDR.sub("[REDACTED:EMAIL]", cleaned)
+    if not policy.show_attachments and cleaned:
+        cleaned = strip_inline_attachments(cleaned)
+        cleaned = _strip_http_attachment_urls(cleaned)
+    if len(cleaned) > MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN:
+        return cleaned[:MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN]
+    return cleaned
+
+
+def _is_principal_dict(raw: Mapping[object, object]) -> bool:
+    """Return True if a mapping represents or embeds a user/principal/assignee record."""
+    lowered_keys = {str(k).strip().lower() for k in raw}
+    if lowered_keys & _PRINCIPAL_DICT_MARKERS:
+        return True
+    kind_val = raw.get("kind")
+    return (
+        isinstance(kind_val, str)
+        and kind_val.strip().lower() in _PRINCIPAL_KIND_VALUES
+        and ("name" in lowered_keys or "id" in lowered_keys)
+    )
+
+
+def _sanitize_cf_primitive(
+    val: object,
+    *,
+    policy: PublicShareMetadataPolicy,
+) -> PublicCustomFieldPrimitive:
+    """Coerce and scrub a scalar custom field value into safe display form."""
+    if val is None or isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, str):
+        return _scrub_public_cf_string(val, policy)
+    return None
+
+
+def _sanitize_cf_dict(
+    raw: Mapping[object, object],
+    *,
+    policy: PublicShareMetadataPolicy,
+    is_user_field: bool,
+) -> dict[str, PublicCustomFieldPrimitive] | object:
+    """Normalize and scrub a custom field mapping to bounded safe primitives."""
+    is_principal = is_user_field or _is_principal_dict(raw)
+    if is_principal and not policy.show_assignees:
+        return _OMIT_CUSTOM_FIELD
+
+    cleaned: dict[str, PublicCustomFieldPrimitive] = {}
+    for k, v in raw.items():
+        if len(cleaned) >= MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS:
+            break
+        key_str = str(k).strip()[:MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN]
+        if not key_str:
+            continue
+        key_lower = key_str.lower()
+        if is_principal:
+            if key_lower not in _PUBLIC_USER_DICT_KEYS:
+                continue
+        elif key_lower in _SENSITIVE_DICT_KEYS:
+            continue
+        if isinstance(v, (dict, list)):
+            continue
+        cleaned[key_str] = _sanitize_cf_primitive(v, policy=policy)
+
+    if is_principal and not cleaned:
+        return _OMIT_CUSTOM_FIELD
+    return cleaned
+
+
+def _sanitize_public_custom_field_value(
+    raw_value: object,
+    *,
+    output_format: str,
+    policy: PublicShareMetadataPolicy,
+) -> PublicCustomFieldValueType | object:
+    """Scrub, filter, and normalize custom field values for unauthenticated public shares."""
+    is_user_field = output_format.strip().lower() in _USER_CUSTOM_FIELD_FORMATS
+    if is_user_field and not policy.show_assignees:
+        return _OMIT_CUSTOM_FIELD
+
+    if isinstance(raw_value, dict):
+        return _sanitize_cf_dict(raw_value, policy=policy, is_user_field=is_user_field)
+
+    if isinstance(raw_value, list):
+        items: list[PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]] = []
+        omitted_principal = False
+        for item in raw_value:
+            if len(items) >= MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS:
+                break
+            if isinstance(item, dict):
+                clean_dict = _sanitize_cf_dict(item, policy=policy, is_user_field=is_user_field)
+                if clean_dict is _OMIT_CUSTOM_FIELD:
+                    omitted_principal = True
+                    continue
+                items.append(cast("dict[str, PublicCustomFieldPrimitive]", clean_dict))
+            elif isinstance(item, list):
+                continue
+            else:
+                items.append(_sanitize_cf_primitive(item, policy=policy))
+        if omitted_principal and not items:
+            return _OMIT_CUSTOM_FIELD
+        return items
+
+    return _sanitize_cf_primitive(raw_value, policy=policy)
 
 
 def is_view_effectively_enabled(
@@ -1647,12 +1867,19 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
             )
         ).all()
         for iid, slug, fname, out_fmt, val_json in cf_rows:
+            sanitized_val = _sanitize_public_custom_field_value(
+                val_json,
+                output_format=str(out_fmt),
+                policy=policy,
+            )
+            if sanitized_val is _OMIT_CUSTOM_FIELD:
+                continue
             cf_by_issue.setdefault(iid, []).append(
                 PublicShareCustomFieldValue(
                     slug=str(slug),
                     name=str(fname),
                     output_format=str(out_fmt),
-                    value=val_json,
+                    value=cast("PublicCustomFieldValueType", sanitized_val),
                 )
             )
 

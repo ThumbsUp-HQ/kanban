@@ -10,9 +10,10 @@ cross the unauthenticated response boundary.
 
 from __future__ import annotations
 
+import math
 import uuid  # noqa: TC003  # Runtime Pydantic field resolution
 from datetime import date, datetime  # noqa: TC003  # Runtime Pydantic field resolution
-from typing import Any, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -382,6 +383,67 @@ class PublicShareAssignee(BaseModel):
     kind: Literal["member", "external"]
 
 
+MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS: Final[int] = 64
+MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS: Final[int] = 32
+MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN: Final[int] = 16384
+MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN: Final[int] = 128
+
+PublicCustomFieldPrimitive = str | int | float | bool | None
+PublicCustomFieldSafeDict = Annotated[
+    dict[str, PublicCustomFieldPrimitive],
+    Field(max_length=MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS),
+]
+PublicCustomFieldValueType = (
+    PublicCustomFieldPrimitive
+    | PublicCustomFieldSafeDict
+    | Annotated[
+        list[PublicCustomFieldPrimitive | PublicCustomFieldSafeDict],
+        Field(max_length=MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS),
+    ]
+)
+
+
+def _validate_public_cf_primitive(val: object) -> PublicCustomFieldPrimitive:
+    """Validate an allowlisted custom field scalar primitive."""
+    if val is None or isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            msg = "Custom field float values must be finite"
+            raise ValueError(msg)
+        return val
+    if isinstance(val, str):
+        if len(val) > MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN:
+            msg = (
+                f"Custom field string exceeds maximum length ({MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN})"
+            )
+            raise ValueError(msg)
+        return val
+    msg = f"Unsupported custom field primitive type: {type(val).__name__}"
+    raise ValueError(msg)
+
+
+def _validate_public_cf_dict(
+    val: dict[object, object],
+) -> dict[str, PublicCustomFieldPrimitive]:
+    """Validate a bounded flat custom field display dictionary of primitives."""
+    if len(val) > MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS:
+        msg = f"Custom field dict exceeds maximum keys ({MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS})"
+        raise ValueError(msg)
+    out: dict[str, PublicCustomFieldPrimitive] = {}
+    for k, v in val.items():
+        if not isinstance(k, str) or not (1 <= len(k) <= MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN):
+            msg = (
+                "Custom field dict keys must be non-empty strings of at most "
+                f"{MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN} characters"
+            )
+            raise ValueError(msg)
+        out[k] = _validate_public_cf_primitive(v)
+    return out
+
+
 class PublicShareCustomFieldValue(BaseModel):
     """Static editable custom field value exposed when show_fields=True."""
 
@@ -390,7 +452,29 @@ class PublicShareCustomFieldValue(BaseModel):
     slug: str
     name: str
     output_format: str
-    value: Any
+    value: PublicCustomFieldValueType
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _validate_allowlisted_value(cls, val: object) -> PublicCustomFieldValueType:
+        """Enforce strict allowlisted display primitives/containers and bounded sizes."""
+        if isinstance(val, list):
+            if len(val) > MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS:
+                msg = (
+                    "Custom field list exceeds maximum items "
+                    f"({MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS})"
+                )
+                raise ValueError(msg)
+            items: list[PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]] = []
+            for item in val:
+                if isinstance(item, dict):
+                    items.append(_validate_public_cf_dict(item))
+                else:
+                    items.append(_validate_public_cf_primitive(item))
+            return items
+        if isinstance(val, dict):
+            return _validate_public_cf_dict(val)
+        return _validate_public_cf_primitive(val)
 
 
 class PublicShareIssueSummary(BaseModel):
