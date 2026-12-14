@@ -138,8 +138,188 @@ index 32bda369..e0a6c5a9 100644
          )
          if _is_real_pg_session(session):
              session.info["rls_bound"] = True
+diff --git a/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql
+new file mode 100644
+index 00000000..b1a03421
+--- /dev/null
++++ b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++DROP FUNCTION IF EXISTS lookup_oauth_client_for_token_auth(UUID);
+diff --git a/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql
+new file mode 100644
+index 00000000..489721b0
+--- /dev/null
++++ b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql
+@@ -0,0 +1,47 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- KAN-775 Round-2 (SEC-AUTH-015, CWE-362):
++--   Provide a narrowly keyed SECURITY DEFINER RPC for token-endpoint client
++--   authentication (including pre-approval confidential device polling and
++--   cross-workspace admin-registered clients).
++
++CREATE OR REPLACE FUNCTION lookup_oauth_client_for_token_auth(p_client_uuid UUID)
++RETURNS TABLE (
++    id UUID,
++    workspace_id UUID,
++    client_id TEXT,
++    client_name TEXT,
++    client_type TEXT,
++    client_secret_hash TEXT,
++    status TEXT,
++    pkce_enforce BOOLEAN
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    IF p_client_uuid IS NULL THEN
++        RETURN;
++    END IF;
++    RETURN QUERY
++    SELECT
++        c.id,
++        c.workspace_id,
++        c.client_id,
++        c.client_name,
++        c.client_type,
++        c.client_secret_hash,
++        c.status,
++        c.pkce_enforce
++    FROM public.oauth_clients c
++    WHERE c.id = p_client_uuid
++    LIMIT 1;
++END;
++$$;
++
++ALTER FUNCTION lookup_oauth_client_for_token_auth(UUID) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION lookup_oauth_client_for_token_auth(UUID) FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION lookup_oauth_client_for_token_auth(UUID) TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py b/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py
+new file mode 100644
+index 00000000..3e6e68f1
+--- /dev/null
++++ b/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py
+@@ -0,0 +1,30 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add SECURITY DEFINER lookup_oauth_client_for_token_auth RPC.
++
++Pre-approval confidential device polling and cross-workspace token auth.
++
++Revision ID: p6_56_oauth_client_token_auth_lookup
++Revises: p6_55_global_workload_jti_issuer_uniqueness
++Create Date: 2026-12-14 01:11:01.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_56_oauth_client_token_auth_lookup"
++down_revision: str | None = "p6_55_global_workload_jti_issuer_uniqueness"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_56_oauth_client_token_auth_lookup migration."""
++    execute_sql_file("p6_56_oauth_client_token_auth_lookup.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_56_oauth_client_token_auth_lookup migration."""
++    execute_sql_file("p6_56_oauth_client_token_auth_lookup.down.sql")
+diff --git a/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py b/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py
+new file mode 100644
+index 00000000..bfb62056
+--- /dev/null
++++ b/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py
+@@ -0,0 +1,75 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_56_oauth_client_token_auth_lookup."""
++
++from __future__ import annotations
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_56_oauth_client_token_auth_lookup_migration_lifecycle() -> None:
++    """Verify p6_56 upgrade adds lookup_oauth_client_for_token_auth and reverts cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_56_oauth_client_token_auth_lookup")
++        assert prev_rev == "p6_55_global_workload_jti_issuer_uniqueness"
++
++        async def _assert_upgraded() -> None:
++            fn_rows = await harness.fetch(
++                "SELECT p.prosecdef, pg_get_userbyid(p.proowner) AS owner, "
++                "       p.proconfig, pg_get_functiondef(p.oid) AS fn_def "
++                "FROM pg_proc p "
++                "JOIN pg_namespace n ON n.oid = p.pronamespace "
++                "WHERE n.nspname = 'public' "
++                "  AND p.proname = 'lookup_oauth_client_for_token_auth'"
++            )
++            assert len(fn_rows) == 1
++            fn_row = fn_rows[0]
++            assert fn_row["prosecdef"] is True
++            assert fn_row["owner"] == "kanban_migrator"
++            assert "search_path=pg_catalog, public" in list(fn_row["proconfig"] or [])
++            assert "client_secret_hash" in fn_row["fn_def"]
++
++            fn_sig = "lookup_oauth_client_for_token_auth(uuid)"
++            priv_rows = await harness.fetch(
++                "SELECT "
++                f"  has_function_privilege('kanban_app', '{fn_sig}', 'EXECUTE') AS app_exec, "
++                "  has_function_privilege("
++                f"    'kanban_migrator', '{fn_sig}', 'EXECUTE'"
++                "  ) AS mig_exec, "
++                "  has_function_privilege("
++                f"    'app_rls_reader', '{fn_sig}', 'EXECUTE'"
++                "  ) AS reader_exec, "
++                f"  has_function_privilege('public', '{fn_sig}', 'EXECUTE') AS pub_exec"
++            )
++            assert len(priv_rows) == 1
++            priv_row = priv_rows[0]
++            assert priv_row["app_exec"] is True
++            assert priv_row["mig_exec"] is True
++            assert priv_row["reader_exec"] is False
++            assert priv_row["pub_exec"] is False
++
++            null_rows = await harness.fetch(
++                "SELECT * FROM lookup_oauth_client_for_token_auth(NULL::uuid)"
++            )
++            assert null_rows == []
++
++        # 1. Upgrade to p6_56_oauth_client_token_auth_lookup
++        await harness.upgrade("p6_56_oauth_client_token_auth_lookup")
++        await _assert_upgraded()
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++        fn_cnt_down = await harness.fetchval(
++            "SELECT count(*) FROM pg_proc p "
++            "JOIN pg_namespace n ON n.oid = p.pronamespace "
++            "WHERE n.nspname = 'public' "
++            "  AND p.proname = 'lookup_oauth_client_for_token_auth'"
++        )
++        assert fn_cnt_down == 0
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_56_oauth_client_token_auth_lookup")
++        await _assert_upgraded()
 diff --git a/kanban/oauth/device.py b/kanban/oauth/device.py
-index 905a1a0b..86e70b26 100644
+index 905a1a0b..c87c60b2 100644
 --- a/kanban/oauth/device.py
 +++ b/kanban/oauth/device.py
 @@ -28,6 +28,7 @@ from kanban.oauth.server import (
@@ -150,7 +330,44 @@ index 905a1a0b..86e70b26 100644
  )
  
  if TYPE_CHECKING:
-@@ -220,6 +221,7 @@ async def _lookup_device_by_hash(
+@@ -196,6 +197,36 @@ async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OA
+     )
+ 
+ 
++async def _lookup_device_client_for_token_auth(
++    session: AsyncSession,
++    client_uuid: uuid.UUID,
++) -> OAuthClient | None:
++    """Lookup OAuth client (with secret hash) via SECURITY DEFINER RPC for token auth."""
++    c_row = (
++        await session.execute(
++            text(
++                "SELECT id, workspace_id, client_id, client_name, client_type, "
++                "client_secret_hash, status, pkce_enforce "
++                "FROM lookup_oauth_client_for_token_auth(:cid_uuid)"
++            ),
++            {"cid_uuid": client_uuid},
++        )
++    ).first()
++    if c_row is None:
++        return None
++    return OAuthClient(
++        id=c_row[0],
++        workspace_id=c_row[1],
++        client_id=c_row[2],
++        client_name=c_row[3],
++        client_type=c_row[4],
++        client_secret_hash=c_row[5],
++        redirect_uris=[],
++        status=c_row[6],
++        pkce_enforce=c_row[7],
++    )
++
++
+ async def _user_code_exists(session: AsyncSession, user_code: str) -> bool:
+     """Check whether user_code already exists."""
+     if _is_real_pg_session(session):
+@@ -220,6 +251,7 @@ async def _lookup_device_by_hash(
              select(OAuthDeviceCode, OAuthClient)
              .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
              .where(OAuthDeviceCode.device_code_sha256 == device_sha)
@@ -158,7 +375,7 @@ index 905a1a0b..86e70b26 100644
          )
          res = (await session.execute(stmt)).first()
          return (res[0], res[1]) if res is not None else None
-@@ -362,11 +364,52 @@ async def create_device_authorization(  # noqa: PLR0913
+@@ -362,11 +394,53 @@ async def create_device_authorization(  # noqa: PLR0913
      )
  
  
@@ -172,7 +389,6 @@ index 905a1a0b..86e70b26 100644
 +    *,
 +    client_id_str: str,
 +    client_secret: str | None,
-+    require_secret_hash_check: bool,
 +) -> None:
 +    """Validate OAuth client status, client_id binding, and confidential secret."""
 +    err_client = "invalid_client"
@@ -198,7 +414,9 @@ index 905a1a0b..86e70b26 100644
 +    if is_confidential:
 +        if not client_secret:
 +            raise OAuth2Error(err_client, "Confidential client authentication required", 401)
-+        if require_secret_hash_check and not verify_client_secret(client_secret, secret_hash_val):
++        if not isinstance(secret_hash_val, str) or not verify_client_secret(
++            client_secret, secret_hash_val
++        ):
 +            raise OAuth2Error(err_client, "Invalid client secret", 401)
 +
 +
@@ -211,7 +429,7 @@ index 905a1a0b..86e70b26 100644
  ) -> OAuthGrant:
      """Poll device code verification status per RFC 8628 section 3.5."""
      if not device_code:
-@@ -384,24 +427,78 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+@@ -384,24 +458,65 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
  
      code_record, client_record = res
  
@@ -243,30 +461,17 @@ index 905a1a0b..86e70b26 100644
 +                raise OAuth2Error(err, desc, 400)
 +            code_record = locked_record
 +
-+            stmt_client = select(OAuthClient).where(OAuthClient.id == code_record.client_id)
-+            pg_client = (await session.execute(stmt_client)).scalar_one_or_none()
-+            _validate_device_client(
-+                pg_client,
-+                client_id_str=client_id_str,
-+                client_secret=client_secret,
-+                require_secret_hash_check=True,
-+            )
-+        else:
-+            client_meta = await _lookup_device_client(session, client_record.client_id)
-+            _validate_device_client(
-+                client_meta,
-+                client_id_str=client_id_str,
-+                client_secret=client_secret,
-+                require_secret_hash_check=False,
-+            )
++        pg_client = await _lookup_device_client_for_token_auth(session, code_record.client_id)
++        _validate_device_client(
++            pg_client,
++            client_id_str=client_id_str,
++            client_secret=client_secret,
++        )
 +    else:
 +        _validate_device_client(
 +            client_record,
 +            client_id_str=client_id_str,
 +            client_secret=client_secret,
-+            require_secret_hash_check=not _is_mock_attr(
-+                getattr(client_record, "client_secret_hash", None)
-+            ),
 +        )
  
      now = datetime.now(UTC)
@@ -297,7 +502,7 @@ index 905a1a0b..86e70b26 100644
      # Check polling interval (RFC 8628 section 3.5)
      if code_record.last_polled_at is not None:
          elapsed = (now - code_record.last_polled_at).total_seconds()
-@@ -409,7 +506,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+@@ -409,7 +524,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
              # Polling faster than interval: increment required interval by 5s and raise slow_down
              code_record.interval_sec += 5
              code_record.last_polled_at = now
@@ -306,7 +511,7 @@ index 905a1a0b..86e70b26 100644
                  await _update_device_state_rpc(
                      session,
                      device_id=code_record.id,
-@@ -425,7 +522,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+@@ -425,7 +540,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
  
      # Check status
      if code_record.status == "denied":
@@ -315,7 +520,7 @@ index 905a1a0b..86e70b26 100644
              await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
          await session.commit()
          err = "access_denied"
-@@ -433,7 +530,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+@@ -433,7 +548,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
          raise OAuth2Error(err, desc, 400)
  
      if code_record.status == "pending":
@@ -324,7 +529,7 @@ index 905a1a0b..86e70b26 100644
              await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
          await session.commit()
          err = "authorization_pending"
-@@ -466,13 +563,6 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+@@ -466,13 +581,6 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
  
          # Mark consumed so device_code cannot be polled again
          code_record.status = "expired"
@@ -340,10 +545,10 @@ index 905a1a0b..86e70b26 100644
  
 diff --git a/kanban/tests/api/test_sec_auth_015.py b/kanban/tests/api/test_sec_auth_015.py
 new file mode 100644
-index 00000000..2b1887ae
+index 00000000..86b39164
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_auth_015.py
-@@ -0,0 +1,1922 @@
+@@ -0,0 +1,2593 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security and non-regression tests for KAN-775 (SEC-AUTH-015, CWE-362).
@@ -439,7 +644,13 @@ index 00000000..2b1887ae
 +    reset_rate_limits,
 +)
 +from kanban.oauth.jwt import verify_access_token
-+from kanban.oauth.server import OAuth2Error, generate_consent_csrf_token, hash_client_secret
++from kanban.oauth.server import (
++    OAuth2Error,
++    generate_consent_csrf_token,
++    hash_client_secret,
++    hash_token,
++)
++from kanban.tests.security.helpers import create_workspace
 +
 +if TYPE_CHECKING:
 +    from collections.abc import Awaitable, Callable
@@ -984,7 +1195,25 @@ index 00000000..2b1887ae
 +    assert r_rt.status_code == 200
 +
 +
-+async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
++async def _fetch_device_poll_state(
++    session: AsyncSession,
++    device_code_raw: str,
++) -> tuple[datetime | None, int, str]:
++    """Read persisted last_polled_at, interval_sec, and status from PostgreSQL."""
++    row = (
++        await session.execute(
++            text(
++                "SELECT last_polled_at, interval_sec, status "
++                "FROM lookup_oauth_device_code_by_hash(:sha)"
++            ),
++            {"sha": hash_token(device_code_raw)},
++        )
++    ).first()
++    assert row is not None
++    return (row[0], int(row[1]), str(row[2]))
++
++
++async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  # noqa: PLR0915
 +    api_env: ApiEnv,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +) -> None:
@@ -1008,6 +1237,8 @@ index 00000000..2b1887ae
 +    assert r_dev.status_code == 200
 +    device_code = r_dev.json()["device_code"]
 +    user_code = r_dev.json()["user_code"]
++    pending_state_before = await _fetch_device_poll_state(api_env.seed, device_code)
++    assert pending_state_before == (None, 5, "pending")
 +
 +    # 1. Confidential client polling WITHOUT secret while pending -> 401 invalid_client
 +    r_no_sec_pending = await api_env.client.post(
@@ -1032,7 +1263,161 @@ index 00000000..2b1887ae
 +    assert r_no_cid.status_code == 401
 +    assert r_no_cid.json()["error"] == "invalid_client"
 +
-+    # Approve the device code
++    # 2b. Confidential client polling PENDING device code WITH WRONG non-empty secret
++    #     (client_secret_post and HTTP Basic, repeated) -> 401 invalid_client, DB untouched
++    for _ in range(2):
++        r_pend_bad_post = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++                "client_id": conf["client_id"],
++                "client_secret": "kb_ocs_wrong_pending_secret",
++                "device_code": device_code,
++            },
++        )
++        assert r_pend_bad_post.status_code == 401
++        assert r_pend_bad_post.json()["error"] == "invalid_client"
++
++        r_pend_bad_basic = await api_env.client.post(
++            "/oauth/token",
++            headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_pending_basic"),
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++                "device_code": device_code,
++            },
++        )
++        assert r_pend_bad_basic.status_code == 401
++        assert r_pend_bad_basic.json()["error"] == "invalid_client"
++
++    assert await _fetch_device_poll_state(api_env.seed, device_code) == pending_state_before
++
++    # 2c. Confidential client polling DENIED device code WITH WRONG non-empty secret -> 401
++    r_dev_denied = await api_env.client.post(
++        "/oauth/device/authorize",
++        data={"client_id": conf["client_id"], "resource": ws_resource},
++    )
++    assert r_dev_denied.status_code == 200
++    denied_dev_code = r_dev_denied.json()["device_code"]
++    denied_user_code = r_dev_denied.json()["user_code"]
++
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    r_deny_act = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={"user_code": denied_user_code, "approved": False},
++    )
++    assert r_deny_act.status_code == 200
++    api_env.resolver.principal = None
++
++    denied_state_before = await _fetch_device_poll_state(api_env.seed, denied_dev_code)
++    assert denied_state_before == (None, 5, "denied")
++
++    r_denied_bad_post = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "client_id": conf["client_id"],
++            "client_secret": "kb_ocs_wrong_denied_secret",
++            "device_code": denied_dev_code,
++        },
++    )
++    assert r_denied_bad_post.status_code == 401
++    assert r_denied_bad_post.json()["error"] == "invalid_client"
++
++    r_denied_bad_basic = await api_env.client.post(
++        "/oauth/token",
++        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_denied_basic"),
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "device_code": denied_dev_code,
++        },
++    )
++    assert r_denied_bad_basic.status_code == 401
++    assert r_denied_bad_basic.json()["error"] == "invalid_client"
++    assert await _fetch_device_poll_state(api_env.seed, denied_dev_code) == denied_state_before
++
++    # 2d. Confidential client polling UNAPPROVED EXPIRED device code WITH WRONG non-empty secret
++    #     (both expires_at<=now and explicit status='expired') -> 401 invalid_client, untouched
++    r_dev_exp = await api_env.client.post(
++        "/oauth/device/authorize",
++        data={"client_id": conf["client_id"], "resource": ws_resource},
++    )
++    assert r_dev_exp.status_code == 200
++    exp_dev_code = r_dev_exp.json()["device_code"]
++    exp_user_code = r_dev_exp.json()["user_code"]
++
++    await api_env.seed.execute(
++        update(OAuthDeviceCode)
++        .where(OAuthDeviceCode.user_code == exp_user_code)
++        .values(expires_at=datetime.now(UTC) - timedelta(minutes=5))
++    )
++    await api_env.seed.commit()
++    exp_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
++    assert exp_state_before == (None, 5, "pending")
++
++    for bad_sec in ("kb_ocs_wrong_exp_post",):
++        r_exp_bad_post = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++                "client_id": conf["client_id"],
++                "client_secret": bad_sec,
++                "device_code": exp_dev_code,
++            },
++        )
++        assert r_exp_bad_post.status_code == 401
++        assert r_exp_bad_post.json()["error"] == "invalid_client"
++
++    r_exp_bad_basic = await api_env.client.post(
++        "/oauth/token",
++        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_basic"),
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "device_code": exp_dev_code,
++        },
++    )
++    assert r_exp_bad_basic.status_code == 401
++    assert r_exp_bad_basic.json()["error"] == "invalid_client"
++    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_state_before
++
++    await api_env.seed.execute(
++        update(OAuthDeviceCode)
++        .where(OAuthDeviceCode.user_code == exp_user_code)
++        .values(status="expired", expires_at=datetime.now(UTC) + timedelta(minutes=5))
++    )
++    await api_env.seed.commit()
++    exp_status_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
++    assert exp_status_state_before == (None, 5, "expired")
++
++    r_exp_stat_post = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "client_id": conf["client_id"],
++            "client_secret": "kb_ocs_wrong_exp_status_secret",
++            "device_code": exp_dev_code,
++        },
++    )
++    assert r_exp_stat_post.status_code == 401
++    assert r_exp_stat_post.json()["error"] == "invalid_client"
++
++    r_exp_stat_basic = await api_env.client.post(
++        "/oauth/token",
++        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_status_basic"),
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "device_code": exp_dev_code,
++        },
++    )
++    assert r_exp_stat_basic.status_code == 401
++    assert r_exp_stat_basic.json()["error"] == "invalid_client"
++    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_status_state_before
++
++    # Approve the original pending device code
 +    api_env.resolver.principal = PrincipalContext(
 +        principal_id=user.id,
 +        workspace_id=user.workspace_id,
@@ -1121,6 +1506,61 @@ index 00000000..2b1887ae
 +    )
 +    assert r_ok.status_code == 200, r_ok.text
 +    assert "access_token" in r_ok.json()
++
++    # 6. Cross-workspace admin-registered confidential OAuthClient resolves via SECURITY DEFINER
++    other_ws_id = await create_workspace(
++        api_env.seed,
++        slug=f"s15-other-{uuid.uuid4().hex[:8]}",
++        name="S15 Other Workspace",
++    )
++    cross_secret = "kb_ocs_cross_ws_secret_123456"
++    cross_client = OAuthClient(
++        client_id=f"kb_cli_cross_{uuid.uuid4().hex[:10]}",
++        client_name="S15 Cross Workspace CLI",
++        client_type="confidential",
++        client_secret_hash=hash_client_secret(cross_secret),
++        client_secret_prefix="kb_ocs_cro...",  # noqa: S106
++        redirect_uris=["http://127.0.0.1:8080/callback"],
++        status="active",
++        workspace_id=other_ws_id,
++    )
++    api_env.seed.add(cross_client)
++    await api_env.seed.commit()
++
++    cross_dev_code, cross_user_code = await _create_and_approve_device_code(
++        api_env,
++        user,
++        client_id=cross_client.client_id,
++        resource=ws_resource,
++    )
++    await api_env.seed.execute(
++        update(OAuthDeviceCode)
++        .where(OAuthDeviceCode.user_code == cross_user_code)
++        .values(workspace_id=user.workspace_id)
++    )
++    await api_env.seed.commit()
++    r_cross_bad = await api_env.client.post(
++        "/oauth/token",
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "client_id": cross_client.client_id,
++            "client_secret": "kb_ocs_wrong_cross_secret",
++            "device_code": cross_dev_code,
++        },
++    )
++    assert r_cross_bad.status_code == 401
++    assert r_cross_bad.json()["error"] == "invalid_client"
++
++    r_cross_ok = await api_env.client.post(
++        "/oauth/token",
++        headers=_basic_auth_header(cross_client.client_id, cross_secret),
++        data={
++            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++            "device_code": cross_dev_code,
++        },
++    )
++    assert r_cross_ok.status_code == 200, r_cross_ok.text
++    assert "access_token" in r_cross_ok.json()
 +
 +
 +# =========================================================================
@@ -1378,7 +1818,6 @@ index 00000000..2b1887ae
 +            None,
 +            client_id_str="c1",
 +            client_secret=None,
-+            require_secret_hash_check=False,
 +        )
 +    assert exc_none_cli.value.error == "invalid_client"
 +
@@ -1566,7 +2005,7 @@ index 00000000..2b1887ae
 +        "cli-exp",
 +        "CLI",
 +        "public",
-+        ["http://127.0.0.1/cb"],
++        None,
 +        "active",
 +        True,
 +    )
@@ -1576,6 +2015,19 @@ index 00000000..2b1887ae
 +        with pytest.raises(OAuth2Error) as exc_pg_exp:
 +            await poll_device_code(pg_exp_sess, device_code="exp_code", client_id_str="cli-exp")
 +    assert exc_pg_exp.value.error == "expired_token"
++
++    # Missing client row from lookup_oauth_client_for_token_auth on PG mock -> 401 invalid_client
++    pg_missing_cli_sess = AsyncMock()
++    res_cli_none = MagicMock()
++    res_cli_none.first.return_value = None
++    pg_missing_cli_sess.execute.side_effect = [res_pg_exp, res_cli_none]
++    with pytest.MonkeyPatch.context() as mp:
++        mp.setattr(device_mod, "_is_real_pg_session", lambda s: s is pg_missing_cli_sess)
++        with pytest.raises(OAuth2Error) as exc_pg_missing_cli:
++            await poll_device_code(
++                pg_missing_cli_sess, device_code="exp_code", client_id_str="cli-exp"
++            )
++    assert exc_pg_missing_cli.value.error == "invalid_client"
 +
 +
 +async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
@@ -2266,604 +2718,6 @@ index 00000000..2b1887ae
 +    resp_ws_err = await oauth_authorize_decision(req_dec, caller, sess_dec2)
 +    assert resp_ws_err.status_code == 302
 +    assert "access_denied" in resp_ws_err.headers["location"]
-diff --git a/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql
-new file mode 100644
-index 00000000..b1a03421
---- /dev/null
-+++ b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.down.sql
-@@ -0,0 +1,4 @@
-+-- Copyright 2026 Kanban Platform Contributors
-+-- Apache-2.0 License. See LICENSE for details.
-+
-+DROP FUNCTION IF EXISTS lookup_oauth_client_for_token_auth(UUID);
-diff --git a/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql
-new file mode 100644
-index 00000000..489721b0
---- /dev/null
-+++ b/database/migrations/sql/p6_56_oauth_client_token_auth_lookup.up.sql
-@@ -0,0 +1,47 @@
-+-- Copyright 2026 Kanban Platform Contributors
-+-- Apache-2.0 License. See LICENSE for details.
-+
-+-- KAN-775 Round-2 (SEC-AUTH-015, CWE-362):
-+--   Provide a narrowly keyed SECURITY DEFINER RPC for token-endpoint client
-+--   authentication (including pre-approval confidential device polling and
-+--   cross-workspace admin-registered clients).
-+
-+CREATE OR REPLACE FUNCTION lookup_oauth_client_for_token_auth(p_client_uuid UUID)
-+RETURNS TABLE (
-+    id UUID,
-+    workspace_id UUID,
-+    client_id TEXT,
-+    client_name TEXT,
-+    client_type TEXT,
-+    client_secret_hash TEXT,
-+    status TEXT,
-+    pkce_enforce BOOLEAN
-+)
-+LANGUAGE plpgsql
-+STABLE
-+SECURITY DEFINER
-+SET search_path = pg_catalog, public
-+AS $$
-+BEGIN
-+    IF p_client_uuid IS NULL THEN
-+        RETURN;
-+    END IF;
-+    RETURN QUERY
-+    SELECT
-+        c.id,
-+        c.workspace_id,
-+        c.client_id,
-+        c.client_name,
-+        c.client_type,
-+        c.client_secret_hash,
-+        c.status,
-+        c.pkce_enforce
-+    FROM public.oauth_clients c
-+    WHERE c.id = p_client_uuid
-+    LIMIT 1;
-+END;
-+$$;
-+
-+ALTER FUNCTION lookup_oauth_client_for_token_auth(UUID) OWNER TO kanban_migrator;
-+REVOKE ALL ON FUNCTION lookup_oauth_client_for_token_auth(UUID) FROM PUBLIC, app_rls_reader, kanban_relay;
-+GRANT EXECUTE ON FUNCTION lookup_oauth_client_for_token_auth(UUID) TO kanban_app, kanban_migrator;
-diff --git a/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py b/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py
-new file mode 100644
-index 00000000..3e6e68f1
---- /dev/null
-+++ b/database/migrations/versions/p6_56_oauth_client_token_auth_lookup.py
-@@ -0,0 +1,30 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Add SECURITY DEFINER lookup_oauth_client_for_token_auth RPC.
-+
-+Pre-approval confidential device polling and cross-workspace token auth.
-+
-+Revision ID: p6_56_oauth_client_token_auth_lookup
-+Revises: p6_55_global_workload_jti_issuer_uniqueness
-+Create Date: 2026-12-14 01:11:01.000000
-+"""
-+
-+from collections.abc import Sequence
-+
-+from database.migrations.sqlfile import execute_sql_file
-+
-+# revision identifiers, used by Alembic.
-+revision: str = "p6_56_oauth_client_token_auth_lookup"
-+down_revision: str | None = "p6_55_global_workload_jti_issuer_uniqueness"
-+branch_labels: str | Sequence[str] | None = None
-+depends_on: str | Sequence[str] | None = None
-+
-+
-+def upgrade() -> None:
-+    """Apply p6_56_oauth_client_token_auth_lookup migration."""
-+    execute_sql_file("p6_56_oauth_client_token_auth_lookup.up.sql")
-+
-+
-+def downgrade() -> None:
-+    """Revert p6_56_oauth_client_token_auth_lookup migration."""
-+    execute_sql_file("p6_56_oauth_client_token_auth_lookup.down.sql")
-diff --git a/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py b/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py
-new file mode 100644
-index 00000000..bfb62056
---- /dev/null
-+++ b/database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py
-@@ -0,0 +1,75 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Migration lifecycle test for p6_56_oauth_client_token_auth_lookup."""
-+
-+from __future__ import annotations
-+
-+import pytest
-+
-+from database.tests.migration_harness import MigrationHarness
-+
-+
-+@pytest.mark.migration
-+async def test_p6_56_oauth_client_token_auth_lookup_migration_lifecycle() -> None:
-+    """Verify p6_56 upgrade adds lookup_oauth_client_for_token_auth and reverts cleanly."""
-+    async with MigrationHarness() as harness:
-+        prev_rev = harness.previous_of("p6_56_oauth_client_token_auth_lookup")
-+        assert prev_rev == "p6_55_global_workload_jti_issuer_uniqueness"
-+
-+        async def _assert_upgraded() -> None:
-+            fn_rows = await harness.fetch(
-+                "SELECT p.prosecdef, pg_get_userbyid(p.proowner) AS owner, "
-+                "       p.proconfig, pg_get_functiondef(p.oid) AS fn_def "
-+                "FROM pg_proc p "
-+                "JOIN pg_namespace n ON n.oid = p.pronamespace "
-+                "WHERE n.nspname = 'public' "
-+                "  AND p.proname = 'lookup_oauth_client_for_token_auth'"
-+            )
-+            assert len(fn_rows) == 1
-+            fn_row = fn_rows[0]
-+            assert fn_row["prosecdef"] is True
-+            assert fn_row["owner"] == "kanban_migrator"
-+            assert "search_path=pg_catalog, public" in list(fn_row["proconfig"] or [])
-+            assert "client_secret_hash" in fn_row["fn_def"]
-+
-+            fn_sig = "lookup_oauth_client_for_token_auth(uuid)"
-+            priv_rows = await harness.fetch(
-+                "SELECT "
-+                f"  has_function_privilege('kanban_app', '{fn_sig}', 'EXECUTE') AS app_exec, "
-+                "  has_function_privilege("
-+                f"    'kanban_migrator', '{fn_sig}', 'EXECUTE'"
-+                "  ) AS mig_exec, "
-+                "  has_function_privilege("
-+                f"    'app_rls_reader', '{fn_sig}', 'EXECUTE'"
-+                "  ) AS reader_exec, "
-+                f"  has_function_privilege('public', '{fn_sig}', 'EXECUTE') AS pub_exec"
-+            )
-+            assert len(priv_rows) == 1
-+            priv_row = priv_rows[0]
-+            assert priv_row["app_exec"] is True
-+            assert priv_row["mig_exec"] is True
-+            assert priv_row["reader_exec"] is False
-+            assert priv_row["pub_exec"] is False
-+
-+            null_rows = await harness.fetch(
-+                "SELECT * FROM lookup_oauth_client_for_token_auth(NULL::uuid)"
-+            )
-+            assert null_rows == []
-+
-+        # 1. Upgrade to p6_56_oauth_client_token_auth_lookup
-+        await harness.upgrade("p6_56_oauth_client_token_auth_lookup")
-+        await _assert_upgraded()
-+
-+        # 2. Downgrade to previous revision
-+        await harness.downgrade(prev_rev)
-+        fn_cnt_down = await harness.fetchval(
-+            "SELECT count(*) FROM pg_proc p "
-+            "JOIN pg_namespace n ON n.oid = p.pronamespace "
-+            "WHERE n.nspname = 'public' "
-+            "  AND p.proname = 'lookup_oauth_client_for_token_auth'"
-+        )
-+        assert fn_cnt_down == 0
-+
-+        # 3. Upgrade back to head
-+        await harness.upgrade("p6_56_oauth_client_token_auth_lookup")
-+        await _assert_upgraded()
-diff --git a/kanban/oauth/device.py b/kanban/oauth/device.py
-index 86e70b26..c87c60b2 100644
---- a/kanban/oauth/device.py
-+++ b/kanban/oauth/device.py
-@@ -197,6 +197,36 @@ async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OA
-     )
- 
- 
-+async def _lookup_device_client_for_token_auth(
-+    session: AsyncSession,
-+    client_uuid: uuid.UUID,
-+) -> OAuthClient | None:
-+    """Lookup OAuth client (with secret hash) via SECURITY DEFINER RPC for token auth."""
-+    c_row = (
-+        await session.execute(
-+            text(
-+                "SELECT id, workspace_id, client_id, client_name, client_type, "
-+                "client_secret_hash, status, pkce_enforce "
-+                "FROM lookup_oauth_client_for_token_auth(:cid_uuid)"
-+            ),
-+            {"cid_uuid": client_uuid},
-+        )
-+    ).first()
-+    if c_row is None:
-+        return None
-+    return OAuthClient(
-+        id=c_row[0],
-+        workspace_id=c_row[1],
-+        client_id=c_row[2],
-+        client_name=c_row[3],
-+        client_type=c_row[4],
-+        client_secret_hash=c_row[5],
-+        redirect_uris=[],
-+        status=c_row[6],
-+        pkce_enforce=c_row[7],
-+    )
-+
-+
- async def _user_code_exists(session: AsyncSession, user_code: str) -> bool:
-     """Check whether user_code already exists."""
-     if _is_real_pg_session(session):
-@@ -374,7 +404,6 @@ def _validate_device_client(
-     *,
-     client_id_str: str,
-     client_secret: str | None,
--    require_secret_hash_check: bool,
- ) -> None:
-     """Validate OAuth client status, client_id binding, and confidential secret."""
-     err_client = "invalid_client"
-@@ -400,7 +429,9 @@ def _validate_device_client(
-     if is_confidential:
-         if not client_secret:
-             raise OAuth2Error(err_client, "Confidential client authentication required", 401)
--        if require_secret_hash_check and not verify_client_secret(client_secret, secret_hash_val):
-+        if not isinstance(secret_hash_val, str) or not verify_client_secret(
-+            client_secret, secret_hash_val
-+        ):
-             raise OAuth2Error(err_client, "Invalid client secret", 401)
- 
- 
-@@ -451,30 +482,17 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
-                 raise OAuth2Error(err, desc, 400)
-             code_record = locked_record
- 
--            stmt_client = select(OAuthClient).where(OAuthClient.id == code_record.client_id)
--            pg_client = (await session.execute(stmt_client)).scalar_one_or_none()
--            _validate_device_client(
--                pg_client,
--                client_id_str=client_id_str,
--                client_secret=client_secret,
--                require_secret_hash_check=True,
--            )
--        else:
--            client_meta = await _lookup_device_client(session, client_record.client_id)
--            _validate_device_client(
--                client_meta,
--                client_id_str=client_id_str,
--                client_secret=client_secret,
--                require_secret_hash_check=False,
--            )
-+        pg_client = await _lookup_device_client_for_token_auth(session, code_record.client_id)
-+        _validate_device_client(
-+            pg_client,
-+            client_id_str=client_id_str,
-+            client_secret=client_secret,
-+        )
-     else:
-         _validate_device_client(
-             client_record,
-             client_id_str=client_id_str,
-             client_secret=client_secret,
--            require_secret_hash_check=not _is_mock_attr(
--                getattr(client_record, "client_secret_hash", None)
--            ),
-         )
- 
-     now = datetime.now(UTC)
-diff --git a/kanban/tests/api/test_sec_auth_015.py b/kanban/tests/api/test_sec_auth_015.py
-index 2b1887ae..86b39164 100644
---- a/kanban/tests/api/test_sec_auth_015.py
-+++ b/kanban/tests/api/test_sec_auth_015.py
-@@ -93,7 +93,13 @@ from kanban.oauth.device import (
-     reset_rate_limits,
- )
- from kanban.oauth.jwt import verify_access_token
--from kanban.oauth.server import OAuth2Error, generate_consent_csrf_token, hash_client_secret
-+from kanban.oauth.server import (
-+    OAuth2Error,
-+    generate_consent_csrf_token,
-+    hash_client_secret,
-+    hash_token,
-+)
-+from kanban.tests.security.helpers import create_workspace
- 
- if TYPE_CHECKING:
-     from collections.abc import Awaitable, Callable
-@@ -638,7 +644,25 @@ async def test_sec_auth_015_concurrent_device_code_race_closes_cwe362(
-     assert r_rt.status_code == 200
- 
- 
--async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
-+async def _fetch_device_poll_state(
-+    session: AsyncSession,
-+    device_code_raw: str,
-+) -> tuple[datetime | None, int, str]:
-+    """Read persisted last_polled_at, interval_sec, and status from PostgreSQL."""
-+    row = (
-+        await session.execute(
-+            text(
-+                "SELECT last_polled_at, interval_sec, status "
-+                "FROM lookup_oauth_device_code_by_hash(:sha)"
-+            ),
-+            {"sha": hash_token(device_code_raw)},
-+        )
-+    ).first()
-+    assert row is not None
-+    return (row[0], int(row[1]), str(row[2]))
-+
-+
-+async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  # noqa: PLR0915
-     api_env: ApiEnv,
-     make_user: Callable[..., Awaitable[SeededUser]],
- ) -> None:
-@@ -662,6 +686,8 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
-     assert r_dev.status_code == 200
-     device_code = r_dev.json()["device_code"]
-     user_code = r_dev.json()["user_code"]
-+    pending_state_before = await _fetch_device_poll_state(api_env.seed, device_code)
-+    assert pending_state_before == (None, 5, "pending")
- 
-     # 1. Confidential client polling WITHOUT secret while pending -> 401 invalid_client
-     r_no_sec_pending = await api_env.client.post(
-@@ -686,7 +712,161 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
-     assert r_no_cid.status_code == 401
-     assert r_no_cid.json()["error"] == "invalid_client"
- 
--    # Approve the device code
-+    # 2b. Confidential client polling PENDING device code WITH WRONG non-empty secret
-+    #     (client_secret_post and HTTP Basic, repeated) -> 401 invalid_client, DB untouched
-+    for _ in range(2):
-+        r_pend_bad_post = await api_env.client.post(
-+            "/oauth/token",
-+            data={
-+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+                "client_id": conf["client_id"],
-+                "client_secret": "kb_ocs_wrong_pending_secret",
-+                "device_code": device_code,
-+            },
-+        )
-+        assert r_pend_bad_post.status_code == 401
-+        assert r_pend_bad_post.json()["error"] == "invalid_client"
-+
-+        r_pend_bad_basic = await api_env.client.post(
-+            "/oauth/token",
-+            headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_pending_basic"),
-+            data={
-+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+                "device_code": device_code,
-+            },
-+        )
-+        assert r_pend_bad_basic.status_code == 401
-+        assert r_pend_bad_basic.json()["error"] == "invalid_client"
-+
-+    assert await _fetch_device_poll_state(api_env.seed, device_code) == pending_state_before
-+
-+    # 2c. Confidential client polling DENIED device code WITH WRONG non-empty secret -> 401
-+    r_dev_denied = await api_env.client.post(
-+        "/oauth/device/authorize",
-+        data={"client_id": conf["client_id"], "resource": ws_resource},
-+    )
-+    assert r_dev_denied.status_code == 200
-+    denied_dev_code = r_dev_denied.json()["device_code"]
-+    denied_user_code = r_dev_denied.json()["user_code"]
-+
-+    api_env.resolver.principal = PrincipalContext(
-+        principal_id=user.id,
-+        workspace_id=user.workspace_id,
-+        token_scopes=("session",),
-+        aal_level=2,
-+    )
-+    r_deny_act = await api_env.client.post(
-+        "/api/v1/oauth/device/activate",
-+        json={"user_code": denied_user_code, "approved": False},
-+    )
-+    assert r_deny_act.status_code == 200
-+    api_env.resolver.principal = None
-+
-+    denied_state_before = await _fetch_device_poll_state(api_env.seed, denied_dev_code)
-+    assert denied_state_before == (None, 5, "denied")
-+
-+    r_denied_bad_post = await api_env.client.post(
-+        "/oauth/token",
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "client_id": conf["client_id"],
-+            "client_secret": "kb_ocs_wrong_denied_secret",
-+            "device_code": denied_dev_code,
-+        },
-+    )
-+    assert r_denied_bad_post.status_code == 401
-+    assert r_denied_bad_post.json()["error"] == "invalid_client"
-+
-+    r_denied_bad_basic = await api_env.client.post(
-+        "/oauth/token",
-+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_denied_basic"),
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "device_code": denied_dev_code,
-+        },
-+    )
-+    assert r_denied_bad_basic.status_code == 401
-+    assert r_denied_bad_basic.json()["error"] == "invalid_client"
-+    assert await _fetch_device_poll_state(api_env.seed, denied_dev_code) == denied_state_before
-+
-+    # 2d. Confidential client polling UNAPPROVED EXPIRED device code WITH WRONG non-empty secret
-+    #     (both expires_at<=now and explicit status='expired') -> 401 invalid_client, untouched
-+    r_dev_exp = await api_env.client.post(
-+        "/oauth/device/authorize",
-+        data={"client_id": conf["client_id"], "resource": ws_resource},
-+    )
-+    assert r_dev_exp.status_code == 200
-+    exp_dev_code = r_dev_exp.json()["device_code"]
-+    exp_user_code = r_dev_exp.json()["user_code"]
-+
-+    await api_env.seed.execute(
-+        update(OAuthDeviceCode)
-+        .where(OAuthDeviceCode.user_code == exp_user_code)
-+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=5))
-+    )
-+    await api_env.seed.commit()
-+    exp_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
-+    assert exp_state_before == (None, 5, "pending")
-+
-+    for bad_sec in ("kb_ocs_wrong_exp_post",):
-+        r_exp_bad_post = await api_env.client.post(
-+            "/oauth/token",
-+            data={
-+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+                "client_id": conf["client_id"],
-+                "client_secret": bad_sec,
-+                "device_code": exp_dev_code,
-+            },
-+        )
-+        assert r_exp_bad_post.status_code == 401
-+        assert r_exp_bad_post.json()["error"] == "invalid_client"
-+
-+    r_exp_bad_basic = await api_env.client.post(
-+        "/oauth/token",
-+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_basic"),
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "device_code": exp_dev_code,
-+        },
-+    )
-+    assert r_exp_bad_basic.status_code == 401
-+    assert r_exp_bad_basic.json()["error"] == "invalid_client"
-+    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_state_before
-+
-+    await api_env.seed.execute(
-+        update(OAuthDeviceCode)
-+        .where(OAuthDeviceCode.user_code == exp_user_code)
-+        .values(status="expired", expires_at=datetime.now(UTC) + timedelta(minutes=5))
-+    )
-+    await api_env.seed.commit()
-+    exp_status_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
-+    assert exp_status_state_before == (None, 5, "expired")
-+
-+    r_exp_stat_post = await api_env.client.post(
-+        "/oauth/token",
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "client_id": conf["client_id"],
-+            "client_secret": "kb_ocs_wrong_exp_status_secret",
-+            "device_code": exp_dev_code,
-+        },
-+    )
-+    assert r_exp_stat_post.status_code == 401
-+    assert r_exp_stat_post.json()["error"] == "invalid_client"
-+
-+    r_exp_stat_basic = await api_env.client.post(
-+        "/oauth/token",
-+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_status_basic"),
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "device_code": exp_dev_code,
-+        },
-+    )
-+    assert r_exp_stat_basic.status_code == 401
-+    assert r_exp_stat_basic.json()["error"] == "invalid_client"
-+    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_status_state_before
-+
-+    # Approve the original pending device code
-     api_env.resolver.principal = PrincipalContext(
-         principal_id=user.id,
-         workspace_id=user.workspace_id,
-@@ -776,6 +956,61 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
-     assert r_ok.status_code == 200, r_ok.text
-     assert "access_token" in r_ok.json()
- 
-+    # 6. Cross-workspace admin-registered confidential OAuthClient resolves via SECURITY DEFINER
-+    other_ws_id = await create_workspace(
-+        api_env.seed,
-+        slug=f"s15-other-{uuid.uuid4().hex[:8]}",
-+        name="S15 Other Workspace",
-+    )
-+    cross_secret = "kb_ocs_cross_ws_secret_123456"
-+    cross_client = OAuthClient(
-+        client_id=f"kb_cli_cross_{uuid.uuid4().hex[:10]}",
-+        client_name="S15 Cross Workspace CLI",
-+        client_type="confidential",
-+        client_secret_hash=hash_client_secret(cross_secret),
-+        client_secret_prefix="kb_ocs_cro...",  # noqa: S106
-+        redirect_uris=["http://127.0.0.1:8080/callback"],
-+        status="active",
-+        workspace_id=other_ws_id,
-+    )
-+    api_env.seed.add(cross_client)
-+    await api_env.seed.commit()
-+
-+    cross_dev_code, cross_user_code = await _create_and_approve_device_code(
-+        api_env,
-+        user,
-+        client_id=cross_client.client_id,
-+        resource=ws_resource,
-+    )
-+    await api_env.seed.execute(
-+        update(OAuthDeviceCode)
-+        .where(OAuthDeviceCode.user_code == cross_user_code)
-+        .values(workspace_id=user.workspace_id)
-+    )
-+    await api_env.seed.commit()
-+    r_cross_bad = await api_env.client.post(
-+        "/oauth/token",
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "client_id": cross_client.client_id,
-+            "client_secret": "kb_ocs_wrong_cross_secret",
-+            "device_code": cross_dev_code,
-+        },
-+    )
-+    assert r_cross_bad.status_code == 401
-+    assert r_cross_bad.json()["error"] == "invalid_client"
-+
-+    r_cross_ok = await api_env.client.post(
-+        "/oauth/token",
-+        headers=_basic_auth_header(cross_client.client_id, cross_secret),
-+        data={
-+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-+            "device_code": cross_dev_code,
-+        },
-+    )
-+    assert r_cross_ok.status_code == 200, r_cross_ok.text
-+    assert "access_token" in r_cross_ok.json()
-+
- 
- # =========================================================================
- # 3. Environment & Mode Compatibility Parity
-@@ -1032,7 +1267,6 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
-             None,
-             client_id_str="c1",
-             client_secret=None,
--            require_secret_hash_check=False,
-         )
-     assert exc_none_cli.value.error == "invalid_client"
- 
-@@ -1220,7 +1454,7 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
-         "cli-exp",
-         "CLI",
-         "public",
--        ["http://127.0.0.1/cb"],
-+        None,
-         "active",
-         True,
-     )
-@@ -1231,6 +1465,19 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
-             await poll_device_code(pg_exp_sess, device_code="exp_code", client_id_str="cli-exp")
-     assert exc_pg_exp.value.error == "expired_token"
- 
-+    # Missing client row from lookup_oauth_client_for_token_auth on PG mock -> 401 invalid_client
-+    pg_missing_cli_sess = AsyncMock()
-+    res_cli_none = MagicMock()
-+    res_cli_none.first.return_value = None
-+    pg_missing_cli_sess.execute.side_effect = [res_pg_exp, res_cli_none]
-+    with pytest.MonkeyPatch.context() as mp:
-+        mp.setattr(device_mod, "_is_real_pg_session", lambda s: s is pg_missing_cli_sess)
-+        with pytest.raises(OAuth2Error) as exc_pg_missing_cli:
-+            await poll_device_code(
-+                pg_missing_cli_sess, device_code="exp_code", client_id_str="cli-exp"
-+            )
-+    assert exc_pg_missing_cli.value.error == "invalid_client"
-+
- 
- async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
-     monkeypatch: pytest.MonkeyPatch,
-@@ -1920,3 +2167,427 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
-     resp_ws_err = await oauth_authorize_decision(req_dec, caller, sess_dec2)
-     assert resp_ws_err.status_code == 302
-     assert "access_denied" in resp_ws_err.headers["location"]
 +
 +
 +async def test_sec_auth_015_oauth_dcr_authorize_and_admin_lifecycle(  # noqa: PLR0915

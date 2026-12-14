@@ -7,3 +7,5 @@ a0253efb724826853963bd8155b4adb88b1b421f78bcdfbf6b5177d767384976  kanban/web/src
 51f85a37c99f787fd16c07c2809adc2a01389369ac04a5a6398a4c7d4d36d313  docs/qa/KAN-801/git-diff.patch
 1f1a29de5a6cb3253142dd60b514dcf7427e24ab7bd8a74cb2f1b3efa570ab4f  docs/qa/KAN-801/message-to-reality-checker.md
 9e2f6edffba9005f5a29c84c9a18bb4495692cece348c4efb82e5c0bcd311fc0  docs/qa/KAN-801/unit-test-results.txt
+be1d9416398b396d49bc779d7f36cd86fe9b8f835f62bd28db9c785137c44ca3  docs/qa/KAN-801/api-specialist-review.md
+ee35be8d073187580af987782f48e5e3bc8f474da15aa1464e5754b025d1c6a5  docs/qa/KAN-801/ui-specialist-review.md

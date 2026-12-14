@@ -8,7 +8,7 @@ ada6cfaf9e25b3d01a3d1c2bfe715841b7656114cf1c49083e15c489b0259575  docs/qa/KAN-76
 57cd67af6d6deae2ca73d7b8c146a9e52f41c1df8a91019d3dac1e99273cc2e4  docs/qa/KAN-765/build-check.txt
 5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-765/api-specialist-review.md
 a91de2106c86219faac5ac7a053e61c300428c6aab113ae865784320176e65d1  docs/qa/KAN-765/message-to-reality-checker.md
-a8192ef4f7b566b79bcaea3057faa80c2af12af435c03c53558d45664c3d4970  docs/qa/KAN-765/git-diff.patch
+28c74eea07461962d0e8b37f99c7ff8d8fcfe437ca9f15ce23a5c3246163b851  docs/qa/KAN-765/git-diff.patch
 cc451d27a9c110046a9d2c5092e93778b3874d1f20b23b995fea136295869659  docs/qa/KAN-765/screenshots/01-desktop-dark-authenticated-board.png
 5ab6f448b4a5cb1dd341949aa4510e4ebbd6508f37ba1c02ad3badeb3203b56f  docs/qa/KAN-765/screenshots/01-desktop-light-authenticated-board.png
 b783f567cac22c191176ab0d598c8df3eac66a6fbfd3c969c43bb58831e47d8b  docs/qa/KAN-765/screenshots/01-mobile-authenticated-board.png
@@ -17,3 +17,4 @@ a8c27d94675f83282d3b042c6b8eb08e8d43436996e52b6504f5ac8d809cf86e  docs/qa/KAN-76
 8781d36e76c06b2999daec1b9862c8d1ea66a8b204f3ed548ef226b1488aa2ad  docs/qa/KAN-765/screenshots/02-desktop-light-isolated-share.png
 7fe541ee137dc8bcf275bd6177df854669cb73495b5f927e7bd49f5f86d83e8c  docs/qa/KAN-765/screenshots/02-mobile-isolated-share.png
 0f9d14f0a2dc426e84fd5c430645b358c73be1119a36b7bcb0dbb04d5be24bbf  docs/qa/KAN-765/screenshots/02-tablet-isolated-share.png
+bfb4ef4d847294e78ea3835eb471411e9b3f5e99e850fc01ce8aead8e7a0f585  docs/qa/KAN-765/ui-specialist-review.md

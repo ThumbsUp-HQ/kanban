@@ -5,3 +5,5 @@ a1fe636d04be348fdb8159c4a0059eedd8d056c033b8b08f8be60cfe512b3055  docs/qa/KAN-71
 13389c2bdf4208ff5fc032fda6a5d8ce3845e4a1b69cc5674ea9c1b471930366  docs/qa/KAN-716/unit-test-results.txt
 cfc117f90b6b07674eea3526e83d66f3c9e4f41339b821a67c416e432e83f941  mcp/protocol.py
 092416d02554a5db9eddc9383ee06d88e3b4eceadc7fdc921443de817c1a4692  mcp/tests/test_sec_mcp_011.py
+c20616f34143891e05f899598c319cb82c18beb6e3e783bc76eb93cf511a50fc  docs/qa/KAN-716/api-specialist-review.md
+f25fe407d0e207d12a5641b78b9a3956b84e88b35a7520fc9e5a13cc9ece1ace  docs/qa/KAN-716/ui-specialist-review.md

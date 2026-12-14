@@ -19,3 +19,4 @@ df9181332110d932fd31b2a2ce8d3c1d305d1b84a9f5ea32b784c2aacaf2df78  docs/qa/KAN-76
 406ac7d1bc402cc008d1c58c7e6843db65ae8fbce16605dd0ab0f99eae12d924  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-desktop.png
 bdfb011ea39503ea123b23f7dc5388147248ccee81b0f448c58c90cf0a701244  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-mobile.png
 f0586d4752e882d42b286e08528311111f97094ba0efe8d9f82aacb3a6f15a1a  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-tablet.png
+ee62fb060aee60cc959396d4fac480fa01e8c54cfa74a492314521664a831bbe  docs/qa/KAN-767/ui-specialist-review.md
