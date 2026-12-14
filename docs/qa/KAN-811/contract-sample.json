@@ -5,13 +5,17 @@
   "contracts": {
     "session_cookies_is_plain_http": {
       "function": "kanban.auth.sessions.cookies.is_plain_http",
+      "supported_schemes": {
+        "plain": ["http", "ws"],
+        "tls": ["https", "wss"]
+      },
       "trusted_proxy_gating": {
         "env_and_settings_sources": [
           "KB_TRUSTED_PROXIES",
           "KANBAN_TRUSTED_PROXIES",
           "Settings.trusted_proxies"
         ],
-        "wire_order": "rightmost token across X-Forwarded-Proto, X-Forwarded-Scheme, RFC 7239 Forwarded",
+        "wire_order": "rightmost token across X-Forwarded-Proto, X-Forwarded-Scheme, RFC 7239 Forwarded (normalizing ws->http, wss->https)",
         "untrusted_peer_behavior": "Ignores X-Forwarded-Proto and Forwarded headers unconditionally"
       },
       "public_origin_https_override": {
@@ -37,17 +41,34 @@
     },
     "extract_session_cookie": {
       "function": "kanban.auth.sessions.cookies.extract_session_cookie",
+      "request_threaded_call_sites": [
+        "kanban/auth/sessions/resolver.py (SessionCookieResolver.resolve)",
+        "kanban/api/sse.py (_resolve_authenticated_session)",
+        "kanban/api/ws.py (_resolve_authenticated_session, request=websocket)",
+        "kanban/auth/sessions/csrf.py (CsrfMiddleware.dispatch)",
+        "kanban/api/v1/auth_session.py (get_session_info)",
+        "kanban/api/v1/auth_local.py (local_login)",
+        "kanban/api/v1/auth_webauthn.py (login_verify)",
+        "kanban/auth/ldap/router.py (_handle_ldap_login)",
+        "kanban/api/v1/workspaces.py (switch_workspace_endpoint, gated fallback)",
+        "kanban/auth/oidc/flow.py (OidcFlow.callback)"
+      ],
       "https_or_https_public_origin": {
         "accepted_cookie": "__Host-kb_session",
-        "rejected_cookie": "kb_session (returns None, API returns 401)"
+        "rejected_cookie": "kb_session (returns None; HTTP/SSE returns 401, WS closes 4401)"
       },
-      "plain_http_loopback_or_standalone": {
+      "plain_http_or_ws_standalone": {
         "accepted_cookies": [
           "__Host-kb_session",
           "kb_session (80..128 chars with dot separator)"
         ]
       },
       "duplicate_host_cookie": "Fail-closed (returns None)"
+    },
+    "fallback_csrf_and_oidc_cookies": {
+      "extract_csrf_cookie": "kanban.auth.sessions.csrf.extract_csrf_cookie rejects kb_csrf unless is_plain_http(request) is True",
+      "oidc_callback": "kanban.api.v1.auth_oidc.oidc_callback rejects kb_oidc unless is_plain_http(request) is True",
+      "logout": "POST /api/v1/auth/logout uses is_plain_http(request) so trusted-proxy HTTPS emits only Secure __Host-* clear cookies"
     },
     "oidc_resolve_public_origin": {
       "method": "kanban.auth.oidc.flow.OidcFlow._resolve_public_origin",

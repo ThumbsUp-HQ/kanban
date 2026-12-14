@@ -109,7 +109,7 @@ class SessionCookieResolver:
             return await self._resolve_subject_token(request)
 
         cookie_header = request.headers.get("cookie")
-        cookie_val = extract_session_cookie(cookie_header)
+        cookie_val = extract_session_cookie(cookie_header, request=request)
         if not cookie_val:
             return None
 

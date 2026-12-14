@@ -23,6 +23,7 @@ from kanban.auth.oidc.flow import (
     FALLBACK_BROWSER_BINDING_COOKIE_NAME,
     OidcFlow,
 )
+from kanban.auth.sessions.cookies import is_plain_http
 from kanban.security.keys import load_key_material
 
 if TYPE_CHECKING:
@@ -157,8 +158,10 @@ async def oidc_callback(  # noqa: PLR0913, PLR0917
 ) -> Response:
     """Handle IdP callback redirect, validate state and token, and establish session."""
     bind_request_log_user(request, f"oidc:{slug}")
-    browser_binding = request.cookies.get(BROWSER_BINDING_COOKIE_NAME) or request.cookies.get(
-        FALLBACK_BROWSER_BINDING_COOKIE_NAME
+    browser_binding = request.cookies.get(BROWSER_BINDING_COOKIE_NAME) or (
+        request.cookies.get(FALLBACK_BROWSER_BINDING_COOKIE_NAME)
+        if is_plain_http(request)
+        else None
     )
     try:
         return await flow.callback(

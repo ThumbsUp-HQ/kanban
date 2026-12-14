@@ -240,9 +240,9 @@ def _extract_trusted_proxy_proto(request: object) -> str | None:
 
     if not proto_candidates:
         return None
-    if all(proto == "https" for proto in proto_candidates):
+    if all(proto in ("https", "wss") for proto in proto_candidates):
         return "https"
-    if all(proto == "http" for proto in proto_candidates):
+    if all(proto in ("http", "ws") for proto in proto_candidates):
         return "http"
     return "invalid"
 
@@ -254,7 +254,15 @@ def _get_direct_scheme(request: object) -> str:
         raw_scope_scheme = scope.get("scheme")
         if isinstance(raw_scope_scheme, str) and raw_scope_scheme.strip():
             return raw_scope_scheme.strip().lower()
-    url = getattr(request, "url", None)
+    try:
+        url = getattr(request, "url", None)
+    except KeyError:
+        scope_type = scope.get("type") if isinstance(scope, Mapping) else None
+        if scope_type == "http":
+            return "http"
+        if scope_type == "websocket":
+            return "ws"
+        return ""
     raw_url_scheme = getattr(url, "scheme", None)
     if isinstance(raw_url_scheme, str) and raw_url_scheme.strip():
         return raw_url_scheme.strip().lower()
@@ -406,7 +414,7 @@ def is_plain_http(request: object | None) -> bool:
     if trusted_proto is not None:
         return trusted_proto == "http"
 
-    return direct_scheme == "http"
+    return direct_scheme in ("http", "ws")
 
 
 def attach_session_and_csrf_cookies(

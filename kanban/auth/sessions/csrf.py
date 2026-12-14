@@ -129,6 +129,8 @@ def extract_csrf_cookie(request: Request) -> str | None:
     host_cookie = request.cookies.get(CSRF_COOKIE_NAME)
     if host_cookie:
         return host_cookie
+    if not is_plain_http(request):
+        return None
     fallback_cookie = request.cookies.get(FALLBACK_CSRF_COOKIE_NAME)
     header_token = request.headers.get(CSRF_HEADER_NAME)
     if header_token and fallback_cookie and hmac.compare_digest(header_token, fallback_cookie):
@@ -365,7 +367,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
 
         # Internal service or token-authenticated requests bypass ambient cookie CSRF
         cookie_header = request.headers.get("cookie")
-        has_session_cookie = bool(extract_session_cookie(cookie_header))
+        has_session_cookie = bool(extract_session_cookie(cookie_header, request=request))
         auth_hdr = request.headers.get("authorization") or ""
         has_bearer_token = auth_hdr.lower().startswith("bearer ") and bool(auth_hdr[7:].strip())
         if (

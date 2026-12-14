@@ -83,7 +83,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
 
     login_service = _get_login_service(request)
     client_ip = resolve_client_ip(request.scope)
-    existing_cookie = extract_session_cookie(request.headers.get("cookie"))
+    existing_cookie = extract_session_cookie(request.headers.get("cookie"), request=request)
 
     anon_ctx = RLSContext(
         principal_id=uuid.UUID(int=0),
