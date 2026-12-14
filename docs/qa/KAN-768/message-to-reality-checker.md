@@ -10,13 +10,15 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 | `kanban/security/headers.py` | `L55-L72` | Primary Source (`trusted-types` CSP Directive) |
 | `kanban/web/e2e/support/csp.ts` | `L1-L6` | Primary Source (Preview `PRODUCTION_CSP`) |
 | `kanban/web/src/editor/media/__tests__/SEC_WEBUI_005.test.tsx` | `L1-L550` | Regression & Security Proof Tests |
-| `kanban/web/e2e/editor/sec-webui-005.spec.ts` | `L1-L163` | Playwright E2E Multi-Viewport Suite |
+| `kanban/web/e2e/editor/sec-webui-005.spec.ts` | `L1-L168` | Playwright E2E Multi-Viewport Suite |
+| `deploy/caddy/Caddyfile` | `L19-L31` | Edge Proxy CSP (`trusted-types` at `L25`) |
+| `kanban/tests/security/test_caddy_and_trusted_proxies.py` | `L110-L122` | Caddyfile CSP `trusted-types` Parity Test |
 
 ---
 
 # KAN-768 (SEC-WEBUI-005) Verification Packet Summary for Reality Checker
 
-Branch: `fix/KAN-768-sec`
+Branch: `fix/KAN-768-r2-sec` (cumulative Round-1 `fix/KAN-768-sec` + Round-2 Caddyfile CSP parity)
 Ticket: `KAN-768` (`SEC-WEBUI-005` - `[MEDIUM] Trusted Types 'kanban-sanitizer' policy collision, identity pass-through, and global window.Worker monkey-patch`, `CWE-693`)
 
 ## Requirement-to-Proof Matrix
@@ -34,20 +36,21 @@ Ticket: `KAN-768` (`SEC-WEBUI-005` - `[MEDIUM] Trusted Types 'kanban-sanitizer' 
      - [`kanban/web/src/editor/mermaid/mermaidClient.ts`](../../../kanban/web/src/editor/mermaid/mermaidClient.ts): Deleted `installTrustedWorkerWrapper` and global `window.Worker = ...` replacement. Added Vite-bundled `import mermaidWorkerUrl from './mermaid.worker.ts?worker&url'` (`L18`) and `getMermaidWorkerUrl` (`L52-L63`, emitting `dist/assets/mermaid.worker-DpboCUmS.js` in production build). `defaultWorkerFactory` (`L65-L70`) converts the static URL via `createMermaidWorkerScriptUrl(...)` (`'kanban-worker'` `TrustedScriptURL`) and passes it directly to `new Worker(trustedUrl, { type: 'module' })`.
    - Proof: `SEC_WEBUI_005.test.tsx` (`L417-L448`), `mermaidClient.test.ts` (`L400-L460`), and Playwright E2E `sec-webui-005.spec.ts` (`L19-L36`).
 
-3. **Add `'kanban-worker'` to CSP `trusted-types` directive (`headers.py` & `csp.ts`)**
+3. **Add `'kanban-worker'` to CSP `trusted-types` directive (`headers.py`, `csp.ts` & `Caddyfile`)**
    - Implementation:
      - [`kanban/security/headers.py`](../../../kanban/security/headers.py#L70): Updated `CSP_POLICY` to `"trusted-types kanban-sanitizer kanban-worker dompurify;"` without `'allow-duplicates'`, keeping `KAN-634`, `KAN-710`, `KAN-711`, and `KAN-767` intact.
      - [`kanban/web/e2e/support/csp.ts`](../../../kanban/web/e2e/support/csp.ts#L6): Updated `PRODUCTION_CSP` to match (`trusted-types kanban-sanitizer kanban-worker dompurify`).
-   - Proof: `kanban/tests/security/test_headers.py` (`L49-L51`) and `kanban/web/e2e/support/csp.unit.test.ts` (`L19-L23`).
+     - [`deploy/caddy/Caddyfile`](../../../deploy/caddy/Caddyfile#L25): Updated `?Content-Security-Policy` `trusted-types` directive from `trusted-types kanban-sanitizer dompurify;` to `trusted-types kanban-sanitizer kanban-worker dompurify;` (strictly zero `'allow-duplicates'`) so multi-container Docker Compose SPA routes served by Caddy `file_server` match backend `headers.py:70` and preview `csp.ts:6`.
+   - Proof: `kanban/tests/security/test_headers.py` (`L49-L51`), `kanban/tests/security/test_caddy_and_trusted_proxies.py` (`test_caddyfile_csp_trusted_types_parity`, `L110-L122`), and `kanban/web/e2e/support/csp.unit.test.ts` (`L19-L23`).
 
 ## Verification Summary
 
 - **Frontend Unit & Coverage (`docs/qa/KAN-768/unit-test-results.txt`):**
-  - `22/22` test files, `234/234` tests passed (`VITEST_EXIT=0`).
+  - `22/22` test files, `237/237` tests passed (`VITEST_EXIT=0`).
   - Coverage (`COVERAGE_INCLUDE`): `All files` `99.7%` Stmts / `96.65%` Branch / `100%` Funcs / `99.7%` Lines (`trustedTypes.ts`: `100%` stmts / `98.33%` branch; `safeSvg.ts`: `99.38%` stmts / `95.23%` branch; `mermaidClient.ts`: `100%` stmts / `97.72%` branch).
 - **Python Security Tests (`docs/qa/KAN-768/unit-test-results.txt`):**
-  - `uv run pytest -W error --cov=kanban.security.headers kanban/tests/security/ kanban/tests/test_security_headers.py`: `443/443` passed (`PYTEST_EXIT=0`, `0` warnings), `kanban/security/headers.py` `95%` coverage.
+  - `uv run pytest -W error kanban/tests/security/ --cov=kanban.security.headers --cov-report=term-missing`: `433/433` passed (`PYTEST_EXIT=0`, `0` warnings, including `test_caddyfile_csp_trusted_types_parity`), `kanban/security/headers.py` `95%` coverage.
 - **Playwright Multi-Viewport Visual Proof (`docs/qa/KAN-768/screenshots/`):**
-  - `e2e/editor/sec-webui-005.spec.ts`: `6/6` passed across `desktop` (`1440x900`), `tablet` (`1024x768`), and `mobile` (`390x844`) against local Vite preview serving `PRODUCTION_CSP` with zero CSP violations, zero console errors, zero inline `<svg>` DOM elements, and untouched native `window.Worker`. All 6 PNGs visually inspected via `read_file`.
+  - `e2e/editor/sec-webui-005.spec.ts`: `6/6` passed across `desktop` (`1440x900`), `tablet` (`1024x768`), and `mobile` (`390x844`) against local Vite preview serving `PRODUCTION_CSP` (`QA_TICKET_ID=KAN-768`) with zero CSP violations, zero console errors, zero inline `<svg>` DOM elements, untouched native `window.Worker`, and `KAN-767` R2's mobile `SanitizedPastePill.css` containment fix active. Mobile screenshots visually inspected via `read_file`.
 - **Static & Build Gates (`docs/qa/KAN-768/build-check.txt`):**
   - `pnpm --dir kanban/web typecheck`, `lint`, `check:api`, `build` (`FRONTEND_BUILD_EXIT=0`), `uv run ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `check_no_dashes --all` (`PYTHON_STATIC_EXIT=0`) all exited `0`.

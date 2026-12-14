@@ -107,6 +107,21 @@ def test_caddyfile_dedicated_8444_runner_mtls_listener() -> None:
     assert "respond 404" in mtls_block, "Missing respond 404 fallback on :8444 listener"
 
 
+def test_caddyfile_csp_trusted_types_parity() -> None:
+    """KAN-768: Verify Caddyfile CSP trusted-types directive parity and no allow-duplicates."""
+    content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
+    expected_trusted_types = (
+        "require-trusted-types-for 'script'; "
+        "trusted-types kanban-sanitizer kanban-worker dompurify;"
+    )
+    assert expected_trusted_types in content, (
+        "Caddyfile CSP missing consolidated trusted-types kanban-sanitizer kanban-worker dompurify"
+    )
+    assert "allow-duplicates" not in content, (
+        "Caddyfile CSP must not permit Trusted Types allow-duplicates"
+    )
+
+
 # ============================================================================
 # Docker Compose & Network Configuration Tests
 # ============================================================================

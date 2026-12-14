@@ -1,28 +1,6 @@
 === FRONTEND VITEST + COVERAGE ===
-
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-5c515cb4/kanban/web
-> vitest run --run --coverage src/editor/media/ src/editor/clipboard/ src/editor/mermaid/ e2e/support/csp.unit.test.ts
-
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-5c515cb4/kanban/web
-      Coverage enabled with v8
-
- ✓ src/editor/clipboard/ideWrapperBypass.test.ts (14 tests) 125ms
- ✓ src/editor/mermaid/mermaidFirewall.test.ts (13 tests) 55ms
- ✓ src/editor/mermaid/mermaidClient.test.ts (17 tests) 86ms
- ✓ src/editor/clipboard/trustedTypes.test.ts (5 tests) 121ms
- ✓ src/editor/mermaid/mermaidTheme.test.ts (4 tests) 353ms
-   ✓ mermaidTheme (4)
-     ✓ reads default light theme tokens when no CSS variables are set 331ms
- ✓ src/editor/mermaid/elkWorkerShim.test.ts (4 tests) 16ms
- ✓ src/editor/clipboard/markdownDensity.test.ts (6 tests) 88ms
- ✓ src/editor/clipboard/SanitizedPastePill.test.tsx (9 tests) 174ms
- ✓ src/editor/media/safeSvg.test.ts (17 tests) 651ms
- ✓ src/editor/mermaid/mermaid.worker.test.ts (5 tests) 927ms
-   ✓ mermaid.worker (5)
-     ✓ handles valid diagram request and posts SVG success response 896ms
-stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
-An update to MediaViewport inside a test was not wrapped in act(...).
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -33,8 +11,56 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
-An update to MediaViewport inside a test was not wrapped in act(...).
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
+An update to Root inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -48,86 +74,27 @@ This ensures that you're testing the behavior the user would see in the browser.
 stderr | src/editor/media/__tests__/SEC_WEBUI_002.test.tsx > SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening > 1. Authorized happy-path: permits local gradients, fragment url(#id) paint/marker attrs, and valid acyclic <use>-to-<use> chains up to depth 4
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
+An update to Root inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles raw inline SVG string in MediaNodeView and revokes blob URL on destroy
-An update to Root inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
 
 stderr | src/editor/media/__tests__/SEC_WEBUI_005.test.tsx > SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation > 1. Authorized Happy-Path Non-Regression (Both Initialization Orders) > Order A: SVG + Mermaid render FIRST, then rich HTML paste + 2-step Cmd+Z undo under strict no-duplicates CSP
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
-An update to Root inside a test was not wrapped in act(...).
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+An update to MediaViewport inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
 
@@ -138,12 +105,23 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/editor/media/MediaViewport.test.tsx (21 tests) 855ms
-   ✓ MediaViewport & Lightbox Components (21)
-     ✓ propagates backdrop changes from inside lightbox portal back to parent 334ms
-stderr | src/editor/media/MediaNodeViews.test.tsx > MediaNodeViews and NodeView Extensions > handles xml declaration prefix and malformed inline svg in MediaNodeView
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+An update to MediaViewport inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
-An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
+
+stderr | src/editor/media/__tests__/SEC_WEBUI_002.test.tsx > SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening > 2b. Exploit closure: rejects direct <use>-to-<use> self, mutual, multi-hop cycles, and originating-id back-edges
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/editor/media/__tests__/SEC_WEBUI_005.test.tsx > SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation > 1. Authorized Happy-Path Non-Regression (Both Initialization Orders) > Order B: rich HTML paste + 2-step Cmd+Z undo FIRST, then SVG + Mermaid render under strict no-duplicates CSP
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -157,9 +135,6 @@ stderr | src/editor/clipboard/autoConvertPaste.test.tsx > autoConvertPaste > Cas
 stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI-001 hardening > Case 1: Authorized Happy-Path Non-Regression preserves attachment, raster data, and proxy URLs
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/editor/media/__tests__/SEC_WEBUI_002.test.tsx > SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening > 2b. Exploit closure: rejects direct <use>-to-<use> self, mutual, multi-hop cycles, and originating-id back-edges
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
 stderr | src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx > SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening > 2. Exploit / Bypass Closure (SEC-WEBUI-004 Negative Security Invariant) > strips invisible Unicode and BiDi overrides in Raw Mode plain-text paste
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -167,7 +142,6 @@ stderr | src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx > SEC-WEBUI-004 (
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/editor/media/__tests__/SEC_WEBUI_005.test.tsx (8 tests) 431ms
 stderr | src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx > SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening > 2. Exploit / Bypass Closure (SEC-WEBUI-004 Negative Security Invariant) > does not mutate readOnly Raw Mode textarea on paste
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -184,7 +158,10 @@ stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI
 stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI-001 hardening > Case 3: Mode parity honors airGapMode override, attachment links, and zero inline JSX style
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/editor/media/MediaNodeViews.test.tsx (10 tests) 580ms
+stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI-001 hardening > Case 4: Boundary limits handle uppercase attachment UUIDs, URL query merging, and editor unmount
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx > SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening > 3. Environment & Mode Compatibility Parity > produces identical sanitized output in Raw Mode and WYSIWYG mode on HTML paste
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -195,20 +172,6 @@ stderr | src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx > SEC-WEBUI-004 (
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/editor/clipboard/hiddenDomPruner.test.ts (13 tests) 971ms
-   ✓ hiddenDomPruner (13)
-     ✓ truncates oversized HTML input exceeding 2 MiB cap 728ms
-stderr | src/editor/media/__tests__/SEC_WEBUI_001.test.tsx > KAN-663 / SEC-WEBUI-001 hardening > Case 4: Boundary limits handle uppercase attachment UUIDs, URL query merging, and editor unmount
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
- ✓ src/editor/media/__tests__/SEC_WEBUI_001.test.tsx (4 tests) 656ms
-   ✓ KAN-663 / SEC-WEBUI-001 hardening (4)
-     ✓ Case 1: Authorized Happy-Path Non-Regression preserves attachment, raster data, and proxy URLs 411ms
- ✓ src/editor/clipboard/autoConvertPaste.test.tsx (28 tests) 600ms
- ✓ e2e/support/csp.unit.test.ts (1 test) 7ms
- ✓ src/editor/media/mediaUrlResolver.test.ts (8 tests) 11ms
- ✓ src/editor/media/panZoomMath.test.ts (6 tests) 15ms
 stderr | src/editor/mermaid/MermaidBlockView.test.tsx > MermaidBlockView > MermaidNodeView (ProseMirror Integration) > executes handleSourceChange and dispatches transaction to EditorView
 An update to Root inside a test was not wrapped in act(...).
 
@@ -255,24 +218,57 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/editor/mermaid/MermaidBlockView.test.tsx (20 tests) 1874ms
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-r2-5ca80344/kanban/web
+> vitest run --coverage src/editor/media/ src/editor/clipboard/ src/editor/mermaid/ e2e/support/csp.unit.test.ts
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-r2-5ca80344/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/editor/media/mediaUrlResolver.test.ts (8 tests) 35ms
+ ✓ src/editor/clipboard/trustedTypes.test.ts (5 tests) 60ms
+ ✓ src/editor/clipboard/ideWrapperBypass.test.ts (16 tests) 247ms
+ ✓ src/editor/mermaid/mermaidFirewall.test.ts (13 tests) 40ms
+ ✓ src/editor/mermaid/mermaidClient.test.ts (17 tests) 66ms
+ ✓ src/editor/mermaid/mermaidTheme.test.ts (4 tests) 246ms
+ ✓ src/editor/clipboard/markdownDensity.test.ts (6 tests) 64ms
+ ✓ src/editor/media/safeSvg.test.ts (17 tests) 590ms
+ ✓ src/editor/clipboard/SanitizedPastePill.test.tsx (9 tests) 163ms
+ ✓ src/editor/mermaid/mermaid.worker.test.ts (5 tests) 782ms
+   ✓ mermaid.worker (5)
+     ✓ handles valid diagram request and posts SVG success response 746ms
+ ✓ src/editor/media/MediaViewport.test.tsx (21 tests) 661ms
+ ✓ src/editor/media/MediaNodeViews.test.tsx (10 tests) 587ms
+ ✓ src/editor/media/__tests__/SEC_WEBUI_005.test.tsx (8 tests) 361ms
+ ✓ src/editor/clipboard/hiddenDomPruner.test.ts (13 tests) 909ms
+   ✓ hiddenDomPruner (13)
+     ✓ truncates oversized HTML input exceeding 2 MiB cap 685ms
+ ✓ src/editor/clipboard/autoConvertPaste.test.tsx (28 tests) 519ms
+ ✓ src/editor/media/__tests__/SEC_WEBUI_001.test.tsx (4 tests) 575ms
+   ✓ KAN-663 / SEC-WEBUI-001 hardening (4)
+     ✓ Case 1: Authorized Happy-Path Non-Regression preserves attachment, raster data, and proxy URLs 374ms
+ ✓ src/editor/mermaid/elkWorkerShim.test.ts (4 tests) 14ms
+ ✓ src/editor/media/panZoomMath.test.ts (6 tests) 10ms
+ ✓ e2e/support/csp.unit.test.ts (1 test) 8ms
+ ✓ src/editor/mermaid/MermaidBlockView.test.tsx (20 tests) 1643ms
    ✓ MermaidBlockView (20)
-     ✓ renders all 6 supported diagram types strictly as <img src="blob:..."> with zero inline <svg> 1331ms
- ✓ src/editor/media/__tests__/SEC_WEBUI_002.test.tsx (6 tests) 2136ms
+     ✓ renders all 6 supported diagram types strictly as <img src="blob:..."> with zero inline <svg> 1142ms
+ ✓ src/editor/media/__tests__/SEC_WEBUI_002.test.tsx (6 tests) 2145ms
    ✓ SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening (6)
-     ✓ 4. Resource & boundary limits: enforces direct <use> MAX_SVG_USE_DEPTH=4 vs 5, Billion-Laughs fanout <= 500 vs > 500, and byte cap 1583ms
- ✓ src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx (15 tests) 2278ms
-   ✓ SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening (15)
+     ✓ 4. Resource & boundary limits: enforces direct <use> MAX_SVG_USE_DEPTH=4 vs 5, Billion-Laughs fanout <= 500 vs > 500, and byte cap 1702ms
+ ✓ src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx (16 tests) 2128ms
+   ✓ SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening (16)
      ✓ 4. Resource, Concurrency & Boundary Limits (3)
-       ✓ enforces DOM node-count cap at default MAX_DOM_NODES (50,000) and custom boundary 1646ms
+       ✓ enforces DOM node-count cap at default MAX_DOM_NODES (50,000) and custom boundary 1460ms
 
  Test Files  22 passed (22)
-      Tests  234 passed (234)
-   Start at  20:41:19
-   Duration  5.61s (environment 59%, tests 22%, import 12%, worker 4%, transform 3%)
+      Tests  237 passed (237)
+   Start at  21:21:24
+   Duration  5.13s (environment 61%, tests 22%, import 12%, worker 3%, transform 2%)
 
-    Isolate  22 workers spawned · ~1.96s startup each (spawn + environment, per file)
-             at least ~310ms faster with isolate: false -- reuses workers across files instead of one per file
+    Isolate  22 workers spawned · ~1.81s startup each (spawn + environment, per file)
+             at least ~286ms faster with isolate: false -- reuses workers across files instead of one per file
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
@@ -291,62 +287,61 @@ VITEST_EXIT=0
 === PYTHON PYTEST SECURITY + COVERAGE ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-5c515cb4
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan768-r2-5ca80344
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 443 items
+collected 433 items
 
 kanban/tests/security/test_access_manifest.py ....                       [  0%]
 kanban/tests/security/test_admin_routes_protected.py ..                  [  1%]
 kanban/tests/security/test_ai_provider_kek_enforcement.py .....          [  2%]
 kanban/tests/security/test_audit_crypto_shred.py ....                    [  3%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py ................ [  6%]
-..                                                                       [  7%]
-kanban/tests/security/test_client_ip.py ..........                       [  9%]
+kanban/tests/security/test_caddy_and_trusted_proxies.py ................ [  7%]
+...                                                                      [  7%]
+kanban/tests/security/test_client_ip.py ..........                       [ 10%]
 kanban/tests/security/test_credential_boundary_rest.py ...........       [ 12%]
-kanban/tests/security/test_envelope.py ........                          [ 13%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py ........              [ 15%]
-kanban/tests/security/test_flow_metrics_dos_bounds.py ...                [ 16%]
+kanban/tests/security/test_envelope.py ........                          [ 14%]
+kanban/tests/security/test_ephemeral_mcp_tokens.py ........              [ 16%]
+kanban/tests/security/test_flow_metrics_dos_bounds.py ...                [ 17%]
 kanban/tests/security/test_headers.py .............................      [ 23%]
-kanban/tests/security/test_importer_push_protection.py ........          [ 24%]
-kanban/tests/security/test_internal_route_isolation.py ....              [ 25%]
-kanban/tests/security/test_keyring_permissions.py ...................... [ 30%]
-....                                                                     [ 31%]
-kanban/tests/security/test_keys.py ...............                       [ 34%]
-kanban/tests/security/test_mcp_keys.py .........                         [ 37%]
-kanban/tests/security/test_mcp_scopable_keys.py ......                   [ 38%]
-kanban/tests/security/test_permissions_and_obo.py ......                 [ 39%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py .......    [ 41%]
-kanban/tests/security/test_push_protection.py .......................... [ 47%]
-.............                                                            [ 50%]
-kanban/tests/security/test_ratelimit_decorator.py ..........             [ 52%]
-kanban/tests/security/test_ratelimit_pg.py ........                      [ 54%]
-kanban/tests/security/test_ratelimit_valkey.py .....                     [ 55%]
-kanban/tests/security/test_redteam_attacker_audit.py ...............     [ 58%]
-kanban/tests/security/test_runner_hub_frame_ownership.py ....            [ 59%]
-kanban/tests/security/test_scheduled_backup_kek_guard.py ....            [ 60%]
-kanban/tests/security/test_scoped_key_no_read_taint.py ..                [ 60%]
-kanban/tests/security/test_scrubber.py ..........                        [ 63%]
-kanban/tests/security/test_scrubber_entropy.py .....                     [ 64%]
-kanban/tests/security/test_sec_perim_001.py ....                         [ 65%]
-kanban/tests/security/test_sec_perim_002.py ..........                   [ 67%]
-kanban/tests/security/test_sec_perim_003.py .......                      [ 69%]
-kanban/tests/security/test_sec_perim_004.py .....                        [ 70%]
-kanban/tests/security/test_sec_perim_005.py ......                       [ 71%]
-kanban/tests/security/test_sec_perim_006.py ....                         [ 72%]
-kanban/tests/security/test_sec_perim_007.py ...................          [ 76%]
-kanban/tests/security/test_sec_perim_008.py .....                        [ 77%]
-kanban/tests/security/test_sec_perim_009.py ........                     [ 79%]
-kanban/tests/security/test_sec_perim_010.py ..........................   [ 85%]
-kanban/tests/security/test_secret_push_protection.py ............        [ 88%]
-kanban/tests/security/test_security_model_contract.py ..........         [ 90%]
-kanban/tests/security/test_shared_ssrf_transport.py ............         [ 93%]
-kanban/tests/security/test_totp_re_enrollment_protection.py ...          [ 93%]
-kanban/tests/security/test_untrusted_content_taint.py .....              [ 95%]
-kanban/tests/security/test_workspace_admin_project_rbac.py .......       [ 96%]
-kanban/tests/security/test_workspace_switch_isolation.py ....            [ 97%]
-kanban/tests/test_security_headers.py ...........                        [100%]
+kanban/tests/security/test_importer_push_protection.py ........          [ 25%]
+kanban/tests/security/test_internal_route_isolation.py ....              [ 26%]
+kanban/tests/security/test_keyring_permissions.py ...................... [ 31%]
+....                                                                     [ 32%]
+kanban/tests/security/test_keys.py ...............                       [ 36%]
+kanban/tests/security/test_mcp_keys.py .........                         [ 38%]
+kanban/tests/security/test_mcp_scopable_keys.py ......                   [ 39%]
+kanban/tests/security/test_permissions_and_obo.py ......                 [ 40%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py .......    [ 42%]
+kanban/tests/security/test_push_protection.py .......................... [ 48%]
+.............                                                            [ 51%]
+kanban/tests/security/test_ratelimit_decorator.py ..........             [ 53%]
+kanban/tests/security/test_ratelimit_pg.py ........                      [ 55%]
+kanban/tests/security/test_ratelimit_valkey.py .....                     [ 56%]
+kanban/tests/security/test_redteam_attacker_audit.py ...............     [ 60%]
+kanban/tests/security/test_runner_hub_frame_ownership.py ....            [ 61%]
+kanban/tests/security/test_scheduled_backup_kek_guard.py ....            [ 62%]
+kanban/tests/security/test_scoped_key_no_read_taint.py ..                [ 62%]
+kanban/tests/security/test_scrubber.py ..........                        [ 64%]
+kanban/tests/security/test_scrubber_entropy.py .....                     [ 66%]
+kanban/tests/security/test_sec_perim_001.py ....                         [ 66%]
+kanban/tests/security/test_sec_perim_002.py ..........                   [ 69%]
+kanban/tests/security/test_sec_perim_003.py .......                      [ 70%]
+kanban/tests/security/test_sec_perim_004.py .....                        [ 72%]
+kanban/tests/security/test_sec_perim_005.py ......                       [ 73%]
+kanban/tests/security/test_sec_perim_006.py ....                         [ 74%]
+kanban/tests/security/test_sec_perim_007.py ...................          [ 78%]
+kanban/tests/security/test_sec_perim_008.py .....                        [ 79%]
+kanban/tests/security/test_sec_perim_009.py ........                     [ 81%]
+kanban/tests/security/test_sec_perim_010.py ..........................   [ 87%]
+kanban/tests/security/test_secret_push_protection.py ............        [ 90%]
+kanban/tests/security/test_security_model_contract.py ..........         [ 92%]
+kanban/tests/security/test_shared_ssrf_transport.py ............         [ 95%]
+kanban/tests/security/test_totp_re_enrollment_protection.py ...          [ 96%]
+kanban/tests/security/test_untrusted_content_taint.py .....              [ 97%]
+kanban/tests/security/test_workspace_admin_project_rbac.py .......       [ 99%]
+kanban/tests/security/test_workspace_switch_isolation.py ....            [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
@@ -356,5 +351,5 @@ Name                         Stmts   Miss Branch BrPart  Cover   Missing
 kanban/security/headers.py     296     13    124      4    95%   148->153, 340, 460, 509-512, 572-603
 ------------------------------------------------------------------------
 TOTAL                          296     13    124      4    95%
-============================= 443 passed in 55.57s =============================
+============================= 433 passed in 45.59s =============================
 PYTEST_EXIT=0
