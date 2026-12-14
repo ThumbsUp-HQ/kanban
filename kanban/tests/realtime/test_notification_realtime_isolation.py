@@ -189,7 +189,9 @@ async def test_channel_resolution_and_unsubscribe_for_notifications_self_and_use
 
         maya_conns = hub.get_user_connections(ws_id, maya_id)
         assert len(maya_conns) == 1
-        assert "notifications:self" in maya_conns[0].subscribed_channels
+        assert isinstance(maya_conns[0], WebSocketConnection)
+        assert "notifications:self" not in maya_conns[0].subscribed_channels
+        assert maya_conns[0].channel_aliases.get("notifications:self") == f"user:{maya_id}"
         assert f"user:{maya_id}" in maya_conns[0].subscribed_channels
 
         # Attempt cross-user subscription -> indistinguishable NOT_FOUND
@@ -229,6 +231,7 @@ async def test_channel_resolution_and_unsubscribe_for_notifications_self_and_use
             "type": "unsubscribe_ack",
         }
         assert "notifications:self" not in maya_conns[0].subscribed_channels
+        assert "notifications:self" not in maya_conns[0].channel_aliases
         assert f"user:{maya_id}" not in maya_conns[0].subscribed_channels
 
         # Subscribe directly to user:<maya_id> and unsubscribe via user:<maya_id>
