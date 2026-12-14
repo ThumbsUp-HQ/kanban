@@ -472,6 +472,7 @@ async def test_positive_standalone_to_production_roundtrip(
         ),
         encoding="utf-8",
     )
+    keyring_file.chmod(0o600)
 
     raw_oidc_secret = b"okta_client_secret_xyz123_confidential"
     wrapped_secret = _wrap_secret_dek(raw_oidc_secret, master_kek_bytes)

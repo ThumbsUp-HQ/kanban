@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import io
 import json
 import os
@@ -166,36 +167,57 @@ def test_parse_db_conn_params() -> None:
 
 
 def test_read_secrets_carryover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test reading secrets from standalone keyring or environment."""
+    """Test reading validated secrets from standalone keyring or environment fail-closed."""
+    kek_b64 = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
+    pepper_b64 = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
+    session_b64 = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
+
     keyring_file = tmp_path / "test_keyring.json"
     keyring_file.write_text(
-        json.dumps({"MASTER_KEK": "explicit_kek_123", "KB_AUTH_PEPPER": "explicit_pepper_456"}),
+        json.dumps(
+            {
+                "MASTER_KEK": kek_b64,
+                "KB_AUTH_PEPPER": pepper_b64,
+                "SESSION_HMAC_KEY": session_b64,
+            }
+        ),
         encoding="utf-8",
     )
+    keyring_file.chmod(0o600)
 
     secrets = _read_secrets_carryover(keyring_file)
-    assert secrets["MASTER_KEK"] == "explicit_kek_123"
-    assert secrets["KB_AUTH_PEPPER"] == "explicit_pepper_456"
+    assert secrets["MASTER_KEK"] == kek_b64
+    assert secrets["KB_AUTH_PEPPER"] == pepper_b64
 
     bad_keyring = tmp_path / "bad_keyring.json"
     bad_keyring.write_text("invalid json content", encoding="utf-8")
-    monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
-    monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
-    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
+    bad_keyring.chmod(0o600)
+    for var in (
+        "KANBAN_KEYRING_FILE",
+        "KB_KEYRING_PATH",
+        "KANBAN_MASTER_KEK",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_AUTH_PEPPER",
+        "KB_AUTH_PEPPER_B64",
+        "KANBAN_SESSION_HMAC_KEY",
+        "KB_SESSION_HMAC_KEY_B64",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
         _read_secrets_carryover(bad_keyring)
 
-    missing_secrets = _read_secrets_carryover(tmp_path / "missing_keyring.json")
-    assert len(missing_secrets["MASTER_KEK"]) > 10
-    assert len(missing_secrets["KB_AUTH_PEPPER"]) > 10
+    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
+        _read_secrets_carryover(tmp_path / "missing_keyring.json")
 
-    none_secrets = _read_secrets_carryover(None)
-    assert len(none_secrets["MASTER_KEK"]) > 10
+    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
+        _read_secrets_carryover(None)
 
-    monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
-    monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pepper_b64")
+    monkeypatch.setenv("KB_MASTER_KEK_B64", kek_b64)
+    monkeypatch.setenv("KB_AUTH_PEPPER_B64", pepper_b64)
+    monkeypatch.setenv("KB_SESSION_HMAC_KEY_B64", session_b64)
     env_secrets = _read_secrets_carryover(None)
-    assert env_secrets["MASTER_KEK"] == "env_kek_b64"
-    assert env_secrets["KB_AUTH_PEPPER"] == "env_pepper_b64"
+    assert env_secrets["MASTER_KEK"] == kek_b64
+    assert env_secrets["KB_AUTH_PEPPER"] == pepper_b64
 
 
 def test_safe_extract_tar_security(tmp_path: Path) -> None:
@@ -306,25 +328,30 @@ def test_restore_secrets_and_attachments(tmp_path: Path) -> None:
 
     corrupt_sec = ext_dir / "secrets_carryover.json"
     corrupt_sec.write_text("invalid json", encoding="utf-8")
-    assert _restore_secrets(ext_dir, tmp_path / "target_keyring.json") is False
+    with pytest.raises(RestoreError, match=r"Failed to parse secrets_carryover\.json"):
+        _restore_secrets(ext_dir, tmp_path / "target_keyring.json")
 
     assert _restore_attachments(ext_dir, None) == 0
     assert _restore_attachments(ext_dir, tmp_path / "dest_att") == 0
 
 
 def test_compose_export_keyring_edge_cases(tmp_path: Path) -> None:
-    """Test standalone keyring parsing and partial key carryover in compose export."""
-    assert _load_standalone_keyring(tmp_path / "nonexistent.json") is None
+    """Test standalone keyring parsing and partial key carryover fail closed in compose export."""
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        _load_standalone_keyring(tmp_path / "nonexistent.json")
 
     bad_keyring = tmp_path / "corrupt.json"
     bad_keyring.write_text("not json", encoding="utf-8")
-    assert _load_standalone_keyring(bad_keyring) is None
+    bad_keyring.chmod(0o600)
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        _load_standalone_keyring(bad_keyring)
 
     partial_keyring = tmp_path / "partial.json"
     partial_keyring.write_text(json.dumps({"MASTER_KEK": "only_kek"}), encoding="utf-8")
+    partial_keyring.chmod(0o600)
     out_dir = tmp_path / "compose_out"
-    summary = export_production_bundle(out_dir, keyring_path=partial_keyring)
-    assert summary.carried_over_secrets is False
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        export_production_bundle(out_dir, keyring_path=partial_keyring)
 
 
 def test_cli_key_resolution_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -732,7 +759,8 @@ def test_backup_service_additional_coverage_branches(tmp_path: Path) -> None:
     extract_dir = tmp_path / "extract_non_dict"
     extract_dir.mkdir(parents=True)
     (extract_dir / "secrets_carryover.json").write_text("[]", encoding="utf-8")
-    assert _restore_secrets(extract_dir, tmp_path / "target_keyring.json") is False
+    with pytest.raises(RestoreError, match="must be a JSON object"):
+        _restore_secrets(extract_dir, tmp_path / "target_keyring.json")
 
     # 3. _execute_pg_restore returncode not in (0, 1)
     mock_err = subprocess.CalledProcessError(2, ["pg_restore"], stderr=b"pg_restore fatal error")
