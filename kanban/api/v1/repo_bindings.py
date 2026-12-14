@@ -8,6 +8,7 @@ import logging
 import re
 import shutil
 import uuid
+from dataclasses import replace
 from datetime import datetime  # noqa: TC003
 from typing import Annotated, Final, Literal, Self
 
@@ -19,7 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models.repo_binding import ProjectRepoBinding
 from database.models.workspace_settings import WorkspaceSettings
 from kanban.achievements.evaluator import record_repo_binding_metric
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import (
+    PrincipalContext,
+    get_principal,
+    get_rls_session,
+    resolve_active_workspace_id,
+)
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.kek_deps import get_kek_provider
@@ -182,7 +188,13 @@ async def list_repo_bindings(
 ) -> list[RepoBindingResponse]:
     """List repository bindings for project. S3.4: returns 404 for non-admins."""
     async with timing_floor(floor_ms=25.0):
-        proj = await get_project_or_404(session, caller, project)
+        active_ws_id = resolve_active_workspace_id(session, caller)
+        scoped_caller = (
+            replace(caller, workspace_id=active_ws_id)
+            if caller.workspace_id != active_ws_id
+            else caller
+        )
+        proj = await get_project_or_404(session, scoped_caller, project)
         if not await _is_project_admin(session, proj.id):
             not_found()
 
@@ -190,7 +202,7 @@ async def list_repo_bindings(
             select(ProjectRepoBinding)
             .where(
                 ProjectRepoBinding.project_id == proj.id,
-                ProjectRepoBinding.workspace_id == caller.workspace_id,
+                ProjectRepoBinding.workspace_id == active_ws_id,
             )
             .order_by(ProjectRepoBinding.slug)
         )
@@ -230,10 +242,16 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
 ) -> RepoBindingResponse:
     """Create project repository binding and initialize mirror."""
     async with timing_floor(floor_ms=25.0):
-        proj = await get_project_or_404(session, caller, project)
+        active_ws_id = resolve_active_workspace_id(session, caller)
+        scoped_caller = (
+            replace(caller, workspace_id=active_ws_id)
+            if caller.workspace_id != active_ws_id
+            else caller
+        )
+        proj = await get_project_or_404(session, scoped_caller, project)
         if not await _is_project_admin(session, proj.id):
             not_found()
-        _require_aal2(caller)
+        _require_aal2(scoped_caller)
 
         # Check existing slug uniqueness
         existing_stmt = select(ProjectRepoBinding.id).where(
@@ -252,7 +270,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
 
         # Load workspace settings for air gap and CIDR policies
         ws_stmt = select(WorkspaceSettings.air_gap_mode).where(
-            WorkspaceSettings.workspace_id == caller.workspace_id
+            WorkspaceSettings.workspace_id == active_ws_id
         )
         air_gap_mode = (await session.execute(ws_stmt)).scalar_one_or_none() or False
         allowed_cidrs = getattr(request.app.state, "allowed_git_cidrs", None)
@@ -281,7 +299,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
 
         binding = ProjectRepoBinding(
             id=binding_id,
-            workspace_id=caller.workspace_id,
+            workspace_id=active_ws_id,
             project_id=proj.id,
             slug=body.slug,
             remote_url=body.remote_url,
@@ -289,7 +307,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
             access_mode=body.access_mode,
             credential_ciphertext=credential_ct,
             credential_dek_kid=credential_kid,
-            created_by=caller.principal_id,
+            created_by=scoped_caller.principal_id,
         )
         session.add(binding)
         await session.flush()
@@ -318,7 +336,7 @@ async def create_repo_binding(  # noqa: PLR0913, PLR0917
         await session.flush()
         await record_repo_binding_metric(
             session,
-            caller=caller,
+            caller=scoped_caller,
             project_id=proj.id,
             binding_id=binding.id,
         )
@@ -353,9 +371,10 @@ async def refresh_repo_binding(
 ) -> RepoBindingResponse:
     """Fetch latest updates for bare Git mirror."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         stmt = select(ProjectRepoBinding).where(
             ProjectRepoBinding.id == binding_id,
-            ProjectRepoBinding.workspace_id == caller.workspace_id,
+            ProjectRepoBinding.workspace_id == active_ws_id,
         )
         binding = (await session.execute(stmt)).scalar_one_or_none()
         if binding is None:
@@ -366,7 +385,7 @@ async def refresh_repo_binding(
         _require_aal2(caller)
 
         ws_stmt = select(WorkspaceSettings.air_gap_mode).where(
-            WorkspaceSettings.workspace_id == caller.workspace_id
+            WorkspaceSettings.workspace_id == active_ws_id
         )
         air_gap_mode = (await session.execute(ws_stmt)).scalar_one_or_none() or False
         allowed_cidrs = getattr(request.app.state, "allowed_git_cidrs", None)
@@ -421,9 +440,10 @@ async def delete_repo_binding(
 ) -> Response:
     """Delete repository binding and prune bare mirror from filesystem."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         stmt = select(ProjectRepoBinding).where(
             ProjectRepoBinding.id == binding_id,
-            ProjectRepoBinding.workspace_id == caller.workspace_id,
+            ProjectRepoBinding.workspace_id == active_ws_id,
         )
         binding = (await session.execute(stmt)).scalar_one_or_none()
         if binding is None:

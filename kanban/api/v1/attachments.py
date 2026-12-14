@@ -7,6 +7,7 @@ import email
 import os
 import re
 import uuid
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -14,7 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Issue, ObjectRecord
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import (
+    PrincipalContext,
+    get_principal,
+    get_rls_session,
+    resolve_active_workspace_id,
+)
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.attachments import (
@@ -217,10 +223,11 @@ async def _verify_project_upload_precheck(
             title="Insufficient Capability",
             detail="Uploading attachments requires COMMENT or EDIT capability on target project",
         )
+    active_ws_id = resolve_active_workspace_id(session, caller)
     perms = await evaluate_granular_permissions(
         session,
         caller,
-        caller.workspace_id,
+        active_ws_id,
         project_id=project_id,
     )
     allowed_precheck = {
@@ -245,6 +252,7 @@ async def _verify_upload_permissions(
     target_issue_id: uuid.UUID | None,
 ) -> None:
     """Enforce upload permissions on project and optional issue."""
+    active_ws_id = resolve_active_workspace_id(session, caller)
     if target_issue_id is not None:
         row = (
             await session.execute(
@@ -253,7 +261,7 @@ async def _verify_upload_permissions(
                 .where(
                     Issue.id == target_issue_id,
                     Issue.project_id == project_id,
-                    Issue.workspace_id == caller.workspace_id,
+                    Issue.workspace_id == active_ws_id,
                     ObjectRecord.deleted_at.is_(None),
                 )
             )
@@ -274,7 +282,7 @@ async def _verify_upload_permissions(
         issue_perms = await evaluate_granular_permissions(
             session,
             caller,
-            caller.workspace_id,
+            active_ws_id,
             project_id=project_id,
             object_id=target_issue_id,
         )
@@ -314,7 +322,7 @@ async def _verify_upload_permissions(
     await require_permissions(
         session,
         caller,
-        caller.workspace_id,
+        active_ws_id,
         {GranularPermission.FIELD_ATTACH_FILES.value},
         project_id=project_id,
         object_readable=True,
@@ -343,18 +351,24 @@ async def upload_attachment(
     session: Session,
 ) -> AttachmentResponse:
     """Stream and validate attachment upload with decompression-bomb guards and metadata strip."""
-    project = await get_project_or_404(session, caller, project_ref)
-    await _verify_project_upload_precheck(session, caller, project.id)
+    active_ws_id = resolve_active_workspace_id(session, caller)
+    scoped_caller = (
+        replace(caller, workspace_id=active_ws_id)
+        if caller.workspace_id != active_ws_id
+        else caller
+    )
+    project = await get_project_or_404(session, scoped_caller, project_ref)
+    await _verify_project_upload_precheck(session, scoped_caller, project.id)
     body_bytes = await _read_stream_payload(request)
     raw_fn, decl_ct, target_issue_id, raw_bytes = _parse_upload_body(request, body_bytes)
-    await _verify_upload_permissions(session, caller, project.id, target_issue_id)
+    await _verify_upload_permissions(session, scoped_caller, project.id, target_issue_id)
 
     service = get_attachment_service(request)
     result = await service.upload_attachment(
         session=session,
-        caller=caller,
+        caller=scoped_caller,
         project_id=project.id,
-        workspace_id=caller.workspace_id,
+        workspace_id=active_ws_id,
         issue_id=target_issue_id,
         raw_filename=raw_fn,
         raw_bytes=raw_bytes,
