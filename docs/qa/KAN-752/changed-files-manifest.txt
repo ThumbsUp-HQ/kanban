@@ -1,0 +1,8 @@
+896cbfc6db6824da340cc359dea0ead7db3f6793c50a7dab5023e2344840c836  kanban/realtime/hub.py
+fd282738e427b40a31ab26f42f9ed4344fa667981ea6e241f7350bd59c760a82  kanban/api/sse.py
+1ba619f0205dbb087a14b77aeb0156503496a360e48f73bc5ee988cdd283f1f5  kanban/tests/realtime/test_sec_rltime_009.py
+a7d1842b2cb16da02d688f8932e9bb7a1db573e38c10da38759b4dc1e2e882d2  docs/qa/KAN-752/unit-test-results.txt
+5d73ad0b2e5173ebce62fefcda82c2ac64febcfd28225d1ae00f1855d763ab43  docs/qa/KAN-752/build-check.txt
+620393f07b69031740c99c5afd29367e74e3139f358b2ce2fac2aa5340128361  docs/qa/KAN-752/contract-sample.json
+078d1a8b9101195922df8469fe40b8878620c0fa72fb484e29e6f73fdb50cf63  docs/qa/KAN-752/message-to-reality-checker.md
+cb6721fcf460016d8d6d0e07eb76cda8e7ae730240cc4dd25076f6ae30fc1932  docs/qa/KAN-752/git-diff.patch

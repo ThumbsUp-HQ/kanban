@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from fastapi import Request  # noqa: TC002
 from fastapi.responses import JSONResponse
@@ -27,7 +28,9 @@ from kanban.realtime.hub import (
 from kanban.security.scrubber import contains_lone_surrogates
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
+
+    from starlette.types import Receive, Scope, Send
 
     from database.session import RLSSessionFactory
     from kanban.auth.sessions.service import SessionService
@@ -37,6 +40,70 @@ logger = logging.getLogger("kanban.api.sse")
 __all__ = [
     "handle_sse_endpoint",
 ]
+
+
+class _SSELifecycleIterator:
+    """Async iterator wrapper guaranteeing hub unregistration on close or exhaustion."""
+
+    def __init__(
+        self,
+        stream: AsyncGenerator[str, None],
+        hub: RealtimeHub,
+        conn: SSEConnection,
+    ) -> None:
+        self._stream = stream
+        self._hub = hub
+        self._conn = conn
+        self._closed = False
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> str:
+        if self._closed or self._conn.closed:
+            await self.aclose()
+            raise StopAsyncIteration
+        try:
+            return await self._stream.__anext__()
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        """Close underlying generator and idempotently release the hub slot."""
+        if not self._closed:
+            self._closed = True
+            with contextlib.suppress(BaseException):
+                await self._stream.aclose()
+            await self._hub.unregister_connection(self._conn.id)
+
+
+class _SSEStreamingResponse(StreamingResponse):
+    """StreamingResponse guaranteeing idempotent hub unregistration even on pre-stream abort."""
+
+    def __init__(
+        self,
+        content: _SSELifecycleIterator,
+        *,
+        hub: RealtimeHub,
+        conn_id: uuid.UUID,
+        headers: dict[str, str],
+    ) -> None:
+        super().__init__(
+            content,
+            media_type="text/event-stream; charset=utf-8",
+            headers=headers,
+        )
+        self._sse_iterator = content
+        self._hub = hub
+        self._conn_id = conn_id
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._sse_iterator.aclose()
+            await self._hub.unregister_connection(self._conn_id)
 
 
 async def _resolve_authenticated_session(
@@ -98,12 +165,93 @@ async def _bind_sse_channels(
                         canonical_ch, _, _ = resolved
                         conn.subscribed_channels.add(ch)
                         conn.subscribed_channels.add(canonical_ch)
-    except Exception:
+    except BaseException:
         await hub.unregister_connection(conn.id)
         raise
 
 
-async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONResponse:  # noqa: C901
+def _is_connection_closed(conn: SSEConnection) -> bool:
+    """Read conn.closed without static narrowing across await/yield suspension points."""
+    return conn.closed
+
+
+async def _stream_replay_frames(
+    hub: RealtimeHub,
+    conn: SSEConnection,
+    session_factory: RLSSessionFactory,
+    last_event_id: str,
+) -> AsyncGenerator[str, None]:
+    """Yield replay or resync_required SSE frames while connection remains open."""
+    replay_ctx = RLSContext(
+        principal_id=conn.principal_id,
+        workspace_id=conn.workspace_id,
+        token_scopes=("realtime",),
+        aal_level=1,
+    )
+    async with session_factory.session(replay_ctx) as replay_session:
+        replay_res = await hub.replayer.replay_events(
+            replay_session,
+            workspace_id=conn.workspace_id,
+            principal_id=conn.principal_id,
+            channels=list(conn.subscribed_channels),
+            last_event_id=last_event_id,
+        )
+
+    if _is_connection_closed(conn):
+        return
+
+    if replay_res.resync_required:
+        resync_doc = {
+            "latest_event_id": replay_res.latest_event_id,
+            "type": "resync_required",
+        }
+        data_json = json.dumps(resync_doc, separators=(",", ":"), sort_keys=True)
+        yield f"event: resync_required\ndata: {data_json}\n\n"
+        return
+
+    for event in replay_res.events:
+        if _is_connection_closed(conn):
+            return
+        yield event.to_sse_frame()
+
+
+async def _sse_event_generator(
+    hub: RealtimeHub,
+    conn: SSEConnection,
+    session_factory: RLSSessionFactory | None,
+    last_event_id: str | None,
+) -> AsyncGenerator[str, None]:
+    """Stream initial SSE comment, optional replay frames, and live queued events."""
+    try:
+        if _is_connection_closed(conn):
+            return
+
+        # Yield initial comment to flush headers and establish stream
+        yield ": open\n\n"
+
+        # 6. Replay missed events if Last-Event-ID supplied
+        if (
+            not _is_connection_closed(conn)
+            and last_event_id is not None
+            and conn.subscribed_channels
+            and session_factory is not None
+        ):
+            async for frame in _stream_replay_frames(hub, conn, session_factory, last_event_id):
+                yield frame
+
+        # 7. Stream live queued events
+        while not _is_connection_closed(conn):
+            msg = await conn.queue.get()
+            if _is_connection_closed(conn) or msg is None:
+                break
+            yield msg
+    except Exception:
+        logger.exception("Error in SSE event stream generator")
+    finally:
+        await hub.unregister_connection(conn.id)
+
+
+async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONResponse:
     """Handle incoming SSE stream connection, authentication, and event replay."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     session_service: SessionService | None = getattr(request.app.state, "session_service", None)
@@ -191,65 +339,26 @@ async def handle_sse_endpoint(request: Request) -> StreamingResponse | JSONRespo
             media_type="application/problem+json",
         )
 
-    # 5. Anti-enumeration channel subscription validation (unregister on error to prevent leaks)
-    await _bind_sse_channels(hub, conn, session_factory, requested_channels)
+    try:
+        # 5. Anti-enumeration channel subscription validation (unregister on error to prevent leaks)
+        await _bind_sse_channels(hub, conn, session_factory, requested_channels)
 
-    async def sse_event_generator() -> AsyncIterator[str]:
-        try:
-            # Yield initial comment to flush headers and establish stream
-            yield ": open\n\n"
-
-            # 6. Replay missed events if Last-Event-ID supplied
-            if (
-                last_event_id is not None
-                and conn.subscribed_channels
-                and session_factory is not None
-            ):
-                replay_ctx = RLSContext(
-                    principal_id=principal_id,
-                    workspace_id=workspace_id,
-                    token_scopes=("realtime",),
-                    aal_level=1,
-                )
-                async with session_factory.session(replay_ctx) as replay_session:
-                    replay_res = await hub.replayer.replay_events(
-                        replay_session,
-                        workspace_id=workspace_id,
-                        principal_id=principal_id,
-                        channels=list(conn.subscribed_channels),
-                        last_event_id=last_event_id,
-                    )
-
-                if replay_res.resync_required:
-                    resync_doc = {
-                        "latest_event_id": replay_res.latest_event_id,
-                        "type": "resync_required",
-                    }
-                    data_json = json.dumps(resync_doc, separators=(",", ":"), sort_keys=True)
-                    yield f"event: resync_required\ndata: {data_json}\n\n"
-                else:
-                    for event in replay_res.events:
-                        yield event.to_sse_frame()
-
-            # 7. Stream live queued events
-            while True:
-                msg = await conn.queue.get()
-                if msg is None:
-                    break
-                yield msg
-        except Exception:
-            logger.exception("Error in SSE event stream generator")
-        finally:
-            await hub.unregister_connection(conn.id)
-
-    headers = {
-        "Cache-Control": "no-store",
-        "Connection": "keep-alive",
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "X-Accel-Buffering": "no",
-    }
-    return StreamingResponse(
-        sse_event_generator(),
-        media_type="text/event-stream; charset=utf-8",
-        headers=headers,
-    )
+        headers = {
+            "Cache-Control": "no-store",
+            "Connection": "keep-alive",
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "X-Accel-Buffering": "no",
+        }
+        return _SSEStreamingResponse(
+            _SSELifecycleIterator(
+                _sse_event_generator(hub, conn, session_factory, last_event_id),
+                hub,
+                conn,
+            ),
+            hub=hub,
+            conn_id=conn.id,
+            headers=headers,
+        )
+    except BaseException:
+        await hub.unregister_connection(conn.id)
+        raise
