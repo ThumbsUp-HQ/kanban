@@ -864,14 +864,25 @@ class McpProtocolHandler:
                 )
         else:
             caller_scopes = getattr(request.state, "mcp_scopes", None)
-            if caller_scopes is None and "x-kb-scopes" in request.headers:
-                caller_scopes = frozenset(
-                    s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
-                )
-            aal_level = getattr(mcp_auth, "aal_level", 2) if mcp_auth else 2
-            if "x-kb-aal-level" in request.headers:
-                with contextlib.suppress(ValueError):
-                    aal_level = int(request.headers["x-kb-aal-level"])
+            aal_level = 1
+            if mcp_auth is not None:
+                raw_ctx_aal = getattr(mcp_auth, "aal_level", 1)
+                if (
+                    isinstance(raw_ctx_aal, int)
+                    and not isinstance(raw_ctx_aal, bool)
+                    and 1 <= raw_ctx_aal <= 3  # noqa: PLR2004
+                ):
+                    aal_level = raw_ctx_aal
+            elif not self.settings.auth_enabled:
+                if caller_scopes is None and "x-kb-scopes" in request.headers:
+                    caller_scopes = frozenset(
+                        s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
+                    )
+                if "x-kb-aal-level" in request.headers:
+                    with contextlib.suppress(ValueError):
+                        parsed_aal = int(request.headers["x-kb-aal-level"])
+                        if 1 <= parsed_aal <= 3:  # noqa: PLR2004
+                            aal_level = parsed_aal
             token_kind = getattr(mcp_auth, "token_kind", "api_key") if mcp_auth else "api_key"
             if auth_context is None:
                 auth_context = McpAuthContext(
@@ -882,10 +893,6 @@ class McpProtocolHandler:
                     aal_level=aal_level,
                     token_kind=token_kind,
                 )
-            elif "x-kb-aal-level" in request.headers:
-                with contextlib.suppress(ValueError):
-                    header_aal = int(request.headers["x-kb-aal-level"])
-                    auth_context = replace(auth_context, aal_level=header_aal)
 
         if method == "tools/call":
             from kanban.security.ratelimit import MCP_TOOLS_CALL_RATE_LIMIT  # noqa: PLC0415
@@ -1111,7 +1118,7 @@ class McpProtocolHandler:
         caller_scopes: frozenset[str] | None = None,
         auth_context: McpAuthContext | None = None,
         connection_scope: ConnectionScope | None = None,
-        aal_level: int = 2,
+        aal_level: int = 1,
         token_kind: str | None = "api_key",  # noqa: S107
     ) -> Response:
         # Notifications (no id)
@@ -1414,7 +1421,7 @@ class McpProtocolHandler:
         caller_scopes: frozenset[str] | None = None,
         auth_context: McpAuthContext | None = None,
         connection_scope: ConnectionScope | None = None,
-        aal_level: int = 2,
+        aal_level: int = 1,
         token_kind: str | None = "api_key",  # noqa: S107
     ) -> JSONResponse:
         validated = self._validate_tools_call_params(req_id, params)
@@ -1806,7 +1813,7 @@ class McpProtocolHandler:
                 subject_token=subject_token,
             )
 
-        aal_level = auth_context.aal_level if auth_context is not None else 2
+        aal_level = auth_context.aal_level if auth_context is not None else aal_level
         token_kind = auth_context.token_kind if auth_context is not None else "api_key"
         ctx = McpRequestContext(
             client=self.internal_client,

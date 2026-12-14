@@ -39,7 +39,7 @@ async def _call_destructive_lifecycle(  # noqa: PLR0913
     *,
     subject_token: str | None = None,
     scopes: str | None = None,
-    aal_level: int | None = None,
+    aal_level: int | None = 2,
     session_id: str | None = None,
 ) -> dict[str, Any]:
     """Invoke destructive_lifecycle via JSON-RPC 2.0 tools/call on /mcp/admin."""
