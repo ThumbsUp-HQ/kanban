@@ -64,6 +64,11 @@ RESERVED_VALIDATION_PREFIX: Final[str] = "kb_agt_val_"
 
 DEFAULT_CACHE_TTL_S: Final[float] = 15.0
 MAX_CACHE_ENTRIES: Final[int] = 5000
+_MIN_AAL_LEVEL: Final[int] = 1
+_MAX_AAL_LEVEL: Final[int] = 3
+_UNTRUSTED_CLIENT_AUTH_HEADERS: Final[frozenset[bytes]] = frozenset(
+    {b"x-kb-subject-token", b"x-kb-aal-level", b"x-kb-scopes"}
+)
 
 SCOPE_REQUIREMENTS: Final[dict[str, frozenset[str]]] = {
     # Agent surface tools
@@ -149,7 +154,7 @@ class McpAuthContext:
     capability_mask: int = 255
     allowed_cidrs: list[str] | None = None
     disabled_tools: frozenset[str] | None = None
-    aal_level: int = 2
+    aal_level: int = 1
     read_only: bool = False
     credential_boundary: Any | None = None
 
@@ -763,9 +768,12 @@ class McpAuthMiddleware:
 
         # Populate request state and forward validated token header
         raw_headers = list(scope.get("headers", []))
-        # Add or replace X-KB-Subject-Token
+        # Strip untrusted client headers (X-KB-Subject-Token, X-KB-AAL-Level, X-KB-Scopes)
+        # and inject the authenticated X-KB-Subject-Token only.
         token_bytes = token.encode("ascii")
-        filtered_headers = [(k, v) for k, v in raw_headers if k.lower() != b"x-kb-subject-token"]
+        filtered_headers = [
+            (k, v) for k, v in raw_headers if k.lower() not in _UNTRUSTED_CLIENT_AUTH_HEADERS
+        ]
         filtered_headers.append((b"x-kb-subject-token", token_bytes))
         scope["headers"] = filtered_headers
 
@@ -800,7 +808,19 @@ class McpAuthMiddleware:
             if isinstance(allowed_project_keys_raw, list)
             else None
         )
-        aal = 1 if is_val else int(intro_result.get("aal_level", 2))
+        if is_val:
+            aal = _MIN_AAL_LEVEL
+        else:
+            raw_aal = intro_result.get("aal_level", _MIN_AAL_LEVEL)
+            aal = (
+                raw_aal
+                if (
+                    isinstance(raw_aal, int)
+                    and not isinstance(raw_aal, bool)
+                    and _MIN_AAL_LEVEL <= raw_aal <= _MAX_AAL_LEVEL
+                )
+                else _MIN_AAL_LEVEL
+            )
         cap_mask_raw = intro_result.get("capability_mask")
         cap_mask = 1 if is_val else (int(cap_mask_raw) if cap_mask_raw is not None else 255)
         read_only = bool(is_val or token_kind == "ephemeral")  # noqa: S105

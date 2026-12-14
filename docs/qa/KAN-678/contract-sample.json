@@ -1,0 +1,116 @@
+{
+  "ticket": "KAN-678",
+  "title": "SEC-MCP-008: Fail-Closed MCP AAL Level Introspection and Untrusted Header Stripping (CWE-287)",
+  "samples": [
+    {
+      "name": "mcp_introspect_admin_aal2_200",
+      "description": "POST /internal/v1/mcp/introspect returns verified aal_level=2 for active kb_adm_* admin API keys with AAL2 provenance",
+      "request": {
+        "method": "POST",
+        "path": "/internal/v1/mcp/introspect",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-KB-Internal-Auth": "<REDACTED:INTERNAL_HMAC>"
+        },
+        "body": {
+          "token": "kb_adm_<REDACTED>",
+          "surface": "admin"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "active": true,
+          "surface": "admin",
+          "scopes": [
+            "admin:read",
+            "admin:write",
+            "admin:destructive"
+          ],
+          "token_kind": "api_key",
+          "aal_level": 2
+        }
+      }
+    },
+    {
+      "name": "mcp_introspect_agent_aal1_200",
+      "description": "POST /internal/v1/mcp/introspect returns verified aal_level=1 for AAL1 agent/docs/oauth/validation/ephemeral credentials",
+      "request": {
+        "method": "POST",
+        "path": "/internal/v1/mcp/introspect",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-KB-Internal-Auth": "<REDACTED:INTERNAL_HMAC>"
+        },
+        "body": {
+          "token": "kb_agt_<REDACTED>",
+          "surface": "agent"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "active": true,
+          "surface": "agent",
+          "scopes": [
+            "agent:read"
+          ],
+          "token_kind": "api_key",
+          "aal_level": 1
+        }
+      }
+    },
+    {
+      "name": "mcp_admin_spoofed_aal_header_rejected_200_isError",
+      "description": "POST /mcp/admin with AAL1 or missing-aal_level token and spoofed X-KB-AAL-Level: 2 / X-KB-Scopes headers strips headers in McpAuthMiddleware, fails closed to aal_level=1, and rejects destructive_lifecycle with AAL2_REQUIRED",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/admin",
+        "headers": {
+          "Authorization": "Bearer kb_adm_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<REDACTED>",
+          "X-KB-AAL-Level": "2",
+          "X-KB-Scopes": "admin:destructive"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": {
+            "name": "destructive_lifecycle",
+            "arguments": {
+              "action": "request_delete",
+              "target_kind": "issue",
+              "target": "KAN-678"
+            }
+          }
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "error:\n  code: AAL2_REQUIRED\n  message: destructive_lifecycle requires Authenticator Assurance Level 2 (AAL2)\n"
+              }
+            ],
+            "isError": true
+          }
+        }
+      }
+    }
+  ]
+}

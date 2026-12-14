@@ -8,7 +8,7 @@ import uuid  # noqa: TC003  # Runtime import required for Pydantic type annotati
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -66,6 +66,12 @@ class McpIntrospectResponse(BaseModel):
     allowed_project_ids: list[uuid.UUID] | None = None
     capability_mask: int | None = None
     allowed_cidrs: list[str] | None = None
+    aal_level: int = Field(default=1, ge=1, le=3)
+
+
+_MIN_AAL_LEVEL = 1
+_AAL2_LEVEL = 2
+_MAX_AAL_LEVEL = 3
 
 
 async def verify_internal_auth(request: Request) -> None:
@@ -143,6 +149,22 @@ async def introspect_token(
             if hasattr(result.expires_at, "isoformat")
             else str(result.expires_at)
         )
+    resolved_aal = _MIN_AAL_LEVEL
+    if result.active:
+        raw_aal = getattr(result, "aal_level", None)
+        if (
+            isinstance(raw_aal, int)
+            and not isinstance(raw_aal, bool)
+            and _MIN_AAL_LEVEL <= raw_aal <= _MAX_AAL_LEVEL
+        ):
+            resolved_aal = raw_aal
+        else:
+            boundary = getattr(result, "credential_boundary", None)
+            has_aal2 = bool(getattr(boundary, "has_aal2_provenance", False))
+            if has_aal2 or (
+                result.surface == "admin" and result.token_kind == "api_key"  # noqa: S105
+            ):
+                resolved_aal = _AAL2_LEVEL
     return McpIntrospectResponse(
         active=result.active,
         key_id=result.key_id,
@@ -169,4 +191,5 @@ async def introspect_token(
         allowed_project_ids=result.allowed_project_ids,
         capability_mask=result.capability_mask,
         allowed_cidrs=result.allowed_cidrs,
+        aal_level=resolved_aal,
     )

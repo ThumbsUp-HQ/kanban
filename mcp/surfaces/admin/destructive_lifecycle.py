@@ -133,11 +133,13 @@ async def destructive_lifecycle_handler(  # noqa: C901, PLR0912, PLR0915
         return _build_help_payload()
 
     ctx = get_current_mcp_context()
-    if ctx is not None and ctx.aal_level < _REQUIRED_AAL:
-        raise KbMcpError(
-            McpErrorCode.AAL2_REQUIRED,
-            "destructive_lifecycle requires Authenticator Assurance Level 2 (AAL2)",
-        )
+    if ctx is not None:
+        raw_aal: object = ctx.aal_level
+        if isinstance(raw_aal, bool) or not isinstance(raw_aal, int) or raw_aal < _REQUIRED_AAL:
+            raise KbMcpError(
+                McpErrorCode.AAL2_REQUIRED,
+                "destructive_lifecycle requires Authenticator Assurance Level 2 (AAL2)",
+            )
 
     target_kind = arguments.get("target_kind")
     if not target_kind or target_kind not in ALLOWED_TARGET_KINDS:
