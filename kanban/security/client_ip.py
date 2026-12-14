@@ -1,7 +1,8 @@
 """Spoof-resistant client IP resolution with trusted proxy traversal (S2.4, S3.3).
 
 Exposes resolve_client_ip for resolving peer identifiers from ASGI scopes while
-protecting against X-Forwarded-For header spoofing and IPv6 subnet rotation attacks.
+protecting against multi-header X-Forwarded-For spoofing, untrusted X-Real-IP
+fallback, missing client scope fail-open defaults, and IPv6 subnet rotation.
 """
 
 from __future__ import annotations
@@ -9,21 +10,31 @@ from __future__ import annotations
 import ipaddress
 import os
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from kanban.settings import get_settings
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
+
+    from kanban.settings import Settings
+
+_UNKNOWN_CLIENT_IP: Final[str] = "unknown"
 
 
-def _get_raw_trusted_proxies() -> str:
+def _get_raw_trusted_proxies(
+    settings_loader: Callable[[], Settings] | None = None,
+) -> str:
     """Retrieve raw trusted proxies string from environment or application settings."""
-    raw_env = os.environ.get("KANBAN_TRUSTED_PROXIES") or os.environ.get("KB_TRUSTED_PROXIES", "")
-    if not raw_env.strip():
+    raw_env = (
+        os.environ.get("KB_TRUSTED_PROXIES", "").strip()
+        or os.environ.get("KANBAN_TRUSTED_PROXIES", "").strip()
+    )
+    if not raw_env:
+        loader = settings_loader if settings_loader is not None else get_settings
         try:
-            raw_env = get_settings().trusted_proxies
-        except RuntimeError:
+            raw_env = loader().trusted_proxies
+        except (RuntimeError, ValueError):
             return ""
     return raw_env
 
@@ -70,6 +81,8 @@ def _format_ip(ip: IPv4Address | IPv6Address) -> str:
     if isinstance(ip, IPv6Address):
         if ip.ipv4_mapped is not None:
             return str(ip.ipv4_mapped)
+        if ip.scope_id is not None:
+            ip = IPv6Address(int(ip))
         network = IPv6Network(f"{ip}/64", strict=False)
         return f"{network.network_address}/64"
     return str(ip)
@@ -77,15 +90,18 @@ def _format_ip(ip: IPv4Address | IPv6Address) -> str:
 
 def _extract_direct_peer(scope: Mapping[str, Any]) -> IPv4Address | IPv6Address | str:
     """Extract and normalize the direct peer IP from the ASGI connection scope."""
-    if hasattr(scope, "scope"):
-        scope = scope.scope
     client_info = scope.get("client")
     direct_peer_str: str = ""
-    if client_info and len(client_info) > 0 and client_info[0]:
+    if (
+        client_info
+        and not isinstance(client_info, (str, bytes))
+        and len(client_info) > 0
+        and client_info[0] is not None
+    ):
         direct_peer_str = str(client_info[0]).strip().strip("[]")
 
     if not direct_peer_str:
-        return ipaddress.ip_address("127.0.0.1")
+        return _UNKNOWN_CLIENT_IP
 
     try:
         ip = ipaddress.ip_address(direct_peer_str)
@@ -97,16 +113,27 @@ def _extract_direct_peer(scope: Mapping[str, Any]) -> IPv4Address | IPv6Address 
 
 
 def _extract_xff_header(scope: Mapping[str, Any]) -> str | None:
-    """Extract decoded X-Forwarded-For header string from ASGI headers if present."""
-    headers: Sequence[tuple[bytes, bytes]] = scope.get("headers", ())
-    for key, value in headers:
-        if key.lower() == b"x-forwarded-for":
-            try:
-                decoded = value.decode("utf-8").strip()
-            except UnicodeDecodeError:
-                return None
-            return decoded or None
-    return None
+    """Extract and join all X-Forwarded-For headers in wire order per RFC 9110."""
+    raw_headers: Any = scope.get("headers", ())
+    if hasattr(raw_headers, "raw"):
+        raw_headers = raw_headers.raw
+
+    parts: list[str] = []
+    for key, value in raw_headers:
+        key_bytes = key if isinstance(key, bytes) else str(key).encode("latin-1")
+        if key_bytes.lower() == b"x-forwarded-for":
+            if isinstance(value, bytes):
+                try:
+                    decoded = value.decode("utf-8").strip()
+                except UnicodeDecodeError:
+                    return None
+            else:
+                decoded = str(value).strip()
+            if decoded:
+                parts.append(decoded)
+    if not parts:
+        return None
+    return ",".join(parts)
 
 
 def _resolve_from_xff(
@@ -142,9 +169,12 @@ def resolve_client_ip(
 ) -> str:
     """Resolve spoof-resistant client IP address from ASGI connection scope.
 
-    Uses scope['client'][0] as the direct peer. X-Forwarded-For headers are inspected
-    only if the direct peer is inside trusted_proxies (or KANBAN_TRUSTED_PROXIES).
-    Walks X-Forwarded-For right-to-left and returns the first untrusted address.
+    Uses scope['client'][0] as the direct peer. Missing or empty scope['client'] fails
+    closed by returning 'unknown' without consulting forwarding headers.
+    X-Forwarded-For headers are inspected only if the direct peer is inside
+    trusted_proxies (or KB_TRUSTED_PROXIES / KANBAN_TRUSTED_PROXIES). All
+    X-Forwarded-For header instances are joined in wire order per RFC 9110 and walked
+    right-to-left, returning the first untrusted address. X-Real-IP is never used.
     Malformed entries immediately fall back to the direct peer. IPv4-mapped IPv6
     addresses are normalized to IPv4. IPv6 clients are bucketed by their /64 prefix.
     """

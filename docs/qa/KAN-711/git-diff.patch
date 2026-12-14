@@ -1,0 +1,931 @@
+diff --git a/kanban/security/client_ip.py b/kanban/security/client_ip.py
+index efa59980..22ff7805 100644
+--- a/kanban/security/client_ip.py
++++ b/kanban/security/client_ip.py
+@@ -1,7 +1,8 @@
+ """Spoof-resistant client IP resolution with trusted proxy traversal (S2.4, S3.3).
+ 
+ Exposes resolve_client_ip for resolving peer identifiers from ASGI scopes while
+-protecting against X-Forwarded-For header spoofing and IPv6 subnet rotation attacks.
++protecting against multi-header X-Forwarded-For spoofing, untrusted X-Real-IP
++fallback, missing client scope fail-open defaults, and IPv6 subnet rotation.
+ """
+ 
+ from __future__ import annotations
+@@ -9,21 +10,31 @@ from __future__ import annotations
+ import ipaddress
+ import os
+ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, Final
+ 
+ from kanban.settings import get_settings
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Mapping, Sequence
++    from collections.abc import Callable, Mapping, Sequence
+ 
++    from kanban.settings import Settings
+ 
+-def _get_raw_trusted_proxies() -> str:
++_UNKNOWN_CLIENT_IP: Final[str] = "unknown"
++
++
++def _get_raw_trusted_proxies(
++    settings_loader: Callable[[], Settings] | None = None,
++) -> str:
+     """Retrieve raw trusted proxies string from environment or application settings."""
+-    raw_env = os.environ.get("KANBAN_TRUSTED_PROXIES") or os.environ.get("KB_TRUSTED_PROXIES", "")
+-    if not raw_env.strip():
++    raw_env = (
++        os.environ.get("KB_TRUSTED_PROXIES", "").strip()
++        or os.environ.get("KANBAN_TRUSTED_PROXIES", "").strip()
++    )
++    if not raw_env:
++        loader = settings_loader if settings_loader is not None else get_settings
+         try:
+-            raw_env = get_settings().trusted_proxies
+-        except RuntimeError:
++            raw_env = loader().trusted_proxies
++        except (RuntimeError, ValueError):
+             return ""
+     return raw_env
+ 
+@@ -70,6 +81,8 @@ def _format_ip(ip: IPv4Address | IPv6Address) -> str:
+     if isinstance(ip, IPv6Address):
+         if ip.ipv4_mapped is not None:
+             return str(ip.ipv4_mapped)
++        if ip.scope_id is not None:
++            ip = IPv6Address(int(ip))
+         network = IPv6Network(f"{ip}/64", strict=False)
+         return f"{network.network_address}/64"
+     return str(ip)
+@@ -77,15 +90,18 @@ def _format_ip(ip: IPv4Address | IPv6Address) -> str:
+ 
+ def _extract_direct_peer(scope: Mapping[str, Any]) -> IPv4Address | IPv6Address | str:
+     """Extract and normalize the direct peer IP from the ASGI connection scope."""
+-    if hasattr(scope, "scope"):
+-        scope = scope.scope
+     client_info = scope.get("client")
+     direct_peer_str: str = ""
+-    if client_info and len(client_info) > 0 and client_info[0]:
++    if (
++        client_info
++        and not isinstance(client_info, (str, bytes))
++        and len(client_info) > 0
++        and client_info[0] is not None
++    ):
+         direct_peer_str = str(client_info[0]).strip().strip("[]")
+ 
+     if not direct_peer_str:
+-        return ipaddress.ip_address("127.0.0.1")
++        return _UNKNOWN_CLIENT_IP
+ 
+     try:
+         ip = ipaddress.ip_address(direct_peer_str)
+@@ -97,16 +113,27 @@ def _extract_direct_peer(scope: Mapping[str, Any]) -> IPv4Address | IPv6Address
+ 
+ 
+ def _extract_xff_header(scope: Mapping[str, Any]) -> str | None:
+-    """Extract decoded X-Forwarded-For header string from ASGI headers if present."""
+-    headers: Sequence[tuple[bytes, bytes]] = scope.get("headers", ())
+-    for key, value in headers:
+-        if key.lower() == b"x-forwarded-for":
+-            try:
+-                decoded = value.decode("utf-8").strip()
+-            except UnicodeDecodeError:
+-                return None
+-            return decoded or None
+-    return None
++    """Extract and join all X-Forwarded-For headers in wire order per RFC 9110."""
++    raw_headers: Any = scope.get("headers", ())
++    if hasattr(raw_headers, "raw"):
++        raw_headers = raw_headers.raw
++
++    parts: list[str] = []
++    for key, value in raw_headers:
++        key_bytes = key if isinstance(key, bytes) else str(key).encode("latin-1")
++        if key_bytes.lower() == b"x-forwarded-for":
++            if isinstance(value, bytes):
++                try:
++                    decoded = value.decode("utf-8").strip()
++                except UnicodeDecodeError:
++                    return None
++            else:
++                decoded = str(value).strip()
++            if decoded:
++                parts.append(decoded)
++    if not parts:
++        return None
++    return ",".join(parts)
+ 
+ 
+ def _resolve_from_xff(
+@@ -142,9 +169,12 @@ def resolve_client_ip(
+ ) -> str:
+     """Resolve spoof-resistant client IP address from ASGI connection scope.
+ 
+-    Uses scope['client'][0] as the direct peer. X-Forwarded-For headers are inspected
+-    only if the direct peer is inside trusted_proxies (or KANBAN_TRUSTED_PROXIES).
+-    Walks X-Forwarded-For right-to-left and returns the first untrusted address.
++    Uses scope['client'][0] as the direct peer. Missing or empty scope['client'] fails
++    closed by returning 'unknown' without consulting forwarding headers.
++    X-Forwarded-For headers are inspected only if the direct peer is inside
++    trusted_proxies (or KB_TRUSTED_PROXIES / KANBAN_TRUSTED_PROXIES). All
++    X-Forwarded-For header instances are joined in wire order per RFC 9110 and walked
++    right-to-left, returning the first untrusted address. X-Real-IP is never used.
+     Malformed entries immediately fall back to the direct peer. IPv4-mapped IPv6
+     addresses are normalized to IPv4. IPv6 clients are bucketed by their /64 prefix.
+     """
+diff --git a/kanban/security/headers.py b/kanban/security/headers.py
+index 2b3378e7..1849c5e5 100644
+--- a/kanban/security/headers.py
++++ b/kanban/security/headers.py
+@@ -11,19 +11,40 @@ from __future__ import annotations
+ import contextlib
+ import ipaddress
+ import json
+-import os
+ import uuid
+-from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+-from typing import TYPE_CHECKING, Any, Final
++from ipaddress import IPv6Address
++from typing import TYPE_CHECKING, Final
+ from urllib.parse import urlparse
+ 
+ from starlette.datastructures import Headers
+ 
++from kanban.security.client_ip import (
++    _extract_direct_peer,
++    _format_ip,
++    _is_trusted,
++    _parse_trusted_networks,
++    _resolve_from_xff,
++    resolve_client_ip,
++)
++from kanban.security.client_ip import (
++    _get_raw_trusted_proxies as _client_ip_get_raw_trusted_proxies,
++)
+ from kanban.settings import get_settings
+ 
+-if TYPE_CHECKING:
+-    from collections.abc import Mapping, Sequence
++__all__ = [
++    "CSP_POLICY",
++    "SecurityHeadersMiddleware",
++    "_extract_direct_peer",
++    "_format_ip",
++    "_get_raw_trusted_proxies",
++    "_is_trusted",
++    "_parse_trusted_networks",
++    "_resolve_from_xff",
++    "build_csp_policy",
++    "resolve_client_ip",
++]
+ 
++if TYPE_CHECKING:
+     from starlette.types import ASGIApp, Message, Receive, Scope, Send
+ 
+     from kanban.settings import Settings
+@@ -236,178 +257,8 @@ def _is_host_allowed(host_name: str, allowed_hosts: frozenset[str] | set[str]) -
+ 
+ 
+ def _get_raw_trusted_proxies() -> str:
+-    """Retrieve raw trusted proxies string from environment or application settings."""
+-    raw_env = os.environ.get("KB_TRUSTED_PROXIES") or os.environ.get("KANBAN_TRUSTED_PROXIES", "")
+-    if not raw_env.strip():
+-        try:
+-            raw_env = get_settings().trusted_proxies
+-        except (RuntimeError, ValueError):
+-            return ""
+-    return raw_env
+-
+-
+-def _parse_trusted_networks(
+-    trusted: Sequence[IPv4Network | IPv6Network | str] | str | None,
+-) -> tuple[IPv4Network | IPv6Network, ...]:
+-    """Parse trusted proxy CIDR entries from sequence, string, or environment."""
+-    if trusted is None:
+-        raw_str = _get_raw_trusted_proxies()
+-        entries: Sequence[IPv4Network | IPv6Network | str] = [
+-            item.strip() for item in raw_str.replace(" ", ",").split(",") if item.strip()
+-        ]
+-    elif isinstance(trusted, str):
+-        entries = [item.strip() for item in trusted.replace(" ", ",").split(",") if item.strip()]
+-    else:
+-        entries = trusted
+-
+-    parsed_list: list[IPv4Network | IPv6Network] = []
+-    for item in entries:
+-        if isinstance(item, (IPv4Network, IPv6Network)):
+-            parsed_list.append(item)
+-            continue
+-        token = item.strip()
+-        if not token:
+-            continue
+-        try:
+-            parsed_list.append(ipaddress.ip_network(token, strict=False))
+-        except ValueError:
+-            continue
+-    return tuple(parsed_list)
+-
+-
+-def _is_trusted(
+-    ip: IPv4Address | IPv6Address,
+-    trusted_networks: Sequence[IPv4Network | IPv6Network],
+-) -> bool:
+-    """Determine whether an IP address falls within configured trusted proxy CIDRs."""
+-    return any(ip in net for net in trusted_networks)
+-
+-
+-def _format_ip(ip: IPv4Address | IPv6Address) -> str:
+-    """Format IP address normalizing IPv4-mapped IPv6 and bucketing IPv6 by /64."""
+-    if isinstance(ip, IPv6Address):
+-        if ip.ipv4_mapped is not None:
+-            return str(ip.ipv4_mapped)
+-        network = IPv6Network(f"{ip}/64", strict=False)
+-        return f"{network.network_address}/64"
+-    return str(ip)
+-
+-
+-def _extract_direct_peer(scope: Mapping[str, Any]) -> IPv4Address | IPv6Address | str:
+-    """Extract and normalize the direct peer IP from the ASGI connection scope."""
+-    if hasattr(scope, "scope"):
+-        scope = scope.scope
+-    client_info = scope.get("client")
+-    direct_peer_str: str = ""
+-    if client_info and len(client_info) > 0 and client_info[0]:
+-        direct_peer_str = str(client_info[0]).strip().strip("[]")
+-
+-    if not direct_peer_str:
+-        return ipaddress.ip_address("127.0.0.1")
+-
+-    try:
+-        ip = ipaddress.ip_address(direct_peer_str)
+-    except ValueError:
+-        return direct_peer_str
+-    if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:
+-        return ip.ipv4_mapped
+-    return ip
+-
+-
+-def _extract_header_val(scope: Mapping[str, Any], header_name_bytes: bytes) -> str | None:
+-    """Extract decoded header string from ASGI headers if present."""
+-    headers: Sequence[tuple[bytes, bytes]] = scope.get("headers", ())
+-    for key, value in headers:
+-        if key.lower() == header_name_bytes:
+-            try:
+-                decoded = value.decode("utf-8").strip()
+-            except UnicodeDecodeError:
+-                return None
+-            return decoded or None
+-    return None
+-
+-
+-def _resolve_from_xff(
+-    xff_str: str,
+-    trusted_nets: Sequence[IPv4Network | IPv6Network],
+-    direct_ip: IPv4Address | IPv6Address,
+-) -> IPv4Address | IPv6Address:
+-    """Walk X-Forwarded-For entries right-to-left and return first untrusted address."""
+-    entries = [elem.strip().strip("[]") for elem in xff_str.split(",") if elem.strip()]
+-    if not entries:
+-        return direct_ip
+-
+-    leftmost: IPv4Address | IPv6Address | None = None
+-    for entry in reversed(entries):
+-        try:
+-            candidate = ipaddress.ip_address(entry)
+-        except ValueError:
+-            return direct_ip
+-
+-        if isinstance(candidate, IPv6Address) and candidate.ipv4_mapped is not None:
+-            candidate = candidate.ipv4_mapped
+-
+-        leftmost = candidate
+-        if not _is_trusted(candidate, trusted_nets):
+-            return candidate
+-
+-    return leftmost or direct_ip
+-
+-
+-def _resolve_from_real_ip(
+-    real_ip_str: str,
+-    direct_ip: IPv4Address | IPv6Address,
+-) -> IPv4Address | IPv6Address:
+-    """Parse X-Real-IP candidate returning normalized address or direct peer fallback."""
+-    candidate_str = real_ip_str.strip().strip("[]")
+-    try:
+-        candidate = ipaddress.ip_address(candidate_str)
+-    except ValueError:
+-        return direct_ip
+-    else:
+-        if isinstance(candidate, IPv6Address) and candidate.ipv4_mapped is not None:
+-            return candidate.ipv4_mapped
+-        return candidate
+-
+-
+-def resolve_client_ip(
+-    scope: Mapping[str, Any],
+-    trusted_proxies: Sequence[IPv4Network | IPv6Network | str] | str | None = None,
+-) -> str:
+-    """Resolve spoof-resistant client IP address from ASGI connection scope.
+-
+-    Uses scope['client'][0] as the direct peer. X-Forwarded-For and X-Real-IP headers
+-    are inspected ONLY if the direct peer is inside trusted_proxies (or KB_TRUSTED_PROXIES /
+-    KANBAN_TRUSTED_PROXIES).
+-    Untrusted peers have their direct peer IP returned immediately, ignoring all spoofed headers.
+-    When the direct peer is trusted, X-Forwarded-For is traversed right-to-left. If absent,
+-    X-Real-IP is inspected. Malformed entries immediately fall back to the direct peer.
+-    IPv4-mapped IPv6 addresses are normalized to IPv4. IPv6 clients are bucketed by /64 prefix.
+-    """
+-    if hasattr(scope, "scope"):
+-        scope = scope.scope
+-    peer = _extract_direct_peer(scope)
+-    if isinstance(peer, str):
+-        return peer
+-
+-    trusted_nets = _parse_trusted_networks(trusted_proxies)
+-    if not trusted_nets or not _is_trusted(peer, trusted_nets):
+-        return _format_ip(peer)
+-
+-    # 1. Check X-Forwarded-For
+-    xff_str = _extract_header_val(scope, b"x-forwarded-for")
+-    if xff_str:
+-        candidate = _resolve_from_xff(xff_str, trusted_nets, peer)
+-        if candidate != peer or not _is_trusted(candidate, trusted_nets):
+-            return _format_ip(candidate)
+-
+-    # 2. Fall back to X-Real-IP if X-Forwarded-For is absent
+-    x_real_ip = _extract_header_val(scope, b"x-real-ip")
+-    if x_real_ip:
+-        candidate = _resolve_from_real_ip(x_real_ip, peer)
+-        return _format_ip(candidate)
+-
+-    return _format_ip(peer)
++    """Delegate raw trusted proxies lookup to the canonical client_ip helper."""
++    return _client_ip_get_raw_trusted_proxies(settings_loader=get_settings)
+ 
+ 
+ class SecurityHeadersMiddleware:
+diff --git a/kanban/tests/security/test_caddy_and_trusted_proxies.py b/kanban/tests/security/test_caddy_and_trusted_proxies.py
+index 4c32adf8..307777b8 100644
+--- a/kanban/tests/security/test_caddy_and_trusted_proxies.py
++++ b/kanban/tests/security/test_caddy_and_trusted_proxies.py
+@@ -181,8 +181,8 @@ def test_resolve_client_ip_trusted_peer_traverses_xff() -> None:
+     assert resolved == "198.51.100.12"
+ 
+ 
+-def test_resolve_client_ip_trusted_peer_uses_x_real_ip_when_xff_absent() -> None:
+-    """Action 3: Verify X-Real-IP is trusted when immediate peer is within trusted_proxies."""
++def test_resolve_client_ip_trusted_peer_ignores_x_real_ip_when_xff_absent() -> None:
++    """Verify untrusted X-Real-IP fallback is removed even when peer is in trusted_proxies."""
+     trusted = ["172.28.0.0/16"]
+     proxy_peer_ip = "172.28.0.10"
+ 
+@@ -195,7 +195,7 @@ def test_resolve_client_ip_trusted_peer_uses_x_real_ip_when_xff_absent() -> None
+     }
+ 
+     resolved = resolve_client_ip(scope, trusted)
+-    assert resolved == "203.0.113.45"
++    assert resolved == proxy_peer_ip
+ 
+ 
+ def test_resolve_client_ip_xff_takes_precedence_over_x_real_ip() -> None:
+@@ -263,13 +263,13 @@ def test_resolve_client_ip_ipv4_mapped_ipv6_normalization() -> None:
+     }
+     assert resolve_client_ip(scope_xff, trusted) == "198.51.100.22"
+ 
+-    # 2. In X-Real-IP
++    # 2. X-Real-IP is ignored and falls back to direct peer
+     scope_real_ip: dict[str, Any] = {
+         "type": "http",
+         "client": (proxy_peer_ip, 45123),
+         "headers": [(b"x-real-ip", b"::ffff:198.51.100.33")],
+     }
+-    assert resolve_client_ip(scope_real_ip, trusted) == "198.51.100.33"
++    assert resolve_client_ip(scope_real_ip, trusted) == proxy_peer_ip
+ 
+     # 3. In direct peer
+     scope_peer: dict[str, Any] = {
+@@ -285,12 +285,12 @@ def test_resolve_client_ip_ipv6_subnet_bucketing() -> None:
+     trusted = "10.0.0.0/8"
+     proxy_peer_ip = "10.0.0.2"
+ 
+-    scope_real_ip: dict[str, Any] = {
++    scope_xff: dict[str, Any] = {
+         "type": "http",
+         "client": (proxy_peer_ip, 45123),
+-        "headers": [(b"x-real-ip", b"2001:0db8:85a3:0000:0000:8a2e:0370:7334")],
++        "headers": [(b"x-forwarded-for", b"2001:0db8:85a3:0000:0000:8a2e:0370:7334")],
+     }
+-    assert resolve_client_ip(scope_real_ip, trusted) == "2001:db8:85a3::/64"
++    assert resolve_client_ip(scope_xff, trusted) == "2001:db8:85a3::/64"
+ 
+ 
+ def test_resolve_client_ip_environment_variable_configuration(
+@@ -303,7 +303,7 @@ def test_resolve_client_ip_environment_variable_configuration(
+     scope: dict[str, Any] = {
+         "type": "http",
+         "client": (proxy_peer_ip, 50000),
+-        "headers": [(b"x-real-ip", client_ip.encode("ascii"))],
++        "headers": [(b"x-forwarded-for", client_ip.encode("ascii"))],
+     }
+ 
+     # 1. With KB_TRUSTED_PROXIES
+@@ -324,8 +324,8 @@ def test_resolve_client_ip_environment_variable_configuration(
+ 
+ def test_resolve_client_ip_edge_scopes() -> None:
+     """Verify edge cases: missing client info, unix domain sockets, and Request wrappers."""
+-    # Empty scope defaults to 127.0.0.1
+-    assert resolve_client_ip({}) == "127.0.0.1"
++    # Empty scope fails closed to "unknown"
++    assert resolve_client_ip({}) == "unknown"
+ 
+     # Unix domain socket returned as-is
+     unix_scope: dict[str, Any] = {
+@@ -343,7 +343,7 @@ def test_resolve_client_ip_edge_scopes() -> None:
+         {
+             "type": "http",
+             "client": ("10.0.0.2", 12345),
+-            "headers": [(b"x-real-ip", b"198.51.100.99")],
++            "headers": [(b"x-forwarded-for", b"198.51.100.99")],
+         }
+     )
+     assert resolve_client_ip(dummy, "10.0.0.0/8") == "198.51.100.99"  # type: ignore[arg-type]
+diff --git a/kanban/tests/security/test_client_ip.py b/kanban/tests/security/test_client_ip.py
+index 68314f5e..f29be6b7 100644
+--- a/kanban/tests/security/test_client_ip.py
++++ b/kanban/tests/security/test_client_ip.py
+@@ -100,9 +100,9 @@ def test_env_var_trusted_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+ 
+ def test_empty_or_malformed_scope_handling() -> None:
+     """Verify defensive handling of missing client info or unparseable peer addresses."""
+-    # Scope without client field defaults to loopback
++    # Scope without client field fails closed to "unknown"
+     empty_scope: dict[str, Any] = {"type": "http", "headers": []}
+-    assert resolve_client_ip(empty_scope) == "127.0.0.1"
++    assert resolve_client_ip(empty_scope) == "unknown"
+ 
+     # Malformed non-IP string returned as-is
+     malformed_scope = _make_scope(client_ip="unix:/run/app.sock")
+diff --git a/kanban/tests/security/test_sec_perim_009.py b/kanban/tests/security/test_sec_perim_009.py
+new file mode 100644
+index 00000000..66916c15
+--- /dev/null
++++ b/kanban/tests/security/test_sec_perim_009.py
+@@ -0,0 +1,454 @@
++"""Security regression and boundary tests for SEC-PERIM-009 (KAN-711).
++
++Covers CWE-348 client IP spoofing mitigations in kanban.security.client_ip and
++kanban.security.headers:
++1. Authorized Happy-Path Non-Regression (Positive).
++2. Exploit / Bypass Closure (multi-header XFF wire-order joining, X-Real-IP removal,
++   fail-closed missing/empty scope['client'], and single canonical resolver parity).
++3. Environment & Mode Compatibility Parity (KB_TRUSTED_PROXIES / KANBAN_TRUSTED_PROXIES
++   precedence, settings fallback, ASGITransport behavior).
++4. Resource, Concurrency & Boundary Limits (>=95% coverage on client_ip.py and headers.py).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import ipaddress
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++from fastapi import FastAPI, Request
++from starlette.datastructures import Headers
++
++if TYPE_CHECKING:
++    from starlette.types import Message
++
++from kanban.security import client_ip as client_ip_mod
++from kanban.security import headers as headers_mod
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.client_ip import resolve_client_ip
++from kanban.security.headers import (
++    _get_raw_trusted_proxies as headers_get_raw_trusted_proxies,
++)
++from kanban.security.headers import (
++    resolve_client_ip as headers_resolve_client_ip,
++)
++
++
++def _make_scope(
++    client: tuple[str | None, int] | tuple[()] | None = ("127.0.0.1", 12345),
++    headers: list[tuple[bytes, bytes]] | Headers | None = None,
++) -> dict[str, Any]:
++    """Build an ASGI HTTP scope for IP resolution tests."""
++    scope: dict[str, Any] = {
++        "type": "http",
++        "asgi": {"version": "3.0"},
++        "http_version": "1.1",
++        "method": "GET",
++        "path": "/api/v1/health",
++        "headers": headers if headers is not None else [],
++    }
++    if client is not None:
++        scope["client"] = client
++    return scope
++
++
++# ==============================================================================
++# Category 1: Authorized Happy-Path Non-Regression (Positive)
++# ==============================================================================
++
++
++def test_case_1_authorized_happy_path_non_regression() -> None:
++    """Verify single/multi-hop trusted XFF chains, direct peers, and IPv6 bucketing."""
++    trusted = "10.0.0.0/8, 172.28.0.0/16"
++
++    # Direct untrusted IPv4 peer
++    direct_v4 = _make_scope(client=("198.51.100.42", 55001))
++    assert resolve_client_ip(direct_v4, trusted) == "198.51.100.42"
++    assert headers_resolve_client_ip(direct_v4, trusted) == "198.51.100.42"
++
++    # Direct untrusted IPv6 peer bucketed to /64
++    direct_v6 = _make_scope(client=("2001:db8:abcd:12::99", 55002))
++    assert resolve_client_ip(direct_v6, trusted) == "2001:db8:abcd:12::/64"
++
++    # Single-hop trusted proxy forwarding IPv4 client
++    single_hop = _make_scope(
++        client=("10.0.0.2", 55003),
++        headers=[(b"x-forwarded-for", b"203.0.113.10")],
++    )
++    assert resolve_client_ip(single_hop, trusted) == "203.0.113.10"
++    assert headers_resolve_client_ip(single_hop, trusted) == "203.0.113.10"
++
++    # Multi-hop trusted proxy chain traversed right-to-left
++    multi_hop = _make_scope(
++        client=("172.28.0.2", 55004),
++        headers=[(b"x-forwarded-for", b"198.51.100.77, 10.0.0.5, 172.28.0.10")],
++    )
++    assert resolve_client_ip(multi_hop, trusted) == "198.51.100.77"
++    assert headers_resolve_client_ip(multi_hop, trusted) == "198.51.100.77"
++
++    # Starlette Request wrapper and Headers object with multiple XFF tuples
++    raw_headers = Headers(
++        raw=[
++            (b"host", b"kanban.example"),
++            (b"x-forwarded-for", b"198.51.100.88"),
++            (b"x-forwarded-for", b"10.0.0.9"),
++        ]
++    )
++
++    class _RequestWrapper:
++        def __init__(self, inner_scope: dict[str, Any]) -> None:
++            self.scope = inner_scope
++
++    wrapped = _RequestWrapper(_make_scope(client=("172.28.0.3", 1234), headers=raw_headers))
++    assert resolve_client_ip(wrapped, trusted) == "198.51.100.88"  # type: ignore[arg-type]
++    assert headers_resolve_client_ip(wrapped, trusted) == "198.51.100.88"  # type: ignore[arg-type]
++
++
++# ==============================================================================
++# Category 2: Exploit / Bypass Closure (SEC-PERIM-009 Negative Invariants)
++# ==============================================================================
++
++
++def test_case_2_multi_header_xff_spoof_closure() -> None:
++    """Attacker-prepended early X-Forwarded-For header cannot override proxy-appended XFF."""
++    trusted = "10.0.0.0/8, 172.28.0.0/16"
++
++    # Exact exploit vector: early attacker XFF + proxy-appended second XFF
++    multi_hdr_scope = _make_scope(
++        client=("172.28.0.2", 44444),
++        headers=[
++            (b"x-forwarded-for", b"1.2.3.4"),
++            (b"host", b"kanban.example"),
++            (b"x-forwarded-for", b"198.51.100.77"),
++        ],
++    )
++    assert resolve_client_ip(multi_hdr_scope, trusted) == "198.51.100.77"
++    assert headers_resolve_client_ip(multi_hdr_scope, trusted) == "198.51.100.77"
++
++    # Multi-header with intermediate trusted hop appended in second header
++    multi_hop_split = _make_scope(
++        client=("172.28.0.2", 44445),
++        headers=[
++            (b"X-Forwarded-For", b"1.2.3.4"),
++            (b"x-forwarded-for", b"198.51.100.77, 10.0.0.5"),
++        ],
++    )
++    assert resolve_client_ip(multi_hop_split, trusted) == "198.51.100.77"
++    assert headers_resolve_client_ip(multi_hop_split, trusted) == "198.51.100.77"
++
++    # Attacker sends malformed XFF ahead of real proxy-appended IP:
++    # right-to-left still finds real IP
++    malformed_first = _make_scope(
++        client=("172.28.0.2", 44446),
++        headers=[
++            (b"x-forwarded-for", b"not-an-ip"),
++            (b"x-forwarded-for", b"198.51.100.77"),
++        ],
++    )
++    assert resolve_client_ip(malformed_first, trusted) == "198.51.100.77"
++
++    # Malformed rightmost entry falls back to direct peer, never attacker's 1.2.3.4
++    malformed_last = _make_scope(
++        client=("172.28.0.2", 44447),
++        headers=[
++            (b"x-forwarded-for", b"1.2.3.4"),
++            (b"x-forwarded-for", b"not-an-ip"),
++        ],
++    )
++    assert resolve_client_ip(malformed_last, trusted) == "172.28.0.2"
++
++
++def test_case_2b_x_real_ip_never_trusted() -> None:
++    """Spoofed X-Real-IP is ignored when XFF is absent, empty, or malformed."""
++    trusted = "10.0.0.0/8, 172.28.0.0/16"
++
++    # Absent XFF + spoofed X-Real-IP from trusted proxy -> direct peer
++    absent_xff = _make_scope(
++        client=("172.28.0.10", 50000),
++        headers=[(b"x-real-ip", b"1.2.3.4")],
++    )
++    assert resolve_client_ip(absent_xff, trusted) == "172.28.0.10"
++    assert headers_resolve_client_ip(absent_xff, trusted) == "172.28.0.10"
++
++    # Malformed XFF + spoofed X-Real-IP from trusted proxy -> direct peer
++    malformed_xff = _make_scope(
++        client=("172.28.0.10", 50001),
++        headers=[
++            (b"x-forwarded-for", b"garbage-xff"),
++            (b"x-real-ip", b"1.2.3.4"),
++        ],
++    )
++    assert resolve_client_ip(malformed_xff, trusted) == "172.28.0.10"
++    assert headers_resolve_client_ip(malformed_xff, trusted) == "172.28.0.10"
++
++    # Non-UTF-8 XFF + spoofed X-Real-IP -> direct peer
++    non_utf8_xff = _make_scope(
++        client=("172.28.0.10", 50002),
++        headers=[
++            (b"x-forwarded-for", b"\xff\xfe"),
++            (b"x-real-ip", b"1.2.3.4"),
++        ],
++    )
++    assert resolve_client_ip(non_utf8_xff, trusted) == "172.28.0.10"
++    assert headers_resolve_client_ip(non_utf8_xff, trusted) == "172.28.0.10"
++
++    # Empty XFF + spoofed X-Real-IP -> direct peer
++    empty_xff = _make_scope(
++        client=("172.28.0.10", 50003),
++        headers=[
++            (b"x-forwarded-for", b" ,  "),
++            (b"x-real-ip", b"1.2.3.4"),
++        ],
++    )
++    assert resolve_client_ip(empty_xff, trusted) == "172.28.0.10"
++    assert headers_resolve_client_ip(empty_xff, trusted) == "172.28.0.10"
++
++
++def test_case_2c_missing_or_empty_client_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Missing or empty scope['client'] never falls back to 127.0.0.1 or trusts XFF."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32, 0.0.0.0/0")
++    monkeypatch.setenv("KANBAN_TRUSTED_PROXIES", "127.0.0.1/32, 0.0.0.0/0")
++
++    spoof_headers = [
++        (b"x-forwarded-for", b"10.0.0.99"),
++        (b"x-real-ip", b"10.0.0.99"),
++    ]
++    missing_scopes: list[dict[str, Any]] = [
++        {"type": "http", "headers": spoof_headers},
++        {"type": "http", "client": None, "headers": spoof_headers},
++        {"type": "http", "client": (), "headers": spoof_headers},
++        {"type": "http", "client": ("", 12345), "headers": spoof_headers},
++        {"type": "http", "client": ("   ", 12345), "headers": spoof_headers},
++        {"type": "http", "client": (None, 12345), "headers": spoof_headers},
++        {"type": "http", "client": "127.0.0.1", "headers": spoof_headers},
++    ]
++
++    boundary = CredentialBoundary(allowed_cidrs=("127.0.0.1/32", "10.0.0.0/8"))
++    for scope in missing_scopes:
++        res_client = resolve_client_ip(scope)
++        res_headers = headers_resolve_client_ip(scope)
++        assert res_client == "unknown"
++        assert res_headers == "unknown"
++        assert boundary.allows_ip(res_client) is False
++
++
++def test_case_2d_canonical_resolver_identity_and_parity() -> None:
++    """headers.resolve_client_ip delegates directly to client_ip.resolve_client_ip."""
++    assert headers_resolve_client_ip is resolve_client_ip
++
++    test_cases: list[tuple[dict[str, Any], str | None]] = [
++        (_make_scope(client=None, headers=[(b"x-forwarded-for", b"1.2.3.4")]), "127.0.0.1/32"),
++        (
++            _make_scope(
++                client=("10.0.0.1", 1),
++                headers=[(b"x-forwarded-for", b"1.2.3.4"), (b"x-forwarded-for", b"198.51.100.5")],
++            ),
++            "10.0.0.0/8",
++        ),
++        (
++            _make_scope(client=("10.0.0.1", 1), headers=[(b"x-real-ip", b"1.2.3.4")]),
++            "10.0.0.0/8",
++        ),
++        (
++            _make_scope(
++                client=("203.0.113.5", 1),
++                headers=[
++                    (b"x-forwarded-for", b"127.0.0.1"),
++                    (b"x-forwarded-for", b"198.51.100.5"),
++                ],
++            ),
++            "10.0.0.0/8",
++        ),
++        (
++            _make_scope(
++                client=("10.0.0.1", 1),
++                headers=[(b"x-forwarded-for", b"2001:db8:1:2::3, 10.0.0.2")],
++            ),
++            "10.0.0.0/8",
++        ),
++    ]
++    for scope, trusted in test_cases:
++        assert headers_resolve_client_ip(scope, trusted) == resolve_client_ip(scope, trusted)
++
++
++# ==============================================================================
++# Category 3: Environment & Mode Compatibility Parity
++# ==============================================================================
++
++
++def test_case_3_env_precedence_and_settings_fallback_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify KB_TRUSTED_PROXIES > KANBAN_TRUSTED_PROXIES > Settings across both modules."""
++    scope_172 = _make_scope(
++        client=("172.28.0.5", 50000),
++        headers=[(b"x-forwarded-for", b"198.51.100.25")],
++    )
++    scope_10 = _make_scope(
++        client=("10.0.0.5", 50000),
++        headers=[(b"x-forwarded-for", b"198.51.100.26")],
++    )
++
++    # 1. KB_TRUSTED_PROXIES takes precedence over KANBAN_TRUSTED_PROXIES in both resolvers
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "172.28.0.0/16")
++    monkeypatch.setenv("KANBAN_TRUSTED_PROXIES", "10.0.0.0/8")
++    assert resolve_client_ip(scope_172) == "198.51.100.25"
++    assert headers_resolve_client_ip(scope_172) == "198.51.100.25"
++    assert resolve_client_ip(scope_10) == "10.0.0.5"
++    assert headers_resolve_client_ip(scope_10) == "10.0.0.5"
++
++    # 2. Whitespace KB_TRUSTED_PROXIES falls back to KANBAN_TRUSTED_PROXIES
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "   ")
++    assert resolve_client_ip(scope_10) == "198.51.100.26"
++    assert headers_resolve_client_ip(scope_10) == "198.51.100.26"
++
++    # 3. Settings fallback when both env vars are absent
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
++
++    class _FakeSettings:
++        trusted_proxies = "172.28.0.0/16"
++
++    monkeypatch.setattr(client_ip_mod, "get_settings", _FakeSettings)
++    monkeypatch.setattr(headers_mod, "get_settings", _FakeSettings)
++    assert resolve_client_ip(scope_172) == "198.51.100.25"
++    assert headers_resolve_client_ip(scope_172) == "198.51.100.25"
++
++    # 4. ValueError/RuntimeError in settings loader degrades gracefully to empty trusted list
++    monkeypatch.setattr(
++        client_ip_mod,
++        "get_settings",
++        lambda: (_ for _ in ()).throw(ValueError("bad settings")),
++    )
++    monkeypatch.setattr(
++        headers_mod,
++        "get_settings",
++        lambda: (_ for _ in ()).throw(RuntimeError("no settings")),
++    )
++    assert resolve_client_ip(scope_172) == "172.28.0.5"
++    assert headers_get_raw_trusted_proxies() == ""
++
++
++@pytest.mark.asyncio
++async def test_case_3b_asgi_transport_and_raw_scope_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify ASGITransport (populated client) vs raw ASGI scope (client=None)."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    app = FastAPI()
++
++    @app.get("/whoami")
++    async def whoami(request: Request) -> dict[str, str]:
++        return {
++            "client_ip": resolve_client_ip(request.scope),
++            "headers_ip": headers_resolve_client_ip(request.scope),
++        }
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        # ASGITransport populates client=("127.0.0.1", 123); multi-header XFF must pick rightmost
++        resp_multi = await client.get(
++            "/whoami",
++            headers=[("X-Forwarded-For", "1.2.3.4"), ("X-Forwarded-For", "198.51.100.77")],
++        )
++        assert resp_multi.status_code == 200
++        assert resp_multi.json() == {
++            "client_ip": "198.51.100.77",
++            "headers_ip": "198.51.100.77",
++        }
++
++        # Spoofed X-Real-IP without XFF falls back to ASGITransport peer 127.0.0.1
++        resp_real_ip = await client.get("/whoami", headers={"X-Real-IP": "1.2.3.4"})
++        assert resp_real_ip.status_code == 200
++        assert resp_real_ip.json() == {
++            "client_ip": "127.0.0.1",
++            "headers_ip": "127.0.0.1",
++        }
++
++    # Raw ASGI invocation with client=None fails closed to "unknown"
++    captured: list[bytes] = []
++
++    async def receive() -> Message:
++        return {"type": "http.request"}
++
++    async def send(msg: Message) -> None:
++        if msg["type"] == "http.response.body":
++            captured.append(msg.get("body", b""))
++
++    await app(
++        {
++            "type": "http",
++            "asgi": {"version": "3.0"},
++            "http_version": "1.1",
++            "method": "GET",
++            "path": "/whoami",
++            "raw_path": b"/whoami",
++            "query_string": b"",
++            "headers": [(b"x-forwarded-for", b"198.51.100.77")],
++            "client": None,
++        },
++        receive,
++        send,
++    )
++    assert b'"unknown"' in b"".join(captured)
++
++
++# ==============================================================================
++# Category 4: Resource, Concurrency & Boundary Limits
++# ==============================================================================
++
++
++@pytest.mark.asyncio
++async def test_case_4_concurrency_and_boundary_limits() -> None:
++    """Verify concurrent resolution burst and boundary inputs (link-local scope_id, 50 hops)."""
++    trusted = [ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.28.0.0/16")]
++
++    # Link-local IPv6 with %scope_id formats cleanly without crashing IPv6Network
++    scoped_v6 = _make_scope(client=("fe80::1%eth0", 1234))
++    assert resolve_client_ip(scoped_v6, trusted) == "fe80::/64"
++
++    # String-typed header tuples also handled cleanly if passed by test harnesses
++    str_headers_scope: dict[str, Any] = {
++        "type": "http",
++        "client": ("10.0.0.1", 1234),
++        "headers": [("X-Forwarded-For", "1.2.3.4"), ("X-Forwarded-For", "203.0.113.55")],
++    }
++    assert resolve_client_ip(str_headers_scope, trusted) == "203.0.113.55"
++
++    # Large 50-header XFF chain resolves deterministically to final client IP
++    hops = [(b"x-forwarded-for", b"1.2.3.4")]
++    hops.append((b"x-forwarded-for", b"203.0.113.99"))
++    hops.extend((b"x-forwarded-for", f"10.0.0.{i}".encode("ascii")) for i in range(1, 50))
++    long_chain_scope = _make_scope(client=("172.28.0.2", 5555), headers=hops)
++    assert resolve_client_ip(long_chain_scope, trusted) == "203.0.113.99"
++
++    # Concurrent mixed burst across 60 tasks
++    async def _worker(idx: int) -> tuple[str, str]:
++        if idx % 3 == 0:
++            s = _make_scope(
++                client=("10.0.0.2", 1000 + idx),
++                headers=[
++                    (b"x-forwarded-for", b"1.2.3.4"),
++                    (b"x-forwarded-for", f"198.51.100.{idx}".encode("ascii")),
++                ],
++            )
++            expected = f"198.51.100.{idx}"
++        elif idx % 3 == 1:
++            s = _make_scope(
++                client=("10.0.0.2", 1000 + idx),
++                headers=[(b"x-real-ip", b"1.2.3.4")],
++            )
++            expected = "10.0.0.2"
++        else:
++            s = _make_scope(
++                client=None,
++                headers=[(b"x-forwarded-for", b"198.51.100.1")],
++            )
++            expected = "unknown"
++        return resolve_client_ip(s, trusted), expected
++
++    results = await asyncio.gather(*[_worker(i) for i in range(60)])
++    for actual, expected in results:
++        assert actual == expected
