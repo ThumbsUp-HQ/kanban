@@ -2,34 +2,50 @@ $ uv run ruff check .
 All checks passed!
 
 $ uv run ruff format --check .
-4298 files already formatted
+4355 files already formatted
 
-$ uv run mypy kanban/api/v1/public_shares.py kanban/services/public_share_service.py kanban/tests/api/test_sec_pubshr_005.py kanban/tests/api/test_public_shares_api.py
-Success: no issues found in 4 source files
+$ uv run mypy
+Success: no issues found in 1756 source files
 
 $ uv run lint-imports
-
-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
-  └──▶║║                    ▲ 
-      ╚╝────────────────────┘
-
 
 ---------
 Contracts
 ---------
 
-Analyzed 1545 files, 6720 dependencies.
+Analyzed 1562 files, 6861 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (81 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-7b9f103a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-r2-4362ca11/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+(exit 0)
+
+$ pnpm --dir kanban/web typecheck
+> tsc -b --noEmit
+(exit 0)
+
+$ pnpm --dir kanban/web lint
+> eslint . --max-warnings 0
+(exit 0)
+
+$ pnpm --dir kanban/web check:api
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+openapi-typescript 7.6.1
+/home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-r2-4362ca11/kanban/web/openapi.json -> /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-r2-4362ca11/kanban/web/src/api/schema.gen.ts [898ms]
+(exit 0)
+
+$ pnpm --dir kanban/web build
+> tsc -b && vite build
+vite v8.3.8 building client environment for production...
+818 modules transformed.
+dist/index.html                             0.52 kB | gzip:   0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-Cnlc-h8B.css            871.54 kB | gzip: 122.30 kB
+dist/assets/index-BPsx3VXG.js           3,611.78 kB | gzip: 997.47 kB
+built in 1.45s
+(exit 0)

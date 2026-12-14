@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
-import { isAal2StepUpCancelled } from '../../api/client';
+import { getActiveAal2StepUpHandler, isAal2StepUpCancelled } from '../../api/client';
 import { Callout } from '../../components/ui/Callout';
 import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
@@ -24,6 +24,7 @@ import {
   revokeProjectPublicShare,
   rotateProjectPublicShare,
   type PublicShareAdminItem,
+  type PublicShareAdminListResponse,
   type PublicShareMetadataPolicy,
 } from '../public-share/publicShareApi';
 import { CreatePublicShareModal } from './CreatePublicShareModal';
@@ -99,6 +100,7 @@ export function ProjectPublicSharePanel({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [busyShareId, setBusyShareId] = useState<string | null>(null);
   const [isRevokingAll, setIsRevokingAll] = useState<boolean>(false);
+  const [isRevealing, setIsRevealing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -114,6 +116,17 @@ export function ProjectPublicSharePanel({
     [onActiveCountChange, projectKey],
   );
 
+  const applySharesResponse = useCallback(
+    (res: PublicShareAdminListResponse): void => {
+      setItems(res.items);
+      setMaxActiveShares(res.max_active_shares);
+      onActiveCountChange?.(res.active_count);
+      emitPublicSharesChanged(projectKey, res.active_count);
+      setErrorMsg(null);
+    },
+    [onActiveCountChange, projectKey],
+  );
+
   useEffect(() => {
     const state = { cancelled: false };
     void (async () => {
@@ -121,11 +134,7 @@ export function ProjectPublicSharePanel({
         const res = await listProjectPublicShares(projectKey, true);
         /* v8 ignore next */
         if (state.cancelled) return;
-        setItems(res.items);
-        setMaxActiveShares(res.max_active_shares);
-        onActiveCountChange?.(res.active_count);
-        emitPublicSharesChanged(projectKey, res.active_count);
-        setErrorMsg(null);
+        applySharesResponse(res);
       } catch (err: unknown) {
         /* v8 ignore next */
         if (state.cancelled || isAal2StepUpCancelled(err)) return;
@@ -140,11 +149,72 @@ export function ProjectPublicSharePanel({
     return () => {
       state.cancelled = true;
     };
-  }, [onActiveCountChange, projectKey]);
+  }, [applySharesResponse, projectKey]);
+
+  useEffect(() => {
+    const state = { cancelled: false };
+    const handleStepUpSuccess = (): void => {
+      void (async () => {
+        try {
+          const res = await listProjectPublicShares(projectKey, true);
+          /* v8 ignore next */
+          if (state.cancelled) return;
+          applySharesResponse(res);
+        } catch (err: unknown) {
+          /* v8 ignore next */
+          if (state.cancelled || isAal2StepUpCancelled(err)) return;
+          setErrorMsg(formatErrorMessage(err, 'Failed to refresh public share links.'));
+        }
+      })();
+    };
+    window.addEventListener('kb:aal2-stepup-success', handleStepUpSuccess);
+    return () => {
+      state.cancelled = true;
+      window.removeEventListener('kb:aal2-stepup-success', handleStepUpSuccess);
+    };
+  }, [applySharesResponse, projectKey]);
 
   const activeItems = useMemo(() => items.filter((s) => !s.is_revoked), [items]);
   const revokedItems = useMemo(() => items.filter((s) => s.is_revoked), [items]);
   const visibleItems = filterTab === 'active' ? activeItems : revokedItems;
+
+  const handleRevealUrls = async (): Promise<void> => {
+    const stepUpHandler = getActiveAal2StepUpHandler();
+    if (!stepUpHandler) {
+      setErrorMsg(
+        'Fresh 2FA (AAL2) verification is required to reveal live share URLs. Please verify your second factor or configure 2FA in Personal Settings.',
+      );
+      return;
+    }
+
+    setIsRevealing(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const verified = await stepUpHandler({
+        challengeId: 'aal2-stepup',
+        methods: ['webauthn', 'totp'],
+      });
+      if (!verified) {
+        return;
+      }
+      const res = await listProjectPublicShares(projectKey, true);
+      applySharesResponse(res);
+      const stillLocked = res.items.some(
+        (s) => !s.is_revoked && resolveShareDisplayUrl(s).length === 0,
+      );
+      if (stillLocked) {
+        setErrorMsg(
+          'Live share URLs remain hidden because 2FA is not enrolled on this account. Enroll a Passkey or Authenticator App in Personal Settings to reveal share URLs.',
+        );
+      }
+    } catch (err: unknown) {
+      if (isAal2StepUpCancelled(err)) return;
+      setErrorMsg(formatErrorMessage(err, 'Failed to verify 2FA and reveal share URLs.'));
+    } finally {
+      setIsRevealing(false);
+    }
+  };
 
   const handleOpenCreate = (): void => {
     setEditingShare(null);
@@ -318,6 +388,26 @@ export function ProjectPublicSharePanel({
                       >
                         Revoked - URL permanently redacted
                       </span>
+                    ) : displayUrl.length === 0 ? (
+                      <div className="kb-public-share-url-cell">
+                        <span
+                          className="kb-public-share-redacted"
+                          data-testid={`public-share-locked-${item.id}`}
+                        >
+                          Hidden - 2FA required
+                        </span>
+                        <button
+                          type="button"
+                          className="kb-btn kb-btn-secondary kb-public-share-action-btn"
+                          data-testid={`reveal-public-share-btn-${item.id}`}
+                          disabled={isBusy || isRevealing}
+                          onClick={() => {
+                            void handleRevealUrls();
+                          }}
+                        >
+                          Verify 2FA to Reveal
+                        </button>
+                      </div>
                     ) : (
                       <div className="kb-public-share-url-cell">
                         <ExampleSnippet
