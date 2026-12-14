@@ -104,4 +104,4 @@ class ReportGenerateRequest(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
     issue_ids: list[uuid.UUID] | None = None
     filter_query: str | None = None
-    zip_password: str | None = Field(default=None, min_length=4, max_length=128)
+    zip_password: str | None = Field(default=None, min_length=12, max_length=128)

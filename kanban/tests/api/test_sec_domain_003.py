@@ -207,7 +207,7 @@ async def test_case_1_positive_authorized_reports_and_owned_project_template(
             "format": "MD",
             "issue_ids": [issue_id],
             "parameters": {"release": "2.0"},
-            "zip_password": "ZipSecret!1",
+            "zip_password": "ZipSecret!12",
         },
     )
     assert r_zip.status_code == 200, r_zip.text
