@@ -3,8 +3,10 @@
 a1e9f88a184ce5b1356bc8202b23ab895096bf57bd42a7f69fc794b61d11603d  kanban/api/v1/repo_bindings.py
 ab6b692c0957fab2f1f2e54b5719af6430cfc2b5b09b7f723dfb74ac1a619f86  kanban/api/v1/attachments.py
 bf86454b6eb147f9003cdd12032c2208a3be13daef92c46cc2b759d370b2444e  kanban/tests/api/test_sec_cntweb_016.py
-25ff0191fe7a922e93a7ca36ecae4cde73f2edc0ab78f45987f6b0c008d4bb37  docs/qa/KAN-672/unit-test-results.txt
+7e1cb8fda41a43bf1d32aee7ee9d212ffa00fac35cc6e8e8aaa3f9a518a46b41  docs/qa/KAN-672/api-specialist-review.md
 56b97ee216d2684bdd06c3c90594cea79a31225f735ca64b1cb33caafbe38c6f  docs/qa/KAN-672/build-check.txt
 e02be2a8572610f9b7802a1669790ad2b8ef4040bfa294fc05afffaccb7cb174  docs/qa/KAN-672/contract-sample.json
-33fb5d7f25971cb2413c45df10e0bed1bec1efcd5f585ab83bfcd80a6e32a446  docs/qa/KAN-672/message-to-reality-checker.md
 01714196e8e2c96918822aef688d3f8012cb39e33e9cc574edfbf99119ed06cf  docs/qa/KAN-672/git-diff.patch
+33fb5d7f25971cb2413c45df10e0bed1bec1efcd5f585ab83bfcd80a6e32a446  docs/qa/KAN-672/message-to-reality-checker.md
+42ca251428b036db6388258fc543936cb461c8c6e523e151d554a6db11681fc1  docs/qa/KAN-672/ui-specialist-review.md
+25ff0191fe7a922e93a7ca36ecae4cde73f2edc0ab78f45987f6b0c008d4bb37  docs/qa/KAN-672/unit-test-results.txt
