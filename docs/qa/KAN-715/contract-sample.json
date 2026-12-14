@@ -1,0 +1,150 @@
+{
+  "ticket": "KAN-715",
+  "title": "SEC-MCP-010: Reflected Host and X-Forwarded-Host Injection in RFC 9728 Metadata and WWW-Authenticate Headers (CWE-644)",
+  "samples": [
+    {
+      "name": "rfc9728_metadata_static_public_origin_200",
+      "description": "GET /.well-known/oauth-protected-resource/mcp/agent with KB_PUBLIC_ORIGIN configured ignores attacker Host/X-Forwarded-Host and returns canonical metadata with public caching",
+      "request": {
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/mcp/agent",
+        "headers": {
+          "Host": "evil.attacker.com",
+          "X-Forwarded-Host": "evil2.attacker.com"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "Vary": "Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"
+        },
+        "body": {
+          "resource": "https://mcp.kanban.example/mcp/agent",
+          "authorization_servers": [
+            "https://mcp.kanban.example"
+          ],
+          "scopes_supported": [
+            "agent:read",
+            "agent:write"
+          ],
+          "bearer_methods_supported": [
+            "header"
+          ]
+        }
+      }
+    },
+    {
+      "name": "rfc9728_metadata_local_dev_no_store_200",
+      "description": "GET /.well-known/oauth-protected-resource with unset KB_PUBLIC_ORIGIN and localhost:8000 in non-production mode returns 200 with Cache-Control: no-store",
+      "request": {
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource",
+        "headers": {
+          "Host": "localhost:8000"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Vary": "Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"
+        },
+        "body": {
+          "resource": "http://localhost:8000/mcp/agent",
+          "authorization_servers": [
+            "http://localhost:8000"
+          ],
+          "scopes_supported": [
+            "agent:read",
+            "agent:write"
+          ],
+          "bearer_methods_supported": [
+            "header"
+          ]
+        }
+      }
+    },
+    {
+      "name": "rfc9728_metadata_untrusted_host_rejected_421",
+      "description": "GET /.well-known/oauth-protected-resource with unconfigured Host: evil.attacker.com fails closed with 421 Misdirected Request and Cache-Control: no-store",
+      "request": {
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource",
+        "headers": {
+          "Host": "evil.attacker.com"
+        }
+      },
+      "response": {
+        "status_code": 421,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Vary": "Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"
+        },
+        "body": {
+          "error": "untrusted_host",
+          "message": "Untrusted Host header"
+        }
+      }
+    },
+    {
+      "name": "mcp_unauthorized_untrusted_host_omits_resource_metadata_401",
+      "description": "Unauthenticated POST /mcp/agent with Host: evil.attacker.com returns 401 and omits resource_metadata from WWW-Authenticate",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/agent",
+        "headers": {
+          "Host": "evil.attacker.com"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/list"
+        }
+      },
+      "response": {
+        "status_code": 401,
+        "headers": {
+          "Content-Type": "application/json",
+          "WWW-Authenticate": "Bearer realm=\"kanban-mcp\""
+        },
+        "body": {
+          "error": "unauthorized",
+          "message": "Bearer authentication required"
+        }
+      }
+    },
+    {
+      "name": "mcp_unauthorized_trusted_proxy_allowlisted_host_401",
+      "description": "Unauthenticated POST /mcp/admin via trusted proxy peer with KB_ALLOWED_HOSTS=edge.corp.internal:8443 returns canonical resource_metadata",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/admin/w/corp/p/SEC",
+        "headers": {
+          "Host": "internal-upstream:8000",
+          "X-Forwarded-Host": "edge.corp.internal:8443",
+          "X-Forwarded-Proto": "https"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/list"
+        }
+      },
+      "response": {
+        "status_code": 401,
+        "headers": {
+          "Content-Type": "application/json",
+          "WWW-Authenticate": "Bearer realm=\"kanban-mcp\", resource_metadata=\"https://edge.corp.internal:8443/.well-known/oauth-protected-resource/mcp/admin/w/corp/p/SEC\""
+        },
+        "body": {
+          "error": "unauthorized",
+          "message": "Bearer authentication required"
+        }
+      }
+    }
+  ]
+}

@@ -117,23 +117,28 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) -> 
     assert resolve_public_base_url() == "https://proxy.example.com"
     monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
 
-    # 2. X-Forwarded-Proto and X-Forwarded-Host with chained proxies
+    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host (rightmost)
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info")
     req_fwd = Request(
         {
             "type": "http",
             "method": "GET",
             "scheme": "http",
+            "client": ("127.0.0.1", 50000),
             "server": ("127.0.0.1", 8080),
             "path": "/",
             "headers": [
-                (b"x-forwarded-proto", b"https, http"),
-                (b"x-forwarded-host", b"k.hackedyour.info, 127.0.0.1"),
+                (b"x-forwarded-proto", b"http, https"),
+                (b"x-forwarded-host", b"127.0.0.1, k.hackedyour.info"),
             ],
         }
     )
     assert resolve_public_base_url(req_fwd) == "https://k.hackedyour.info"
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
 
-    # 3. Only Host header
+    # 3. Only allowlisted Host header
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "app.local:8443")
     req_host = Request(
         {
             "type": "http",
@@ -145,6 +150,7 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) -> 
         }
     )
     assert resolve_public_base_url(req_host) == "https://app.local:8443"
+    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
 
     # 4. None fallback
     assert resolve_public_base_url(None) == "http://localhost:8000"

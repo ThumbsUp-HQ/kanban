@@ -1,0 +1,1688 @@
+diff --git a/mcp/auth.py b/mcp/auth.py
+index c34530de..ea8be946 100644
+--- a/mcp/auth.py
++++ b/mcp/auth.py
+@@ -26,6 +26,16 @@ from kanban.api.request_id import (
+     set_log_user,
+ )
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.metadata import (
++    DEV_LOOPBACK_HOSTS,
++    UntrustedHostError,
++    extract_validated_request_origin,
++    get_configured_public_origin,
++    is_authority_allowlisted,
++    is_production_mode,
++    is_trusted_proxy_scope,
++    parse_allowed_hosts,
++)
+ from mcp.registry import Surface
+ from mcp.settings import McpSettings
+ 
+@@ -295,29 +305,8 @@ class McpAuthMiddleware:
+         return None
+ 
+     def _is_trusted_proxy_peer(self, scope: Scope | None) -> bool:
+-        """Return True when the ASGI peer IP is a configured trusted proxy or local harness."""
+-        if scope is None or not scope.get("client"):
+-            return True
+-        peer_ip_str = str(scope["client"][0]).strip()
+-        if peer_ip_str in ("testclient", "localhost"):
+-            return True
+-        raw_proxies = (
+-            getattr(self.settings, "trusted_proxies", None)
+-            or os.environ.get("KB_TRUSTED_PROXIES")
+-            or os.environ.get("KANBAN_TRUSTED_PROXIES")
+-            or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+-            or "127.0.0.1/32,::1/128"
+-        ).strip()
+-        if raw_proxies == "*":
+-            return True
+-        with contextlib.suppress(ValueError):
+-            peer_ip = ipaddress.ip_address(peer_ip_str)
+-            return any(
+-                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
+-                for c in raw_proxies.split(",")
+-                if c.strip()
+-            )
+-        return False
++        """Return True only when ASGI peer IP matches explicitly configured trusted proxies."""
++        return is_trusted_proxy_scope(scope, settings=self.settings)
+ 
+     def _resolve_jwt_expected_origin(
+         self,
+@@ -326,52 +315,41 @@ class McpAuthMiddleware:
+         scope: Scope | None = None,
+     ) -> str:
+         """Resolve canonical non-empty origin for JWT issuer and audience validation."""
+-        for env_key in (
+-            "KB_PUBLIC_ORIGIN",
+-            "KANBAN_PUBLIC_ORIGIN",
+-            "KB_PUBLIC_BASE_URL",
+-            "KANBAN_PUBLIC_BASE_URL",
+-        ):
+-            val = os.environ.get(env_key, "").strip()
+-            if val:
+-                return val.rstrip("/")
++        configured_origin = get_configured_public_origin(self.settings)
++        if configured_origin is not None:
++            return configured_origin
+ 
+         fallback = self.settings.kanban_api_base_url.strip().rstrip("/") or "https://127.0.0.1:8443"
+         if headers is None:
+             return fallback
+ 
+         trust_fwd = self._is_trusted_proxy_peer(scope)
+-        raw_host = (
+-            (headers.get("x-forwarded-host") or headers.get("host"))
+-            if trust_fwd
+-            else headers.get("host")
+-        )
+-        raw_proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
+-            str(scope.get("scheme", "http")) if scope else "http"
+-        )
+-        if not raw_host or not raw_proto:
+-            return fallback
+-
+-        proto = raw_proto.split(",")[0].strip().lower()
+-        host = raw_host.split(",")[0].strip()
+-        bad_host = not host or any(c in host for c in ("/", "@", "\\", " "))
+-        if proto not in ("http", "https") or bad_host:
++        default_scheme = str(scope.get("scheme", "http")) if scope else "http"
++        try:
++            origin, canonical_host, port, authority, _ = extract_validated_request_origin(
++                headers=headers,
++                default_scheme=default_scheme,
++                trust_fwd=trust_fwd,
++            )
++        except UntrustedHostError:
+             return fallback
+ 
+-        parsed = urlsplit(f"{proto}://{host}")
+-        hostname = (parsed.hostname or "").lower()
+-        candidate_origin = f"{proto}://{host}".rstrip("/")
+-        local_hostnames = {"localhost", "127.0.0.1", "::1", "test", "testserver"}
++        allowed_hosts = parse_allowed_hosts(self.settings)
++        is_prod = is_production_mode(self.settings)
+         configured_origins = {o.strip().rstrip("/").lower() for o in self.settings.allowed_origins}
+         api_netloc = urlsplit(fallback).netloc.lower()
+ 
+         if (
+-            trust_fwd
+-            or hostname in local_hostnames
+-            or candidate_origin.lower() in configured_origins
+-            or (api_netloc and host.lower() == api_netloc)
++            is_authority_allowlisted(
++                canonical_host,
++                port,
++                allowed_hosts=allowed_hosts,
++                is_production=is_prod,
++            )
++            or origin.lower() in configured_origins
++            or (api_netloc and authority.lower() == api_netloc)
+         ):
+-            return candidate_origin
++            return origin
+         return fallback
+ 
+     @staticmethod
+@@ -452,84 +430,62 @@ class McpAuthMiddleware:
+ 
+         return jwt_claims, None
+ 
+-    def _unauthorized_response(  # noqa: C901, PLR0912
++    def _resolve_unauthorized_base_url(
++        self,
++        headers: Headers | None,
++        scope: Scope | None,
++    ) -> str | None:
++        """Resolve safe resource_metadata base URL for 401 challenges (None if untrusted)."""
++        configured = get_configured_public_origin(self.settings)
++        if configured is not None:
++            return configured
++
++        is_prod = is_production_mode(self.settings)
++        if headers is None or len(headers) == 0:
++            return None if is_prod else (self.settings.kanban_api_base_url.rstrip("/") or None)
++
++        trust_fwd = self._is_trusted_proxy_peer(scope)
++        default_scheme = str(scope.get("scheme", "https")) if scope else "https"
++        try:
++            origin, canonical_host, port, _, used_xfh = extract_validated_request_origin(
++                headers=headers,
++                default_scheme=default_scheme,
++                trust_fwd=trust_fwd,
++            )
++        except UntrustedHostError:
++            return None
++
++        allowed_hosts = parse_allowed_hosts(self.settings)
++        if (canonical_host, port) in allowed_hosts or (canonical_host, None) in allowed_hosts:
++            return origin
++        if not is_prod and canonical_host in DEV_LOOPBACK_HOSTS:
++            return (
++                origin
++                if (used_xfh and trust_fwd)
++                else (self.settings.kanban_api_base_url.rstrip("/") or origin)
++            )
++        return None
++
++    def _unauthorized_response(
+         self,
+         surface: Surface,
+         req_scope: ConnectionScope | None = None,
+         headers: Headers | None = None,
+         scope: Scope | None = None,
+     ) -> Response:
+-        """Return 401 with WWW-Authenticate header carrying protected-resource metadata."""
+-        env_origin = ""
+-        for env_key in (
+-            "KB_PUBLIC_ORIGIN",
+-            "KANBAN_PUBLIC_ORIGIN",
+-            "KB_PUBLIC_BASE_URL",
+-            "KANBAN_PUBLIC_BASE_URL",
+-        ):
+-            val = os.environ.get(env_key, "").strip()
+-            if val:
+-                env_origin = val
+-                break
+-
+-        if env_origin:
+-            base_url = env_origin.rstrip("/")
+-        elif headers:
+-            trust_fwd = True
+-            if scope is not None and scope.get("client"):
+-                peer_ip_str = str(scope["client"][0]).strip()
+-                if peer_ip_str not in ("testclient", "localhost"):
+-                    raw_proxies = (
+-                        getattr(self.settings, "trusted_proxies", None)
+-                        or os.environ.get("KB_TRUSTED_PROXIES")
+-                        or os.environ.get("KANBAN_TRUSTED_PROXIES")
+-                        or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+-                        or "127.0.0.1/32,::1/128"
+-                    ).strip()
+-                    if raw_proxies != "*":
+-                        trust_fwd = False
+-                        with contextlib.suppress(ValueError):
+-                            peer_ip = ipaddress.ip_address(peer_ip_str)
+-                            trust_fwd = any(
+-                                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
+-                                for c in raw_proxies.split(",")
+-                                if c.strip()
+-                            )
+-            host = (
+-                (headers.get("x-forwarded-host") or headers.get("host"))
+-                if trust_fwd
+-                else headers.get("host")
+-            )
+-            proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
+-                str(scope.get("scheme", "https")) if scope else "https"
+-            )
+-            if proto:
+-                proto = proto.split(",")[0].strip()
+-            if host:
+-                host = host.split(",")[0].strip()
+-            local_hosts = (
+-                "localhost",
+-                "127.0.0.1",
+-                "127.0.0.1:8443",
+-                "127.0.0.1:8080",
+-                "testserver",
+-                "test",
+-            )
+-            if (host and host not in local_hosts) or (
+-                trust_fwd and headers.get("x-forwarded-proto") and host
+-            ):
+-                base_url = f"{proto}://{host}".rstrip("/")
+-            else:
+-                base_url = self.settings.kanban_api_base_url.rstrip("/")
++        """Return 401 with WWW-Authenticate header carrying safe protected-resource metadata."""
++        base_url = self._resolve_unauthorized_base_url(headers, scope)
++        if base_url is not None:
++            metadata_url = f"{base_url}/.well-known/oauth-protected-resource/mcp/{surface.value}"
++            if req_scope and getattr(req_scope, "workspace_slug", None):
++                metadata_url += f"/w/{req_scope.workspace_slug}"
++                if getattr(req_scope, "project_key", None):
++                    metadata_url += f"/p/{req_scope.project_key}"
++            challenge = f'Bearer realm="kanban-mcp", resource_metadata="{metadata_url}"'
+         else:
+-            base_url = self.settings.kanban_api_base_url.rstrip("/")
+-
+-        metadata_url = f"{base_url}/.well-known/oauth-protected-resource/mcp/{surface.value}"
+-        if req_scope and getattr(req_scope, "workspace_slug", None):
+-            metadata_url += f"/w/{req_scope.workspace_slug}"
+-            if getattr(req_scope, "project_key", None):
+-                metadata_url += f"/p/{req_scope.project_key}"
+-        challenge = f'Bearer realm="kanban-mcp", resource_metadata="{metadata_url}"'
++            metadata_url = "(omitted)"
++            challenge = 'Bearer realm="kanban-mcp"'
++
+         method = scope.get("method", "HTTP") if scope else "HTTP"
+         path = scope.get("path", "/mcp") if scope else "/mcp"
+         _logger.warning(
+diff --git a/mcp/metadata.py b/mcp/metadata.py
+index 706883ee..8640bca9 100644
+--- a/mcp/metadata.py
++++ b/mcp/metadata.py
+@@ -4,8 +4,11 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import ipaddress
+ import os
++import re
++from collections.abc import Iterable, Mapping
+ from typing import TYPE_CHECKING, Any, Final
+ 
+ from starlette.responses import JSONResponse, Response
+@@ -15,6 +18,7 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "SURFACE_SCOPES",
++    "UntrustedHostError",
+     "build_protected_resource_metadata",
+     "protected_resource_metadata_endpoint",
+     "resolve_public_base_url",
+@@ -26,83 +30,477 @@ SURFACE_SCOPES: Final[dict[str, list[str]]] = {
+     "admin": ["admin:read", "admin:write", "admin:destructive"],
+ }
+ 
++_PUBLIC_ORIGIN_ENV_KEYS: Final[tuple[str, ...]] = (
++    "KB_PUBLIC_ORIGIN",
++    "KANBAN_PUBLIC_ORIGIN",
++    "KB_PUBLIC_BASE_URL",
++    "KANBAN_PUBLIC_BASE_URL",
++)
++_TRUSTED_PROXIES_ENV_KEYS: Final[tuple[str, ...]] = (
++    "KB_TRUSTED_PROXIES",
++    "KANBAN_TRUSTED_PROXIES",
++    "KB_FORWARDED_ALLOW_IPS",
++)
++_ALLOWED_HOSTS_ENV_KEYS: Final[tuple[str, ...]] = (
++    "KB_ALLOWED_HOSTS",
++    "KANBAN_ALLOWED_HOSTS",
++)
++_DEPLOYMENT_MODE_ENV_KEYS: Final[tuple[str, ...]] = (
++    "KB_DEPLOYMENT_MODE",
++    "KANBAN_DEPLOYMENT_MODE",
++    "KB_ENV",
++    "KANBAN_ENV",
++    "ENVIRONMENT",
++)
++_PROD_MODES: Final[frozenset[str]] = frozenset(
++    {"production", "prod", "production_multi_container", "multi_container"}
++)
++_NON_PROD_MODES: Final[frozenset[str]] = frozenset(
++    {
++        "standalone",
++        "standalone_inprocess",
++        "standalone_embedded_pg",
++        "dev",
++        "development",
++        "local",
++        "test",
++        "testing",
++    }
++)
++DEV_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset(
++    {"localhost", "127.0.0.1", "[::1]", "testserver", "testclient", "test"}
++)
++_MAX_AUTHORITY_HEADER_LEN: Final[int] = 512
++_MAX_HOST_LEN: Final[int] = 265
++_MAX_DNS_NAME_LEN: Final[int] = 253
++_MAX_PORT: Final[int] = 65535
++_MAX_FORWARDED_HOPS: Final[int] = 16
++_ASCII_PRINTABLE_MIN: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_FORBIDDEN_AUTHORITY_CHARS: Final[frozenset[str]] = frozenset({"@", "/", "\\", "?", "#", ";", ","})
++_HOST_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
++_UNCONFIGURED_KANBAN_DEFAULT_BASE_URL: Final[str] = "https://kanban.example"
++
++
++class UntrustedHostError(ValueError):
++    """Raised when Host or forwarding headers are malformed or not allowlisted."""
++
++    def __init__(
++        self,
++        message: str,
++        *,
++        status_code: int = 421,
++        error_code: str = "untrusted_host",
++    ) -> None:
++        """Initialize host validation error with HTTP status and error code."""
++        super().__init__(message)
++        self.status_code = status_code
++        self.error_code = error_code
++
++
++def _has_control_or_non_ascii(value: str) -> bool:
++    """Return True if string contains CR, LF, NUL, control chars, or non-ASCII bytes."""
++    return any(ord(ch) < _ASCII_PRINTABLE_MIN or ord(ch) >= _ASCII_DEL for ch in value)
++
++
++def _extract_header_values(headers: object, name: str) -> list[str]:
++    """Extract all values for a header name in wire order."""
++    if headers is None:
++        return []
++    getlist = getattr(headers, "getlist", None)
++    if callable(getlist):
++        return [str(v) for v in getlist(name)]
++    if isinstance(headers, Mapping):
++        target = name.lower()
++        return [str(v) for k, v in headers.items() if str(k).lower() == target]
++    return []
++
++
++def is_production_mode(settings: object | None = None) -> bool:
++    """Determine whether runtime is operating in fail-closed production mode."""
++    for env_key in _DEPLOYMENT_MODE_ENV_KEYS:
++        raw_val = os.environ.get(env_key, "").strip().lower()
++        if raw_val in _PROD_MODES:
++            return True
++        if raw_val in _NON_PROD_MODES:
++            return False
++
++    if settings is not None:
++        dep_mode = getattr(settings, "deployment_mode", None)
++        if isinstance(dep_mode, str) and dep_mode.strip():
++            norm_dep = dep_mode.strip().lower()
++            if norm_dep in _PROD_MODES:
++                return True
++            if norm_dep in _NON_PROD_MODES:
++                return False
++        if getattr(settings, "mode", None) == "standalone_inprocess":
++            return False
+ 
+-def _is_trusted_proxy_peer(  # noqa: PLR0911
+-    request: Request, trusted_proxies: str | None = None
+-) -> bool:
+-    """Return True if request peer IP is in trusted_proxies (or synthetic test scope)."""
+-    scope = getattr(request, "scope", None)
+-    if not isinstance(scope, dict):
+-        return False
++    return not os.environ.get("PYTEST_CURRENT_TEST")
++
++
++def get_configured_public_origin(settings: object | None = None) -> str | None:
++    """Return statically configured canonical public origin from env or settings."""
++    for env_key in _PUBLIC_ORIGIN_ENV_KEYS:
++        env_origin = os.environ.get(env_key, "").strip()
++        if env_origin:
++            return env_origin.rstrip("/")
++
++    if settings is not None:
++        pub_origin = getattr(settings, "public_origin", None)
++        if isinstance(pub_origin, str) and pub_origin.strip():
++            return pub_origin.strip().rstrip("/")
++        pub_base = getattr(settings, "public_base_url", None)
++        if isinstance(pub_base, str) and pub_base.strip():
++            cleaned = pub_base.strip().rstrip("/")
++            if cleaned != _UNCONFIGURED_KANBAN_DEFAULT_BASE_URL:
++                return cleaned
++
++    return None
++
++
++def _resolve_raw_trusted_proxies(
++    trusted_proxies: str | None = None,
++    settings: object | None = None,
++) -> str:
++    """Resolve raw trusted proxy CIDR string strictly from explicit config or env."""
++    if trusted_proxies is not None:
++        return trusted_proxies.strip()
++
++    settings_proxies = getattr(settings, "trusted_proxies", None) if settings is not None else None
++    if isinstance(settings_proxies, str) and settings_proxies.strip():
++        return settings_proxies.strip()
++
++    for env_key in _TRUSTED_PROXIES_ENV_KEYS:
++        val = os.environ.get(env_key, "").strip()
++        if val:
++            return val
++
++    return ""
++
++
++def _extract_peer_ip(
++    scope: Mapping[str, Any] | None,
++) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
++    """Extract and normalize peer IP address from ASGI scope, returning None if absent/invalid."""
++    if not isinstance(scope, Mapping):
++        return None
+     client = scope.get("client")
+-    if not client:
+-        return True
+-    peer_ip_str = str(client[0]).strip()
+-    if peer_ip_str in ("testclient", "localhost"):
+-        return True
+-    raw_proxies = (
+-        trusted_proxies
+-        or os.environ.get("KB_TRUSTED_PROXIES")
+-        or os.environ.get("KANBAN_TRUSTED_PROXIES")
+-        or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+-        or "127.0.0.1/32,::1/128"
+-    ).strip()
+-    if raw_proxies == "*":
+-        return True
++    if not client or not isinstance(client, (tuple, list)) or client[0] is None:
++        return None
++    peer_ip_str = str(client[0]).strip().strip("[]")
++    if not peer_ip_str:
++        return None
+     try:
+         peer_ip = ipaddress.ip_address(peer_ip_str)
+     except ValueError:
++        return None
++    if isinstance(peer_ip, ipaddress.IPv6Address) and peer_ip.ipv4_mapped is not None:
++        return peer_ip.ipv4_mapped
++    return peer_ip
++
++
++def is_trusted_proxy_scope(
++    scope: Mapping[str, Any] | None,
++    trusted_proxies: str | None = None,
++    *,
++    settings: object | None = None,
++) -> bool:
++    """Return True only when ASGI client peer IP matches explicitly configured trusted proxies."""
++    peer_ip = _extract_peer_ip(scope)
++    if peer_ip is None:
++        return False
++
++    raw_proxies = _resolve_raw_trusted_proxies(trusted_proxies, settings)
++    if not raw_proxies:
+         return False
++    if raw_proxies == "*":
++        return True
++
+     for token in raw_proxies.split(","):
+         cand = token.strip()
+         if not cand:
+             continue
+-        try:
++        with contextlib.suppress(ValueError):
+             if peer_ip in ipaddress.ip_network(cand, strict=False):
+                 return True
+-        except ValueError:
+-            continue
+     return False
+ 
+ 
+-def resolve_public_base_url(
++def _get_request_settings(request: Request | None) -> object | None:
++    """Safely retrieve app.state.settings from a Starlette Request without KeyError."""
++    if request is None:
++        return None
++    scope = getattr(request, "scope", None)
++    app_obj = scope.get("app") if isinstance(scope, Mapping) else None
++    app_state = getattr(app_obj, "state", None)
++    return getattr(app_state, "settings", None)
++
++
++def _is_trusted_proxy_peer(
++    request: Request,
++    trusted_proxies: str | None = None,
++) -> bool:
++    """Return True if request peer IP is in explicitly configured trusted_proxies."""
++    scope = getattr(request, "scope", None)
++    return is_trusted_proxy_scope(
++        scope if isinstance(scope, Mapping) else None,
++        trusted_proxies=trusted_proxies,
++        settings=_get_request_settings(request),
++    )
++
++
++def _parse_port(port_str: str) -> int:
++    """Parse and validate a TCP port string in range 1..65535."""
++    if not port_str or not (port_str.isascii() and port_str.isdigit()):
++        msg = "Invalid port in Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    port = int(port_str)
++    if not (1 <= port <= _MAX_PORT):
++        msg = "Port out of range in Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    return port
++
++
++def _parse_ipv6_authority(raw_authority: str) -> tuple[str, int | None]:
++    """Validate bracketed IPv6 literal authority `[addr][:port]`."""
++    end_idx = raw_authority.find("]")
++    if end_idx <= 1:
++        msg = "Malformed IPv6 Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    ip_text = raw_authority[1:end_idx]
++    if "%" in ip_text:
++        msg = "Zone identifier not permitted in Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    try:
++        parsed_v6 = ipaddress.IPv6Address(ip_text)
++    except ValueError as exc:
++        msg = "Invalid IPv6 address in Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host") from exc
++    rest = raw_authority[end_idx + 1 :]
++    if not rest:
++        return f"[{parsed_v6}]", None
++    if not rest.startswith(":"):
++        msg = "Malformed suffix after IPv6 Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    return f"[{parsed_v6}]", _parse_port(rest[1:])
++
++
++def _parse_hostname_or_ipv4_authority(raw_authority: str) -> tuple[str, int | None]:
++    """Validate unbracketed IPv4 or DNS hostname authority `host[:port]`."""
++    if "[" in raw_authority or "]" in raw_authority or raw_authority.count(":") > 1:
++        msg = "Invalid Host authority syntax"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    port: int | None = None
++    if ":" in raw_authority:
++        host_part, port_str = raw_authority.split(":", 1)
++        port = _parse_port(port_str)
++    else:
++        host_part = raw_authority
++
++    if not host_part or len(host_part) > _MAX_DNS_NAME_LEN:
++        msg = "Invalid hostname length in Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++
++    host_lower = host_part.lower()
++    try:
++        return str(ipaddress.IPv4Address(host_lower)), port
++    except ValueError:
++        labels = host_lower.split(".")
++        if any(not label or not _HOST_LABEL_RE.match(label) for label in labels):
++            msg = "Invalid DNS hostname in Host authority"
++            raise UntrustedHostError(msg, status_code=400, error_code="invalid_host") from None
++        return host_lower, port
++
++
++def parse_and_validate_authority(raw_authority: str) -> tuple[str, int | None, str]:
++    """Validate HTTP authority syntax (host[:port]) and return (canonical_host, port, authority)."""
++    if (
++        not raw_authority
++        or len(raw_authority) > _MAX_HOST_LEN
++        or _has_control_or_non_ascii(raw_authority)
++        or any(ch.isspace() or ch in _FORBIDDEN_AUTHORITY_CHARS for ch in raw_authority)
++    ):
++        msg = "Malformed Host authority"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++
++    if raw_authority.startswith("["):
++        canonical_host, port = _parse_ipv6_authority(raw_authority)
++    else:
++        canonical_host, port = _parse_hostname_or_ipv4_authority(raw_authority)
++
++    canonical_authority = f"{canonical_host}:{port}" if port is not None else canonical_host
++    return canonical_host, port, canonical_authority
++
++
++def parse_allowed_hosts(settings: object | None = None) -> set[tuple[str, int | None]]:
++    """Parse KB_ALLOWED_HOSTS / KANBAN_ALLOWED_HOSTS / settings.allowed_hosts into (host, port)."""
++    raw_items: list[str] = []
++    for env_key in _ALLOWED_HOSTS_ENV_KEYS:
++        env_val = os.environ.get(env_key, "").strip()
++        if env_val:
++            raw_items.extend(env_val.split(","))
++            break
++
++    if not raw_items and settings is not None:
++        settings_allowed = getattr(settings, "allowed_hosts", None)
++        if isinstance(settings_allowed, str) and settings_allowed.strip():
++            raw_items.extend(settings_allowed.split(","))
++        elif isinstance(settings_allowed, Iterable) and not isinstance(
++            settings_allowed, (bytes, bytearray)
++        ):
++            raw_items.extend(str(item) for item in settings_allowed)
++
++    parsed: set[tuple[str, int | None]] = set()
++    for raw_item in raw_items:
++        cand = raw_item.strip()
++        if not cand or cand == "*":
++            continue
++        with contextlib.suppress(UntrustedHostError):
++            canonical_host, port, _ = parse_and_validate_authority(cand)
++            parsed.add((canonical_host, port))
++    return parsed
++
++
++def is_authority_allowlisted(
++    canonical_host: str,
++    port: int | None,
++    *,
++    allowed_hosts: set[tuple[str, int | None]],
++    is_production: bool,
++) -> bool:
++    """Return True if parsed (canonical_host, port) is explicitly allowlisted or non-prod local."""
++    if (canonical_host, port) in allowed_hosts or (canonical_host, None) in allowed_hosts:
++        return True
++    return (not is_production) and (canonical_host in DEV_LOOPBACK_HOSTS)
++
++
++def _extract_rightmost_forwarded_value(
++    headers: object,
++    header_name: str,
++    *,
++    error_code: str,
++) -> str | None:
++    """Validate all forwarded header entries and return the rightmost non-empty token."""
++    values = _extract_header_values(headers, header_name)
++    if not values:
++        return None
++    tokens: list[str] = []
++    for raw_val in values:
++        if len(raw_val) > _MAX_AUTHORITY_HEADER_LEN or _has_control_or_non_ascii(raw_val):
++            msg = f"Malformed {header_name} header"
++            raise UntrustedHostError(msg, status_code=400, error_code=error_code)
++        for part in raw_val.split(","):
++            cleaned = part.strip()
++            if cleaned:
++                tokens.append(cleaned)
++    if not tokens or len(tokens) > _MAX_FORWARDED_HOPS:
++        msg = f"Invalid {header_name} hop list"
++        raise UntrustedHostError(msg, status_code=400, error_code=error_code)
++    return tokens[-1]
++
++
++def extract_validated_request_origin(
++    *,
++    headers: object,
++    default_scheme: str = "http",
++    trust_fwd: bool = False,
++) -> tuple[str, str, int | None, str, bool]:
++    """Extract and syntax-validate (origin, canonical_host, port, authority, used_xfh)."""
++    host_values = _extract_header_values(headers, "host")
++    if len(host_values) > 1:
++        msg = "Multiple Host headers are not permitted"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++    if host_values:
++        raw_host_hdr = host_values[0]
++        if len(raw_host_hdr) > _MAX_AUTHORITY_HEADER_LEN or _has_control_or_non_ascii(raw_host_hdr):
++            msg = "Malformed Host header"
++            raise UntrustedHostError(msg, status_code=400, error_code="invalid_host")
++
++    xfh_val = (
++        _extract_rightmost_forwarded_value(headers, "x-forwarded-host", error_code="invalid_host")
++        if trust_fwd
++        else None
++    )
++    xfp_val = (
++        _extract_rightmost_forwarded_value(headers, "x-forwarded-proto", error_code="invalid_proto")
++        if trust_fwd
++        else None
++    )
++
++    used_xfh = xfh_val is not None
++    raw_candidate_host = xfh_val if used_xfh else (host_values[0].strip() if host_values else "")
++    if not raw_candidate_host:
++        msg = "Host header is required"
++        raise UntrustedHostError(msg, status_code=400, error_code="missing_host")
++
++    canonical_host, port, authority = parse_and_validate_authority(raw_candidate_host)
++
++    scheme = (xfp_val or default_scheme or "http").strip().lower()
++    if scheme not in ("http", "https"):
++        msg = "Invalid request scheme"
++        raise UntrustedHostError(msg, status_code=400, error_code="invalid_proto")
++
++    origin = f"{scheme}://{authority}"
++    return origin, canonical_host, port, authority, used_xfh
++
++
++def resolve_public_base_url_with_source(
+     request: Request | None = None,
+     *,
+     trusted_proxies: str | None = None,
+-) -> str:
+-    """Resolve canonical public base URL from settings, trusted proxy headers, or request."""
+-    for env_key in (
+-        "KB_PUBLIC_ORIGIN",
+-        "KANBAN_PUBLIC_ORIGIN",
+-        "KB_PUBLIC_BASE_URL",
+-        "KANBAN_PUBLIC_BASE_URL",
++    settings: object | None = None,
++) -> tuple[str, bool]:
++    """Resolve canonical public base URL and whether it came from static config."""
++    effective_settings = settings if settings is not None else _get_request_settings(request)
++
++    configured_origin = get_configured_public_origin(effective_settings)
++    if configured_origin is not None:
++        return configured_origin, True
++
++    if request is None:
++        return "http://localhost:8000", False
++
++    scope = getattr(request, "scope", None)
++    trust_fwd = is_trusted_proxy_scope(
++        scope if isinstance(scope, Mapping) else None,
++        trusted_proxies=trusted_proxies,
++        settings=effective_settings,
++    )
++    default_scheme = (
++        request.url.scheme if hasattr(request, "url") and request.url.scheme else "http"
++    )
++    origin, canonical_host, port, _, _ = extract_validated_request_origin(
++        headers=request.headers,
++        default_scheme=default_scheme,
++        trust_fwd=trust_fwd,
++    )
++    allowed_hosts = parse_allowed_hosts(effective_settings)
++    if not is_authority_allowlisted(
++        canonical_host,
++        port,
++        allowed_hosts=allowed_hosts,
++        is_production=is_production_mode(effective_settings),
+     ):
+-        env_origin = os.environ.get(env_key, "").strip()
+-        if env_origin:
+-            return env_origin.rstrip("/")
++        msg = "Untrusted Host header"
++        raise UntrustedHostError(msg, status_code=421, error_code="untrusted_host")
+ 
+-    if request is not None:
+-        trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
+-        proto = request.headers.get("x-forwarded-proto") if trust_fwd else None
+-        host = (
+-            (request.headers.get("x-forwarded-host") or request.headers.get("host"))
+-            if trust_fwd
+-            else request.headers.get("host")
+-        )
+-        if proto:
+-            proto = proto.split(",")[0].strip()
+-        if host:
+-            host = host.split(",")[0].strip()
+-        if proto and host:
+-            return f"{proto}://{host}".rstrip("/")
+-        if host:
+-            has_url = hasattr(request, "url")
+-            scheme = request.url.scheme if has_url and request.url.scheme else "http"
+-            return f"{scheme}://{host}".rstrip("/")
+-        if hasattr(request, "base_url"):
+-            return str(request.base_url).rstrip("/")
+-
+-    return "http://localhost:8000"
++    return origin, False
++
++
++def resolve_public_base_url(
++    request: Request | None = None,
++    *,
++    trusted_proxies: str | None = None,
++    settings: object | None = None,
++) -> str:
++    """Resolve canonical public base URL from static origin or allowlisted request headers."""
++    base_url, _ = resolve_public_base_url_with_source(
++        request,
++        trusted_proxies=trusted_proxies,
++        settings=settings,
++    )
++    return base_url
+ 
+ 
+ def build_protected_resource_metadata(  # noqa: PLR0913
+@@ -193,6 +591,15 @@ async def protected_resource_metadata_endpoint(request: Request) -> Response:
+     if request.method == "OPTIONS":
+         return Response(status_code=204, headers=cors_headers)
+ 
++    try:
++        base_url, is_static_origin = resolve_public_base_url_with_source(request)
++    except UntrustedHostError as exc:
++        return JSONResponse(
++            {"error": exc.error_code, "message": str(exc)},
++            status_code=exc.status_code,
++            headers={"Cache-Control": "no-store", **cors_headers},
++        )
++
+     default_surface = request.path_params.get("surface", "").strip()
+     path = request.url.path.rstrip("/")
+     exact_mcp_root = path == "/.well-known/oauth-protected-resource/mcp"
+@@ -202,8 +609,6 @@ async def protected_resource_metadata_endpoint(request: Request) -> Response:
+     workspace_slug = request.path_params.get("workspace_slug") or workspace_slug
+     project_key = request.path_params.get("project_key") or project_key
+ 
+-    base_url = resolve_public_base_url(request)
+-
+     metadata = build_protected_resource_metadata(
+         surface,
+         base_url,
+@@ -215,14 +620,15 @@ async def protected_resource_metadata_endpoint(request: Request) -> Response:
+         return JSONResponse(
+             {"error": "not_found", "message": f"Unknown surface {surface!r}"},
+             status_code=404,
+-            headers=cors_headers,
++            headers={"Cache-Control": "no-store", **cors_headers},
+         )
+ 
++    cache_control = "public, max-age=3600" if is_static_origin else "no-store"
+     return JSONResponse(
+         metadata,
+         headers={
+             "Content-Type": "application/json",
+-            "Cache-Control": "public, max-age=3600",
++            "Cache-Control": cache_control,
+             **cors_headers,
+         },
+     )
+diff --git a/mcp/tests/agent/test_sec_mcp_003.py b/mcp/tests/agent/test_sec_mcp_003.py
+index b8658b95..627cad82 100644
+--- a/mcp/tests/agent/test_sec_mcp_003.py
++++ b/mcp/tests/agent/test_sec_mcp_003.py
+@@ -563,6 +563,8 @@ async def test_case_3_environment_and_mode_compatibility_parity(
+         audience=f"{proxy_origin}/mcp/docs",
+         surface="docs",
+     )
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "proxy.kanban.local")
+     transport_proxy = httpx.ASGITransport(app=app_proxy, client=("127.0.0.1", 44321))
+     async with httpx.AsyncClient(transport=transport_proxy, base_url=proxy_origin) as c:
+         resp = await c.post(
+@@ -575,6 +577,8 @@ async def test_case_3_environment_and_mode_compatibility_parity(
+             json=_init_rpc_body(20),
+         )
+         assert resp.status_code == 200
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
+ 
+     monkeypatch.setenv("KANBAN_PUBLIC_BASE_URL", "https://edge.kanban.local")
+     edge_tok = _mint_jwt(
+@@ -622,8 +626,10 @@ async def test_case_3_environment_and_mode_compatibility_parity(
+     # Helper origin and resource URL edge branches (without public env vars)
+     for key in _PUBLIC_ENV_KEYS:
+         monkeypatch.delenv(key, raising=False)
+-    assert app_proxy._is_trusted_proxy_peer(None) is True  # noqa: SLF001
+-    assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is True  # noqa: SLF001
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
++    assert app_proxy._is_trusted_proxy_peer(None) is False  # noqa: SLF001
++    assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is False  # noqa: SLF001
+     monkeypatch.setenv("KB_TRUSTED_PROXIES", "*")
+     assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is True  # noqa: SLF001
+     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+diff --git a/mcp/tests/test_docs_kan18_coverage.py b/mcp/tests/test_docs_kan18_coverage.py
+index bd33f84a..4a4de56d 100644
+--- a/mcp/tests/test_docs_kan18_coverage.py
++++ b/mcp/tests/test_docs_kan18_coverage.py
+@@ -48,19 +48,27 @@ async def test_auth_resolve_surface_and_origin() -> None:
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_auth_unauthorized_custom_headers_and_scope() -> None:
+-    """Test custom forwarded headers and connection scope in unauthorized response."""
++async def test_auth_unauthorized_custom_headers_and_scope(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Test custom forwarded headers from trusted proxy and connection scope in 401 response."""
+     settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
+     base_app = create_mcp_app(settings)
+     dynamic_mw = McpAuthMiddleware(base_app, surface=None, settings=settings)
+ 
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "10.0.0.1/32")
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "mcp.example.com")
+     fwd_headers = StarletteHeaders(
+         headers={"x-forwarded-host": "mcp.example.com", "x-forwarded-proto": "https"}
+     )
+     resp_fwd = dynamic_mw._unauthorized_response(  # noqa: SLF001
+-        Surface.DOCS, headers=fwd_headers
++        Surface.DOCS,
++        headers=fwd_headers,
++        scope={"type": "http", "client": ("10.0.0.1", 443)},
+     )
+     assert "https://mcp.example.com" in resp_fwd.headers["www-authenticate"]
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
+ 
+     resp_none = dynamic_mw._unauthorized_response(Surface.ADMIN, headers=None)  # noqa: SLF001
+     assert resp_none.status_code == 401
+diff --git a/mcp/tests/test_metadata.py b/mcp/tests/test_metadata.py
+index 7a11413d..358d0d8c 100644
+--- a/mcp/tests/test_metadata.py
++++ b/mcp/tests/test_metadata.py
+@@ -117,23 +117,28 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) ->
+     assert resolve_public_base_url() == "https://proxy.example.com"
+     monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
+ 
+-    # 2. X-Forwarded-Proto and X-Forwarded-Host with chained proxies
++    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host (rightmost)
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info")
+     req_fwd = Request(
+         {
+             "type": "http",
+             "method": "GET",
+             "scheme": "http",
++            "client": ("127.0.0.1", 50000),
+             "server": ("127.0.0.1", 8080),
+             "path": "/",
+             "headers": [
+-                (b"x-forwarded-proto", b"https, http"),
+-                (b"x-forwarded-host", b"k.hackedyour.info, 127.0.0.1"),
++                (b"x-forwarded-proto", b"http, https"),
++                (b"x-forwarded-host", b"127.0.0.1, k.hackedyour.info"),
+             ],
+         }
+     )
+     assert resolve_public_base_url(req_fwd) == "https://k.hackedyour.info"
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+ 
+-    # 3. Only Host header
++    # 3. Only allowlisted Host header
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "app.local:8443")
+     req_host = Request(
+         {
+             "type": "http",
+@@ -145,6 +150,7 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) ->
+         }
+     )
+     assert resolve_public_base_url(req_host) == "https://app.local:8443"
++    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
+ 
+     # 4. None fallback
+     assert resolve_public_base_url(None) == "http://localhost:8000"
+diff --git a/mcp/tests/test_sec_mcp_010.py b/mcp/tests/test_sec_mcp_010.py
+new file mode 100644
+index 00000000..649e6bdd
+--- /dev/null
++++ b/mcp/tests/test_sec_mcp_010.py
+@@ -0,0 +1,703 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and security tests for KAN-715 (SEC-MCP-010, CWE-644).
++
++Validates that:
++1. Canonical KB_PUBLIC_ORIGIN / KANBAN_PUBLIC_* origins override Host and X-Forwarded-Host
++   headers and allow Cache-Control: public, max-age=3600 on RFC 9728 metadata responses,
++   while request-derived local dev/test hosts emit Cache-Control: no-store.
++2. Untrusted Host and X-Forwarded-Host headers (including missing/None/empty/testclient/
++   unconfigured 127.0.0.1 ASGI peers) are NEVER reflected into RFC 9728 metadata JSON,
++   401 WWW-Authenticate headers, or JWT expected origin checks.
++3. Environment & mode compatibility parity holds across trusted reverse proxies with
++   KB_TRUSTED_PROXIES + KB_ALLOWED_HOSTS, standalone localhost, and fail-closed
++   production mode.
++4. Boundary & concurrency limits reject CR/LF, userinfo/path smuggling, multi-Host headers,
++   invalid ports, oversized authorities, and excessive forwarded hop chains cleanly.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from types import SimpleNamespace
++from typing import Any
++
++import httpx
++import pytest
++from starlette.datastructures import Headers
++from starlette.requests import Request
++
++from kanban.settings import Settings as KanbanSettings
++from mcp.app import create_mcp_app
++from mcp.auth import McpAuthMiddleware
++from mcp.internal_client import KanbanApiClient
++from mcp.metadata import (
++    UntrustedHostError,
++    _extract_header_values,
++    _is_trusted_proxy_peer,
++    _parse_metadata_path,
++    build_protected_resource_metadata,
++    is_production_mode,
++    is_trusted_proxy_scope,
++    parse_allowed_hosts,
++    parse_and_validate_authority,
++    resolve_public_base_url,
++    resolve_public_base_url_with_source,
++)
++from mcp.registry import Surface
++from mcp.scoping import ConnectionScope, ScopeMode
++from mcp.settings import McpSettings
++
++_PUBLIC_ORIGIN_KEYS = (
++    "KB_PUBLIC_ORIGIN",
++    "KANBAN_PUBLIC_ORIGIN",
++    "KB_PUBLIC_BASE_URL",
++    "KANBAN_PUBLIC_BASE_URL",
++)
++_PROXY_AND_HOST_KEYS = (
++    "KB_TRUSTED_PROXIES",
++    "KANBAN_TRUSTED_PROXIES",
++    "KB_FORWARDED_ALLOW_IPS",
++    "KB_ALLOWED_HOSTS",
++    "KANBAN_ALLOWED_HOSTS",
++    "KB_DEPLOYMENT_MODE",
++    "KANBAN_DEPLOYMENT_MODE",
++    "KB_ENV",
++    "KANBAN_ENV",
++    "ENVIRONMENT",
++)
++
++
++@pytest.fixture(autouse=True)
++def _clean_origin_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Clear origin, proxy, allowed-host, and deployment-mode env vars between tests."""
++    for key in (*_PUBLIC_ORIGIN_KEYS, *_PROXY_AND_HOST_KEYS):
++        monkeypatch.delenv(key, raising=False)
++
++
++def _build_auth_app(
++    *,
++    settings: McpSettings | None = None,
++    surface: Surface | None = None,
++) -> McpAuthMiddleware:
++    """Construct an in-process McpAuthMiddleware wrapping create_mcp_app."""
++    eff_settings = settings or McpSettings(mode="standalone_inprocess", auth_enabled=True)
++    mock_transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"active": False}))
++    internal_client = KanbanApiClient(eff_settings, transport=mock_transport)
++    inner_app = create_mcp_app(
++        McpSettings(mode=eff_settings.mode, auth_enabled=False),
++        internal_client=internal_client,
++    )
++    return McpAuthMiddleware(
++        inner_app,
++        surface=surface,
++        internal_client=internal_client,
++        settings=eff_settings,
++    )
++
++
++_OMIT_CLIENT = object()
++
++
++def _make_request(
++    *,
++    headers: list[tuple[bytes, bytes]] | None = None,
++    client: object = ("127.0.0.1", 50000),
++    scheme: str = "http",
++    path: str = "/.well-known/oauth-protected-resource",
++    app_settings: object | None = None,
++) -> Request:
++    """Build a Starlette Request with configurable ASGI scope."""
++    scope: dict[str, Any] = {
++        "type": "http",
++        "method": "GET",
++        "scheme": scheme,
++        "server": ("127.0.0.1", 8000),
++        "path": path,
++        "headers": headers if headers is not None else [],
++    }
++    if client is not _OMIT_CLIENT:
++        scope["client"] = client
++    if app_settings is not None:
++        scope["app"] = SimpleNamespace(state=SimpleNamespace(settings=app_settings))
++    return Request(scope)
++
++
++# ==============================================================================
++# Category 1: Authorized Happy-Path Non-Regression
++# ==============================================================================
++
++
++@pytest.mark.asyncio
++async def test_case_1_configured_public_origin_and_local_dev_happy_path(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Configured KB_PUBLIC_ORIGIN is canonical and cacheable; local dev emits no-store."""
++    # 1. Configured KB_PUBLIC_ORIGIN ignores attacker Host and X-Forwarded-Host completely
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://mcp.kanban.example/")
++    auth_app = _build_auth_app()
++    transport_pub = httpx.ASGITransport(app=auth_app, client=("198.51.100.10", 44444))
++    async with httpx.AsyncClient(
++        transport=transport_pub, base_url="https://evil.attacker.com"
++    ) as client:
++        meta_resp = await client.get(
++            "/.well-known/oauth-protected-resource/mcp/agent/w/acme/p/KAN",
++            headers={
++                "Host": "evil.attacker.com",
++                "X-Forwarded-Host": "evil2.attacker.com",
++                "X-Forwarded-Proto": "http",
++            },
++        )
++        assert meta_resp.status_code == 200
++        assert meta_resp.headers["cache-control"] == "public, max-age=3600"
++        body = meta_resp.json()
++        assert body["resource"] == "https://mcp.kanban.example/mcp/agent/w/acme/p/KAN"
++        assert body["authorization_servers"] == ["https://mcp.kanban.example"]
++        assert "evil.attacker.com" not in meta_resp.text
++
++        unauth_resp = await client.post(
++            "/mcp/agent/w/acme/p/KAN",
++            headers={
++                "Host": "evil.attacker.com",
++                "X-Forwarded-Host": "evil2.attacker.com",
++            },
++            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++        )
++        assert unauth_resp.status_code == 401
++        www_auth = unauth_resp.headers["www-authenticate"]
++        assert (
++            'resource_metadata="https://mcp.kanban.example/'
++            '.well-known/oauth-protected-resource/mcp/agent/w/acme/p/KAN"' in www_auth
++        )
++        assert "evil.attacker.com" not in www_auth
++
++        # OPTIONS preflight + 404 unknown surface both succeed cleanly
++        opt_resp = await client.options("/.well-known/oauth-protected-resource")
++        assert opt_resp.status_code == 204
++        assert opt_resp.headers["access-control-allow-origin"] == "*"
++
++        not_found = await client.get("/.well-known/oauth-protected-resource/mcp/unknown")
++        assert not_found.status_code == 404
++        assert not_found.headers["cache-control"] == "no-store"
++
++    # 2. Unset KB_PUBLIC_ORIGIN: local dev / ASGI testserver works with Cache-Control: no-store
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    for local_base in ("http://localhost:8000", "http://127.0.0.1:8000", "http://testserver"):
++        transport_dev = httpx.ASGITransport(app=auth_app, client=("127.0.0.1", 50000))
++        async with httpx.AsyncClient(transport=transport_dev, base_url=local_base) as dev_client:
++            dev_meta = await dev_client.get("/.well-known/oauth-protected-resource")
++            assert dev_meta.status_code == 200
++            assert dev_meta.headers["cache-control"] == "no-store"
++            assert dev_meta.json()["resource"] == f"{local_base}/mcp/agent"
++            assert dev_meta.json()["authorization_servers"] == [local_base]
++
++            dev_401 = await dev_client.post(
++                "/mcp/agent",
++                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++            )
++            assert dev_401.status_code == 401
++            assert "resource_metadata=" in dev_401.headers["www-authenticate"]
++            assert "evil" not in dev_401.headers["www-authenticate"]
++
++
++# ==============================================================================
++# Category 2: Exploit / Bypass Closure (SEC-MCP-010 Negative Security Invariant)
++# ==============================================================================
++
++
++@pytest.mark.asyncio
++async def test_case_2_host_and_xfh_reflection_blocked_across_untrusted_peers(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Attacker Host and X-Forwarded-Host never reflect into metadata JSON or WWW-Authenticate."""
++    auth_app = _build_auth_app()
++
++    # Probe across missing client, None client, testclient, and unconfigured 127.0.0.1
++    peer_variants: list[tuple[str, Any]] = [
++        ("none_client", None),
++        ("testclient_peer", ("testclient", 50000)),
++        ("loopback_no_trusted_proxies", ("127.0.0.1", 50000)),
++        ("external_peer", ("203.0.113.42", 50000)),
++    ]
++
++    for label, client_tuple in peer_variants:
++        transport = httpx.ASGITransport(app=auth_app, client=client_tuple)
++        async with httpx.AsyncClient(
++            transport=transport, base_url="http://evil.attacker.com"
++        ) as client:
++            # 1. Host: evil.attacker.com on metadata endpoint -> rejected, no reflection, no-store
++            r_meta_host = await client.get(
++                "/.well-known/oauth-protected-resource",
++                headers={"Host": "evil.attacker.com"},
++            )
++            assert r_meta_host.status_code == 421, f"{label}: expected 421, got {r_meta_host.text}"
++            assert r_meta_host.headers["cache-control"] == "no-store"
++            assert "public" not in r_meta_host.headers["cache-control"]
++            assert "evil.attacker.com" not in r_meta_host.text
++
++            # 2. Host: localhost + spoofed X-Forwarded-Host: evil.attacker.com -> XFH ignored!
++            r_meta_xfh = await client.get(
++                "/.well-known/oauth-protected-resource/mcp/agent",
++                headers={
++                    "Host": "localhost:8000",
++                    "X-Forwarded-Host": "evil.attacker.com",
++                    "X-Forwarded-Proto": "https",
++                },
++            )
++            assert r_meta_xfh.status_code == 200
++            assert r_meta_xfh.headers["cache-control"] == "no-store"
++            assert r_meta_xfh.json()["resource"] == "http://localhost:8000/mcp/agent"
++            assert "evil.attacker.com" not in r_meta_xfh.text
++
++            # 3. Unauthenticated POST /mcp/agent with Host: evil.attacker.com -> 401 omits attacker
++            r_401_host = await client.post(
++                "/mcp/agent",
++                headers={"Host": "evil.attacker.com"},
++                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++            )
++            assert r_401_host.status_code == 401
++            assert r_401_host.headers["www-authenticate"] == 'Bearer realm="kanban-mcp"'
++            assert "evil.attacker.com" not in r_401_host.headers["www-authenticate"]
++
++            # 4. Unauthenticated POST /mcp/docs with X-Forwarded-Host: evil.attacker.com
++            r_401_xfh = await client.post(
++                "/mcp/docs",
++                headers={
++                    "Host": "evil.attacker.com",
++                    "X-Forwarded-Host": "evil.attacker.com",
++                    "X-Forwarded-Proto": "https",
++                },
++                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++            )
++            assert r_401_xfh.status_code == 401
++            assert "evil.attacker.com" not in r_401_xfh.headers["www-authenticate"]
++
++    # Even when KB_ALLOWED_HOSTS contains api.example.com, an UNTRUSTED peer cannot spoof XFH
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "api.example.com")
++    req_untrusted_xfh = _make_request(
++        client=_OMIT_CLIENT,
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"api.example.com"),
++            (b"x-forwarded-proto", b"https"),
++        ],
++    )
++    assert _is_trusted_proxy_peer(req_untrusted_xfh) is False
++    assert resolve_public_base_url(req_untrusted_xfh) == "http://localhost:8000"
++
++    # Even when peer IS a trusted proxy, an un-allowlisted X-Forwarded-Host MUST be rejected
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    req_trusted_evil_xfh = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"evil.attacker.com"),
++            (b"x-forwarded-proto", b"https"),
++        ],
++    )
++    assert _is_trusted_proxy_peer(req_trusted_evil_xfh) is True
++    with pytest.raises(UntrustedHostError) as exc_untrusted:
++        resolve_public_base_url(req_trusted_evil_xfh)
++    assert exc_untrusted.value.status_code == 421
++
++    # Leftmost spoofing in X-Forwarded-Host cannot win when rightmost is evil
++    req_rightmost_evil = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"api.example.com, evil.attacker.com"),
++            (b"x-forwarded-proto", b"https, https"),
++        ],
++    )
++    with pytest.raises(UntrustedHostError):
++        resolve_public_base_url(req_rightmost_evil)
++
++    # Rightmost allowlisted proxy-appended value wins over attacker-prepended leftmost entry
++    req_rightmost_ok = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"evil.attacker.com"),
++            (b"x-forwarded-host", b"api.example.com"),
++            (b"x-forwarded-proto", b"http, https"),
++        ],
++    )
++    assert resolve_public_base_url(req_rightmost_ok) == "https://api.example.com"
++
++    # _resolve_jwt_expected_origin never accepts evil.attacker.com (trusted or untrusted peer)
++    assert (
++        auth_app._resolve_jwt_expected_origin(  # noqa: SLF001
++            headers=Headers({"host": "evil.attacker.com", "x-forwarded-host": "evil.attacker.com"}),
++            scope={"type": "http", "client": ("127.0.0.1", 50000), "scheme": "https"},
++        )
++        == "https://127.0.0.1:8443"
++    )
++
++
++# ==============================================================================
++# Category 3: Environment & Mode Compatibility Parity
++# ==============================================================================
++
++
++@pytest.mark.asyncio
++async def test_case_3_environment_mode_and_allowlist_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify trusted-proxy allowlist, production fail-closed mode, and settings parity."""
++    # 1. Trusted reverse proxy + explicit KB_ALLOWED_HOSTS (including port-pinned entry)
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "invalid-cidr, , 10.0.0.0/8, ::ffff:127.0.0.1/128")
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "mcp.corp.internal, edge.corp.internal:8443, *")
++
++    auth_app = _build_auth_app()
++    transport_proxy = httpx.ASGITransport(app=auth_app, client=("10.1.2.3", 44321))
++    async with httpx.AsyncClient(
++        transport=transport_proxy, base_url="https://mcp.corp.internal"
++    ) as proxy_client:
++        ok_meta = await proxy_client.get(
++            "/.well-known/oauth-protected-resource/mcp/docs",
++            headers={
++                "Host": "internal-upstream:8000",
++                "X-Forwarded-Host": "mcp.corp.internal",
++                "X-Forwarded-Proto": "https",
++            },
++        )
++        assert ok_meta.status_code == 200
++        assert ok_meta.headers["cache-control"] == "no-store"
++        assert ok_meta.json()["resource"] == "https://mcp.corp.internal/mcp/docs"
++
++        ok_port = await proxy_client.post(
++            "/mcp/admin/w/corp/p/SEC",
++            headers={
++                "Host": "internal-upstream:8000",
++                "X-Forwarded-Host": "edge.corp.internal:8443",
++                "X-Forwarded-Proto": "https",
++            },
++            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++        )
++        assert ok_port.status_code == 401
++        assert (
++            'resource_metadata="https://edge.corp.internal:8443/'
++            '.well-known/oauth-protected-resource/mcp/admin/w/corp/p/SEC"'
++            in ok_port.headers["www-authenticate"]
++        )
++
++        # Port mismatch against edge.corp.internal:8443 fails closed
++        bad_port = await proxy_client.get(
++            "/.well-known/oauth-protected-resource",
++            headers={
++                "Host": "internal-upstream:8000",
++                "X-Forwarded-Host": "edge.corp.internal:9999",
++                "X-Forwarded-Proto": "https",
++            },
++        )
++        assert bad_port.status_code == 421
++        assert bad_port.headers["cache-control"] == "no-store"
++
++    # 2. Production mode without KB_PUBLIC_ORIGIN or matching KB_ALLOWED_HOSTS fails closed
++    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "production")
++
++    prod_app = _build_auth_app(settings=McpSettings(mode="mtls", auth_enabled=True))
++    transport_prod = httpx.ASGITransport(app=prod_app, client=("127.0.0.1", 50000))
++    async with httpx.AsyncClient(transport=transport_prod, base_url="http://localhost:8000") as pc:
++        # Even localhost is rejected in production mode when unconfigured
++        r_prod_local = await pc.get(
++            "/.well-known/oauth-protected-resource",
++            headers={"Host": "localhost:8000"},
++        )
++        assert r_prod_local.status_code == 421
++        assert r_prod_local.headers["cache-control"] == "no-store"
++
++        r_prod_evil = await pc.post(
++            "/mcp/agent",
++            headers={"Host": "evil.attacker.com"},
++            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++        )
++        assert r_prod_evil.status_code == 401
++        assert r_prod_evil.headers["www-authenticate"] == 'Bearer realm="kanban-mcp"'
++
++        # Adding KB_ALLOWED_HOSTS allows only that host in production (no-store)
++        monkeypatch.setenv("KB_ALLOWED_HOSTS", "prod.kanban.internal")
++        r_prod_allowed = await pc.get(
++            "/.well-known/oauth-protected-resource",
++            headers={"Host": "prod.kanban.internal"},
++        )
++        assert r_prod_allowed.status_code == 200
++        assert r_prod_allowed.headers["cache-control"] == "no-store"
++        assert r_prod_allowed.json()["resource"] == "http://prod.kanban.internal/mcp/agent"
++
++    # Production response omits resource_metadata even when headers=None
++    prod_resp_no_hdr = prod_app._unauthorized_response(Surface.AGENT, headers=None)  # noqa: SLF001
++    assert prod_resp_no_hdr.headers["www-authenticate"] == 'Bearer realm="kanban-mcp"'
++
++
++def test_case_3b_settings_and_deployment_mode_parity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify KanbanSettings default behavior, custom settings origin, and mode detection."""
++    kb_default_settings = KanbanSettings(deployment_mode="standalone")
++    req_kb_default = _make_request(
++        headers=[(b"host", b"localhost:8000")],
++        app_settings=kb_default_settings,
++    )
++    url_kb, is_static_kb = resolve_public_base_url_with_source(req_kb_default)
++    assert url_kb == "http://localhost:8000"
++    assert is_static_kb is False
++
++    custom_settings = SimpleNamespace(
++        public_origin="https://custom.settings.local/",
++        allowed_hosts=["ignored.local"],
++        trusted_proxies="10.0.0.0/8",
++        deployment_mode="production",
++    )
++    assert (
++        resolve_public_base_url(None, settings=custom_settings) == "https://custom.settings.local"
++    )
++
++    custom_base_settings = SimpleNamespace(
++        public_base_url="https://custom-base.settings.local/",
++        deployment_mode="production",
++    )
++    assert (
++        resolve_public_base_url(None, settings=custom_base_settings)
++        == "https://custom-base.settings.local"
++    )
++
++    req_settings_proxies = _make_request(
++        client=("10.0.0.5", 50000),
++        headers=[
++            (b"host", b"internal:8000"),
++            (b"x-forwarded-host", b"proxy.settings.local"),
++            (b"x-forwarded-proto", b"https"),
++        ],
++        app_settings=SimpleNamespace(
++            trusted_proxies="10.0.0.0/8",
++            allowed_hosts="proxy.settings.local",
++            deployment_mode="production",
++        ),
++    )
++    assert resolve_public_base_url(req_settings_proxies) == "https://proxy.settings.local"
++
++    settings_allowed_str = SimpleNamespace(
++        allowed_hosts="svc.internal",
++        deployment_mode="production",
++    )
++    assert parse_allowed_hosts(settings_allowed_str) == {("svc.internal", None)}
++    settings_allowed_iter = SimpleNamespace(
++        allowed_hosts=["svc2.internal:8443", "*"],
++        deployment_mode="production",
++    )
++    assert parse_allowed_hosts(settings_allowed_iter) == {("svc2.internal", 8443)}
++    assert is_production_mode(SimpleNamespace(deployment_mode="production")) is True
++    assert is_production_mode(SimpleNamespace(deployment_mode="standalone")) is False
++    monkeypatch.setenv("ENVIRONMENT", "production")
++    assert is_production_mode() is True
++    monkeypatch.setenv("ENVIRONMENT", "development")
++    assert is_production_mode() is False
++    monkeypatch.delenv("ENVIRONMENT", raising=False)
++    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
++    assert is_production_mode(SimpleNamespace(mode="mtls")) is True
++
++
++# ==============================================================================
++# Category 4: Resource, Concurrency & Boundary Limits
++# ==============================================================================
++
++
++@pytest.mark.asyncio
++async def test_case_4_boundary_limits_and_header_smuggling(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Reject CR/LF, multi-Host, invalid ports, IPv6 smuggling, and oversized headers."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++
++    # 1. Authority parser boundary checks (valid ports 1 and 65535, IPv6 [::1]:8000)
++    assert parse_and_validate_authority("localhost:1") == ("localhost", 1, "localhost:1")
++    assert parse_and_validate_authority("localhost:65535") == (
++        "localhost",
++        65535,
++        "localhost:65535",
++    )
++    assert parse_and_validate_authority("[::1]:8000") == ("[::1]", 8000, "[::1]:8000")
++    assert parse_and_validate_authority("127.0.0.1") == ("127.0.0.1", None, "127.0.0.1")
++
++    malformed_authorities = [
++        "",
++        "localhost:0",
++        "localhost:65536",
++        "localhost:",
++        "localhost:abc",
++        "localhost:-1",
++        "evil.com@localhost",
++        "localhost/evil",
++        "localhost\\evil",
++        "localhost?x=1",
++        "localhost#frag",
++        "localhost;x",
++        "localhost,evil.com",
++        "local host",
++        "localhost\r\nX-Injected: 1",
++        "localhost\n",
++        "localhost\x00",
++        "localhost\x7f",
++        "[::1",
++        "[::1%eth0]",
++        "[not-ipv6]",
++        "[::1]extra",
++        "::1",
++        "bad]host",
++        "a..b",
++        "-bad.local",
++        "a" * 254,
++        "a" * 260 + ":8000",
++    ]
++    for bad in malformed_authorities:
++        with pytest.raises(UntrustedHostError) as exc_info:
++            parse_and_validate_authority(bad)
++        assert exc_info.value.status_code == 400
++
++    # 2. Scope, header extraction, & proxy edge cases
++    assert _extract_header_values(None, "host") == []
++    assert _extract_header_values({"Host": "localhost"}, "host") == ["localhost"]
++    assert _extract_header_values(object(), "host") == []
++    assert _parse_metadata_path("/other/path") == ("agent", None, None)
++    assert _parse_metadata_path("/.well-known/oauth-protected-resource/w/acme/p/KAN") == (
++        "agent",
++        "acme",
++        "KAN",
++    )
++    assert _parse_metadata_path("/.well-known/oauth-protected-resource/mcp/w/acme/extra") == (
++        "agent",
++        "acme",
++        None,
++    )
++    assert is_trusted_proxy_scope(None) is False
++    assert is_trusted_proxy_scope({"client": ()}) is False
++    assert is_trusted_proxy_scope({"client": ("", 1)}) is False
++    assert is_trusted_proxy_scope({"client": ("::ffff:127.0.0.1", 1)}) is True
++    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="*") is True
++    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="") is False
++    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="bad") is False
++    assert _parse_metadata_path("/.well-known/oauth-protected-resource/mcp") == (
++        "agent",
++        None,
++        None,
++    )
++
++
++@pytest.mark.asyncio
++async def test_case_4b_multi_header_hop_limits_and_concurrency(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Reject multi-Host, oversized headers, bad XFP, hop overflows, and isolate concurrency."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    auth_app = _build_auth_app()
++
++    multi_host_req = _make_request(
++        headers=[(b"host", b"localhost"), (b"host", b"evil.attacker.com")]
++    )
++    with pytest.raises(UntrustedHostError) as exc_multi:
++        resolve_public_base_url(multi_host_req)
++    assert exc_multi.value.status_code == 400
++
++    missing_host_req = _make_request(headers=[])
++    with pytest.raises(UntrustedHostError) as exc_missing:
++        resolve_public_base_url(missing_host_req)
++    assert exc_missing.value.status_code == 400
++
++    oversized_host_req = _make_request(headers=[(b"host", b"a" * 513)])
++    with pytest.raises(UntrustedHostError) as exc_over:
++        resolve_public_base_url(oversized_host_req)
++    assert exc_over.value.status_code == 400
++
++    bad_proto_req = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[(b"host", b"localhost"), (b"x-forwarded-proto", b"javascript")],
++    )
++    with pytest.raises(UntrustedHostError) as exc_proto:
++        resolve_public_base_url(bad_proto_req)
++    assert exc_proto.value.status_code == 400
++
++    too_many_hops = ", ".join(["localhost"] * 17)
++    hops_req = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[(b"host", b"localhost"), (b"x-forwarded-host", too_many_hops.encode("ascii"))],
++    )
++    with pytest.raises(UntrustedHostError) as exc_hops:
++        resolve_public_base_url(hops_req)
++    assert exc_hops.value.status_code == 400
++
++    req_empty_xfh = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[(b"host", b"localhost"), (b"x-forwarded-host", b" , ")],
++    )
++    with pytest.raises(UntrustedHostError) as exc_empty_xfh:
++        resolve_public_base_url(req_empty_xfh)
++    assert exc_empty_xfh.value.status_code == 400
++
++    req_crlf_xfh = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[(b"host", b"localhost"), (b"x-forwarded-host", b"evil\r\n.local")],
++    )
++    with pytest.raises(UntrustedHostError) as exc_crlf_xfh:
++        resolve_public_base_url(req_crlf_xfh)
++    assert exc_crlf_xfh.value.status_code == 400
++
++    req_none_client_get = _make_request(client=_OMIT_CLIENT, headers=[(b"host", b"localhost")])
++    assert _is_trusted_proxy_peer(req_none_client_get) is False
++
++    resp_crlf_401 = auth_app._unauthorized_response(  # noqa: SLF001
++        Surface.AGENT,
++        req_scope=ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme"),
++        headers=Headers({"host": "localhost:0"}),
++        scope={"type": "http", "client": ("127.0.0.1", 50000), "scheme": "http"},
++    )
++    assert resp_crlf_401.headers["www-authenticate"] == 'Bearer realm="kanban-mcp"'
++
++
++@pytest.mark.asyncio
++async def test_case_4c_concurrent_host_isolation(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify concurrent mixed valid and hostile requests have zero cross-request leakage."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "tenant.kanban.local")
++    auth_app = _build_auth_app()
++
++    async def _probe_valid(idx: int) -> tuple[int, str, str]:
++        t = httpx.ASGITransport(app=auth_app, client=("127.0.0.1", 51000 + idx))
++        async with httpx.AsyncClient(transport=t, base_url="https://tenant.kanban.local") as c:
++            r = await c.get(
++                "/.well-known/oauth-protected-resource/mcp/agent",
++                headers={"Host": "tenant.kanban.local"},
++            )
++            return r.status_code, r.headers["cache-control"], r.json()["resource"]
++
++    async def _probe_evil(idx: int) -> tuple[int, str, str]:
++        t = httpx.ASGITransport(app=auth_app, client=("198.51.100.1", 52000 + idx))
++        async with httpx.AsyncClient(transport=t, base_url="http://evil.attacker.com") as c:
++            r = await c.get(
++                "/.well-known/oauth-protected-resource/mcp/agent",
++                headers={"Host": "evil.attacker.com"},
++            )
++            return r.status_code, r.headers["cache-control"], r.text
++
++    valid_tasks = [_probe_valid(i) for i in range(10)]
++    evil_tasks = [_probe_evil(i) for i in range(10)]
++    results = await asyncio.gather(*valid_tasks, *evil_tasks)
++
++    for status, cc, resource in results[:10]:
++        assert status == 200
++        assert cc == "no-store"
++        assert resource == "https://tenant.kanban.local/mcp/agent"
++    for status, cc, body_text in results[10:]:
++        assert status == 421
++        assert cc == "no-store"
++        assert "evil.attacker.com" not in body_text
++
++    root_meta = build_protected_resource_metadata(
++        "mcp", "https://tenant.kanban.local/", exact_mcp_root=True
++    )
++    assert root_meta is not None
++    assert root_meta["resource"] == "https://tenant.kanban.local/mcp"

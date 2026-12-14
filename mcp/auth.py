@@ -26,6 +26,16 @@ from kanban.api.request_id import (
     set_log_user,
 )
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.metadata import (
+    DEV_LOOPBACK_HOSTS,
+    UntrustedHostError,
+    extract_validated_request_origin,
+    get_configured_public_origin,
+    is_authority_allowlisted,
+    is_production_mode,
+    is_trusted_proxy_scope,
+    parse_allowed_hosts,
+)
 from mcp.registry import Surface
 from mcp.settings import McpSettings
 
@@ -295,29 +305,8 @@ class McpAuthMiddleware:
         return None
 
     def _is_trusted_proxy_peer(self, scope: Scope | None) -> bool:
-        """Return True when the ASGI peer IP is a configured trusted proxy or local harness."""
-        if scope is None or not scope.get("client"):
-            return True
-        peer_ip_str = str(scope["client"][0]).strip()
-        if peer_ip_str in ("testclient", "localhost"):
-            return True
-        raw_proxies = (
-            getattr(self.settings, "trusted_proxies", None)
-            or os.environ.get("KB_TRUSTED_PROXIES")
-            or os.environ.get("KANBAN_TRUSTED_PROXIES")
-            or os.environ.get("KB_FORWARDED_ALLOW_IPS")
-            or "127.0.0.1/32,::1/128"
-        ).strip()
-        if raw_proxies == "*":
-            return True
-        with contextlib.suppress(ValueError):
-            peer_ip = ipaddress.ip_address(peer_ip_str)
-            return any(
-                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
-                for c in raw_proxies.split(",")
-                if c.strip()
-            )
-        return False
+        """Return True only when ASGI peer IP matches explicitly configured trusted proxies."""
+        return is_trusted_proxy_scope(scope, settings=self.settings)
 
     def _resolve_jwt_expected_origin(
         self,
@@ -326,52 +315,41 @@ class McpAuthMiddleware:
         scope: Scope | None = None,
     ) -> str:
         """Resolve canonical non-empty origin for JWT issuer and audience validation."""
-        for env_key in (
-            "KB_PUBLIC_ORIGIN",
-            "KANBAN_PUBLIC_ORIGIN",
-            "KB_PUBLIC_BASE_URL",
-            "KANBAN_PUBLIC_BASE_URL",
-        ):
-            val = os.environ.get(env_key, "").strip()
-            if val:
-                return val.rstrip("/")
+        configured_origin = get_configured_public_origin(self.settings)
+        if configured_origin is not None:
+            return configured_origin
 
         fallback = self.settings.kanban_api_base_url.strip().rstrip("/") or "https://127.0.0.1:8443"
         if headers is None:
             return fallback
 
         trust_fwd = self._is_trusted_proxy_peer(scope)
-        raw_host = (
-            (headers.get("x-forwarded-host") or headers.get("host"))
-            if trust_fwd
-            else headers.get("host")
-        )
-        raw_proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
-            str(scope.get("scheme", "http")) if scope else "http"
-        )
-        if not raw_host or not raw_proto:
+        default_scheme = str(scope.get("scheme", "http")) if scope else "http"
+        try:
+            origin, canonical_host, port, authority, _ = extract_validated_request_origin(
+                headers=headers,
+                default_scheme=default_scheme,
+                trust_fwd=trust_fwd,
+            )
+        except UntrustedHostError:
             return fallback
 
-        proto = raw_proto.split(",")[0].strip().lower()
-        host = raw_host.split(",")[0].strip()
-        bad_host = not host or any(c in host for c in ("/", "@", "\\", " "))
-        if proto not in ("http", "https") or bad_host:
-            return fallback
-
-        parsed = urlsplit(f"{proto}://{host}")
-        hostname = (parsed.hostname or "").lower()
-        candidate_origin = f"{proto}://{host}".rstrip("/")
-        local_hostnames = {"localhost", "127.0.0.1", "::1", "test", "testserver"}
+        allowed_hosts = parse_allowed_hosts(self.settings)
+        is_prod = is_production_mode(self.settings)
         configured_origins = {o.strip().rstrip("/").lower() for o in self.settings.allowed_origins}
         api_netloc = urlsplit(fallback).netloc.lower()
 
         if (
-            trust_fwd
-            or hostname in local_hostnames
-            or candidate_origin.lower() in configured_origins
-            or (api_netloc and host.lower() == api_netloc)
+            is_authority_allowlisted(
+                canonical_host,
+                port,
+                allowed_hosts=allowed_hosts,
+                is_production=is_prod,
+            )
+            or origin.lower() in configured_origins
+            or (api_netloc and authority.lower() == api_netloc)
         ):
-            return candidate_origin
+            return origin
         return fallback
 
     @staticmethod
@@ -452,84 +430,62 @@ class McpAuthMiddleware:
 
         return jwt_claims, None
 
-    def _unauthorized_response(  # noqa: C901, PLR0912
+    def _resolve_unauthorized_base_url(
+        self,
+        headers: Headers | None,
+        scope: Scope | None,
+    ) -> str | None:
+        """Resolve safe resource_metadata base URL for 401 challenges (None if untrusted)."""
+        configured = get_configured_public_origin(self.settings)
+        if configured is not None:
+            return configured
+
+        is_prod = is_production_mode(self.settings)
+        if headers is None or len(headers) == 0:
+            return None if is_prod else (self.settings.kanban_api_base_url.rstrip("/") or None)
+
+        trust_fwd = self._is_trusted_proxy_peer(scope)
+        default_scheme = str(scope.get("scheme", "https")) if scope else "https"
+        try:
+            origin, canonical_host, port, _, used_xfh = extract_validated_request_origin(
+                headers=headers,
+                default_scheme=default_scheme,
+                trust_fwd=trust_fwd,
+            )
+        except UntrustedHostError:
+            return None
+
+        allowed_hosts = parse_allowed_hosts(self.settings)
+        if (canonical_host, port) in allowed_hosts or (canonical_host, None) in allowed_hosts:
+            return origin
+        if not is_prod and canonical_host in DEV_LOOPBACK_HOSTS:
+            return (
+                origin
+                if (used_xfh and trust_fwd)
+                else (self.settings.kanban_api_base_url.rstrip("/") or origin)
+            )
+        return None
+
+    def _unauthorized_response(
         self,
         surface: Surface,
         req_scope: ConnectionScope | None = None,
         headers: Headers | None = None,
         scope: Scope | None = None,
     ) -> Response:
-        """Return 401 with WWW-Authenticate header carrying protected-resource metadata."""
-        env_origin = ""
-        for env_key in (
-            "KB_PUBLIC_ORIGIN",
-            "KANBAN_PUBLIC_ORIGIN",
-            "KB_PUBLIC_BASE_URL",
-            "KANBAN_PUBLIC_BASE_URL",
-        ):
-            val = os.environ.get(env_key, "").strip()
-            if val:
-                env_origin = val
-                break
-
-        if env_origin:
-            base_url = env_origin.rstrip("/")
-        elif headers:
-            trust_fwd = True
-            if scope is not None and scope.get("client"):
-                peer_ip_str = str(scope["client"][0]).strip()
-                if peer_ip_str not in ("testclient", "localhost"):
-                    raw_proxies = (
-                        getattr(self.settings, "trusted_proxies", None)
-                        or os.environ.get("KB_TRUSTED_PROXIES")
-                        or os.environ.get("KANBAN_TRUSTED_PROXIES")
-                        or os.environ.get("KB_FORWARDED_ALLOW_IPS")
-                        or "127.0.0.1/32,::1/128"
-                    ).strip()
-                    if raw_proxies != "*":
-                        trust_fwd = False
-                        with contextlib.suppress(ValueError):
-                            peer_ip = ipaddress.ip_address(peer_ip_str)
-                            trust_fwd = any(
-                                peer_ip in ipaddress.ip_network(c.strip(), strict=False)
-                                for c in raw_proxies.split(",")
-                                if c.strip()
-                            )
-            host = (
-                (headers.get("x-forwarded-host") or headers.get("host"))
-                if trust_fwd
-                else headers.get("host")
-            )
-            proto = (headers.get("x-forwarded-proto") if trust_fwd else None) or (
-                str(scope.get("scheme", "https")) if scope else "https"
-            )
-            if proto:
-                proto = proto.split(",")[0].strip()
-            if host:
-                host = host.split(",")[0].strip()
-            local_hosts = (
-                "localhost",
-                "127.0.0.1",
-                "127.0.0.1:8443",
-                "127.0.0.1:8080",
-                "testserver",
-                "test",
-            )
-            if (host and host not in local_hosts) or (
-                trust_fwd and headers.get("x-forwarded-proto") and host
-            ):
-                base_url = f"{proto}://{host}".rstrip("/")
-            else:
-                base_url = self.settings.kanban_api_base_url.rstrip("/")
+        """Return 401 with WWW-Authenticate header carrying safe protected-resource metadata."""
+        base_url = self._resolve_unauthorized_base_url(headers, scope)
+        if base_url is not None:
+            metadata_url = f"{base_url}/.well-known/oauth-protected-resource/mcp/{surface.value}"
+            if req_scope and getattr(req_scope, "workspace_slug", None):
+                metadata_url += f"/w/{req_scope.workspace_slug}"
+                if getattr(req_scope, "project_key", None):
+                    metadata_url += f"/p/{req_scope.project_key}"
+            challenge = f'Bearer realm="kanban-mcp", resource_metadata="{metadata_url}"'
         else:
-            base_url = self.settings.kanban_api_base_url.rstrip("/")
+            metadata_url = "(omitted)"
+            challenge = 'Bearer realm="kanban-mcp"'
 
-        metadata_url = f"{base_url}/.well-known/oauth-protected-resource/mcp/{surface.value}"
-        if req_scope and getattr(req_scope, "workspace_slug", None):
-            metadata_url += f"/w/{req_scope.workspace_slug}"
-            if getattr(req_scope, "project_key", None):
-                metadata_url += f"/p/{req_scope.project_key}"
-        challenge = f'Bearer realm="kanban-mcp", resource_metadata="{metadata_url}"'
         method = scope.get("method", "HTTP") if scope else "HTTP"
         path = scope.get("path", "/mcp") if scope else "/mcp"
         _logger.warning(

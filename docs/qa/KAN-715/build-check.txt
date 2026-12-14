@@ -1,0 +1,38 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+4283 files already formatted
+=== mypy mcp/ ===
+Success: no issues found in 142 source files
+=== mypy (repo-wide check) ===
+kanban/tests/ops/test_sec_opsio_007.py:989: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
+kanban/tests/ops/test_sec_opsio_007.py:990: error: Unused "type: ignore" comment  [unused-ignore]
+kanban/tests/ops/test_sec_opsio_007.py:998: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
+kanban/tests/ops/test_sec_opsio_007.py:999: error: Unused "type: ignore" comment  [unused-ignore]
+Found 4 errors in 1 file (checked 1732 source files)
+mypy repo-wide exited non-zero solely due to pre-existing untouched kanban/tests/ops/test_sec_opsio_007.py
+=== lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1541 files, 6657 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+=== check_no_dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan715-00c1592e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

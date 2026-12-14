@@ -563,6 +563,8 @@ async def test_case_3_environment_and_mode_compatibility_parity(
         audience=f"{proxy_origin}/mcp/docs",
         surface="docs",
     )
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "proxy.kanban.local")
     transport_proxy = httpx.ASGITransport(app=app_proxy, client=("127.0.0.1", 44321))
     async with httpx.AsyncClient(transport=transport_proxy, base_url=proxy_origin) as c:
         resp = await c.post(
@@ -575,6 +577,8 @@ async def test_case_3_environment_and_mode_compatibility_parity(
             json=_init_rpc_body(20),
         )
         assert resp.status_code == 200
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
 
     monkeypatch.setenv("KANBAN_PUBLIC_BASE_URL", "https://edge.kanban.local")
     edge_tok = _mint_jwt(
@@ -622,8 +626,10 @@ async def test_case_3_environment_and_mode_compatibility_parity(
     # Helper origin and resource URL edge branches (without public env vars)
     for key in _PUBLIC_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
-    assert app_proxy._is_trusted_proxy_peer(None) is True  # noqa: SLF001
-    assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is True  # noqa: SLF001
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
+    assert app_proxy._is_trusted_proxy_peer(None) is False  # noqa: SLF001
+    assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is False  # noqa: SLF001
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "*")
     assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is True  # noqa: SLF001
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
