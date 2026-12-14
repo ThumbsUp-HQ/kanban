@@ -1,0 +1,92 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan776-5d7c027e/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan776-5d7c027e
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 70 items
+
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_positive_lifecycle_and_dto_parity PASSED [  1%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[SERVER_ADMIN] PASSED [  2%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[WORKSPACE_ADMIN] PASSED [  4%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[PROJECT_ADMIN] PASSED [  5%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_role_promotion_revokes_up_only_stepup PASSED [  7%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_settings_toggle_and_defense_in_depth PASSED [  8%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_mode_parity_standalone_production_and_challenge_consume PASSED [ 10%]
+kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_concurrent_first_enrollment_lock_and_rls_bounds PASSED [ 11%]
+kanban/tests/auth/test_webauthn.py::test_case_1_positive_lifecycle PASSED [ 12%]
+kanban/tests/auth/test_webauthn.py::test_case_2_security_phishing_origin PASSED [ 14%]
+kanban/tests/auth/test_webauthn.py::test_case_3_security_rp_id_hash PASSED [ 15%]
+kanban/tests/auth/test_webauthn.py::test_case_4_security_uv_missing PASSED [ 17%]
+kanban/tests/auth/test_webauthn.py::test_case_5_challenge_replay_and_expiry_and_session_binding PASSED [ 18%]
+kanban/tests/auth/test_webauthn.py::test_case_6_security_credential_substitution PASSED [ 20%]
+kanban/tests/auth/test_webauthn.py::test_case_7_security_clone_detection PASSED [ 21%]
+kanban/tests/auth/test_webauthn.py::test_case_8_security_type_confusion PASSED [ 22%]
+kanban/tests/auth/test_webauthn.py::test_case_9_boundary_credential_limit_and_nickname_length PASSED [ 24%]
+kanban/tests/auth/test_webauthn.py::test_case_10_deletion_invariants PASSED [ 25%]
+kanban/tests/auth/test_webauthn.py::test_case_11_configuration_validation PASSED [ 27%]
+kanban/tests/auth/test_webauthn.py::test_helpers_fallback_branches PASSED [ 28%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_endpoint_guard_branches PASSED [ 30%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_authorization_and_validation_branches PASSED [ 31%]
+kanban/tests/auth/test_webauthn.py::test_auth_webauthn_service_direct_edge_cases PASSED [ 32%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_positive_and_aal2 PASSED [ 34%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_security_and_lockout PASSED [ 35%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases PASSED [ 37%]
+kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_consumes_challenge_even_on_failed_verify PASSED [ 38%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_hardware_fido2_key_up_only_compatibility PASSED [ 40%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_first_factor_deadlock_and_second_factor_staleness PASSED [ 41%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_workspace_admin_and_server_admin_last_factor_lockout PASSED [ 42%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_credential_metadata_and_clone_detection PASSED [ 44%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_step_up_methods_discovery PASSED [ 45%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_service_and_policy_direct_unit_branches PASSED [ 47%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_delete_totp_role_lockout_branches PASSED [ 48%]
+kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_problems_methods_serialization PASSED [ 50%]
+kanban/tests/auth/test_setup_claim.py::test_case_1_positive_full_lifecycle PASSED [ 51%]
+kanban/tests/auth/test_setup_claim.py::test_case_2_positive_passkey_branch PASSED [ 52%]
+kanban/tests/auth/test_setup_claim.py::test_case_3_single_use_replay PASSED [ 54%]
+kanban/tests/auth/test_setup_claim.py::test_case_4_concurrency_race PASSED [ 55%]
+kanban/tests/auth/test_setup_claim.py::test_case_5_ttl_expiry PASSED     [ 57%]
+kanban/tests/auth/test_setup_claim.py::test_case_6_restart_rotation_and_post_init_silence PASSED [ 58%]
+kanban/tests/auth/test_setup_claim.py::test_case_7_at_rest_hashing_and_db_boundary PASSED [ 60%]
+kanban/tests/auth/test_setup_claim.py::test_case_8_rate_limit_and_enumeration PASSED [ 61%]
+kanban/tests/auth/test_setup_claim.py::test_case_9_boundary_and_secret_hygiene PASSED [ 62%]
+kanban/tests/auth/test_setup_claim.py::test_setup_validation_edge_cases PASSED [ 64%]
+kanban/tests/auth/test_setup_claim.py::test_setup_service_dependency_error PASSED [ 65%]
+kanban/tests/auth/test_setup_claim.py::test_mint_token_defaults_coverage PASSED [ 67%]
+kanban/tests/auth/test_setup_claim.py::test_browser_setup_wizard_and_login_flow_over_plain_http PASSED [ 68%]
+kanban/tests/test_app.py::test_health_check_endpoint PASSED              [ 70%]
+kanban/tests/test_app.py::test_api_not_found_problem_json PASSED         [ 71%]
+kanban/tests/test_app.py::test_sse_unauthenticated_401 PASSED            [ 72%]
+kanban/tests/test_app.py::test_mcp_surfaces_live_auth_challenge PASSED   [ 74%]
+kanban/tests/test_app.py::test_websocket_close_4401 PASSED               [ 75%]
+kanban/tests/test_app.py::test_openapi_and_docs_routing PASSED           [ 77%]
+kanban/tests/test_app.py::test_app_lifespan_and_bootstrap_coverage PASSED [ 78%]
+kanban/tests/test_app.py::test_oauth2_error_handler_and_endpoints PASSED [ 80%]
+kanban/tests/test_app.py::test_mcp_proxy_app_branches PASSED             [ 81%]
+kanban/tests/test_app.py::test_default_settings_and_hosts_parsing PASSED [ 82%]
+kanban/tests/test_app.py::test_startup_checks_verify_non_bypass_role PASSED [ 84%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 85%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 87%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 88%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 90%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 91%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 92%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 94%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 95%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 97%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 98%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+
+=== Target Module Branch Coverage ===
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+kanban/api/v1/auth_webauthn.py     373      8    106      8    96%   124-127, 179->181, 202, 269, 426-427, 537->544, 553->555, 802->804, 974->986
+kanban/auth/mfa/webauthn.py        246      9     66      3    96%   385-386, 474->476, 489-490, 508, 596-597, 641-642
+kanban/settings.py                 158      4     60      5    96%   267->272, 285, 288, 390, 397
+----------------------------------------------------------------------------
+TOTAL                              777     21    232     16    96%
+
+TOTAL                                           16245   8402   3630     80    41%
+======================== 70 passed in 69.54s (0:01:09) =========================
+EXIT=0

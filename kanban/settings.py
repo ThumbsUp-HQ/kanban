@@ -101,6 +101,14 @@ class Settings(BaseSettings):
             "webauthn_rp_id",
         ),
     )
+    webauthn_allow_non_admin_up_only: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "KB_WEBAUTHN_ALLOW_NON_ADMIN_UP_ONLY",
+            "KANBAN_WEBAUTHN_ALLOW_NON_ADMIN_UP_ONLY",
+            "webauthn_allow_non_admin_up_only",
+        ),
+    )
     database_url: str | None = Field(
         default=None,
         validation_alias=AliasChoices(
