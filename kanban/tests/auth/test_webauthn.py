@@ -472,32 +472,48 @@ async def test_case_4_security_uv_missing(
                 "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
             )
         ).json()
-        # Hardware key with UV=False, UP=True succeeds (KB-P3-AUDIT-18)
+        assert reg_opts["authenticatorSelection"]["userVerification"] == "required"
+        # Admin principal: UV=False, UP=True must be rejected with 401 MFA_INVALID (SEC-AUTH-016)
         no_uv_reg_cred = auth.create_credential(reg_opts, origin=ORIGIN, uv=False, up=True)
         reg_res = await client.post(
             "/api/v1/auth/webauthn/register/verify",
             headers={CSRF_HEADER_NAME: csrf},
             json={"credential": no_uv_reg_cred},
         )
-        assert reg_res.status_code == 200
-        _sync_cookies(client, reg_res)
-        csrf = reg_res.json()["csrf_token"]
+        assert reg_res.status_code == 401
+        assert reg_res.json()["code"] == "MFA_INVALID"
 
-        # Assertion with UV=False, UP=True succeeds
+        # Register valid credential with UV=True, UP=True
+        reg_opts_uv = (
+            await client.post(
+                "/api/v1/auth/webauthn/register/options", headers={CSRF_HEADER_NAME: csrf}
+            )
+        ).json()
+        valid_reg_cred = auth.create_credential(reg_opts_uv, origin=ORIGIN, uv=True, up=True)
+        reg_ok = await client.post(
+            "/api/v1/auth/webauthn/register/verify",
+            headers={CSRF_HEADER_NAME: csrf},
+            json={"credential": valid_reg_cred},
+        )
+        assert reg_ok.status_code == 200
+        _sync_cookies(client, reg_ok)
+        csrf = reg_ok.json()["csrf_token"]
+
+        # Admin principal: Assertion with UV=False, UP=True must be rejected with 401 MFA_INVALID
         auth_opts = (
             await client.post(
                 "/api/v1/auth/webauthn/authenticate/options", headers={CSRF_HEADER_NAME: csrf}
             )
         ).json()
+        assert auth_opts["userVerification"] == "required"
         no_uv_auth = auth.get_assertion(auth_opts, origin=ORIGIN, uv=False, up=True, sign_count=1)
         auth_res = await client.post(
             "/api/v1/auth/webauthn/authenticate/verify",
             headers={CSRF_HEADER_NAME: csrf},
             json={"credential": no_uv_auth},
         )
-        assert auth_res.status_code == 200
-        _sync_cookies(client, auth_res)
-        csrf = auth_res.json()["csrf_token"]
+        assert auth_res.status_code == 401
+        assert auth_res.json()["code"] == "MFA_INVALID"
 
         # Attempt registration with UP=False (user presence missing) -> 401 MFA_INVALID
         reg_opts_no_up = (

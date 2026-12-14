@@ -1,0 +1,34 @@
+{
+  "ticket": "KAN-776",
+  "title": "[SEC-AUTH-016][MEDIUM] WebAuthn Registration and Second-Factor Authentication Hardcode require_user_verification=False",
+  "cwe": "CWE-287",
+  "contracts": {
+    "webauthn_service_defaults": {
+      "methods": [
+        "WebauthnService.registration_options(user_verification=UserVerificationRequirement.REQUIRED)",
+        "WebauthnService.verify_registration(require_user_verification=True)",
+        "WebauthnService.authentication_options(user_verification=UserVerificationRequirement.REQUIRED)",
+        "WebauthnService.verify_authentication(require_user_verification=True)",
+        "WebauthnService.login_options(user_verification=UserVerificationRequirement.REQUIRED)",
+        "WebauthnService.verify_login(require_user_verification=True)"
+      ],
+      "uv_missing_rejection": "401 MFA_INVALID ProblemException; leaves session at AAL1/mfa_pending and mints zero credentials or recovery codes"
+    },
+    "role_and_toggle_policy": {
+      "admin_roles": [
+        "SERVER_ADMIN",
+        "WORKSPACE_ADMIN",
+        "PROJECT_ADMIN"
+      ],
+      "settings_toggle": "Settings.webauthn_allow_non_admin_up_only (env KB_WEBAUTHN_ALLOW_NON_ADMIN_UP_ONLY, default True)",
+      "admin_or_toggle_false": "Enforces UserVerificationRequirement.REQUIRED and require_user_verification=True on register/* and authenticate/* (and fails closed to True on role lookup errors)",
+      "non_admin_when_toggle_true": "Preserves UserVerificationRequirement.PREFERRED and require_user_verification=False for WORKSPACE_MEMBER U2F compatibility on register/* and authenticate/*, while login/* always enforces UV=REQUIRED",
+      "role_promotion_invariant": "Live role lookup on authenticate/options and authenticate/verify immediately revokes UP-only step-up if a WORKSPACE_MEMBER is promoted to PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN"
+    },
+    "first_enrollment_serialization": {
+      "endpoint": "POST /api/v1/auth/webauthn/register/verify",
+      "lock": "SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0)) with lock_key='webauthn_first_enroll:' || principal_id",
+      "concurrent_race_outcome": "Concurrent mfa_pending requests produce [200 OK (with 10 recovery_codes), 403 AAL2_REQUIRED]; concurrent AAL2 0-factor requests produce exactly one response with recovery_codes and zero duplicate regenerate_codes overwrites"
+    }
+  }
+}

@@ -15,6 +15,7 @@ from sqlalchemy import text
 from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
 from starlette.responses import JSONResponse
 from webauthn.helpers import bytes_to_base64url
+from webauthn.helpers.structs import UserVerificationRequirement
 
 from database.session import RLSContext
 from kanban.api.deps import PrincipalContext, get_principal  # Required at runtime
@@ -256,6 +257,64 @@ async def _assert_can_register(
     return False
 
 
+async def _is_admin_principal(
+    session: AsyncSession,
+    principal: PrincipalContext,
+) -> bool:
+    """Return True if principal holds SERVER_ADMIN, WORKSPACE_ADMIN, or PROJECT_ADMIN.
+
+    Fails closed (returns True) on lookup errors so UV enforcement cannot be bypassed.
+    """
+    if bool(getattr(principal, "is_server_admin", False)):
+        return True
+
+    try:
+        async with session.begin_nested():
+            admin_res = await session.execute(
+                text(
+                    "SELECT 1 "
+                    "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
+                    "   OR EXISTS ( "
+                    "       SELECT 1 FROM role_bindings "
+                    "       WHERE ( "
+                    "           principal_id = :p_id "
+                    "           OR principal_id = ANY(app_effective_principal_set()) "
+                    "       ) "
+                    "       AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+                    "   ) "
+                    "LIMIT 1"
+                ),
+                {"p_id": principal.principal_id},
+            )
+            return admin_res.scalar_one_or_none() is not None
+    except Exception:
+        logger.warning(
+            "Admin role lookup failed during WebAuthn UV policy check; failing closed",
+            exc_info=True,
+        )
+        return True
+
+
+async def _resolve_uv_policy(
+    session: AsyncSession,
+    principal: PrincipalContext,
+    request: Request,
+) -> tuple[UserVerificationRequirement, bool]:
+    """Resolve WebAuthn user-verification requirement and enforcement flag."""
+    settings: Settings | None = getattr(request.app.state, "settings", None)
+    if settings is None:
+        settings = Settings()
+
+    allow_non_admin_up_only = bool(getattr(settings, "webauthn_allow_non_admin_up_only", True))
+    if not allow_non_admin_up_only:
+        return UserVerificationRequirement.REQUIRED, True
+
+    if await _is_admin_principal(session, principal):
+        return UserVerificationRequirement.REQUIRED, True
+
+    return UserVerificationRequirement.PREFERRED, False
+
+
 async def _parse_credential_payload(
     request: Request,
 ) -> tuple[str | None, dict[str, Any]]:
@@ -376,6 +435,7 @@ async def register_options(
             username = display_name or str(principal.principal_id)
 
         attachment_hint = body.authenticator_attachment if body else None
+        uv_req, _ = await _resolve_uv_policy(session, principal, request)
 
         options = await service.registration_options(
             session,
@@ -384,6 +444,7 @@ async def register_options(
             username=username,
             display_name=display_name,
             authenticator_attachment=attachment_hint,
+            user_verification=uv_req,
         )
 
     return JSONResponse(content=options)
@@ -447,7 +508,13 @@ async def register_verify(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        # Serialize first-enrollment check and recovery-code generation per principal.
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+            {"lock_key": f"webauthn_first_enroll:{principal.principal_id}"},
+        )
         is_first_enrollment = await _assert_can_register(session, principal)
+        _, require_uv = await _resolve_uv_policy(session, principal, request)
 
         cred_record = await service.verify_registration(
             session,
@@ -456,6 +523,7 @@ async def register_verify(
             credential_payload=credential_payload,
             nickname=nickname,
             workspace_id=principal.workspace_id,
+            require_user_verification=require_uv,
         )
 
         if is_first_enrollment:
@@ -537,10 +605,12 @@ async def authenticate_options(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        uv_req, _ = await _resolve_uv_policy(session, principal, request)
         options = await service.authentication_options(
             session,
             session_id=principal.session_id,
             principal_id=principal.principal_id,
+            user_verification=uv_req,
         )
 
     return JSONResponse(content=options)
@@ -609,12 +679,14 @@ async def authenticate_verify(
     elevated: IssuedSession | None = None
     async with session_factory.session(rls_ctx) as session:
         try:
+            _, require_uv = await _resolve_uv_policy(session, principal, request)
             cred_record, _ = await service.verify_authentication(
                 session,
                 session_id=principal.session_id,
                 principal_id=principal.principal_id,
                 credential_payload=credential_payload,
                 workspace_id=principal.workspace_id,
+                require_user_verification=require_uv,
             )
             cred_id_str = str(cred_record.id)
             elevated = await session_service.elevate_aal(

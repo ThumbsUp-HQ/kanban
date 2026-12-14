@@ -203,6 +203,7 @@ class WebauthnService:
         username: str,
         display_name: str | None = None,
         authenticator_attachment: AuthenticatorAttachment | str | None = None,
+        user_verification: UserVerificationRequirement = UserVerificationRequirement.REQUIRED,
     ) -> dict[str, Any]:
         """Generate PublicKeyCredentialCreationOptions and store a single-use challenge."""
         creds_res = await session.execute(
@@ -247,7 +248,7 @@ class WebauthnService:
             attestation=AttestationConveyancePreference.NONE,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 authenticator_attachment=auth_attachment,
-                user_verification=UserVerificationRequirement.PREFERRED,
+                user_verification=user_verification,
                 resident_key=ResidentKeyRequirement.PREFERRED,
             ),
             exclude_credentials=existing_creds or None,
@@ -269,6 +270,7 @@ class WebauthnService:
         credential_payload: dict[str, Any],
         nickname: str | None = None,
         workspace_id: uuid.UUID | None = None,
+        require_user_verification: bool = True,
     ) -> WebauthnCredentialRecord:
         """Verify WebAuthn registration response and persist the new credential."""
         if nickname is not None and len(nickname) > MAX_NICKNAME_LENGTH:
@@ -307,7 +309,7 @@ class WebauthnService:
                 expected_challenge=challenge_bytes,
                 expected_rp_id=self.rp_id,
                 expected_origin=self.expected_origin,
-                require_user_verification=False,
+                require_user_verification=require_user_verification,
                 supported_pub_key_algs=[
                     COSEAlgorithmIdentifier.ECDSA_SHA_256,
                     COSEAlgorithmIdentifier.EDDSA,
@@ -325,6 +327,15 @@ class WebauthnService:
                 title="MFA Invalid",
                 detail="WebAuthn verification failed.",
             ) from None
+
+        if require_user_verification and not getattr(verified, "user_verified", False):
+            logger.info("WebAuthn registration missing required user verification flag")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
 
         aaguid_val = _parse_aaguid(verified.aaguid)
 
@@ -394,6 +405,7 @@ class WebauthnService:
         *,
         session_id: uuid.UUID,
         principal_id: uuid.UUID,
+        user_verification: UserVerificationRequirement = UserVerificationRequirement.REQUIRED,
     ) -> dict[str, Any]:
         """Generate PublicKeyCredentialRequestOptions and store a single-use challenge."""
         creds_res = await session.execute(
@@ -425,7 +437,7 @@ class WebauthnService:
             challenge=challenge_bytes,
             timeout=300000,
             allow_credentials=allowed_creds or None,
-            user_verification=UserVerificationRequirement.PREFERRED,
+            user_verification=user_verification,
         )
 
         return json.loads(options_to_json(options))  # type: ignore[no-any-return]
@@ -727,7 +739,7 @@ class WebauthnService:
             )
         return record, resolved_workspace_id
 
-    async def verify_authentication(
+    async def verify_authentication(  # noqa: PLR0913
         self,
         session: AsyncSession,
         *,
@@ -735,6 +747,7 @@ class WebauthnService:
         principal_id: uuid.UUID,
         credential_payload: dict[str, Any],
         workspace_id: uuid.UUID | None = None,
+        require_user_verification: bool = True,
     ) -> tuple[WebauthnCredentialRecord, int]:
         """Verify WebAuthn assertion response, validate sign count, and return credential."""
         resp_dict = credential_payload.get("response")
@@ -766,7 +779,7 @@ class WebauthnService:
             challenge_bytes=challenge_bytes,
             credential_payload=credential_payload,
             expected_principal_id=principal_id,
-            require_user_verification=False,
+            require_user_verification=require_user_verification,
             workspace_id=workspace_id,
             check_principal_active=False,
         )

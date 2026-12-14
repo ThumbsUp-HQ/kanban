@@ -1,0 +1,10 @@
+fe2e597b521cae62a5b6655f6ad783071dfdd0dd1b33eccbd247614fce2f4f45  kanban/auth/mfa/webauthn.py
+fbd3a3ac998f223d40b0b9b77bb0ccf6e6e6be4d529c6bafe05b784391d10ec6  kanban/api/v1/auth_webauthn.py
+34b289521cb8ce91cbb6099b6699955bed3fb677ec56c53bc5e17872269ca476  kanban/settings.py
+7e61be5b249fd24e99aaf30292fb949a9062b2c5d889e1aa612e21de442ef631  kanban/tests/auth/test_webauthn.py
+e51962be7135d6b13c305291e779302f12fe066f47a15d64be9b8aee9d27797c  kanban/tests/api/test_sec_auth_016.py
+fe0d3176c17d9d92080758f4d47b81b336319bed5c0d5ee5c1be9902219baf72  docs/qa/KAN-776/unit-test-results.txt
+83bd0be7907f830678fdffb1b96f50175a622758deff39e46b808f35181a8843  docs/qa/KAN-776/build-check.txt
+11dab4273d4c049826ebb5375d0f6bf4309b1da956368646cd49896d9b2c8989  docs/qa/KAN-776/contract-sample.json
+069bf3eb0ebd20f4a41086cb79a7d315bf48b19ef6319eebe82e8fb20a4886df  docs/qa/KAN-776/message-to-reality-checker.md
+f8caf893e3ca1d22731b17bb92944e743e7848210483ea5432e8b253d831d19c  docs/qa/KAN-776/git-diff.patch
