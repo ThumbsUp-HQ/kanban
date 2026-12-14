@@ -1,0 +1,114 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan738-6d1e7909/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan738-6d1e7909
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 49 items
+
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_happy_path_v0_v1_v2_chain_and_fk PASSED [  2%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_kb_auth_owner_can_append_activity PASSED [  4%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_recorded_at_spoofing_blocked PASSED [  6%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_encryption_envelope_checks PASSED [  8%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_v2_hash_collision_resistance PASSED [ 10%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_truncate_blocked PASSED [ 12%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_chain_head_and_kb_auth_owner_hardening PASSED [ 14%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_shredded_by_id_fk_enforced PASSED [ 16%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_partition_and_timezone_parity PASSED [ 18%]
+database/tests/test_sec_dbrls_013.py::test_sec_dbrls_013_boundary_and_rls_limits PASSED [ 20%]
+database/tests/migrations/test_p6_54_harden_activity_ledger_chain_integrity_migration.py::test_p6_54_harden_activity_ledger_chain_integrity_migration_lifecycle PASSED [ 22%]
+database/tests/test_p1_12_activity_ledger.py::test_01_activity_hash_chain_and_verifier_positive PASSED [ 24%]
+database/tests/test_p1_12_activity_ledger.py::test_02_partition_rollover_and_continuous_chain PASSED [ 26%]
+database/tests/test_p1_12_activity_ledger.py::test_03_immutability_trigger_and_forgery_defense PASSED [ 28%]
+database/tests/test_p1_12_activity_ledger.py::test_03_privilege_rejections_as_kanban_app PASSED [ 30%]
+database/tests/test_p1_12_activity_ledger.py::test_04_tamper_detection PASSED [ 32%]
+database/tests/test_p1_12_activity_ledger.py::test_06_boundary_payload_and_event_type PASSED [ 34%]
+database/tests/test_p1_12_activity_ledger.py::test_06_boundary_null_pairs_and_mismatches PASSED [ 36%]
+database/tests/test_p1_12_chain_concurrency.py::test_05_chain_concurrency_stress PASSED [ 38%]
+database/tests/test_crypto_shred_activity_chain.py::test_mixed_v0_v1_activity_chain_and_crypto_shred PASSED [ 40%]
+database/tests/test_crypto_shred_activity_chain.py::test_activity_ledger_immutability_and_tamper_detection PASSED [ 42%]
+database/tests/test_crypto_shred_activity_chain.py::test_tamper_nonce_and_aad_detection PASSED [ 44%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 46%]
+database/tests/test_p1_14_rls_policies.py::test_01_zero_context_fail_closed PASSED [ 48%]
+database/tests/test_p1_14_rls_policies.py::test_02_cross_workspace_and_project_isolation PASSED [ 51%]
+database/tests/test_p1_14_rls_policies.py::test_03_write_with_check_enforcement PASSED [ 53%]
+database/tests/test_p1_14_rls_policies.py::test_04_explicit_deny_and_link_boundary PASSED [ 55%]
+database/tests/test_p1_14_rls_policies.py::test_05_partition_blocked_and_readonly_reader PASSED [ 57%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 59%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 61%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 63%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 65%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 67%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 69%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 71%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 73%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 75%]
+database/tests/test_migration_consistency_static.py::test_migrations_static_consistency_gate PASSED [ 77%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_validates_rev_id_pattern PASSED [ 79%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_tenant_template PASSED [ 81%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_isolated_template PASSED [ 83%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_func_template PASSED [ 85%]
+database/tests/test_lockout_safeguards.py::test_case_1_layer_1_sole_admin_card_disable_or_delete_prevented PASSED [ 87%]
+database/tests/test_lockout_safeguards.py::test_case_2_layer_1_card_without_admin_identity_does_not_count PASSED [ 89%]
+database/tests/test_lockout_safeguards.py::test_case_3_layer_1_concurrency_dual_disable_serializes PASSED [ 91%]
+database/tests/test_lockout_safeguards.py::test_case_4_layer_2_handshake_probe_15m PASSED [ 93%]
+database/tests/test_lockout_safeguards.py::test_case_5_layer_2_member_login_does_not_satisfy_handshake_gate PASSED [ 95%]
+database/tests/test_lockout_safeguards.py::test_case_6_credentials_and_identity_delete_prevented PASSED [ 97%]
+database/tests/test_lockout_safeguards.py::test_case_7_bootstrap_allowance_when_zero_admins_exist PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+database/models/activity.py          30      0      0      0   100%
+database/models/activity_key.py      18      0      0      0   100%
+-----------------------------------------------------------------------------
+TOTAL                                48      0      0      0   100%
+============================== 49 passed in 5.93s ==============================
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan738-6d1e7909/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan738-6d1e7909
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 36 items
+
+kanban/tests/auth/test_setup_claim.py::test_case_1_positive_full_lifecycle PASSED [  2%]
+kanban/tests/auth/test_setup_claim.py::test_case_2_positive_passkey_branch PASSED [  5%]
+kanban/tests/auth/test_setup_claim.py::test_case_3_single_use_replay PASSED [  8%]
+kanban/tests/auth/test_setup_claim.py::test_case_4_concurrency_race PASSED [ 11%]
+kanban/tests/auth/test_setup_claim.py::test_case_5_ttl_expiry PASSED     [ 13%]
+kanban/tests/auth/test_setup_claim.py::test_case_6_restart_rotation_and_post_init_silence PASSED [ 16%]
+kanban/tests/auth/test_setup_claim.py::test_case_7_at_rest_hashing_and_db_boundary PASSED [ 19%]
+kanban/tests/auth/test_setup_claim.py::test_case_8_rate_limit_and_enumeration PASSED [ 22%]
+kanban/tests/auth/test_setup_claim.py::test_case_9_boundary_and_secret_hygiene PASSED [ 25%]
+kanban/tests/auth/test_setup_claim.py::test_setup_validation_edge_cases PASSED [ 27%]
+kanban/tests/auth/test_setup_claim.py::test_setup_service_dependency_error PASSED [ 30%]
+kanban/tests/auth/test_setup_claim.py::test_mint_token_defaults_coverage PASSED [ 33%]
+kanban/tests/auth/test_setup_claim.py::test_browser_setup_wizard_and_login_flow_over_plain_http PASSED [ 36%]
+kanban/tests/services/test_burndown.py::test_burndown_date_order_and_range_too_long PASSED [ 38%]
+kanban/tests/services/test_burndown.py::test_burndown_seeded_activity_progression PASSED [ 41%]
+kanban/tests/services/test_burndown.py::test_burndown_empty_cycle_and_fallbacks PASSED [ 44%]
+kanban/tests/services/test_burndown.py::test_burndown_rls_isolation PASSED [ 47%]
+kanban/tests/services/test_burndown.py::test_evaluate_issue_at_cutoff_edge_cases PASSED [ 50%]
+kanban/tests/api/test_activity_feed.py::test_case_1_positive_4_tab_filtering_and_counts PASSED [ 52%]
+kanban/tests/api/test_activity_feed.py::test_case_2_deleted_comment_and_redaction_security PASSED [ 55%]
+kanban/tests/api/test_activity_feed.py::test_case_3_project_scoped_rls_filtering PASSED [ 58%]
+kanban/tests/api/test_activity_feed.py::test_case_4_hash_chain_exposure PASSED [ 61%]
+kanban/tests/api/test_activity_feed.py::test_case_5_boundary_and_pagination PASSED [ 63%]
+kanban/tests/api/test_activity_feed.py::test_case_6_edge_cases_and_branch_coverage PASSED [ 66%]
+kanban/tests/security/test_audit_crypto_shred.py::test_case_1_two_stage_crypto_shred_by_activity_id PASSED [ 69%]
+kanban/tests/security/test_audit_crypto_shred.py::test_case_2_object_level_crypto_shred PASSED [ 72%]
+kanban/tests/security/test_audit_crypto_shred.py::test_case_3_negative_security_rejections PASSED [ 75%]
+kanban/tests/security/test_audit_crypto_shred.py::test_case_4_permanent_purge_cascades_key_shredding PASSED [ 77%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_7_layer_3_privilege_wall_kanban_app PASSED [ 80%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_9_cli_negative_validations PASSED [ 83%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_8_cli_positive_emergency_unlock_and_hash_chain PASSED [ 86%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_end_to_end_subcommand_dispatch PASSED [ 88%]
+kanban/tests/cli/test_emergency_unlock.py::test_get_admin_dsn_resolution PASSED [ 91%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_workspace_resolution_paths PASSED [ 94%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_permission_and_general_error_handling PASSED [ 97%]
+kanban/tests/cli/test_emergency_unlock.py::test_handle_emergency_unlock_outside_event_loop PASSED [100%]
+
+============================= 36 passed in 18.63s ==============================
