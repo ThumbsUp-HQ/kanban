@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import uuid
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
 
 AAL2_MIN_LEVEL: Final[int] = 2
 SHA256_BYTE_LEN: Final[int] = 32
+_WASM_MAGIC_HEADER: Final[bytes] = b"\x00asm\x01\x00\x00\x00"
 
 
 def is_tier_b_available(
@@ -154,6 +157,57 @@ def _check_surrogates_or_422(value: object, *, field: str) -> None:
             detail="UTF-16 lone surrogate characters are forbidden",
             field=field,
         ) from exc
+
+
+def validate_script_source_safety(
+    script_source: str,
+    *,
+    tier: str | None = "wasm",
+    field: str = "script_source",
+) -> None:
+    r"""Enforce unconditional surrogate rejection and tier-aware secret push protection.
+
+    Non-Wasm tiers (e.g. ``nsjail``, editable) are always scanned as raw text.
+    Wasm tier only treats ``script_source`` as base64 Wasm binary when non-comment
+    lines decode strictly as base64 starting with the 8-byte Wasm v1 magic header
+    ``\x00asm\x01\x00\x00\x00``; comment lines and UTF-8-decodable sections of
+    valid Wasm binaries are still scanned for embedded secrets.
+    """
+    _check_surrogates_or_422(script_source, field=field)
+    if tier != "wasm":
+        enforce_secret_push_protection(script_source, field=field)
+        return
+
+    comment_lines: list[str] = []
+    code_lines: list[str] = []
+    for line in script_source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("//", "#")):
+            comment_lines.append(line)
+        else:
+            code_lines.append(line)
+
+    if comment_lines:
+        enforce_secret_push_protection("\n".join(comment_lines), field=field)
+
+    clean_code = "\n".join(code_lines).strip()
+    if not clean_code:
+        return
+
+    raw_wasm: bytes | None = None
+    try:
+        decoded = base64.b64decode(clean_code, validate=True)
+    except (binascii.Error, ValueError):
+        decoded = b""
+    if decoded.startswith(_WASM_MAGIC_HEADER):
+        raw_wasm = decoded
+
+    if raw_wasm is not None:
+        decoded_text = raw_wasm.decode("utf-8", errors="replace")
+        enforce_secret_push_protection(decoded_text, field=field)
+        return
+
+    enforce_secret_push_protection(script_source, field=field)
 
 
 class CustomFieldDefinitionService:
@@ -409,9 +463,13 @@ class CustomFieldDefinitionService:
         _check_surrogates_or_422(payload.name, field="name")
         if payload.name:
             enforce_secret_push_protection(payload.name, field="name")
-        if payload.script_source and not payload.script_source.startswith("AGFzbQ"):
-            _check_surrogates_or_422(payload.script_source, field="script_source")
-            enforce_secret_push_protection(payload.script_source, field="script_source")
+        if payload.script_source is not None:
+            eff_create_tier = None if payload.field_kind == "editable" else (payload.tier or "wasm")
+            validate_script_source_safety(
+                payload.script_source,
+                tier=eff_create_tier,
+                field="script_source",
+            )
 
         existing = (
             await session.execute(
@@ -581,6 +639,33 @@ class CustomFieldDefinitionService:
 
         return spec_changed
 
+    @staticmethod
+    def _validate_update_format_metadata(
+        row: CustomFieldDefinition,
+        payload: CustomFieldUpdateRequest,
+    ) -> None:
+        if payload.output_format is None and payload.output_format_metadata is None:
+            return
+        fmt = payload.output_format if payload.output_format is not None else row.output_format
+        meta = (
+            payload.output_format_metadata
+            if payload.output_format_metadata is not None
+            else row.output_format_metadata
+        )
+        _check_surrogates_or_422(meta, field="output_format_metadata")
+        try:
+            if row.field_kind == "editable":
+                parse_editable_format_metadata(fmt, meta)
+            else:
+                parse_output_format_metadata(fmt, meta)
+        except Exception as exc:
+            raise ProblemException(
+                code="OUTPUT_FORMAT_INVALID",
+                status=422,
+                title="Output Format Invalid",
+                detail=str(exc),
+            ) from exc
+
     @classmethod
     async def update_definition(  # noqa: PLR0913
         cls,
@@ -603,37 +688,30 @@ class CustomFieldDefinitionService:
         project = await get_project_or_404(session, caller, project_ref)
         await cls.require_admin_and_aal2(session, caller, project)
 
-        if payload.name:
+        if payload.name is not None:
             _check_surrogates_or_422(payload.name, field="name")
-            enforce_secret_push_protection(payload.name, field="name")
-        if payload.script_source and not payload.script_source.startswith("AGFzbQ"):
+            if payload.name:
+                enforce_secret_push_protection(payload.name, field="name")
+        if payload.script_source is not None:
             _check_surrogates_or_422(payload.script_source, field="script_source")
-            enforce_secret_push_protection(payload.script_source, field="script_source")
 
         row = await cls._find_definition(session, caller.workspace_id, project.id, field_id)
         if row is None:
             not_found()
 
-        if payload.output_format is not None or payload.output_format_metadata is not None:
-            fmt = payload.output_format if payload.output_format is not None else row.output_format
-            meta = (
-                payload.output_format_metadata
-                if payload.output_format_metadata is not None
-                else row.output_format_metadata
+        if payload.script_source:
+            eff_update_tier = (
+                None
+                if row.field_kind == "editable"
+                else (payload.tier if payload.tier is not None else row.tier)
             )
-            _check_surrogates_or_422(meta, field="output_format_metadata")
-            try:
-                if row.field_kind == "editable":
-                    parse_editable_format_metadata(fmt, meta)
-                else:
-                    parse_output_format_metadata(fmt, meta)
-            except Exception as exc:
-                raise ProblemException(
-                    code="OUTPUT_FORMAT_INVALID",
-                    status=422,
-                    title="Output Format Invalid",
-                    detail=str(exc),
-                ) from exc
+            validate_script_source_safety(
+                payload.script_source,
+                tier=eff_update_tier,
+                field="script_source",
+            )
+
+        cls._validate_update_format_metadata(row, payload)
 
         spec_changed = cls._apply_patch(row, payload)
         if spec_changed:

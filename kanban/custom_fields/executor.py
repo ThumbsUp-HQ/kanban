@@ -44,6 +44,7 @@ from kanban.custom_fields.output_formats import (
     parse_output_format_metadata,
     validate_field_output_value,
 )
+from kanban.custom_fields.service import validate_script_source_safety
 from kanban.custom_fields.values_service import serialize_editable_value_item
 from kanban.sandbox.wasm_runner import (
     TierAWasmRunner,
@@ -791,7 +792,7 @@ class CustomFieldExecutor:
                     definition.workspace_id,
                     sha256=definition.wasm_module_sha256,
                     source=source,
-                    allow_raw_bytecode=(definition.wasm_module_sha256 is None),
+                    allow_raw_bytecode=False,
                 )
                 try:
                     run_res = await self._tier_a.run(wasm_bytes, input_bytes)
@@ -1111,8 +1112,12 @@ class CustomFieldExecutor:
         """Test execute draft definition against chosen issue without persistence."""
         start_time = time.perf_counter()
         await _enforce_test_execute_aal2(session, caller)
-        if body.script_source and not body.script_source.startswith("AGFzbQ"):
-            enforce_secret_push_protection(body.script_source, field="script_source")
+        if body.script_source is not None:
+            validate_script_source_safety(
+                body.script_source,
+                tier=str(body.tier),
+                field="script_source",
+            )
         _scan_value_for_secrets(body.output_format_metadata)
 
         issue = await resolve_issue_ref(session, caller, body.issue_key)
@@ -1178,6 +1183,7 @@ class CustomFieldExecutor:
                         caller.workspace_id,
                         sha256=body.wasm_module_sha256,
                         source=body.script_source,
+                        allow_raw_bytecode=False,
                     )
                     run_res = await self._tier_a.run(wasm_bytes, input_bytes)
                     output_bytes = run_res.output_bytes
