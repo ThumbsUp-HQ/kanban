@@ -228,13 +228,23 @@ def test_case_2_tmp_pg_bin_fallback_never_resolved_or_executed(
         assert "pg_bin" not in resolved_dump
         assert "pg_bin" not in resolved_restore
 
-        with pytest.raises(BackupError, match="pg_dump executable not found"):
-            _execute_pg_dump(resolved_dump, "postgresql://localhost/db", tmp_path / "out.pgdump")
+        def _raise_missing_canonical(cmd: list[str], *_args: object, **_kwargs: object) -> object:
+            assert cmd[0] in (CANONICAL_PG_DUMP_PATH, CANONICAL_PG_RESTORE_PATH)
+            raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-        with pytest.raises(RestoreError, match="pg_restore executable not found"):
-            _execute_pg_restore(
-                resolved_restore, "postgresql://localhost/db", tmp_path / "out.pgdump"
-            )
+        with patch(
+            "kanban.ops.backup_service.subprocess.run",
+            side_effect=_raise_missing_canonical,
+        ):
+            with pytest.raises(BackupError, match="pg_dump executable not found"):
+                _execute_pg_dump(
+                    resolved_dump, "postgresql://localhost/db", tmp_path / "out.pgdump"
+                )
+
+            with pytest.raises(RestoreError, match="pg_restore executable not found"):
+                _execute_pg_restore(
+                    resolved_restore, "postgresql://localhost/db", tmp_path / "out.pgdump"
+                )
 
     assert not canary_marker.exists()
 

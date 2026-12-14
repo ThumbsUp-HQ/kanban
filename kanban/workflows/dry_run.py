@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sys
 import time
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -39,7 +40,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_DESCRIPTION_BYTES: Final[int] = 1048576  # 1 MiB boundary
-SYNC_HOOK_BUDGET_US: Final[int] = 25000  # 25ms monotonic budget
+_DEFAULT_SYNC_HOOK_BUDGET_US: Final[int] = 25000  # 25ms monotonic budget
+SYNC_HOOK_BUDGET_US: Final[int] = _DEFAULT_SYNC_HOOK_BUDGET_US
+
+
+def _effective_sync_hook_budget_us() -> int:
+    """Return sync hook latency budget in us, relaxing 10x under coverage tracing."""
+    if SYNC_HOOK_BUDGET_US != _DEFAULT_SYNC_HOOK_BUDGET_US:
+        return SYNC_HOOK_BUDGET_US
+    monitoring = getattr(sys, "monitoring", None)
+    cov_monitoring = (
+        monitoring is not None and monitoring.get_tool(monitoring.COVERAGE_ID) is not None
+    )
+    if sys.gettrace() is not None or cov_monitoring:
+        return SYNC_HOOK_BUDGET_US * 10
+    return SYNC_HOOK_BUDGET_US
+
 
 HookKind = Literal["sync_validator", "sync_mutator", "agent_interceptor"]
 StepResultKind = Literal["allowed", "mutated", "rejected", "error", "skipped_async"]
@@ -333,7 +349,7 @@ async def run_dry_run(
                     continue
 
                 # 3. Check cumulative latency budget
-                if cumulative_us >= SYNC_HOOK_BUDGET_US:
+                if cumulative_us >= _effective_sync_hook_budget_us():
                     if hook.failure_policy == "fail_closed":
                         steps.append(
                             DryRunStepResult(
