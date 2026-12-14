@@ -1,7 +1,9 @@
 9d840beea48c4b4ae69c6e991c8a4706bfb070f061fdfad26b31b0474c9754ce  kanban/auth/setup.py
 6018a4f5e1037ff74d0c8b9ede2f01e99942e36b1c7652c3234bc5629f8b7993  kanban/tests/api/test_sec_auth_014.py
-684c3edbbab3e35cd5edbba85362e3d868a1ef8f5b3bcbb0c4f58eda60c2afc6  docs/qa/KAN-774/unit-test-results.txt
+cf26ed00bded758538796f44ff6deac7ce83d124d1ecde417f380f2e11f5dab9  docs/qa/KAN-774/api-specialist-review.md
 c6e9989e02b2a3c25ea23279f5d4c23ccf759349716bc8b1eed46e4b8e8cee4a  docs/qa/KAN-774/build-check.txt
 d66f2bade9c168b903c2d2425f18a444b43d504326f91907febc132877eca482  docs/qa/KAN-774/contract-sample.json
-5cbdb2783b531a3f60180f68dee55f998d6aecb3eb408c91ba56bd4089eb2557  docs/qa/KAN-774/message-to-reality-checker.md
 bc1ab8b49ebc784e1adbaa57d08af5765c9e146c731b1db89990ee74b35e9e46  docs/qa/KAN-774/git-diff.patch
+5cbdb2783b531a3f60180f68dee55f998d6aecb3eb408c91ba56bd4089eb2557  docs/qa/KAN-774/message-to-reality-checker.md
+8b6ff117016d76e8a47dcef8f091275d0ad02e009181d02c93bc490ea5765bcf  docs/qa/KAN-774/ui-specialist-review.md
+684c3edbbab3e35cd5edbba85362e3d868a1ef8f5b3bcbb0c4f58eda60c2afc6  docs/qa/KAN-774/unit-test-results.txt
