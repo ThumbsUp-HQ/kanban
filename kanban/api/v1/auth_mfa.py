@@ -692,6 +692,7 @@ async def verify_mfa(
         aal_level=cast("Literal[1, 2]", principal.aal_level),
     )
 
+    elevated: IssuedSession | None = None
     async with session_factory.session(rls_ctx) as session:
         success, remaining = await _execute_verification(
             session,
@@ -710,21 +711,20 @@ async def verify_mfa(
             remaining_count=remaining,
         )
 
-        if not success:
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="Invalid MFA Code",
-                detail="The provided code is invalid, expired, or already used.",
-            )
-
-        elevated = None
-        if principal.session_id is not None:
+        if success and principal.session_id is not None:
             elevated = await session_service.elevate_aal(
                 session,
                 old_session_id=principal.session_id,
                 new_aal=AAL2_ELEVATED_LEVEL,
             )
+
+    if not success:
+        raise ProblemException(
+            code="MFA_INVALID",
+            status=401,
+            title="Invalid MFA Code",
+            detail="The provided code is invalid, expired, or already used.",
+        )
 
     return _build_elevated_response(elevated, principal.session_id, request=request)
 
