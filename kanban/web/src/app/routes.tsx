@@ -58,6 +58,7 @@ import {
   type RouteObject,
 } from 'react-router';
 import { AppShell } from './AppShell';
+import { RealtimeProvider } from '../realtime';
 import {
   formatDocumentTitle,
   stripLeadingThumb,
@@ -2273,29 +2274,31 @@ export function ProjectRouteContainer(): JSX.Element {
         isProjectAdmin,
       }}
     >
-      <AppShell
-        projectKey={resolvedKey}
-        projectId={projectData?.id}
-        projectName={projectName}
-        projectIconType={projectData?.icon_type}
-        projectIconEmoji={projectData?.icon_emoji}
-        projectIconUrl={projectData?.icon_url}
-        activeProjectWorkspace={
-          projectData && !projectData.isNotFound
-            ? {
-                workspace_id: projectData.workspace_id,
-                workspace_name: projectData.workspace_name,
-                workspace_slug: projectData.workspace_slug,
-                workspace_icon_type: projectData.workspace_icon_type,
-                workspace_icon_emoji: projectData.workspace_icon_emoji,
-                workspace_icon_url: projectData.workspace_icon_url,
-              }
-            : null
-        }
-        modulesEnabled={modulesEnabled}
-        effectiveFeatures={effectiveFeatures}
-        accessManifest={projectData?.access_manifest}
-      />
+      <RealtimeProvider>
+        <AppShell
+          projectKey={resolvedKey}
+          projectId={projectData?.id}
+          projectName={projectName}
+          projectIconType={projectData?.icon_type}
+          projectIconEmoji={projectData?.icon_emoji}
+          projectIconUrl={projectData?.icon_url}
+          activeProjectWorkspace={
+            projectData && !projectData.isNotFound
+              ? {
+                  workspace_id: projectData.workspace_id,
+                  workspace_name: projectData.workspace_name,
+                  workspace_slug: projectData.workspace_slug,
+                  workspace_icon_type: projectData.workspace_icon_type,
+                  workspace_icon_emoji: projectData.workspace_icon_emoji,
+                  workspace_icon_url: projectData.workspace_icon_url,
+                }
+              : null
+          }
+          modulesEnabled={modulesEnabled}
+          effectiveFeatures={effectiveFeatures}
+          accessManifest={projectData?.access_manifest}
+        />
+      </RealtimeProvider>
     </ProjectRouteContext.Provider>
   );
 }
@@ -2484,7 +2487,11 @@ export function DeviceActivationRouteGuard({
 }
 
 export function RootShellLayout(): JSX.Element {
-  return <AppShell projectKey={undefined} projectId={undefined} />;
+  return (
+    <RealtimeProvider>
+      <AppShell projectKey={undefined} projectId={undefined} />
+    </RealtimeProvider>
+  );
 }
 
 export function ProjectSettingsTabRedirect({ tab }: { tab: string }): JSX.Element {

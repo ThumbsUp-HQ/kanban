@@ -92,7 +92,10 @@ describe('RealtimeClient', () => {
     FakeEventSource.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
     vi.stubGlobal('EventSource', FakeEventSource);
-    client = new RealtimeClient({ random: () => 0.5 });
+    client = new RealtimeClient({
+      random: () => 0.5,
+      session: { authenticated: true, mfa_pending: false },
+    });
     events = [];
   });
 
@@ -552,7 +555,7 @@ describe('bindQueryInvalidation', () => {
   });
 
   it('does not trigger onWsFailure when socket closes while state is closed', () => {
-    const client = new RealtimeClient();
+    const client = new RealtimeClient({ session: { authenticated: true, mfa_pending: false } });
     client.connect();
     const ws = (client as unknown as { ws: WebSocket | null }).ws;
     client.close();
@@ -604,7 +607,7 @@ describe('bindQueryInvalidation', () => {
     });
 
     it('immediately closes on WS close code 4401 or 4403 without retrying or falling back to SSE', () => {
-      const client = new RealtimeClient();
+      const client = new RealtimeClient({ session: { authenticated: true, mfa_pending: false } });
       client.connect();
       const ws = (client as unknown as { ws: FakeWebSocket | null }).ws;
       expect(ws).not.toBeNull();

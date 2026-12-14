@@ -136,7 +136,11 @@ export class RealtimeClient {
     }
   }
 
-  setSession(session: RealtimeSessionState | null): void {
+  setSession(
+    session: RealtimeSessionState | null,
+    options: { autoConnect?: boolean } = {},
+  ): void {
+    const shouldAutoConnect = options.autoConnect ?? true;
     const prevAllowed = this.isSessionAllowed();
     const prevWs = this.session?.workspace_id;
     this.session = session;
@@ -149,12 +153,16 @@ export class RealtimeClient {
     }
 
     if (!prevAllowed && nextAllowed) {
-      this.connect();
+      if (shouldAutoConnect && this.state === 'closed') {
+        this.connect();
+      }
       return;
     }
 
     if (prevWs !== undefined && nextWs !== undefined && prevWs !== nextWs && nextAllowed) {
-      this.reconnect();
+      if (shouldAutoConnect || this.state !== 'closed') {
+        this.reconnect();
+      }
     }
   }
 
@@ -168,10 +176,11 @@ export class RealtimeClient {
   }
 
   isSessionAllowed(): boolean {
-    if (this.session === null) {
-      return true;
-    }
-    return this.session.authenticated === true && this.session.mfa_pending !== true;
+    return (
+      this.session !== null &&
+      this.session.authenticated === true &&
+      this.session.mfa_pending !== true
+    );
   }
 
   onStateChange(cb: StateChangeHandler): () => void {

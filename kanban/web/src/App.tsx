@@ -8,7 +8,6 @@ import { RealtimeStory } from './dev/RealtimeStory';
 import { createAppRouter, IssuesWorkspaceRoute } from './app/routes';
 import { FIXTURE_12_ISSUES } from './features/views/fixtures';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { RealtimeProvider } from './realtime';
 import { ShellPanelsProvider } from './app/shellPanels';
 import { GlobalErrorBoundary } from './components/error/AppErrorModal';
 import { isStoryEnabled } from './config/storyMode';
@@ -61,11 +60,9 @@ function AppContent(): JSX.Element {
       );
       return (
         <QueryClientProvider client={appQueryClient}>
-          <RealtimeProvider>
-            <ShellPanelsProvider>
-              <RouterProvider router={router} />
-            </ShellPanelsProvider>
-          </RealtimeProvider>
+          <ShellPanelsProvider>
+            <RouterProvider router={router} />
+          </ShellPanelsProvider>
         </QueryClientProvider>
       );
     }
@@ -88,11 +85,9 @@ function AppContent(): JSX.Element {
   return (
     <div data-testid="app-root">
       <QueryClientProvider client={appQueryClient}>
-        <RealtimeProvider>
-          <ShellPanelsProvider>
-            <RouterProvider router={router} />
-          </ShellPanelsProvider>
-        </RealtimeProvider>
+        <ShellPanelsProvider>
+          <RouterProvider router={router} />
+        </ShellPanelsProvider>
       </QueryClientProvider>
     </div>
   );
