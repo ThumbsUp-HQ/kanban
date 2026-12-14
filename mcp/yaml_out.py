@@ -28,6 +28,23 @@ _SECRET_KEY_NAMES: Final[frozenset[str]] = frozenset(
         "api_key",
         "wrapped_api_key",
         "api_key_nonce",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "token",
+        "auth_token",
+        "bearer_token",
+        "session_token",
+        "password",
+        "signing_secret",
+        "webhook_secret",
+        "private_key",
+        "secret_key",
+        "authorization",
+        "x-api-key",
+        "x-kb-subject-token",
+        "credential",
+        "passphrase",
     }
 )
 

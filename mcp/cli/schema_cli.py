@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-# ruff: noqa: T201, C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR2004, E501, BLE001, PTH123, PTH110, PTH111, PLC0415, TC001, ANN401, SLF001, PERF401, PIE810, RUF005
+# ruff: noqa: T201, C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR2004, E501, BLE001, PTH123, PTH110, PTH111, PLC0415, TC001, ANN401, SLF001, PERF401, RUF005
 """Schema-driven subcommand generator and 1:1 MCP tool parity engine for kanban-cli (KAN-48)."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from mcp.registry import Surface, ToolRegistry, ToolSpec
 from mcp.surfaces.admin import build_admin_registry
 from mcp.surfaces.agent import create_agent_registry
 from mcp.surfaces.docs import build_docs_registry
-from mcp.yaml_out import dump_yaml
+from mcp.yaml_out import dump_yaml, redact_secrets
 
 __all__ = [
     "build_admin_cli_parser",
@@ -45,12 +45,26 @@ _SURROGATE_MAX: Final[int] = 0xDFFF
 
 _PROSE_FIELD_NAMES: Final[frozenset[str]] = frozenset(
     {
+        "description",
         "description_markdown",
+        "plan_markdown",
         "comment_markdown",
-        "body_markdown",
-        "content",
-        "script_source",
         "summary_markdown",
+        "content",
+        "body",
+        "body_markdown",
+        "workpad",
+        "script_source",
+        "system_instructions_md",
+    }
+)
+
+_AT_FILE_ARRAY_FIELD_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "labels",
+        "labels_add",
+        "labels_remove",
+        "children",
     }
 )
 
@@ -92,10 +106,12 @@ def _read_file_or_stdin(file_path: str) -> str:
     return content
 
 
-def _parse_structured_value(raw: str) -> Any:
+def _parse_structured_value(raw: str, *, allow_at_file: bool = True) -> Any:
     """Parse object/array argument from JSON/YAML string, @path, or @-."""
     assert_no_surrogates(raw)
     if raw.startswith("@"):
+        if not allow_at_file:
+            return raw
         path_spec = raw[1:]
         text_content = _read_file_or_stdin(path_spec)
         try:
@@ -483,11 +499,16 @@ def _normalize_parsed_arguments(
 
         # Handle array parsing
         if prop_type == "array":
+            allow_at_file = (
+                prop_name in _STRUCTURED_FIELD_NAMES or prop_name in _AT_FILE_ARRAY_FIELD_NAMES
+            )
             items: list[Any] = []
             if isinstance(val, list):
                 for item in val:
-                    if isinstance(item, str) and (item.startswith("[") or item.startswith("@")):
-                        parsed_item = _parse_structured_value(item)
+                    if isinstance(item, str) and (
+                        item.startswith("[") or (allow_at_file and item.startswith("@"))
+                    ):
+                        parsed_item = _parse_structured_value(item, allow_at_file=allow_at_file)
                         if isinstance(parsed_item, list):
                             items.extend(parsed_item)
                         else:
@@ -497,7 +518,7 @@ def _normalize_parsed_arguments(
                     else:
                         items.append(item)
             elif isinstance(val, str):
-                parsed_val = _parse_structured_value(val)
+                parsed_val = _parse_structured_value(val, allow_at_file=allow_at_file)
                 if isinstance(parsed_val, list):
                     items.extend(parsed_val)
                 else:
@@ -511,16 +532,16 @@ def _normalize_parsed_arguments(
         # Handle structured object parsing
         if prop_type == "object" or prop_name in _STRUCTURED_FIELD_NAMES:
             if isinstance(val, str):
-                arguments[prop_name] = _parse_structured_value(val)
+                arguments[prop_name] = _parse_structured_value(val, allow_at_file=True)
             else:
                 arguments[prop_name] = val
             continue
 
-        # Handle string validation and stdin
+        # Handle string validation and stdin (restrict @path and '-' reads strictly to prose fields)
         if isinstance(val, str):
             if val == "-" and prop_name in _PROSE_FIELD_NAMES:
                 val = _read_file_or_stdin("-")
-            elif val.startswith("@"):
+            elif val.startswith("@") and prop_name in _PROSE_FIELD_NAMES:
                 val = _read_file_or_stdin(val[1:])
             else:
                 assert_no_surrogates(val)
@@ -915,11 +936,11 @@ async def execute_tool_action(
         res["items"] = filtered_items
         res["total"] = len(filtered_items)
 
-    # 5. Output rendering
+    # 5. Output rendering (always redact secrets before --json / --jsonl / YAML / str)
     if jsonl_mode:
         if isinstance(res, dict) and "items" in res:
             for item in res["items"]:
-                print(json.dumps(item))
+                print(json.dumps(redact_secrets(item)))
             # Stream remaining pages if cursor exists
             cursor = res.get("next_cursor")
             while cursor:
@@ -937,19 +958,19 @@ async def execute_tool_action(
                     reset_current_mcp_context(ctx_t)
                 if isinstance(next_res, dict) and "items" in next_res:
                     for item in next_res["items"]:
-                        print(json.dumps(item))
+                        print(json.dumps(redact_secrets(item)))
                     cursor = next_res.get("next_cursor")
                 else:
                     break
         elif isinstance(res, list):
             for item in res:
-                print(json.dumps(item))
+                print(json.dumps(redact_secrets(item)))
         else:
-            print(json.dumps(res))
+            print(json.dumps(redact_secrets(res)))
     elif json_mode:
-        print(json.dumps(res, indent=2))
+        print(json.dumps(redact_secrets(res), indent=2))
     elif isinstance(res, str):
-        print(res)
+        print(redact_secrets(res))
     elif isinstance(res, (dict, list)):
         print(dump_yaml(res))
     else:
@@ -1041,14 +1062,18 @@ async def parse_and_execute_cli(
             cli_project=getattr(parsed_ns, "project", None),
             cli_token=getattr(parsed_ns, "token", None),
         )
-        if auth_cmd == "login":
-            return auth_login(
-                url=cfg.url,
-                device=bool(getattr(parsed_ns, "device", False)),
-                token=getattr(parsed_ns, "token", None),
-            )
-        if auth_cmd == "status":
-            return auth_status(cfg)
+        try:
+            if auth_cmd == "login":
+                return auth_login(
+                    url=cfg.url,
+                    device=bool(getattr(parsed_ns, "device", False)),
+                    token=getattr(parsed_ns, "token", None),
+                )
+            if auth_cmd == "status":
+                return auth_status(cfg)
+        except ValueError as exc:
+            print(f"Security error: {exc}", file=sys.stderr)
+            return 2
         if auth_cmd == "logout":
             return auth_logout()
         print("Error: Missing auth subcommand (login, status, logout)", file=sys.stderr)
