@@ -1,0 +1,86 @@
+{
+  "ticket": "KAN-801",
+  "requirement_id": "SEC-RLTIME-011",
+  "cwe": "CWE-200",
+  "title": "Workspace-Wide Outbox Sequence Oracle and Cross-Project Replay Resync DoS",
+  "authorized_happy_path": {
+    "single_project_cursor_replay": {
+      "principal_scope": "project:proj_a (no access to proj_b)",
+      "subscribed_channels": [
+        "project:proj_a"
+      ],
+      "last_event_id": "10",
+      "outbox_state": {
+        "proj_a_events": [
+          611
+        ],
+        "proj_b_restricted_burst": "11..610 (600 events)"
+      },
+      "replay_result": {
+        "resync_required": false,
+        "latest_event_id": "611",
+        "events": [
+          {
+            "event_id": "611",
+            "channel": "project:proj_a",
+            "topic": "issue.updated",
+            "project_id": "proj_a",
+            "type": "event"
+          }
+        ]
+      }
+    },
+    "legitimate_authorized_overflow": {
+      "last_event_id": "100",
+      "proj_a_authorized_missed_count": 501,
+      "replay_result": {
+        "resync_required": true,
+        "latest_event_id": "601",
+        "events": []
+      }
+    }
+  },
+  "rejected_oracle_and_resync_dos": {
+    "quiet_project_during_foreign_600_event_burst": {
+      "principal_scope": "project:proj_a (no access to proj_b)",
+      "subscribed_channels": [
+        "project:proj_a"
+      ],
+      "last_event_id": "10",
+      "outbox_state": {
+        "proj_a_events_after_cursor": [],
+        "proj_b_restricted_burst": "11..610 (600 events)"
+      },
+      "replay_result": {
+        "resync_required": false,
+        "latest_event_id": "10",
+        "events": []
+      }
+    },
+    "zero_cursor_with_foreign_burst": {
+      "last_event_id": "0",
+      "outbox_state": {
+        "proj_a_latest_seq": 10,
+        "proj_b_restricted_burst": "11..610 (600 events)"
+      },
+      "replay_result": {
+        "resync_required": true,
+        "latest_event_id": "10",
+        "events": []
+      }
+    },
+    "workspace_channel_subscription_with_foreign_burst": {
+      "subscribed_channels": [
+        "workspace:ws_id"
+      ],
+      "last_event_id": "10",
+      "rls_filtering": "authorize_principal_objects filters out all proj_b events before counting or advancing latest_event_id",
+      "replay_result": {
+        "resync_required": false,
+        "latest_event_id": "10",
+        "events": []
+      }
+    }
+  },
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}
