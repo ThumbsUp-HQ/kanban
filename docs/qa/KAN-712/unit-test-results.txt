@@ -1,49 +1,182 @@
-=== Command 1: SEC-PERIM-010 + Storage/URL Contracts + Coverage ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_52_restore_agency_agents_reality_checker -> p6_53_harden_migration_governance_invariants, Re-assert FORCE RLS and grants on p6_09 SCM/webhook tables without transaction breaks.
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 37 items
+collecting ... collected 49 items
 
 kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_happy_path_kb_session_hmac_key_b64_and_rate_limited PASSED [  2%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[closed] PASSED [  5%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[open] PASSED [  8%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY_B64] PASSED [ 10%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KANBAN_SESSION_HMAC_KEY] PASSED [ 13%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY] PASSED [ 16%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY_B64] PASSED [ 18%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KANBAN_SESSION_HMAC_KEY] PASSED [ 21%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY] PASSED [ 24%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY_B64] PASSED [ 27%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KANBAN_SESSION_HMAC_KEY] PASSED [ 29%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY] PASSED [ 32%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY_B64] PASSED [ 35%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KANBAN_SESSION_HMAC_KEY] PASSED [ 37%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY] PASSED [ 40%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY_B64] PASSED [ 43%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KANBAN_SESSION_HMAC_KEY] PASSED [ 45%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY] PASSED [ 48%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_pytest_fallback_never_uses_all_zero_key PASSED [ 51%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_invalid_explicit_key_corrupt_keyring_and_surrogate_fail_closed PASSED [ 54%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_multipart_delimiter_collision_impossible PASSED [ 56%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_env_keyring_and_app_state_parity PASSED [ 59%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_standalone_vs_production_limiter_mode_parity PASSED [ 62%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_concurrent_enforcement_and_fail_closed_boundary PASSED [ 64%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_key_length_and_arity_boundaries PASSED [ 67%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_app_state_async_key_func_and_backend_fail_modes PASSED [ 70%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 72%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 75%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 78%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 81%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 83%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 86%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 89%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 91%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 94%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 97%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[closed] PASSED [  4%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[open] PASSED [  6%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY_B64] PASSED [  8%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KANBAN_SESSION_HMAC_KEY] PASSED [ 10%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY] PASSED [ 12%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY_B64] PASSED [ 14%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KANBAN_SESSION_HMAC_KEY] PASSED [ 16%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY] PASSED [ 18%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY_B64] PASSED [ 20%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KANBAN_SESSION_HMAC_KEY] PASSED [ 22%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY] PASSED [ 24%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY_B64] PASSED [ 26%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KANBAN_SESSION_HMAC_KEY] PASSED [ 28%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY] PASSED [ 30%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY_B64] PASSED [ 32%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KANBAN_SESSION_HMAC_KEY] PASSED [ 34%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY] PASSED [ 36%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_pytest_fallback_never_uses_all_zero_key PASSED [ 38%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_invalid_explicit_key_corrupt_keyring_and_surrogate_fail_closed PASSED [ 40%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_multipart_delimiter_collision_impossible PASSED [ 42%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_env_keyring_and_app_state_parity PASSED [ 44%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_standalone_vs_production_limiter_mode_parity PASSED [ 46%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_concurrent_enforcement_and_fail_closed_boundary PASSED [ 48%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_key_length_and_arity_boundaries PASSED [ 51%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_app_state_async_key_func_and_backend_fail_modes PASSED [ 53%]
+kanban/tests/security/test_ratelimit_decorator.py::test_case_08_fail_mode_closed_and_open PASSED [ 55%]
+kanban/tests/security/test_ratelimit_decorator.py::test_case_09_decorator_deny_contract PASSED [ 57%]
+kanban/tests/security/test_ratelimit_decorator.py::test_case_11_policy_validation_boundaries PASSED [ 59%]
+kanban/tests/security/test_ratelimit_decorator.py::test_predefined_policy_constants PASSED [ 61%]
+kanban/tests/security/test_ratelimit_decorator.py::test_build_rate_limiter_factory PASSED [ 63%]
+kanban/tests/security/test_ratelimit_decorator.py::test_decorator_default_factory_construction PASSED [ 65%]
+kanban/tests/security/test_ratelimit_decorator.py::test_concrete_valkey_client_wired_from_url PASSED [ 67%]
+kanban/tests/security/test_ratelimit_decorator.py::test_make_key_resolution_branches PASSED [ 69%]
+kanban/tests/security/test_ratelimit_decorator.py::test_decorator_app_state_dependencies PASSED [ 71%]
+kanban/tests/security/test_ratelimit_decorator.py::test_async_key_func_support PASSED [ 73%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_01_pg_positive_sliding_window PASSED [ 75%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_03_credential_stuffing_prevention PASSED [ 77%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_06_privacy_pseudonymization PASSED [ 79%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_07_window_slide_overlap_weighting PASSED [ 81%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_10_pg_concurrency PASSED [ 83%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_reset_and_validation PASSED [ 85%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_constructor_and_engine_paths PASSED [ 87%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_rate_limiter_get_engine_resolution PASSED [ 89%]
+kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window PASSED [ 91%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_window_slide_overlap PASSED [ 93%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_reset_and_validation PASSED [ 95%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_timestamp_parameter_types PASSED [ 97%]
+kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey PASSED [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
@@ -51,479 +184,7 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 Name                                     Stmts   Miss Branch BrPart  Cover   Missing
 ------------------------------------------------------------------------------------
 kanban/security/ratelimit/base.py           72      0     22      0   100%
-kanban/security/ratelimit/decorator.py      93      0     38      2    98%   166->171, 168->171
+kanban/security/ratelimit/decorator.py      93      0     38      1    99%   166->171
 ------------------------------------------------------------------------------------
-TOTAL                                      165      0     60      2    99%
-============================= 37 passed in 12.65s ==============================
-
-=== Command 2: Full kanban/tests/security/ Suite (-W error) ===
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 400 items
-
-kanban/tests/security/test_access_manifest.py::test_case_5_positive_access_manifest PASSED [  0%]
-kanban/tests/security/test_access_manifest.py::test_case_6_anti_enumeration_redaction PASSED [  0%]
-kanban/tests/security/test_access_manifest.py::test_case_access_manifest_branches PASSED [  0%]
-kanban/tests/security/test_access_manifest.py::test_access_manifest_edge_cases PASSED [  1%]
-kanban/tests/security/test_admin_routes_protected.py::test_assert_admin_routes_protected_compliance PASSED [  1%]
-kanban/tests/security/test_admin_routes_protected.py::test_multi_source_and_export_routes_registered PASSED [  1%]
-kanban/tests/security/test_ai_provider_kek_enforcement.py::test_case_1_static_fallback_kek_eliminated PASSED [  1%]
-kanban/tests/security/test_ai_provider_kek_enforcement.py::test_case_2_seal_and_unwrap_fail_closed_without_kek PASSED [  2%]
-kanban/tests/security/test_ai_provider_kek_enforcement.py::test_case_3_injected_kek_provider_seals_and_unwraps_cleanly PASSED [  2%]
-kanban/tests/security/test_ai_provider_kek_enforcement.py::test_case_4_get_kek_provider_resolution_and_fail_closed PASSED [  2%]
-kanban/tests/security/test_ai_provider_kek_enforcement.py::test_case_5_probe_keyless_provider_under_kanban_app PASSED [  2%]
-kanban/tests/security/test_audit_crypto_shred.py::test_case_1_two_stage_crypto_shred_by_activity_id PASSED [  3%]
-kanban/tests/security/test_audit_crypto_shred.py::test_case_2_object_level_crypto_shred PASSED [  3%]
-kanban/tests/security/test_audit_crypto_shred.py::test_case_3_negative_security_rejections PASSED [  3%]
-kanban/tests/security/test_audit_crypto_shred.py::test_case_4_permanent_purge_cascades_key_shredding PASSED [  3%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_caddyfile_blocks_internal_routes_with_404 PASSED [  4%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_caddyfile_strips_spoofable_headers_on_public_listener PASSED [  4%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_caddyfile_dedicated_8444_runner_mtls_listener PASSED [  4%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_docker_compose_trusted_proxies_and_runner_mtls_port PASSED [  4%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_untrusted_peer_ignores_spoofed_headers PASSED [  5%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_trusted_peer_traverses_xff PASSED [  5%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_trusted_peer_uses_x_real_ip_when_xff_absent PASSED [  5%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_xff_takes_precedence_over_x_real_ip PASSED [  5%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_malformed_xff_falls_back_to_direct_peer PASSED [  6%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_malformed_x_real_ip_falls_back_to_direct_peer PASSED [  6%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_ipv4_mapped_ipv6_normalization PASSED [  6%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_ipv6_subnet_bucketing PASSED [  6%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_environment_variable_configuration PASSED [  7%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_edge_scopes PASSED [  7%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_typed_networks_and_empty_xff PASSED [  7%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_all_trusted_returns_leftmost PASSED [  7%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_resolve_client_ip_non_utf8_header_bytes PASSED [  8%]
-kanban/tests/security/test_caddy_and_trusted_proxies.py::test_headers_helpers_coverage PASSED [  8%]
-kanban/tests/security/test_client_ip.py::test_case_04_xff_spoof_and_trusted_traversal PASSED [  8%]
-kanban/tests/security/test_client_ip.py::test_case_05_ipv6_rotation_subnet_bucketing PASSED [  8%]
-kanban/tests/security/test_client_ip.py::test_ipv4_mapped_ipv6_normalization PASSED [  9%]
-kanban/tests/security/test_client_ip.py::test_env_var_trusted_proxies PASSED [  9%]
-kanban/tests/security/test_client_ip.py::test_empty_or_malformed_scope_handling PASSED [  9%]
-kanban/tests/security/test_client_ip.py::test_trusted_proxy_string_and_sequence_formats PASSED [  9%]
-kanban/tests/security/test_client_ip.py::test_env_var_with_invalid_entries_and_empty PASSED [ 10%]
-kanban/tests/security/test_client_ip.py::test_xff_edge_cases PASSED      [ 10%]
-kanban/tests/security/test_client_ip.py::test_format_ip_and_header_scanning PASSED [ 10%]
-kanban/tests/security/test_client_ip.py::test_kb_trusted_proxies_env_and_settings PASSED [ 10%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_1_boundary_model_immutability_and_defaults PASSED [ 11%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_1_from_introspection_mapping PASSED [ 11%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_1_session_resolver_attaches_boundary PASSED [ 11%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_cidr_allowlist_validation PASSED [ 11%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_workspace_allowlist_validation PASSED [ 12%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_2_rest_bearer_surface_restrictions PASSED [ 12%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_3_compute_effective_capabilities_matrix PASSED [ 12%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_3_evaluate_capabilities_and_require_capability PASSED [ 12%]
-kanban/tests/security/test_credential_boundary_rest.py::test_action_4_require_admin_aal2_headless_rejection PASSED [ 13%]
-kanban/tests/security/test_credential_boundary_rest.py::test_boundary_model_and_introspection_edge_cases PASSED [ 13%]
-kanban/tests/security/test_credential_boundary_rest.py::test_boundary_scoping_and_capabilities_edge_cases PASSED [ 13%]
-kanban/tests/security/test_envelope.py::test_01_positive_seal_and_open_round_trip PASSED [ 13%]
-kanban/tests/security/test_envelope.py::test_02_gcm_tag_tamper PASSED    [ 14%]
-kanban/tests/security/test_envelope.py::test_03_cut_and_paste_resistance PASSED [ 14%]
-kanban/tests/security/test_envelope.py::test_04_kid_downgrade_and_tampering PASSED [ 14%]
-kanban/tests/security/test_envelope.py::test_05_boundaries_and_limits PASSED [ 14%]
-kanban/tests/security/test_envelope.py::test_06_kek_rotation_via_rewrap_dek PASSED [ 15%]
-kanban/tests/security/test_envelope.py::test_10_logging_zero_leakage PASSED [ 15%]
-kanban/tests/security/test_envelope.py::test_static_kek_provider_validations PASSED [ 15%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_1_positive_mint_and_token_format PASSED [ 15%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_2_validation_and_db_checks PASSED [ 16%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_3_surface_isolation_and_revocation PASSED [ 16%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_4_triple_intersection_and_project_pin PASSED [ 16%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_5_internal_endpoints_and_mtls_boundary PASSED [ 16%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_6_concurrent_budget_exhaustion PASSED [ 17%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_7_edge_cases_and_branch_coverage PASSED [ 17%]
-kanban/tests/security/test_ephemeral_mcp_tokens.py::test_ephemeral_introspect_binds_unbound_session PASSED [ 17%]
-kanban/tests/security/test_flow_metrics_dos_bounds.py::test_case_1_simulate_monte_carlo_strict_bounds_validation PASSED [ 17%]
-kanban/tests/security/test_flow_metrics_dos_bounds.py::test_case_2_timeout_clamping_prevents_cpu_exhaustion PASSED [ 18%]
-kanban/tests/security/test_flow_metrics_dos_bounds.py::test_case_3_service_level_trials_bounds_validation PASSED [ 18%]
-kanban/tests/security/test_headers.py::test_security_headers_present_and_manifest_src PASSED [ 18%]
-kanban/tests/security/test_headers.py::test_hsts_behavior_production_vs_standalone PASSED [ 18%]
-kanban/tests/security/test_headers.py::test_inner_app_headers_replaced_never_duplicated PASSED [ 19%]
-kanban/tests/security/test_headers.py::test_standalone_cleartext_blocking_and_allowed_hosts PASSED [ 19%]
-kanban/tests/security/test_headers.py::test_non_http_scope_passthrough PASSED [ 19%]
-kanban/tests/security/test_headers.py::test_host_extraction_ipv6_and_ports PASSED [ 19%]
-kanban/tests/security/test_headers.py::test_standalone_https_passes_cleartext_block PASSED [ 20%]
-kanban/tests/security/test_headers.py::test_forwarded_https_proto_parsing PASSED [ 20%]
-kanban/tests/security/test_headers.py::test_is_https_request_helpers PASSED [ 20%]
-kanban/tests/security/test_headers.py::test_idna_punycode_normalization_and_allowed_hosts PASSED [ 20%]
-kanban/tests/security/test_headers.py::test_parse_trusted_networks PASSED [ 21%]
-kanban/tests/security/test_headers.py::test_uvicorn_command_building PASSED [ 21%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_variants_and_idna PASSED [ 21%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[ftp://kanban.example.com] PASSED [ 21%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://user@kanban.example.com] PASSED [ 22%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com:99999] PASSED [ 22%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com:0] PASSED [ 22%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com;script-src] PASSED [ 22%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com/subpath] PASSED [ 23%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com?query=1] PASSED [ 23%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com#frag] PASSED [ 23%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com/;script-src] PASSED [ 23%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com/path with spaces] PASSED [ 24%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://kanban.example.com\nX-Inject: 1] PASSED [ 24%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://*] PASSED [ 24%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://] PASSED [ 24%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://:8443] PASSED [ 25%]
-kanban/tests/security/test_headers.py::test_build_csp_policy_rejects_malformed_origins[https://invalid..idna] PASSED [ 25%]
-kanban/tests/security/test_headers.py::test_middleware_emits_dynamic_csp_on_ok_and_problem PASSED [ 25%]
-kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_summary PASSED [ 25%]
-kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_description PASSED [ 26%]
-kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_comments PASSED [ 26%]
-kanban/tests/security/test_importer_push_protection.py::test_github_importer_blocks_secret_in_issue_and_comment PASSED [ 26%]
-kanban/tests/security/test_importer_push_protection.py::test_linear_importer_blocks_secret_in_issue_and_comment PASSED [ 26%]
-kanban/tests/security/test_importer_push_protection.py::test_importer_provenance_tier_and_taint PASSED [ 27%]
-kanban/tests/security/test_importer_push_protection.py::test_custom_field_test_execute_blocks_secret_source PASSED [ 27%]
-kanban/tests/security/test_importer_push_protection.py::test_custom_field_definition_blocks_secret_in_name_and_source PASSED [ 27%]
-kanban/tests/security/test_internal_route_isolation.py::test_case_1_positive_verified_service_auth_and_bound_execution PASSED [ 27%]
-kanban/tests/security/test_internal_route_isolation.py::test_case_2_negative_public_route_removal_and_spoofed_headers_rejected PASSED [ 28%]
-kanban/tests/security/test_internal_route_isolation.py::test_case_3_edge_cross_role_escalation_tampering_and_fabricated_execution PASSED [ 28%]
-kanban/tests/security/test_internal_route_isolation.py::test_case_4_service_auth_unit_and_x509_client_cert_branches PASSED [ 28%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_0600_permissions_accepted PASSED [ 28%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_0400_permissions_accepted PASSED [ 29%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[448] PASSED [ 29%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[493] PASSED [ 29%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[511] PASSED [ 29%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[393] PASSED [ 30%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_execute_permission_rejected[457] PASSED [ 30%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[420] PASSED [ 30%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[432] PASSED [ 30%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[436] PASSED [ 31%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[388] PASSED [ 31%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_group_and_other_permissions_rejected[390] PASSED [ 31%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_symlink_rejected PASSED [ 31%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_directory_rejected PASSED [ 32%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_nonexistent_file_rejected PASSED [ 32%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_file_size_exceeds_cap_rejected PASSED [ 32%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_root_execution_non_root_owner_rejected PASSED [ 32%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_root_execution_root_owner_accepted PASSED [ 33%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_non_root_execution_foreign_owner_rejected PASSED [ 33%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_non_root_execution_own_file_accepted PASSED [ 33%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_parent_directory_world_writable_rejected PASSED [ 33%]
-kanban/tests/security/test_keyring_permissions.py::test_keyring_parent_directory_sticky_bit_accepted PASSED [ 34%]
-kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_accepts_valid_file PASSED [ 34%]
-kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_rejects_insecure_file PASSED [ 34%]
-kanban/tests/security/test_keyring_permissions.py::test_load_ctl_keyring_env_var_fallback PASSED [ 34%]
-kanban/tests/security/test_keyring_permissions.py::test_static_kek_provider_from_keyring_file PASSED [ 35%]
-kanban/tests/security/test_keys.py::test_decode_b64url_key_valid PASSED  [ 35%]
-kanban/tests/security/test_keys.py::test_decode_b64url_key_invalid PASSED [ 35%]
-kanban/tests/security/test_keys.py::test_case_11_keyring_file_valid_and_repr PASSED [ 35%]
-kanban/tests/security/test_keys.py::test_case_11_file_mode_0644_rejected PASSED [ 36%]
-kanban/tests/security/test_keys.py::test_case_11_symlink_keyring_rejected PASSED [ 36%]
-kanban/tests/security/test_keys.py::test_case_11_31_byte_key_rejected PASSED [ 36%]
-kanban/tests/security/test_keys.py::test_case_11_no_source_raises PASSED [ 36%]
-kanban/tests/security/test_keys.py::test_keyring_file_missing_or_directory PASSED [ 37%]
-kanban/tests/security/test_keys.py::test_keyring_file_missing_fields PASSED [ 37%]
-kanban/tests/security/test_keys.py::test_load_from_env PASSED            [ 37%]
-kanban/tests/security/test_keys.py::test_load_from_env_empty_kid PASSED  [ 37%]
-kanban/tests/security/test_keys.py::test_case_12_purpose_separation PASSED [ 38%]
-kanban/tests/security/test_keys.py::test_case_12_invalid_purpose PASSED  [ 38%]
-kanban/tests/security/test_keys.py::test_case_12_short_root_key PASSED   [ 38%]
-kanban/tests/security/test_keys.py::test_case_12_rfc5869_test_vector_1_primitive_match PASSED [ 38%]
-kanban/tests/security/test_mcp_keys.py::test_case_1_positive_mint_and_catalog PASSED [ 39%]
-kanban/tests/security/test_mcp_keys.py::test_case_2_surface_binding_and_forgery PASSED [ 39%]
-kanban/tests/security/test_mcp_keys.py::test_case_3_scope_negatives PASSED [ 39%]
-kanban/tests/security/test_mcp_keys.py::test_case_4_boundaries_and_lifecycle PASSED [ 39%]
-kanban/tests/security/test_mcp_keys.py::test_case_5_session_token_binding PASSED [ 40%]
-kanban/tests/security/test_mcp_keys.py::test_case_6_rls_isolation PASSED [ 40%]
-kanban/tests/security/test_mcp_keys.py::test_introspection_result_to_dict_and_helpers PASSED [ 40%]
-kanban/tests/security/test_mcp_keys.py::test_mint_and_revoke_edge_cases PASSED [ 40%]
-kanban/tests/security/test_mcp_keys.py::test_case_9_credential_boundary_introspection PASSED [ 41%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_1_positive_global_bot_key PASSED [ 41%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_2_positive_per_project_key PASSED [ 41%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_3_personal_key_lifecycle_and_tool_narrowing PASSED [ 41%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_4_privilege_escalation_blocked PASSED [ 42%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_5_cidr_pin_and_shape_check_constraints PASSED [ 42%]
-kanban/tests/security/test_mcp_scopable_keys.py::test_case_6_unlimited_key_gate PASSED [ 42%]
-kanban/tests/security/test_permissions_and_obo.py::test_token_scope_parsing_and_names PASSED [ 42%]
-kanban/tests/security/test_permissions_and_obo.py::test_case_1_rbac_and_direct_acl_union PASSED [ 43%]
-kanban/tests/security/test_permissions_and_obo.py::test_case_2_explicit_deny_precedence_and_group_closure PASSED [ 43%]
-kanban/tests/security/test_permissions_and_obo.py::test_case_3_obo_intersection_narrowing PASSED [ 43%]
-kanban/tests/security/test_permissions_and_obo.py::test_case_4_disabled_principal_and_unknown_scope PASSED [ 43%]
-kanban/tests/security/test_permissions_and_obo.py::test_case_7_404_vs_403_discipline PASSED [ 44%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [ 44%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [ 44%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [ 44%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 45%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 45%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 45%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [ 45%]
-kanban/tests/security/test_push_protection.py::test_push_protection_empty_inputs PASSED [ 46%]
-kanban/tests/security/test_push_protection.py::test_push_protection_deterministic_rules PASSED [ 46%]
-kanban/tests/security/test_push_protection.py::test_push_protection_custom_code_alias PASSED [ 46%]
-kanban/tests/security/test_push_protection.py::test_redact_text_findings_multiple_findings PASSED [ 46%]
-kanban/tests/security/test_push_protection.py::test_mask_fingerprint_short_secrets PASSED [ 47%]
-kanban/tests/security/test_push_protection.py::test_is_exempt_token_edge_cases PASSED [ 47%]
-kanban/tests/security/test_push_protection.py::test_push_protection_openai_anthropic_gemini_rules PASSED [ 47%]
-kanban/tests/security/test_push_protection.py::test_connection_uri_exempt_and_redis PASSED [ 47%]
-kanban/tests/security/test_push_protection.py::test_candidate_entropy_token_without_alpha PASSED [ 48%]
-kanban/tests/security/test_push_protection.py::test_key_value_assignment_low_entropy PASSED [ 48%]
-kanban/tests/security/test_push_protection.py::test_scan_text_allow_markers_false PASSED [ 48%]
-kanban/tests/security/test_push_protection.py::test_redact_text_findings_empty PASSED [ 48%]
-kanban/tests/security/test_push_protection.py::test_kan540_relative_paths_not_flagged[docs/qa/KAN-443/screenshots/tablet-768x1024] PASSED [ 49%]
-kanban/tests/security/test_push_protection.py::test_kan540_relative_paths_not_flagged[docs/qa/KAN-443/screenshots/desktop-dark-1440x900.png] PASSED [ 49%]
-kanban/tests/security/test_push_protection.py::test_kan540_relative_paths_not_flagged[docs/qa/KAN-535/unit-test-results.txt] PASSED [ 49%]
-kanban/tests/security/test_push_protection.py::test_kan540_relative_paths_not_flagged[kanban/web/src/features/views/QuickCreateIssueModal.tsx] PASSED [ 49%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[docs/qa/q7Zk2Xv9LmP4rTb8Wc3Yd6Nf1Hs5JgA0eUiOxRz] PASSED [ 50%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[docs/qa/../../secret/q7Zk2Xv9LmP4rTb8Wc3Yd6Nf1Hs5JgA0eUiOxRz] PASSED [ 50%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[a/b=c/q7Zk2Xv9LmP4rTb8Wc3Yd6Nf1Hs5JgA0eUiOxRz] PASSED [ 50%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[q7Zk2Xv9LmP4rTb8Wc3Yd6Nf1Hs5JgA0] PASSED [ 50%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[docs/AKIA_TEST_FIXTURE_REDACTED/x] PASSED [ 51%]
-kanban/tests/security/test_push_protection.py::test_kan540_secrets_in_paths_still_flagged[docs/TOKEN_TEST_FIXTURE_REDACTED] PASSED [ 51%]
-kanban/tests/security/test_push_protection.py::test_kan540_benign_paths_allowed[docs/qa/KAN-443/screenshots/tablet-768x1024.png] PASSED [ 51%]
-kanban/tests/security/test_push_protection.py::test_kan540_benign_paths_allowed[550e8400-e29b-41d4-a716-446655440000/desktop-1440x900.png] PASSED [ 51%]
-kanban/tests/security/test_push_protection.py::test_kan540_benign_paths_allowed[kanban/web/src/features/docs/DocsWorkspaceView.css] PASSED [ 52%]
-kanban/tests/security/test_push_protection.py::test_kan540_benign_paths_allowed[/projects/KAN/issues/KAN-540] PASSED [ 52%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[docs/qa/ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 52%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[550e8400-e29b-41d4-a716-446655440000/ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 52%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[/api/v1/550e8400-e29b-41d4-a716-446655440000/ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 53%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[ENTROPY_TEST_FIXTURE_REDACTED_SLASH] PASSED [ 53%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[Zk3Qm9Xv2Lp7Rt4Ws8/Yn1Bc6Df5Gh0JaUeIo] PASSED [ 53%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[docs/ENTROPY_TEST_FIXTURE_REDACTED+] PASSED [ 53%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[docs/ENTROPY_TEST_FIXTURE_REDACTED=] PASSED [ 54%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[PASSWORD=/aB3dE5gH7jK9mN1pQ3x] PASSED [ 54%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[../docs/qa/ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 54%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[docs/%2e%2e/ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 54%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[docs//ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 55%]
-kanban/tests/security/test_push_protection.py::test_kan540_path_embedded_and_chunked_secrets_blocked[ENTROPY_TEST_FIXTURE_REDACTED] PASSED [ 55%]
-kanban/tests/security/test_push_protection.py::test_kan540_is_exempt_token_slash_prefix_no_blanket PASSED [ 55%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_08_fail_mode_closed_and_open PASSED [ 55%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_09_decorator_deny_contract PASSED [ 56%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_11_policy_validation_boundaries PASSED [ 56%]
-kanban/tests/security/test_ratelimit_decorator.py::test_predefined_policy_constants PASSED [ 56%]
-kanban/tests/security/test_ratelimit_decorator.py::test_build_rate_limiter_factory PASSED [ 56%]
-kanban/tests/security/test_ratelimit_decorator.py::test_decorator_default_factory_construction PASSED [ 57%]
-kanban/tests/security/test_ratelimit_decorator.py::test_concrete_valkey_client_wired_from_url PASSED [ 57%]
-kanban/tests/security/test_ratelimit_decorator.py::test_make_key_resolution_branches PASSED [ 57%]
-kanban/tests/security/test_ratelimit_decorator.py::test_decorator_app_state_dependencies PASSED [ 57%]
-kanban/tests/security/test_ratelimit_decorator.py::test_async_key_func_support PASSED [ 58%]
-kanban/tests/security/test_ratelimit_pg.py::test_case_01_pg_positive_sliding_window PASSED [ 58%]
-kanban/tests/security/test_ratelimit_pg.py::test_case_03_credential_stuffing_prevention PASSED [ 58%]
-kanban/tests/security/test_ratelimit_pg.py::test_case_06_privacy_pseudonymization PASSED [ 58%]
-kanban/tests/security/test_ratelimit_pg.py::test_case_07_window_slide_overlap_weighting PASSED [ 59%]
-kanban/tests/security/test_ratelimit_pg.py::test_case_10_pg_concurrency PASSED [ 59%]
-kanban/tests/security/test_ratelimit_pg.py::test_pg_reset_and_validation PASSED [ 59%]
-kanban/tests/security/test_ratelimit_pg.py::test_pg_constructor_and_engine_paths PASSED [ 59%]
-kanban/tests/security/test_ratelimit_pg.py::test_pg_rate_limiter_get_engine_resolution PASSED [ 60%]
-kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window PASSED [ 60%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_window_slide_overlap PASSED [ 60%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_reset_and_validation PASSED [ 60%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_timestamp_parameter_types PASSED [ 61%]
-kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey PASSED [ 61%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_1_admin_routes_aal2_enforcement PASSED [ 61%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_1_principal_context_mfa_pending_state PASSED [ 61%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_2_force_rls_catalog_invariants PASSED [ 62%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_2_null_guc_fail_closed PASSED [ 62%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_3_secret_push_protection_detects_high_entropy_tokens PASSED [ 62%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_3_secret_push_protection_allows_clean_markdown PASSED [ 62%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_3_pdf_sanitizer_rejects_invalid_magic_header PASSED [ 63%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_3_pdf_sanitizer_rejects_oversized_payload PASSED [ 63%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_4_client_ip_rejects_spoofed_forwarded_for PASSED [ 63%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_4_internal_service_auth_verification PASSED [ 63%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_4_mcp_surface_registry_isolation PASSED [ 64%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_5_ai_provider_kind_allowlist PASSED [ 64%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_6_crypto_shred_routes_registered PASSED [ 64%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_7_issue_lease_table_structure PASSED [ 64%]
-kanban/tests/security/test_redteam_attacker_audit.py::test_domain_7_flow_metrics_monte_carlo_resilience PASSED [ 65%]
-kanban/tests/security/test_runner_hub_frame_ownership.py::test_case_1_positive_job_dispatch_and_result PASSED [ 65%]
-kanban/tests/security/test_runner_hub_frame_ownership.py::test_case_2_cross_runner_result_forgery_blocked PASSED [ 65%]
-kanban/tests/security/test_runner_hub_frame_ownership.py::test_case_3_cross_runner_tool_event_forgery_blocked PASSED [ 65%]
-kanban/tests/security/test_runner_hub_frame_ownership.py::test_case_4_unknown_job_id_forgery_blocked PASSED [ 66%]
-kanban/tests/security/test_scheduled_backup_kek_guard.py::test_case_1_missing_kek_rejects_with_value_error PASSED [ 66%]
-kanban/tests/security/test_scheduled_backup_kek_guard.py::test_case_2_valid_kb_master_kek_b64_accepted PASSED [ 66%]
-kanban/tests/security/test_scheduled_backup_kek_guard.py::test_case_3_explicit_key_source_bypasses_env_var PASSED [ 66%]
-kanban/tests/security/test_scheduled_backup_kek_guard.py::test_case_4_background_loop_logs_error_without_crash PASSED [ 67%]
-kanban/tests/security/test_scoped_key_no_read_taint.py::test_workspace_scoped_key_can_read_restricted_and_write_broader_without_taint PASSED [ 67%]
-kanban/tests/security/test_scoped_key_no_read_taint.py::test_project_scoped_key_cannot_read_or_mutate_sibling_project PASSED [ 67%]
-kanban/tests/security/test_scrubber.py::test_case_1_positive_sk_variants PASSED [ 67%]
-kanban/tests/security/test_scrubber.py::test_case_2_positive_github_and_aws PASSED [ 68%]
-kanban/tests/security/test_scrubber.py::test_case_3_positive_and_boundary_pem_private_keys PASSED [ 68%]
-kanban/tests/security/test_scrubber.py::test_case_4_positive_bearer_jwt_and_kanban_keys PASSED [ 68%]
-kanban/tests/security/test_scrubber.py::test_case_5_multi_secret_and_overlapping_spans PASSED [ 68%]
-kanban/tests/security/test_scrubber.py::test_case_6_false_positive_guard_corpus PASSED [ 69%]
-kanban/tests/security/test_scrubber.py::test_case_7_secret_non_retention_in_metadata PASSED [ 69%]
-kanban/tests/security/test_scrubber.py::test_case_8_redos_and_linear_time_boundary PASSED [ 69%]
-kanban/tests/security/test_scrubber.py::test_edge_cases_and_branch_coverage PASSED [ 69%]
-kanban/tests/security/test_scrubber.py::test_signed_url_secret_peeling_markdown_delimiters_and_prose_punctuation PASSED [ 70%]
-kanban/tests/security/test_scrubber_entropy.py::test_shannon_entropy_calculation PASSED [ 70%]
-kanban/tests/security/test_scrubber_entropy.py::test_exempt_tokens_do_not_trigger_entropy PASSED [ 70%]
-kanban/tests/security/test_scrubber_entropy.py::test_mask_fingerprint_never_echoes_secret PASSED [ 70%]
-kanban/tests/security/test_scrubber_entropy.py::test_scrubber_upgrades_gitlab_slack_google_stripe_uri PASSED [ 71%]
-kanban/tests/security/test_scrubber_entropy.py::test_scanner_performance_under_two_milliseconds PASSED [ 71%]
-kanban/tests/security/test_sec_perim_001.py::test_case_1_authorized_happy_path_non_regression PASSED [ 71%]
-kanban/tests/security/test_sec_perim_001.py::test_case_2_exploit_bypass_closure_sec_perim_001 PASSED [ 71%]
-kanban/tests/security/test_sec_perim_001.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 72%]
-kanban/tests/security/test_sec_perim_001.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 72%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_happy_path_live_valkey_and_lifespan_singleton PASSED [ 72%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_lifespan_reuses_shared_pg_engine PASSED [ 72%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_cluster_hash_tags_and_no_503_deferred_dos PASSED [ 73%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_pg_kb_database_url_and_no_tmp_pgsock_in_production PASSED [ 73%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_unreachable_valkey_fail_closed_and_open PASSED [ 73%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_tls_and_resp_protocol_validation PASSED [ 73%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_resp_reader_edge_cases PASSED [ 74%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_settings_and_env_parity PASSED [ 74%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_decorator_singleton_caching PASSED [ 74%]
-kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_valkey_concurrency_and_reconnect PASSED [ 74%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_happy_path_image_payload_metadata_preserved PASSED [ 75%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_base64_branch_scrubs_path_mime_and_dict_keys[data_base64] PASSED [ 75%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_base64_branch_scrubs_path_mime_and_dict_keys[image_base64] PASSED [ 75%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_base64_branch_scrubs_path_mime_and_dict_keys[base64] PASSED [ 75%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_data_url_branch_scrubs_path_mime_and_dict_keys PASSED [ 76%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_media_type_fallback_bytes_path_and_non_bool_dims PASSED [ 76%]
-kanban/tests/security/test_sec_perim_003.py::test_sec_perim_003_boundary_invalid_b64_tuple_and_idempotence PASSED [ 76%]
-kanban/tests/security/test_sec_perim_004.py::test_sec_perim_004_happy_path_and_chunked_large_asset PASSED [ 76%]
-kanban/tests/security/test_sec_perim_004.py::test_sec_perim_004_variant_symlink_escape_and_size_cap_blocked PASSED [ 77%]
-kanban/tests/security/test_sec_perim_004.py::test_sec_perim_004_percent_encoded_reserved_prefixes_rejected PASSED [ 77%]
-kanban/tests/security/test_sec_perim_004.py::test_sec_perim_004_etag_cache_zero_reread_and_eviction PASSED [ 77%]
-kanban/tests/security/test_sec_perim_004.py::test_sec_perim_004_concurrency_and_toctou_fail_closed PASSED [ 77%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_happy_path_json_and_anchored_large_routes PASSED [ 78%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_duplicate_content_type_header_rejected_400 PASSED [ 78%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_missing_content_type_enforces_json_and_surrogates PASSED [ 78%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_duplicate_keys_and_substring_25mib_blocked PASSED [ 78%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_missing_ct_non_json_and_initial_disconnect_replay PASSED [ 79%]
-kanban/tests/security/test_sec_perim_005.py::test_sec_perim_005_mid_stream_disconnect_and_started_response_413_guard PASSED [ 79%]
-kanban/tests/security/test_sec_perim_006.py::test_sec_perim_006_happy_path_uri_and_dsn_redaction PASSED [ 79%]
-kanban/tests/security/test_sec_perim_006.py::test_sec_perim_006_cross_field_over_redaction_and_redos_blocked PASSED [ 79%]
-kanban/tests/security/test_sec_perim_006.py::test_sec_perim_006_host_variants_and_idempotence PASSED [ 80%]
-kanban/tests/security/test_sec_perim_006.py::test_sec_perim_006_linear_scaling_bounds_at_180kb PASSED [ 80%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_happy_path_kb_session_hmac_key_b64_and_rate_limited PASSED [ 80%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[closed] PASSED [ 80%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[open] PASSED [ 81%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY_B64] PASSED [ 81%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KANBAN_SESSION_HMAC_KEY] PASSED [ 81%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY] PASSED [ 81%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY_B64] PASSED [ 82%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KANBAN_SESSION_HMAC_KEY] PASSED [ 82%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY] PASSED [ 82%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY_B64] PASSED [ 82%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KANBAN_SESSION_HMAC_KEY] PASSED [ 83%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY] PASSED [ 83%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY_B64] PASSED [ 83%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KANBAN_SESSION_HMAC_KEY] PASSED [ 83%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY] PASSED [ 84%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY_B64] PASSED [ 84%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KANBAN_SESSION_HMAC_KEY] PASSED [ 84%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY] PASSED [ 84%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_pytest_fallback_never_uses_all_zero_key PASSED [ 85%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_invalid_explicit_key_corrupt_keyring_and_surrogate_fail_closed PASSED [ 85%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_multipart_delimiter_collision_impossible PASSED [ 85%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_env_keyring_and_app_state_parity PASSED [ 85%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_standalone_vs_production_limiter_mode_parity PASSED [ 86%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_concurrent_enforcement_and_fail_closed_boundary PASSED [ 86%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_key_length_and_arity_boundaries PASSED [ 86%]
-kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_app_state_async_key_func_and_backend_fail_modes PASSED [ 86%]
-kanban/tests/security/test_secret_push_protection.py::test_positive_legitimate_prose_passes PASSED [ 87%]
-kanban/tests/security/test_secret_push_protection.py::test_positive_allowlist_marker_bypasses_check PASSED [ 87%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_pem_private_key PASSED [ 87%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_github_token PASSED [ 87%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_google_api_key PASSED [ 88%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_slack_token PASSED [ 88%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_connection_uri_password PASSED [ 88%]
-kanban/tests/security/test_secret_push_protection.py::test_negative_rejection_high_entropy_assignment PASSED [ 88%]
-kanban/tests/security/test_secret_push_protection.py::test_redact_on_write_mode PASSED [ 89%]
-kanban/tests/security/test_secret_push_protection.py::test_activity_ledger_payload_guard_prose_rejection PASSED [ 89%]
-kanban/tests/security/test_secret_push_protection.py::test_activity_ledger_payload_scrubs_nested_strings PASSED [ 89%]
-kanban/tests/security/test_secret_push_protection.py::test_read_path_defense_in_depth_scrub_text PASSED [ 89%]
-kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 90%]
-kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 90%]
-kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 90%]
-kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 90%]
-kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 91%]
-kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 91%]
-kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 91%]
-kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 91%]
-kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 92%]
-kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 92%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_is_public_global_ip_accepts_valid_public_ips PASSED [ 92%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_is_public_global_ip_rejects_internal_and_dangerous_ranges PASSED [ 92%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_unwrap_ip_handles_mapped_and_nat64 PASSED [ 93%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_success PASSED [ 93%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_zero_records PASSED [ 93%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_rejects_mixed_records PASSED [ 93%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_timeout PASSED [ 94%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_default_async_host_resolver_success_and_error PASSED [ 94%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_validate_not_redirect PASSED [ 94%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_pinned_connection_transport_protocol PASSED [ 94%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_with_callable_and_invalid_resolver PASSED [ 95%]
-kanban/tests/security/test_shared_ssrf_transport.py::test_default_pinned_connection_transport_open_connection PASSED [ 95%]
-kanban/tests/security/test_totp_re_enrollment_protection.py::test_mfa_pending_session_totp_overwrite_denied_when_active PASSED [ 95%]
-kanban/tests/security/test_totp_re_enrollment_protection.py::test_totp_re_enrollment_allowed_from_elevated_aal2_session PASSED [ 95%]
-kanban/tests/security/test_totp_re_enrollment_protection.py::test_totp_service_deny_if_active_flag PASSED [ 96%]
-kanban/tests/security/test_untrusted_content_taint.py::test_case_1_positive_trusted_same_project_workflow PASSED [ 96%]
-kanban/tests/security/test_untrusted_content_taint.py::test_case_2_negative_untrusted_same_project_mutation_blocked PASSED [ 96%]
-kanban/tests/security/test_untrusted_content_taint.py::test_case_3_human_confirmation_token_bypasses_taint PASSED [ 96%]
-kanban/tests/security/test_untrusted_content_taint.py::test_case_4_provenance_self_upgrade_forbidden PASSED [ 97%]
-kanban/tests/security/test_untrusted_content_taint.py::test_case_5_untrusted_comment_taint_propagation PASSED [ 97%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_autocomplete_projects_workspace_admin_and_explicit_deny PASSED [ 97%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_serialize_project_workspace_admin_precedence_over_member_binding PASSED [ 97%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_definition_crud_workspace_admin_under_force_rls PASSED [ 98%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_approvals_workspace_admin_under_force_rls PASSED [ 98%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_wip_hard_limit_override_workspace_admin PASSED [ 98%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_creator_provenance_override_workspace_admin_under_force_rls PASSED [ 98%]
-kanban/tests/security/test_workspace_admin_project_rbac.py::test_change_password_14_char_and_identity_mfa_for_workspace_admin PASSED [ 99%]
-kanban/tests/security/test_workspace_switch_isolation.py::test_direct_member_workspace_switch_succeeds PASSED [ 99%]
-kanban/tests/security/test_workspace_switch_isolation.py::test_verified_user_identities_cross_workspace_switch_succeeds PASSED [ 99%]
-kanban/tests/security/test_workspace_switch_isolation.py::test_unverified_matching_email_cross_tenant_switch_rejected PASSED [ 99%]
-kanban/tests/security/test_workspace_switch_isolation.py::test_non_admin_with_admin_email_cannot_elevate_server_admin PASSED [100%]
-
-============================= 400 passed in 20.35s =============================
-
-=== Command 3: Auth Rate-Limit Consumer Tests ===
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 37 items
-
-kanban/tests/auth/test_local_login.py::test_case_1_positive_login PASSED [  2%]
-kanban/tests/auth/test_local_login.py::test_case_1b_login_with_enrolled_passkey_prefers_webauthn PASSED [  5%]
-kanban/tests/auth/test_local_login.py::test_case_4_and_5_enumeration_body_and_work_equality PASSED [  8%]
-kanban/tests/auth/test_local_login.py::test_case_6_enumeration_timing_bounded PASSED [ 10%]
-kanban/tests/auth/test_local_login.py::test_case_7_security_rate_limits PASSED [ 13%]
-kanban/tests/auth/test_local_login.py::test_case_11_secret_hygiene PASSED [ 16%]
-kanban/tests/auth/test_local_login.py::test_case_10_login_rehash_and_resilience PASSED [ 18%]
-kanban/tests/auth/test_webauthn.py::test_case_1_positive_lifecycle PASSED [ 21%]
-kanban/tests/auth/test_webauthn.py::test_case_2_security_phishing_origin PASSED [ 24%]
-kanban/tests/auth/test_webauthn.py::test_case_3_security_rp_id_hash PASSED [ 27%]
-kanban/tests/auth/test_webauthn.py::test_case_4_security_uv_missing PASSED [ 29%]
-kanban/tests/auth/test_webauthn.py::test_case_5_challenge_replay_and_expiry_and_session_binding PASSED [ 32%]
-kanban/tests/auth/test_webauthn.py::test_case_6_security_credential_substitution PASSED [ 35%]
-kanban/tests/auth/test_webauthn.py::test_case_7_security_clone_detection PASSED [ 37%]
-kanban/tests/auth/test_webauthn.py::test_case_8_security_type_confusion PASSED [ 40%]
-kanban/tests/auth/test_webauthn.py::test_case_9_boundary_credential_limit_and_nickname_length PASSED [ 43%]
-kanban/tests/auth/test_webauthn.py::test_case_10_deletion_invariants PASSED [ 45%]
-kanban/tests/auth/test_webauthn.py::test_case_11_configuration_validation PASSED [ 48%]
-kanban/tests/auth/test_webauthn.py::test_helpers_fallback_branches PASSED [ 51%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_endpoint_guard_branches PASSED [ 54%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_authorization_and_validation_branches PASSED [ 56%]
-kanban/tests/auth/test_webauthn.py::test_auth_webauthn_service_direct_edge_cases PASSED [ 59%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_positive_and_aal2 PASSED [ 62%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_security_and_lockout PASSED [ 64%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_rate_limits_and_edge_cases PASSED [ 67%]
-kanban/tests/auth/test_webauthn.py::test_kan600_discoverable_passkey_login_consumes_challenge_even_on_failed_verify PASSED [ 70%]
-kanban/tests/auth/test_totp.py::test_case_1_rfc6238_appendix_b_vectors PASSED [ 72%]
-kanban/tests/auth/test_totp.py::test_case_5_window_boundaries PASSED     [ 75%]
-kanban/tests/auth/test_totp.py::test_case_6_format_rejection PASSED      [ 78%]
-kanban/tests/auth/test_totp.py::test_case_2_positive_lifecycle PASSED    [ 81%]
-kanban/tests/auth/test_totp.py::test_case_3_replay_rejection PASSED      [ 83%]
-kanban/tests/auth/test_totp.py::test_case_4_concurrency_race PASSED      [ 86%]
-kanban/tests/auth/test_totp.py::test_case_7_brute_force_rate_limit PASSED [ 89%]
-kanban/tests/auth/test_totp.py::test_case_11_secret_hygiene_and_blob_tampering PASSED [ 91%]
-kanban/tests/auth/test_totp.py::test_case_12_pending_factor_expiry PASSED [ 94%]
-kanban/tests/auth/test_totp.py::test_delete_totp_factor PASSED           [ 97%]
-kanban/tests/auth/test_totp.py::test_totp_verify_alias_endpoint PASSED   [100%]
-
-=============================== warnings summary ===============================
-kanban/tests/auth/test_local_login.py: 10 warnings
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
-
-kanban/tests/auth/test_local_login.py::test_case_1_positive_login
-kanban/tests/auth/test_local_login.py::test_case_1_positive_login
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan712-96e14c36/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
-    return await self.request(
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 37 passed, 12 warnings in 22.26s =======================
+TOTAL                                      165      0     60      1    99%
+============================== 49 passed in 1.18s ==============================

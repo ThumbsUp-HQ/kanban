@@ -6,4 +6,4 @@ dfa00000250a19038ee2e3d77b5e4f45d9406f789bc0fb172d1770d7cfdea60a  docs/qa/KAN-63
 5fae1e0f08d73d1ecc4ad00812c27334b2f8891e975c185e43a6fd06492981f8  docs/qa/KAN-635/git-diff.patch
 7f6ea4740c1f166ce59777bdab38e17c99b431f5919c47631ed868b918cd3da4  docs/qa/KAN-635/message-to-reality-checker.md
 0cc0f450dab4d8ab6b03c046623ec11a58a633e168a154615bb0010a2cb87f15  docs/qa/KAN-635/ui-specialist-review.md
-c33b9b623da2ea17ad28cdd05cec448a3427f385625967cd99d796451f6d1a9b  docs/qa/KAN-635/unit-test-results.txt
+9c3546d38ed3f16010e07742e862975c2be1014a9dba91936227ca8a3547b1e3  docs/qa/KAN-635/unit-test-results.txt

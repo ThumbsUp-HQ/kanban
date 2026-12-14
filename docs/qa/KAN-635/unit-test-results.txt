@@ -1,82 +1,214 @@
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_52_restore_agency_agents_reality_checker -> p6_53_harden_migration_governance_invariants, Re-assert FORCE RLS and grants on p6_09 SCM/webhook tables without transaction breaks.
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan635-7926eda3/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan635-7926eda3
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 63 items
+collecting ... collected 74 items
 
 kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_happy_path_preserves_non_attachment_and_enabled_policy PASSED [  1%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_api_happy_path_and_scrubbing_across_all_surfaces PASSED [  3%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_api_happy_path_and_scrubbing_across_all_surfaces PASSED [  2%]
 kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_regexes_enforce_ignorecase_flag PASSED [  4%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](ATTACHMENT://ATT_{id})-expected_present0] PASSED [  6%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](Attachment://Att_{id})-expected_present1] PASSED [  7%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/API/V1/ATTACHMENTS/{id})-expected_present2] PASSED [  9%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/Api/v1/Attachments/{id}/CONTENT)-expected_present3] PASSED [ 11%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61ttachments/{id})-expected_present4] PASSED [ 12%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61%74%74%61%63%68%6d%65%6e%74%73/{id})-expected_present5] PASSED [ 14%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/%61pi/%761/%61ttachments/{id})-expected_present6] PASSED [ 15%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%2561ttachments/{id})-expected_present7] PASSED [ 17%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%252561ttachments/{id})-expected_present8] PASSED [ 19%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](</api/v1/%61ttachments/{id}> 'Title')-expected_present9] PASSED [ 20%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Download](ATTACHMENT://{id})-expected_present10] PASSED [ 22%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Report](/API/V1/ATTACHMENTS/{id}?download=1 "PDF")-expected_present11] PASSED [ 23%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[PctLink](/api/v1/%61ttachments/{id}/content#top)-expected_present12] PASSED [ 25%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[DotSeg](/api/v1/./foo/../%61ttachments/{id})-expected_present13] PASSED [ 26%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[MultiSlash](/api/v1//attachments/{id})-expected_present14] PASSED [ 28%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[TripleSlash](///api/v1/attachments/{id})-expected_present15] PASSED [ 30%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare ATTACHMENT://ATT_{id} end-expected_present16] PASSED [ 31%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare aTtAcHmEnT://{id} end-expected_present17] PASSED [ 33%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare %61ttachment://att_{id} end-expected_present18] PASSED [ 34%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare attachment://%61tt_{id} end-expected_present19] PASSED [ 36%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /API/V1/ATTACHMENTS/{id}/CONTENT end-expected_present20] PASSED [ 38%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/%61ttachments/{id}.-expected_present21] PASSED [ 39%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/%61tt_{id}?download=1, ok?-expected_present22] PASSED [ 41%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/att_{id} end-expected_present23] PASSED [ 42%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl ![x](attach\tment://att_{id}) end-expected_present24] PASSED [ 44%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl <img src="attach\tment://att_{id}"> end-expected_present25] PASSED [ 46%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="ATTACHMENT://ATT_{id}">AnchorCase</a>-expected_present0-forbidden_substrings0] PASSED [ 47%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<A HREF="/api/v1/%61ttachments/{id}" class="btn">AnchorPct</A>-expected_present1-forbidden_substrings1] PASSED [ 49%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href='/API/V1/ATTACHMENTS/{id}/content'>SingleQuote</a>-expected_present2-forbidden_substrings2] PASSED [ 50%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href=/api/v1/%61ttachments/{id}>UnquotedHref</a>-expected_present3-forbidden_substrings3] PASSED [ 52%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="&#x2f;api&#x2f;v1&#x2f;attachments&#x2f;{id}">HtmlEntity</a>-expected_present4-forbidden_substrings4] PASSED [ 53%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}"><b>BoldInside</b></a>-expected_present5-forbidden_substrings5] PASSED [ 55%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}">UnclosedText-expected_present6-forbidden_substrings6] PASSED [ 57%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}" />-expected_present7-forbidden_substrings7] PASSED [ 58%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<IMG SRC="/api/v1/%61ttachments/{id}" ALT="pic">-expected_present8-forbidden_substrings8] PASSED [ 60%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<img srcset="/api/v1/%61ttachments/{id} 1x, https://example.com/a.png 2x">-expected_present9-forbidden_substrings9] PASSED [ 61%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source src="ATTACHMENT://att_{id}" type="video/mp4">-expected_present10-forbidden_substrings10] PASSED [ 63%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source srcset="/API/V1/ATTACHMENTS/{id} 2x">-expected_present11-forbidden_substrings11] PASSED [ 65%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<video poster="/api/v1/%61ttachments/{id}">Fallback</video>-expected_present12-forbidden_substrings12] PASSED [ 66%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<audio src="attachment://att_{id}"></audio>-expected_present13-forbidden_substrings13] PASSED [ 68%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<iframe src="/api/v1/%61ttachments/{id}"></iframe>-expected_present14-forbidden_substrings14] PASSED [ 69%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<embed src="/api/v1/attachments/{id}">-expected_present15-forbidden_substrings15] PASSED [ 71%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<track src="/api/v1/attachments/{id}">-expected_present16-forbidden_substrings16] PASSED [ 73%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<object data="/api/v1/%61ttachments/{id}"></object>-expected_present17-forbidden_substrings17] PASSED [ 74%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<image xlink:href="/api/v1/%61ttachments/{id}" />-expected_present18-forbidden_substrings18] PASSED [ 76%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_nested_markdown_badges_and_links PASSED [ 77%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_mode_policy_defaults_and_encoding_parity PASSED [ 79%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_linear_redos_bounds_on_adversarial_inputs PASSED [ 80%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_boundary_and_helper_edge_cases PASSED [ 82%]
-kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_concurrent_stripping_isolation PASSED [ 84%]
-kanban/tests/api/test_public_shares_api.py::test_admin_governance_split_lifecycle_limits_and_audit PASSED [ 85%]
-kanban/tests/api/test_public_shares_api.py::test_public_endpoints_policy_toggles_scoping_and_attachments PASSED [ 87%]
-kanban/tests/api/test_public_shares_api.py::test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty PASSED [ 88%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [ 90%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [ 92%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [ 93%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 95%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 96%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 98%]
-kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [100%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](ATTACHMENT://ATT_{id})-expected_present0] PASSED [  5%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](Attachment://Att_{id})-expected_present1] PASSED [  6%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/API/V1/ATTACHMENTS/{id})-expected_present2] PASSED [  8%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/Api/v1/Attachments/{id}/CONTENT)-expected_present3] PASSED [  9%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61ttachments/{id})-expected_present4] PASSED [ 10%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61%74%74%61%63%68%6d%65%6e%74%73/{id})-expected_present5] PASSED [ 12%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/%61pi/%761/%61ttachments/{id})-expected_present6] PASSED [ 13%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%2561ttachments/{id})-expected_present7] PASSED [ 14%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%252561ttachments/{id})-expected_present8] PASSED [ 16%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](</api/v1/%61ttachments/{id}> 'Title')-expected_present9] PASSED [ 17%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Download](ATTACHMENT://{id})-expected_present10] PASSED [ 18%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Report](/API/V1/ATTACHMENTS/{id}?download=1 "PDF")-expected_present11] PASSED [ 20%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[PctLink](/api/v1/%61ttachments/{id}/content#top)-expected_present12] PASSED [ 21%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[DotSeg](/api/v1/./foo/../%61ttachments/{id})-expected_present13] PASSED [ 22%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[MultiSlash](/api/v1//attachments/{id})-expected_present14] PASSED [ 24%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[TripleSlash](///api/v1/attachments/{id})-expected_present15] PASSED [ 25%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare ATTACHMENT://ATT_{id} end-expected_present16] PASSED [ 27%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare aTtAcHmEnT://{id} end-expected_present17] PASSED [ 28%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare %61ttachment://att_{id} end-expected_present18] PASSED [ 29%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare attachment://%61tt_{id} end-expected_present19] PASSED [ 31%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /API/V1/ATTACHMENTS/{id}/CONTENT end-expected_present20] PASSED [ 32%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/%61ttachments/{id}.-expected_present21] PASSED [ 33%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/%61tt_{id}?download=1, ok?-expected_present22] PASSED [ 35%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/att_{id} end-expected_present23] PASSED [ 36%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl ![x](attach\tment://att_{id}) end-expected_present24] PASSED [ 37%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl <img src="attach\tment://att_{id}"> end-expected_present25] PASSED [ 39%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="ATTACHMENT://ATT_{id}">AnchorCase</a>-expected_present0-forbidden_substrings0] PASSED [ 40%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<A HREF="/api/v1/%61ttachments/{id}" class="btn">AnchorPct</A>-expected_present1-forbidden_substrings1] PASSED [ 41%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href='/API/V1/ATTACHMENTS/{id}/content'>SingleQuote</a>-expected_present2-forbidden_substrings2] PASSED [ 43%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href=/api/v1/%61ttachments/{id}>UnquotedHref</a>-expected_present3-forbidden_substrings3] PASSED [ 44%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="&#x2f;api&#x2f;v1&#x2f;attachments&#x2f;{id}">HtmlEntity</a>-expected_present4-forbidden_substrings4] PASSED [ 45%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}"><b>BoldInside</b></a>-expected_present5-forbidden_substrings5] PASSED [ 47%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}">UnclosedText-expected_present6-forbidden_substrings6] PASSED [ 48%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}" />-expected_present7-forbidden_substrings7] PASSED [ 50%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<IMG SRC="/api/v1/%61ttachments/{id}" ALT="pic">-expected_present8-forbidden_substrings8] PASSED [ 51%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<img srcset="/api/v1/%61ttachments/{id} 1x, https://example.com/a.png 2x">-expected_present9-forbidden_substrings9] PASSED [ 52%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source src="ATTACHMENT://att_{id}" type="video/mp4">-expected_present10-forbidden_substrings10] PASSED [ 54%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source srcset="/API/V1/ATTACHMENTS/{id} 2x">-expected_present11-forbidden_substrings11] PASSED [ 55%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<video poster="/api/v1/%61ttachments/{id}">Fallback</video>-expected_present12-forbidden_substrings12] PASSED [ 56%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<audio src="attachment://att_{id}"></audio>-expected_present13-forbidden_substrings13] PASSED [ 58%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<iframe src="/api/v1/%61ttachments/{id}"></iframe>-expected_present14-forbidden_substrings14] PASSED [ 59%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<embed src="/api/v1/attachments/{id}">-expected_present15-forbidden_substrings15] PASSED [ 60%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<track src="/api/v1/attachments/{id}">-expected_present16-forbidden_substrings16] PASSED [ 62%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<object data="/api/v1/%61ttachments/{id}"></object>-expected_present17-forbidden_substrings17] PASSED [ 63%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<image xlink:href="/api/v1/%61ttachments/{id}" />-expected_present18-forbidden_substrings18] PASSED [ 64%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_nested_markdown_badges_and_links PASSED [ 66%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_mode_policy_defaults_and_encoding_parity PASSED [ 67%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_linear_redos_bounds_on_adversarial_inputs PASSED [ 68%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_boundary_and_helper_edge_cases PASSED [ 70%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_concurrent_stripping_isolation PASSED [ 71%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [ 72%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [ 74%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [ 75%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 77%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 78%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 79%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [ 81%]
+kanban/tests/api/test_public_shares_api.py::test_admin_governance_split_lifecycle_limits_and_audit PASSED [ 82%]
+kanban/tests/api/test_public_shares_api.py::test_public_endpoints_policy_toggles_scoping_and_attachments PASSED [ 83%]
+kanban/tests/api/test_public_shares_api.py::test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty PASSED [ 85%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_1_authorized_pagination_group_by_and_indexed_attachments PASSED [ 86%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_2_exploit_dos_bounds_rate_limits_and_no_ilike_scans PASSED [ 87%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_3_analytics_cache_isolation_revocation_and_service_validation PASSED [ 89%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_4_boundary_limits_cache_eviction_and_rls_containment PASSED [ 90%]
+kanban/tests/api/test_sec_pubshr_002.py::test_case_1_and_2_active_non_regression_and_archived_entity_containment PASSED [ 91%]
+kanban/tests/api/test_sec_pubshr_002.py::test_case_3_and_4_rpc_rls_enforcement_unarchive_parity_and_boundaries PASSED [ 93%]
+kanban/tests/api/test_sec_pubshr_003.py::test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visibility PASSED [ 94%]
+kanban/tests/api/test_sec_pubshr_003.py::test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_forbid PASSED [ 95%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_1_and_2_analytics_only_redacts_issue_identifiers PASSED [ 97%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_3_cache_mode_isolation_and_feature_override PASSED [ 98%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_4_analytics_boundaries_empty_project_and_disabled PASSED [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                      Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------------
-kanban/services/public_share_service.py     959     50    394     44    92%   253, 269, 282, 687->691, 868-869, 967->973, 970->968, 992-993, 1282, 1416, 1419->1422, 1469->1468, 1548->1543, 1592, 1595->1598, 1658, 1662, 1682, 1710, 1863->1865, 1868->1870, 1916-1917, 1919, 1945-1946, 1948, 2026, 2171->2173, 2174->2178, 2330-2336, 2343-2344, 2356-2363, 2375, 2376->2379, 2427, 2436->2438, 2444, 2550, 2568, 2583-2586, 2657-2658, 2674->2691, 2716, 2800->2799, 2802, 2834->2836, 2836->2838, 2838->2840, 2840->2842, 2843
+kanban/services/public_share_service.py     959     21    394     27    96%   687->691, 868-869, 970->968, 992-993, 1282, 1416, 1419->1422, 1469->1468, 1548->1543, 1592, 1595->1598, 1658, 1662, 1682, 1710, 1863->1865, 1868->1870, 1916-1917, 1919, 1945-1946, 1948, 2026, 2171->2173, 2376->2379, 2427, 2568, 2834->2836, 2836->2838, 2838->2840, 2840->2842, 2843
 -------------------------------------------------------------------------------------
-TOTAL                                       959     50    394     44    92%
-============================== 63 passed in 9.38s ==============================
-EXIT_CODE=0
+TOTAL                                       959     21    394     27    96%
+============================= 74 passed in 22.20s ==============================
