@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -38,6 +40,53 @@ CSP_VALUE: Final[str] = build_csp_policy()
 DEFAULT_EGRESS_ALLOWLIST: Final[str] = (
     "api.openai.com,generativelanguage.googleapis.com,api.anthropic.com"
 )
+_MAX_DOMAIN_LEN: Final[int] = 253
+_ASCII_SPACE_ORD: Final[int] = 0x20
+_ASCII_DEL_ORD: Final[int] = 0x7F
+_DOMAIN_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\Z",
+    re.ASCII,
+)
+
+
+def validate_domain(domain: str) -> str:
+    """Validate strict RFC 1035/1123 ASCII FQDN (or 'localhost') to prevent injection."""
+    raw_domain: object = domain
+    if not isinstance(raw_domain, str) or not raw_domain:
+        msg = f"Invalid domain {domain!r}: domain must be a non-empty ASCII hostname"
+        raise ValueError(msg)
+    if not domain.isascii():
+        msg = f"Invalid domain {domain!r}: non-ASCII characters are not permitted"
+        raise ValueError(msg)
+    if len(domain) > _MAX_DOMAIN_LEN:
+        msg = f"Invalid domain {domain!r}: exceeds RFC 1035 253-character maximum"
+        raise ValueError(msg)
+    if domain != domain.strip() or any(
+        ord(ch) <= _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in domain
+    ):
+        msg = f"Invalid domain {domain!r}: whitespace and control characters are forbidden"
+        raise ValueError(msg)
+
+    labels = domain.split(".")
+    for label in labels:
+        if not _DOMAIN_LABEL_RE.fullmatch(label):
+            msg = (
+                f"Invalid domain {domain!r}: label {label!r} violates RFC 1035/1123 hostname rules"
+            )
+            raise ValueError(msg)
+
+    if len(labels) == 1:
+        if domain.lower() != "localhost":
+            msg = (
+                f"Invalid domain {domain!r}: single-label hostnames other than "
+                "'localhost' are not valid FQDNs"
+            )
+            raise ValueError(msg)
+    elif not any(ch.isalpha() for ch in labels[-1]):
+        msg = f"Invalid domain {domain!r}: TLD label {labels[-1]!r} must not be all-numeric"
+        raise ValueError(msg)
+
+    return domain
 
 
 def _get_compose_template() -> str:
@@ -304,6 +353,7 @@ def _get_compose_template() -> str:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
+    # Enforce default-user password auth via /run/secrets/valkey_acl (no nopass).
     command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -317,8 +367,8 @@ def _get_compose_template() -> str:
       test:
         - "CMD-SHELL"
         - >-
-          valkey-cli -a "$(sed -n 's/.*>\\\\([^ ]*\\\\).*/\\\\1/p'
-          /run/secrets/valkey_acl | head -n1)" --no-auth-warning ping | grep -q PONG
+          REDISCLI_AUTH="$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p'
+          /run/secrets/valkey_acl | head -n1)" valkey-cli ping | grep -q PONG
       interval: 5s
       timeout: 5s
       retries: 5
@@ -369,7 +419,13 @@ volumes:
 
 def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> str:
     """Return formatted Caddyfile for domain terminating TLS 1.3."""
-    origin = (public_origin or f"https://{domain}").strip().rstrip("/")
+    validated_domain = validate_domain(domain)
+    if public_origin is not None and any(
+        ch in public_origin for ch in ("\r", "\n", "\x00", "{", "}", '"', "'", ";")
+    ):
+        msg = f"Invalid public_origin {public_origin!r}: forbidden directive characters"
+        raise ValueError(msg)
+    origin = (public_origin or f"https://{validated_domain}").strip().rstrip("/")
     csp_value = build_csp_policy(Settings(deployment_mode="production", public_origin=origin))
     return f"""{{
 	servers {{
@@ -377,7 +433,7 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 	}}
 }}
 
-{domain} {{
+{validated_domain} {{
 	tls {{
 		protocols tls1.3
 	}}
@@ -531,7 +587,13 @@ def _write_env_file_atomic(env_path: Path, env_content: str) -> None:
 
     tmp_env = env_path.with_name(f".{env_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(str(tmp_env), flags, ENV_FILE_MODE)
+    try:
+        fd = os.open(str(tmp_env), flags, ENV_FILE_MODE)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Refusing to write environment file to symlinked path: {env_path}"
+            raise ValueError(msg) from err
+        raise
     try:
         os.fchmod(fd, ENV_FILE_MODE)
         payload = env_content.encode("utf-8")
@@ -635,6 +697,22 @@ EOSQL
 """
 
 
+def _assert_no_symlink_targets(paths: tuple[Path, ...]) -> None:
+    """Reject any pre-existing symlink among target output paths."""
+    for target_path in paths:
+        if target_path.is_symlink():
+            msg = f"Refusing to write file to symlinked path: {target_path}"
+            raise ValueError(msg)
+
+
+def _resolve_root_keys(keyring_path: Path | None) -> tuple[str, str, bool]:
+    """Load carried-over KEK/pepper from keyring or mint fresh 256-bit keys."""
+    if keyring_path is not None:
+        keyring_data = _load_standalone_keyring(keyring_path)
+        return keyring_data["MASTER_KEK"], keyring_data["KB_AUTH_PEPPER"], True
+    return _generate_secret_b64url(), _generate_secret_b64url(), False
+
+
 def export_production_bundle(
     out_dir: Path,
     *,
@@ -642,15 +720,8 @@ def export_production_bundle(
     domain: str = "localhost",
 ) -> ComposeExportSummary:
     """Export hardened 5-network multi-container production bundle."""
-    if keyring_path is not None:
-        keyring_data = _load_standalone_keyring(keyring_path)
-        master_kek_b64 = keyring_data["MASTER_KEK"]
-        pepper_b64 = keyring_data["KB_AUTH_PEPPER"]
-        carried_over = True
-    else:
-        master_kek_b64 = _generate_secret_b64url()
-        pepper_b64 = _generate_secret_b64url()
-        carried_over = False
+    validated_domain = validate_domain(domain)
+    master_kek_b64, pepper_b64, carried_over = _resolve_root_keys(keyring_path)
 
     master_kek_bytes = base64.urlsafe_b64decode(master_kek_b64 + "=" * (-len(master_kek_b64) % 4))
     agent_service_key_b64 = (
@@ -661,6 +732,9 @@ def export_production_bundle(
         .rstrip("=")
     )
 
+    if out_dir.is_symlink():
+        msg = f"Refusing to write bundle to symlinked directory: {out_dir}"
+        raise ValueError(msg)
     out_dir.mkdir(parents=True, exist_ok=True)
     secrets_dir = out_dir / "secrets"
     if secrets_dir.is_symlink():
@@ -670,12 +744,35 @@ def export_production_bundle(
     secrets_dir.chmod(0o700)
 
     compose_path = out_dir / "docker-compose.yml"
-    compose_path.write_text(_get_compose_template(), encoding="utf-8")
-
     caddyfile_path = out_dir / "Caddyfile"
-    caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
-
     init_roles_path = out_dir / "init-db-roles.sh"
+    env_path = out_dir / ".env.production"
+    api_env_path = out_dir / ".env.api"
+    migrate_env_path = out_dir / ".env.migrate"
+    relay_env_path = out_dir / ".env.relay"
+    secret_paths = (
+        secrets_dir / "postgres_password.txt",
+        secrets_dir / "kanban_app_password.txt",
+        secrets_dir / "kanban_migrator_password.txt",
+        secrets_dir / "kanban_relay_password.txt",
+        secrets_dir / "agent_runtime_key.txt",
+        secrets_dir / "valkey_acl.txt",
+    )
+    _assert_no_symlink_targets(
+        (
+            compose_path,
+            caddyfile_path,
+            init_roles_path,
+            env_path,
+            api_env_path,
+            migrate_env_path,
+            relay_env_path,
+            *secret_paths,
+        )
+    )
+
+    compose_path.write_text(_get_compose_template(), encoding="utf-8")
+    caddyfile_path.write_text(_get_caddyfile_content(validated_domain), encoding="utf-8")
     init_roles_path.write_text(_get_init_db_roles_script(), encoding="utf-8")
     init_roles_path.chmod(0o750)
 
@@ -687,8 +784,8 @@ def export_production_bundle(
     fresh_valkey_password = _generate_secret_b64url()
 
     env_lines = [
-        f"KB_DOMAIN={domain}",
-        f"KB_PUBLIC_ORIGIN=https://{domain}",
+        f"KB_DOMAIN={validated_domain}",
+        f"KB_PUBLIC_ORIGIN=https://{validated_domain}",
         "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32",
         f"KB_MASTER_KEK_B64={master_kek_b64}",
         f"KB_AUTH_PEPPER_B64={pepper_b64}",
@@ -703,7 +800,6 @@ def export_production_bundle(
     ]
     env_content = "\n".join(env_lines) + "\n"
 
-    env_path = out_dir / ".env.production"
     _write_env_file_atomic(env_path, env_content)
 
     # Least-privilege per-service env files (0600) so auxiliary containers never mount
@@ -715,30 +811,28 @@ def export_production_bundle(
         f"KANBAN_DATABASE_URL=postgresql+asyncpg://kanban_app:{fresh_app_password}@postgres:5432/kanban\n"
         f"KANBAN_VALKEY_URL=valkey://default:{fresh_valkey_password}@valkey:6379/0\n"
     )
-    _write_env_file_atomic(out_dir / ".env.api", api_env_content)
+    _write_env_file_atomic(api_env_path, api_env_content)
 
     migrate_env_content = (
         f"KANBAN_MIGRATOR_DATABASE_URL="
         f"postgresql+asyncpg://kanban_migrator:{fresh_migrator_password}@postgres:5432/kanban\n"
     )
-    _write_env_file_atomic(out_dir / ".env.migrate", migrate_env_content)
+    _write_env_file_atomic(migrate_env_path, migrate_env_content)
 
     relay_env_content = (
         f"KANBAN_RELAY_DATABASE_URL="
         f"postgresql+asyncpg://kanban_relay:{fresh_relay_password}@postgres:5432/kanban\n"
     )
-    _write_env_file_atomic(out_dir / ".env.relay", relay_env_content)
+    _write_env_file_atomic(relay_env_path, relay_env_content)
 
     # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets
-    _write_env_file_atomic(secrets_dir / "postgres_password.txt", f"{fresh_pg_password}\n")
-    _write_env_file_atomic(secrets_dir / "kanban_app_password.txt", f"{fresh_app_password}\n")
+    _write_env_file_atomic(secret_paths[0], f"{fresh_pg_password}\n")
+    _write_env_file_atomic(secret_paths[1], f"{fresh_app_password}\n")
+    _write_env_file_atomic(secret_paths[2], f"{fresh_migrator_password}\n")
+    _write_env_file_atomic(secret_paths[3], f"{fresh_relay_password}\n")
+    _write_env_file_atomic(secret_paths[4], f"{agent_service_key_b64}\n")
     _write_env_file_atomic(
-        secrets_dir / "kanban_migrator_password.txt", f"{fresh_migrator_password}\n"
-    )
-    _write_env_file_atomic(secrets_dir / "kanban_relay_password.txt", f"{fresh_relay_password}\n")
-    _write_env_file_atomic(secrets_dir / "agent_runtime_key.txt", f"{agent_service_key_b64}\n")
-    _write_env_file_atomic(
-        secrets_dir / "valkey_acl.txt",
+        secret_paths[5],
         f"user default on >{fresh_valkey_password} ~* &* +@all\n",
     )
 
@@ -748,5 +842,5 @@ def export_production_bundle(
         caddyfile_path=caddyfile_path,
         env_path=env_path,
         carried_over_secrets=carried_over,
-        domain=domain,
+        domain=validated_domain,
     )
