@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from kanban.security.headers import build_csp_policy
-from kanban.security.keys import KeyMaterialError, load_key_material
+from kanban.security.keys import KeyMaterialError, derive_subkey, load_key_material
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
@@ -35,6 +35,9 @@ CADDY_IMAGE: Final[str] = (
 )
 
 CSP_VALUE: Final[str] = build_csp_policy()
+DEFAULT_EGRESS_ALLOWLIST: Final[str] = (
+    "api.openai.com,generativelanguage.googleapis.com,api.anthropic.com"
+)
 
 
 def _get_compose_template() -> str:
@@ -44,6 +47,7 @@ def _get_compose_template() -> str:
     image: {CADDY_IMAGE}
     restart: unless-stopped
     read_only: true
+    user: "65532:65532"
     cap_drop:
       - ALL
     cap_add:
@@ -53,22 +57,23 @@ def _get_compose_template() -> str:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /var/run
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run:rw,noexec,nosuid,nodev,size=16m
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     networks:
-      - edge_net
-      - app_net
+      edge_net: {{}}
+      app_net:
+        ipv4_address: 172.28.0.10
     volumes:
       - caddy_data:/data
       - caddy_config:/config
       - web_dist:/srv/www:ro
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
-      KB_DOMAIN: "${{KB_DOMAIN}}"
+      KB_DOMAIN: "${{KB_DOMAIN:-localhost}}"
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
 
   kanban-api:
@@ -84,8 +89,8 @@ def _get_compose_template() -> str:
     mem_limit: 512m
     # CASCADING CONTRACT [STOR-07]: Ephemeral runtime sockets & status only; never stateful blobs.
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-02, STOR-03, STOR-04, STOR-05]: Persistent stateful volumes.
     volumes:
       - attachments_data:/var/lib/kanban/data/attachments
@@ -94,6 +99,8 @@ def _get_compose_template() -> str:
       - imports_data:/var/lib/kanban/data/imports
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+      KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
+      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -107,8 +114,7 @@ def _get_compose_template() -> str:
       - "0.0.0.0"
       - "--port"
       - "8000"
-      - "--proxy-headers"
-      - "--forwarded-allow-ips=*"
+      - "--no-proxy-headers"
     networks:
       - app_net
       - data_net
@@ -117,8 +123,10 @@ def _get_compose_template() -> str:
         condition: service_healthy
       kanban-migrate:
         condition: service_completed_successfully
+    secrets:
+      - valkey_acl
     env_file:
-      - .env.production
+      - .env.api
 
   kanban-migrate:
     image: kanban:runtime-slim
@@ -132,7 +140,7 @@ def _get_compose_template() -> str:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     command: ["alembic", "upgrade", "head"]
     networks:
       - data_net
@@ -140,7 +148,7 @@ def _get_compose_template() -> str:
       postgres:
         condition: service_healthy
     env_file:
-      - .env.production
+      - .env.migrate
 
   mcp-server:
     image: kanban:runtime-slim
@@ -154,9 +162,10 @@ def _get_compose_template() -> str:
     pids_limit: 100
     mem_limit: 512m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+      KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"
@@ -165,8 +174,7 @@ def _get_compose_template() -> str:
       - "0.0.0.0"
       - "--port"
       - "8000"
-      - "--proxy-headers"
-      - "--forwarded-allow-ips=*"
+      - "--no-proxy-headers"
     networks:
       - app_net
 
@@ -182,21 +190,24 @@ def _get_compose_template() -> str:
     pids_limit: 100
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /run/kanban
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
     volumes:
       - git_mirrors_data:/var/lib/kanban/data/git-mirrors
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
-      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
+      KANBAN_EGRESS_ALLOWLIST: "${{KANBAN_EGRESS_ALLOWLIST:-{DEFAULT_EGRESS_ALLOWLIST}}}"
     command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
       - egress_llm_net
     depends_on:
       - kanban-api
+    secrets:
+      - agent_runtime_key
 
   script-sandbox:
     image: kanban:sandbox
@@ -213,7 +224,7 @@ def _get_compose_template() -> str:
     mem_limit: 256m
     # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
       - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
@@ -238,7 +249,7 @@ def _get_compose_template() -> str:
     pids_limit: 100
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     command: ["python", "-m", "database.outbox.relay"]
     networks:
       - data_net
@@ -246,12 +257,13 @@ def _get_compose_template() -> str:
       kanban-migrate:
         condition: service_completed_successfully
     env_file:
-      - .env.production
+      - .env.relay
 
   postgres:
     image: {POSTGRES_IMAGE}
     restart: unless-stopped
     read_only: true
+    user: "999:999"
     cap_drop:
       - ALL
     security_opt:
@@ -259,14 +271,20 @@ def _get_compose_template() -> str:
     pids_limit: 200
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /var/run/postgresql
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=999,gid=999
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
     environment:
       POSTGRES_DB: "${{POSTGRES_DB:-kanban}}"
       POSTGRES_USER: "${{POSTGRES_USER:-postgres}}"
-      POSTGRES_PASSWORD: "${{POSTGRES_PASSWORD}}"
+      POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
+    secrets:
+      - postgres_password
+      - kanban_app_password
+      - kanban_migrator_password
+      - kanban_relay_password
     networks:
       - data_net
     healthcheck:
@@ -279,20 +297,28 @@ def _get_compose_template() -> str:
     image: {VALKEY_IMAGE}
     restart: unless-stopped
     read_only: true
+    user: "999:999"
     cap_drop:
       - ALL
     security_opt:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
+    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
       - valkeydata:/data
+    secrets:
+      - valkey_acl
     networks:
       - data_net
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test:
+        - "CMD-SHELL"
+        - >-
+          valkey-cli -a "$(sed -n 's/.*>\\\\([^ ]*\\\\).*/\\\\1/p'
+          /run/secrets/valkey_acl | head -n1)" --no-auth-warning ping | grep -q PONG
       interval: 5s
       timeout: 5s
       retries: 5
@@ -302,12 +328,31 @@ networks:
     driver: bridge
   app_net:
     internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
   data_net:
     internal: true
   sandbox_net:
     internal: true
   egress_llm_net:
     driver: bridge
+    labels:
+      com.kanban.egress_policy: "allowlisted-llm-providers-only"
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  kanban_app_password:
+    file: ./secrets/kanban_app_password.txt
+  kanban_migrator_password:
+    file: ./secrets/kanban_migrator_password.txt
+  kanban_relay_password:
+    file: ./secrets/kanban_relay_password.txt
+  agent_runtime_key:
+    file: ./secrets/agent_runtime_key.txt
+  valkey_acl:
+    file: ./secrets/valkey_acl.txt
 
 volumes:
   caddy_data:
@@ -515,6 +560,81 @@ def _write_env_file_atomic(env_path: Path, env_content: str) -> None:
         raise
 
 
+def _get_init_db_roles_script() -> str:
+    """Return idempotent PostgreSQL initdb script provisioning least-privilege roles."""
+    return """#!/usr/bin/env bash
+set -euo pipefail
+
+APP_PW_FILE="/run/secrets/kanban_app_password"
+MIGRATOR_PW_FILE="/run/secrets/kanban_migrator_password"
+RELAY_PW_FILE="/run/secrets/kanban_relay_password"
+
+for pw_file in "${APP_PW_FILE}" "${MIGRATOR_PW_FILE}" "${RELAY_PW_FILE}"; do
+  if [ ! -r "${pw_file}" ]; then
+    echo "init-db-roles.sh: missing readable secret file ${pw_file}" >&2
+    exit 1
+  fi
+done
+
+APP_PW="$(tr -d '\\r\\n' < "${APP_PW_FILE}")"
+MIGRATOR_PW="$(tr -d '\\r\\n' < "${MIGRATOR_PW_FILE}")"
+RELAY_PW="$(tr -d '\\r\\n' < "${RELAY_PW_FILE}")"
+if [ -z "${APP_PW}" ] || [ -z "${MIGRATOR_PW}" ] || [ -z "${RELAY_PW}" ]; then
+  echo "init-db-roles.sh: role password secret files must not be empty" >&2
+  exit 1
+fi
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" \\
+  -v app_pw="${APP_PW}" \\
+  -v migrator_pw="${MIGRATOR_PW}" \\
+  -v relay_pw="${RELAY_PW}" <<'EOSQL'
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS ltree;
+CREATE EXTENSION IF NOT EXISTS vector;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_migrator') THEN
+    CREATE ROLE kanban_migrator LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_app') THEN
+    CREATE ROLE kanban_app LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+    CREATE ROLE kanban_relay LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rls_reader') THEN
+    CREATE ROLE app_rls_reader LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kb_infra_owner') THEN
+    CREATE ROLE kb_infra_owner NOLOGIN NOINHERIT NOBYPASSRLS;
+  END IF;
+END $$;
+
+ALTER ROLE kanban_migrator
+  NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD :'migrator_pw';
+ALTER ROLE kanban_app
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
+ALTER ROLE kanban_relay
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
+ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+
+GRANT kb_infra_owner TO kanban_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+GRANT USAGE ON SCHEMA public TO kanban_app, kanban_relay;
+
+DO $$
+BEGIN
+  EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
+  EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO kanban_app', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay', current_database());
+END $$;
+EOSQL
+"""
+
+
 def export_production_bundle(
     out_dir: Path,
     *,
@@ -532,7 +652,22 @@ def export_production_bundle(
         pepper_b64 = _generate_secret_b64url()
         carried_over = False
 
+    master_kek_bytes = base64.urlsafe_b64decode(master_kek_b64 + "=" * (-len(master_kek_b64) % 4))
+    agent_service_key_b64 = (
+        base64.urlsafe_b64encode(
+            derive_subkey(master_kek_bytes, "internal-service-v2/agent-runtime")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+
     out_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir = out_dir / "secrets"
+    if secrets_dir.is_symlink():
+        msg = f"Refusing to write secrets to symlinked directory: {secrets_dir}"
+        raise ValueError(msg)
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.chmod(0o700)
 
     compose_path = out_dir / "docker-compose.yml"
     compose_path.write_text(_get_compose_template(), encoding="utf-8")
@@ -540,15 +675,21 @@ def export_production_bundle(
     caddyfile_path = out_dir / "Caddyfile"
     caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
 
+    init_roles_path = out_dir / "init-db-roles.sh"
+    init_roles_path.write_text(_get_init_db_roles_script(), encoding="utf-8")
+    init_roles_path.chmod(0o750)
+
     fresh_session_key_b64 = _generate_secret_b64url()
     fresh_pg_password = _generate_secret_b64url()
     fresh_app_password = _generate_secret_b64url()
     fresh_migrator_password = _generate_secret_b64url()
+    fresh_relay_password = _generate_secret_b64url()
     fresh_valkey_password = _generate_secret_b64url()
 
     env_lines = [
         f"KB_DOMAIN={domain}",
         f"KB_PUBLIC_ORIGIN=https://{domain}",
+        "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32",
         f"KB_MASTER_KEK_B64={master_kek_b64}",
         f"KB_AUTH_PEPPER_B64={pepper_b64}",
         f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
@@ -557,12 +698,49 @@ def export_production_bundle(
         f"POSTGRES_PASSWORD={fresh_pg_password}",
         f"KANBAN_APP_PASSWORD={fresh_app_password}",
         f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
+        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
         f"VALKEY_PASSWORD={fresh_valkey_password}",
     ]
     env_content = "\n".join(env_lines) + "\n"
 
     env_path = out_dir / ".env.production"
     _write_env_file_atomic(env_path, env_content)
+
+    # Least-privilege per-service env files (0600) so auxiliary containers never mount
+    # monolithic .env.production or receive MASTER_KEK / AUTH_PEPPER / POSTGRES_PASSWORD.
+    api_env_content = (
+        f"KB_MASTER_KEK_B64={master_kek_b64}\n"
+        f"KB_AUTH_PEPPER_B64={pepper_b64}\n"
+        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}\n"
+        f"KANBAN_DATABASE_URL=postgresql+asyncpg://kanban_app:{fresh_app_password}@postgres:5432/kanban\n"
+        f"KANBAN_VALKEY_URL=valkey://default:{fresh_valkey_password}@valkey:6379/0\n"
+    )
+    _write_env_file_atomic(out_dir / ".env.api", api_env_content)
+
+    migrate_env_content = (
+        f"KANBAN_MIGRATOR_DATABASE_URL="
+        f"postgresql+asyncpg://kanban_migrator:{fresh_migrator_password}@postgres:5432/kanban\n"
+    )
+    _write_env_file_atomic(out_dir / ".env.migrate", migrate_env_content)
+
+    relay_env_content = (
+        f"KANBAN_RELAY_DATABASE_URL="
+        f"postgresql+asyncpg://kanban_relay:{fresh_relay_password}@postgres:5432/kanban\n"
+    )
+    _write_env_file_atomic(out_dir / ".env.relay", relay_env_content)
+
+    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets
+    _write_env_file_atomic(secrets_dir / "postgres_password.txt", f"{fresh_pg_password}\n")
+    _write_env_file_atomic(secrets_dir / "kanban_app_password.txt", f"{fresh_app_password}\n")
+    _write_env_file_atomic(
+        secrets_dir / "kanban_migrator_password.txt", f"{fresh_migrator_password}\n"
+    )
+    _write_env_file_atomic(secrets_dir / "kanban_relay_password.txt", f"{fresh_relay_password}\n")
+    _write_env_file_atomic(secrets_dir / "agent_runtime_key.txt", f"{agent_service_key_b64}\n")
+    _write_env_file_atomic(
+        secrets_dir / "valkey_acl.txt",
+        f"user default on >{fresh_valkey_password} ~* &* +@all\n",
+    )
 
     return ComposeExportSummary(
         out_dir=out_dir,

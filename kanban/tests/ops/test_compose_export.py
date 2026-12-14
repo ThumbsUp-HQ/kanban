@@ -95,14 +95,21 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert agent_env == {
         "KANBAN_API_BASE_URL": "http://kanban-api:8000",
         "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
-        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
+        "KANBAN_SERVICE_KEY_FILE": "/run/secrets/agent_runtime_key",
+        "KANBAN_EGRESS_ALLOWLIST": (
+            "${KANBAN_EGRESS_ALLOWLIST:-api.openai.com,generativelanguage.googleapis.com,api.anthropic.com}"
+        ),
     }
     assert "env_file" not in services["agent-runtime"]
     for forbidden_secret in (
         "POSTGRES_PASSWORD",
         "KANBAN_APP_PASSWORD",
         "KANBAN_MIGRATOR_PASSWORD",
+        "KANBAN_RELAY_PASSWORD",
         "VALKEY_PASSWORD",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_MASTER_KEK",
+        "KANBAN_MASTER_KEK_FILE",
         "KB_AUTH_PEPPER_B64",
         "KB_SESSION_HMAC_KEY_B64",
     ):
