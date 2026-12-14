@@ -1,0 +1,1718 @@
+diff --git a/kanban/ops/backup_service.py b/kanban/ops/backup_service.py
+index 6f273076..55a55086 100644
+--- a/kanban/ops/backup_service.py
++++ b/kanban/ops/backup_service.py
+@@ -38,6 +38,7 @@ from kanban.ops.backup_crypto import (
+     decrypt_stream,
+     encrypt_stream,
+ )
++from kanban.security.keys import KEY_LENGTH_BYTES, KeyMaterialError, load_key_material
+ from kanban.standalone.export_service import decrypt_backup
+ 
+ if TYPE_CHECKING:
+@@ -56,6 +57,7 @@ _TEMP_ROOT_PATHS: Final[tuple[str, ...]] = (
+ )
+ FILE_MODE_PRIVATE: Final[int] = 0o600
+ DIR_MODE_PRIVATE: Final[int] = 0o700
++MAX_CARRYOVER_FILE_BYTES: Final[int] = 65536
+ 
+ 
+ class BackupError(Exception):
+@@ -509,36 +511,93 @@ def _load_keyring_secrets_strict(
+     return master_kek_b64, pepper_b64
+ 
+ 
++def _is_permission_denied_path(target_path: Path) -> bool:
++    """Return True when inspecting target_path fails with PermissionError (EACCES/EPERM)."""
++    try:
++        os.lstat(target_path)
++    except PermissionError:
++        return True
++    except OSError:
++        return False
++    return False
++
++
++def _read_validated_env_carryover() -> dict[str, str] | None:
++    """Load and validate 32-byte MASTER_KEK and KB_AUTH_PEPPER from env, if both are set."""
++    env_kek = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
++    env_pepper = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
++    if not env_kek or not env_pepper:
++        return None
++    return {
++        "MASTER_KEK": _validate_b64url_32_secret(
++            env_kek,
++            "KB_MASTER_KEK_B64",
++            source_label="environment",
++            error_cls=BackupError,
++        ),
++        "KB_AUTH_PEPPER": _validate_b64url_32_secret(
++            env_pepper,
++            "KB_AUTH_PEPPER_B64",
++            source_label="environment",
++            error_cls=BackupError,
++        ),
++    }
++
++
+ def _read_secrets_carryover(
+     keyring_path: Path | None,
+ ) -> dict[str, str]:
+-    """Read MASTER_KEK and KB_AUTH_PEPPER from standalone keyring file or env."""
++    """Read and validate MASTER_KEK and KB_AUTH_PEPPER via load_key_material(); fail closed."""
+     # CASCADING CONTRACT [STOR-06]: Preserve MASTER_KEK and KB_AUTH_PEPPER across backup/cutover.
+-    master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
+-    pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
+-
+-    if master_kek_b64 and pepper_b64:
+-        return {
+-            "MASTER_KEK": master_kek_b64,
+-            "KB_AUTH_PEPPER": pepper_b64,
+-        }
+-
+-    if keyring_path is not None:
+-        master_kek_b64, pepper_b64 = _load_keyring_secrets_strict(
+-            keyring_path, master_kek_b64, pepper_b64
++    try:
++        key_material = load_key_material(keyring_file=keyring_path)
++    except (KeyMaterialError, OSError, ValueError) as err:
++        env_keyring = os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
++        blocked_path = (
++            keyring_path
++            if keyring_path is not None
++            else (Path(env_keyring) if env_keyring is not None else None)
+         )
+-
+-    if not master_kek_b64:
+-        master_kek_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+-    if not pepper_b64:
+-        pepper_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
++        permission_blocked = isinstance(err.__cause__, PermissionError) or (
++            blocked_path is not None and _is_permission_denied_path(blocked_path)
++        )
++        if permission_blocked or (keyring_path is None and env_keyring is None):
++            env_secrets = _read_validated_env_carryover()
++            if env_secrets is not None:
++                return env_secrets
++        target_desc = (
++            str(keyring_path) if keyring_path is not None else "environment/default keyring"
++        )
++        msg = f"Failed to load secrets carryover keyring from {target_desc}: {err}"
++        raise BackupError(msg) from err
+ 
+     return {
+-        "MASTER_KEK": master_kek_b64,
+-        "KB_AUTH_PEPPER": pepper_b64,
++        "MASTER_KEK": base64.urlsafe_b64encode(key_material.master_kek).decode("ascii").rstrip("="),
++        "KB_AUTH_PEPPER": base64.urlsafe_b64encode(key_material.auth_pepper)
++        .decode("ascii")
++        .rstrip("="),
+     }
+ 
+ 
++def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> None:
++    """Create target_path atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
++    try:
++        os.fchmod(fd, FILE_MODE_PRIVATE)
++        view = memoryview(payload_bytes)
++        written = 0
++        while written < len(view):
++            written += os.write(fd, view[written:])
++    except Exception:
++        with contextlib.suppress(OSError):
++            target_path.unlink(missing_ok=True)
++        raise
++    finally:
++        with contextlib.suppress(OSError):
++            os.close(fd)
++
++
+ def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
+     """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
+     if src_item.is_symlink():
+@@ -745,6 +804,7 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
+ ) -> BackupSummary:
+     """Create an encrypted backup archive atomically with permissions 0600."""
+     start_time = time.monotonic()
++    carryover_secrets = _read_secrets_carryover(keyring_path) if include_secrets else None
+     pg_server_ver, alembic_rev = _run_sync(_inspect_db_metadata(db_url))
+     pg_dump_bin = resolve_pg_dump_bin()
+ 
+@@ -756,11 +816,12 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
+         sha256_pgdump = _execute_pg_dump(pg_dump_bin, db_url, pgdump_file)
+         att_sha256, att_count = _index_attachments(attachments_dir, work_dir)
+ 
+-        if include_secrets:
+-            secrets = _read_secrets_carryover(keyring_path)
++        if carryover_secrets is not None:
+             secrets_path = work_dir / "secrets_carryover.json"
+-            secrets_path.write_text(json.dumps(secrets, indent=2), encoding="utf-8")
+-            secrets_path.chmod(FILE_MODE_PRIVATE)
++            _write_private_file_exclusive(
++                secrets_path,
++                json.dumps(carryover_secrets, indent=2).encode("utf-8"),
++            )
+ 
+         manifest = BackupManifest(
+             format_version=MANIFEST_FORMAT_VERSION,
+@@ -1024,47 +1085,142 @@ def _write_keyring_atomic(target_keyring_path: Path, payload_bytes: bytes) -> No
+     tmp_keyring = target_keyring_path.with_name(
+         f".{target_keyring_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp"
+     )
+-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+-    fd = os.open(str(tmp_keyring), flags, FILE_MODE_PRIVATE)
++    _write_private_file_exclusive(tmp_keyring, payload_bytes)
++    if target_keyring_path.is_symlink():
++        with contextlib.suppress(OSError):
++            tmp_keyring.unlink(missing_ok=True)
++        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
++        raise RestoreError(msg)
+     try:
+-        os.fchmod(fd, FILE_MODE_PRIVATE)
+-        view = memoryview(payload_bytes)
+-        written = 0
+-        while written < len(view):
+-            written += os.write(fd, view[written:])
++        tmp_keyring.replace(target_keyring_path)
+     except Exception:
+         with contextlib.suppress(OSError):
+-            tmp_keyring.unlink()
++            tmp_keyring.unlink(missing_ok=True)
+         raise
++
++
++def _validate_b64url_32_secret(
++    raw_val: object,
++    key_name: str,
++    *,
++    source_label: str,
++    error_cls: type[BackupError],
++) -> str:
++    """Validate that a secret value is a non-empty base64url-encoded 32-byte key."""
++    if not isinstance(raw_val, str) or not raw_val or raw_val.strip() != raw_val:
++        msg = f"Invalid or missing {key_name} in {source_label}"
++        raise error_cls(msg)
++    padding = "=" * (-len(raw_val) % 4)
++    try:
++        decoded = base64.b64decode(raw_val + padding, altchars=b"-_", validate=True)
++    except Exception as err:
++        msg = f"Malformed base64url {key_name} in {source_label}: {err}"
++        raise error_cls(msg) from err
++    if len(decoded) != KEY_LENGTH_BYTES:
++        msg = (
++            f"Invalid {key_name} length in {source_label}: "
++            f"expected {KEY_LENGTH_BYTES} bytes, got {len(decoded)}"
++        )
++        raise error_cls(msg)
++    return base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=")
++
++
++def _validate_carryover_b64_key(data: dict[str, Any], key_name: str) -> str:
++    """Validate that a carryover key is a non-empty base64url-encoded 32-byte secret."""
++    return _validate_b64url_32_secret(
++        data.get(key_name),
++        key_name,
++        source_label="secrets_carryover.json",
++        error_cls=RestoreError,
++    )
++
++
++def _open_carryover_fd(secrets_file: Path) -> int | None:
++    """Open secrets_carryover.json with O_NOFOLLOW, returning None on ENOENT."""
++    if secrets_file.is_symlink():
++        msg = f"Refusing to restore secrets from symlinked carryover file: {secrets_file}"
++        raise RestoreError(msg)
++
++    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        return os.open(str(secrets_file), read_flags)
++    except OSError as err:
++        if err.errno == errno.ENOENT:
++            return None
++        if err.errno == errno.ELOOP:
++            msg = f"Refusing to restore secrets from symlinked carryover file: {secrets_file}"
++            raise RestoreError(msg) from err
++        msg = f"Failed to open secrets_carryover.json: {err}"
++        raise RestoreError(msg) from err
++
++
++def _read_carryover_bytes_from_fd(fd: int, secrets_file: Path) -> bytes:
++    """Validate regular file stat and read bounded carryover bytes from fd."""
++    st = os.fstat(fd)
++    if not stat.S_ISREG(st.st_mode):
++        msg = f"secrets_carryover.json must be a regular file: {secrets_file}"
++        raise RestoreError(msg)
++    if st.st_size > MAX_CARRYOVER_FILE_BYTES:
++        msg = "secrets_carryover.json exceeds maximum allowed size"
++        raise RestoreError(msg)
++    chunks: list[bytes] = []
++    total = 0
++    while chunk := os.read(fd, MAX_CARRYOVER_FILE_BYTES):
++        total += len(chunk)
++        if total > MAX_CARRYOVER_FILE_BYTES:
++            msg = "secrets_carryover.json exceeds maximum allowed size"
++            raise RestoreError(msg)
++        chunks.append(chunk)
++    return b"".join(chunks)
++
++
++def _read_carryover_secrets_file(secrets_file: Path) -> tuple[str, str] | None:
++    """Read and validate secrets_carryover.json; return None if absent or raise RestoreError."""
++    fd = _open_carryover_fd(secrets_file)
++    if fd is None:
++        return None
++
++    try:
++        raw_bytes = _read_carryover_bytes_from_fd(fd, secrets_file)
++        secrets_data = json.loads(raw_bytes.decode("utf-8"))
++    except RestoreError:
++        raise
++    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
++        msg = f"Failed to parse secrets_carryover.json: {err}"
++        raise RestoreError(msg) from err
+     finally:
+         with contextlib.suppress(OSError):
+             os.close(fd)
+-    if target_keyring_path.is_symlink():
+-        with contextlib.suppress(OSError):
+-            tmp_keyring.unlink()
+-        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
++
++    if not isinstance(secrets_data, dict):
++        msg = "secrets_carryover.json root must be a JSON object"
+         raise RestoreError(msg)
+-    tmp_keyring.replace(target_keyring_path)
++
++    validated_kek = _validate_carryover_b64_key(secrets_data, "MASTER_KEK")
++    validated_pepper = _validate_carryover_b64_key(secrets_data, "KB_AUTH_PEPPER")
++    return validated_kek, validated_pepper
+ 
+ 
+ def _restore_secrets(
+     extract_dir: Path,
+     target_keyring_path: Path | None,
+ ) -> bool:
+-    """Extract and carry over keyring secrets if present in archive."""
+-    secrets_file = extract_dir / "secrets_carryover.json"
+-    if not secrets_file.is_file() or target_keyring_path is None:
++    """Extract and carry over validated keyring secrets if present in archive."""
++    if target_keyring_path is None:
+         return False
+ 
+     if target_keyring_path.is_symlink() or target_keyring_path.parent.is_symlink():
+         msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
+         raise RestoreError(msg)
+ 
+-    try:
+-        secrets_data = json.loads(secrets_file.read_text(encoding="utf-8"))
+-        if not isinstance(secrets_data, dict):
+-            return False
++    secrets_file = extract_dir / "secrets_carryover.json"
++    validated = _read_carryover_secrets_file(secrets_file)
++    if validated is None:
++        return False
++
++    validated_kek, validated_pepper = validated
+ 
++    try:
+         target_keyring_path.parent.mkdir(parents=True, exist_ok=True)
+         with contextlib.suppress(OSError):
+             target_keyring_path.parent.chmod(DIR_MODE_PRIVATE)
+@@ -1073,8 +1229,8 @@ def _restore_secrets(
+         target_payload = {
+             "version": 1,
+             "created_at": datetime.now(UTC).isoformat(),
+-            "MASTER_KEK": secrets_data.get("MASTER_KEK", ""),
+-            "KB_AUTH_PEPPER": secrets_data.get("KB_AUTH_PEPPER", ""),
++            "MASTER_KEK": validated_kek,
++            "KB_AUTH_PEPPER": validated_pepper,
+             "SESSION_HMAC_KEY": session_key,
+             "db_roles": {"kanban_app": app_pw, "kanban_migrator": mig_pw},
+         }
+@@ -1082,9 +1238,11 @@ def _restore_secrets(
+             target_keyring_path,
+             json.dumps(target_payload, indent=2).encode("utf-8"),
+         )
+-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
+-        logger.warning("Failed to restore secrets carryover: %s", err)
+-        return False
++    except RestoreError:
++        raise
++    except (OSError, ValueError) as err:
++        msg = f"Failed to restore secrets carryover into {target_keyring_path}: {err}"
++        raise RestoreError(msg) from err
+     else:
+         return True
+ 
+diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
+index 6af57741..071d10d9 100644
+--- a/kanban/ops/compose_export.py
++++ b/kanban/ops/compose_export.py
+@@ -7,13 +7,14 @@ carrying over MASTER_KEK and KB_AUTH_PEPPER while rotating session keys.
+ from __future__ import annotations
+ 
+ import base64
+-import json
++import contextlib
+ import logging
+ import os
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Any, Final
++from typing import TYPE_CHECKING, Final
+ 
+ from kanban.security.headers import build_csp_policy
++from kanban.security.keys import KeyMaterialError, load_key_material
+ from kanban.settings import Settings
+ 
+ if TYPE_CHECKING:
+@@ -462,18 +463,56 @@ def _generate_secret_b64url() -> str:
+     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+ 
+ 
+-def _load_standalone_keyring(keyring_path: Path) -> dict[str, Any] | None:
+-    """Read and validate standalone keyring.json file if present."""
+-    if not keyring_path.is_file():
+-        return None
++def _load_standalone_keyring(keyring_path: Path) -> dict[str, str]:
++    """Read and validate standalone keyring.json via load_key_material(); fail closed."""
+     try:
+-        content = keyring_path.read_text(encoding="utf-8")
+-        data = json.loads(content)
+-        if isinstance(data, dict):
+-            return data
+-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
+-        logger.warning("Could not read standalone keyring at %s: %s", keyring_path, err)
+-    return None
++        key_material = load_key_material(keyring_file=keyring_path)
++    except (KeyMaterialError, OSError, ValueError) as err:
++        msg = f"Failed to load standalone keyring at {keyring_path}: {err}"
++        raise ValueError(msg) from err
++    return {
++        "MASTER_KEK": base64.urlsafe_b64encode(key_material.master_kek).decode("ascii").rstrip("="),
++        "KB_AUTH_PEPPER": base64.urlsafe_b64encode(key_material.auth_pepper)
++        .decode("ascii")
++        .rstrip("="),
++    }
++
++
++def _write_env_file_atomic(env_path: Path, env_content: str) -> None:
++    """Create .env.production atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
++    if env_path.is_symlink():
++        msg = f"Refusing to write environment file to symlinked path: {env_path}"
++        raise ValueError(msg)
++
++    tmp_env = env_path.with_name(f".{env_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp")
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(str(tmp_env), flags, ENV_FILE_MODE)
++    try:
++        os.fchmod(fd, ENV_FILE_MODE)
++        payload = env_content.encode("utf-8")
++        view = memoryview(payload)
++        written = 0
++        while written < len(view):
++            written += os.write(fd, view[written:])
++    except Exception:
++        with contextlib.suppress(OSError):
++            tmp_env.unlink(missing_ok=True)
++        raise
++    finally:
++        with contextlib.suppress(OSError):
++            os.close(fd)
++
++    if env_path.is_symlink():
++        with contextlib.suppress(OSError):
++            tmp_env.unlink(missing_ok=True)
++        msg = f"Refusing to write environment file to symlinked path: {env_path}"
++        raise ValueError(msg)
++    try:
++        tmp_env.replace(env_path)
++    except Exception:
++        with contextlib.suppress(OSError):
++            tmp_env.unlink(missing_ok=True)
++        raise
+ 
+ 
+ def export_production_bundle(
+@@ -483,6 +522,16 @@ def export_production_bundle(
+     domain: str = "localhost",
+ ) -> ComposeExportSummary:
+     """Export hardened 5-network multi-container production bundle."""
++    if keyring_path is not None:
++        keyring_data = _load_standalone_keyring(keyring_path)
++        master_kek_b64 = keyring_data["MASTER_KEK"]
++        pepper_b64 = keyring_data["KB_AUTH_PEPPER"]
++        carried_over = True
++    else:
++        master_kek_b64 = _generate_secret_b64url()
++        pepper_b64 = _generate_secret_b64url()
++        carried_over = False
++
+     out_dir.mkdir(parents=True, exist_ok=True)
+ 
+     compose_path = out_dir / "docker-compose.yml"
+@@ -491,23 +540,6 @@ def export_production_bundle(
+     caddyfile_path = out_dir / "Caddyfile"
+     caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
+ 
+-    carried_over = False
+-    master_kek_b64 = ""
+-    pepper_b64 = ""
+-
+-    if keyring_path is not None:
+-        keyring_data = _load_standalone_keyring(keyring_path)
+-        if keyring_data:
+-            master_kek_b64 = str(keyring_data.get("MASTER_KEK", ""))
+-            pepper_b64 = str(keyring_data.get("KB_AUTH_PEPPER", ""))
+-            if master_kek_b64 and pepper_b64:
+-                carried_over = True
+-
+-    if not master_kek_b64:
+-        master_kek_b64 = _generate_secret_b64url()
+-    if not pepper_b64:
+-        pepper_b64 = _generate_secret_b64url()
+-
+     fresh_session_key_b64 = _generate_secret_b64url()
+     fresh_pg_password = _generate_secret_b64url()
+     fresh_app_password = _generate_secret_b64url()
+@@ -530,8 +562,7 @@ def export_production_bundle(
+     env_content = "\n".join(env_lines) + "\n"
+ 
+     env_path = out_dir / ".env.production"
+-    env_path.write_text(env_content, encoding="utf-8")
+-    env_path.chmod(ENV_FILE_MODE)
++    _write_env_file_atomic(env_path, env_content)
+ 
+     return ComposeExportSummary(
+         out_dir=out_dir,
+diff --git a/kanban/tests/ops/test_backup_restore.py b/kanban/tests/ops/test_backup_restore.py
+index ef10f39b..e4b1a323 100644
+--- a/kanban/tests/ops/test_backup_restore.py
++++ b/kanban/tests/ops/test_backup_restore.py
+@@ -472,6 +472,7 @@ async def test_positive_standalone_to_production_roundtrip(
+         ),
+         encoding="utf-8",
+     )
++    keyring_file.chmod(0o600)
+ 
+     raw_oidc_secret = b"okta_client_secret_xyz123_confidential"
+     wrapped_secret = _wrap_secret_dek(raw_oidc_secret, master_kek_bytes)
+diff --git a/kanban/tests/ops/test_compose_export.py b/kanban/tests/ops/test_compose_export.py
+index 3ef66cf7..5ca8c00f 100644
+--- a/kanban/tests/ops/test_compose_export.py
++++ b/kanban/tests/ops/test_compose_export.py
+@@ -2,10 +2,12 @@
+ 
+ from __future__ import annotations
+ 
++import base64
+ import json
+ import stat
+ from typing import TYPE_CHECKING
+ 
++import pytest
+ import yaml
+ 
+ from kanban.ops.compose_export import export_production_bundle
+@@ -21,9 +23,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+     keyring_dir.mkdir(parents=True)
+     keyring_file = keyring_dir / "keyring.json"
+ 
+-    master_kek = "k4zX9_EXAMPLE_MASTER_KEK_BASE64URL_32B_KEY123"
+-    auth_pepper = "p8wY2_EXAMPLE_AUTH_PEPPER_BASE64URL_32B_KEY45"
+-    old_session_key = "s1aB3_OLD_SESSION_KEY_TO_BE_ROTATED_AWAY123"
++    master_kek = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
++    auth_pepper = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
++    old_session_key = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
+ 
+     keyring_file.write_text(
+         json.dumps(
+@@ -41,6 +43,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+         ),
+         encoding="utf-8",
+     )
++    keyring_file.chmod(0o600)
+ 
+     out_dir = tmp_path / "prod_bundle"
+     domain = "kanban.production.corp"
+@@ -201,24 +204,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
+ 
+ 
+ def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
+-    """Verify ops compose export falls back cleanly on missing, corrupt, or partial keyrings."""
+-    s1 = export_production_bundle(
+-        out_dir=tmp_path / "missing_kr",
+-        keyring_path=tmp_path / "does_not_exist.json",
+-    )
+-    assert s1.carried_over_secrets is False
++    """Verify ops compose export fails closed on missing, corrupt, or partial keyrings."""
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        export_production_bundle(
++            out_dir=tmp_path / "missing_kr",
++            keyring_path=tmp_path / "does_not_exist.json",
++        )
+ 
+     corrupt = tmp_path / "corrupt.json"
+     corrupt.write_text("{invalid", encoding="utf-8")
+-    s2 = export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
+-    assert s2.carried_over_secrets is False
++    corrupt.chmod(0o600)
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
+ 
+     list_kr = tmp_path / "list.json"
+     list_kr.write_text("[1, 2]", encoding="utf-8")
+-    s3 = export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
+-    assert s3.carried_over_secrets is False
++    list_kr.chmod(0o600)
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
+ 
+     partial_kr = tmp_path / "partial.json"
+     partial_kr.write_text(json.dumps({"MASTER_KEK": "only-kek"}), encoding="utf-8")
+-    s4 = export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)
+-    assert s4.carried_over_secrets is False
++    partial_kr.chmod(0o600)
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)
+diff --git a/kanban/tests/ops/test_ops_coverage.py b/kanban/tests/ops/test_ops_coverage.py
+index 3b91134e..8e5a3932 100644
+--- a/kanban/tests/ops/test_ops_coverage.py
++++ b/kanban/tests/ops/test_ops_coverage.py
+@@ -11,6 +11,7 @@ from __future__ import annotations
+ 
+ import argparse
+ import asyncio
++import base64
+ import io
+ import json
+ import os
+@@ -166,36 +167,57 @@ def test_parse_db_conn_params() -> None:
+ 
+ 
+ def test_read_secrets_carryover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+-    """Test reading secrets from standalone keyring or environment."""
++    """Test reading validated secrets from standalone keyring or environment fail-closed."""
++    kek_b64 = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
++    pepper_b64 = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
++    session_b64 = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
++
+     keyring_file = tmp_path / "test_keyring.json"
+     keyring_file.write_text(
+-        json.dumps({"MASTER_KEK": "explicit_kek_123", "KB_AUTH_PEPPER": "explicit_pepper_456"}),
++        json.dumps(
++            {
++                "MASTER_KEK": kek_b64,
++                "KB_AUTH_PEPPER": pepper_b64,
++                "SESSION_HMAC_KEY": session_b64,
++            }
++        ),
+         encoding="utf-8",
+     )
++    keyring_file.chmod(0o600)
+ 
+     secrets = _read_secrets_carryover(keyring_file)
+-    assert secrets["MASTER_KEK"] == "explicit_kek_123"
+-    assert secrets["KB_AUTH_PEPPER"] == "explicit_pepper_456"
++    assert secrets["MASTER_KEK"] == kek_b64
++    assert secrets["KB_AUTH_PEPPER"] == pepper_b64
+ 
+     bad_keyring = tmp_path / "bad_keyring.json"
+     bad_keyring.write_text("invalid json content", encoding="utf-8")
+-    monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
+-    monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
+-    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++    bad_keyring.chmod(0o600)
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_AUTH_PEPPER",
++        "KB_AUTH_PEPPER_B64",
++        "KANBAN_SESSION_HMAC_KEY",
++        "KB_SESSION_HMAC_KEY_B64",
++    ):
++        monkeypatch.delenv(var, raising=False)
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
+         _read_secrets_carryover(bad_keyring)
+ 
+-    missing_secrets = _read_secrets_carryover(tmp_path / "missing_keyring.json")
+-    assert len(missing_secrets["MASTER_KEK"]) > 10
+-    assert len(missing_secrets["KB_AUTH_PEPPER"]) > 10
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++        _read_secrets_carryover(tmp_path / "missing_keyring.json")
+ 
+-    none_secrets = _read_secrets_carryover(None)
+-    assert len(none_secrets["MASTER_KEK"]) > 10
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++        _read_secrets_carryover(None)
+ 
+-    monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
+-    monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pepper_b64")
++    monkeypatch.setenv("KB_MASTER_KEK_B64", kek_b64)
++    monkeypatch.setenv("KB_AUTH_PEPPER_B64", pepper_b64)
++    monkeypatch.setenv("KB_SESSION_HMAC_KEY_B64", session_b64)
+     env_secrets = _read_secrets_carryover(None)
+-    assert env_secrets["MASTER_KEK"] == "env_kek_b64"
+-    assert env_secrets["KB_AUTH_PEPPER"] == "env_pepper_b64"
++    assert env_secrets["MASTER_KEK"] == kek_b64
++    assert env_secrets["KB_AUTH_PEPPER"] == pepper_b64
+ 
+ 
+ def test_safe_extract_tar_security(tmp_path: Path) -> None:
+@@ -306,25 +328,30 @@ def test_restore_secrets_and_attachments(tmp_path: Path) -> None:
+ 
+     corrupt_sec = ext_dir / "secrets_carryover.json"
+     corrupt_sec.write_text("invalid json", encoding="utf-8")
+-    assert _restore_secrets(ext_dir, tmp_path / "target_keyring.json") is False
++    with pytest.raises(RestoreError, match=r"Failed to parse secrets_carryover\.json"):
++        _restore_secrets(ext_dir, tmp_path / "target_keyring.json")
+ 
+     assert _restore_attachments(ext_dir, None) == 0
+     assert _restore_attachments(ext_dir, tmp_path / "dest_att") == 0
+ 
+ 
+ def test_compose_export_keyring_edge_cases(tmp_path: Path) -> None:
+-    """Test standalone keyring parsing and partial key carryover in compose export."""
+-    assert _load_standalone_keyring(tmp_path / "nonexistent.json") is None
++    """Test standalone keyring parsing and partial key carryover fail closed in compose export."""
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        _load_standalone_keyring(tmp_path / "nonexistent.json")
+ 
+     bad_keyring = tmp_path / "corrupt.json"
+     bad_keyring.write_text("not json", encoding="utf-8")
+-    assert _load_standalone_keyring(bad_keyring) is None
++    bad_keyring.chmod(0o600)
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        _load_standalone_keyring(bad_keyring)
+ 
+     partial_keyring = tmp_path / "partial.json"
+     partial_keyring.write_text(json.dumps({"MASTER_KEK": "only_kek"}), encoding="utf-8")
++    partial_keyring.chmod(0o600)
+     out_dir = tmp_path / "compose_out"
+-    summary = export_production_bundle(out_dir, keyring_path=partial_keyring)
+-    assert summary.carried_over_secrets is False
++    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++        export_production_bundle(out_dir, keyring_path=partial_keyring)
+ 
+ 
+ def test_cli_key_resolution_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@@ -732,7 +759,8 @@ def test_backup_service_additional_coverage_branches(tmp_path: Path) -> None:
+     extract_dir = tmp_path / "extract_non_dict"
+     extract_dir.mkdir(parents=True)
+     (extract_dir / "secrets_carryover.json").write_text("[]", encoding="utf-8")
+-    assert _restore_secrets(extract_dir, tmp_path / "target_keyring.json") is False
++    with pytest.raises(RestoreError, match="must be a JSON object"):
++        _restore_secrets(extract_dir, tmp_path / "target_keyring.json")
+ 
+     # 3. _execute_pg_restore returncode not in (0, 1)
+     mock_err = subprocess.CalledProcessError(2, ["pg_restore"], stderr=b"pg_restore fatal error")
+diff --git a/kanban/tests/ops/test_sec_opsio_007.py b/kanban/tests/ops/test_sec_opsio_007.py
+new file mode 100644
+index 00000000..fb0dc070
+--- /dev/null
++++ b/kanban/tests/ops/test_sec_opsio_007.py
+@@ -0,0 +1,1001 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and boundary tests for SEC-OPSIO-007 (KAN-639).
++
++Verifies closure of CWE-320 silent regeneration of MASTER_KEK / KB_AUTH_PEPPER,
++unvalidated keyring overwrite on backup/restore/export, and non-atomic 0600
++secret file creation:
++1. Authorized Happy-Path Non-Regression (Positive): valid 0600/0400 keyrings load
++   via load_key_material(), backup/restore/export preserve MASTER_KEK and
++   KB_AUTH_PEPPER while rotating SESSION_HMAC_KEY, and fresh export without
++   keyring_path continues minting CSPRNG keys.
++2. Exploit / Bypass Closure (SEC-OPSIO-007 Negative Security Invariant): missing,
++   corrupt, partial, wrong-length, 0644, or symlinked keyrings fail closed on
++   backup carryover and compose export without minting random keys; malformed or
++   empty secrets_carryover.json fails closed with RestoreError without touching
++   target_keyring_path; secret files are created atomically with 0600 from birth.
++3. Environment & Mode Compatibility Parity: valid env vars / KB_KEYRING_PATH
++   load cleanly via load_key_material(), absent carryover returns False on
++   restore, and CLI promote export-compose fails closed on invalid keyring.
++4. Resource, Concurrency & Boundary Limits: concurrent exports/reads remain
++   deterministic, size bounds on secrets_carryover.json fail closed, and >=95%
++   coverage is achieved across compose_export and touched backup_service paths.
++"""
++
++from __future__ import annotations
++
++import base64
++import concurrent.futures
++import errno
++import hashlib
++import json
++import os
++import stat
++import tarfile
++from pathlib import Path
++from types import SimpleNamespace
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++
++from kanban.cli.ops import main as ops_main
++from kanban.ops.backup_crypto import BackupIntegrityError, RawKeySource
++from kanban.ops.backup_service import (
++    BackupError,
++    BackupManifest,
++    RestoreError,
++    TargetDatabaseNotEmptyError,
++    _assert_target_db_empty_or_confirmed,
++    _copy_and_hash_attachment_nofollow,
++    _copy_attachment_nofollow,
++    _ensure_real_attachment_parent_dirs,
++    _index_attachments,
++    _is_permission_denied_path,
++    _load_keyring_secrets_strict,
++    _open_keyring_carryover_nofollow,
++    _read_carryover_secrets_file,
++    _read_existing_db_roles,
++    _read_secrets_carryover,
++    _restore_attachments,
++    _restore_secrets,
++    _unpack_archive_for_restore,
++    _validate_no_symlinks_in_tree,
++    _verify_extracted_attachments_index,
++    _write_keyring_atomic,
++    create_backup,
++    verify_backup,
++)
++from kanban.ops.compose_export import (
++    _load_standalone_keyring,
++    _write_env_file_atomic,
++    export_production_bundle,
++)
++
++
++def _b64url_32(seed: int) -> str:
++    """Return deterministic 32-byte unpadded base64url key for tests."""
++    return base64.urlsafe_b64encode(bytes([seed]) * 32).decode("ascii").rstrip("=")
++
++
++def _write_valid_keyring(
++    path: Path,
++    *,
++    seeds: tuple[int, int, int] = (0x11, 0x22, 0x33),
++    mode: int = 0o600,
++    db_roles: dict[str, str] | None = None,
++) -> tuple[str, str, str]:
++    """Write a valid STOR-06 keyring JSON file with explicit POSIX mode."""
++    kek_seed, pepper_seed, session_seed = seeds
++    path.parent.mkdir(parents=True, exist_ok=True)
++    kek_b64 = _b64url_32(kek_seed)
++    pepper_b64 = _b64url_32(pepper_seed)
++    session_b64 = _b64url_32(session_seed)
++    payload: dict[str, Any] = {
++        "version": 1,
++        "created_at": "2026-12-01T00:00:00Z",
++        "MASTER_KEK": kek_b64,
++        "KB_AUTH_PEPPER": pepper_b64,
++        "SESSION_HMAC_KEY": session_b64,
++        "db_roles": db_roles or {"kanban_app": "app_pw_1", "kanban_migrator": "mig_pw_1"},
++    }
++    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
++    path.chmod(mode)
++    return kek_b64, pepper_b64, session_b64
++
++
++def _clear_key_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Clear all keyring and root-key environment variables."""
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_AUTH_PEPPER",
++        "KB_AUTH_PEPPER_B64",
++        "KANBAN_SESSION_HMAC_KEY",
++        "KB_SESSION_HMAC_KEY_B64",
++        "KANBAN_MASTER_KEK_KID",
++        "KB_DEPLOYMENT_MODE",
++        "KANBAN_DEPLOYMENT_MODE",
++    ):
++        monkeypatch.delenv(var, raising=False)
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++def test_case_1_carryover_backup_restore_and_compose_export_happy_path(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Valid 0600 keyring preserves MASTER_KEK and KB_AUTH_PEPPER across backup/restore/export."""
++    _clear_key_env(monkeypatch)
++    kr_path = tmp_path / "secrets" / "keyring.json"
++    kek_b64, pepper_b64, old_session_b64 = _write_valid_keyring(kr_path, mode=0o600)
++
++    # 1a. _read_secrets_carryover validates and loads exact keys
++    carryover = _read_secrets_carryover(kr_path)
++    assert carryover == {"MASTER_KEK": kek_b64, "KB_AUTH_PEPPER": pepper_b64}
++
++    # 1b. create_backup(include_secrets=True) packages secrets_carryover.json cleanly
++    archive_path = tmp_path / "backup.kbbak"
++    backup_key = RawKeySource(b"\x55" * 32)
++
++    def _fake_pg_dump(_bin: str, _db: str, out_file: Path) -> str:
++        payload = b"PGDMP_SYNTHETIC"
++        out_file.write_bytes(payload)
++        return hashlib.sha256(payload).hexdigest()
++
++    with (
++        patch(
++            "kanban.ops.backup_service._inspect_db_metadata",
++            new=MagicMock(return_value=("16.4", "rev_001")),
++        ),
++        patch("kanban.ops.backup_service._run_sync", return_value=("16.4", "rev_001")),
++        patch("kanban.ops.backup_service.resolve_pg_dump_bin", return_value="/usr/bin/pg_dump"),
++        patch("kanban.ops.backup_service._execute_pg_dump", side_effect=_fake_pg_dump),
++    ):
++        summary = create_backup(
++            db_url="postgresql://localhost/kanban",
++            out_path=archive_path,
++            key_source=backup_key,
++            include_secrets=True,
++            keyring_path=kr_path,
++        )
++
++    assert summary.manifest.includes_keyring_secrets is True
++    assert verify_backup(archive_path, backup_key).includes_keyring_secrets is True
++
++    # 1c. _restore_secrets validates keys, preserves existing db_roles, and rotates SESSION_HMAC_KEY
++    extract_dir = tmp_path / "extracted"
++    extract_dir.mkdir()
++    (extract_dir / "secrets_carryover.json").write_text(json.dumps(carryover), encoding="utf-8")
++
++    target_kr = tmp_path / "restored" / "keyring.json"
++    _write_valid_keyring(
++        target_kr,
++        seeds=(0x01, 0x02, 0x03),
++        db_roles={"kanban_app": "keep_app_pw", "kanban_migrator": "keep_mig_pw"},
++    )
++
++    assert _restore_secrets(extract_dir, target_kr) is True
++    assert stat.S_IMODE(target_kr.stat().st_mode) == 0o600
++    restored = json.loads(target_kr.read_text(encoding="utf-8"))
++    assert restored["MASTER_KEK"] == kek_b64
++    assert restored["KB_AUTH_PEPPER"] == pepper_b64
++    assert restored["SESSION_HMAC_KEY"] != old_session_b64
++    assert restored["db_roles"] == {"kanban_app": "keep_app_pw", "kanban_migrator": "keep_mig_pw"}
++
++    # 1d. export_production_bundle with keyring_path carries over KEK + pepper and rotates session
++    prod_dir = tmp_path / "prod_carryover"
++    export_sum = export_production_bundle(prod_dir, keyring_path=kr_path, domain="prod.example.com")
++    assert export_sum.carried_over_secrets is True
++    assert stat.S_IMODE(export_sum.env_path.stat().st_mode) == 0o600
++    env_text = export_sum.env_path.read_text(encoding="utf-8")
++    assert f"KB_MASTER_KEK_B64={kek_b64}\n" in env_text
++    assert f"KB_AUTH_PEPPER_B64={pepper_b64}\n" in env_text
++    assert f"KB_SESSION_HMAC_KEY_B64={old_session_b64}" not in env_text
++
++    # 1e. Fresh export WITHOUT keyring_path still mints valid 32-byte keys
++    fresh_dir = tmp_path / "prod_fresh"
++    fresh_sum = export_production_bundle(fresh_dir, keyring_path=None, domain="fresh.example.com")
++    assert fresh_sum.carried_over_secrets is False
++    assert stat.S_IMODE(fresh_sum.env_path.stat().st_mode) == 0o600
++    fresh_env = dict(
++        line.split("=", 1) for line in fresh_sum.env_path.read_text(encoding="utf-8").splitlines()
++    )
++    for var_name in ("KB_MASTER_KEK_B64", "KB_AUTH_PEPPER_B64", "KB_SESSION_HMAC_KEY_B64"):
++        raw = base64.urlsafe_b64decode(fresh_env[var_name] + "==")
++        assert len(raw) == 32
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-OPSIO-007 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++def _build_bad_keyrings(tmp_path: Path) -> list[tuple[str, Path]]:
++    """Construct diverse invalid/hostile keyring fixtures for fail-closed tests."""
++    cases: list[tuple[str, Path]] = []
++
++    cases.append(("missing", tmp_path / "does_not_exist.json"))
++
++    corrupt = tmp_path / "corrupt.json"
++    corrupt.write_text("{not valid json", encoding="utf-8")
++    corrupt.chmod(0o600)
++    cases.append(("corrupt_json", corrupt))
++
++    non_dict = tmp_path / "list.json"
++    non_dict.write_text("[1, 2, 3]", encoding="utf-8")
++    non_dict.chmod(0o600)
++    cases.append(("non_dict", non_dict))
++
++    partial = tmp_path / "partial.json"
++    partial.write_text(json.dumps({"MASTER_KEK": _b64url_32(1)}), encoding="utf-8")
++    partial.chmod(0o600)
++    cases.append(("partial_keys", partial))
++
++    empty_val = tmp_path / "empty_val.json"
++    empty_val.write_text(
++        json.dumps(
++            {
++                "MASTER_KEK": "",
++                "KB_AUTH_PEPPER": _b64url_32(2),
++                "SESSION_HMAC_KEY": _b64url_32(3),
++            }
++        ),
++        encoding="utf-8",
++    )
++    empty_val.chmod(0o600)
++    cases.append(("empty_value", empty_val))
++
++    short_key = tmp_path / "short_key.json"
++    short_key.write_text(
++        json.dumps(
++            {
++                "MASTER_KEK": base64.urlsafe_b64encode(b"short").decode("ascii").rstrip("="),
++                "KB_AUTH_PEPPER": _b64url_32(2),
++                "SESSION_HMAC_KEY": _b64url_32(3),
++            }
++        ),
++        encoding="utf-8",
++    )
++    short_key.chmod(0o600)
++    cases.append(("short_16b_key", short_key))
++
++    bad_mode = tmp_path / "bad_mode.json"
++    _write_valid_keyring(bad_mode, mode=0o644)
++    cases.append(("mode_0644", bad_mode))
++
++    exec_mode = tmp_path / "exec_mode.json"
++    _write_valid_keyring(exec_mode, mode=0o700)
++    cases.append(("mode_0700", exec_mode))
++
++    sym_target = tmp_path / "sym_target.json"
++    _write_valid_keyring(sym_target, mode=0o600)
++    sym_link = tmp_path / "sym_keyring.json"
++    sym_link.symlink_to(sym_target)
++    cases.append(("symlink", sym_link))
++
++    return cases
++
++
++def test_case_2_backup_and_compose_export_fail_closed_on_invalid_keyring_without_minting(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Missing, corrupt, 0644, short, or symlinked keyrings fail closed with zero key minting."""
++    _clear_key_env(monkeypatch)
++
++    for label, bad_kr in _build_bad_keyrings(tmp_path):
++        # _read_secrets_carryover must raise BackupError
++        with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++            _read_secrets_carryover(bad_kr)
++
++        # create_backup(include_secrets=True) must fail closed before pg_dump
++        mock_db = MagicMock()
++        with (
++            patch("kanban.ops.backup_service._inspect_db_metadata", new=mock_db),
++            pytest.raises(BackupError),
++        ):
++            create_backup(
++                db_url="postgresql://localhost/kanban",
++                out_path=tmp_path / f"out_{label}.kbbak",
++                key_source=RawKeySource(b"\x11" * 32),
++                include_secrets=True,
++                keyring_path=bad_kr,
++            )
++        mock_db.assert_not_called()
++
++        # _load_standalone_keyring and export_production_bundle must fail closed with ValueError
++        with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++            _load_standalone_keyring(bad_kr)
++
++        out_bundle = tmp_path / f"bundle_{label}"
++        with pytest.raises(ValueError, match="Failed to load standalone keyring"):
++            export_production_bundle(out_bundle, keyring_path=bad_kr)
++        assert not (out_bundle / ".env.production").exists()
++
++    # create_backup(include_secrets=True, keyring_path=None) with no env keys must also fail closed
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++        _read_secrets_carryover(None)
++
++
++@pytest.mark.parametrize(
++    "payload",
++    [
++        "not json at all",
++        "[]",
++        "{}",
++        json.dumps({"MASTER_KEK": _b64url_32(1)}),
++        json.dumps({"KB_AUTH_PEPPER": _b64url_32(2)}),
++        json.dumps({"MASTER_KEK": "", "KB_AUTH_PEPPER": _b64url_32(2)}),
++        json.dumps({"MASTER_KEK": _b64url_32(1), "KB_AUTH_PEPPER": "   "}),
++        json.dumps({"MASTER_KEK": f" {_b64url_32(1)}", "KB_AUTH_PEPPER": _b64url_32(2)}),
++        json.dumps({"MASTER_KEK": "not!valid*base64", "KB_AUTH_PEPPER": _b64url_32(2)}),
++        json.dumps(
++            {
++                "MASTER_KEK": base64.urlsafe_b64encode(b"\xaa" * 16).decode("ascii").rstrip("="),
++                "KB_AUTH_PEPPER": _b64url_32(2),
++            }
++        ),
++        json.dumps(
++            {
++                "MASTER_KEK": _b64url_32(1),
++                "KB_AUTH_PEPPER": base64.urlsafe_b64encode(b"\xbb" * 33)
++                .decode("ascii")
++                .rstrip("="),
++            }
++        ),
++        json.dumps({"MASTER_KEK": 12345, "KB_AUTH_PEPPER": _b64url_32(2)}),
++    ],
++)
++def test_case_2_restore_secrets_rejects_malformed_carryover_without_overwriting_target(
++    tmp_path: Path,
++    payload: str,
++) -> None:
++    """Malformed secrets_carryover.json raises RestoreError without overwriting keyring."""
++    extract_dir = tmp_path / "extract"
++    extract_dir.mkdir()
++    (extract_dir / "secrets_carryover.json").write_text(payload, encoding="utf-8")
++
++    target_kr = tmp_path / "existing_keyring.json"
++    _write_valid_keyring(target_kr, seeds=(0x77, 0x88, 0x99), mode=0o600)
++    original_bytes = target_kr.read_bytes()
++
++    with pytest.raises(RestoreError):
++        _restore_secrets(extract_dir, target_kr)
++
++    assert target_kr.read_bytes() == original_bytes
++
++
++def test_case_2_restore_secrets_rejects_symlinked_carryover_and_target_paths(
++    tmp_path: Path,
++) -> None:
++    """_restore_secrets rejects symlinked secrets_carryover.json, target keyring, or parent dir."""
++    extract_dir = tmp_path / "extract"
++    extract_dir.mkdir()
++    real_carry = tmp_path / "outside.json"
++    real_carry.write_text(
++        json.dumps({"MASTER_KEK": _b64url_32(1), "KB_AUTH_PEPPER": _b64url_32(2)}),
++        encoding="utf-8",
++    )
++    sym_carry = extract_dir / "secrets_carryover.json"
++    sym_carry.symlink_to(real_carry)
++
++    target_kr = tmp_path / "target_keyring.json"
++    with pytest.raises(RestoreError, match="symlinked carryover"):
++        _restore_secrets(extract_dir, target_kr)
++
++    # ELOOP at os.open time on carryover file
++    sym_carry.unlink()
++    sym_carry.write_text(real_carry.read_text(encoding="utf-8"), encoding="utf-8")
++    orig_open = os.open
++
++    def _eloop_open(path: str, flags: int, mode: int = 0o777) -> int:
++        if path == str(sym_carry):
++            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
++        return orig_open(path, flags, mode)
++
++    with (
++        patch("os.open", side_effect=_eloop_open),
++        pytest.raises(RestoreError, match="symlinked carryover"),
++    ):
++        _restore_secrets(extract_dir, target_kr)
++
++    # Symlinked target keyring path and symlinked parent directory
++    real_target = tmp_path / "real_target.json"
++    sym_target = tmp_path / "sym_target.json"
++    sym_target.symlink_to(real_target)
++    with pytest.raises(RestoreError, match="symlinked path"):
++        _restore_secrets(extract_dir, sym_target)
++
++    real_parent = tmp_path / "real_parent"
++    real_parent.mkdir()
++    sym_parent = tmp_path / "sym_parent"
++    sym_parent.symlink_to(real_parent)
++    with pytest.raises(RestoreError, match="symlinked path"):
++        _restore_secrets(extract_dir, sym_parent / "keyring.json")
++
++
++def test_case_2_atomic_0600_creation_from_birth_and_symlink_env_rejection(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Secret files use os.open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0o600) under umask 0."""
++    _clear_key_env(monkeypatch)
++    kr_path = tmp_path / "secrets" / "keyring.json"
++    _write_valid_keyring(kr_path, mode=0o600)
++
++    recorded_opens: list[tuple[str, int, int | None]] = []
++    orig_open = os.open
++
++    def _spy_open(
++        path: str,
++        flags: int,
++        mode: int = 0o777,
++        *,
++        dir_fd: int | None = None,
++    ) -> int:
++        recorded_opens.append((path, flags, mode))
++        return orig_open(path, flags, mode, dir_fd=dir_fd)
++
++    old_umask = os.umask(0o000)
++    try:
++        # 1. export_production_bundle .env.production
++        out_dir = tmp_path / "umask0_bundle"
++        with patch("os.open", side_effect=_spy_open):
++            summary = export_production_bundle(out_dir, keyring_path=kr_path)
++        assert stat.S_IMODE(summary.env_path.stat().st_mode) == 0o600
++
++        # 2. _restore_secrets tmp_keyring
++        extract_dir = tmp_path / "extract"
++        extract_dir.mkdir()
++        (extract_dir / "secrets_carryover.json").write_text(
++            json.dumps({"MASTER_KEK": _b64url_32(1), "KB_AUTH_PEPPER": _b64url_32(2)}),
++            encoding="utf-8",
++        )
++        restored_kr = tmp_path / "restored" / "keyring.json"
++        with patch("os.open", side_effect=_spy_open):
++            assert _restore_secrets(extract_dir, restored_kr) is True
++        assert stat.S_IMODE(restored_kr.stat().st_mode) == 0o600
++
++        # 3. create_backup(include_secrets=True) secrets_carryover.json in work_dir
++        archive_path = tmp_path / "umask0.kbbak"
++
++        def _fake_pg_dump(_bin: str, _db: str, out_file: Path) -> str:
++            out_file.write_bytes(b"PGDMP_OK")
++            return "b" * 64
++
++        with (
++            patch("os.open", side_effect=_spy_open),
++            patch(
++                "kanban.ops.backup_service._inspect_db_metadata",
++                new=MagicMock(return_value=("16.4", "rev_002")),
++            ),
++            patch("kanban.ops.backup_service._run_sync", return_value=("16.4", "rev_002")),
++            patch("kanban.ops.backup_service.resolve_pg_dump_bin", return_value="/usr/bin/pg_dump"),
++            patch("kanban.ops.backup_service._execute_pg_dump", side_effect=_fake_pg_dump),
++        ):
++            create_backup(
++                db_url="postgresql://localhost/kanban",
++                out_path=archive_path,
++                key_source=RawKeySource(b"\x66" * 32),
++                include_secrets=True,
++                keyring_path=kr_path,
++            )
++    finally:
++        os.umask(old_umask)
++
++    expected_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    write_opens = [
++        entry
++        for entry in recorded_opens
++        if any(entry[0].endswith(suffix) for suffix in (".tmp", "secrets_carryover.json"))
++        and (entry[1] & os.O_CREAT) != 0
++    ]
++    assert len(write_opens) >= 3
++    for path_str, flags, mode in write_opens:
++        assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
++        assert mode == 0o600, f"Expected 0600 birth mode on {path_str}, got {oct(mode or 0)}"
++
++    # Verify secrets_carryover.json stored inside the encrypted tar archive has mode 0600
++    dec_tar = tmp_path / "check.tar"
++    with (
++        archive_path.open("rb") as in_f,
++        dec_tar.open("wb") as out_f,
++    ):
++        from kanban.ops.backup_crypto import decrypt_stream  # noqa: PLC0415
++
++        decrypt_stream(in_f, out_f, RawKeySource(b"\x66" * 32))
++    with tarfile.open(dec_tar, "r") as tar:
++        sec_member = tar.getmember("secrets_carryover.json")
++        assert (sec_member.mode & 0o777) == 0o600
++
++    # Symlinked .env.production rejected fail-closed
++    sym_bundle = tmp_path / "sym_bundle"
++    sym_bundle.mkdir()
++    (sym_bundle / ".env.production").symlink_to(tmp_path / "victim.env")
++    with pytest.raises(ValueError, match="symlinked path"):
++        export_production_bundle(sym_bundle)
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++def test_case_3_env_key_material_and_cli_parity(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Env-based load_key_material() and CLI promote export-compose uphold fail-closed parity."""
++    _clear_key_env(monkeypatch)
++    kek_b64 = _b64url_32(0x41)
++    pepper_b64 = _b64url_32(0x42)
++    session_b64 = _b64url_32(0x43)
++
++    # Partial env vars (missing KB_AUTH_PEPPER_B64) must fail closed
++    monkeypatch.setenv("KB_MASTER_KEK_B64", kek_b64)
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++        _read_secrets_carryover(None)
++
++    # Malformed env var (16-byte key) must fail closed
++    monkeypatch.setenv("KB_AUTH_PEPPER_B64", "short")
++    with pytest.raises(BackupError, match="Malformed base64url KB_AUTH_PEPPER_B64"):
++        _read_secrets_carryover(None)
++
++    # Valid KEK + pepper env vars work (both standalone worker env and full load_key_material env)
++    monkeypatch.setenv("KB_AUTH_PEPPER_B64", pepper_b64)
++    assert _read_secrets_carryover(None) == {"MASTER_KEK": kek_b64, "KB_AUTH_PEPPER": pepper_b64}
++
++    monkeypatch.setenv("KB_SESSION_HMAC_KEY_B64", session_b64)
++    env_secrets = _read_secrets_carryover(None)
++    assert env_secrets == {"MASTER_KEK": kek_b64, "KB_AUTH_PEPPER": pepper_b64}
++
++    # Permission-restricted (0000) secrets dir falls back to validated env vars, else fails closed
++    locked_dir = tmp_path / "locked_secrets"
++    locked_dir.mkdir()
++    locked_kr = locked_dir / "keyring.json"
++    _write_valid_keyring(locked_kr, seeds=(0x44, 0x45, 0x46), mode=0o600)
++    locked_dir.chmod(0o000)
++    try:
++        assert _read_secrets_carryover(locked_kr) == {
++            "MASTER_KEK": kek_b64,
++            "KB_AUTH_PEPPER": pepper_b64,
++        }
++        _clear_key_env(monkeypatch)
++        with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++            _read_secrets_carryover(locked_kr)
++    finally:
++        locked_dir.chmod(0o700)
++
++    # KB_KEYRING_PATH env var with 0400 read-only keyring works cleanly
++    _clear_key_env(monkeypatch)
++    ro_kr = tmp_path / "ro_keyring.json"
++    ro_kek, ro_pepper, _ = _write_valid_keyring(ro_kr, seeds=(0x51, 0x52, 0x53), mode=0o400)
++    monkeypatch.setenv("KB_KEYRING_PATH", str(ro_kr))
++    assert _read_secrets_carryover(None) == {"MASTER_KEK": ro_kek, "KB_AUTH_PEPPER": ro_pepper}
++
++    # Mode 0400 keyring also works for compose export
++    bundle_dir = tmp_path / "ro_bundle"
++    ro_sum = export_production_bundle(bundle_dir, keyring_path=ro_kr)
++    assert ro_sum.carried_over_secrets is True
++
++    # Re-exporting over existing regular .env.production succeeds and maintains 0600
++    ro_sum_2 = export_production_bundle(bundle_dir, keyring_path=ro_kr)
++    assert stat.S_IMODE(ro_sum_2.env_path.stat().st_mode) == 0o600
++
++    # CLI promote export-compose fails closed (exit 1) on invalid --carry-over-keyring
++    rc_bad = ops_main(
++        [
++            "promote",
++            "export-compose",
++            "--out-dir",
++            str(tmp_path / "cli_bad"),
++            "--domain",
++            "cli-bad.example.com",
++            "--carry-over-keyring",
++            str(tmp_path / "missing_cli_kr.json"),
++        ]
++    )
++    assert rc_bad == 1
++
++    rc_good = ops_main(
++        [
++            "promote",
++            "export-compose",
++            "--out-dir",
++            str(tmp_path / "cli_good"),
++            "--domain",
++            "cli-good.example.com",
++            "--carry-over-keyring",
++            str(ro_kr),
++        ]
++    )
++    assert rc_good == 0
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_case_4_concurrency_error_cleanup_and_boundary_limits(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Concurrent exports/reads are safe, size/write failures clean up, and error paths raise."""
++    _clear_key_env(monkeypatch)
++    kr_path = tmp_path / "secrets" / "keyring.json"
++    kek_b64, pepper_b64, _ = _write_valid_keyring(kr_path, seeds=(0x61, 0x62, 0x63))
++
++    # 1. Concurrent _read_secrets_carryover and export_production_bundle
++    def _worker(idx: int) -> tuple[dict[str, str], bool]:
++        sec = _read_secrets_carryover(kr_path)
++        s = export_production_bundle(tmp_path / f"conc_{idx}", keyring_path=kr_path)
++        return sec, s.carried_over_secrets
++
++    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
++        results = list(pool.map(_worker, range(12)))
++
++    assert all(sec == {"MASTER_KEK": kek_b64, "KB_AUTH_PEPPER": pepper_b64} for sec, _ in results)
++    assert all(carried is True for _, carried in results)
++
++    # 2. _restore_secrets absent secrets_carryover.json or target_keyring_path=None -> False
++    empty_ext = tmp_path / "empty_ext"
++    empty_ext.mkdir()
++    assert _restore_secrets(empty_ext, None) is False
++    assert _restore_secrets(empty_ext, tmp_path / "unused_kr.json") is False
++
++    # 3. Size limit (>64 KiB) and non-regular file boundaries on _read_carryover_secrets_file
++    oversized = empty_ext / "secrets_carryover.json"
++    oversized.write_text(json.dumps({"MASTER_KEK": "A" * 70000}), encoding="utf-8")
++    with pytest.raises(RestoreError, match="exceeds maximum allowed size"):
++        _read_carryover_secrets_file(oversized)
++
++    fifo_stat = os.stat_result((stat.S_IFIFO | 0o600, 1, 1, 1, 0, 0, 10, 0, 0, 0))
++    with (
++        patch("os.fstat", return_value=fifo_stat),
++        pytest.raises(RestoreError, match="must be a regular file"),
++    ):
++        _read_carryover_secrets_file(oversized)
++
++    # Chunked read exceeding 65536 bytes even if fstat reported smaller size
++    reg_stat = os.stat_result((stat.S_IFREG | 0o600, 1, 1, 1, 0, 0, 10, 0, 0, 0))
++    with (
++        patch("os.fstat", return_value=reg_stat),
++        patch("os.read", side_effect=[b"x" * 65536, b"y"]),
++        pytest.raises(RestoreError, match="exceeds maximum allowed size"),
++    ):
++        _read_carryover_secrets_file(oversized)
++
++    # Generic OSError opening carryover file raises RestoreError
++    with (
++        patch("os.open", side_effect=PermissionError("denied")),
++        pytest.raises(RestoreError, match=r"Failed to open secrets_carryover\.json"),
++    ):
++        _read_carryover_secrets_file(oversized)
++
++    # 4. Atomic temp cleanup on write/replace failures in backup_service and compose_export
++    fail_env = tmp_path / "fail_env" / ".env.production"
++    fail_env.parent.mkdir()
++    with (
++        patch("os.write", side_effect=OSError("disk full")),
++        pytest.raises(OSError, match="disk full"),
++    ):
++        _write_env_file_atomic(fail_env, "KB_DOMAIN=x\n")
++    assert list(fail_env.parent.glob("*.tmp")) == []
++
++    # Post-write symlink race in _write_env_file_atomic and _write_keyring_atomic
++    with (
++        patch.object(Path, "is_symlink", side_effect=[False, True]),
++        pytest.raises(ValueError, match="symlinked path"),
++    ):
++        _write_env_file_atomic(fail_env, "KB_DOMAIN=x\n")
++    assert list(fail_env.parent.glob("*.tmp")) == []
++
++    fail_kr = tmp_path / "fail_kr" / "keyring.json"
++    fail_kr.parent.mkdir()
++    with (
++        patch("os.write", side_effect=OSError("disk full")),
++        pytest.raises(OSError, match="disk full"),
++    ):
++        _write_keyring_atomic(fail_kr, b"{}")
++    assert list(fail_kr.parent.glob("*.tmp")) == []
++
++    with (
++        patch.object(Path, "is_symlink", return_value=True),
++        pytest.raises(RestoreError, match="symlinked path"),
++    ):
++        _write_keyring_atomic(fail_kr, b"{}")
++    assert list(fail_kr.parent.glob("*.tmp")) == []
++
++    # _restore_secrets propagates OSError during target write as RestoreError
++    valid_ext = tmp_path / "valid_ext"
++    valid_ext.mkdir()
++    (valid_ext / "secrets_carryover.json").write_text(
++        json.dumps({"MASTER_KEK": kek_b64, "KB_AUTH_PEPPER": pepper_b64}),
++        encoding="utf-8",
++    )
++    with (
++        patch("kanban.ops.backup_service._write_keyring_atomic", side_effect=OSError("io error")),
++        pytest.raises(RestoreError, match="Failed to restore secrets carryover"),
++    ):
++        _restore_secrets(valid_ext, fail_kr)
++
++    with (
++        patch(
++            "kanban.ops.backup_service._write_keyring_atomic",
++            side_effect=RestoreError("direct restore err"),
++        ),
++        pytest.raises(RestoreError, match="direct restore err"),
++    ):
++        _restore_secrets(valid_ext, fail_kr)
++
++
++def test_case_4_backup_service_symlink_attachment_and_keyring_branches(  # noqa: PLR0915
++    tmp_path: Path,
++) -> None:
++    """Exercise remaining backup_service symlink, attachment, and strict-open safety branches."""
++    # 1. _is_permission_denied_path branches
++    assert _is_permission_denied_path(tmp_path) is False
++    assert _is_permission_denied_path(tmp_path / "missing_xyz") is False
++    with patch("os.lstat", side_effect=PermissionError("denied")):
++        assert _is_permission_denied_path(tmp_path / "blocked") is True
++
++    # 2. _open_keyring_carryover_nofollow & _load_keyring_secrets_strict branches
++    assert _open_keyring_carryover_nofollow(tmp_path / "enoent.json") is None
++    with (
++        patch.object(Path, "is_symlink", side_effect=OSError(errno.ENOENT, "missing")),
++    ):
++        assert _open_keyring_carryover_nofollow(tmp_path / "enoent2.json") is None
++    with (
++        patch.object(Path, "is_symlink", side_effect=OSError(errno.EIO, "io")),
++        pytest.raises(BackupError, match="Failed to read secrets carryover keyring"),
++    ):
++        _open_keyring_carryover_nofollow(tmp_path / "ioerr.json")
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=OSError(errno.ENOENT, "race")),
++    ):
++        assert _open_keyring_carryover_nofollow(tmp_path / "enoent3.json") is None
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=PermissionError("denied")),
++        pytest.raises(BackupError, match="Failed to read secrets carryover keyring"),
++    ):
++        _open_keyring_carryover_nofollow(tmp_path / "eperm.json")
++
++    strict_bad = tmp_path / "strict_bad.json"
++    strict_bad.write_text("{bad", encoding="utf-8")
++    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++        _load_keyring_secrets_strict(strict_bad, None, None)
++
++    strict_list = tmp_path / "strict_list.json"
++    strict_list.write_text("[]", encoding="utf-8")
++    with pytest.raises(BackupError, match="keyring JSON root must be an object"):
++        _load_keyring_secrets_strict(strict_list, None, None)
++
++    strict_good = tmp_path / "strict_good.json"
++    strict_good.write_text(
++        json.dumps({"MASTER_KEK": "k_val", "KB_AUTH_PEPPER": "p_val"}),
++        encoding="utf-8",
++    )
++    assert _load_keyring_secrets_strict(strict_good, None, None) == ("k_val", "p_val")
++
++    # 3. _read_existing_db_roles when db_roles key is absent + replace() error cleanup
++    no_roles_kr = tmp_path / "no_roles.json"
++    no_roles_kr.write_text(json.dumps({"version": 1}), encoding="utf-8")
++    app_pw, mig_pw = _read_existing_db_roles(no_roles_kr)
++    assert len(app_pw) >= 32
++    assert len(mig_pw) >= 32
++
++    rep_kr = tmp_path / "rep_err" / "keyring.json"
++    rep_kr.parent.mkdir()
++    with (
++        patch.object(Path, "replace", side_effect=OSError("replace failed")),
++        pytest.raises(OSError, match="replace failed"),
++    ):
++        _write_keyring_atomic(rep_kr, b"{}")
++    assert list(rep_kr.parent.glob("*.tmp")) == []
++
++    # 4. Attachment indexing, verification, and symlink defenses
++    work_dir = tmp_path / "work"
++    work_dir.mkdir()
++    _empty_sha, empty_cnt = _index_attachments(None, work_dir)
++    assert empty_cnt == 0
++    _missing_sha, missing_cnt = _index_attachments(tmp_path / "missing_att_dir", work_dir)
++    assert missing_cnt == 0
++
++    real_att = tmp_path / "real_att"
++    real_att.mkdir()
++    (real_att / "sub").mkdir()
++    (real_att / "sub" / "file.txt").write_bytes(b"hello")
++    att_sha, att_cnt = _index_attachments(real_att, work_dir)
++    assert att_cnt == 1
++
++    sym_att = tmp_path / "sym_att"
++    sym_att.symlink_to(real_att)
++    with pytest.raises(BackupError, match="symlinked attachment"):
++        _index_attachments(sym_att, work_dir)
++
++    att_with_sym = tmp_path / "att_with_sym"
++    att_with_sym.mkdir()
++    (att_with_sym / "link.txt").symlink_to(real_att / "sub" / "file.txt")
++    with pytest.raises(BackupError, match="symlinked attachment"):
++        _index_attachments(att_with_sym, work_dir)
++
++    with (
++        patch(
++            "kanban.ops.backup_service._validate_no_symlinks_in_tree",
++            return_value=None,
++        ),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _index_attachments(att_with_sym, work_dir)
++
++    with pytest.raises(BackupError, match="symlinked attachment"):
++        _copy_and_hash_attachment_nofollow(att_with_sym / "link.txt", tmp_path / "out.bin")
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=OSError(errno.ELOOP, "eloop")),
++        pytest.raises(BackupError, match="symlinked attachment"),
++    ):
++        _copy_and_hash_attachment_nofollow(real_att / "sub" / "file.txt", tmp_path / "out2.bin")
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=PermissionError("denied")),
++        pytest.raises(PermissionError),
++    ):
++        _copy_and_hash_attachment_nofollow(real_att / "sub" / "file.txt", tmp_path / "out3.bin")
++
++    # _verify_extracted_attachments_index edge cases
++    _verify_extracted_attachments_index(
++        tmp_path,
++        BackupManifest(
++            format_version=1,
++            created_at="2026-12-01T00:00:00Z",
++            alembic_revision="rev1",
++            pg_server_version="16",
++            sha256_pgdump="a" * 64,
++            sha256_attachments_index="",
++            includes_keyring_secrets=False,
++            attachments_count=0,
++        ),
++    )
++    with pytest.raises(BackupIntegrityError, match="missing attachments/ directory"):
++        _verify_extracted_attachments_index(
++            tmp_path / "no_att_here",
++            BackupManifest(
++                format_version=1,
++                created_at="2026-12-01T00:00:00Z",
++                alembic_revision="rev1",
++                pg_server_version="16",
++                sha256_pgdump="a" * 64,
++                sha256_attachments_index=att_sha,
++                includes_keyring_secrets=False,
++                attachments_count=1,
++            ),
++        )
++    with pytest.raises(BackupIntegrityError, match="Attachments count mismatch"):
++        _verify_extracted_attachments_index(
++            work_dir,
++            BackupManifest(
++                format_version=1,
++                created_at="2026-12-01T00:00:00Z",
++                alembic_revision="rev1",
++                pg_server_version="16",
++                sha256_pgdump="a" * 64,
++                sha256_attachments_index=att_sha,
++                includes_keyring_secrets=False,
++                attachments_count=2,
++            ),
++        )
++
++    # 5. _validate_no_symlinks_in_tree, _ensure_real_attachment_parent_dirs,
++    #    and _copy_attachment_nofollow
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _validate_no_symlinks_in_tree(sym_att)
++
++    dest_att = tmp_path / "dest_att"
++    assert _restore_attachments(work_dir, dest_att) == 1
++    assert (dest_att / "sub" / "file.txt").read_bytes() == b"hello"
++
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(work_dir, sym_att)
++
++    # Symlink file inside extract attachments is skipped cleanly
++    (work_dir / "attachments" / "sub" / "skip.lnk").symlink_to(real_att / "sub" / "file.txt")
++    dest_att_2 = tmp_path / "dest_att_2"
++    assert _restore_attachments(work_dir, dest_att_2) == 1
++
++    # _ensure_real_attachment_parent_dirs symlink & non-dir errors
++    parent_test = tmp_path / "parent_test"
++    parent_test.mkdir()
++    (parent_test / "symdir").symlink_to(real_att)
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _ensure_real_attachment_parent_dirs(parent_test, Path("symdir/file.txt"))
++    (parent_test / "regfile").write_bytes(b"x")
++    with pytest.raises(RestoreError, match="non-directory attachment"):
++        _ensure_real_attachment_parent_dirs(parent_test, Path("regfile/file.txt"))
++
++    # _copy_attachment_nofollow symlink & ELOOP & generic OSError
++    sym_dst = parent_test / "sym_dst.txt"
++    sym_dst.symlink_to(parent_test / "regfile")
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _copy_attachment_nofollow(real_att / "sub" / "file.txt", sym_dst)
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=OSError(errno.ELOOP, "eloop")),
++        pytest.raises(RestoreError, match="symlinked attachment"),
++    ):
++        _copy_attachment_nofollow(real_att / "sub" / "file.txt", parent_test / "new.txt")
++    with (
++        patch.object(Path, "is_symlink", return_value=False),
++        patch("os.open", side_effect=PermissionError("denied")),
++        pytest.raises(PermissionError),
++    ):
++        _copy_attachment_nofollow(real_att / "sub" / "file.txt", parent_test / "new2.txt")
++
++
++@pytest.mark.asyncio
++async def test_case_4_assert_target_db_empty_and_kbkp_branches(tmp_path: Path) -> None:
++    """Exercise _assert_target_db_empty_or_confirmed and KBKP passphrase unpack branches."""
++    # 1. Non-empty target DB without confirm_overwrite -> TargetDatabaseNotEmptyError
++    mock_conn = AsyncMock()
++    mock_conn.execute = AsyncMock(return_value=SimpleNamespace(scalar=lambda: 3))
++    mock_engine = MagicMock()
++    mock_engine.connect.return_value.__aenter__ = AsyncMock(return_value=mock_conn)
++    mock_engine.connect.return_value.__aexit__ = AsyncMock(return_value=False)
++    mock_engine.dispose = AsyncMock()
++
++    with (
++        patch("kanban.ops.backup_service.create_async_engine", return_value=mock_engine),
++        pytest.raises(TargetDatabaseNotEmptyError, match="Target database is not empty"),
++    ):
++        await _assert_target_db_empty_or_confirmed(
++            "postgresql://localhost/db", confirm_overwrite=False
++        )
++
++    # 2. confirm_overwrite=True succeeds and also handles DROP SCHEMA fallback error
++    async def _drop_fail_exec(stmt: object) -> object:
++        sql = str(stmt)
++        if "information_schema.tables" in sql:
++            return SimpleNamespace(scalar=lambda: 2)
++        if "DROP SCHEMA public" in sql:
++            drop_err = "cannot drop"
++            raise RuntimeError(drop_err)
++        return SimpleNamespace(scalar=lambda: None)
++
++    mock_conn.execute = AsyncMock(side_effect=_drop_fail_exec)
++    with patch("kanban.ops.backup_service.create_async_engine", return_value=mock_engine):
++        await _assert_target_db_empty_or_confirmed(
++            "postgresql://localhost/db", confirm_overwrite=True
++        )
++
++    # 3. _unpack_archive_for_restore KBKP with str and None passphrase
++    kbkp_file = tmp_path / "stream.kbkp"
++    kbkp_file.write_bytes(b"KBKP_PAYLOAD")
++    with patch("kanban.ops.backup_service.decrypt_backup", return_value=b"PGDMP_PLAIN"):
++        w1 = tmp_path / "w1"
++        w1.mkdir()
++        test_passphrase = str(tmp_path.name)
++        _, m1 = _unpack_archive_for_restore(
++            kbkp_file,
++            SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32),
++            w1,  # type: ignore[arg-type]
++        )
++        assert m1.alembic_revision == "head"
++
++        w2 = tmp_path / "w2"
++        w2.mkdir()
++        _, m2 = _unpack_archive_for_restore(
++            kbkp_file,
++            SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32),
++            w2,  # type: ignore[arg-type]
++        )
++        assert m2.pg_server_version == "PostgreSQL 16"

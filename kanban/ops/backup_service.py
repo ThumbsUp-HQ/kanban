@@ -38,6 +38,7 @@ from kanban.ops.backup_crypto import (
     decrypt_stream,
     encrypt_stream,
 )
+from kanban.security.keys import KEY_LENGTH_BYTES, KeyMaterialError, load_key_material
 from kanban.standalone.export_service import decrypt_backup
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ _TEMP_ROOT_PATHS: Final[tuple[str, ...]] = (
 )
 FILE_MODE_PRIVATE: Final[int] = 0o600
 DIR_MODE_PRIVATE: Final[int] = 0o700
+MAX_CARRYOVER_FILE_BYTES: Final[int] = 65536
 
 
 class BackupError(Exception):
@@ -509,34 +511,91 @@ def _load_keyring_secrets_strict(
     return master_kek_b64, pepper_b64
 
 
+def _is_permission_denied_path(target_path: Path) -> bool:
+    """Return True when inspecting target_path fails with PermissionError (EACCES/EPERM)."""
+    try:
+        os.lstat(target_path)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _read_validated_env_carryover() -> dict[str, str] | None:
+    """Load and validate 32-byte MASTER_KEK and KB_AUTH_PEPPER from env, if both are set."""
+    env_kek = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
+    env_pepper = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
+    if not env_kek or not env_pepper:
+        return None
+    return {
+        "MASTER_KEK": _validate_b64url_32_secret(
+            env_kek,
+            "KB_MASTER_KEK_B64",
+            source_label="environment",
+            error_cls=BackupError,
+        ),
+        "KB_AUTH_PEPPER": _validate_b64url_32_secret(
+            env_pepper,
+            "KB_AUTH_PEPPER_B64",
+            source_label="environment",
+            error_cls=BackupError,
+        ),
+    }
+
+
 def _read_secrets_carryover(
     keyring_path: Path | None,
 ) -> dict[str, str]:
-    """Read MASTER_KEK and KB_AUTH_PEPPER from standalone keyring file or env."""
+    """Read and validate MASTER_KEK and KB_AUTH_PEPPER via load_key_material(); fail closed."""
     # CASCADING CONTRACT [STOR-06]: Preserve MASTER_KEK and KB_AUTH_PEPPER across backup/cutover.
-    master_kek_b64 = os.environ.get("KB_MASTER_KEK_B64") or os.environ.get("KANBAN_MASTER_KEK")
-    pepper_b64 = os.environ.get("KB_AUTH_PEPPER_B64") or os.environ.get("KANBAN_AUTH_PEPPER")
-
-    if master_kek_b64 and pepper_b64:
-        return {
-            "MASTER_KEK": master_kek_b64,
-            "KB_AUTH_PEPPER": pepper_b64,
-        }
-
-    if keyring_path is not None:
-        master_kek_b64, pepper_b64 = _load_keyring_secrets_strict(
-            keyring_path, master_kek_b64, pepper_b64
+    try:
+        key_material = load_key_material(keyring_file=keyring_path)
+    except (KeyMaterialError, OSError, ValueError) as err:
+        env_keyring = os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
+        blocked_path = (
+            keyring_path
+            if keyring_path is not None
+            else (Path(env_keyring) if env_keyring is not None else None)
         )
-
-    if not master_kek_b64:
-        master_kek_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
-    if not pepper_b64:
-        pepper_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+        permission_blocked = isinstance(err.__cause__, PermissionError) or (
+            blocked_path is not None and _is_permission_denied_path(blocked_path)
+        )
+        if permission_blocked or (keyring_path is None and env_keyring is None):
+            env_secrets = _read_validated_env_carryover()
+            if env_secrets is not None:
+                return env_secrets
+        target_desc = (
+            str(keyring_path) if keyring_path is not None else "environment/default keyring"
+        )
+        msg = f"Failed to load secrets carryover keyring from {target_desc}: {err}"
+        raise BackupError(msg) from err
 
     return {
-        "MASTER_KEK": master_kek_b64,
-        "KB_AUTH_PEPPER": pepper_b64,
+        "MASTER_KEK": base64.urlsafe_b64encode(key_material.master_kek).decode("ascii").rstrip("="),
+        "KB_AUTH_PEPPER": base64.urlsafe_b64encode(key_material.auth_pepper)
+        .decode("ascii")
+        .rstrip("="),
     }
+
+
+def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> None:
+    """Create target_path atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
+    try:
+        os.fchmod(fd, FILE_MODE_PRIVATE)
+        view = memoryview(payload_bytes)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+    except Exception:
+        with contextlib.suppress(OSError):
+            target_path.unlink(missing_ok=True)
+        raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
@@ -745,6 +804,7 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
 ) -> BackupSummary:
     """Create an encrypted backup archive atomically with permissions 0600."""
     start_time = time.monotonic()
+    carryover_secrets = _read_secrets_carryover(keyring_path) if include_secrets else None
     pg_server_ver, alembic_rev = _run_sync(_inspect_db_metadata(db_url))
     pg_dump_bin = resolve_pg_dump_bin()
 
@@ -756,11 +816,12 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
         sha256_pgdump = _execute_pg_dump(pg_dump_bin, db_url, pgdump_file)
         att_sha256, att_count = _index_attachments(attachments_dir, work_dir)
 
-        if include_secrets:
-            secrets = _read_secrets_carryover(keyring_path)
+        if carryover_secrets is not None:
             secrets_path = work_dir / "secrets_carryover.json"
-            secrets_path.write_text(json.dumps(secrets, indent=2), encoding="utf-8")
-            secrets_path.chmod(FILE_MODE_PRIVATE)
+            _write_private_file_exclusive(
+                secrets_path,
+                json.dumps(carryover_secrets, indent=2).encode("utf-8"),
+            )
 
         manifest = BackupManifest(
             format_version=MANIFEST_FORMAT_VERSION,
@@ -1024,47 +1085,142 @@ def _write_keyring_atomic(target_keyring_path: Path, payload_bytes: bytes) -> No
     tmp_keyring = target_keyring_path.with_name(
         f".{target_keyring_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp"
     )
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(str(tmp_keyring), flags, FILE_MODE_PRIVATE)
+    _write_private_file_exclusive(tmp_keyring, payload_bytes)
+    if target_keyring_path.is_symlink():
+        with contextlib.suppress(OSError):
+            tmp_keyring.unlink(missing_ok=True)
+        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
+        raise RestoreError(msg)
     try:
-        os.fchmod(fd, FILE_MODE_PRIVATE)
-        view = memoryview(payload_bytes)
-        written = 0
-        while written < len(view):
-            written += os.write(fd, view[written:])
+        tmp_keyring.replace(target_keyring_path)
     except Exception:
         with contextlib.suppress(OSError):
-            tmp_keyring.unlink()
+            tmp_keyring.unlink(missing_ok=True)
         raise
+
+
+def _validate_b64url_32_secret(
+    raw_val: object,
+    key_name: str,
+    *,
+    source_label: str,
+    error_cls: type[BackupError],
+) -> str:
+    """Validate that a secret value is a non-empty base64url-encoded 32-byte key."""
+    if not isinstance(raw_val, str) or not raw_val or raw_val.strip() != raw_val:
+        msg = f"Invalid or missing {key_name} in {source_label}"
+        raise error_cls(msg)
+    padding = "=" * (-len(raw_val) % 4)
+    try:
+        decoded = base64.b64decode(raw_val + padding, altchars=b"-_", validate=True)
+    except Exception as err:
+        msg = f"Malformed base64url {key_name} in {source_label}: {err}"
+        raise error_cls(msg) from err
+    if len(decoded) != KEY_LENGTH_BYTES:
+        msg = (
+            f"Invalid {key_name} length in {source_label}: "
+            f"expected {KEY_LENGTH_BYTES} bytes, got {len(decoded)}"
+        )
+        raise error_cls(msg)
+    return base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=")
+
+
+def _validate_carryover_b64_key(data: dict[str, Any], key_name: str) -> str:
+    """Validate that a carryover key is a non-empty base64url-encoded 32-byte secret."""
+    return _validate_b64url_32_secret(
+        data.get(key_name),
+        key_name,
+        source_label="secrets_carryover.json",
+        error_cls=RestoreError,
+    )
+
+
+def _open_carryover_fd(secrets_file: Path) -> int | None:
+    """Open secrets_carryover.json with O_NOFOLLOW, returning None on ENOENT."""
+    if secrets_file.is_symlink():
+        msg = f"Refusing to restore secrets from symlinked carryover file: {secrets_file}"
+        raise RestoreError(msg)
+
+    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(str(secrets_file), read_flags)
+    except OSError as err:
+        if err.errno == errno.ENOENT:
+            return None
+        if err.errno == errno.ELOOP:
+            msg = f"Refusing to restore secrets from symlinked carryover file: {secrets_file}"
+            raise RestoreError(msg) from err
+        msg = f"Failed to open secrets_carryover.json: {err}"
+        raise RestoreError(msg) from err
+
+
+def _read_carryover_bytes_from_fd(fd: int, secrets_file: Path) -> bytes:
+    """Validate regular file stat and read bounded carryover bytes from fd."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        msg = f"secrets_carryover.json must be a regular file: {secrets_file}"
+        raise RestoreError(msg)
+    if st.st_size > MAX_CARRYOVER_FILE_BYTES:
+        msg = "secrets_carryover.json exceeds maximum allowed size"
+        raise RestoreError(msg)
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := os.read(fd, MAX_CARRYOVER_FILE_BYTES):
+        total += len(chunk)
+        if total > MAX_CARRYOVER_FILE_BYTES:
+            msg = "secrets_carryover.json exceeds maximum allowed size"
+            raise RestoreError(msg)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_carryover_secrets_file(secrets_file: Path) -> tuple[str, str] | None:
+    """Read and validate secrets_carryover.json; return None if absent or raise RestoreError."""
+    fd = _open_carryover_fd(secrets_file)
+    if fd is None:
+        return None
+
+    try:
+        raw_bytes = _read_carryover_bytes_from_fd(fd, secrets_file)
+        secrets_data = json.loads(raw_bytes.decode("utf-8"))
+    except RestoreError:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        msg = f"Failed to parse secrets_carryover.json: {err}"
+        raise RestoreError(msg) from err
     finally:
         with contextlib.suppress(OSError):
             os.close(fd)
-    if target_keyring_path.is_symlink():
-        with contextlib.suppress(OSError):
-            tmp_keyring.unlink()
-        msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
+
+    if not isinstance(secrets_data, dict):
+        msg = "secrets_carryover.json root must be a JSON object"
         raise RestoreError(msg)
-    tmp_keyring.replace(target_keyring_path)
+
+    validated_kek = _validate_carryover_b64_key(secrets_data, "MASTER_KEK")
+    validated_pepper = _validate_carryover_b64_key(secrets_data, "KB_AUTH_PEPPER")
+    return validated_kek, validated_pepper
 
 
 def _restore_secrets(
     extract_dir: Path,
     target_keyring_path: Path | None,
 ) -> bool:
-    """Extract and carry over keyring secrets if present in archive."""
-    secrets_file = extract_dir / "secrets_carryover.json"
-    if not secrets_file.is_file() or target_keyring_path is None:
+    """Extract and carry over validated keyring secrets if present in archive."""
+    if target_keyring_path is None:
         return False
 
     if target_keyring_path.is_symlink() or target_keyring_path.parent.is_symlink():
         msg = f"Refusing to restore keyring into symlinked path: {target_keyring_path}"
         raise RestoreError(msg)
 
-    try:
-        secrets_data = json.loads(secrets_file.read_text(encoding="utf-8"))
-        if not isinstance(secrets_data, dict):
-            return False
+    secrets_file = extract_dir / "secrets_carryover.json"
+    validated = _read_carryover_secrets_file(secrets_file)
+    if validated is None:
+        return False
 
+    validated_kek, validated_pepper = validated
+
+    try:
         target_keyring_path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             target_keyring_path.parent.chmod(DIR_MODE_PRIVATE)
@@ -1073,8 +1229,8 @@ def _restore_secrets(
         target_payload = {
             "version": 1,
             "created_at": datetime.now(UTC).isoformat(),
-            "MASTER_KEK": secrets_data.get("MASTER_KEK", ""),
-            "KB_AUTH_PEPPER": secrets_data.get("KB_AUTH_PEPPER", ""),
+            "MASTER_KEK": validated_kek,
+            "KB_AUTH_PEPPER": validated_pepper,
             "SESSION_HMAC_KEY": session_key,
             "db_roles": {"kanban_app": app_pw, "kanban_migrator": mig_pw},
         }
@@ -1082,9 +1238,11 @@ def _restore_secrets(
             target_keyring_path,
             json.dumps(target_payload, indent=2).encode("utf-8"),
         )
-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
-        logger.warning("Failed to restore secrets carryover: %s", err)
-        return False
+    except RestoreError:
+        raise
+    except (OSError, ValueError) as err:
+        msg = f"Failed to restore secrets carryover into {target_keyring_path}: {err}"
+        raise RestoreError(msg) from err
     else:
         return True
 

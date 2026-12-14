@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import stat
 from typing import TYPE_CHECKING
 
+import pytest
 import yaml
 
 from kanban.ops.compose_export import export_production_bundle
@@ -21,9 +23,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     keyring_dir.mkdir(parents=True)
     keyring_file = keyring_dir / "keyring.json"
 
-    master_kek = "k4zX9_EXAMPLE_MASTER_KEK_BASE64URL_32B_KEY123"
-    auth_pepper = "p8wY2_EXAMPLE_AUTH_PEPPER_BASE64URL_32B_KEY45"
-    old_session_key = "s1aB3_OLD_SESSION_KEY_TO_BE_ROTATED_AWAY123"
+    master_kek = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
+    auth_pepper = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
+    old_session_key = base64.urlsafe_b64encode(b"\x33" * 32).decode("ascii").rstrip("=")
 
     keyring_file.write_text(
         json.dumps(
@@ -41,6 +43,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
         ),
         encoding="utf-8",
     )
+    keyring_file.chmod(0o600)
 
     out_dir = tmp_path / "prod_bundle"
     domain = "kanban.production.corp"
@@ -201,24 +204,27 @@ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> N
 
 
 def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
-    """Verify ops compose export falls back cleanly on missing, corrupt, or partial keyrings."""
-    s1 = export_production_bundle(
-        out_dir=tmp_path / "missing_kr",
-        keyring_path=tmp_path / "does_not_exist.json",
-    )
-    assert s1.carried_over_secrets is False
+    """Verify ops compose export fails closed on missing, corrupt, or partial keyrings."""
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        export_production_bundle(
+            out_dir=tmp_path / "missing_kr",
+            keyring_path=tmp_path / "does_not_exist.json",
+        )
 
     corrupt = tmp_path / "corrupt.json"
     corrupt.write_text("{invalid", encoding="utf-8")
-    s2 = export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
-    assert s2.carried_over_secrets is False
+    corrupt.chmod(0o600)
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        export_production_bundle(out_dir=tmp_path / "corrupt_kr", keyring_path=corrupt)
 
     list_kr = tmp_path / "list.json"
     list_kr.write_text("[1, 2]", encoding="utf-8")
-    s3 = export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
-    assert s3.carried_over_secrets is False
+    list_kr.chmod(0o600)
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        export_production_bundle(out_dir=tmp_path / "list_kr", keyring_path=list_kr)
 
     partial_kr = tmp_path / "partial.json"
     partial_kr.write_text(json.dumps({"MASTER_KEK": "only-kek"}), encoding="utf-8")
-    s4 = export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)
-    assert s4.carried_over_secrets is False
+    partial_kr.chmod(0o600)
+    with pytest.raises(ValueError, match="Failed to load standalone keyring"):
+        export_production_bundle(out_dir=tmp_path / "partial_kr", keyring_path=partial_kr)

@@ -7,13 +7,14 @@ carrying over MASTER_KEK and KB_AUTH_PEPPER while rotating session keys.
 from __future__ import annotations
 
 import base64
-import json
+import contextlib
 import logging
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 from kanban.security.headers import build_csp_policy
+from kanban.security.keys import KeyMaterialError, load_key_material
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
@@ -462,18 +463,56 @@ def _generate_secret_b64url() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
 
 
-def _load_standalone_keyring(keyring_path: Path) -> dict[str, Any] | None:
-    """Read and validate standalone keyring.json file if present."""
-    if not keyring_path.is_file():
-        return None
+def _load_standalone_keyring(keyring_path: Path) -> dict[str, str]:
+    """Read and validate standalone keyring.json via load_key_material(); fail closed."""
     try:
-        content = keyring_path.read_text(encoding="utf-8")
-        data = json.loads(content)
-        if isinstance(data, dict):
-            return data
-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as err:
-        logger.warning("Could not read standalone keyring at %s: %s", keyring_path, err)
-    return None
+        key_material = load_key_material(keyring_file=keyring_path)
+    except (KeyMaterialError, OSError, ValueError) as err:
+        msg = f"Failed to load standalone keyring at {keyring_path}: {err}"
+        raise ValueError(msg) from err
+    return {
+        "MASTER_KEK": base64.urlsafe_b64encode(key_material.master_kek).decode("ascii").rstrip("="),
+        "KB_AUTH_PEPPER": base64.urlsafe_b64encode(key_material.auth_pepper)
+        .decode("ascii")
+        .rstrip("="),
+    }
+
+
+def _write_env_file_atomic(env_path: Path, env_content: str) -> None:
+    """Create .env.production atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
+    if env_path.is_symlink():
+        msg = f"Refusing to write environment file to symlinked path: {env_path}"
+        raise ValueError(msg)
+
+    tmp_env = env_path.with_name(f".{env_path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(tmp_env), flags, ENV_FILE_MODE)
+    try:
+        os.fchmod(fd, ENV_FILE_MODE)
+        payload = env_content.encode("utf-8")
+        view = memoryview(payload)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_env.unlink(missing_ok=True)
+        raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+    if env_path.is_symlink():
+        with contextlib.suppress(OSError):
+            tmp_env.unlink(missing_ok=True)
+        msg = f"Refusing to write environment file to symlinked path: {env_path}"
+        raise ValueError(msg)
+    try:
+        tmp_env.replace(env_path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_env.unlink(missing_ok=True)
+        raise
 
 
 def export_production_bundle(
@@ -483,6 +522,16 @@ def export_production_bundle(
     domain: str = "localhost",
 ) -> ComposeExportSummary:
     """Export hardened 5-network multi-container production bundle."""
+    if keyring_path is not None:
+        keyring_data = _load_standalone_keyring(keyring_path)
+        master_kek_b64 = keyring_data["MASTER_KEK"]
+        pepper_b64 = keyring_data["KB_AUTH_PEPPER"]
+        carried_over = True
+    else:
+        master_kek_b64 = _generate_secret_b64url()
+        pepper_b64 = _generate_secret_b64url()
+        carried_over = False
+
     out_dir.mkdir(parents=True, exist_ok=True)
 
     compose_path = out_dir / "docker-compose.yml"
@@ -490,23 +539,6 @@ def export_production_bundle(
 
     caddyfile_path = out_dir / "Caddyfile"
     caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
-
-    carried_over = False
-    master_kek_b64 = ""
-    pepper_b64 = ""
-
-    if keyring_path is not None:
-        keyring_data = _load_standalone_keyring(keyring_path)
-        if keyring_data:
-            master_kek_b64 = str(keyring_data.get("MASTER_KEK", ""))
-            pepper_b64 = str(keyring_data.get("KB_AUTH_PEPPER", ""))
-            if master_kek_b64 and pepper_b64:
-                carried_over = True
-
-    if not master_kek_b64:
-        master_kek_b64 = _generate_secret_b64url()
-    if not pepper_b64:
-        pepper_b64 = _generate_secret_b64url()
 
     fresh_session_key_b64 = _generate_secret_b64url()
     fresh_pg_password = _generate_secret_b64url()
@@ -530,8 +562,7 @@ def export_production_bundle(
     env_content = "\n".join(env_lines) + "\n"
 
     env_path = out_dir / ".env.production"
-    env_path.write_text(env_content, encoding="utf-8")
-    env_path.chmod(ENV_FILE_MODE)
+    _write_env_file_atomic(env_path, env_content)
 
     return ComposeExportSummary(
         out_dir=out_dir,
