@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan804-f5cb0ba6
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 103 items
+
+kanban/tests/ops/test_sec_opsio_005.py ........                          [  7%]
+kanban/tests/ops/test_sec_opsio_006.py ................                  [ 23%]
+kanban/tests/ops/test_sec_opsio_007.py ....................              [ 42%]
+kanban/tests/ops/test_sec_opsio_008.py ...............                   [ 57%]
+kanban/tests/ops/test_scheduled_backup.py ...                            [ 60%]
+kanban/tests/security/test_scheduled_backup_kek_guard.py ....            [ 64%]
+kanban/tests/ops/test_ops_coverage.py ..........................         [ 89%]
+kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+kanban/jobs/scheduled_backup.py     194      4     64      5    96%   81, 97-99, 115->110, 178->177, 353->360
+kanban/ops/backup_service.py       1128     21    344      7    98%   519-523, 532-536, 549, 554, 881, 911-912, 984-985, 1381-1385, 1773-1777
+-----------------------------------------------------------------------------
+TOTAL                              1322     25    408     12    98%
+============================= 103 passed in 20.63s =============================
