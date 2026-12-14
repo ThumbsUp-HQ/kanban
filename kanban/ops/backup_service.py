@@ -25,7 +25,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import text
@@ -42,7 +42,7 @@ from kanban.security.keys import KEY_LENGTH_BYTES, KeyMaterialError, load_key_ma
 from kanban.standalone.export_service import decrypt_backup
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Coroutine, Iterator
 
 logger = logging.getLogger("kanban.ops.backup_service")
 
@@ -58,6 +58,8 @@ _TEMP_ROOT_PATHS: Final[tuple[str, ...]] = (
 FILE_MODE_PRIVATE: Final[int] = 0o600
 DIR_MODE_PRIVATE: Final[int] = 0o700
 MAX_CARRYOVER_FILE_BYTES: Final[int] = 65536
+MAX_BACKUP_TAR_MEMBERS: int = 100_000
+MAX_BACKUP_TAR_EXTRACTED_BYTES: int = 4 * 1024 * 1024 * 1024  # 4 GiB
 
 
 class BackupError(Exception):
@@ -579,16 +581,21 @@ def _read_secrets_carryover(
     }
 
 
+def _write_fd_all(fd: int, payload: bytes | bytearray | memoryview) -> None:
+    """Write all bytes of payload to an open file descriptor."""
+    view = memoryview(payload)
+    written = 0
+    while written < len(view):
+        written += os.write(fd, view[written:])
+
+
 def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> None:
     """Create target_path atomically with mode 0600 via O_CREAT | O_EXCL | O_NOFOLLOW."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
     try:
         os.fchmod(fd, FILE_MODE_PRIVATE)
-        view = memoryview(payload_bytes)
-        written = 0
-        while written < len(view):
-            written += os.write(fd, view[written:])
+        _write_fd_all(fd, payload_bytes)
     except Exception:
         with contextlib.suppress(OSError):
             target_path.unlink(missing_ok=True)
@@ -598,25 +605,126 @@ def _write_private_file_exclusive(target_path: Path, payload_bytes: bytes) -> No
             os.close(fd)
 
 
-def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
-    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
+def _open_regular_read_nofollow(
+    src_item: Path,
+    *,
+    error_cls: type[Exception],
+    action: str,
+) -> int:
+    """Open src_item read-only with O_NOFOLLOW and verify S_ISREG via fstat."""
     if src_item.is_symlink():
-        msg = f"Refusing to archive symlinked attachment path: {src_item}"
-        raise BackupError(msg)
+        msg = f"Refusing to {action} symlinked attachment path: {src_item}"
+        raise error_cls(msg)
     read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         src_fd = os.open(str(src_item), read_flags)
     except OSError as err:
         if err.errno == errno.ELOOP:
-            msg = f"Refusing to archive symlinked attachment path: {src_item}"
-            raise BackupError(msg) from err
+            msg = f"Refusing to {action} symlinked attachment path: {src_item}"
+            raise error_cls(msg) from err
         raise
+    try:
+        st = os.fstat(src_fd)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.close(src_fd)
+        raise
+    if not stat.S_ISREG(st.st_mode):
+        with contextlib.suppress(OSError):
+            os.close(src_fd)
+        msg = f"Refusing to {action} non-regular attachment path: {src_item}"
+        raise error_cls(msg)
+    return src_fd
+
+
+def _assert_path_in_tree(
+    candidate: Path,
+    root_resolved: Path,
+    *,
+    error_cls: type[Exception],
+    action: str,
+    expect_dir: bool,
+) -> None:
+    """Verify candidate is a non-symlink file or dir strictly contained within root_resolved."""
+    if candidate.is_symlink():
+        msg = f"Refusing to {action} symlinked attachment path: {candidate}"
+        raise error_cls(msg)
+    try:
+        st = os.lstat(candidate)
+    except OSError as err:
+        msg = f"Failed to inspect attachment path {candidate}: {err}"
+        raise error_cls(msg) from err
+    if stat.S_ISLNK(st.st_mode):
+        msg = f"Refusing to {action} symlinked attachment path: {candidate}"
+        raise error_cls(msg)
+    if expect_dir and not stat.S_ISDIR(st.st_mode):
+        msg = f"Refusing to {action} non-directory attachment path: {candidate}"
+        raise error_cls(msg)
+    if not expect_dir and not stat.S_ISREG(st.st_mode):
+        msg = f"Refusing to {action} non-regular attachment path: {candidate}"
+        raise error_cls(msg)
+    if not candidate.resolve().is_relative_to(root_resolved):
+        msg = f"Attachment path escapes root {root_resolved}: {candidate}"
+        raise error_cls(msg)
+
+
+def _iter_safe_tree_files(
+    root_dir: Path,
+    *,
+    error_cls: type[Exception],
+    action: str,
+) -> Iterator[Path]:
+    """Walk root_dir without following symlinks, yielding verified regular files."""
+    root_resolved = root_dir.resolve()
+    for root_str, dirnames, filenames in os.walk(root_dir, followlinks=False):
+        dirnames.sort()
+        root_path = Path(root_str)
+        if root_path != root_dir:
+            _assert_path_in_tree(
+                root_path,
+                root_resolved,
+                error_cls=error_cls,
+                action=action,
+                expect_dir=True,
+            )
+        for dirname in dirnames:
+            _assert_path_in_tree(
+                root_path / dirname,
+                root_resolved,
+                error_cls=error_cls,
+                action=action,
+                expect_dir=True,
+            )
+        for name in sorted(filenames):
+            item = root_path / name
+            _assert_path_in_tree(
+                item,
+                root_resolved,
+                error_cls=error_cls,
+                action=action,
+                expect_dir=False,
+            )
+            yield item
+
+
+def _copy_and_hash_attachment_nofollow(src_item: Path, target: Path) -> str:
+    """Copy src_item to target using O_NOFOLLOW and return its SHA-256 hex digest."""
+    src_fd = _open_regular_read_nofollow(src_item, error_cls=BackupError, action="archive")
     hasher = hashlib.sha256()
     try:
-        with target.open("wb") as dst_f:
+        if target.is_symlink():
+            msg = f"Refusing to archive into symlinked staging path: {target}"
+            raise BackupError(msg)
+        write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        dst_fd = os.open(str(target), write_flags, FILE_MODE_PRIVATE)
+        try:
+            with contextlib.suppress(OSError):
+                os.fchmod(dst_fd, FILE_MODE_PRIVATE)
             while chunk := os.read(src_fd, 65536):
                 hasher.update(chunk)
-                dst_f.write(chunk)
+                _write_fd_all(dst_fd, chunk)
+        finally:
+            os.close(dst_fd)
     finally:
         os.close(src_fd)
     return hasher.hexdigest()
@@ -637,23 +745,25 @@ def _index_attachments(attachments_dir: Path | None, work_dir: Path) -> tuple[st
     _validate_no_symlinks_in_tree(attachments_dir, error_cls=BackupError, action="archive")
     dest_dir = work_dir / "attachments"
     dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_root = dest_dir.resolve()
     index: dict[str, str] = {}
     count = 0
 
-    for root_str, dirnames, filenames in os.walk(attachments_dir, followlinks=False):
-        dirnames.sort()
-        root_path = Path(root_str)
-        for name in sorted(filenames):
-            item = root_path / name
-            if item.is_symlink():
-                msg = f"Refusing to archive symlinked attachment path: {item}"
-                raise BackupError(msg)
-            if item.is_file():
-                rel_name = item.relative_to(attachments_dir).as_posix()
-                target = dest_dir / rel_name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
-                count += 1
+    for item in _iter_safe_tree_files(attachments_dir, error_cls=BackupError, action="archive"):
+        rel_name = item.relative_to(attachments_dir).as_posix()
+        target = dest_dir / rel_name
+        _ensure_real_parent_dirs(
+            dest_dir,
+            Path(rel_name),
+            error_cls=BackupError,
+            action="archive into",
+            mode=DIR_MODE_PRIVATE,
+        )
+        if not target.resolve().is_relative_to(dest_root):
+            msg = f"Staged attachment path escapes staging root {dest_dir}: {target}"
+            raise BackupError(msg)
+        index[rel_name] = _copy_and_hash_attachment_nofollow(item, target)
+        count += 1
 
     index_json = json.dumps(index, sort_keys=True).encode("utf-8")
     index_sha256 = hashlib.sha256(index_json).hexdigest()
@@ -665,6 +775,9 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
     if not manifest.sha256_attachments_index:
         return
     att_dir = extract_dir / "attachments"
+    if att_dir.is_symlink():
+        msg = f"Refusing to verify symlinked attachment path: {att_dir}"
+        raise BackupIntegrityError(msg)
     if not att_dir.is_dir():
         if manifest.attachments_count > 0:
             msg = (
@@ -674,11 +787,11 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
             raise BackupIntegrityError(msg)
         return
 
+    _validate_no_symlinks_in_tree(att_dir, error_cls=BackupIntegrityError, action="verify")
     index: dict[str, str] = {}
-    for item in sorted(att_dir.rglob("*")):
-        if item.is_file():
-            rel_name = item.relative_to(att_dir).as_posix()
-            index[rel_name] = _compute_file_sha256(item)
+    for item in _iter_safe_tree_files(att_dir, error_cls=BackupIntegrityError, action="verify"):
+        rel_name = item.relative_to(att_dir).as_posix()
+        index[rel_name] = _compute_file_sha256(item)
 
     if len(index) != manifest.attachments_count:
         msg = (
@@ -698,21 +811,205 @@ def _verify_extracted_attachments_index(extract_dir: Path, manifest: BackupManif
 
 def _build_tar_archive(work_dir: Path, tar_out_path: Path) -> None:
     """Build deterministic uncompressed tar archive containing work_dir items."""
+    tar_out_resolved = tar_out_path.resolve()
+
+    def _exclude_self_filter(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        candidate = (work_dir / tarinfo.name).resolve()
+        if candidate == tar_out_resolved:
+            return None
+        return tarinfo
+
     with tarfile.open(tar_out_path, "w") as tar:
         for entry in sorted(work_dir.iterdir(), key=lambda p: p.name):
-            tar.add(entry, arcname=entry.name, recursive=True)
+            if entry.resolve() == tar_out_resolved:
+                continue
+            tar.add(entry, arcname=entry.name, recursive=True, filter=_exclude_self_filter)
+
+
+def _validate_tar_member_path(member: tarfile.TarInfo, dest_resolved: Path) -> Path:
+    """Validate tar member name has no traversal, null byte, absolute prefix, or escape."""
+    if not member.name or "\x00" in member.name:
+        msg = f"Path traversal attempt detected in archive entry: {member.name!r}"
+        raise BackupIntegrityError(msg)
+    if (
+        posixpath.isabs(member.name)
+        or member.name.startswith(("/", "\\"))
+        or ".." in PurePosixPath(member.name).parts
+    ):
+        msg = f"Path traversal attempt detected in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+
+    raw_target = dest_resolved / member.name
+    if raw_target.is_symlink():
+        msg = f"Refusing to extract over symlinked path: {member.name}"
+        raise BackupIntegrityError(msg)
+
+    target_path = raw_target.resolve()
+    if not target_path.is_relative_to(dest_resolved):
+        msg = f"Path traversal attempt detected in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+    if member.isreg() and target_path == dest_resolved:
+        msg = f"Path traversal attempt detected in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+    return target_path
+
+
+def _validate_tar_member(member: tarfile.TarInfo, dest_resolved: Path) -> Path:
+    """Validate a single tar member for containment, type allowlist, and size sanity."""
+    target_path = _validate_tar_member_path(member, dest_resolved)
+
+    if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+        msg = f"Forbidden tar member type in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+    if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+        msg = f"Unsupported non-regular tar member in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+    if getattr(member, "sparse", None) is not None:
+        msg = f"Forbidden sparse tar member in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+    if member.size < 0:
+        msg = f"Invalid negative size in archive entry: {member.name}"
+        raise BackupIntegrityError(msg)
+
+    try:
+        tarfile.data_filter(member, str(dest_resolved))
+    except tarfile.FilterError as err:
+        msg = f"Unsafe tar member rejected by data filter ({member.name}): {err}"
+        raise BackupIntegrityError(msg) from err
+
+    return target_path
+
+
+def _stream_tar_member_to_fd(
+    src_stream: Any,  # noqa: ANN401 - tarfile.ExFileObject compatible stream
+    out_fd: int,
+    member: tarfile.TarInfo,
+    actual_extracted_bytes: int,
+) -> tuple[int, int]:
+    """Copy tar member stream into out_fd while enforcing cumulative and declared limits."""
+    member_bytes = 0
+    with src_stream:
+        while chunk := src_stream.read(65536):
+            actual_extracted_bytes += len(chunk)
+            member_bytes += len(chunk)
+            if actual_extracted_bytes > MAX_BACKUP_TAR_EXTRACTED_BYTES:
+                msg = (
+                    "Archive extracted stream exceeds maximum byte limit "
+                    f"({MAX_BACKUP_TAR_EXTRACTED_BYTES})"
+                )
+                raise BackupIntegrityError(msg)
+            if member_bytes > member.size:
+                msg = f"Archive member stream exceeds declared size for {member.name}"
+                raise BackupIntegrityError(msg)
+            _write_fd_all(out_fd, chunk)
+    return actual_extracted_bytes, member_bytes
+
+
+def _extract_tar_regular_member(
+    tar: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    target_path: Path,
+    *,
+    actual_extracted_bytes: int,
+) -> int:
+    """Stream-extract one regular tar member with O_NOFOLLOW and exact byte accounting."""
+    src_stream = tar.extractfile(member)
+    if src_stream is None:
+        msg = f"Failed to read regular tar member stream: {member.name}"
+        raise BackupIntegrityError(msg)
+
+    if target_path.is_symlink():
+        msg = f"Refusing to extract over symlinked path: {member.name}"
+        raise BackupIntegrityError(msg)
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        out_fd = os.open(str(target_path), flags, FILE_MODE_PRIVATE)
+    except OSError as err:
+        msg = f"Failed to extract archive entry {member.name}: {err}"
+        raise BackupIntegrityError(msg) from err
+
+    try:
+        with contextlib.suppress(OSError):
+            os.fchmod(out_fd, FILE_MODE_PRIVATE)
+        actual_extracted_bytes, member_bytes = _stream_tar_member_to_fd(
+            src_stream,
+            out_fd,
+            member,
+            actual_extracted_bytes,
+        )
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.close(out_fd)
+        with contextlib.suppress(OSError):
+            target_path.unlink(missing_ok=True)
+        raise
+    else:
+        os.close(out_fd)
+
+    if member_bytes != member.size:
+        with contextlib.suppress(OSError):
+            target_path.unlink(missing_ok=True)
+        msg = f"Archive member stream truncated for {member.name}"
+        raise BackupIntegrityError(msg)
+
+    return actual_extracted_bytes
 
 
 def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
-    """Extract tar archive ensuring zero path traversal outside dest_dir."""
+    """Extract tar archive ensuring zero path traversal, type safety, and size bounds."""
     dest_resolved = dest_dir.resolve()
-    with tarfile.open(tar_path, "r") as tar:
-        for member in tar.getmembers():
-            target_path = (dest_dir / member.name).resolve()
-            if not str(target_path).startswith(str(dest_resolved)):
-                msg = f"Path traversal attempt detected in archive entry: {member.name}"
-                raise BackupIntegrityError(msg)
-        tar.extractall(dest_dir, filter="data")
+    validated_members: list[tuple[tarfile.TarInfo, Path]] = []
+    declared_bytes = 0
+
+    try:
+        with tarfile.open(tar_path, "r") as tar:
+            member_count = 0
+            while (member := tar.next()) is not None:
+                member_count += 1
+                if member_count > MAX_BACKUP_TAR_MEMBERS:
+                    msg = f"Archive exceeds maximum member limit ({MAX_BACKUP_TAR_MEMBERS})"
+                    raise BackupIntegrityError(msg)
+
+                target_path = _validate_tar_member(member, dest_resolved)
+                declared_bytes += member.size
+                if declared_bytes > MAX_BACKUP_TAR_EXTRACTED_BYTES:
+                    msg = (
+                        "Archive exceeds maximum extracted byte limit "
+                        f"({MAX_BACKUP_TAR_EXTRACTED_BYTES})"
+                    )
+                    raise BackupIntegrityError(msg)
+                validated_members.append((member, target_path))
+
+            actual_extracted_bytes = 0
+            for member, target_path in validated_members:
+                if member.isdir():
+                    if target_path != dest_resolved:
+                        _ensure_real_parent_dirs(
+                            dest_resolved,
+                            Path(member.name) / "placeholder",
+                            error_cls=BackupIntegrityError,
+                            action="extract into",
+                            mode=DIR_MODE_PRIVATE,
+                        )
+                    continue
+
+                _ensure_real_parent_dirs(
+                    dest_resolved,
+                    Path(member.name),
+                    error_cls=BackupIntegrityError,
+                    action="extract into",
+                    mode=DIR_MODE_PRIVATE,
+                )
+                actual_extracted_bytes = _extract_tar_regular_member(
+                    tar,
+                    member,
+                    target_path,
+                    actual_extracted_bytes=actual_extracted_bytes,
+                )
+    except tarfile.TarError as err:
+        msg = f"Corrupt or invalid tar archive: {err}"
+        raise BackupIntegrityError(msg) from err
 
 
 def _execute_pg_dump(pg_dump_bin: str, db_url: str, pgdump_file: Path) -> str:
@@ -808,9 +1105,11 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
     pg_server_ver, alembic_rev = _run_sync(_inspect_db_metadata(db_url))
     pg_dump_bin = resolve_pg_dump_bin()
 
-    with tempfile.TemporaryDirectory(prefix="kb_backup_work_") as tmp_work_str:
-        work_dir = Path(tmp_work_str)
-        work_dir.chmod(DIR_MODE_PRIVATE)
+    with tempfile.TemporaryDirectory(prefix="kb_backup_work_") as tmp_stage_str:
+        stage_dir = Path(tmp_stage_str)
+        stage_dir.chmod(DIR_MODE_PRIVATE)
+        work_dir = stage_dir / "work"
+        work_dir.mkdir(mode=DIR_MODE_PRIVATE)
 
         pgdump_file = work_dir / "database.pgdump"
         sha256_pgdump = _execute_pg_dump(pg_dump_bin, db_url, pgdump_file)
@@ -837,7 +1136,7 @@ def create_backup(  # noqa: PLR0913 - Ticket specification mandates 6 parameters
         manifest_path = work_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest.to_dict(), indent=2), encoding="utf-8")
 
-        tar_path = work_dir / "archive.tar"
+        tar_path = stage_dir / "archive.tar"
         _build_tar_archive(work_dir, tar_path)
         plain_bytes = _atomic_write_encrypted_tar(tar_path, out_path, key_source)
 
@@ -1250,61 +1549,94 @@ def _restore_secrets(
 def _validate_no_symlinks_in_tree(
     dest_dir: Path,
     *,
-    error_cls: type[BackupError] = RestoreError,
+    error_cls: type[Exception] = RestoreError,
     action: str = "restore into",
 ) -> None:
     """Reject symlinks at dest_dir or anywhere inside its existing directory tree."""
     if dest_dir.is_symlink():
         msg = f"Refusing to {action} symlinked attachment path: {dest_dir}"
         raise error_cls(msg)
+    dest_resolved = dest_dir.resolve()
     for root_str, dirnames, filenames in os.walk(dest_dir, followlinks=False):
         root_path = Path(root_str)
+        if root_path.is_symlink():
+            msg = f"Refusing to {action} symlinked attachment path: {root_path}"
+            raise error_cls(msg)
         for name in (*dirnames, *filenames):
             candidate = root_path / name
             if candidate.is_symlink():
                 msg = f"Refusing to {action} symlinked attachment path: {candidate}"
                 raise error_cls(msg)
+            try:
+                st = os.lstat(candidate)
+            except OSError as err:
+                msg = f"Failed to inspect attachment path {candidate}: {err}"
+                raise error_cls(msg) from err
+            if stat.S_ISLNK(st.st_mode):
+                msg = f"Refusing to {action} symlinked attachment path: {candidate}"
+                raise error_cls(msg)
+            if not candidate.resolve().is_relative_to(dest_resolved):
+                msg = f"Attachment path escapes root {dest_dir}: {candidate}"
+                raise error_cls(msg)
+
+
+def _ensure_real_parent_dirs(
+    root_dir: Path,
+    rel: Path,
+    *,
+    error_cls: type[Exception] = RestoreError,
+    action: str = "restore into",
+    mode: int = 0o750,
+) -> None:
+    """Ensure every parent component between root_dir and target is a real directory."""
+    cur = root_dir
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            msg = f"Refusing to {action} symlinked attachment path: {cur}"
+            raise error_cls(msg)
+        if not cur.exists():
+            cur.mkdir(mode=mode)
+        elif not cur.is_dir():
+            msg = f"Refusing to {action} non-directory attachment path: {cur}"
+            raise error_cls(msg)
 
 
 def _ensure_real_attachment_parent_dirs(dest_dir: Path, rel: Path) -> None:
     """Ensure every parent component between dest_dir and target is a real directory."""
-    cur = dest_dir
-    for part in rel.parts[:-1]:
-        cur = cur / part
-        if cur.is_symlink():
-            msg = f"Refusing to restore into symlinked attachment path: {cur}"
-            raise RestoreError(msg)
-        if not cur.exists():
-            cur.mkdir(mode=0o750)
-        elif not cur.is_dir():
-            msg = f"Refusing to restore into non-directory attachment path: {cur}"
-            raise RestoreError(msg)
+    _ensure_real_parent_dirs(
+        dest_dir,
+        rel,
+        error_cls=RestoreError,
+        action="restore into",
+        mode=0o750,
+    )
 
 
 def _copy_attachment_nofollow(src_item: Path, target: Path) -> None:
     """Write attachment file to target using O_NOFOLLOW without following symlinks."""
-    if target.is_symlink():
-        msg = f"Refusing to restore into symlinked attachment path: {target}"
-        raise RestoreError(msg)
-    write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    src_fd = _open_regular_read_nofollow(src_item, error_cls=RestoreError, action="restore from")
     try:
-        fd = os.open(str(target), write_flags, 0o640)
-    except OSError as err:
-        if err.errno == errno.ELOOP:
+        if target.is_symlink():
             msg = f"Refusing to restore into symlinked attachment path: {target}"
-            raise RestoreError(msg) from err
-        raise
-    try:
-        with contextlib.suppress(OSError):
-            os.fchmod(fd, 0o640)
-        with src_item.open("rb") as src_f:
-            while chunk := src_f.read(65536):
-                view = memoryview(chunk)
-                written = 0
-                while written < len(view):
-                    written += os.write(fd, view[written:])
+            raise RestoreError(msg)
+        write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(str(target), write_flags, 0o640)
+        except OSError as err:
+            if err.errno == errno.ELOOP:
+                msg = f"Refusing to restore into symlinked attachment path: {target}"
+                raise RestoreError(msg) from err
+            raise
+        try:
+            with contextlib.suppress(OSError):
+                os.fchmod(fd, 0o640)
+            while chunk := os.read(src_fd, 65536):
+                _write_fd_all(fd, chunk)
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(src_fd)
 
 
 def _restore_attachments(extract_dir: Path, dest_dir: Path | None) -> int:
@@ -1312,22 +1644,36 @@ def _restore_attachments(extract_dir: Path, dest_dir: Path | None) -> int:
     if dest_dir is None:
         return 0
     att_source = extract_dir / "attachments"
-    if not att_source.is_dir():
+    if att_source.is_symlink():
+        msg = f"Refusing to restore from symlinked attachment path: {att_source}"
+        raise RestoreError(msg)
+    if not att_source.exists():
         return 0
+    if not att_source.is_dir():
+        msg = f"Refusing to restore from non-directory attachment path: {att_source}"
+        raise RestoreError(msg)
+
+    _validate_no_symlinks_in_tree(att_source, error_cls=RestoreError, action="restore from")
 
     if dest_dir.is_symlink():
         msg = f"Refusing to restore into symlinked attachment path: {dest_dir}"
         raise RestoreError(msg)
+    if dest_dir.exists() and not dest_dir.is_dir():
+        msg = f"Refusing to restore into non-directory attachment path: {dest_dir}"
+        raise RestoreError(msg)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    _validate_no_symlinks_in_tree(dest_dir)
+    _validate_no_symlinks_in_tree(dest_dir, error_cls=RestoreError, action="restore into")
 
+    dest_resolved = dest_dir.resolve()
     count = 0
-    for item in sorted(att_source.rglob("*")):
-        if item.is_symlink() or not item.is_file():
-            continue
+    for item in _iter_safe_tree_files(att_source, error_cls=RestoreError, action="restore from"):
         rel = item.relative_to(att_source)
         _ensure_real_attachment_parent_dirs(dest_dir, rel)
-        _copy_attachment_nofollow(item, dest_dir / rel)
+        target = dest_dir / rel
+        if not target.resolve().is_relative_to(dest_resolved):
+            msg = f"Restored attachment path escapes destination {dest_dir}: {target}"
+            raise RestoreError(msg)
+        _copy_attachment_nofollow(item, target)
         count += 1
     return count
 
