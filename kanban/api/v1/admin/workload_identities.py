@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime  # noqa: TC003
 from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,9 @@ from kanban.auth.mfa.policy import (
     require_admin_aal2,
     require_workspace_or_server_admin_aal2,
 )
+from kanban.auth.oidc.config import _validate_safe_url, resolve_and_validate_oidc_url
 from kanban.security.mcp_keys import SURFACE_ALLOWED_SCOPES
+from kanban.security.ssrf import SSRFBlockedError
 
 MAX_POLICY_SCOPES: Final[int] = 16
 MAX_SCOPE_LEN: Final[int] = 64
@@ -45,12 +47,34 @@ Session = Annotated[AsyncSession, Depends(get_rls_session)]
 
 
 def _validate_https_issuer(v: str) -> str:
-    """Validate that workload identity issuer uses HTTPS scheme with a non-empty host."""
-    v_strip = v.strip()
-    if not v_strip.startswith("https://") or len(v_strip) <= len("https://"):
+    """Validate that workload identity issuer uses HTTPS scheme and passes SSRF URL/IP policy."""
+    validated = _validate_safe_url(v, "issuer")
+    if validated is None:
         msg = "Workload identity issuer must use HTTPS scheme."
         raise ValueError(msg)
-    return v_strip
+    return validated
+
+
+async def _validate_issuer_dns(issuer: str, request: Request) -> str:
+    """Resolve issuer DNS asynchronously and verify all records pass OIDC SSRF policy."""
+    dns_resolver = getattr(request.app.state, "oidc_dns_resolver", None) or getattr(
+        request.app.state, "git_dns_resolver", None
+    )
+    try:
+        cleaned, _pinned = await resolve_and_validate_oidc_url(
+            issuer,
+            field_name="issuer",
+            resolver=dns_resolver,
+        )
+    except (ValueError, SSRFBlockedError, ProblemException) as err:
+        detail = getattr(err, "detail", None) or str(err)
+        raise ProblemException(
+            code="INVALID_OIDC_ISSUER",
+            status=422,
+            title="Invalid OIDC Issuer",
+            detail=str(detail),
+        ) from err
+    return cleaned
 
 
 def _validate_non_blank_str(v: str, field_label: str) -> str:
@@ -408,17 +432,19 @@ async def list_workload_policies(
 )
 async def create_workload_policy(
     body: WorkloadPolicyCreateRequest,
+    request: Request,
     caller: Caller,
     session: Session,
 ) -> WorkloadPolicyResponse:
     """Create a new workload federation policy bound to caller's workspace."""
     validated_scopes = _validate_policy_scopes(body.surface, body.scopes)
+    validated_issuer = await _validate_issuer_dns(body.issuer, request)
     effective_ws = await _resolve_effective_workspace_id(session, caller)
     policy = WorkloadIdentityPolicy(
         workspace_id=effective_ws,
         name=body.name,
         description=body.description,
-        issuer=body.issuer,
+        issuer=validated_issuer,
         client_id=body.client_id,
         subject_pattern=body.subject_pattern,
         required_claims_json=body.required_claims_json,
@@ -467,6 +493,7 @@ async def get_workload_policy(
 async def update_workload_policy(
     policy_id: uuid.UUID,
     body: WorkloadPolicyUpdateRequest,
+    request: Request,
     caller: Caller,
     session: Session,
 ) -> WorkloadPolicyResponse:
@@ -481,6 +508,8 @@ async def update_workload_policy(
         raise not_found()
 
     update_data = body.model_dump(exclude_unset=True)
+    if "issuer" in update_data and update_data["issuer"] is not None:
+        update_data["issuer"] = await _validate_issuer_dns(str(update_data["issuer"]), request)
     if "surface" in update_data or "scopes" in update_data:
         effective_surface = str(update_data.get("surface") or policy.surface)
         raw_scopes = (
