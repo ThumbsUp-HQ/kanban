@@ -1,0 +1,973 @@
+=== pytest kanban/tests/workflows/test_sec_sndbx_012.py -W error -v ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 4 items
+
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_1_positive_active_gate_consumes_and_hookless_untouched PASSED [ 25%]
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_2_revocation_on_cancel_terminal_outcomes_and_db_defense PASSED [ 50%]
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_3_multi_hook_sequential_parity_and_surface_isolation PASSED [ 75%]
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_4_rls_kanban_app_boundaries_and_concurrent_cancel_race PASSED [100%]
+
+============================== 4 passed in 4.90s ===============================
+EXIT_CODE=0
+
+=== pytest mcp/tests/test_ephemeral_auth.py -W error -v ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+created: 2/2 workers
+2 workers [20 items]
+
+scheduling tests via LoadScopeScheduling
+
+mcp/tests/test_ephemeral_auth.py::test_401_challenge_missing_and_blank_bearer 
+[gw1] [  5%] PASSED mcp/tests/test_ephemeral_auth.py::test_401_challenge_missing_and_blank_bearer 
+mcp/tests/test_ephemeral_auth.py::test_prefix_precheck_local_rejection_zero_network_call 
+[gw1] [ 10%] PASSED mcp/tests/test_ephemeral_auth.py::test_prefix_precheck_local_rejection_zero_network_call 
+mcp/tests/test_ephemeral_auth.py::test_introspection_cache_positive_only_and_ttl 
+[gw1] [ 15%] PASSED mcp/tests/test_ephemeral_auth.py::test_introspection_cache_positive_only_and_ttl 
+mcp/tests/test_ephemeral_auth.py::test_tools_list_filtering_and_tools_call_insufficient_scope 
+[gw1] [ 20%] PASSED mcp/tests/test_ephemeral_auth.py::test_tools_list_filtering_and_tools_call_insufficient_scope 
+mcp/tests/test_ephemeral_auth.py::test_session_token_binding_mismatch_returns_404 
+[gw1] [ 25%] PASSED mcp/tests/test_ephemeral_auth.py::test_session_token_binding_mismatch_returns_404 
+mcp/tests/test_ephemeral_auth.py::test_transcript_generation 
+[gw1] [ 30%] PASSED mcp/tests/test_ephemeral_auth.py::test_transcript_generation 
+mcp/tests/test_ephemeral_auth.py::test_introspection_cache_methods 
+[gw1] [ 35%] PASSED mcp/tests/test_ephemeral_auth.py::test_introspection_cache_methods 
+mcp/tests/test_ephemeral_auth.py::test_tool_scope_requirements_registration 
+[gw1] [ 40%] PASSED mcp/tests/test_ephemeral_auth.py::test_tool_scope_requirements_registration 
+mcp/tests/test_ephemeral_auth.py::test_auth_disabled_and_non_http_scope 
+[gw1] [ 45%] PASSED mcp/tests/test_ephemeral_auth.py::test_auth_disabled_and_non_http_scope 
+mcp/tests/test_ephemeral_auth.py::test_surface_resolution_from_path 
+[gw1] [ 50%] PASSED mcp/tests/test_ephemeral_auth.py::test_surface_resolution_from_path 
+mcp/tests/test_ephemeral_auth.py::test_upstream_client_unavailable_503 
+[gw1] [ 55%] PASSED mcp/tests/test_ephemeral_auth.py::test_upstream_client_unavailable_503 
+mcp/tests/test_ephemeral_auth.py::test_upstream_introspection_error_paths 
+[gw1] [ 60%] PASSED mcp/tests/test_ephemeral_auth.py::test_upstream_introspection_error_paths 
+mcp/tests/test_ephemeral_auth.py::test_authorization_bearer_whitespace_handling 
+[gw1] [ 65%] PASSED mcp/tests/test_ephemeral_auth.py::test_authorization_bearer_whitespace_handling 
+mcp/tests/test_ephemeral_auth.py::test_case_1_positive_read_only_lookup_and_tools_list_filtering 
+[gw1] [ 70%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_1_positive_read_only_lookup_and_tools_list_filtering 
+mcp/tests/test_ephemeral_auth.py::test_case_2_call_budget_exceeded_and_concurrency 
+[gw1] [ 75%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_2_call_budget_exceeded_and_concurrency 
+mcp/tests/test_ephemeral_auth.py::test_case_3_write_tools_and_surface_isolation 
+[gw1] [ 80%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_3_write_tools_and_surface_isolation 
+mcp/tests/test_ephemeral_auth.py::test_case_4_triple_intersection_and_project_pin_confinement 
+[gw1] [ 85%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_4_triple_intersection_and_project_pin_confinement 
+mcp/tests/test_ephemeral_auth.py::test_case_5_mtls_mint_boundary 
+[gw1] [ 90%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_5_mtls_mint_boundary 
+mcp/tests/test_ephemeral_auth.py::test_case_6_kan18_ephemeral_docs_tools_and_security 
+[gw1] [ 95%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_6_kan18_ephemeral_docs_tools_and_security 
+mcp/tests/test_ephemeral_auth.py::test_case_7_internal_client_hmac_and_error_mapping_coverage 
+[gw1] [100%] PASSED mcp/tests/test_ephemeral_auth.py::test_case_7_internal_client_hmac_and_error_mapping_coverage 
+
+============================== 20 passed in 4.98s ==============================
+EXIT_CODE=0
+
+=== pytest kanban/tests/sandbox/ -q ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 5.04s
+EXIT_CODE=0
+
+=== coverage run (kanban/tests/workflows/ + ephemeral security/api tests) -W error -v ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan750-50812eba
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+created: 2/2 workers
+2 workers [193 items]
+
+scheduling tests via LoadScopeScheduling
+
+kanban/tests/workflows/test_async_gate.py::test_case_1_positive_single_agent_hook_202_then_approve 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_list_workflow_hooks_empty 
+[gw0] [  0%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_list_workflow_hooks_empty 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_list_workflow_hooks_anti_enumeration 
+[gw1] [  1%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_1_positive_single_agent_hook_202_then_approve 
+kanban/tests/workflows/test_async_gate.py::test_format_approve_comment_canonical_header_and_no_dashes 
+[gw1] [  1%] PASSED kanban/tests/workflows/test_async_gate.py::test_format_approve_comment_canonical_header_and_no_dashes 
+kanban/tests/workflows/test_async_gate.py::test_case_2_positive_two_sequential_agent_hooks_and_reject 
+[gw0] [  2%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_list_workflow_hooks_anti_enumeration 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_workflow_hook_aal2_required 
+[gw0] [  2%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_workflow_hook_aal2_required 
+[gw1] [  3%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_2_positive_two_sequential_agent_hooks_and_reject 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_workflow_hook_validations 
+kanban/tests/workflows/test_async_gate.py::test_case_3_security_toctou_concurrent_description_edit 
+[gw0] [  3%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_workflow_hook_validations 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_and_list_workflow_hooks_success 
+[gw1] [  4%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_3_security_toctou_concurrent_description_edit 
+kanban/tests/workflows/test_async_gate.py::test_case_4_security_forbidden_mutations_and_sanitization 
+[gw0] [  4%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_attach_and_list_workflow_hooks_success 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_agent_interceptor_hook_with_repo_binding_and_timeout 
+[gw1] [  5%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_4_security_forbidden_mutations_and_sanitization 
+[gw0] [  5%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_agent_interceptor_hook_with_repo_binding_and_timeout 
+kanban/tests/workflows/test_async_gate.py::test_case_5_security_out_of_order_and_replay_idempotency 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_update_workflow_hook 
+[gw0] [  6%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_update_workflow_hook 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_enable_disable_workflow_hook 
+[gw1] [  6%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_5_security_out_of_order_and_replay_idempotency 
+kanban/tests/workflows/test_async_gate.py::test_case_6_boundary_concurrent_transition_during_pending_async 
+[gw0] [  7%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_enable_disable_workflow_hook 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_delete_workflow_hook 
+[gw1] [  7%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_6_boundary_concurrent_transition_during_pending_async 
+kanban/tests/workflows/test_async_gate.py::test_case_7_boundary_cancel_invoker_vs_non_invoker 
+[gw0] [  8%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_delete_workflow_hook 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_reorder_workflow_hooks 
+[gw0] [  8%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_reorder_workflow_hooks 
+[gw1] [  9%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_7_boundary_cancel_invoker_vs_non_invoker 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_dry_run_endpoint 
+kanban/tests/workflows/test_async_gate.py::test_case_8_serializer_pending_gate_and_latest_gate_verdict 
+[gw1] [  9%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_8_serializer_pending_gate_and_latest_gate_verdict 
+[gw0] [ 10%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_dry_run_endpoint 
+kanban/tests/workflows/test_async_gate.py::test_case_9_hop_depth_limit 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hook_not_found_and_invalid_ids 
+[gw1] [ 10%] PASSED kanban/tests/workflows/test_async_gate.py::test_case_9_hop_depth_limit 
+[gw0] [ 11%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hook_not_found_and_invalid_ids 
+kanban/tests/workflows/test_async_gate.py::test_compute_harness_label_and_reason_preview 
+[gw1] [ 11%] PASSED kanban/tests/workflows/test_async_gate.py::test_compute_harness_label_and_reason_preview 
+kanban/tests/workflows/test_async_gate.py::test_apply_labels_and_links_in_decision 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hook_advanced_updates_and_validations 
+[gw0] [ 12%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hook_advanced_updates_and_validations 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_reorder_hooks_edge_cases 
+[gw1] [ 12%] PASSED kanban/tests/workflows/test_async_gate.py::test_apply_labels_and_links_in_decision 
+kanban/tests/workflows/test_async_gate.py::test_fail_open_warn_advance_and_commit 
+[gw0] [ 13%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_reorder_hooks_edge_cases 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_hooks_service_internal_utilities 
+[gw0] [ 13%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_hooks_service_internal_utilities 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_hooks_service_agent_and_sync_cross_configuration_rejections 
+[gw1] [ 14%] PASSED kanban/tests/workflows/test_async_gate.py::test_fail_open_warn_advance_and_commit 
+kanban/tests/workflows/test_async_gate.py::test_cancel_unauthorized_and_invalid_state 
+[gw0] [ 15%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_hooks_service_agent_and_sync_cross_configuration_rejections 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_approved_wasm_modules_list_and_builtin_auto_seed 
+[gw1] [ 15%] PASSED kanban/tests/workflows/test_async_gate.py::test_cancel_unauthorized_and_invalid_state 
+kanban/tests/workflows/test_async_gate.py::test_gate_coverage_branches 
+[gw0] [ 16%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_approved_wasm_modules_list_and_builtin_auto_seed 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hooks_explicit_commit_durability 
+[gw0] [ 16%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_workflow_hooks_explicit_commit_durability 
+kanban/tests/workflows/test_workflow_hooks_api.py::test_approved_wasm_modules_aal1_project_admin_read_and_aal2_mutation_gate 
+[gw1] [ 17%] PASSED kanban/tests/workflows/test_async_gate.py::test_gate_coverage_branches 
+kanban/tests/workflows/test_async_gate.py::test_completed_state_forces_fail_closed 
+[gw0] [ 17%] PASSED kanban/tests/workflows/test_workflow_hooks_api.py::test_approved_wasm_modules_aal1_project_admin_read_and_aal2_mutation_gate 
+kanban/tests/workflows/test_transition_engine.py::test_case_1_positive_no_hooks_and_ordered_pipeline 
+[gw1] [ 18%] PASSED kanban/tests/workflows/test_async_gate.py::test_completed_state_forces_fail_closed 
+kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_approval_and_comment 
+[gw0] [ 18%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_1_positive_no_hooks_and_ordered_pipeline 
+kanban/tests/workflows/test_transition_engine.py::test_case_2_rejection_require_qa_proof_link 
+[gw1] [ 19%] PASSED kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_approval_and_comment 
+[gw0] [ 19%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_2_rejection_require_qa_proof_link 
+kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_timeout_sweep 
+kanban/tests/workflows/test_transition_engine.py::test_case_3_security_illegal_mutations 
+[gw1] [ 20%] PASSED kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_timeout_sweep 
+kanban/tests/workflows/test_async_gate.py::test_kan561_done_gate_releases_issue_lease 
+[gw0] [ 20%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_3_security_illegal_mutations 
+kanban/tests/workflows/test_transition_engine.py::test_case_4_security_direct_update_and_patch_route 
+[gw1] [ 21%] PASSED kanban/tests/workflows/test_async_gate.py::test_kan561_done_gate_releases_issue_lease 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_admin_crud_and_copy_on_create_inheritance 
+[gw0] [ 21%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_4_security_direct_update_and_patch_route 
+kanban/tests/workflows/test_transition_engine.py::test_case_5_security_tampered_manifest_fails_closed 
+[gw0] [ 22%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_5_security_tampered_manifest_fails_closed 
+kanban/tests/workflows/test_transition_engine.py::test_case_6_boundary_timeout_fail_open_wildcard_disabled 
+[gw1] [ 22%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_admin_crud_and_copy_on_create_inheritance 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_non_agentic_project_detach_and_sibling_isolation 
+[gw0] [ 23%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_6_boundary_timeout_fail_open_wildcard_disabled 
+kanban/tests/workflows/test_transition_engine.py::test_case_7_boundary_hop_depth_and_concurrency 
+[gw1] [ 23%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_non_agentic_project_detach_and_sibling_isolation 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_security_auth_and_aal2_enforcement 
+[gw0] [ 24%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_7_boundary_hop_depth_and_concurrency 
+kanban/tests/workflows/test_transition_engine.py::test_case_8_agent_hook_default_dispatcher 
+[gw1] [ 24%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_security_auth_and_aal2_enforcement 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_workspace_convenience_routes_and_sync_defaults 
+[gw0] [ 25%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_8_agent_hook_default_dispatcher 
+kanban/tests/workflows/test_transition_engine.py::test_case_9_rls_isolation 
+[gw0] [ 25%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_9_rls_isolation 
+kanban/tests/workflows/test_transition_engine.py::test_case_10_real_wasm_fixture 
+[gw1] [ 26%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_workspace_convenience_routes_and_sync_defaults 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_system_template_cross_tenant_isolation_and_rejections 
+[gw0] [ 26%] PASSED kanban/tests/workflows/test_transition_engine.py::test_case_10_real_wasm_fixture 
+kanban/tests/workflows/test_transition_engine.py::test_sync_latency_benchmark 
+[gw1] [ 27%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_system_template_cross_tenant_isolation_and_rejections 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_admin_validations_and_conflict_handling 
+[gw1] [ 27%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_admin_validations_and_conflict_handling 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_disabled_workspace_template_suppresses_system_template 
+[gw1] [ 28%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_disabled_workspace_template_suppresses_system_template 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_apply_blueprint_inherits_default_hooks 
+[gw1] [ 29%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_apply_blueprint_inherits_default_hooks 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_wasm_and_builtin_default_hooks_inheritance 
+[gw1] [ 29%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_wasm_and_builtin_default_hooks_inheritance 
+kanban/tests/workflows/test_default_workflow_hooks.py::test_hook_kind_cross_field_validations 
+[gw1] [ 30%] PASSED kanban/tests/workflows/test_default_workflow_hooks.py::test_hook_kind_cross_field_validations 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_access_control 
+[gw1] [ 30%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_access_control 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_validation_errors 
+[gw1] [ 31%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_validation_errors 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_pipeline_steps_and_rowcount_invariance 
+[gw1] [ 31%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_pipeline_steps_and_rowcount_invariance 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_rejection_step 
+[gw1] [ 32%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_rejection_step 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_with_existing_issue 
+[gw1] [ 32%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_with_existing_issue 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_failure_policies_and_edge_cases 
+[gw1] [ 33%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_failure_policies_and_edge_cases 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_wasm_exceptions_and_mutation_errors 
+[gw1] [ 33%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_wasm_exceptions_and_mutation_errors 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_reuses_cached_wasm_module_by_sha256 
+[gw1] [ 34%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_reuses_cached_wasm_module_by_sha256 
+kanban/tests/workflows/test_dry_run.py::test_dry_run_infinite_loop_fuel_exhaustion_fails_closed 
+[gw1] [ 34%] PASSED kanban/tests/workflows/test_dry_run.py::test_dry_run_infinite_loop_fuel_exhaustion_fails_closed 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_1_positive_signed_commit_passing_ci_valid_slsa 
+[gw1] [ 35%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_1_positive_signed_commit_passing_ci_valid_slsa 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_2_negative_security_failures 
+[gw1] [ 35%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_2_negative_security_failures 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_3_boundary_air_gap_mode_and_offline_verification 
+[gw1] [ 36%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_3_boundary_air_gap_mode_and_offline_verification 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_gitlab_pipeline_verification 
+[gw1] [ 36%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_gitlab_pipeline_verification 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_forgejo_commit_status_verification 
+[gw1] [ 37%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_forgejo_commit_status_verification 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_ssrf_and_http_errors 
+[gw1] [ 37%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_ssrf_and_http_errors 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_slsa_provenance_schema_boundary_cases 
+[gw1] [ 38%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_slsa_provenance_schema_boundary_cases 
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_additional_error_paths 
+[gw1] [ 38%] PASSED kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_additional_error_paths 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_1_positive_mint_and_token_format 
+[gw1] [ 39%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_1_positive_mint_and_token_format 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_2_validation_and_db_checks 
+[gw1] [ 39%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_2_validation_and_db_checks 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_3_surface_isolation_and_revocation 
+[gw1] [ 40%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_3_surface_isolation_and_revocation 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_4_triple_intersection_and_project_pin 
+[gw1] [ 40%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_4_triple_intersection_and_project_pin 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_5_internal_endpoints_and_mtls_boundary 
+[gw1] [ 41%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_5_internal_endpoints_and_mtls_boundary 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_6_concurrent_budget_exhaustion 
+[gw1] [ 41%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_6_concurrent_budget_exhaustion 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_7_edge_cases_and_branch_coverage 
+[gw1] [ 42%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_case_7_edge_cases_and_branch_coverage 
+kanban/tests/security/test_ephemeral_mcp_tokens.py::test_ephemeral_introspect_binds_unbound_session 
+[gw1] [ 43%] PASSED kanban/tests/security/test_ephemeral_mcp_tokens.py::test_ephemeral_introspect_binds_unbound_session 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_harness_error_is_system_error_not_veto 
+[gw1] [ 43%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_harness_error_is_system_error_not_veto 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_legacy_code_string_is_split 
+[gw1] [ 44%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_legacy_code_string_is_split 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_timeout_shape 
+[gw1] [ 44%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_timeout_shape 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_security_codes_fail_closed_under_fail_open_warn[VERDICT_NONCE_MISMATCH] 
+[gw1] [ 45%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_security_codes_fail_closed_under_fail_open_warn[VERDICT_NONCE_MISMATCH] 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_security_codes_fail_closed_under_fail_open_warn[TOOL_NOT_PERMITTED] 
+[gw1] [ 45%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_security_codes_fail_closed_under_fail_open_warn[TOOL_NOT_PERMITTED] 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_late_failure_does_not_overwrite_terminal_state 
+[gw1] [ 46%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_late_failure_does_not_overwrite_terminal_state 
+kanban/tests/workflows/test_gate_system_error_semantics.py::test_worker_context_build_failure_and_destroy 
+[gw1] [ 46%] PASSED kanban/tests/workflows/test_gate_system_error_semantics.py::test_worker_context_build_failure_and_destroy 
+kanban/tests/workflows/test_gate_transcripts.py::test_scrub_transcript_payload_redacts_secrets_and_base64 
+[gw1] [ 47%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_scrub_transcript_payload_redacts_secrets_and_base64 
+kanban/tests/workflows/test_gate_transcripts.py::test_contains_lone_surrogates 
+[gw1] [ 47%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_contains_lone_surrogates 
+kanban/tests/workflows/test_gate_transcripts.py::test_runner_hub_rejects_surrogates_and_scrubs_tool_events 
+[gw1] [ 48%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_runner_hub_rejects_surrogates_and_scrubs_tool_events 
+kanban/tests/workflows/test_gate_transcripts.py::test_transcript_persistence_rls_and_http_api 
+[gw1] [ 48%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_transcript_persistence_rls_and_http_api 
+kanban/tests/workflows/test_gate_transcripts.py::test_sync_hook_rejection_commits_transcript_and_activity_and_validation_rolls_back 
+[gw1] [ 49%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_sync_hook_rejection_commits_transcript_and_activity_and_validation_rolls_back 
+kanban/tests/workflows/test_gate_transcripts.py::test_transcript_collector_truncation_and_url_helpers 
+[gw1] [ 49%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_transcript_collector_truncation_and_url_helpers 
+kanban/tests/workflows/test_gate_transcripts.py::test_persist_upsert_and_multi_entry_aggregation 
+[gw1] [ 50%] PASSED kanban/tests/workflows/test_gate_transcripts.py::test_persist_upsert_and_multi_entry_aggregation 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_wasm_bytecode_integrity 
+[gw1] [ 50%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_wasm_bytecode_integrity 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_execution_speed_and_fuel 
+[gw1] [ 51%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_execution_speed_and_fuel 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_rejects_missing_ready 
+[gw1] [ 51%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_rejects_missing_ready 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_rejects_key_mismatch 
+[gw1] [ 52%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_qa_proof_validator_rejects_key_mismatch 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_tier_a_wasm_runner_bounds_checks_alloc_ptr 
+[gw1] [ 52%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_tier_a_wasm_runner_bounds_checks_alloc_ptr 
+kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_ensure_approved_wasm_modules 
+[gw1] [ 53%] PASSED kanban/tests/workflows/test_qa_proof_validator_wasm.py::test_ensure_approved_wasm_modules 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_01_authorized_happy_path_non_regression 
+[gw1] [ 53%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_01_authorized_happy_path_non_regression 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_02_sec_sndbx_001_begin_work_and_complete_work_bypass_closure 
+[gw1] [ 54%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_02_sec_sndbx_001_begin_work_and_complete_work_bypass_closure 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_02b_sec_sndbx_001_sync_fail_open_on_completed_and_manifest_chaining 
+[gw1] [ 54%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_02b_sec_sndbx_001_sync_fail_open_on_completed_and_manifest_chaining 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_03_environment_and_mode_compatibility_parity 
+[gw1] [ 55%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_03_environment_and_mode_compatibility_parity 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_04_resource_concurrency_and_boundary_limits 
+[gw1] [ 55%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_04_resource_concurrency_and_boundary_limits 
+kanban/tests/workflows/test_sec_sndbx_001.py::test_05_workflow_service_and_engine_edge_branches 
+[gw1] [ 56%] PASSED kanban/tests/workflows/test_sec_sndbx_001.py::test_05_workflow_service_and_engine_edge_branches 
+kanban/tests/workflows/test_per_project_gate_timeout.py::test_resolve_effective_gate_timeout_ms_precedence 
+[gw1] [ 56%] PASSED kanban/tests/workflows/test_per_project_gate_timeout.py::test_resolve_effective_gate_timeout_ms_precedence 
+kanban/tests/workflows/test_per_project_gate_timeout.py::test_resolve_effective_gate_timeout_ms_clamping 
+[gw1] [ 57%] PASSED kanban/tests/workflows/test_per_project_gate_timeout.py::test_resolve_effective_gate_timeout_ms_clamping 
+kanban/tests/workflows/test_per_project_gate_timeout.py::test_project_schema_gate_timeout_validation 
+[gw1] [ 58%] PASSED kanban/tests/workflows/test_per_project_gate_timeout.py::test_project_schema_gate_timeout_validation 
+kanban/tests/workflows/test_per_project_gate_timeout.py::test_workflow_hook_schema_gate_timeout_validation 
+[gw1] [ 58%] PASSED kanban/tests/workflows/test_per_project_gate_timeout.py::test_workflow_hook_schema_gate_timeout_validation 
+kanban/tests/workflows/test_per_project_gate_timeout.py::test_gate_sweeper_future_deadline_not_expired 
+[gw1] [ 59%] PASSED kanban/tests/workflows/test_per_project_gate_timeout.py::test_gate_sweeper_future_deadline_not_expired 
+kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_positive_composite_workflow_depth_zero_and_absent 
+[gw1] [ 59%] PASSED kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_positive_composite_workflow_depth_zero_and_absent 
+kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_blocks_composite_routes_duplicate_headers_and_path_bypass 
+[gw1] [ 60%] PASSED kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_blocks_composite_routes_duplicate_headers_and_path_bypass 
+kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_mode_compatibility_and_helper_parity 
+[gw1] [ 60%] PASSED kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_mode_compatibility_and_helper_parity 
+kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_boundary_and_concurrent_recursion_rejection 
+[gw1] [ 61%] PASSED kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_boundary_and_concurrent_recursion_rejection 
+kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_committable_rejection_commits_without_recursion_block 
+[gw1] [ 61%] PASSED kanban/tests/workflows/test_sec_sndbx_007.py::test_sec_sndbx_007_committable_rejection_commits_without_recursion_block 
+kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_positive_breaker_reset_and_fresh_aal2_hook_ops 
+[gw0] [ 62%] PASSED kanban/tests/workflows/test_transition_engine.py::test_sync_latency_benchmark 
+kanban/tests/workflows/test_transition_engine.py::test_transition_if_match_and_etag 
+[gw1] [ 62%] PASSED kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_positive_breaker_reset_and_fresh_aal2_hook_ops 
+kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_exploit_non_admin_reset_and_state_guards 
+[gw0] [ 63%] PASSED kanban/tests/workflows/test_transition_engine.py::test_transition_if_match_and_etag 
+kanban/tests/workflows/test_transition_engine.py::test_transition_pending_conflict_and_invalid_state 
+[gw1] [ 63%] PASSED kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_exploit_non_admin_reset_and_state_guards 
+kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_exploit_stale_aal2_and_protected_system_done_gate 
+[gw0] [ 64%] PASSED kanban/tests/workflows/test_transition_engine.py::test_transition_pending_conflict_and_invalid_state 
+kanban/tests/workflows/test_transition_engine.py::test_transition_comment_and_parent_execution 
+[gw0] [ 64%] PASSED kanban/tests/workflows/test_transition_engine.py::test_transition_comment_and_parent_execution 
+kanban/tests/workflows/test_transition_engine.py::test_transition_hook_errors_and_malformed 
+[gw1] [ 65%] PASSED kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_exploit_stale_aal2_and_protected_system_done_gate 
+kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_mode_parity_naive_aal2_and_workspace_vs_system_hooks 
+[gw0] [ 65%] PASSED kanban/tests/workflows/test_transition_engine.py::test_transition_hook_errors_and_malformed 
+kanban/tests/workflows/test_transition_engine.py::test_transition_mutator_fail_open_warn 
+[gw0] [ 66%] PASSED kanban/tests/workflows/test_transition_engine.py::test_transition_mutator_fail_open_warn 
+[gw1] [ 66%] PASSED kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_mode_parity_naive_aal2_and_workspace_vs_system_hooks 
+kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_positive_sync_mutator_commits_only_on_approval 
+kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_concurrent_for_update_locking_and_boundary_safety 
+[gw1] [ 67%] PASSED kanban/tests/workflows/test_sec_sndbx_008.py::test_sec_sndbx_008_concurrent_for_update_locking_and_boundary_safety 
+kanban/tests/workflows/test_wait_for_gate_execution.py::test_approved_after_poll 
+[gw1] [ 67%] PASSED kanban/tests/workflows/test_wait_for_gate_execution.py::test_approved_after_poll 
+kanban/tests/workflows/test_wait_for_gate_execution.py::test_rejected 
+[gw1] [ 68%] PASSED kanban/tests/workflows/test_wait_for_gate_execution.py::test_rejected 
+kanban/tests/workflows/test_wait_for_gate_execution.py::test_failed_status 
+[gw1] [ 68%] PASSED kanban/tests/workflows/test_wait_for_gate_execution.py::test_failed_status 
+kanban/tests/workflows/test_wait_for_gate_execution.py::test_deadline_timeout 
+[gw1] [ 69%] PASSED kanban/tests/workflows/test_wait_for_gate_execution.py::test_deadline_timeout 
+kanban/tests/workflows/test_wait_for_gate_execution.py::test_not_found 
+[gw1] [ 69%] PASSED kanban/tests/workflows/test_wait_for_gate_execution.py::test_not_found 
+kanban/tests/workflows/test_async_gate_offline_edges.py::test_harness_label_variants 
+[gw1] [ 70%] PASSED kanban/tests/workflows/test_async_gate_offline_edges.py::test_harness_label_variants 
+kanban/tests/workflows/test_async_gate_offline_edges.py::test_record_decision_execution_not_found 
+[gw1] [ 70%] PASSED kanban/tests/workflows/test_async_gate_offline_edges.py::test_record_decision_execution_not_found 
+kanban/tests/workflows/test_async_gate_offline_edges.py::test_record_failure_guards 
+[gw1] [ 71%] PASSED kanban/tests/workflows/test_async_gate_offline_edges.py::test_record_failure_guards 
+kanban/tests/workflows/test_async_gate_offline_edges.py::test_instance_record_failure_requires_session_and_delegates 
+[gw1] [ 72%] PASSED kanban/tests/workflows/test_async_gate_offline_edges.py::test_instance_record_failure_requires_session_and_delegates 
+kanban/tests/workflows/test_manifest.py::test_manifest_determinism_and_length 
+[gw1] [ 72%] PASSED kanban/tests/workflows/test_manifest.py::test_manifest_determinism_and_length 
+kanban/tests/workflows/test_manifest.py::test_manifest_hex_and_bytes_equivalence 
+[gw1] [ 73%] PASSED kanban/tests/workflows/test_manifest.py::test_manifest_hex_and_bytes_equivalence 
+kanban/tests/workflows/test_manifest.py::test_manifest_wildcard_from_state 
+[gw1] [ 73%] PASSED kanban/tests/workflows/test_manifest.py::test_manifest_wildcard_from_state 
+kanban/tests/workflows/test_manifest.py::test_manifest_tamper_sensitivity 
+[gw1] [ 74%] PASSED kanban/tests/workflows/test_manifest.py::test_manifest_tamper_sensitivity 
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_1_positive_pinned_ci_and_repo_binding 
+[gw0] [ 74%] PASSED kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_positive_sync_mutator_commits_only_on_approval 
+kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_exploit_later_sync_rejection_leaves_zero_mutator_leaks 
+[gw1] [ 75%] PASSED kanban/tests/workflows/test_sec_sndbx_002.py::test_case_1_positive_pinned_ci_and_repo_binding 
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_2_negative_sec_sndbx_002_exploit_vectors 
+[gw0] [ 75%] PASSED kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_exploit_later_sync_rejection_leaves_zero_mutator_leaks 
+kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_exploit_async_cancel_veto_and_validator_field_strip 
+[gw1] [ 76%] PASSED kanban/tests/workflows/test_sec_sndbx_002.py::test_case_2_negative_sec_sndbx_002_exploit_vectors 
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_3_mode_compatibility_parity 
+[gw0] [ 76%] PASSED kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_exploit_async_cancel_veto_and_validator_field_strip 
+kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_mode_parity_hookless_and_chained_mutators 
+[gw1] [ 77%] PASSED kanban/tests/workflows/test_sec_sndbx_002.py::test_case_3_mode_compatibility_parity 
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_4_boundary_malformed_inputs 
+[gw1] [ 77%] PASSED kanban/tests/workflows/test_sec_sndbx_002.py::test_case_4_boundary_malformed_inputs 
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_1_positive_signed_dsse_and_sigstore_fulcio 
+[gw0] [ 78%] PASSED kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_mode_parity_hookless_and_chained_mutators 
+kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_savepoint_atomicity_and_sqlerror_fallback 
+[gw1] [ 78%] PASSED kanban/tests/workflows/test_sec_sndbx_003.py::test_case_1_positive_signed_dsse_and_sigstore_fulcio 
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_2_negative_sec_sndbx_003_exploit_vectors 
+[gw0] [ 79%] PASSED kanban/tests/workflows/test_sec_sndbx_009.py::test_sec_sndbx_009_savepoint_atomicity_and_sqlerror_fallback 
+kanban/tests/workflows/test_sec_sndbx_004.py::test_case_1_positive_gate_comments_and_zero_persistent_grants 
+[gw1] [ 79%] PASSED kanban/tests/workflows/test_sec_sndbx_003.py::test_case_2_negative_sec_sndbx_003_exploit_vectors 
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_3_mode_compatibility_parity 
+[gw0] [ 80%] PASSED kanban/tests/workflows/test_sec_sndbx_004.py::test_case_1_positive_gate_comments_and_zero_persistent_grants 
+kanban/tests/workflows/test_sec_sndbx_004.py::test_case_2_negative_zero_unrevoked_grants_and_real_rls_isolation 
+[gw1] [ 80%] PASSED kanban/tests/workflows/test_sec_sndbx_003.py::test_case_3_mode_compatibility_parity 
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_4_boundary_malformed_inputs 
+[gw1] [ 81%] PASSED kanban/tests/workflows/test_sec_sndbx_003.py::test_case_4_boundary_malformed_inputs 
+kanban/tests/workflows/test_sec_sndbx_005.py::test_case_1_positive_authorized_mutations_and_same_project_links 
+[gw0] [ 81%] PASSED kanban/tests/workflows/test_sec_sndbx_004.py::test_case_2_negative_zero_unrevoked_grants_and_real_rls_isolation 
+kanban/tests/workflows/test_sec_sndbx_004.py::test_case_3_mode_compatibility_parity_and_sequential_chain 
+[gw1] [ 82%] PASSED kanban/tests/workflows/test_sec_sndbx_005.py::test_case_1_positive_authorized_mutations_and_same_project_links 
+kanban/tests/workflows/test_sec_sndbx_005.py::test_case_2_negative_sec_sndbx_005_exploit_vectors 
+[gw0] [ 82%] PASSED kanban/tests/workflows/test_sec_sndbx_004.py::test_case_3_mode_compatibility_parity_and_sequential_chain 
+kanban/tests/workflows/test_sec_sndbx_004.py::test_case_4_savepoint_rollback_and_edge_guards 
+[gw1] [ 83%] PASSED kanban/tests/workflows/test_sec_sndbx_005.py::test_case_2_negative_sec_sndbx_005_exploit_vectors 
+kanban/tests/workflows/test_sec_sndbx_005.py::test_case_3_mode_compatibility_parity 
+[gw0] [ 83%] PASSED kanban/tests/workflows/test_sec_sndbx_004.py::test_case_4_savepoint_rollback_and_edge_guards 
+kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_positive_invoker_and_project_admin_full_transcript 
+[gw1] [ 84%] PASSED kanban/tests/workflows/test_sec_sndbx_005.py::test_case_3_mode_compatibility_parity 
+[gw0] [ 84%] PASSED kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_positive_invoker_and_project_admin_full_transcript 
+kanban/tests/workflows/test_sec_sndbx_005.py::test_case_4_boundary_rollback_and_edge_guards 
+kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_blocks_cross_object_disclosure_and_unscoped_upsert 
+[gw1] [ 85%] PASSED kanban/tests/workflows/test_sec_sndbx_005.py::test_case_4_boundary_rollback_and_edge_guards 
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_1_positive_active_gate_consumes_and_hookless_untouched 
+[gw0] [ 86%] PASSED kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_blocks_cross_object_disclosure_and_unscoped_upsert 
+kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_multi_entry_masking_and_helper_parity 
+[gw1] [ 86%] PASSED kanban/tests/workflows/test_sec_sndbx_012.py::test_case_1_positive_active_gate_consumes_and_hookless_untouched 
+[gw0] [ 87%] PASSED kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_multi_entry_masking_and_helper_parity 
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_2_revocation_on_cancel_terminal_outcomes_and_db_defense 
+kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_payload_size_bounds_and_compaction 
+[gw0] [ 87%] PASSED kanban/tests/workflows/test_sec_sndbx_006.py::test_sec_sndbx_006_payload_size_bounds_and_compaction 
+kanban/tests/security/test_internal_route_isolation.py::test_case_1_positive_verified_service_auth_and_bound_execution 
+[gw0] [ 88%] PASSED kanban/tests/security/test_internal_route_isolation.py::test_case_1_positive_verified_service_auth_and_bound_execution 
+kanban/tests/security/test_internal_route_isolation.py::test_case_2_negative_public_route_removal_and_spoofed_headers_rejected 
+[gw1] [ 88%] PASSED kanban/tests/workflows/test_sec_sndbx_012.py::test_case_2_revocation_on_cancel_terminal_outcomes_and_db_defense 
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_3_multi_hook_sequential_parity_and_surface_isolation 
+[gw1] [ 89%] PASSED kanban/tests/workflows/test_sec_sndbx_012.py::test_case_3_multi_hook_sequential_parity_and_surface_isolation 
+kanban/tests/workflows/test_sec_sndbx_012.py::test_case_4_rls_kanban_app_boundaries_and_concurrent_cancel_race 
+[gw1] [ 89%] PASSED kanban/tests/workflows/test_sec_sndbx_012.py::test_case_4_rls_kanban_app_boundaries_and_concurrent_cancel_race 
+kanban/tests/api/test_sec_auth_013.py::test_authorized_happy_path_non_regression 
+[gw1] [ 90%] PASSED kanban/tests/api/test_sec_auth_013.py::test_authorized_happy_path_non_regression 
+kanban/tests/api/test_sec_auth_013.py::test_exploit_and_bypass_closure 
+[gw1] [ 90%] PASSED kanban/tests/api/test_sec_auth_013.py::test_exploit_and_bypass_closure 
+kanban/tests/api/test_sec_auth_013.py::test_environment_and_mode_compatibility 
+[gw0] [ 91%] PASSED kanban/tests/security/test_internal_route_isolation.py::test_case_2_negative_public_route_removal_and_spoofed_headers_rejected 
+kanban/tests/security/test_internal_route_isolation.py::test_case_3_edge_cross_role_escalation_tampering_and_fabricated_execution 
+[gw1] [ 91%] PASSED kanban/tests/api/test_sec_auth_013.py::test_environment_and_mode_compatibility 
+[gw0] [ 92%] PASSED kanban/tests/security/test_internal_route_isolation.py::test_case_3_edge_cross_role_escalation_tampering_and_fabricated_execution 
+kanban/tests/security/test_internal_route_isolation.py::test_case_4_service_auth_unit_and_x509_client_cert_branches 
+[gw0] [ 92%] PASSED kanban/tests/security/test_internal_route_isolation.py::test_case_4_service_auth_unit_and_x509_client_cert_branches 
+kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_fail_closed_security_codes_include_all_harness_policy_codes 
+[gw0] [ 93%] PASSED kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_fail_closed_security_codes_include_all_harness_policy_codes 
+kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_gate_coordinator_records_real_tool_call_count_and_partial_timeout_api 
+kanban/tests/api/test_sec_auth_013.py::test_resource_and_boundary_limits 
+[gw0] [ 93%] PASSED kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_gate_coordinator_records_real_tool_call_count_and_partial_timeout_api 
+kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_resolve_transcript_activity_stats_programming_error_fallback 
+[gw0] [ 94%] PASSED kanban/tests/workflows/test_gate_timeout_transcript_and_counts.py::test_resolve_transcript_activity_stats_programming_error_fallback 
+kanban/tests/workflows/test_mutations.py::test_is_in_mutable_universe 
+[gw0] [ 94%] PASSED kanban/tests/workflows/test_mutations.py::test_is_in_mutable_universe 
+kanban/tests/workflows/test_mutations.py::test_validate_field_updates_validation 
+[gw0] [ 95%] PASSED kanban/tests/workflows/test_mutations.py::test_validate_field_updates_validation 
+kanban/tests/workflows/test_mutations.py::test_apply_field_updates_all_fields 
+[gw0] [ 95%] PASSED kanban/tests/workflows/test_mutations.py::test_apply_field_updates_all_fields 
+kanban/tests/workflows/test_rework_circuit_breaker.py::test_rework_circuit_breaker_blocks_agent_transitions 
+[gw1] [ 96%] PASSED kanban/tests/api/test_sec_auth_013.py::test_resource_and_boundary_limits 
+kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_frozen_clock_fail_closed 
+[gw0] [ 96%] PASSED kanban/tests/workflows/test_rework_circuit_breaker.py::test_rework_circuit_breaker_blocks_agent_transitions 
+kanban/tests/workflows/test_rework_circuit_breaker.py::test_rework_breaker_reset_rejects_agent_caller 
+[gw1] [ 97%] PASSED kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_frozen_clock_fail_closed 
+kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_fail_open_warn 
+[gw0] [ 97%] PASSED kanban/tests/workflows/test_rework_circuit_breaker.py::test_rework_breaker_reset_rejects_agent_caller 
+kanban/tests/workflows/test_rework_circuit_breaker.py::test_human_transition_clears_breaker 
+[gw1] [ 98%] PASSED kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_fail_open_warn 
+kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_batching_skip_locked 
+[gw0] [ 98%] PASSED kanban/tests/workflows/test_rework_circuit_breaker.py::test_human_transition_clears_breaker 
+kanban/tests/workflows/test_gate_wait_real_rls.py::test_wait_true_wildcard_done_gate[complete-work] 
+[gw1] [ 99%] PASSED kanban/tests/workflows/test_gate_sweeper.py::test_sweeper_batching_skip_locked 
+[gw0] [100%] PASSED kanban/tests/workflows/test_gate_wait_real_rls.py::test_wait_true_wildcard_done_gate[complete-work] 
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/security/ephemeral_mcp_tokens.py     159      5     70      5    96%   541, 574, 592, 594, 606
+kanban/workflows/async_gate.py              623      7    176     17    97%   83->81, 321->323, 324->326, 707->709, 710->718, 816, 902, 937->959, 1154->1153, 1193-1194, 1211->1215, 1372-1373, 1568, 1576->1599, 1683->1686, 1706->1711, 1715->1718, 1780->1771
+-------------------------------------------------------------------------------------
+TOTAL                                       782     12    246     22    97%
+======================= 193 passed in 112.52s (0:01:52) ========================
+EXIT_CODE=0

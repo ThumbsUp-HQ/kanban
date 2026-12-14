@@ -41,6 +41,8 @@ MAX_EPHEMERAL_TTL_SECONDS: Final[int] = 120
 MAX_EPHEMERAL_CALLS: Final[int] = 25
 MAX_ALLOWED_EPHEMERAL_TOOLS: Final[int] = 4
 
+ACTIVE_EXECUTION_STATUSES: Final[frozenset[str]] = frozenset({"running_sync", "pending_async"})
+
 ALLOWED_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_tickets", "read_ticket", "search_knowledge", "read_doc", "search"}
 )
@@ -86,7 +88,7 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
             detail="execution_id does not exist in workflow_transition_executions.",
         )
 
-    if execution.status not in ("running_sync", "pending_async"):
+    if execution.status not in ACTIVE_EXECUTION_STATUSES:
         raise ProblemException(
             code="INACTIVE_EXECUTION",
             status=422,
@@ -332,6 +334,56 @@ async def _bind_ephemeral_principal_workspace(
         )
 
 
+async def _is_execution_active(
+    session: AsyncSession,
+    execution_id: uuid.UUID | None,
+) -> bool:
+    """Verify bound workflow_transition_executions row exists and is active."""
+    if execution_id is None:
+        return True
+    exec_status = (
+        await session.execute(
+            select(WorkflowTransitionExecution.status).where(
+                WorkflowTransitionExecution.id == execution_id
+            )
+        )
+    ).scalar_one_or_none()
+    return exec_status in ACTIVE_EXECUTION_STATUSES
+
+
+def _compute_surface_tools(surface_key: str, allowed_tools: list[str]) -> list[str]:
+    """Filter allowed_tools to the requested MCP surface and expose docs search alias."""
+    allowed_set = SURFACE_ALLOWED_EPHEMERAL_TOOLS.get(surface_key, frozenset())
+    surface_tools = sorted(t for t in allowed_tools if t in allowed_set)
+    if (
+        surface_key == "docs"
+        and (
+            "search_knowledge" in allowed_tools
+            or "read_doc" in allowed_tools
+            or "search" in allowed_tools
+        )
+        and "search" not in surface_tools
+    ):
+        surface_tools = sorted([*surface_tools, "search"])
+    return surface_tools
+
+
+async def _are_principals_active(
+    session: AsyncSession,
+    *,
+    invoking_principal_id: uuid.UUID,
+    agent_principal_id: uuid.UUID,
+) -> bool:
+    """Return True iff both invoking and agent principals exist and have ACTIVE status."""
+    invoker_status = (
+        await session.execute(select(Principal.status).where(Principal.id == invoking_principal_id))
+    ).scalar_one_or_none()
+    agent_status = (
+        await session.execute(select(Principal.status).where(Principal.id == agent_principal_id))
+    ).scalar_one_or_none()
+    return invoker_status == "ACTIVE" and agent_status == "ACTIVE"
+
+
 async def revoke_ephemeral_tokens_by_execution(
     session: AsyncSession,
     *,
@@ -393,6 +445,11 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
         if revoked_at is not None or expires_at <= now:
             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
+        # Bind workspace/principal GUCs before querying RLS-enforced tables
+        await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
+        if not await _is_execution_active(session, execution_id):
+            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+
         if calls_used >= max_calls:
             return McpIntrospectionResult(
                 active=False,
@@ -404,35 +461,15 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
                 execution_id=execution_id,
             )
 
-        # Check principal status (bind workspace/principal GUCs when session is unbound)
-        await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
-        invoker_status = (
-            await session.execute(
-                select(Principal.status).where(Principal.id == invoking_principal_id)
-            )
-        ).scalar_one_or_none()
-        agent_status = (
-            await session.execute(
-                select(Principal.status).where(Principal.id == agent_principal_id)
-            )
-        ).scalar_one_or_none()
-
-        if invoker_status != "ACTIVE" or agent_status != "ACTIVE":
+        if not await _are_principals_active(
+            session,
+            invoking_principal_id=invoking_principal_id,
+            agent_principal_id=agent_principal_id,
+        ):
             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
         surface_key = surface
-        allowed_set = SURFACE_ALLOWED_EPHEMERAL_TOOLS.get(surface_key, frozenset())
-        surface_tools = sorted(t for t in allowed_tools if t in allowed_set)
-        if (
-            surface_key == "docs"
-            and (
-                "search_knowledge" in allowed_tools
-                or "read_doc" in allowed_tools
-                or "search" in allowed_tools
-            )
-            and "search" not in surface_tools
-        ):
-            surface_tools = sorted([*surface_tools, "search"])
+        surface_tools = _compute_surface_tools(surface_key, allowed_tools)
 
         return McpIntrospectionResult(
             active=True,
@@ -459,6 +496,21 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     if tool_name not in ALLOWED_EPHEMERAL_TOOLS or tool_name not in surface_allowed_set:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
 
+    # Fail closed before incrementing calls_used if token is revoked/expired or execution inactive
+    pre_stmt = text(
+        "SELECT workspace_id, execution_id, invoking_principal_id, expires_at, revoked_at "
+        "FROM introspect_ephemeral_mcp_token(:digest)"
+    )
+    pre_row = (await session.execute(pre_stmt, {"digest": digest})).first()
+    if pre_row is None:
+        return McpIntrospectionResult(active=False, reason="NOT_FOUND")
+    pre_ws_id, pre_exec_id, pre_inv_pid, pre_expires_at, pre_revoked_at = pre_row
+    if pre_revoked_at is not None or pre_expires_at <= now:
+        return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+    await _bind_ephemeral_principal_workspace(session, pre_ws_id, pre_inv_pid)
+    if not await _is_execution_active(session, pre_exec_id):
+        return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+
     # Atomic call budget decrement via narrowly keyed SECURITY DEFINER RPC
     update_stmt = text(
         "SELECT id, workspace_id, execution_id, invoking_principal_id, "
@@ -483,33 +535,18 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             expires_at,
         ) = updated_row
 
-        # Verify active principals (bind workspace/principal GUCs when session is unbound)
+        # Verify active execution & principals (bind workspace/principal GUCs when unbound)
         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
-        invoker_status = (
-            await session.execute(
-                select(Principal.status).where(Principal.id == invoking_principal_id)
-            )
-        ).scalar_one_or_none()
-        agent_status = (
-            await session.execute(
-                select(Principal.status).where(Principal.id == agent_principal_id)
-            )
-        ).scalar_one_or_none()
-
-        if invoker_status != "ACTIVE" or agent_status != "ACTIVE":
+        if not await _is_execution_active(session, execution_id):
+            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+        if not await _are_principals_active(
+            session,
+            invoking_principal_id=invoking_principal_id,
+            agent_principal_id=agent_principal_id,
+        ):
             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
-        surface_tools = sorted(t for t in allowed_tools if t in surface_allowed_set)
-        if (
-            surface_key == "docs"
-            and (
-                "search_knowledge" in allowed_tools
-                or "read_doc" in allowed_tools
-                or "search" in allowed_tools
-            )
-            and "search" not in surface_tools
-        ):
-            surface_tools = sorted([*surface_tools, "search"])
+        surface_tools = _compute_surface_tools(surface_key, allowed_tools)
         return McpIntrospectionResult(
             active=True,
             principal_id=invoking_principal_id,
@@ -552,6 +589,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     if not tool_allowed:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
     if rec_revoked is not None or rec_expires <= now:
+        return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+    if not await _is_execution_active(session, rec_exec_id):
         return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
     if rec_calls_used >= rec_max_calls:
         return McpIntrospectionResult(

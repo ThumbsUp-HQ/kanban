@@ -31,6 +31,7 @@ from database.models.workflow import (
 from database.outbox.broker import enqueue_outbox_event
 from kanban.api.problems import ProblemException, not_found
 from kanban.content.normalize import normalize_to_markdown
+from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_execution
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
@@ -425,6 +426,7 @@ async def _reject_manifest_mismatch(
     execution.completed_at = now
     issue.pending_transition_exec_id = None
     await session.flush()
+    await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
     raise ProblemException(
         code="HOOK_MANIFEST_MISMATCH",
         status=422,
@@ -929,6 +931,7 @@ class GateCoordinator:
             # before posting agent-authored comment and activity.
             issue.pending_transition_exec_id = None
             await session.flush()
+            await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
             # Post veto comment authored by agent principal via ephemeral scoped write path
             if agent_def is not None and agent_def.principal_id is not None:
@@ -1031,6 +1034,7 @@ class GateCoordinator:
                 "field_updates": dict(decision.field_updates),
                 "verdict_sha256": verdict_hex,
             }
+            await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
             return await _open_next_agent_invocation(
                 session,
@@ -1067,6 +1071,7 @@ class GateCoordinator:
 
             # Clear hold
             issue.pending_transition_exec_id = None
+            await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
             # Record GATE_ABORTED_STALE activity
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
@@ -1223,6 +1228,7 @@ class GateCoordinator:
         # Flush execution/issue updates under caller/admin context before posting
         # approval comment via ephemeral scoped write path and actor-scoped activities.
         await session.flush()
+        await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
         approve_author_id = (
             agent_def.principal_id
             if agent_def and agent_def.principal_id is not None
@@ -1335,6 +1341,7 @@ class GateCoordinator:
         )
 
         await session.flush()
+        await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
         return execution
 
     @classmethod
@@ -1487,6 +1494,7 @@ class GateCoordinator:
             next_hooks = await _find_next_agent_hooks(session, execution, hook)
 
             if next_hooks:
+                await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
                 return await _open_next_agent_invocation(
                     session,
                     execution=execution,
@@ -1508,6 +1516,8 @@ class GateCoordinator:
                 execution.status = "cancelled"
                 execution.completed_at = now
                 issue.pending_transition_exec_id = None
+                await session.flush()
+                await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
                 return execution
 
             await session.execute(
@@ -1520,6 +1530,7 @@ class GateCoordinator:
             execution.verdict_json = {"decision": "approve", "fail_open_warn": effective_code}
             execution.completed_at = now
             await session.flush()
+            await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
             return execution
 
         # Fail closed: reject/time out
@@ -1559,6 +1570,7 @@ class GateCoordinator:
         # Flush execution/issue updates under caller/admin context before posting
         # agent-authored comment via ephemeral scoped write path and actor-scoped activity.
         await session.flush()
+        await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
         # Post veto comment authored by agent principal via ephemeral scoped write path
         if agent_def is not None and agent_def.principal_id is not None:
@@ -1641,6 +1653,7 @@ class GateCoordinator:
         )
 
         await session.flush()
+        await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
         return execution
 
     @classmethod
@@ -1740,6 +1753,7 @@ class GateCoordinator:
         )
 
         await session.flush()
+        await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
         return execution
 
     @classmethod
