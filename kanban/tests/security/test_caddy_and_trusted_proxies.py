@@ -400,16 +400,16 @@ def test_headers_helpers_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not _has_forwarded_https_proto("for=192.0.2.1;proto=http;by=203.0.113.1")
     assert not _has_forwarded_https_proto("garbage_header_without_equals")
 
-    # 2. _is_https_request with scheme and forwarded headers
+    # 2. _is_https_request with scheme and trusted-proxy forwarded headers
     scope_https = {"scheme": "https"}
     assert _is_https_request(scope_https, Headers({}))
 
-    scope_http = {"scheme": "http"}
+    scope_http = {"scheme": "http", "client": ("127.0.0.1", 12345)}
     h_scheme = Headers({"x-forwarded-scheme": "https"})
-    assert _is_https_request(scope_http, h_scheme)
+    assert _is_https_request(scope_http, h_scheme, trusted_proxies="127.0.0.1/32")
 
     h_forwarded = Headers({"forwarded": "proto=https"})
-    assert _is_https_request(scope_http, h_forwarded)
+    assert _is_https_request(scope_http, h_forwarded, trusted_proxies="127.0.0.1/32")
 
     # 3. Host IDNA normalization
     candidates = _normalize_host_idna("xn--bcher-kva.example")

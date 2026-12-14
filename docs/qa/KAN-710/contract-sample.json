@@ -1,0 +1,75 @@
+{
+  "ticket": "KAN-710",
+  "finding_id": "SEC-PERIM-008",
+  "cwe": "CWE-290",
+  "module": "kanban.security.headers",
+  "samples": {
+    "authorized_happy_path_direct_tls": {
+      "input": {
+        "scheme": "https",
+        "client": ["198.51.100.42", 55000],
+        "trusted_proxies": "",
+        "headers": [["host", "public.kanban.example"]]
+      },
+      "is_https_request": true,
+      "http_status": 200
+    },
+    "authorized_happy_path_trusted_proxy_https": {
+      "input": {
+        "scheme": "http",
+        "client": ["10.0.0.5", 44321],
+        "trusted_proxies": "10.0.0.0/8, 172.28.0.0/16",
+        "headers": [
+          ["host", "board.example.com"],
+          ["x-forwarded-proto", "http"],
+          ["x-forwarded-proto", "https"]
+        ]
+      },
+      "is_https_request": true,
+      "http_status": 200
+    },
+    "exploit_closure_untrusted_peer_spoofed_xfp": {
+      "input": {
+        "scheme": "http",
+        "client": ["198.51.100.99", 51234],
+        "trusted_proxies": "10.0.0.0/8",
+        "headers": [
+          ["host", "public.example.com"],
+          ["x-forwarded-proto", "https"]
+        ]
+      },
+      "is_https_request": false,
+      "http_status": 403,
+      "problem_title": "CLEARTEXT_HTTP_BLOCKED"
+    },
+    "exploit_closure_missing_client_fail_closed": {
+      "input": {
+        "scheme": "http",
+        "client": null,
+        "trusted_proxies": "10.0.0.0/8",
+        "headers": [
+          ["host", "public.example.com"],
+          ["forwarded", "proto=https"]
+        ]
+      },
+      "is_https_request": false,
+      "http_status": 403,
+      "problem_title": "CLEARTEXT_HTTP_BLOCKED"
+    },
+    "exploit_closure_trusted_proxy_rightmost_http_wins": {
+      "input": {
+        "scheme": "http",
+        "client": ["172.28.0.10", 52000],
+        "trusted_proxies": "172.28.0.0/16",
+        "headers": [
+          ["host", "public.example.com"],
+          ["x-forwarded-proto", "https"],
+          ["x-forwarded-proto", "http"]
+        ]
+      },
+      "is_https_request": false,
+      "http_status": 403,
+      "problem_title": "CLEARTEXT_HTTP_BLOCKED"
+    }
+  }
+}

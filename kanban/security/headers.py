@@ -45,6 +45,9 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from ipaddress import IPv4Network, IPv6Network
+
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
     from kanban.settings import Settings
@@ -199,31 +202,114 @@ def _extract_host(host_header: str) -> str:
     return host
 
 
+def _split_quoted_tokens(text: str, sep: str) -> list[str] | None:
+    """Split RFC 7239 header text on sep outside double quotes; None on unclosed quote."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+        elif in_quotes:
+            if ch == "\\":
+                buf.append(ch)
+                escaped = True
+            elif ch == '"':
+                in_quotes = False
+                buf.append(ch)
+            else:
+                buf.append(ch)
+        elif ch == '"':
+            in_quotes = True
+            buf.append(ch)
+        elif ch == sep:
+            parts.append("".join(buf))
+            buf.clear()
+        else:
+            buf.append(ch)
+    if in_quotes or escaped:
+        return None
+    parts.append("".join(buf))
+    return parts
+
+
+def _extract_rightmost_forwarded_proto(forwarded: str) -> str | None:
+    """Return the proto value from the rightmost RFC 7239 Forwarded element."""
+    elements = _split_quoted_tokens(forwarded, ",")
+    if elements is None:
+        return "invalid"
+    non_empty = [el.strip() for el in elements if el.strip()]
+    if not non_empty:
+        return None
+    protos: list[str] = []
+    for param in _split_quoted_tokens(non_empty[-1], ";") or ():
+        key, sep, val = param.strip().partition("=")
+        if sep and key.strip().lower() == "proto":
+            cleaned = val.strip()
+            if len(cleaned) > 1 and cleaned.startswith('"') and cleaned.endswith('"'):
+                cleaned = cleaned[1:-1]
+            protos.append(cleaned.strip().lower())
+    if not protos:
+        return None
+    if len(set(protos)) > 1:
+        return "invalid"
+    return protos[-1]
+
+
 def _has_forwarded_https_proto(forwarded: str) -> bool:
-    """Check RFC 7239 Forwarded header for proto=https."""
-    for element in forwarded.split(","):
-        for param in element.split(";"):
-            key, sep, val = param.strip().partition("=")
-            if sep and key.strip().lower() == "proto" and val.strip().strip('"').lower() == "https":
-                return True
-    return False
+    """Check rightmost RFC 7239 Forwarded element for proto=https."""
+    return _extract_rightmost_forwarded_proto(forwarded) == "https"
 
 
-def _is_https_request(scope: Scope, headers: Headers) -> bool:
-    """Determine whether request was received over HTTPS (direct or reverse proxy)."""
-    if scope.get("scheme", "").lower() == "https":
+def _extract_rightmost_proto(headers: Headers, header_name: str) -> str | None:
+    """Concatenate multi-header values in wire order and return rightmost token."""
+    values = [val.strip() for val in headers.getlist(header_name) if val.strip()]
+    if not values:
+        return None
+    joined = ",".join(values)
+    tokens = [tok.strip().lower() for tok in joined.split(",") if tok.strip()]
+    if not tokens:
+        return None
+    return tokens[-1]
+
+
+def _is_https_request(
+    scope: Scope,
+    headers: Headers,
+    trusted_proxies: Sequence[IPv4Network | IPv6Network | str] | str | None = None,
+) -> bool:
+    """Determine whether request arrived over HTTPS directly or via a trusted proxy."""
+    raw_scheme = scope.get("scheme")
+    if isinstance(raw_scheme, str) and raw_scheme.strip().lower() in ("https", "wss"):
         return True
 
-    xf_proto = headers.get("x-forwarded-proto")
-    if xf_proto and any(p.strip().lower() == "https" for p in xf_proto.split(",")):
-        return True
+    peer = _extract_direct_peer(scope)
+    if isinstance(peer, str):
+        return False
 
-    xf_scheme = headers.get("x-forwarded-scheme")
-    if xf_scheme and any(s.strip().lower() == "https" for s in xf_scheme.split(",")):
-        return True
+    raw_trusted = _get_raw_trusted_proxies() if trusted_proxies is None else trusted_proxies
+    trusted_nets = _parse_trusted_networks(raw_trusted)
+    if not trusted_nets or not _is_trusted(peer, trusted_nets):
+        return False
 
-    forwarded = headers.get("forwarded")
-    return bool(forwarded and _has_forwarded_https_proto(forwarded))
+    proto_candidates: list[str] = []
+    xf_proto = _extract_rightmost_proto(headers, "x-forwarded-proto")
+    if xf_proto is not None:
+        proto_candidates.append(xf_proto)
+
+    xf_scheme = _extract_rightmost_proto(headers, "x-forwarded-scheme")
+    if xf_scheme is not None:
+        proto_candidates.append(xf_scheme)
+
+    forwarded_values = [val.strip() for val in headers.getlist("forwarded") if val.strip()]
+    if forwarded_values:
+        fwd_proto = _extract_rightmost_forwarded_proto(",".join(forwarded_values))
+        if fwd_proto is not None:
+            proto_candidates.append(fwd_proto)
+
+    return bool(proto_candidates) and all(proto == "https" for proto in proto_candidates)
 
 
 def _normalize_host_idna(host_name: str) -> set[str]:
@@ -256,8 +342,10 @@ def _is_host_allowed(host_name: str, allowed_hosts: frozenset[str] | set[str]) -
     return False
 
 
-def _get_raw_trusted_proxies() -> str:
+def _get_raw_trusted_proxies(settings: Settings | None = None) -> str:
     """Delegate raw trusted proxies lookup to the canonical client_ip helper."""
+    if settings is not None and hasattr(settings, "trusted_proxies"):
+        return _client_ip_get_raw_trusted_proxies(settings_loader=lambda: settings)
     return _client_ip_get_raw_trusted_proxies(settings_loader=get_settings)
 
 
@@ -281,7 +369,8 @@ class SecurityHeadersMiddleware:
         if self.settings.deployment_mode != "standalone" or not self.settings.block_cleartext_http:
             return False
         headers = Headers(scope=scope)
-        if _is_https_request(scope, headers):
+        raw_trusted = _get_raw_trusted_proxies(self.settings)
+        if _is_https_request(scope, headers, trusted_proxies=raw_trusted):
             return False
         host_header = headers.get("host")
         if not host_header:
