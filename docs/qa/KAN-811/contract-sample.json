@@ -1,0 +1,65 @@
+{
+  "ticket": "KAN-811",
+  "finding_id": "SEC-AUTH-019",
+  "cwe": "CWE-614",
+  "contracts": {
+    "session_cookies_is_plain_http": {
+      "function": "kanban.auth.sessions.cookies.is_plain_http",
+      "trusted_proxy_gating": {
+        "env_and_settings_sources": [
+          "KB_TRUSTED_PROXIES",
+          "KANBAN_TRUSTED_PROXIES",
+          "Settings.trusted_proxies"
+        ],
+        "wire_order": "rightmost token across X-Forwarded-Proto, X-Forwarded-Scheme, RFC 7239 Forwarded",
+        "untrusted_peer_behavior": "Ignores X-Forwarded-Proto and Forwarded headers unconditionally"
+      },
+      "public_origin_https_override": {
+        "sources": [
+          "KB_PUBLIC_ORIGIN",
+          "KANBAN_PUBLIC_ORIGIN",
+          "request.app.state.public_origin",
+          "request.app.state.settings.public_origin",
+          "Settings.public_origin"
+        ],
+        "when_https": "Returns False even if X-Forwarded-Proto: http or Forwarded: proto=http is sent",
+        "emitted_cookies_https": [
+          "__Host-kb_session (Path=/; HttpOnly; Secure; SameSite=Lax)",
+          "__Host-kb_csrf (Path=/; Secure; SameSite=Strict)"
+        ],
+        "emitted_cookies_standalone_http": [
+          "__Host-kb_session",
+          "__Host-kb_csrf",
+          "kb_session",
+          "kb_csrf"
+        ]
+      }
+    },
+    "extract_session_cookie": {
+      "function": "kanban.auth.sessions.cookies.extract_session_cookie",
+      "https_or_https_public_origin": {
+        "accepted_cookie": "__Host-kb_session",
+        "rejected_cookie": "kb_session (returns None, API returns 401)"
+      },
+      "plain_http_loopback_or_standalone": {
+        "accepted_cookies": [
+          "__Host-kb_session",
+          "kb_session (80..128 chars with dot separator)"
+        ]
+      },
+      "duplicate_host_cookie": "Fail-closed (returns None)"
+    },
+    "oidc_resolve_public_origin": {
+      "method": "kanban.auth.oidc.flow.OidcFlow._resolve_public_origin",
+      "precedence": [
+        "1. KB_PUBLIC_ORIGIN / KANBAN_PUBLIC_ORIGIN",
+        "2. explicit OidcFlow(..., public_origin=...)",
+        "3. request.app.state.public_origin / Settings.public_origin",
+        "4. Verified trusted_proxies peer rightmost X-Forwarded-Proto + validated X-Forwarded-Host",
+        "5. Unconfigured safe loopback/standalone/test Host or base_url fallback",
+        "6. Canonical self._public_origin fallback (http://localhost:8000)"
+      ],
+      "authority_validation": "Rejects CR/LF, whitespace, control chars, userinfo (@), path (/ or \\), query (?), fragment (#), invalid ports, and invalid DNS/IDNA labels"
+    }
+  }
+}

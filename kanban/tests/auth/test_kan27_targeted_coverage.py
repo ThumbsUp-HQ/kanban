@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -698,46 +697,50 @@ def test_sanitize_return_to_backslash_unquoted() -> None:
     assert sanitize_return_to("https://external.attack.test") == "/"
 
 
-def test_resolve_public_origin_branches() -> None:
-    """Exercise OidcFlow._resolve_public_origin lines 194, 200, 206-207."""
+def test_resolve_public_origin_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise OidcFlow._resolve_public_origin configured, trusted-proxy, and loopback paths."""
     km = KeyMaterial(master_kek=b"m" * 32, auth_pepper=b"p" * 32, session_hmac_key=b"s" * 32)
-    flow = OidcFlow(key_material=km, public_origin="https://default.example.com")
+    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
 
-    # Line 194: KANBAN_PUBLIC_ORIGIN environment variable set
-    orig_env = os.environ.get("KANBAN_PUBLIC_ORIGIN")
-    try:
-        os.environ["KANBAN_PUBLIC_ORIGIN"] = "https://env.example.com/"
-        assert flow._resolve_public_origin(None) == "https://env.example.com"
-    finally:
-        if orig_env is not None:
-            os.environ["KANBAN_PUBLIC_ORIGIN"] = orig_env
-        else:
-            os.environ.pop("KANBAN_PUBLIC_ORIGIN", None)
+    flow_explicit = OidcFlow(key_material=km, public_origin="https://default.example.com")
+    monkeypatch.setenv("KANBAN_PUBLIC_ORIGIN", "https://env.example.com/")
+    assert flow_explicit._resolve_public_origin(None) == "https://env.example.com"
+    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
 
-    # Line 200: x-forwarded-proto and x-forwarded-host
+    # Explicit public_origin takes precedence over proxy headers
     req_forwarded = Request(
         {
             "type": "http",
             "method": "GET",
             "path": "/",
+            "client": ("172.28.0.10", 44321),
             "headers": [
                 (b"x-forwarded-proto", b"https"),
                 (b"x-forwarded-host", b"proxy.example.com"),
             ],
         }
     )
-    assert flow._resolve_public_origin(req_forwarded) == "https://proxy.example.com"
+    assert flow_explicit._resolve_public_origin(req_forwarded) == "https://default.example.com"
 
-    # Line 206-207: host only and request.base_url
+    # Unconfigured OidcFlow honors trusted proxy forwarded headers
+    flow_unconfigured = OidcFlow(key_material=km)
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "172.28.0.10/32")
+    assert flow_unconfigured._resolve_public_origin(req_forwarded) == "https://proxy.example.com"
+
+    # Untrusted peer falls back to safe loopback Host only
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
     req_host = Request(
         {
             "type": "http",
             "method": "GET",
             "path": "/",
-            "headers": [(b"host", b"direct.example.com")],
+            "headers": [(b"host", b"localhost:8080")],
         }
     )
-    assert flow._resolve_public_origin(req_host) == "http://direct.example.com"
+    assert flow_unconfigured._resolve_public_origin(req_host) == "http://localhost:8080"
 
 
 @pytest.mark.asyncio
@@ -1180,21 +1183,20 @@ def test_sanitize_return_to_backslash_in_query_target() -> None:
     assert sanitize_return_to("/safe/path?param=safe") == "/safe/path?param=safe"
 
 
-def test_resolve_public_origin_base_url_fallback() -> None:
-    """Exercise OidcFlow._resolve_public_origin lines 206-207."""
+def test_resolve_public_origin_base_url_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise OidcFlow._resolve_public_origin base_url fallback for safe loopback."""
     km = KeyMaterial(master_kek=b"m" * 32, auth_pepper=b"p" * 32, session_hmac_key=b"s" * 32)
-    flow = OidcFlow(key_material=km, public_origin="https://default.example.com")
+    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
+    flow = OidcFlow(key_material=km)
 
-    orig_env = os.environ.pop("KANBAN_PUBLIC_ORIGIN", None)
-    try:
-        req = MagicMock()
-        req.headers = {}
-        req.url = MagicMock(scheme="")
-        req.base_url = "http://kanban.internal:9000/"
-        assert flow._resolve_public_origin(req) == "http://kanban.internal:9000"
-    finally:
-        if orig_env:
-            os.environ["KANBAN_PUBLIC_ORIGIN"] = orig_env
+    req = MagicMock()
+    req.scope = {}
+    req.app = None
+    req.headers = {}
+    req.url = MagicMock(scheme="")
+    req.base_url = "http://localhost:9000/"
+    assert flow._resolve_public_origin(req) == "http://localhost:9000"
 
 
 @pytest.mark.asyncio

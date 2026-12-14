@@ -7,11 +7,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import ipaddress
 import logging
 import os
 import re
 import secrets
 import urllib.parse
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING, Final
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import text
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -44,10 +47,18 @@ from kanban.auth.oidc.tokens import build_private_key_jwt, validate_id_token
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
     extract_session_cookie,
+    is_plain_http,
+    is_trusted_proxy_peer,
+    resolve_configured_public_origin,
 )
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
+from kanban.security.headers import (
+    _extract_rightmost_forwarded_proto,
+    _extract_rightmost_proto,
+)
 from kanban.security.keys import derive_subkey
 from kanban.security.ssrf import AsyncHostResolver, PinnedConnectionTransport, SSRFBlockedError
+from kanban.settings import get_settings
 
 if TYPE_CHECKING:
     import uuid
@@ -69,6 +80,139 @@ BROWSER_BINDING_COOKIE_NAME: Final[str] = "__Host-kb_oidc"
 FALLBACK_BROWSER_BINDING_COOKIE_NAME: Final[str] = "kb_oidc"
 BROWSER_BINDING_TTL_SECONDS: Final[int] = 300
 MAX_TOKEN_RESPONSE_BYTES: Final[int] = 65536  # 64 KiB
+_SAFE_UNCONFIGURED_HOSTS: Final[frozenset[str]] = frozenset(
+    {"localhost", "127.0.0.1", "::1", "[::1]", "test", "testserver"}
+)
+_FORBIDDEN_AUTHORITY_CHARS: Final[frozenset[str]] = frozenset(
+    {"/", "\\", "@", "?", "#", ";", '"', "'", "*", ","}
+)
+_HOSTNAME_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+)
+_ASCII_SPACE_ORD: Final[int] = 0x20
+_ASCII_DEL_ORD: Final[int] = 0x7F
+_MAX_TCP_PORT: Final[int] = 65535
+_MAX_HOSTNAME_LEN: Final[int] = 253
+
+
+def _is_valid_hostname(hostname: str) -> bool:
+    """Validate hostname as an IP literal or IDNA-normalized DNS label sequence."""
+    if len(hostname) > _MAX_HOSTNAME_LEN:
+        return False
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        try:
+            ascii_host = hostname.encode("idna").decode("ascii")
+        except UnicodeError:
+            return False
+        return all(_HOSTNAME_LABEL_RE.match(label) for label in ascii_host.split("."))
+    return True
+
+
+def _validate_authority(raw_host: str | None) -> str | None:
+    """Validate HTTP host[:port] authority syntax, rejecting CR/LF/userinfo/path/garbage."""
+    if not isinstance(raw_host, str):
+        return None
+    candidate = raw_host.strip()
+    has_bad_chars = any(
+        ch.isspace()
+        or ord(ch) < _ASCII_SPACE_ORD
+        or ord(ch) == _ASCII_DEL_ORD
+        or ch in _FORBIDDEN_AUTHORITY_CHARS
+        for ch in candidate
+    )
+    if not candidate or len(candidate) > _MAX_HOSTNAME_LEN + 7 or has_bad_chars:
+        return None
+
+    try:
+        parsed = urllib.parse.urlsplit(f"http://{candidate}")
+        port = parsed.port
+    except ValueError:
+        return None
+
+    hostname = parsed.hostname
+    has_valid_parts = (
+        parsed.username is None
+        and parsed.password is None
+        and not (parsed.path or parsed.query or parsed.fragment)
+        and parsed.netloc == candidate
+        and (port is None or 1 <= port <= _MAX_TCP_PORT)
+        and isinstance(hostname, str)
+        and _is_valid_hostname(hostname)
+    )
+    return candidate if has_valid_parts else None
+
+
+def _get_headers_view(request: Request) -> Headers | None:
+    """Safely obtain Starlette Headers or convert Mapping headers."""
+    raw = getattr(request, "headers", None)
+    if isinstance(raw, Headers):
+        return raw
+    if hasattr(raw, "getlist") and hasattr(raw, "get"):
+        return raw
+    if isinstance(raw, Mapping):
+        str_headers = {
+            str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)
+        }
+        return Headers(headers=str_headers)
+    return None
+
+
+def _extract_rightmost_header_value(headers: Headers, header_name: str) -> str | None:
+    """Concatenate multi-header values in wire order and return rightmost non-empty token."""
+    values = [val.strip() for val in headers.getlist(header_name) if val.strip()]
+    if not values:
+        return None
+    tokens = [tok.strip() for tok in ",".join(values).split(",") if tok.strip()]
+    return tokens[-1] if tokens else None
+
+
+def _get_direct_request_scheme(request: Request) -> str | None:
+    """Return 'http' or 'https' from request.url.scheme when present."""
+    url = getattr(request, "url", None)
+    raw_scheme = getattr(url, "scheme", None)
+    if isinstance(raw_scheme, str):
+        cleaned = raw_scheme.strip().lower()
+        if cleaned in ("http", "https"):
+            return cleaned
+    return None
+
+
+def _is_safe_unconfigured_host(host_authority: str, request: Request) -> bool:
+    """Restrict unconfigured Host/base_url fallback to loopback, test, or standalone hosts."""
+    parsed = urllib.parse.urlsplit(f"http://{host_authority}")
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return False
+
+    allowed = set(_SAFE_UNCONFIGURED_HOSTS)
+    scope = getattr(request, "scope", None)
+    app = scope.get("app") if isinstance(scope, Mapping) else getattr(request, "app", None)
+    state = getattr(app, "state", None) if app is not None else None
+    settings_obj = getattr(state, "settings", None) if state is not None else None
+    if settings_obj is None:
+        with contextlib.suppress(RuntimeError, ValueError):
+            settings_obj = get_settings()
+
+    if settings_obj is not None and getattr(settings_obj, "deployment_mode", None) == "standalone":
+        extra_hosts = getattr(settings_obj, "standalone_cleartext_hosts", None)
+        if isinstance(extra_hosts, (set, frozenset, list, tuple)):
+            for item in extra_hosts:
+                if isinstance(item, str):
+                    clean = item.strip().lower()
+                    allowed.add(clean)
+                    allowed.add(clean.strip("[]"))
+
+    return hostname in allowed or f"[{hostname}]" in allowed
+
+
+def _should_emit_fallback_oidc_cookie(request: Request | None) -> bool:
+    """Return True only when request is verified plain HTTP outside ASGI test hosts."""
+    if request is None or not is_plain_http(request):
+        return False
+    host_name = (request.headers.get("host") or "").split(":")[0].lower()
+    return host_name not in ("testserver", "test")
 
 
 def _parse_email_verified_claim(value: object) -> bool:
@@ -203,9 +347,17 @@ class OidcFlow:
         self._http_client = http_client
         self._dns_resolver = dns_resolver
         self._pinned_transport = pinned_transport
+        self._explicit_public_origin: str | None = (
+            public_origin.strip().rstrip("/")
+            if isinstance(public_origin, str) and public_origin.strip()
+            else None
+        )
         self._public_origin = (
-            public_origin or os.environ.get("KANBAN_PUBLIC_ORIGIN", "http://localhost:8000")
-        ).rstrip("/")
+            self._explicit_public_origin
+            or os.environ.get("KB_PUBLIC_ORIGIN", "").strip().rstrip("/")
+            or os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip().rstrip("/")
+            or "http://localhost:8000"
+        )
 
     @property
     def key_material(self) -> KeyMaterial:
@@ -232,24 +384,99 @@ class OidcFlow:
         """Return canonical public origin for callback redirects."""
         return self._public_origin
 
+    @staticmethod
+    def _extract_trusted_scheme(headers: Headers, request: Request) -> str | None:
+        """Extract rightmost wire-order forwarded scheme, returning None on invalid/conflict."""
+        proto_candidates: list[str] = []
+        for header_name in ("x-forwarded-proto", "x-forwarded-scheme"):
+            val = _extract_rightmost_proto(headers, header_name)
+            if val is not None:
+                proto_candidates.append(val)
+        forwarded_values = [val.strip() for val in headers.getlist("forwarded") if val.strip()]
+        if forwarded_values:
+            fwd_proto = _extract_rightmost_forwarded_proto(",".join(forwarded_values))
+            if fwd_proto is not None:
+                proto_candidates.append(fwd_proto)
+
+        if not proto_candidates:
+            return _get_direct_request_scheme(request) or "http"
+        if len(set(proto_candidates)) == 1 and proto_candidates[0] in ("http", "https"):
+            return proto_candidates[0]
+        return None
+
+    def _extract_trusted_proxy_origin(self, request: Request) -> str:
+        """Resolve origin from rightmost forwarded headers for a verified trusted proxy peer."""
+        headers = _get_headers_view(request)
+        if headers is None:
+            return self._public_origin
+
+        scheme = self._extract_trusted_scheme(headers, request)
+        if scheme is None:
+            return self._public_origin
+
+        xf_host = _extract_rightmost_header_value(headers, "x-forwarded-host")
+        if xf_host is not None:
+            validated_host = _validate_authority(xf_host)
+            return f"{scheme}://{validated_host}" if validated_host else self._public_origin
+
+        host_list = [val.strip() for val in headers.getlist("host") if val.strip()]
+        if len(host_list) == 1:
+            validated_host = _validate_authority(host_list[0])
+            if validated_host is not None:
+                return f"{scheme}://{validated_host}"
+        return self._public_origin
+
+    def _resolve_untrusted_request_origin(self, request: Request) -> str:
+        """Resolve origin without proxy headers, restricting fallback to safe hosts."""
+        headers = _get_headers_view(request)
+        if headers is not None:
+            host_list = [val.strip() for val in headers.getlist("host") if val.strip()]
+            if len(host_list) == 1:
+                validated_host = _validate_authority(host_list[0])
+                if validated_host is not None and _is_safe_unconfigured_host(
+                    validated_host, request
+                ):
+                    scheme = _get_direct_request_scheme(request) or "http"
+                    return f"{scheme}://{validated_host}"
+                return self._public_origin
+            if len(host_list) > 1:
+                return self._public_origin
+
+        base_url = getattr(request, "base_url", None)
+        if base_url is not None:
+            raw_base = str(base_url).strip().rstrip("/")
+            parsed = urllib.parse.urlsplit(raw_base)
+            scheme = parsed.scheme.lower()
+            validated_host = _validate_authority(parsed.netloc)
+            if (
+                scheme in ("http", "https")
+                and validated_host is not None
+                and _is_safe_unconfigured_host(validated_host, request)
+            ):
+                return f"{scheme}://{validated_host}"
+
+        return self._public_origin
+
     def _resolve_public_origin(self, request: Request | None = None) -> str:
-        """Derive scheme/host from KANBAN_PUBLIC_ORIGIN, headers, or request.base_url."""
-        env_origin = os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
+        """Resolve canonical public origin, gating forwarded headers on trusted proxies."""
+        env_origin = (
+            os.environ.get("KB_PUBLIC_ORIGIN", "").strip()
+            or os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
+        )
         if env_origin:
             return env_origin.rstrip("/")
 
+        if self._explicit_public_origin:
+            return self._explicit_public_origin
+
+        configured_origin = resolve_configured_public_origin(request)
+        if configured_origin:
+            return configured_origin
+
         if request is not None:
-            proto = request.headers.get("x-forwarded-proto")
-            host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-            if proto and host:
-                return f"{proto}://{host}".rstrip("/")
-            if host:
-                scheme = (
-                    request.url.scheme if hasattr(request, "url") and request.url.scheme else "http"
-                )
-                return f"{scheme}://{host}".rstrip("/")
-            if hasattr(request, "base_url"):
-                return str(request.base_url).rstrip("/")
+            if is_trusted_proxy_peer(request):
+                return self._extract_trusted_proxy_origin(request)
+            return self._resolve_untrusted_request_origin(request)
 
         return self._public_origin
 
@@ -381,13 +608,11 @@ class OidcFlow:
             browser_binding=browser_binding_cookie_val,
             cookie_header=cookie_header,
         )
-        if request is not None:
-            host_name = (request.headers.get("host") or "").split(":")[0].lower()
-            if request.url.scheme == "http" and host_name not in ("testserver", "test"):
-                start_resp.headers.append(
-                    "Set-Cookie",
-                    build_fallback_browser_binding_cookie(browser_binding_cookie_val),
-                )
+        if _should_emit_fallback_oidc_cookie(request):
+            start_resp.headers.append(
+                "Set-Cookie",
+                build_fallback_browser_binding_cookie(browser_binding_cookie_val),
+            )
         return start_resp
 
     async def callback(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -916,25 +1141,21 @@ class OidcFlow:
                 target_url = f"/settings/profile?link_error={err_code}"
                 response = RedirectResponse(url=target_url, status_code=302)
                 response.headers.append("Set-Cookie", build_clear_browser_binding_cookie())
-                if request is not None:
-                    host_name = (request.headers.get("host") or "").split(":")[0].lower()
-                    if request.url.scheme == "http" and host_name not in ("testserver", "test"):
-                        response.headers.append(
-                            "Set-Cookie",
-                            build_clear_fallback_browser_binding_cookie(),
-                        )
+                if _should_emit_fallback_oidc_cookie(request):
+                    response.headers.append(
+                        "Set-Cookie",
+                        build_clear_fallback_browser_binding_cookie(),
+                    )
                 return response
 
             target_url = f"/settings/profile?linked={slug}"
             response = RedirectResponse(url=target_url, status_code=302)
             response.headers.append("Set-Cookie", build_clear_browser_binding_cookie())
-            if request is not None:
-                host_name = (request.headers.get("host") or "").split(":")[0].lower()
-                if request.url.scheme == "http" and host_name not in ("testserver", "test"):
-                    response.headers.append(
-                        "Set-Cookie",
-                        build_clear_fallback_browser_binding_cookie(),
-                    )
+            if _should_emit_fallback_oidc_cookie(request):
+                response.headers.append(
+                    "Set-Cookie",
+                    build_clear_fallback_browser_binding_cookie(),
+                )
             return response
 
         resolved_login = await self._identity_resolver.resolve(
@@ -945,20 +1166,18 @@ class OidcFlow:
         clear_cookie_hdr = build_clear_browser_binding_cookie()
         response = RedirectResponse(url=return_to, status_code=302)
         response.headers.append("Set-Cookie", clear_cookie_hdr)
-        if request is not None:
-            host_name = (request.headers.get("host") or "").split(":")[0].lower()
-            if request.url.scheme == "http" and host_name not in ("testserver", "test"):
-                response.headers.append(
-                    "Set-Cookie",
-                    build_clear_fallback_browser_binding_cookie(),
-                )
+        if _should_emit_fallback_oidc_cookie(request):
+            response.headers.append(
+                "Set-Cookie",
+                build_clear_fallback_browser_binding_cookie(),
+            )
 
         # If SessionService is configured, issue session & CSRF cookies honoring resolved AAL/MFA
         if self._session_service is not None:
             if hasattr(session, "info") and isinstance(session.info, dict):
                 session.info["rls_bound"] = True
             existing_cookie = (
-                extract_session_cookie(request.headers.get("cookie"))
+                extract_session_cookie(request.headers.get("cookie"), request=request)
                 if request is not None
                 else None
             )
