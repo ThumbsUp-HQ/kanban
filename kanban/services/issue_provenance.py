@@ -20,7 +20,7 @@ from kanban.api.v1.schemas.issue_provenance import (
     RedactedCreatorSummary,
 )
 from kanban.auth.mfa.policy import require_aal2_freshness
-from kanban.content.normalize import normalize_plain_text
+from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
 from kanban.services.activity import ActivityEventType
 from kanban.services.issue_keys import resolve_issue_ref
 
@@ -139,7 +139,16 @@ async def _verify_admin_override_auth(
 def _validate_override_reason(raw_reason: str | None) -> str:
     """Validate that reason is plain text and between MIN_REASON_LEN and MAX_REASON_LEN."""
     reason_str = raw_reason or ""
-    clean_reason = normalize_plain_text(reason_str).strip()
+    try:
+        clean_reason = normalize_plain_text(reason_str).strip()
+    except (ContentNormalizeError, UnicodeEncodeError) as exc:
+        raise ProblemException(
+            status=422,
+            code="INVALID_CONTENT",
+            title="Invalid Content",
+            detail="Reason contains invalid characters or exceeds size limit",
+            field="reason",
+        ) from exc
     if len(clean_reason) < MIN_REASON_LEN or len(clean_reason) > MAX_REASON_LEN:
         raise ProblemException(
             status=422,

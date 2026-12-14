@@ -53,6 +53,24 @@
         "overridden": true,
         "reason": "Authorized creator provenance correction"
       }
+    },
+    {
+      "endpoint": "POST /api/v1/issues/{issue_ref}/move",
+      "caller": "Headless kb_adm_* Bearer token (is_mcp_credential=true, surface='admin', has_aal2_provenance=true, session_id=null, aal2_verified_at=null)",
+      "request_body": {
+        "target_state_id": "<started-state-uuid>",
+        "wip_override_reason": "Real kb_adm Bearer WIP override"
+      },
+      "status": 200
+    },
+    {
+      "endpoint": "PATCH /api/v1/issues/{issue_ref}/created-by",
+      "caller": "Headless kb_adm_* Bearer token (is_mcp_credential=true, surface='admin', has_aal2_provenance=true, session_id=null, aal2_verified_at=null)",
+      "request_body": {
+        "created_by": "<target-user-uuid>",
+        "reason": "Real kb_adm Bearer provenance override"
+      },
+      "status": 200
     }
   ],
   "rejected_hostile_samples": [
@@ -100,6 +118,30 @@
         "code": "AAL2_REQUIRED",
         "status": 403,
         "title": "AAL2 Authentication Required"
+      }
+    },
+    {
+      "vector": "oversized_unarchive_reason_exceeding_500_chars",
+      "endpoint": "POST /api/v1/issues/{issue_ref}/unarchive",
+      "caller": "PROJECT_ADMIN passing 501 or 20000 character reason",
+      "status": 422,
+      "body": {
+        "code": "REASON_TOO_LONG",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "field": "reason"
+      }
+    },
+    {
+      "vector": "unarchive_reason_lone_utf16_surrogate_or_gt_64kib",
+      "endpoint": "POST /api/v1/issues/{issue_ref}/unarchive",
+      "caller": "PROJECT_ADMIN passing UTF-16 lone surrogate or >65536 byte reason",
+      "status": 422,
+      "body": {
+        "code": "INVALID_CONTENT",
+        "status": 422,
+        "title": "Invalid Content",
+        "field": "reason"
       }
     }
   ]

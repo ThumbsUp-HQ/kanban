@@ -11,7 +11,7 @@ from database.models import Issue, ObjectRecord, Project, WorkflowState
 from kanban.api.problems import ProblemException
 from kanban.api.v1.schemas.issue_move import IssueMoveRequest, IssueMoveResponse, WipWarning
 from kanban.auth.mfa.policy import require_aal2_freshness
-from kanban.content.normalize import normalize_plain_text
+from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
 from kanban.issues.lease_service import resolve_fencing_token, validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, require_capability
@@ -239,7 +239,16 @@ async def _enforce_wip_limits(
         )
 
         raw_reason = req.wip_override_reason or ""
-        clean_reason = normalize_plain_text(raw_reason).strip()
+        try:
+            clean_reason = normalize_plain_text(raw_reason).strip()
+        except (ContentNormalizeError, UnicodeEncodeError) as exc:
+            raise ProblemException(
+                status=422,
+                code="INVALID_CONTENT",
+                title="Invalid Content",
+                detail="Override reason contains invalid characters or exceeds size limit",
+                field="wip_override_reason",
+            ) from exc
         if (
             len(clean_reason) < MIN_OVERRIDE_REASON_LEN
             or len(clean_reason) > MAX_OVERRIDE_REASON_LEN

@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from database.models import Issue as IssueModel
 from database.models import ObjectRecord, Project, WorkflowState
 from kanban.api.problems import ProblemException, not_found
+from kanban.content.normalize import ContentNormalizeError, normalize_plain_text
 from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
@@ -28,6 +29,32 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_TERMINAL_GROUPS: Final[frozenset[str]] = frozenset({"completed", "cancelled"})
 ARCHIVE_NOT_ALLOWED_DETAIL: Final[str] = "Only completed or canceled work items can be archived"
+MAX_UNARCHIVE_REASON_LEN: Final[int] = 500
+
+
+def _normalize_unarchive_reason(reason: str | None) -> str | None:
+    """Normalize optional unarchive reason via plain-text guard and enforce 500-char cap."""
+    if reason is None:
+        return None
+    try:
+        clean_reason = normalize_plain_text(reason).strip()
+    except (ContentNormalizeError, UnicodeEncodeError) as exc:
+        raise ProblemException(
+            code="INVALID_CONTENT",
+            status=422,
+            title="Invalid Content",
+            detail="Unarchive reason contains invalid characters or exceeds size limit",
+            field="reason",
+        ) from exc
+    if len(clean_reason) > MAX_UNARCHIVE_REASON_LEN:
+        raise ProblemException(
+            code="REASON_TOO_LONG",
+            status=422,
+            title="Unprocessable Entity",
+            detail=f"Reason must not exceed {MAX_UNARCHIVE_REASON_LEN} characters",
+            field="reason",
+        )
+    return clean_reason or None
 
 
 async def archive_issue(
@@ -185,6 +212,7 @@ async def unarchive_issue(  # noqa: PLR0913
                 ),
             )
     await validate_caller_lease_and_fencing(session, caller, issue, fencing_token=fencing_token)
+    clean_reason = _normalize_unarchive_reason(reason)
 
     obj = await session.get(ObjectRecord, issue.id)
     if obj is None or obj.archived_at is None:
@@ -199,8 +227,8 @@ async def unarchive_issue(  # noqa: PLR0913
     await session.flush()
 
     payload: dict[str, JSONValue] = {}
-    if reason is not None:
-        payload["reason"] = reason
+    if clean_reason is not None:
+        payload["reason"] = clean_reason
     if admin_override and has_admin_role:
         payload["admin_override"] = True
 
