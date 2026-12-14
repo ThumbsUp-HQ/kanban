@@ -379,7 +379,7 @@ async def test_06_assert_execution_authorized_escalated(  # noqa: PLR0915
             "proj": proj_id,
             "fid": field_id,
             "m": m_sha,
-            "uid": admin_id,
+            "uid": sa_id,
         },
     )
 

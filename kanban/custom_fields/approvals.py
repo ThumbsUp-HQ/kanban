@@ -23,6 +23,7 @@ from kanban.api.v1.schemas.custom_fields import (
     CustomFieldApprovalRequestCreate,
     CustomFieldApprovalResponse,
 )
+from kanban.custom_fields.manifest import compute_field_manifest_sha256
 from kanban.security import load_key_material
 from kanban.security.keys import derive_subkey
 from kanban.services.activity import ActivityEventType, record_activity
@@ -122,7 +123,7 @@ def compute_cache_partition_key(  # noqa: PLR0913, PLR0917
     return (True, caller_user_access_hash)
 
 
-async def assert_execution_authorized(
+async def assert_execution_authorized(  # noqa: C901
     session: AsyncSession,
     definition: CustomFieldDefinition,
     auth_pepper: bytes | None = None,
@@ -131,9 +132,31 @@ async def assert_execution_authorized(
     if definition.target_scope == "PROJECT" and definition.credential_mode == "INVOKING_USER":
         return None
 
+    try:
+        expected_tier = required_approver_tier(definition.target_scope, definition.credential_mode)
+        recomputed_manifest = compute_field_manifest_sha256(
+            script_source=definition.script_source,
+            output_format=definition.output_format,
+            output_format_metadata=dict(definition.output_format_metadata or {}),
+            tier=definition.tier,
+            target_scope=definition.target_scope,
+            credential_mode=definition.credential_mode,
+            egress_allowlist=list(definition.egress_allowlist or []),
+            wasm_module_sha256=definition.wasm_module_sha256,
+        )
+    except (ProblemException, ValueError, TypeError) as exc:
+        msg = "Execution not authorized: invalid custom field manifest configuration"
+        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED") from exc
+
+    if not definition.manifest_sha256 or not hmac.compare_digest(
+        bytes(definition.manifest_sha256), recomputed_manifest
+    ):
+        msg = "Execution not authorized: definition manifest tamper detected"
+        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+
     stmt = select(CustomFieldApproval).where(
         CustomFieldApproval.field_id == definition.id,
-        CustomFieldApproval.manifest_sha256 == definition.manifest_sha256,
+        CustomFieldApproval.manifest_sha256 == recomputed_manifest,
         CustomFieldApproval.status == "APPROVED",
     )
     approval = (await session.execute(stmt)).scalar_one_or_none()
@@ -142,11 +165,32 @@ async def assert_execution_authorized(
         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
 
     if (
+        not hmac.compare_digest(bytes(approval.manifest_sha256), recomputed_manifest)
+        or approval.target_scope != definition.target_scope
+        or approval.credential_mode != definition.credential_mode
+        or approval.required_tier != expected_tier
+    ):
+        msg = "Execution not authorized: approval scope or manifest mismatch"
+        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+
+    if (
         approval.approval_signature_hmac is None
         or len(approval.approval_signature_hmac) != SHA256_BYTE_LEN
         or approval.primary_approver_id is None
     ):
         msg = "Execution not authorized: invalid or missing approval signature"
+        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+
+    if approval.primary_approver_id == approval.requested_by_id:
+        msg = "Execution not authorized: self-approval is forbidden"
+        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+
+    if expected_tier == "SERVER_ADMIN_DUAL" and (
+        approval.secondary_approver_id is None
+        or approval.secondary_approver_id
+        in (approval.primary_approver_id, approval.requested_by_id)
+    ):
+        msg = "Execution not authorized: dual-control distinct approvers required"
         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
 
     if auth_pepper is None:
@@ -309,14 +353,17 @@ class CustomFieldApprovalService:
                 title="AAL2 Authentication Required",
                 detail="Approving escalation requires AAL2 authentication",
             )
-        if caller.aal2_verified_at is None:
+        verified_at = caller.aal2_verified_at
+        if verified_at is None:
             raise ProblemException(
                 code="AAL2_REQUIRED",
                 status=403,
                 title="AAL2 Authentication Required",
                 detail="AAL2 verification is required.",
             )
-        elapsed = (datetime.now(UTC) - caller.aal2_verified_at).total_seconds()
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        elapsed = (datetime.now(UTC) - verified_at).total_seconds()
         if elapsed > AAL2_FRESHNESS_SECONDS:
             raise ProblemException(
                 code="AAL2_REQUIRED",
@@ -325,21 +372,80 @@ class CustomFieldApprovalService:
                 detail="AAL2 verification has expired (>900s). Re-authentication required.",
             )
 
-        row = await session.get(CustomFieldApproval, approval_id)
-        if row is None:
+        # Acquire FOR UPDATE locks in deterministic order (definition -> approval) matching
+        # custom_field_manifest_tamper_revoke trigger order to prevent AB-BA deadlocks.
+        meta_row = (
+            await session.execute(
+                select(CustomFieldApproval.field_id, CustomFieldApproval.project_id).where(
+                    CustomFieldApproval.id == approval_id
+                )
+            )
+        ).one_or_none()
+        if meta_row is None:
             not_found()
+        field_id, project_id = meta_row
 
-        # Check visibility
-        await get_project_or_404(session, caller, str(row.project_id))
+        # Check visibility before acquiring row locks
+        await get_project_or_404(session, caller, str(project_id))
 
-        definition = await session.get(CustomFieldDefinition, row.field_id)
+        definition = (
+            await session.execute(
+                select(CustomFieldDefinition)
+                .where(CustomFieldDefinition.id == field_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
         if definition is None:
             not_found()
 
-        # 2. TOCTOU & revocation checks
+        row = (
+            await session.execute(
+                select(CustomFieldApproval)
+                .where(CustomFieldApproval.id == approval_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            not_found()
+
+        # 2. Approver tier role checks (before manifest check to prevent manifest oracle)
+        has_role = await cls._check_approver_tier(session, caller, row)
+        if not has_role:
+            msg = f"Caller lacks required approver tier: {row.required_tier}"
+            raise ProblemException(
+                code="INSUFFICIENT_APPROVER_TIER",
+                status=403,
+                title="Insufficient Approver Tier",
+                detail=msg,
+            )
+
+        # 3. TOCTOU, live manifest verification & revocation checks
+        try:
+            live_manifest = compute_field_manifest_sha256(
+                script_source=definition.script_source,
+                output_format=definition.output_format,
+                output_format_metadata=dict(definition.output_format_metadata or {}),
+                tier=definition.tier,
+                target_scope=definition.target_scope,
+                credential_mode=definition.credential_mode,
+                egress_allowlist=list(definition.egress_allowlist or []),
+                wasm_module_sha256=definition.wasm_module_sha256,
+            )
+        except (ValueError, TypeError) as exc:
+            msg = "Custom field definition manifest configuration is invalid"
+            raise ProblemException(
+                code="MANIFEST_MISMATCH",
+                status=409,
+                title="Manifest Mismatch",
+                detail=msg,
+            ) from exc
+
         if (
             row.status == "REVOKED"
             or row.manifest_sha256 != definition.manifest_sha256
+            or definition.manifest_sha256 != live_manifest
             or payload.manifest_sha256.lower() != definition.manifest_sha256.hex().lower()
         ):
             msg = (
@@ -353,18 +459,26 @@ class CustomFieldApprovalService:
                 detail=msg,
             )
 
-        # 3. Approver tier role checks
-        has_role = await cls._check_approver_tier(session, caller, row)
-        if not has_role:
-            msg = f"Caller lacks required approver tier: {row.required_tier}"
+        # 4. Terminal state check & self-approval prohibition across ALL tiers
+        if row.status not in ("PENDING", "PENDING_SECOND_APPROVER"):
+            msg = f"Approval is already in status {row.status}"
             raise ProblemException(
-                code="INSUFFICIENT_APPROVER_TIER",
-                status=403,
-                title="Insufficient Approver Tier",
+                code="APPROVAL_ALREADY_RESOLVED",
+                status=409,
+                title="Approval Already Resolved",
                 detail=msg,
             )
 
-        # 4. Service Principal warning check
+        if caller.principal_id == row.requested_by_id:
+            msg = "Requester cannot approve their own custom field escalation request"
+            raise ProblemException(
+                code="SELF_APPROVAL_FORBIDDEN",
+                status=409,
+                title="Self-Approval Forbidden",
+                detail=msg,
+            )
+
+        # 5. Service Principal warning check
         if row.credential_mode in ("PROJECT_ADMIN_SP", "SERVER_ADMIN_SP") and not (
             payload.sp_warning_acknowledged or row.sp_warning_acknowledged
         ):
@@ -405,50 +519,42 @@ class CustomFieldApprovalService:
                 )
                 return cls.serialize(row)
 
-            if row.status == "PENDING_SECOND_APPROVER":
-                if caller.principal_id == row.primary_approver_id:
-                    msg = "Dual control requires a second distinct Server Administrator"
-                    raise ProblemException(
-                        code="DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED",
-                        status=409,
-                        title="Dual Control Distinct Approver Required",
-                        detail=msg,
-                    )
-                row.status = "APPROVED"
-                row.secondary_approver_id = caller.principal_id
-                row.secondary_approver_aal = caller.aal_level
-                row.secondary_approved_at = now
-                if payload.sp_warning_acknowledged:
-                    row.sp_warning_acknowledged = True
-
-                row.approval_signature_hmac = compute_approval_signature_hmac(
-                    field_id=row.field_id,
-                    manifest_sha256=row.manifest_sha256,
-                    target_scope=row.target_scope,
-                    credential_mode=row.credential_mode,
-                    primary_approver_id=row.primary_approver_id,  # type: ignore[arg-type]
-                    secondary_approver_id=row.secondary_approver_id,
-                    auth_pepper=auth_pepper,
+            # row.status == "PENDING_SECOND_APPROVER" (enforced at step 4)
+            if caller.principal_id == row.primary_approver_id:
+                msg = "Dual control requires a second distinct Server Administrator"
+                raise ProblemException(
+                    code="DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED",
+                    status=409,
+                    title="Dual Control Distinct Approver Required",
+                    detail=msg,
                 )
-                await session.flush()
+            row.status = "APPROVED"
+            row.secondary_approver_id = caller.principal_id
+            row.secondary_approver_aal = caller.aal_level
+            row.secondary_approved_at = now
+            if payload.sp_warning_acknowledged:
+                row.sp_warning_acknowledged = True
 
-                await record_activity(
-                    session,
-                    workspace_id=caller.workspace_id,
-                    object_id=row.project_id,
-                    actor_principal_id=caller.principal_id,
-                    event_type=ActivityEventType.CUSTOM_FIELD_APPROVED,
-                    payload={"approval_id": str(row.id), "field_id": str(row.field_id)},
-                )
-                return cls.serialize(row)
-
-            msg = f"Approval is already in status {row.status}"
-            raise ProblemException(
-                code="APPROVAL_ALREADY_RESOLVED",
-                status=409,
-                title="Approval Already Resolved",
-                detail=msg,
+            row.approval_signature_hmac = compute_approval_signature_hmac(
+                field_id=row.field_id,
+                manifest_sha256=row.manifest_sha256,
+                target_scope=row.target_scope,
+                credential_mode=row.credential_mode,
+                primary_approver_id=row.primary_approver_id,  # type: ignore[arg-type]
+                secondary_approver_id=row.secondary_approver_id,
+                auth_pepper=auth_pepper,
             )
+            await session.flush()
+
+            await record_activity(
+                session,
+                workspace_id=caller.workspace_id,
+                object_id=row.project_id,
+                actor_principal_id=caller.principal_id,
+                event_type=ActivityEventType.CUSTOM_FIELD_APPROVED,
+                payload={"approval_id": str(row.id), "field_id": str(row.field_id)},
+            )
+            return cls.serialize(row)
 
         # Single-approver tiers (PROJECT_ADMIN, WORKSPACE_ADMIN)
         if row.status != "PENDING":

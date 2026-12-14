@@ -1,0 +1,432 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan713-eaf9dbae/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan713-eaf9dbae
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+created: 1/1 worker
+1 worker [205 items]
+
+scheduling tests via LoadScheduling
+
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_positive_distinct_approvals_execution_and_test_execute 
+[gw0] [  0%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_positive_distinct_approvals_execution_and_test_execute 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_for_update_lock_order_verified 
+[gw0] [  0%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_for_update_lock_order_verified 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_concurrent_mutation_and_double_approve_race 
+[gw0] [  1%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_concurrent_mutation_and_double_approve_race 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_self_approval_rejected_all_tiers 
+[gw0] [  1%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_self_approval_rejected_all_tiers 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_assert_execution_authorized_live_manifest_and_dual_control 
+[gw0] [  2%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_assert_execution_authorized_live_manifest_and_dual_control 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_test_execute_aal2_secret_scan_and_scope_clamp 
+[gw0] [  2%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_exploit_test_execute_aal2_secret_scan_and_scope_clamp 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_mode_parity_naive_aal2_admin_mcp_session_and_baseline 
+[gw0] [  3%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_mode_parity_naive_aal2_admin_mcp_session_and_baseline 
+kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_savepoint_force_rls_boundary_enforcement 
+[gw0] [  3%] PASSED kanban/tests/workflows/test_sec_sndbx_010.py::test_sec_sndbx_010_savepoint_force_rls_boundary_enforcement 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_positive_flow_and_header_scrubbing 
+[gw0] [  4%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_positive_flow_and_header_scrubbing 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_policy_method_not_allowed 
+[gw0] [  4%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_policy_method_not_allowed 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_policy_route_not_allowlisted 
+[gw0] [  5%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_policy_route_not_allowlisted 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_max_requests_budget 
+[gw0] [  5%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_max_requests_budget 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_token_expiry 
+[gw0] [  6%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_token_expiry 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_caps_response_body_at_512kib 
+[gw0] [  6%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_caps_response_body_at_512kib 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_path_traversal_and_malformed_targets 
+[gw0] [  7%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_path_traversal_and_malformed_targets 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_malformed_and_empty_requests 
+[gw0] [  7%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_malformed_and_empty_requests 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_zero_token_direct 
+[gw0] [  8%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_zero_token_direct 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_backend_internal_error_handling 
+[gw0] [  8%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_backend_internal_error_handling 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_without_app 
+[gw0] [  9%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_without_app 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_coverage_branches 
+[gw0] [  9%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_coverage_branches 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%2Fadmin] 
+[gw0] [ 10%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%2Fadmin] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%2fadmin] 
+[gw0] [ 10%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%2fadmin] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%00b] 
+[gw0] [ 11%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%00b] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%5cb] 
+[gw0] [ 11%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%5cb] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%5Cb] 
+[gw0] [ 12%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%5Cb] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/%2e%2e/admin] 
+[gw0] [ 12%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/%2e%2e/admin] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%252Fb] 
+[gw0] [ 13%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a%252Fb] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a\\b] 
+[gw0] [ 13%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a\\b] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a/b/c] 
+[gw0] [ 14%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/a/b/c] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/] 
+[gw0] [ 14%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_encoded_and_spanning[/api/v1/issues/] 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_segment_aware_allows_single_segment 
+[gw0] [ 15%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_segment_aware_allows_single_segment 
+kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_decoded_control_chars 
+[gw0] [ 15%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_validate_path_rejects_decoded_control_chars 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_oversized_request_line 
+[gw0] [ 16%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_oversized_request_line 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_too_many_headers 
+[gw0] [ 16%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_too_many_headers 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_oversized_header_bytes 
+[gw0] [ 17%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_rejects_oversized_header_bytes 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_stalled_client_times_out 
+[gw0] [ 17%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_stalled_client_times_out 
+kanban/tests/sandbox/test_egress_proxy.py::test_proxy_500_does_not_echo_exception 
+[gw0] [ 18%] PASSED kanban/tests/sandbox/test_egress_proxy.py::test_proxy_500_does_not_echo_exception 
+kanban/tests/sandbox/test_nsjail_runner.py::test_case_1_positive_execution_and_token_zeroing 
+[gw0] [ 18%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_case_1_positive_execution_and_token_zeroing 
+kanban/tests/sandbox/test_nsjail_runner.py::test_case_2_security_zero_token_inside_sandbox 
+[gw0] [ 19%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_case_2_security_zero_token_inside_sandbox 
+kanban/tests/sandbox/test_nsjail_runner.py::test_case_5_security_standalone_fail_closed 
+[gw0] [ 19%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_case_5_security_standalone_fail_closed 
+kanban/tests/sandbox/test_nsjail_runner.py::test_case_7_boundary_timeout_and_output_cap 
+[gw0] [ 20%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_case_7_boundary_timeout_and_output_cap 
+kanban/tests/sandbox/test_nsjail_runner.py::test_nsjail_command_builder_flags 
+[gw0] [ 20%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_nsjail_command_builder_flags 
+kanban/tests/sandbox/test_nsjail_runner.py::test_runner_non_zero_exit_error 
+[gw0] [ 20%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_runner_non_zero_exit_error 
+kanban/tests/sandbox/test_nsjail_runner.py::test_runner_probes_and_caches_result 
+[gw0] [ 21%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_runner_probes_and_caches_result 
+kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_sync 
+[gw0] [ 21%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_sync 
+kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_async 
+[gw0] [ 22%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_async 
+kanban/tests/sandbox/test_nsjail_runner.py::test_nsjail_command_builder_minimal 
+[gw0] [ 22%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_nsjail_command_builder_minimal 
+kanban/tests/sandbox/test_nsjail_runner.py::test_runner_probes_from_scratch 
+[gw0] [ 23%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_runner_probes_from_scratch 
+kanban/tests/sandbox/test_nsjail_runner.py::test_runner_elapsed_timeout_detection 
+[gw0] [ 23%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_runner_elapsed_timeout_detection 
+kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_timeout_kills_pg 
+[gw0] [ 24%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_default_subprocess_launcher_timeout_kills_pg 
+kanban/tests/sandbox/test_nsjail_runner.py::test_default_launcher_caps_stdout_and_kills_on_overflow 
+[gw0] [ 24%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_default_launcher_caps_stdout_and_kills_on_overflow 
+kanban/tests/sandbox/test_nsjail_runner.py::test_default_launcher_feeds_stdin_and_reads_stderr 
+[gw0] [ 25%] PASSED kanban/tests/sandbox/test_nsjail_runner.py::test_default_launcher_feeds_stdin_and_reads_stderr 
+kanban/tests/sandbox/test_sandbox_worker.py::test_resolve_socket_path_and_buffer_zeroization 
+[gw0] [ 25%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_resolve_socket_path_and_buffer_zeroization 
+kanban/tests/sandbox/test_sandbox_worker.py::test_scrub_process_environ_and_subprocess_env 
+[gw0] [ 26%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_scrub_process_environ_and_subprocess_env 
+kanban/tests/sandbox/test_sandbox_worker.py::test_tier_a_wasm_positive_execution_over_unix_socket 
+[gw0] [ 26%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_tier_a_wasm_positive_execution_over_unix_socket 
+kanban/tests/sandbox/test_sandbox_worker.py::test_tier_a_runaway_wasm_forbidden_import_and_limits_rejected 
+[gw0] [ 27%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_tier_a_runaway_wasm_forbidden_import_and_limits_rejected 
+kanban/tests/sandbox/test_sandbox_worker.py::test_oversized_payload_and_malformed_frames_rejected 
+[gw0] [ 27%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_oversized_payload_and_malformed_frames_rejected 
+kanban/tests/sandbox/test_sandbox_worker.py::test_tier_b_env_scrubbing_and_fail_closed_probe 
+[gw0] [ 28%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_tier_b_env_scrubbing_and_fail_closed_probe 
+kanban/tests/sandbox/test_sandbox_worker.py::test_once_mode_healthcheck_and_sigterm_drain_exit_zero 
+[gw0] [ 28%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_once_mode_healthcheck_and_sigterm_drain_exit_zero 
+kanban/tests/sandbox/test_sandbox_worker.py::test_sync_main_healthcheck_and_scrubbing_launcher_sync 
+[gw0] [ 29%] PASSED kanban/tests/sandbox/test_sandbox_worker.py::test_sync_main_healthcheck_and_scrubbing_launcher_sync 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_absent_allows_access 
+[gw0] [ 29%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_absent_allows_access 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_zero_allows_access 
+[gw0] [ 30%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_zero_allows_access 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_one_blocks_execute 
+[gw0] [ 30%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_one_blocks_execute 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_blocks_transitions 
+[gw0] [ 31%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_blocks_transitions 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_blocks_mcp 
+[gw0] [ 31%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_blocks_mcp 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_non_digit_fails_closed 
+[gw0] [ 32%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_non_digit_fails_closed 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_cached_custom_fields 
+[gw0] [ 32%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_depth_header_cached_custom_fields 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_non_http_scope_passthrough 
+[gw0] [ 33%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_non_http_scope_passthrough 
+kanban/tests/sandbox/test_script_depth_middleware.py::test_non_ascii_header_and_missing_state_scope 
+[gw0] [ 33%] PASSED kanban/tests/sandbox/test_script_depth_middleware.py::test_non_ascii_header_and_missing_state_scope 
+kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_structure_and_defaults 
+[gw0] [ 34%] PASSED kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_structure_and_defaults 
+kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_socket_restriction 
+[gw0] [ 34%] PASSED kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_socket_restriction 
+kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_forbidden_syscalls_absent 
+[gw0] [ 35%] PASSED kanban/tests/sandbox/test_seccomp_profile.py::test_seccomp_profile_forbidden_syscalls_absent 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_missing_nsjail_binary 
+[gw0] [ 35%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_missing_nsjail_binary 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_invalid_ownership 
+[gw0] [ 36%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_invalid_ownership 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_world_writable_binary 
+[gw0] [ 36%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_world_writable_binary 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_self_test_failure_eperm 
+[gw0] [ 37%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_self_test_failure_eperm 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_self_test_success 
+[gw0] [ 37%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_self_test_success 
+kanban/tests/sandbox/test_userns_probe.py::test_cached_probe_state 
+[gw0] [ 38%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_cached_probe_state 
+kanban/tests/sandbox/test_userns_probe.py::test_standalone_status_serialization_with_tier_b 
+[gw0] [ 38%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_standalone_status_serialization_with_tier_b 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_stat_oserror 
+[gw0] [ 39%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_stat_oserror 
+kanban/tests/sandbox/test_userns_probe.py::test_probe_runner_varieties 
+[gw0] [ 39%] PASSED kanban/tests/sandbox/test_userns_probe.py::test_probe_runner_varieties 
+kanban/tests/sandbox/test_wasm_runner.py::test_wasm_run_limits_validation 
+[gw0] [ 40%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_wasm_run_limits_validation 
+kanban/tests/sandbox/test_wasm_runner.py::test_echo_cvss_positive_execution 
+[gw0] [ 40%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_echo_cvss_positive_execution 
+kanban/tests/sandbox/test_wasm_runner.py::test_require_qa_proof_link_deterministic 
+[gw0] [ 40%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_require_qa_proof_link_deterministic 
+kanban/tests/sandbox/test_wasm_runner.py::test_wasi_forbidden_import_rejection 
+[gw0] [ 41%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_wasi_forbidden_import_rejection 
+kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_fuel_exhaustion 
+[gw0] [ 41%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_fuel_exhaustion 
+kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_epoch_timeout 
+[gw0] [ 42%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_infinite_loop_epoch_timeout 
+kanban/tests/sandbox/test_wasm_runner.py::test_mem_grow_64mb_limit 
+[gw0] [ 42%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_mem_grow_64mb_limit 
+kanban/tests/sandbox/test_wasm_runner.py::test_binary_validation_edge_cases 
+[gw0] [ 43%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_binary_validation_edge_cases 
+kanban/tests/sandbox/test_wasm_runner.py::test_runtime_payload_and_output_bounds 
+[gw0] [ 43%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_runtime_payload_and_output_bounds 
+kanban/tests/sandbox/test_wasm_runner.py::test_unavailable_tier_b_runner 
+[gw0] [ 44%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_unavailable_tier_b_runner 
+kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_and_cache_coverage 
+[gw0] [ 44%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_and_cache_coverage 
+kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_boundary_maxsize_64_eviction 
+[gw0] [ 45%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_module_lru_boundary_maxsize_64_eviction 
+kanban/tests/sandbox/test_wasm_runner.py::test_jit_compile_time_decoupled_from_execution_timeout 
+[gw0] [ 45%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_jit_compile_time_decoupled_from_execution_timeout 
+kanban/tests/sandbox/test_wasm_runner.py::test_empty_output_guest 
+[gw0] [ 46%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_empty_output_guest 
+kanban/tests/sandbox/test_wasm_runner.py::test_async_guard_timeout 
+[gw0] [ 46%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_async_guard_timeout 
+kanban/tests/sandbox/test_wasm_runner.py::test_traps_unreachable_and_out_of_bounds 
+[gw0] [ 47%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_traps_unreachable_and_out_of_bounds 
+kanban/tests/sandbox/test_wasm_runner.py::test_multiple_kb_output_calls_trap 
+[gw0] [ 47%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_multiple_kb_output_calls_trap 
+kanban/tests/sandbox/test_wasm_runner.py::test_invalid_kb_output_pointers_trap 
+[gw0] [ 48%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_invalid_kb_output_pointers_trap 
+kanban/tests/sandbox/test_wasm_runner.py::test_async_input_bounds_and_status_alias 
+[gw0] [ 48%] PASSED kanban/tests/sandbox/test_wasm_runner.py::test_async_input_bounds_and_status_alias 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_01_scope_principal_matrix_valid_tuples 
+[gw0] [ 49%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_01_scope_principal_matrix_valid_tuples 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_02_scope_principal_matrix_invalid_tuples 
+[gw0] [ 49%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_02_scope_principal_matrix_invalid_tuples 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_03_compute_approval_signature_hmac 
+[gw0] [ 50%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_03_compute_approval_signature_hmac 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_04_compute_cache_partition_key 
+[gw0] [ 50%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_04_compute_cache_partition_key 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_05_assert_execution_authorized_passthrough 
+[gw0] [ 51%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_05_assert_execution_authorized_passthrough 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_06_assert_execution_authorized_escalated 
+[gw0] [ 51%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_06_assert_execution_authorized_escalated 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_08_assert_execution_authorized_missing_signature_fields 
+[gw0] [ 52%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_08_assert_execution_authorized_missing_signature_fields 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_09_get_active_approval_summary 
+[gw0] [ 52%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_09_get_active_approval_summary 
+kanban/tests/custom_fields/test_approvals_matrix.py::test_07_approval_service_serialization 
+[gw0] [ 53%] PASSED kanban/tests/custom_fields/test_approvals_matrix.py::test_07_approval_service_serialization 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_name 
+[gw0] [ 53%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_name 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_sha 
+[gw0] [ 54%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_sha 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_bytecode_with_comments 
+[gw0] [ 54%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_by_bytecode_with_comments 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_comments_only 
+[gw0] [ 55%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_comments_only 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_db_override 
+[gw0] [ 55%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_db_override 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_error_branches 
+[gw0] [ 56%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_builtin_wasm_error_branches 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_api_test_execute_preset_cvss_score_fresh_project_200 
+[gw0] [ 56%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_api_test_execute_preset_cvss_score_fresh_project_200 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_starter_templates_wasm_without_echo_cvss_comment 
+[gw0] [ 57%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_resolve_starter_templates_wasm_without_echo_cvss_comment 
+kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_guide_example_3_severity_pill_formula_and_test_execute 
+[gw0] [ 57%] PASSED kanban/tests/custom_fields/test_builtin_wasm_preset.py::test_guide_example_3_severity_pill_formula_and_test_execute 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_01_request_approval_lifecycle_and_boundaries 
+[gw0] [ 58%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_01_request_approval_lifecycle_and_boundaries 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_02_project_admin_sp_approval 
+[gw0] [ 58%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_02_project_admin_sp_approval 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_03_workspace_admin_approval_and_tier_enforcement 
+[gw0] [ 59%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_03_workspace_admin_approval_and_tier_enforcement 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_04_server_admin_dual_control_and_self_approval_block 
+[gw0] [ 59%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_04_server_admin_dual_control_and_self_approval_block 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_05_aal2_freshness_enforcement 
+[gw0] [ 60%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_05_aal2_freshness_enforcement 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_06_toctou_manifest_mismatch_and_single_byte_tamper_auto_revocation 
+[gw0] [ 60%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_06_toctou_manifest_mismatch_and_single_byte_tamper_auto_revocation 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_07_list_approvals_and_anti_enumeration 
+[gw0] [ 60%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_07_list_approvals_and_anti_enumeration 
+kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_08_approval_api_edge_cases_and_coverage 
+[gw0] [ 61%] PASSED kanban/tests/custom_fields/test_custom_field_approvals_api.py::test_08_approval_api_edge_cases_and_coverage 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_01_admin_crud_lifecycle_all_7_formats 
+[gw0] [ 61%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_01_admin_crud_lifecycle_all_7_formats 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_02_member_redacted_view_and_mutation_denial 
+[gw0] [ 62%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_02_member_redacted_view_and_mutation_denial 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_03_aal2_required_gate 
+[gw0] [ 62%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_03_aal2_required_gate 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_04_schema_and_integrity_errors 
+[gw0] [ 63%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_04_schema_and_integrity_errors 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_05_anti_enumeration_discipline 
+[gw0] [ 63%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_05_anti_enumeration_discipline 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_06_service_branches_and_edge_cases 
+[gw0] [ 64%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_06_service_branches_and_edge_cases 
+kanban/tests/custom_fields/test_custom_fields_api.py::test_07_non_admin_redaction_tier_target_scope_credential_mode 
+[gw0] [ 64%] PASSED kanban/tests/custom_fields/test_custom_fields_api.py::test_07_non_admin_redaction_tier_target_scope_credential_mode 
+kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_validators_and_metadata_unit 
+[gw0] [ 65%] PASSED kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_validators_and_metadata_unit 
+kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_custom_fields_end_to_end_lifecycle_and_security 
+[gw0] [ 65%] PASSED kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_custom_fields_end_to_end_lifecycle_and_security 
+kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_custom_fields_edge_cases_and_service_branches 
+[gw0] [ 66%] PASSED kanban/tests/custom_fields/test_editable_custom_fields_api.py::test_editable_custom_fields_edge_cases_and_service_branches 
+kanban/tests/custom_fields/test_execution_api.py::test_upload_wasm_module_lifecycle_and_security 
+[gw0] [ 66%] PASSED kanban/tests/custom_fields/test_execution_api.py::test_upload_wasm_module_lifecycle_and_security 
+kanban/tests/custom_fields/test_execution_api.py::test_custom_field_execution_and_cache_flow 
+[gw0] [ 67%] PASSED kanban/tests/custom_fields/test_execution_api.py::test_custom_field_execution_and_cache_flow 
+kanban/tests/custom_fields/test_execution_api.py::test_custom_field_execution_edge_cases 
+[gw0] [ 67%] PASSED kanban/tests/custom_fields/test_execution_api.py::test_custom_field_execution_edge_cases 
+kanban/tests/custom_fields/test_execution_api.py::test_custom_field_test_execute_api_endpoint 
+[gw0] [ 68%] PASSED kanban/tests/custom_fields/test_execution_api.py::test_custom_field_test_execute_api_endpoint 
+kanban/tests/custom_fields/test_executor_cache.py::test_cache_partitioning_invoking_user_and_sp 
+[gw0] [ 68%] PASSED kanban/tests/custom_fields/test_executor_cache.py::test_cache_partitioning_invoking_user_and_sp 
+kanban/tests/custom_fields/test_executor_cache.py::test_revoked_approval_and_server_audit 
+[gw0] [ 69%] PASSED kanban/tests/custom_fields/test_executor_cache.py::test_revoked_approval_and_server_audit 
+kanban/tests/custom_fields/test_executor_cache.py::test_executor_error_branches 
+[gw0] [ 69%] PASSED kanban/tests/custom_fields/test_executor_cache.py::test_executor_error_branches 
+kanban/tests/custom_fields/test_executor_cache.py::test_executor_edge_branches 
+[gw0] [ 70%] PASSED kanban/tests/custom_fields/test_executor_cache.py::test_executor_edge_branches 
+kanban/tests/custom_fields/test_executor_unit.py::test_eval_safe_formula_edge_cases 
+[gw0] [ 70%] PASSED kanban/tests/custom_fields/test_executor_unit.py::test_eval_safe_formula_edge_cases 
+kanban/tests/custom_fields/test_executor_unit.py::test_get_caller_access_hash_variations 
+[gw0] [ 71%] PASSED kanban/tests/custom_fields/test_executor_unit.py::test_get_caller_access_hash_variations 
+kanban/tests/custom_fields/test_executor_unit.py::test_execute_for_issue_tier_and_format_branches 
+[gw0] [ 71%] PASSED kanban/tests/custom_fields/test_executor_unit.py::test_execute_for_issue_tier_and_format_branches 
+kanban/tests/custom_fields/test_executor_unit.py::test_list_values_for_issue_branches 
+[gw0] [ 72%] PASSED kanban/tests/custom_fields/test_executor_unit.py::test_list_values_for_issue_branches 
+kanban/tests/custom_fields/test_executor_unit.py::test_test_execute_edge_cases_and_exceptions 
+[gw0] [ 72%] PASSED kanban/tests/custom_fields/test_executor_unit.py::test_test_execute_edge_cases_and_exceptions 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_manifest_sha256_binds_wasm_module_sha256 
+[gw0] [ 73%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_manifest_sha256_binds_wasm_module_sha256 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_ast_node_and_depth_limits 
+[gw0] [ 73%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_ast_node_and_depth_limits 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_pow_and_mult_dos_bounds 
+[gw0] [ 74%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_pow_and_mult_dos_bounds 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_attribute_restricts_to_dict_only 
+[gw0] [ 74%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_attribute_restricts_to_dict_only 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_script_depth_middleware_blocks_test_execute_and_dry_run 
+[gw0] [ 75%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_script_depth_middleware_blocks_test_execute_and_dry_run 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_test_execute_endpoint_security_and_wasm_verification 
+[gw0] [ 75%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_test_execute_endpoint_security_and_wasm_verification 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_comprehensive_coverage 
+[gw0] [ 76%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_eval_safe_formula_comprehensive_coverage 
+kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_patch_wasm_module_sha256_revokes_approved_escalation 
+[gw0] [ 76%] PASSED kanban/tests/custom_fields/test_manifest_and_formula_security.py::test_patch_wasm_module_sha256_revokes_approved_escalation 
+kanban/tests/custom_fields/test_output_formats.py::test_01_all_7_output_formats_valid_parsing 
+[gw0] [ 77%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_01_all_7_output_formats_valid_parsing 
+kanban/tests/custom_fields/test_output_formats.py::test_02_rejection_of_raw_html_and_forbidden_formats 
+[gw0] [ 77%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_02_rejection_of_raw_html_and_forbidden_formats 
+kanban/tests/custom_fields/test_output_formats.py::test_03_boundary_checks 
+[gw0] [ 78%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_03_boundary_checks 
+kanban/tests/custom_fields/test_output_formats.py::test_04_schema_parity 
+[gw0] [ 78%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_04_schema_parity 
+kanban/tests/custom_fields/test_output_formats.py::test_05_format_and_cell_validators 
+[gw0] [ 79%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_05_format_and_cell_validators 
+kanban/tests/custom_fields/test_output_formats.py::test_06_severity_and_manifest_validators 
+[gw0] [ 79%] PASSED kanban/tests/custom_fields/test_output_formats.py::test_06_severity_and_manifest_validators 
+kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_presets_ts_discovery_and_ast_bounds 
+[gw0] [ 80%] PASSED kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_presets_ts_discovery_and_ast_bounds 
+kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_preset_formulas_across_all_issue_states 
+[gw0] [ 80%] PASSED kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_preset_formulas_across_all_issue_states 
+kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_preset_formulas_end_to_end_in_executor 
+[gw0] [ 80%] PASSED kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_preset_formulas_end_to_end_in_executor 
+kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_formula_evaluator_ast_operators_and_edge_cases 
+[gw0] [ 81%] PASSED kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_formula_evaluator_ast_operators_and_edge_cases 
+kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_build_issue_context_branches 
+[gw0] [ 81%] PASSED kanban/tests/custom_fields/test_preset_formulas_e2e.py::test_build_issue_context_branches 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_math 
+[gw0] [ 82%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_math 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_issue_context 
+[gw0] [ 82%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_issue_context 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_js_ternary 
+[gw0] [ 83%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_js_ternary 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_blocks_unsafe_ast 
+[gw0] [ 83%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_eval_safe_formula_blocks_unsafe_ast 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_custom_field_executor_test_execute_scalar 
+[gw0] [ 84%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_custom_field_executor_test_execute_scalar 
+kanban/tests/custom_fields/test_safe_formula_unit.py::test_custom_field_executor_test_execute_formula 
+[gw0] [ 84%] PASSED kanban/tests/custom_fields/test_safe_formula_unit.py::test_custom_field_executor_test_execute_formula 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_create_custom_field_nsjail_rejected_in_standalone 
+[gw0] [ 85%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_create_custom_field_nsjail_rejected_in_standalone 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_create_custom_field_nsjail_succeeds_in_multicontainer 
+[gw0] [ 85%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_create_custom_field_nsjail_succeeds_in_multicontainer 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_update_custom_field_nsjail_rejected_in_standalone 
+[gw0] [ 86%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_update_custom_field_nsjail_rejected_in_standalone 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_update_existing_nsjail_field_metadata_succeeds_in_standalone 
+[gw0] [ 86%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_update_existing_nsjail_field_metadata_succeeds_in_standalone 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_test_execute_nsjail_rejected_in_standalone 
+[gw0] [ 87%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_test_execute_nsjail_rejected_in_standalone 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_test_execute_nsjail_succeeds_with_wired_tier_b_runner 
+[gw0] [ 87%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_test_execute_nsjail_succeeds_with_wired_tier_b_runner 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_execute_custom_field_uses_wired_tier_b_runner 
+[gw0] [ 88%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_execute_custom_field_uses_wired_tier_b_runner 
+kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_is_tier_b_available_direct_helpers 
+[gw0] [ 88%] PASSED kanban/tests/custom_fields/test_standalone_nsjail_gate.py::test_is_tier_b_available_direct_helpers 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_autocomplete_projects_workspace_admin_and_explicit_deny 
+[gw0] [ 89%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_autocomplete_projects_workspace_admin_and_explicit_deny 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_serialize_project_workspace_admin_precedence_over_member_binding 
+[gw0] [ 89%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_serialize_project_workspace_admin_precedence_over_member_binding 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_definition_crud_workspace_admin_under_force_rls 
+[gw0] [ 90%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_definition_crud_workspace_admin_under_force_rls 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_approvals_workspace_admin_under_force_rls 
+[gw0] [ 90%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_custom_field_approvals_workspace_admin_under_force_rls 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_wip_hard_limit_override_workspace_admin 
+[gw0] [ 91%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_wip_hard_limit_override_workspace_admin 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_creator_provenance_override_workspace_admin_under_force_rls 
+[gw0] [ 91%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_creator_provenance_override_workspace_admin_under_force_rls 
+kanban/tests/security/test_workspace_admin_project_rbac.py::test_change_password_14_char_and_identity_mfa_for_workspace_admin 
+[gw0] [ 92%] PASSED kanban/tests/security/test_workspace_admin_project_rbac.py::test_change_password_14_char_and_identity_mfa_for_workspace_admin 
+kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_summary 
+[gw0] [ 92%] PASSED kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_summary 
+kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_description 
+[gw0] [ 93%] PASSED kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_description 
+kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_comments 
+[gw0] [ 93%] PASSED kanban/tests/security/test_importer_push_protection.py::test_jira_importer_blocks_secret_in_comments 
+kanban/tests/security/test_importer_push_protection.py::test_github_importer_blocks_secret_in_issue_and_comment 
+[gw0] [ 94%] PASSED kanban/tests/security/test_importer_push_protection.py::test_github_importer_blocks_secret_in_issue_and_comment 
+kanban/tests/security/test_importer_push_protection.py::test_linear_importer_blocks_secret_in_issue_and_comment 
+[gw0] [ 94%] PASSED kanban/tests/security/test_importer_push_protection.py::test_linear_importer_blocks_secret_in_issue_and_comment 
+kanban/tests/security/test_importer_push_protection.py::test_importer_provenance_tier_and_taint 
+[gw0] [ 95%] PASSED kanban/tests/security/test_importer_push_protection.py::test_importer_provenance_tier_and_taint 
+kanban/tests/security/test_importer_push_protection.py::test_custom_field_test_execute_blocks_secret_source 
+[gw0] [ 95%] PASSED kanban/tests/security/test_importer_push_protection.py::test_custom_field_test_execute_blocks_secret_source 
+kanban/tests/security/test_importer_push_protection.py::test_custom_field_definition_blocks_secret_in_name_and_source 
+[gw0] [ 96%] PASSED kanban/tests/security/test_importer_push_protection.py::test_custom_field_definition_blocks_secret_in_name_and_source 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_sliding_window_and_touch_drop_flow 
+[gw0] [ 96%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_sliding_window_and_touch_drop_flow 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_idle_expiry_and_absolute_cap 
+[gw0] [ 97%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_idle_expiry_and_absolute_cap 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_session_and_me_do_not_advance_sliding_window 
+[gw0] [ 97%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_session_and_me_do_not_advance_sliding_window 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_db_write_throttling_30s 
+[gw0] [ 98%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_db_write_throttling_30s 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_approvals_strictly_rejects_none_aal2_verified_at 
+[gw0] [ 98%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_approvals_strictly_rejects_none_aal2_verified_at 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_models_repr_and_str 
+[gw0] [ 99%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_models_repr_and_str 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_aal2_policy_coverage_edges 
+[gw0] [ 99%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_aal2_policy_coverage_edges 
+kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_session_endpoints_coverage_edges 
+[gw0] [100%] PASSED kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_session_endpoints_coverage_edges 
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+kanban/custom_fields/approvals.py     236      8     86      4    96%   400, 411, 436-438, 561-562, 681
+kanban/custom_fields/executor.py      600     21    284     22    95%   125->163, 169, 263-264, 267->280, 297, 313, 337->341, 354, 358-359, 383, 389, 391, 397, 432->437, 434->437, 437->445, 439->445, 442-443, 446->482, 477-478, 526->528, 551, 552->exit, 688, 867->900, 1154-1155, 1217
+-------------------------------------------------------------------------------
+TOTAL                                 836     29    370     26    95%
+======================== 205 passed in 79.16s (0:01:19) ========================

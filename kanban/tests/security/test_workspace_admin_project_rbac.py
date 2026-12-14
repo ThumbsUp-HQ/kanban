@@ -204,15 +204,14 @@ async def test_custom_field_approvals_workspace_admin_under_force_rls(
 ) -> None:
     """WORKSPACE_ADMIN can approve PROJECT_ADMIN tier & delete, not SERVER_ADMIN_DUAL."""
     ws_id, proj_id, owner_id, ws_admin_id = await _seed_workspace_and_project(db_session)
+    owner_caller = _make_caller(owner_id, ws_id, aal_level=2)
     caller = _make_caller(ws_admin_id, ws_id, aal_level=2)
 
-    # Create a scripted field requiring PROJECT_ADMIN approval (PROJECT + PROJECT_ADMIN_SP)
-    await _bind_kanban_app_rls(
-        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
-    )
+    # Create a scripted field and request approval as project owner (distinct requester)
+    await _bind_kanban_app_rls(db_session, principal_id=owner_id, workspace_id=ws_id, aal_level=2)
     field_def = await CustomFieldDefinitionService.create_definition(
         db_session,
-        caller,
+        owner_caller,
         "RBAC",
         CustomFieldCreateRequest(
             slug="ws-admin-scripted",
@@ -229,7 +228,7 @@ async def test_custom_field_approvals_workspace_admin_under_force_rls(
 
     approval = await CustomFieldApprovalService.request_approval(
         db_session,
-        caller,
+        owner_caller,
         str(field_def.id),
         CustomFieldApprovalRequestCreate(
             manifest_sha256=field_def.manifest_sha256,
@@ -240,6 +239,9 @@ async def test_custom_field_approvals_workspace_admin_under_force_rls(
 
     # WORKSPACE_ADMIN passes _check_approver_tier for PROJECT_ADMIN and WORKSPACE_ADMIN,
     # but MUST be rejected for SERVER_ADMIN_DUAL.
+    await _bind_kanban_app_rls(
+        db_session, principal_id=ws_admin_id, workspace_id=ws_id, aal_level=2
+    )
     approved = await CustomFieldApprovalService.approve(
         db_session,
         caller,

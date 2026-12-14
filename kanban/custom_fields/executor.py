@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,8 @@ from database.models import (
 )
 from kanban.api.problems import ProblemException, not_found
 from kanban.custom_fields.approvals import (
+    AAL2_FRESHNESS_SECONDS,
+    AAL2_MIN_LEVEL,
     ApprovalRevokedError,
     assert_execution_authorized,
     compute_cache_partition_key,
@@ -529,6 +531,91 @@ def _scan_value_for_secrets(val: Any) -> None:  # noqa: ANN401
             _scan_value_for_secrets(item)
 
 
+def _validate_aal2_timestamps(caller: PrincipalContext) -> None:
+    """Validate optional AAL2 verification and expiration timestamps when present."""
+    verified_at = getattr(caller, "aal2_verified_at", None)
+    if isinstance(verified_at, datetime):
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - verified_at).total_seconds() > AAL2_FRESHNESS_SECONDS:
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail="AAL2 verification has expired (>900s). Re-authentication required.",
+            )
+
+    expires_at = getattr(caller, "aal2_expires_at", None)
+    if isinstance(expires_at, datetime):
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if datetime.now(UTC) >= expires_at:
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail="AAL2 verification has expired (>900s). Re-authentication required.",
+            )
+
+
+async def _enforce_test_execute_aal2(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> None:
+    """Enforce service-layer AAL2 level, provenance, and freshness for test_execute."""
+    is_mcp = getattr(caller, "is_mcp_credential", False) is True
+    boundary = getattr(caller, "credential_boundary", None)
+    if (is_mcp or boundary is not None) and (
+        boundary is None
+        or getattr(boundary, "surface", None) != "admin"
+        or getattr(boundary, "has_aal2_provenance", False) is not True
+    ):
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Authentication Required",
+            detail="Test executing custom fields requires AAL2 authentication",
+        )
+
+    aal_level = getattr(caller, "aal_level", None)
+    mfa_pending = getattr(caller, "mfa_pending", False) is True
+    if (
+        not isinstance(aal_level, int)
+        or isinstance(aal_level, bool)
+        or aal_level < AAL2_MIN_LEVEL
+        or mfa_pending
+    ):
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Authentication Required",
+            detail="Test executing custom fields requires AAL2 authentication",
+        )
+
+    session_id = getattr(caller, "session_id", None)
+    if isinstance(session_id, uuid.UUID):
+        touch_res = await session.execute(
+            text(
+                "SELECT aal2_active, aal2_expires_at FROM kb_auth.session_touch_aal2("
+                "  :sid, :idle, 14400, FALSE"
+                ")"
+            ),
+            {"sid": session_id, "idle": AAL2_FRESHNESS_SECONDS},
+        )
+        row = touch_res.mappings().first()
+        is_active = bool(row["aal2_active"]) if row else False
+        if not is_active:
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail="AAL2 verification has expired (>900s). Re-authentication required.",
+            )
+        return
+
+    _validate_aal2_timestamps(caller)
+
+
 class CustomFieldExecutor:
     """Manages secure execution and partitioned caching for custom fields."""
 
@@ -1023,6 +1110,11 @@ class CustomFieldExecutor:
     ) -> dict[str, Any]:
         """Test execute draft definition against chosen issue without persistence."""
         start_time = time.perf_counter()
+        await _enforce_test_execute_aal2(session, caller)
+        if body.script_source and not body.script_source.startswith("AGFzbQ"):
+            enforce_secret_push_protection(body.script_source, field="script_source")
+        _scan_value_for_secrets(body.output_format_metadata)
+
         issue = await resolve_issue_ref(session, caller, body.issue_key)
         if issue.project_id != project.id:
             proj_label = (
@@ -1038,11 +1130,13 @@ class CustomFieldExecutor:
             )
 
         issue_ctx = await build_issue_context(session, issue, body.issue_key)
+        # SEC-SNDBX-010: Draft test-execute must clamp scope and credential_mode to
+        # unprivileged baseline values so unapproved escalated claims never reach Wasm.
         input_payload: dict[str, Any] = {
             "schema": "kb-field-input/v1",
             "issue": issue_ctx,
-            "scope": body.target_scope,
-            "credential_mode": body.credential_mode,
+            "scope": "PROJECT",
+            "credential_mode": "INVOKING_USER",
         }
         input_bytes = json.dumps(input_payload).encode("utf-8")
 

@@ -8,6 +8,7 @@ KB-AUDIT-10, KANBA-216.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -95,9 +96,12 @@ async def test_custom_field_executor_test_execute_scalar() -> None:
     issue.state_id = uuid.uuid4()
     issue.priority_id = uuid.uuid4()
 
-    caller = MagicMock(spec=PrincipalContext)
-    caller.workspace_id = uuid.uuid4()
-    caller.user_id = uuid.uuid4()
+    caller = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
 
     req = CustomFieldTestExecuteRequest(
         issue_key="KANBA-216",
@@ -137,9 +141,12 @@ async def test_custom_field_executor_test_execute_formula() -> None:
     issue.state_id = uuid.uuid4()
     issue.priority_id = uuid.uuid4()
 
-    caller = MagicMock(spec=PrincipalContext)
-    caller.workspace_id = uuid.uuid4()
-    caller.user_id = uuid.uuid4()
+    caller = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
 
     req = CustomFieldTestExecuteRequest(
         issue_key="KANBA-100",
