@@ -1,0 +1,64 @@
+{
+  "ticket": "KAN-677",
+  "finding": "SEC-MCP-007",
+  "cwe": "CWE-319",
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)",
+  "controls": {
+    "https_enforcement": {
+      "helper": "mcp/cli/auth.py:validate_cli_url",
+      "allowed_schemes": ["https", "http (loopback only: localhost, 127.0.0.1, ::1)"],
+      "rejected_example": "http://example.com -> ValueError / CLI exit 2"
+    },
+    "oauth_state_verification": {
+      "generation": "secrets.token_urlsafe(32) embedded in /oauth/authorize?state=...",
+      "verification": "secrets.compare_digest on callback state and token response state"
+    },
+    "credential_file_atomicity_and_toml_escaping": {
+      "open_flags": "os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW (0o600) + os.fchmod(fd, 0o600)",
+      "load_flags": "os.O_RDONLY | os.O_NOFOLLOW + os.fstat(fd) S_ISREG + 0o077 mode check",
+      "toml_escaping": "_format_toml_basic_string escapes backslash, quote, \\b, \\t, \\n, \\f, \\r, and control chars (0x00-0x1f, 0x7f)"
+    },
+    "at_file_scope_restriction": {
+      "prose_fields": [
+        "description",
+        "description_markdown",
+        "plan_markdown",
+        "comment_markdown",
+        "summary_markdown",
+        "content",
+        "body",
+        "body_markdown",
+        "workpad",
+        "script_source",
+        "system_instructions_md"
+      ],
+      "literal_non_prose_examples": {
+        "assignees": ["@alice", "@/etc/passwd"],
+        "identifier": "@/etc/passwd",
+        "query": "@/etc/passwd",
+        "handle": "@alice"
+      }
+    },
+    "json_jsonl_redaction": {
+      "pre_serialization_filter": "redact_secrets() applied before json.dumps() in --json, --jsonl (including paginated items), and str outputs",
+      "non_secret_preserved_keys": [
+        "fencing_token",
+        "next_cursor",
+        "page_token",
+        "confirmation_token",
+        "color_token",
+        "token_kind"
+      ]
+    }
+  },
+  "happy_path": {
+    "cli_command": "kanban-cli create-ticket --project KAN --summary 'Harden CLI' --description-markdown @prose.md --json",
+    "output": {
+      "key": "KAN-677",
+      "fencing_token": 42,
+      "next_cursor": "cur_page_2",
+      "api_key": "***",
+      "client_secret": "***"
+    }
+  }
+}

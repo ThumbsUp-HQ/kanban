@@ -1,0 +1,9 @@
+5f4552303c908bc2e0d18f6e26c7a38422fce18c0827ee05c258189d8b10e210  mcp/cli/auth.py
+d1b80d3e674128cebe70cd33bd3360e0e46f245e5af684eba818aced8aa392ba  mcp/cli/schema_cli.py
+b3ca28f303e084645c5061812578a717eff79c9f3c017c801cb7cfeb28c60569  mcp/yaml_out.py
+ecd1e4bc3f63ccd216187ef170adf225de134ade50f50f3b3ff9fe7907b98b04  mcp/tests/test_sec_mcp_007.py
+6b2007875e68e567a9007e2e52fe43e69273a1896f3130bd122dd2d67b017bd5  docs/qa/KAN-677/unit-test-results.txt
+3124b2dc810c57d9f7869b35e2605df438122bf39f215eba94aa8367e474ba29  docs/qa/KAN-677/build-check.txt
+ea711f9ddcf2834febf2b0bf29d3e99f6c01e1a9d5acf18717197a7b22554ad7  docs/qa/KAN-677/contract-sample.json
+284a0f0d11f841577754f1d9198ba2ade509dabca6a33020601dc382e6a3847e  docs/qa/KAN-677/message-to-reality-checker.md
+216dd3e9963f0c54989a20b8ffaccbd80e5a2029a9d578b9bfb55710ed946297  docs/qa/KAN-677/git-diff.patch
