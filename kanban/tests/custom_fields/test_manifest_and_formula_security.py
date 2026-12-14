@@ -480,7 +480,12 @@ async def test_patch_wasm_module_sha256_revokes_approved_escalation(
 ) -> None:
     """Verify PATCH changing wasm_module_sha256 revokes approval via tamper trigger."""
     admin = await make_user("admin_tamper", workspace_role="WORKSPACE_ADMIN")
-    _ = await make_project("TMPR", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    approver = await make_user("admin_tamper_appr", workspace_role="WORKSPACE_ADMIN")
+    _ = await make_project(
+        "TMPR",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", approver: "PROJECT_ADMIN"},
+    )
 
     # 1. Upload an approved wasm module
     echo_bytes = _read_fixture("echo_cvss.wasm")
@@ -520,7 +525,7 @@ async def test_patch_wasm_module_sha256_revokes_approved_escalation(
     assert resp_req.status_code == 201
     appr_id = resp_req.json()["id"]
 
-    resp_appr = await _as_admin_aal2(api_env, admin).post(
+    resp_appr = await _as_admin_aal2(api_env, approver).post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
     )

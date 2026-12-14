@@ -250,6 +250,7 @@ async def test_cache_partitioning_invoking_user_and_sp(
         tier="wasm",
         target_scope="PROJECT",
         credential_mode="PROJECT_ADMIN_SP",
+        wasm_module_sha256=sha256_cvss,
     )
     field_sp = CustomFieldDefinition(
         id=field_sp_id,
@@ -294,7 +295,7 @@ async def test_cache_partitioning_invoking_user_and_sp(
         credential_mode="PROJECT_ADMIN_SP",
         required_tier="PROJECT_ADMIN",
         status="APPROVED",
-        requested_by_id=ctx["admin_id"],
+        requested_by_id=ctx["user_a_id"],
         justification="Shared SP evaluation",
         primary_approver_id=ctx["admin_id"],
         primary_approver_aal=2,
@@ -351,6 +352,7 @@ async def test_revoked_approval_and_server_audit(db_session: AsyncSession) -> No
         tier="wasm",
         target_scope="SERVER",
         credential_mode="SERVER_ADMIN_SP",
+        wasm_module_sha256=sha256_cvss,
     )
     field_srv = CustomFieldDefinition(
         id=field_srv_id,
@@ -397,7 +399,7 @@ async def test_revoked_approval_and_server_audit(db_session: AsyncSession) -> No
         credential_mode="SERVER_ADMIN_SP",
         required_tier="SERVER_ADMIN_DUAL",
         status="APPROVED",
-        requested_by_id=ctx["admin_id"],
+        requested_by_id=ctx["user_a_id"],
         justification="Server scope audit testing",
         primary_approver_id=ctx["admin_id"],
         primary_approver_aal=2,

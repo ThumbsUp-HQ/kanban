@@ -388,7 +388,8 @@ async def test_preset_formulas_end_to_end_in_executor(
     caller = PrincipalContext(
         principal_id=admin_id,
         workspace_id=ws_id,
-        aal_level=1,
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
     )
 
     executor = CustomFieldExecutor(db_session)

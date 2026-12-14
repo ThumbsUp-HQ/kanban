@@ -221,7 +221,12 @@ async def test_02_project_admin_sp_approval(
 ) -> None:
     """(PROJECT, PROJECT_ADMIN_SP) approval requires sp_warning_acknowledged=True."""
     admin = await make_user("adm2", workspace_role="WORKSPACE_ADMIN")
-    _ = await make_project("PSP", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    approver = await make_user("adm2_appr", workspace_role="WORKSPACE_ADMIN")
+    _ = await make_project(
+        "PSP",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", approver: "PROJECT_ADMIN"},
+    )
     client = _as_admin_aal2(api_env, admin)
 
     resp_create = await client.post(
@@ -248,8 +253,11 @@ async def test_02_project_admin_sp_approval(
     assert resp_req.status_code == 201
     appr_id = resp_req.json()["id"]
 
+    # Distinct approver checks
+    approver_client = _as_admin_aal2(api_env, approver)
+
     # Reject if sp_warning_acknowledged is False
-    resp_no_warn = await client.post(
+    resp_no_warn = await approver_client.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": False},
     )
@@ -257,7 +265,7 @@ async def test_02_project_admin_sp_approval(
     assert resp_no_warn.json()["code"] == "SP_WARNING_ACK_REQUIRED"
 
     # Approve with sp_warning_acknowledged=True
-    resp_appr = await client.post(
+    resp_appr = await approver_client.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
     )
@@ -265,7 +273,7 @@ async def test_02_project_admin_sp_approval(
     appr_json = resp_appr.json()
     assert appr_json["status"] == "APPROVED"
     assert appr_json["sp_warning_acknowledged"] is True
-    assert appr_json["primary_approver_id"] == str(admin.id)
+    assert appr_json["primary_approver_id"] == str(approver.id)
     contract_recorder.record("approve_project_admin_sp_200", resp_appr.request, resp_appr)
 
 
@@ -491,7 +499,12 @@ async def test_06_toctou_manifest_mismatch_and_single_byte_tamper_auto_revocatio
     """TOCTOU hash mismatch returns 409; modifying definition immediately revokes approval."""
     captured_samples: dict[str, Any] = {}
     admin = await make_user("adm6", workspace_role="WORKSPACE_ADMIN")
-    _ = await make_project("TOC", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    approver = await make_user("adm6_appr", workspace_role="WORKSPACE_ADMIN")
+    _ = await make_project(
+        "TOC",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", approver: "PROJECT_ADMIN"},
+    )
     client = _as_admin_aal2(api_env, admin)
 
     resp_create = await client.post(
@@ -526,13 +539,15 @@ async def test_06_toctou_manifest_mismatch_and_single_byte_tamper_auto_revocatio
     contract_recorder.record("approve_toctou_manifest_mismatch_409", resp_stale.request, resp_stale)
     _record_sample(captured_samples, "409_manifest_mismatch", resp_stale)
 
-    # 2. Approve cleanly
-    resp_appr = await client.post(
+    # 2. Approve cleanly (by distinct approver)
+    approver_client = _as_admin_aal2(api_env, approver)
+    resp_appr = await approver_client.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
     )
     assert resp_appr.status_code == 200
     assert resp_appr.json()["status"] == "APPROVED"
+    client = _as_admin_aal2(api_env, admin)
 
     # Verify assert_execution_authorized succeeds before tamper
     await api_env.seed.rollback()
@@ -629,7 +644,12 @@ async def test_08_approval_api_edge_cases_and_coverage(
 ) -> None:
     """Cover edge cases: slug lookup, 404s, already resolved approvals, null aal2_verified_at."""
     admin = await make_user("adm8", workspace_role="WORKSPACE_ADMIN")
-    _ = await make_project("EDG", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    approver = await make_user("adm8_appr", workspace_role="WORKSPACE_ADMIN")
+    _ = await make_project(
+        "EDG",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", approver: "PROJECT_ADMIN"},
+    )
     client = _as_admin_aal2(api_env, admin)
 
     # 1. Request approval on non-existent field -> 404
@@ -672,7 +692,7 @@ async def test_08_approval_api_edge_cases_and_coverage(
     assert resp_bad_appr.status_code == 404
 
     # 4. Caller with aal2_verified_at=None is strictly rejected with 403 AAL2_REQUIRED
-    client_no_time = _as_admin_aal2(api_env, admin, aal2_verified_at=None, set_timestamp=False)
+    client_no_time = _as_admin_aal2(api_env, approver, aal2_verified_at=None, set_timestamp=False)
     resp_appr = await client_no_time.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
@@ -680,8 +700,8 @@ async def test_08_approval_api_edge_cases_and_coverage(
     assert resp_appr.status_code == 403
     assert resp_appr.json()["code"] == "AAL2_REQUIRED"
 
-    # 5. Caller with fresh aal2_verified_at succeeds
-    client_fresh = _as_admin_aal2(api_env, admin, aal2_verified_at=datetime.now(UTC))
+    # 5. Caller with fresh aal2_verified_at succeeds (distinct approver)
+    client_fresh = _as_admin_aal2(api_env, approver, aal2_verified_at=datetime.now(UTC))
     resp_appr_ok = await client_fresh.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
@@ -689,8 +709,8 @@ async def test_08_approval_api_edge_cases_and_coverage(
     assert resp_appr_ok.status_code == 200
     assert resp_appr_ok.json()["status"] == "APPROVED"
 
-    # 5. Attempting to approve an already approved approval -> 409 APPROVAL_ALREADY_RESOLVED
-    resp_dup = await client.post(
+    # 6. Attempting to approve an already approved approval -> 409 APPROVAL_ALREADY_RESOLVED
+    resp_dup = await client_fresh.post(
         f"/api/v1/custom-field-approvals/{appr_id}/approve",
         json={"manifest_sha256": m_sha, "sp_warning_acknowledged": True},
     )

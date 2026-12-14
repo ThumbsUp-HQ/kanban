@@ -466,9 +466,12 @@ async def test_test_execute_edge_cases_and_exceptions() -> None:
     project.id = proj_id
     project.key = "KAN"
 
-    caller = MagicMock(spec=PrincipalContext)
-    caller.workspace_id = uuid.uuid4()
-    caller.principal_id = uuid.uuid4()
+    caller = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        aal_level=2,
+        aal2_verified_at=datetime.now(UTC),
+    )
 
     # 1. Issue does not belong to project raises ProblemException directly
     issue_other_proj = MagicMock()
