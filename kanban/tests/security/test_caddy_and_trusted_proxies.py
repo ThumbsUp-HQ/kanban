@@ -125,11 +125,12 @@ def test_docker_compose_trusted_proxies_and_runner_mtls_port() -> None:
     proxy_ports = services["reverse-proxy"]["ports"]
     assert "8444:8444" in proxy_ports
 
-    # 2. Verify kanban-api configures KB_TRUSTED_PROXIES for internal Caddy network
+    # 2. Verify kanban-api configures KB_TRUSTED_PROXIES pinned to static Caddy IP
     assert "kanban-api" in services
     api_env = services["kanban-api"]["environment"]
     trusted_proxies_cfg = api_env.get("KB_TRUSTED_PROXIES", "")
-    assert "172.28.0.0/16" in trusted_proxies_cfg
+    assert "172.28.0.10/32" in trusted_proxies_cfg
+    assert "172.28.0.0/16" not in trusted_proxies_cfg
 
     # 3. Verify app_net is internal and specifies subnet 172.28.0.0/16
     assert "app_net" in networks

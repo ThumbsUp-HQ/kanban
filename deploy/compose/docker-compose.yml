@@ -21,8 +21,9 @@ services:
       - "443:443/udp"
       - "8444:8444"
     networks:
-      - edge_net
-      - app_net
+      edge_net: {}
+      app_net:
+        ipv4_address: 172.28.0.10
     volumes:
       - caddy_data:/data
       - caddy_config:/config
@@ -64,8 +65,7 @@ services:
       - "0.0.0.0"
       - "--port"
       - "8000"
-      - "--proxy-headers"
-      - "--forwarded-allow-ips=*"
+      - "--no-proxy-headers"
     networks:
       - app_net
       - data_net
@@ -76,7 +76,7 @@ services:
         condition: service_completed_successfully
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
-      KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}"
+      KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
       KANBAN_DB_HOST: "postgres"
       KANBAN_DB_PORT: "5432"
       KANBAN_DB_NAME: "kanban"
@@ -136,6 +136,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+      KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"
@@ -144,8 +145,7 @@ services:
       - "0.0.0.0"
       - "--port"
       - "8000"
-      - "--proxy-headers"
-      - "--forwarded-allow-ips=*"
+      - "--no-proxy-headers"
     networks:
       - app_net
 
