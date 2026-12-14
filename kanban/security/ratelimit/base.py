@@ -75,6 +75,29 @@ class RateLimiter(Protocol):
         ...
 
 
+def _frame_part(value: str) -> bytes:
+    """Encode a string part with an unambiguous byte-length prefix."""
+    encoded = value.encode("utf-8")
+    return f"{len(encoded)}:".encode("ascii") + encoded
+
+
+def _resolve_session_hmac_env() -> str | None:
+    """Return configured session HMAC key env var, preferring non-empty canonical names."""
+    env_names = (
+        "KANBAN_SESSION_HMAC_KEY",
+        "KB_SESSION_HMAC_KEY_B64",
+        "KB_SESSION_HMAC_KEY",
+    )
+    for name in env_names:
+        val = os.environ.get(name)
+        if val:
+            return val
+    for name in env_names:
+        if name in os.environ:
+            return os.environ[name]
+    return None
+
+
 def make_key(
     policy: RateLimitPolicy,
     *parts: str,
@@ -83,34 +106,37 @@ def make_key(
     """Compute pseudonymous HMAC-SHA256 key for a rate limit bucket.
 
     Derives a dedicated subkey using derive_subkey(session_hmac_key, 'ratelimit/key')
-    over the delimiter-separated policy name and identifier strings.
+    over the unambiguously length-prefixed policy name and identifier strings.
     Raw client identifiers (IPs, emails, usernames) are never stored or logged.
     """
-    from kanban.security.keys import derive_subkey  # noqa: PLC0415
+    from kanban.security.keys import KeyMaterialError, derive_subkey  # noqa: PLC0415
 
     root_key = session_hmac_key
     if root_key is None:
         try:
-            from kanban.security.keys import KeyMaterialError, load_key_material  # noqa: PLC0415
+            from kanban.security.keys import load_key_material  # noqa: PLC0415
 
             root_key = load_key_material().session_hmac_key
-        except (KeyMaterialError, KeyError, ValueError, OSError, RuntimeError):
+        except (KeyMaterialError, KeyError, ValueError, OSError, RuntimeError) as err:
             # Fallback for environments or tests without a complete keyring file
-            env_val = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
-                "KB_SESSION_HMAC_KEY"
-            )
-            if env_val:
+            env_val = _resolve_session_hmac_env()
+            if env_val is not None:
                 from kanban.security.keys import _decode_b64url_key  # noqa: PLC0415
 
                 root_key = _decode_b64url_key(env_val, "SESSION_HMAC_KEY")
+            elif isinstance(err, KeyMaterialError) and (
+                os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH")
+            ):
+                raise
             else:
                 msg = (
                     "session_hmac_key must be provided either explicitly, via "
-                    "load_key_material(), or in KANBAN_SESSION_HMAC_KEY."
+                    "load_key_material(), or in KB_SESSION_HMAC_KEY_B64 / "
+                    "KANBAN_SESSION_HMAC_KEY."
                 )
                 raise ValueError(msg) from None
 
     # CASCADING CONTRACT [CRYP-03]: Frozen SESSION_HMAC_KEY HKDF purpose for rate-limit buckets.
     subkey = derive_subkey(root_key, "ratelimit/key")
-    payload = (policy.name + "\x1f" + "\x1f".join(parts)).encode("utf-8")
+    payload = b"".join(_frame_part(item) for item in (policy.name, *parts))
     return hmac.new(subkey, payload, hashlib.sha256).digest()
