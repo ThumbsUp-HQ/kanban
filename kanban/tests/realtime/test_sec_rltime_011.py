@@ -881,6 +881,14 @@ async def test_sec_rltime_011_defensive_branches(
         assert max_high >= s1
 
     class _StalledCursorMappings:
+        def __init__(self, *, stats: bool) -> None:
+            self._stats = stats
+
+        def first(self) -> dict[str, Any] | None:
+            if self._stats:
+                return {"max_seq": 0, "min_seq": 0, "overall_max": 0}
+            return None
+
         def all(self) -> list[dict[str, Any]]:
             return [
                 {
@@ -896,12 +904,15 @@ async def test_sec_rltime_011_defensive_branches(
             ]
 
     class _StalledCursorResult:
+        def __init__(self, *, stats: bool) -> None:
+            self._stats = stats
+
         def mappings(self) -> _StalledCursorMappings:
-            return _StalledCursorMappings()
+            return _StalledCursorMappings(stats=self._stats)
 
     class _StalledCursorSession:
-        async def execute(self, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
-            return _StalledCursorResult()
+        async def execute(self, stmt: Any, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
+            return _StalledCursorResult(stats="get_outbox_retention_stats" in str(stmt))
 
     stalled_res = await replayer.replay_events(
         _StalledCursorSession(),  # type: ignore[arg-type]
@@ -913,3 +924,255 @@ async def test_sec_rltime_011_defensive_branches(
     assert stalled_res.resync_required is False
     assert stalled_res.events == []
     assert stalled_res.latest_event_id == "10"
+
+    class _EmptyStatsSession:
+        async def execute(self, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
+            return _StalledCursorResult(stats=False)
+
+    assert await replayer._fetch_retention_stats(_EmptyStatsSession(), ws_id) == (0, 0, 0)  # type: ignore[arg-type]  # noqa: SLF001
+
+
+async def _setup_restricted_proj_b(
+    session: AsyncSession,
+    *,
+    ws_id: uuid.UUID,
+    admin_id: uuid.UUID,
+    maya_id: uuid.UUID,
+    key: str,
+) -> _EventTarget:
+    """Create a restricted Project B where Maya has explicit VIEW DENY."""
+    proj_b, issue_b = await _provision_project_and_issue(
+        session, ws_id=ws_id, owner_id=admin_id, key=key, name=f"Restricted {key}"
+    )
+    await session.execute(
+        text(
+            "INSERT INTO effective_resource_access "
+            "(object_id, principal_id, workspace_id, allow_mask, deny_mask) "
+            "VALUES (:pid, :uid, :ws_id, 0, :deny), (:iid, :uid, :ws_id, 0, :deny) "
+            "ON CONFLICT (object_id, principal_id) "
+            "DO UPDATE SET allow_mask = 0, deny_mask = :deny"
+        ),
+        {
+            "deny": Capability.VIEW.value,
+            "iid": issue_b,
+            "pid": proj_b,
+            "uid": maya_id,
+            "ws_id": ws_id,
+        },
+    )
+    return _EventTarget(ws_id=ws_id, proj_id=proj_b, obj_id=issue_b)
+
+
+@pytest.mark.asyncio
+async def test_sec_rltime_011_retention_full_expiry_zero_retained(
+    pg_worker_db: AsyncEngine,
+) -> None:
+    """Round-2 (b): Authorized full expiry forces resync with 0 retained events on proj_a."""
+    factory = RLSSessionFactory(pg_worker_db)
+    now = datetime.now(UTC)
+    replayer = OutboxReplayer()
+
+    fx = await create_realtime_test_fixtures(factory)
+    ws_id = fx["ws_id"]
+    admin_id = fx["admin_id"]
+    maya_id = fx["maya_id"]
+    proj_a = fx["proj_id"]
+    target_a = _EventTarget(ws_id=ws_id, proj_id=proj_a, obj_id=fx["issue_id"])
+    admin_ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
+    maya_ctx = RLSContext(
+        principal_id=maya_id, workspace_id=ws_id, token_scopes=("realtime",), aal_level=1
+    )
+
+    async with factory.session(admin_ctx) as session:
+        target_b = await _setup_restricted_proj_b(
+            session, ws_id=ws_id, admin_id=admin_id, maya_id=maya_id, key="EXPB"
+        )
+        expired_a_seq = await _insert_outbox_event(
+            session, target_a, payload={"msg": "expired-a"}, created_at=now - timedelta(minutes=16)
+        )
+        await session.commit()
+
+    async with factory.session(maya_ctx) as session:
+        for cursor in (expired_a_seq - 1, "0"):
+            res_empty_ret = await replayer.replay_events(
+                session,
+                workspace_id=ws_id,
+                principal_id=maya_id,
+                channels=[f"project:{proj_a}"],
+                last_event_id=cursor,
+            )
+            assert res_empty_ret.resync_required is True
+            assert res_empty_ret.events == []
+            assert res_empty_ret.latest_event_id == str(expired_a_seq)
+
+    async with factory.session(admin_ctx) as session:
+        recent_b_seq = await _insert_outbox_event(
+            session, target_b, payload={"msg": "recent-b"}, created_at=now - timedelta(minutes=2)
+        )
+        await session.commit()
+
+    async with factory.session(maya_ctx) as session:
+        for cursor in (expired_a_seq - 1, "0"):
+            res_full = await replayer.replay_events(
+                session,
+                workspace_id=ws_id,
+                principal_id=maya_id,
+                channels=[f"project:{proj_a}"],
+                last_event_id=cursor,
+            )
+            assert res_full.resync_required is True
+            assert res_full.events == []
+            assert res_full.latest_event_id == str(expired_a_seq)
+            assert int(res_full.latest_event_id) < recent_b_seq
+
+
+@pytest.mark.asyncio
+async def test_sec_rltime_011_retention_partial_expiry_and_foreign_only_burst(
+    pg_worker_db: AsyncEngine,
+) -> None:
+    """Round-2 (a & c): Partial expiry resyncs while foreign-only expired bursts replay cleanly."""
+    factory = RLSSessionFactory(pg_worker_db)
+    now = datetime.now(UTC)
+    replayer = OutboxReplayer()
+
+    fx = await create_realtime_test_fixtures(factory)
+    ws_id = fx["ws_id"]
+    admin_id = fx["admin_id"]
+    maya_id = fx["maya_id"]
+    proj_a = fx["proj_id"]
+    target_a = _EventTarget(ws_id=ws_id, proj_id=proj_a, obj_id=fx["issue_id"])
+    ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
+    maya_ctx = RLSContext(
+        principal_id=maya_id, workspace_id=ws_id, token_scopes=("realtime",), aal_level=1
+    )
+
+    async with factory.session(ctx) as session:
+        target_b = await _setup_restricted_proj_b(
+            session, ws_id=ws_id, admin_id=admin_id, maya_id=maya_id, key="EXPC"
+        )
+        expired_a_seq = await _insert_outbox_event(
+            session, target_a, payload={"msg": "expired-a"}, created_at=now - timedelta(minutes=16)
+        )
+        _, seq_b_last = await _bulk_insert_outbox_events(
+            session, target_b, count=600, created_at=now - timedelta(minutes=16)
+        )
+        retained_a_seq = await _insert_outbox_event(
+            session, target_a, payload={"msg": "retained-a"}, created_at=now - timedelta(minutes=2)
+        )
+        await session.commit()
+    assert retained_a_seq > seq_b_last
+
+    async with factory.session(maya_ctx) as session:
+        res_partial = await replayer.replay_events(
+            session,
+            workspace_id=ws_id,
+            principal_id=maya_id,
+            channels=[f"project:{proj_a}"],
+            last_event_id=expired_a_seq - 1,
+        )
+        assert res_partial.resync_required is True
+        assert res_partial.events == []
+        assert res_partial.latest_event_id == str(retained_a_seq)
+
+        ret_resync, ret_latest = await replayer._check_retention(  # noqa: SLF001
+            session,
+            ws_id,
+            expired_a_seq - 1,
+            principal_id=maya_id,
+            channel_set={f"project:{proj_a}"},
+        )
+        assert (ret_resync, ret_latest) == (True, retained_a_seq)
+
+        # (c) Foreign-Only Expired Burst: reconnect at expired_a_seq -> 0 expired proj_a events
+        # between expired_a_seq and retained_a_seq; 600 expired proj_b events ignored cleanly.
+        res_foreign_only = await replayer.replay_events(
+            session,
+            workspace_id=ws_id,
+            principal_id=maya_id,
+            channels=[f"project:{proj_a}"],
+            last_event_id=expired_a_seq,
+        )
+        assert res_foreign_only.resync_required is False
+        assert [int(ev.event_id) for ev in res_foreign_only.events] == [retained_a_seq]
+        assert res_foreign_only.latest_event_id == str(retained_a_seq)
+
+        # Scan-cap fail-safe during expired gap scan never leaks foreign seqs
+        with patch("kanban.realtime.replay._MAX_SCAN_BATCHES", 1):
+            res_expired_cap = await replayer.replay_events(
+                session,
+                workspace_id=ws_id,
+                principal_id=maya_id,
+                channels=[f"project:{proj_a}"],
+                last_event_id=expired_a_seq,
+            )
+        assert res_expired_cap.resync_required is True
+        assert res_expired_cap.events == []
+        assert res_expired_cap.latest_event_id == str(retained_a_seq)
+
+
+@pytest.mark.asyncio
+async def test_sec_rltime_011_expired_gap_without_expired_rows_in_workspace(
+    pg_worker_db: AsyncEngine,
+) -> None:
+    """Seq gap before min_seq caused by another workspace does not falsely trigger resync."""
+    factory = RLSSessionFactory(pg_worker_db)
+    ws_other_fixtures = await create_realtime_test_fixtures(factory)
+    ws_main_fixtures = await create_realtime_test_fixtures(factory)
+    now = datetime.now(UTC)
+
+    other_target = _EventTarget(
+        ws_id=ws_other_fixtures["ws_id"],
+        proj_id=ws_other_fixtures["proj_id"],
+        obj_id=ws_other_fixtures["issue_id"],
+    )
+    main_target = _EventTarget(
+        ws_id=ws_main_fixtures["ws_id"],
+        proj_id=ws_main_fixtures["proj_id"],
+        obj_id=ws_main_fixtures["issue_id"],
+    )
+    other_ctx = RLSContext(
+        principal_id=ws_other_fixtures["admin_id"],
+        workspace_id=ws_other_fixtures["ws_id"],
+        aal_level=1,
+    )
+    async with factory.session(other_ctx) as session:
+        await _bulk_insert_outbox_events(
+            session, other_target, count=5, created_at=now - timedelta(minutes=20)
+        )
+        await session.commit()
+
+    main_ctx = RLSContext(
+        principal_id=ws_main_fixtures["admin_id"],
+        workspace_id=ws_main_fixtures["ws_id"],
+        aal_level=1,
+    )
+    async with factory.session(main_ctx) as session:
+        anchor = await _insert_outbox_event(
+            session, main_target, payload={"step": 1}, created_at=now - timedelta(minutes=2)
+        )
+        s2 = await _insert_outbox_event(
+            session, main_target, payload={"step": 2}, created_at=now - timedelta(minutes=1)
+        )
+        await session.commit()
+    assert anchor > 1
+
+    replayer = OutboxReplayer()
+    maya_ctx = RLSContext(
+        principal_id=ws_main_fixtures["maya_id"],
+        workspace_id=ws_main_fixtures["ws_id"],
+        token_scopes=("realtime",),
+        aal_level=1,
+    )
+    async with factory.session(maya_ctx) as session:
+        # Cursor=0 scans (0, anchor-1], sees only retained rows >= anchor (batch_rows empty),
+        # so zero-cursor resync reports s2 cleanly without expired_missed error.
+        res = await replayer.replay_events(
+            session,
+            workspace_id=ws_main_fixtures["ws_id"],
+            principal_id=ws_main_fixtures["maya_id"],
+            channels=[f"project:{ws_main_fixtures['proj_id']}"],
+            last_event_id="0",
+        )
+        assert res.resync_required is True
+        assert res.events == []
+        assert res.latest_event_id == str(s2)

@@ -821,5 +821,54 @@ describe('bindQueryInvalidation', () => {
         vi.unstubAllGlobals();
       }
     });
+
+    it('advances lastEventId monotonically on resync_required without regressing or accepting zero (KAN-801)', () => {
+      vi.useFakeTimers();
+      FakeWebSocket.instances = [];
+      FakeEventSource.instances = [];
+      vi.stubGlobal('WebSocket', FakeWebSocket);
+      vi.stubGlobal('EventSource', FakeEventSource);
+      try {
+        const c = new RealtimeClient({ random: () => 0.5 });
+        c.subscribe('project:p1', () => undefined);
+        c.connect();
+        ws().open();
+
+        ws().push(serverEvent('100'));
+        expect(c.lastEventId).toBe('100');
+
+        ws().push({ type: 'resync_required', latest_event_id: '601' });
+        expect(c.lastEventId).toBe('601');
+
+        ws().push({ type: 'resync_required', latest_event_id: '0' });
+        ws().push({ type: 'resync_required', latest_event_id: '007' });
+        ws().push({ type: 'resync_required', latest_event_id: 'abc' });
+        expect(c.lastEventId).toBe('601');
+
+        ws().push({ type: 'resync_required', latest_event_id: '700' });
+        expect(c.lastEventId).toBe('700');
+
+        ws().push({ type: 'resync_required', latest_event_id: '500' });
+        expect(c.lastEventId).toBe('700');
+
+        // Also advances when prior lastEventId was a non-numeric test envelope ID
+        c.lastEventId = 'z1';
+        ws().push({ type: 'resync_required', latest_event_id: '601' });
+        expect(c.lastEventId).toBe('601');
+
+        ws().fail();
+        vi.runOnlyPendingTimers();
+        ws().open();
+        expect(ws().frames()[0]).toMatchObject({
+          op: 'subscribe',
+          channels: ['project:p1'],
+          last_event_id: '601',
+        });
+        c.close();
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });

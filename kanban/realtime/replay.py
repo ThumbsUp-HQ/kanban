@@ -44,6 +44,7 @@ MAX_PG_BIGINT: Final[int] = (1 << 63) - 1
 _MIN_SCAN_BATCH_SIZE: Final[int] = 500
 _MAX_SCAN_BATCH_SIZE: Final[int] = 2000
 _MAX_SCAN_BATCHES: Final[int] = 20
+_ALL_HISTORY_MINUTES: Final[int] = 52_560_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,28 @@ class _ReplayScanState:
     workspace_auth_cache: bool | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ScanOptions:
+    """Parameters controlling a single bounded outbox scan pass."""
+
+    last_seq: int
+    max_events: int
+    retention_minutes: int
+    upper_seq: int | None = None
+    collect_events: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _ScanOutcome:
+    """Result of a bounded, caller-authorized outbox scan."""
+
+    events: list[ReplayedEvent]
+    highest_authorized_seq: int
+    exceeded_limit: bool
+    scan_cap_hit: bool
+    found_authorized: bool
+
+
 class OutboxReplayer:
     """Service querying transactional outbox history with anti-harvesting RLS checks."""
 
@@ -112,13 +135,12 @@ class OutboxReplayer:
         self._max_events = max_events
         self._retention_minutes = retention_minutes
 
-    async def _check_retention_workspace(
+    async def _fetch_retention_stats(
         self,
         session: AsyncSession,
         workspace_id: uuid.UUID,
-        last_seq: int,
-    ) -> tuple[bool, int]:
-        """Fallback workspace-wide retention check when caller channel scope is absent."""
+    ) -> tuple[int, int, int]:
+        """Fetch internal workspace retention watermarks (min_seq, max_seq, overall_max)."""
         stats_stmt = text(
             "SELECT min_seq, max_seq, overall_max "
             "FROM get_outbox_retention_stats(:ws_id, :retention_minutes)"
@@ -131,9 +153,18 @@ class OutboxReplayer:
             },
         )
         row = stats_res.mappings().first()
-        min_seq = int(row["min_seq"]) if row else 0
-        max_seq = int(row["max_seq"]) if row else 0
-        overall_max = int(row["overall_max"]) if row else 0
+        if not row:
+            return 0, 0, 0
+        return int(row["min_seq"]), int(row["max_seq"]), int(row["overall_max"])
+
+    async def _check_retention_workspace(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        last_seq: int,
+    ) -> tuple[bool, int]:
+        """Fallback workspace-wide retention check when caller channel scope is absent."""
+        min_seq, max_seq, overall_max = await self._fetch_retention_stats(session, workspace_id)
 
         if min_seq > 0 and last_seq < min_seq:
             return True, max_seq
@@ -161,22 +192,13 @@ class OutboxReplayer:
         if not channel_set:
             return False, last_seq
 
-        (
-            authorized_events,
-            highest_seq,
-            exceeded_limit,
-            scan_cap_hit,
-        ) = await self._scan_authorized_events(
+        needs_resync, highest_seq, _ = await self._evaluate_caller_replay(
             session,
-            _ReplayScanState(
-                workspace_id=workspace_id,
-                principal_id=principal_id,
-                channel_set=channel_set,
-            ),
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            channel_set=channel_set,
             last_seq=last_seq,
-            max_events=self._max_events,
         )
-        needs_resync = (last_seq == 0 and bool(authorized_events)) or exceeded_limit or scan_cap_hit
         return needs_resync, highest_seq
 
     @staticmethod
@@ -356,21 +378,44 @@ class OutboxReplayer:
             or (not is_notif and target_id is None and ws_allowed)
         ]
 
+    async def _filter_and_authorize_rows(
+        self,
+        session: AsyncSession,
+        scan_state: _ReplayScanState,
+        rows: Sequence[RowMapping],
+        upper_seq: int | None,
+    ) -> list[ReplayedEvent]:
+        """Filter batch rows by optional seq upper bound and authorize caller scope."""
+        batch_rows = (
+            [row for row in rows if int(row["seq"]) <= upper_seq] if upper_seq is not None else rows
+        )
+        if not batch_rows:
+            return []
+        candidates, uncached_targets, needs_ws_auth = self._collect_batch_candidates(
+            batch_rows, scan_state
+        )
+        return await self._authorize_batch_candidates(
+            session,
+            scan_state,
+            candidates,
+            uncached_targets,
+            needs_ws_auth=needs_ws_auth,
+        )
+
     async def _scan_authorized_events(
         self,
         session: AsyncSession,
         scan_state: _ReplayScanState,
-        *,
-        last_seq: int,
-        max_events: int,
-    ) -> tuple[list[ReplayedEvent], int, bool, bool]:
-        """Scan retained outbox rows in bounded batches, returning caller-authorized events."""
-        batch_limit = min(max(max_events + 1, _MIN_SCAN_BATCH_SIZE), _MAX_SCAN_BATCH_SIZE)
-        cursor_seq = last_seq
+        options: _ScanOptions,
+    ) -> _ScanOutcome:
+        """Scan outbox rows in bounded batches, returning caller-authorized events."""
+        batch_limit = min(max(options.max_events + 1, _MIN_SCAN_BATCH_SIZE), _MAX_SCAN_BATCH_SIZE)
+        cursor_seq = options.last_seq
         authorized_events: list[ReplayedEvent] = []
-        highest_authorized_seq = last_seq
+        highest_authorized_seq = options.last_seq
         exceeded_limit = False
         scan_cap_hit = False
+        found_authorized = False
 
         events_stmt = text(
             "SELECT id, seq, workspace_id, project_id, object_id, topic, payload, created_at "
@@ -383,7 +428,7 @@ class OutboxReplayer:
                 {
                     "ws_id": scan_state.workspace_id,
                     "last_seq": cursor_seq,
-                    "retention_minutes": self._retention_minutes,
+                    "retention_minutes": options.retention_minutes,
                     "limit": batch_limit,
                 },
             )
@@ -396,30 +441,89 @@ class OutboxReplayer:
                 break
             cursor_seq = next_cursor
 
-            candidates, uncached_targets, needs_ws_auth = self._collect_batch_candidates(
-                rows, scan_state
-            )
-            authorized_batch = await self._authorize_batch_candidates(
-                session,
-                scan_state,
-                candidates,
-                uncached_targets,
-                needs_ws_auth=needs_ws_auth,
+            authorized_batch = await self._filter_and_authorize_rows(
+                session, scan_state, rows, options.upper_seq
             )
             for event in authorized_batch:
                 ev_seq = int(event.event_id)
                 highest_authorized_seq = max(highest_authorized_seq, ev_seq)
-                authorized_events.append(event)
-                if len(authorized_events) > max_events:
-                    exceeded_limit = True
-                    break
+                found_authorized = True
+                if options.collect_events:
+                    authorized_events.append(event)
+                    if len(authorized_events) > options.max_events:
+                        exceeded_limit = True
+                        break
 
-            if exceeded_limit or len(rows) < batch_limit:
+            reached_upper = options.upper_seq is not None and next_cursor >= options.upper_seq
+            if exceeded_limit or len(rows) < batch_limit or reached_upper:
                 break
         else:
             scan_cap_hit = True
 
-        return authorized_events, highest_authorized_seq, exceeded_limit, scan_cap_hit
+        return _ScanOutcome(
+            events=authorized_events,
+            highest_authorized_seq=highest_authorized_seq,
+            exceeded_limit=exceeded_limit,
+            scan_cap_hit=scan_cap_hit,
+            found_authorized=found_authorized,
+        )
+
+    async def _evaluate_caller_replay(
+        self,
+        session: AsyncSession,
+        *,
+        workspace_id: uuid.UUID,
+        principal_id: uuid.UUID,
+        channel_set: AbstractSet[str],
+        last_seq: int,
+    ) -> tuple[bool, int, list[ReplayedEvent]]:
+        """Evaluate caller-scoped expired gaps and retained events without foreign seq leaks."""
+        scan_state = _ReplayScanState(
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            channel_set=channel_set,
+        )
+        min_seq, _, overall_max = await self._fetch_retention_stats(session, workspace_id)
+        expired_upper_seq = (min_seq - 1) if min_seq > 0 else overall_max
+
+        expired_missed = False
+        highest_authorized_seq = last_seq
+        if last_seq < expired_upper_seq:
+            expired_outcome = await self._scan_authorized_events(
+                session,
+                scan_state,
+                _ScanOptions(
+                    last_seq=last_seq,
+                    max_events=self._max_events,
+                    retention_minutes=_ALL_HISTORY_MINUTES,
+                    upper_seq=expired_upper_seq,
+                    collect_events=False,
+                ),
+            )
+            expired_missed = expired_outcome.found_authorized or expired_outcome.scan_cap_hit
+            highest_authorized_seq = max(
+                highest_authorized_seq, expired_outcome.highest_authorized_seq
+            )
+
+        retained_outcome = await self._scan_authorized_events(
+            session,
+            scan_state,
+            _ScanOptions(
+                last_seq=last_seq,
+                max_events=self._max_events,
+                retention_minutes=self._retention_minutes,
+            ),
+        )
+        highest_authorized_seq = max(
+            highest_authorized_seq, retained_outcome.highest_authorized_seq
+        )
+        needs_resync = (
+            expired_missed
+            or (last_seq == 0 and bool(retained_outcome.events))
+            or retained_outcome.exceeded_limit
+            or retained_outcome.scan_cap_hit
+        )
+        return needs_resync, highest_authorized_seq, retained_outcome.events
 
     async def _fetch_and_filter_events(
         self,
@@ -430,17 +534,20 @@ class OutboxReplayer:
         last_seq: int,
     ) -> list[ReplayedEvent]:
         """Fetch candidate rows in bounded batches and filter each against delivery-time RLS."""
-        events, _, _, _ = await self._scan_authorized_events(
+        outcome = await self._scan_authorized_events(
             session,
             _ReplayScanState(
                 workspace_id=workspace_id,
                 principal_id=principal_id,
                 channel_set=channel_set,
             ),
-            last_seq=last_seq,
-            max_events=self._max_events,
+            _ScanOptions(
+                last_seq=last_seq,
+                max_events=self._max_events,
+                retention_minutes=self._retention_minutes,
+            ),
         )
-        return events[: self._max_events]
+        return outcome.events[: self._max_events]
 
     @staticmethod
     def _parse_cursor(last_event_id: str | int) -> int | None:
@@ -479,31 +586,17 @@ class OutboxReplayer:
             return ReplayResult(resync_required=False, latest_event_id=str(last_seq), events=[])
 
         (
-            authorized_events,
+            needs_resync,
             highest_authorized_seq,
-            exceeded_limit,
-            scan_cap_hit,
-        ) = await self._scan_authorized_events(
+            authorized_events,
+        ) = await self._evaluate_caller_replay(
             session,
-            _ReplayScanState(
-                workspace_id=workspace_id,
-                principal_id=principal_id,
-                channel_set=channel_set,
-            ),
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            channel_set=channel_set,
             last_seq=last_seq,
-            max_events=self._max_events,
         )
-
-        # A zero cursor with >=1 authorized retained events indicates the client has no
-        # prior anchor inside retention; require resync with caller-scoped latest_event_id.
-        if last_seq == 0 and authorized_events:
-            return ReplayResult(
-                resync_required=True,
-                latest_event_id=str(highest_authorized_seq),
-                events=[],
-            )
-
-        if exceeded_limit or scan_cap_hit:
+        if needs_resync:
             return ReplayResult(
                 resync_required=True,
                 latest_event_id=str(highest_authorized_seq),
