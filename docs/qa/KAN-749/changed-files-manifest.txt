@@ -4,6 +4,6 @@
 644b53e5961c6c2090f9ee965bd452436bae5040f1d51817975f006d42f9e7f1  kanban/tests/custom_fields/test_executor_unit.py
 661de88ebd6c0b33c6b2f8ea1789f6aca1364a15c7a34029e7a8ba39a52bba5d  kanban/tests/workflows/test_sec_sndbx_011.py
 897c3c52cb223037943c24284b8706a05feb1c960b90816fc43ba8d2b4bd9e5f  docs/qa/KAN-749/unit-test-results.txt
-c7d786d5233e4e31c9f6bee2dd9babf222881e2f1efe47231ed8adb39f87a1d8  docs/qa/KAN-749/build-check.txt
+517f2c465ef690121eb1d9b02d5394aa11457dfcb5ac2afd8335ede4a47cb6f4  docs/qa/KAN-749/build-check.txt
 d52e72348567f0fee5c7ce2c7cb46110d16d78aa1414ef657383023c61aeed0e  docs/qa/KAN-749/message-to-reality-checker.md
 634bd3073ce27a0667328f0fefb7fcd1bd9ed66ef41d2e3139a8ca13b0117312  docs/qa/KAN-749/git-diff.patch

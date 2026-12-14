@@ -1,12 +1,12 @@
-# KAN-811 (SEC-AUTH-019) Static Build & Lint Gates
-CMD: uv run ruff check . && uv run ruff format --check . && uv run mypy kanban/auth/sessions/cookies.py kanban/auth/oidc/flow.py kanban/tests/api/test_sec_auth_019.py && uv run lint-imports && uv run python -m scripts.check_no_dashes --all
-
 === ruff check . ===
 All checks passed!
+EXIT=0
 === ruff format --check . ===
-4320 files already formatted
-=== mypy (KAN-811 scoped) ===
-Success: no issues found in 3 source files
+4355 files already formatted
+EXIT=0
+=== mypy ===
+Success: no issues found in 1769 source files
+EXIT=0
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -23,13 +23,14 @@ Success: no issues found in 3 source files
 Contracts
 ---------
 
-Analyzed 1551 files, 6771 dependencies.
+Analyzed 1562 files, 6861 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (81 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== scripts.check_no_dashes --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan811-11996e95/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-BUILD_CHECK_EXIT=0
+EXIT=0
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
