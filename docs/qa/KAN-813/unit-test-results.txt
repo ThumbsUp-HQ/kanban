@@ -41,3 +41,31 @@ kanban/tests/test_feature_comparison_parity.py ..........                [ 71%]
 kanban/tests/api/test_sec_auth_001.py ....                               [100%]
 
 ============================== 14 passed in 8.67s ==============================
+
+
+---
+Round-2 Frontend Unit Tests & Coverage (ProjectPublicSharePanel.tsx):
+
+$ CI=true COVERAGE_INCLUDE=src/features/settings/ProjectPublicSharePanel.tsx pnpm --dir kanban/web test:unit --run --coverage src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-r2-4362ca11/kanban/web
+> vitest run --run --coverage src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-r2-4362ca11/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx (14 tests) 1014ms
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  20:09:23
+   Duration  3.35s (tests 34%, import 27%, environment 22%, transform 16%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    98.37 |     100 |     100 |                   
+ ...SharePanel.tsx |     100 |    98.37 |     100 |     100 | 45,316            
+-------------------|---------|----------|---------|---------|-------------------

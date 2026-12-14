@@ -16,7 +16,11 @@ import {
 import { HeaderPills } from '../../../app/HeaderPills';
 import { ShellPanelsProvider } from '../../../app/shellPanels';
 import * as clientModule from '../../../api/client';
-import { Aal2StepUpCancelledError } from '../../../api/client';
+import {
+  Aal2StepUpCancelledError,
+  registerAal2StepUpHandler,
+  resetAal2StepUpCoordinator,
+} from '../../../api/client';
 import {
   DEFAULT_PUBLIC_SHARE_METADATA_POLICY,
   emitPublicSharesChanged,
@@ -97,9 +101,11 @@ const REVOKED_SHARE: PublicShareAdminItem = {
 describe('ProjectPublicSharePanel & CreatePublicShareModal (KAN-605)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetAal2StepUpCoordinator();
   });
 
   afterEach(() => {
+    resetAal2StepUpCoordinator();
     vi.restoreAllMocks();
   });
 
@@ -792,5 +798,177 @@ describe('ProjectPublicSharePanel & CreatePublicShareModal (KAN-605)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('public-share-active-table')).toBeDefined();
     });
+  });
+
+  it('renders redacted active share indicator without empty Copy button and reveals URLs via AAL2 step-up', async () => {
+    let elevated = false;
+    const stepUpSpy = vi.fn(async () => {
+      elevated = true;
+      await Promise.resolve();
+      return true;
+    });
+    registerAal2StepUpHandler(stepUpSpy);
+
+    vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
+      await Promise.resolve();
+      if (method === 'GET' && path.includes('/public-shares')) {
+        return {
+          items: [
+            {
+              ...ACTIVE_SHARE_1,
+              share_url: elevated ? ACTIVE_SHARE_1.share_url : null,
+              share_path: elevated ? ACTIVE_SHARE_1.share_path : null,
+            },
+          ],
+          active_count: 1,
+          max_active_shares: 25,
+        };
+      }
+      return {};
+    });
+
+    render(
+      <MemoryRouter>
+        <ProjectPublicSharePanel projectKey="KAN" isWorkspaceAdmin={true} />
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByTestId('public-share-row-share-1');
+    const lockedBadge = within(row).getByTestId('public-share-locked-share-1');
+    expect(lockedBadge.textContent).toBe('Hidden - 2FA required');
+    const revealBtn = within(row).getByTestId<HTMLButtonElement>('reveal-public-share-btn-share-1');
+    expect(revealBtn.textContent).toBe('Verify 2FA to Reveal');
+    expect(within(row).queryByTestId('public-share-url-snippet-share-1')).toBeNull();
+    expect(within(row).queryByTestId('public-share-open-link-share-1')).toBeNull();
+    expect(within(row).queryByText('Copy')).toBeNull();
+
+    fireEvent.click(revealBtn);
+
+    await waitFor(() => {
+      expect(stepUpSpy).toHaveBeenCalledWith({
+        challengeId: 'aal2-stepup',
+        methods: ['webauthn', 'totp'],
+      });
+      expect(within(row).getByTestId('public-share-url-snippet-share-1')).toBeDefined();
+      expect(within(row).getByTestId('public-share-open-link-share-1')).toBeDefined();
+    });
+    expect(within(row).queryByTestId('public-share-locked-share-1')).toBeNull();
+    expect(within(row).queryByTestId('reveal-public-share-btn-share-1')).toBeNull();
+    expect(screen.queryByTestId('public-share-error-banner')).toBeNull();
+  });
+
+  it('handles reveal error paths: missing step-up handler, cancel, MFA not enrolled, and error', async () => {
+    vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
+      await Promise.resolve();
+      if (method === 'GET' && path.includes('/public-shares')) {
+        return {
+          items: [
+            {
+              ...ACTIVE_SHARE_1,
+              share_url: null,
+              share_path: null,
+            },
+          ],
+          active_count: 1,
+          max_active_shares: 25,
+        };
+      }
+      return {};
+    });
+
+    render(
+      <MemoryRouter>
+        <ProjectPublicSharePanel projectKey="KAN" isWorkspaceAdmin={true} />
+      </MemoryRouter>,
+    );
+
+    const revealBtn = await screen.findByTestId('reveal-public-share-btn-share-1');
+
+    // 1. No step-up handler registered
+    fireEvent.click(revealBtn);
+    const noHandlerBanner = await screen.findByTestId('public-share-error-banner');
+    expect(noHandlerBanner.textContent).toContain('Fresh 2FA (AAL2) verification is required');
+
+    // 2. Step-up handler returns false (cancelled) -> clears error and stays locked
+    const cancelSpy = vi.fn().mockResolvedValue(false);
+    registerAal2StepUpHandler(cancelSpy);
+    fireEvent.click(revealBtn);
+    await waitFor(() => {
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('public-share-error-banner')).toBeNull();
+    });
+
+    // 3. Step-up handler throws Aal2StepUpCancelledError -> ignored cleanly
+    const throwCancelSpy = vi.fn().mockRejectedValue(new Aal2StepUpCancelledError());
+    registerAal2StepUpHandler(throwCancelSpy);
+    fireEvent.click(revealBtn);
+    await waitFor(() => {
+      expect(throwCancelSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('public-share-error-banner')).toBeNull();
+    });
+
+    // 4. Step-up succeeds (true) but refreshed share is still null -> guides to enroll 2FA
+    const mfaMissingSpy = vi.fn().mockResolvedValue(true);
+    registerAal2StepUpHandler(mfaMissingSpy);
+    fireEvent.click(revealBtn);
+    const enrollBanner = await screen.findByTestId('public-share-error-banner');
+    expect(enrollBanner.textContent).toContain('Passkey or Authenticator App in Personal Settings');
+
+    // 5. Step-up throws unexpected error -> displays error banner
+    const errorSpy = vi.fn().mockRejectedValue(new Error('WebSudo transport error'));
+    registerAal2StepUpHandler(errorSpy);
+    fireEvent.click(revealBtn);
+    expect(await screen.findByText('WebSudo transport error')).toBeDefined();
+  });
+
+  it('auto-refreshes locked share URLs on kb:aal2-stepup-success event and handles refresh errors', async () => {
+    let phase: 'locked' | 'unsealed' | 'error' = 'locked';
+    vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
+      await Promise.resolve();
+      if (method === 'GET' && path.includes('/public-shares')) {
+        if (phase === 'error') {
+          throw new Error('Refresh failed after step-up');
+        }
+        return {
+          items: [
+            {
+              ...ACTIVE_SHARE_1,
+              share_url: phase === 'unsealed' ? ACTIVE_SHARE_1.share_url : null,
+              share_path: phase === 'unsealed' ? ACTIVE_SHARE_1.share_path : null,
+            },
+          ],
+          active_count: 1,
+          max_active_shares: 25,
+        };
+      }
+      return {};
+    });
+
+    render(
+      <MemoryRouter>
+        <ProjectPublicSharePanel projectKey="KAN" isWorkspaceAdmin={true} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('public-share-locked-share-1')).toBeDefined();
+
+    // Dispatch kb:aal2-stepup-success -> unseals URL automatically
+    phase = 'unsealed';
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:aal2-stepup-success'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('public-share-url-snippet-share-1')).toBeDefined();
+      expect(screen.getByTestId('public-share-open-link-share-1')).toBeDefined();
+    });
+    expect(screen.queryByTestId('public-share-locked-share-1')).toBeNull();
+
+    // Dispatch kb:aal2-stepup-success when refresh throws -> displays error banner
+    phase = 'error';
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:aal2-stepup-success'));
+    });
+    expect(await screen.findByText('Refresh failed after step-up')).toBeDefined();
   });
 });
