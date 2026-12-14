@@ -1,7 +1,9 @@
 49172b537560f605c93a8f518a6cccd96b4db21ba544afeef39968f33498b0a6  kanban/api/v1/admin/imports.py
 c097201a21408ac2b0505edeeedb9490784685dc15d9b5c288bcdbd228c6e2d5  kanban/tests/ops/test_sec_opsio_003.py
-2fbdc7a408201270d3c87a96b2e00a49ed61dea93bc22dbee581d080d2f4f7c0  docs/qa/KAN-802/unit-test-results.txt
+840ea5fdf0259b058093318efb549cb84f80645afe47e2022c11a7b64acb78c9  docs/qa/KAN-802/api-specialist-review.md
 a2c124566f95497608edf63df4027b4cc08402a516620a219f77a6900e81371a  docs/qa/KAN-802/build-check.txt
 0578751f5fca380ec79cef89f34fa934c70d1c135f8ce40bc56ba8c82a463cd3  docs/qa/KAN-802/contract-sample.json
-f2594400f118ec7c1a1a63a1abe6b8c5e01e76ce917828d94032a413740b9733  docs/qa/KAN-802/message-to-reality-checker.md
 1faf2234b5873115cd9cf48e0096a1eeedcd44c3e2d3f59506ec373cf8e83899  docs/qa/KAN-802/git-diff.patch
+f2594400f118ec7c1a1a63a1abe6b8c5e01e76ce917828d94032a413740b9733  docs/qa/KAN-802/message-to-reality-checker.md
+7a7eb7750dbe72c32f4f1e078ef2d21643db7ee76347cb7754ac18ada7f1e4eb  docs/qa/KAN-802/ui-specialist-review.md
+2fbdc7a408201270d3c87a96b2e00a49ed61dea93bc22dbee581d080d2f4f7c0  docs/qa/KAN-802/unit-test-results.txt
