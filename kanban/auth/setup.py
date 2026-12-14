@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import errno
 import hashlib
 import hmac
 import logging
@@ -13,7 +15,6 @@ import os
 import re
 import secrets
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -24,6 +25,7 @@ from database.session import RLSContext, bind_rls_context
 from kanban.api.problems import ProblemException
 from kanban.auth.local.hashing import DUMMY_HASH, hash_password, verify_password
 from kanban.security.keys import derive_subkey, load_key_material
+from kanban.storage_contracts import resolve_run_dir
 
 if TYPE_CHECKING:
     from io import TextIOBase
@@ -41,6 +43,109 @@ SETUP_TOKEN_REGEX: Final[re.Pattern[str]] = re.compile(r"^kb_setup_[A-Za-z0-9_-]
 # CASCADING CONTRACT [CRYP-02]: Frozen KB_AUTH_PEPPER HKDF purpose for first-boot setup tokens.
 SETUP_SUBKEY_PURPOSE: Final[str] = "setup/claim-token"
 DEFAULT_SETUP_TTL_SECONDS: Final[int] = 3600
+SETUP_TOKEN_FILE_ENV_VARS: Final[tuple[str, ...]] = (
+    "KB_SETUP_TOKEN_FILE",
+    "KB_SETUP_TOKEN_PATH",
+    "KANBAN_SETUP_TOKEN_PATH",
+    "KANBAN_SETUP_TOKEN_FILE",
+)
+_PRIVATE_DIR_MODE: Final[int] = 0o700
+_PRIVATE_FILE_MODE: Final[int] = 0o600
+
+
+class _SymlinkTargetError(OSError):
+    """Raised when a setup token target path or ancestor directory is a symlink."""
+
+
+def _resolve_setup_token_path(settings: Settings | None) -> str:
+    """Resolve explicit setup token file override or canonical STOR-07 runtime path."""
+    for env_name in SETUP_TOKEN_FILE_ENV_VARS:
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return raw
+    return str(resolve_run_dir(settings=settings) / "setup_token")
+
+
+def _reject_symlink_components(target: Path) -> None:
+    """Reject symlinked target paths or symlinked ancestor directories (CWE-377)."""
+    check_target = target if target.is_absolute() else Path.cwd() / target
+    if check_target.is_symlink():
+        msg = f"Refusing to write setup token to symlinked path: {target}"
+        raise _SymlinkTargetError(errno.ELOOP, msg)
+    for ancestor in check_target.parents:
+        if ancestor.is_symlink():
+            msg = f"Refusing to write setup token under symlinked directory: {ancestor}"
+            raise _SymlinkTargetError(errno.ELOOP, msg)
+
+
+def _ensure_private_parent_dir(parent: Path) -> None:
+    """Create missing parent directories with mode 0o700 and reject symlinks."""
+    missing_dirs: list[Path] = []
+    cur = parent
+    while cur != cur.parent and not cur.exists():
+        if cur.is_symlink():
+            msg = f"Refusing to traverse symlinked directory: {cur}"
+            raise _SymlinkTargetError(errno.ELOOP, msg)
+        missing_dirs.append(cur)
+        cur = cur.parent
+
+    if not missing_dirs:
+        parent.mkdir(mode=_PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+    else:
+        for directory in reversed(missing_dirs):
+            directory.mkdir(mode=_PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+            if directory.is_symlink():
+                msg = f"Refusing to use symlinked parent directory: {directory}"
+                raise _SymlinkTargetError(errno.ELOOP, msg)
+
+    if parent.is_symlink():
+        msg = f"Refusing to use symlinked parent directory: {parent}"
+        raise _SymlinkTargetError(errno.ELOOP, msg)
+
+
+def _replace_if_not_symlink(tmp_path: Path, target: Path) -> None:
+    """Atomically replace target with tmp_path unless target or parent became a symlink."""
+    if target.is_symlink() or target.parent.is_symlink():
+        msg = f"Refusing to replace symlinked setup token path: {target}"
+        raise _SymlinkTargetError(errno.ELOOP, msg)
+    tmp_path.replace(target)
+
+
+def _write_secret_atomic(target: Path, secret: str) -> None:
+    """Write secret atomically via a private temp file born with mode 0o600."""
+    _reject_symlink_components(target)
+    _ensure_private_parent_dir(target.parent)
+
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    fd = os.open(str(tmp_path), flags, _PRIVATE_FILE_MODE)
+    try:
+        try:
+            payload = secret.encode("utf-8")
+            view = memoryview(payload)
+            written = 0
+            while written < len(view):
+                count = os.write(fd, view[written:])
+                if count <= 0:
+                    msg = "Short write while persisting setup token"
+                    raise OSError(errno.EIO, msg)
+                written += count
+            os.fsync(fd)
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+        _replace_if_not_symlink(tmp_path, target)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
 
 
 def generate_setup_token() -> str:
@@ -109,7 +214,7 @@ class SetupBootstrapService:
             origin = self._settings.effective_origin
 
         # CASCADING CONTRACT [STOR-07]: Ephemeral runtime setup token file under /run/kanban.
-        token_file = os.environ.get("KB_SETUP_TOKEN_FILE", "/run/kanban/setup_token")
+        token_file = _resolve_setup_token_path(self._settings)
 
         written_path = await asyncio.to_thread(self._persist_token, token_file, raw_token)
         file_hint = (
@@ -127,56 +232,70 @@ class SetupBootstrapService:
         return raw_token
 
     @staticmethod
-    def _persist_token(dest: str, secret: str) -> str | None:
-        """Persist raw claim token to dest with 0o600 permissions.
-
-        Falls back gracefully to a writable data/runtime directory on PermissionError.
-        """
-        targets: list[Path] = [Path(dest)]
-
+    def _build_fallback_paths() -> list[Path]:
+        """Return ordered private fallback paths (never world-writable /tmp)."""
         fallbacks: list[Path] = []
-        if "KB_DATA_DIR" in os.environ:
-            fallbacks.append(Path(os.environ["KB_DATA_DIR"]) / "setup_token")
-        if "KB_RUN_DIR" in os.environ:
-            fallbacks.append(Path(os.environ["KB_RUN_DIR"]) / "setup_token")
+        for env_name in ("KB_DATA_DIR", "KANBAN_DATA_DIR"):
+            raw_data = os.environ.get(env_name, "").strip()
+            if raw_data:
+                fallbacks.append(Path(raw_data) / "secrets" / "setup_token")
+                break
+        for env_name in ("KB_RUN_DIR", "KANBAN_RUN_DIR"):
+            raw_run = os.environ.get(env_name, "").strip()
+            if raw_run:
+                fallbacks.append(Path(raw_run) / "setup_token")
+                break
         fallbacks.extend(
             [
+                Path("/var/lib/kanban/data/secrets/setup_token"),
                 Path("/var/lib/kanban/data/setup_token"),
                 Path("/var/lib/kanban/setup_token"),
-                Path(tempfile.gettempdir()) / "kanban" / "setup_token",
-                Path(tempfile.gettempdir()) / "setup_token",
             ]
         )
+        return fallbacks
 
-        # Try primary destination first
+    @staticmethod
+    def _persist_fallback_token(primary: Path, secret: str) -> str | None:
+        """Try ordered private fallback paths after a primary PermissionError."""
+        for fb in SetupBootstrapService._build_fallback_paths():
+            if fb == primary:
+                continue
+            try:
+                _write_secret_atomic(fb, secret)
+            except _SymlinkTargetError as exc:
+                logger.warning("Refusing symlinked fallback setup token path %s: %s", fb, exc)
+                return None
+            except OSError:
+                continue
+            logger.info("Persisted setup token to fallback path %s", fb)
+            return str(fb)
+        return None
+
+    @staticmethod
+    def _persist_token(dest: str, secret: str) -> str | None:
+        """Atomically persist raw claim token to dest with 0o600 permissions from birth.
+
+        Falls back only on PermissionError to explicit private env/canonical runtime
+        paths (never to world-writable /tmp). Symlinked targets/parents fail closed.
+        """
+        if not dest or not dest.strip():
+            return None
+
+        primary = Path(dest)
         try:
-            p = targets[0]
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(secret, encoding="utf-8")
-            p.chmod(0o600)
-            return str(p)
+            _write_secret_atomic(primary, secret)
+        except _SymlinkTargetError as exc:
+            logger.warning("Refusing symlinked setup token path %s: %s", dest, exc)
+            return None
         except PermissionError:
             logger.warning(
                 "Permission denied writing setup token to %s; attempting fallback",
                 dest,
             )
+            return SetupBootstrapService._persist_fallback_token(primary, secret)
         except OSError:
             return None
-
-        # Fall back gracefully to a writable data/runtime directory
-        for fb in fallbacks:
-            if fb == targets[0]:
-                continue
-            try:
-                fb.parent.mkdir(parents=True, exist_ok=True)
-                fb.write_text(secret, encoding="utf-8")
-                fb.chmod(0o600)
-                logger.info("Persisted setup token to fallback path %s", fb)
-                return str(fb)
-            except OSError:
-                continue
-
-        return None
+        return str(primary)
 
     async def claim_initial_admin(  # noqa: PLR0913
         self,

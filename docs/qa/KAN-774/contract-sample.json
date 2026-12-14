@@ -1,0 +1,69 @@
+{
+  "ticket": "KAN-774",
+  "finding_id": "SEC-AUTH-014",
+  "cwe": "CWE-377",
+  "module": "kanban.auth.setup",
+  "samples": {
+    "authorized_happy_path_atomic_persist_and_claim": {
+      "input": {
+        "env": {
+          "KB_SETUP_TOKEN_FILE": "<private_dir>/run_state/setup_token"
+        },
+        "umask": "0o022"
+      },
+      "parent_dir_mode": "0o700",
+      "token_file_mode": "0o600",
+      "token_pattern": "^kb_setup_[A-Za-z0-9_-]{43}$",
+      "claim_http_status": 200,
+      "claim_response_keys": [
+        "status",
+        "principal_id",
+        "enrollment_id",
+        "csrf_token"
+      ],
+      "claim_response_status_field": "enrollment_required"
+    },
+    "exploit_closure_umask_000_birth_permissions": {
+      "input": {
+        "dest": "<tmp_path>/nested_private/sub/setup_token",
+        "umask": "0o000"
+      },
+      "os_open_flags": [
+        "O_WRONLY",
+        "O_CREAT",
+        "O_EXCL",
+        "O_NOFOLLOW",
+        "O_CLOEXEC"
+      ],
+      "os_open_requested_mode": "0o600",
+      "fstat_mode_at_birth": "0o600",
+      "created_parent_dir_mode": "0o700",
+      "post_hoc_path_chmod_called": false,
+      "path_write_text_called": false
+    },
+    "exploit_closure_permission_error_no_tmp_fallback": {
+      "input": {
+        "dest": "/run/kanban/setup_token",
+        "env": {},
+        "simulated_error": "PermissionError on /run/kanban and /var/lib/kanban/*"
+      },
+      "written_path": null,
+      "files_created_under_system_tmp": [],
+      "stdout_hint": " (token claim available via setup wizard)"
+    },
+    "exploit_closure_symlink_rejection_fail_closed": {
+      "input": {
+        "variants": [
+          "preplanted_live_symlink_at_target",
+          "preplanted_dangling_symlink_at_target",
+          "symlinked_parent_or_ancestor_directory",
+          "symlinked_fallback_path",
+          "toctou_symlink_before_atomic_replace"
+        ]
+      },
+      "written_path": null,
+      "symlink_target_modified": false,
+      "leftover_temp_files": []
+    }
+  }
+}
