@@ -1,0 +1,135 @@
+{
+  "ticket": "KAN-714",
+  "title": "SEC-MCP-009: Legacy capability_mask==7 Admin Bypass and Protocol-Level Admin Action-Scope Gaps (CWE-863)",
+  "samples": [
+    {
+      "name": "mcp_admin_capability_mask_7_rejected_200_isError",
+      "description": "POST /mcp/admin with capability_mask=7 (VIEW|COMMENT|EDIT, lacking ADMIN=64 and DELETE=128) is rejected fail-closed at CredentialBoundary enforcement even with full admin scopes and AAL2",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/admin",
+        "headers": {
+          "Authorization": "Bearer kb_adm_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<REDACTED>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": {
+            "name": "configure_workspace",
+            "arguments": {
+              "action": "get"
+            }
+          }
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "error:\n  code: INSUFFICIENT_SCOPE\n  message: Tool 'configure_workspace' requires capability ADMIN (64), which is masked out by capability_mask (7)\n  required_capability: ADMIN\n  required_bit: 64\n  capability_mask: 7\n  hint: Request an API key or token with ADMIN capability bit enabled.\n"
+              }
+            ],
+            "isError": true
+          }
+        }
+      }
+    },
+    {
+      "name": "mcp_admin_write_rejected_on_destructive_action_200_isError",
+      "description": "POST /mcp/admin with admin:read and admin:write (lacking admin:destructive) is rejected fail-closed on destructive actions such as manage_access_policies(revoke) and manage_ai_and_agent_runners(delete_agent_definition)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/admin",
+        "headers": {
+          "Authorization": "Bearer kb_adm_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<REDACTED>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": {
+            "name": "manage_access_policies",
+            "arguments": {
+              "action": "revoke",
+              "object": "KAN-1",
+              "principal": "@alice",
+              "effect": "ALLOW"
+            }
+          }
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "error:\n  code: INSUFFICIENT_SCOPE\n  message: Action 'revoke' on admin tool 'manage_access_policies' requires 'admin:destructive' scope\n"
+              }
+            ],
+            "isError": true
+          }
+        }
+      }
+    },
+    {
+      "name": "mcp_admin_unmapped_action_fail_closed_200_isError",
+      "description": "POST /mcp/admin with an unmapped or unknown action fails closed at the deny-by-default protocol scope check before reaching schema validation or tool handlers",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/admin",
+        "headers": {
+          "Authorization": "Bearer kb_adm_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<REDACTED>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": {
+            "name": "configure_workspace",
+            "arguments": {
+              "action": "unknown_bypass_action"
+            }
+          }
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "error:\n  code: INSUFFICIENT_SCOPE\n  message: Action 'unknown_bypass_action' on admin tool 'configure_workspace' is not mapped to an authorized administrative scope\n"
+              }
+            ],
+            "isError": true
+          }
+        }
+      }
+    }
+  ]
+}

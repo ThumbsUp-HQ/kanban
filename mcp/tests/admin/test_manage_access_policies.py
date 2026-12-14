@@ -165,7 +165,7 @@ async def test_manage_access_policies_grant_and_inspect(admin_env: AdminTestEnv)
     group_entries = content_inspect.get("groups", [])
     assert any(g["who"] == "SecOps Reviewers" for g in group_entries)
 
-    # 4. Revoke grant
+    # 4. Revoke grant (requires admin:destructive at protocol layer + admin:write at tool layer)
     res_revoke = await _call_manage_access_policies(
         admin_env,
         {
@@ -174,7 +174,7 @@ async def test_manage_access_policies_grant_and_inspect(admin_env: AdminTestEnv)
             "principal": "SecOps Reviewers",
             "effect": "ALLOW",
         },
-        scopes="admin:read,admin:write",
+        scopes="admin:read,admin:write,admin:destructive",
     )
     assert res_revoke["result"]["isError"] is False
     content_revoke = yaml.safe_load(res_revoke["result"]["content"][0]["text"])
@@ -314,7 +314,7 @@ async def test_manage_access_policies_scope_and_validation(admin_env: AdminTestE
     res_rev_no_p = await _call_manage_access_policies(
         admin_env,
         {"action": "revoke", "object": "KAN-144"},
-        scopes="admin:read,admin:write",
+        scopes="admin:read,admin:write,admin:destructive",
     )
     assert res_rev_no_p["result"]["isError"] is True
     assert (

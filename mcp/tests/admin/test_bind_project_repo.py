@@ -205,7 +205,8 @@ async def test_mcp_bind_project_repo_lifecycle(admin_env: AdminTestEnv, tmp_path
             "binding": binding_id,
             "confirm": False,
         },
-        subject_token=admin_env.token_server_admin_write,
+        scopes="admin:write,admin:destructive",
+        subject_token=admin_env.token_server_admin_full,
     )
     unconf_yaml = yaml.safe_load(unconfirmed["result"]["content"][0]["text"])
     assert unconf_yaml["status"] == "confirmation_required"
@@ -220,7 +221,8 @@ async def test_mcp_bind_project_repo_lifecycle(admin_env: AdminTestEnv, tmp_path
             "binding": binding_id,
             "confirm": True,
         },
-        subject_token=admin_env.token_server_admin_write,
+        scopes="admin:write,admin:destructive",
+        subject_token=admin_env.token_server_admin_full,
     )
     conf_yaml = yaml.safe_load(confirmed["result"]["content"][0]["text"])
     assert conf_yaml["status"] == "deleted"
