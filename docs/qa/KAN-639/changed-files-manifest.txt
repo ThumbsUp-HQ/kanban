@@ -1,6 +1,6 @@
 b651cafc1c5854ef8f4c93c3a282d334c7c93495ffd7d79ec8c04cab2060c591  kanban/ops/backup_service.py
 92fe2413cc128c46d30751eb4f27e4d2982942aacbac56f939460835e2e7098f  kanban/ops/compose_export.py
-9b4ca334062003d8bf100a5fe8dcd70d18117c643abe332c8820975c07403c8e  kanban/tests/ops/test_sec_opsio_007.py
+57c1c3fd8cd5e395c4ce91776079024b692ac017a26c5f254b8e6efb357aa4c8  kanban/tests/ops/test_sec_opsio_007.py
 c69eefad8b8c147958272184ae99c0d47181af173f2c68734d5b3122ae608adc  kanban/tests/ops/test_compose_export.py
 77e6e4b9a33a583ef06133dd993bc7fa1c2a21e1d701d659a03774d25c43375a  kanban/tests/ops/test_ops_coverage.py
 04f43342bdfaff20fc20ee19f1822c8bbfdf0dc38a9aa13c1fef51a3d558b335  kanban/tests/ops/test_backup_restore.py
@@ -9,4 +9,4 @@ d3d8a2b96f16218877c60306a6f10ccfc40239efd847083d0f8cf108acc3cb08  docs/qa/KAN-63
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-639/ui-specialist-review.md
 f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-639/api-specialist-review.md
 24eb620d5f9d935a23cbf93d3c8c92f13b336e36098582f5477980656dbc8195  docs/qa/KAN-639/message-to-reality-checker.md
-3a889e01785e3384cd7dfd911953c00a46555270c67609d2d4af5b5f729d6e25  docs/qa/KAN-639/git-diff.patch
+94d38e52b06357f0eb47478b20628752bb099370cba0404aac457b184566528b  docs/qa/KAN-639/git-diff.patch

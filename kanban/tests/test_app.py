@@ -248,8 +248,12 @@ async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> N
 
 
 @pytest.mark.asyncio
-async def test_oauth2_error_handler_and_endpoints(test_settings: Settings) -> None:
+async def test_oauth2_error_handler_and_endpoints(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test OAuth2Error handler, favicon, and oauth-protected-resource endpoints."""
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "localhost")
     app = create_app(test_settings)
     handler = app.exception_handlers.get(OAuth2Error)
     assert handler is not None

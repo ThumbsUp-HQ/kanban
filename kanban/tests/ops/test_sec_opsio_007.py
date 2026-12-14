@@ -561,15 +561,27 @@ def test_case_3_env_key_material_and_cli_parity(
     locked_dir.mkdir()
     locked_kr = locked_dir / "keyring.json"
     _write_valid_keyring(locked_kr, seeds=(0x44, 0x45, 0x46), mode=0o600)
+    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
+
+    def _raise_eacces_keyring(*_args: object, **_kwargs: object) -> object:
+        err = KeyMaterialError("Permission denied")
+        raise err from PermissionError(errno.EACCES, "EACCES")
+
     locked_dir.chmod(0o000)
     try:
-        assert _read_secrets_carryover(locked_kr) == {
-            "MASTER_KEK": kek_b64,
-            "KB_AUTH_PEPPER": pepper_b64,
-        }
-        _clear_key_env(monkeypatch)
-        with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
-            _read_secrets_carryover(locked_kr)
+        with monkeypatch.context() as mp:
+            if os.geteuid() == 0:
+                mp.setattr(
+                    "kanban.ops.backup_service.load_key_material",
+                    _raise_eacces_keyring,
+                )
+            assert _read_secrets_carryover(locked_kr) == {
+                "MASTER_KEK": kek_b64,
+                "KB_AUTH_PEPPER": pepper_b64,
+            }
+            _clear_key_env(monkeypatch)
+            with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
+                _read_secrets_carryover(locked_kr)
     finally:
         locked_dir.chmod(0o700)
 

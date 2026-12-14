@@ -7,6 +7,7 @@ Part of KB-AUTH-PERSIST / KANBA-186.
 
 from __future__ import annotations
 
+import ipaddress
 import urllib.parse
 import uuid
 from typing import TYPE_CHECKING
@@ -306,8 +307,27 @@ async def test_oidc_callback_commits_session_and_survives_reload(  # noqa: PLR09
     pg_worker_db: AsyncEngine,
     key_material: KeyMaterial,
     kek_provider: StaticKekProvider,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify OIDC callback commits session to DB and emits fallback cookies on plain HTTP."""
+    from kanban.security.ssrf import DefaultAsyncHostResolver  # noqa: PLC0415
+
+    orig_resolve = DefaultAsyncHostResolver.resolve
+
+    async def _deterministic_google_resolve(
+        self: DefaultAsyncHostResolver,
+        host: str,
+    ) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+        if host in {
+            "accounts.google.com",
+            "oauth2.googleapis.com",
+            "openidconnect.googleapis.com",
+            "www.googleapis.com",
+        }:
+            return [ipaddress.ip_address("142.250.80.46")]
+        return list(await orig_resolve(self, host))
+
+    monkeypatch.setattr(DefaultAsyncHostResolver, "resolve", _deterministic_google_resolve)
     factory = RLSSessionFactory(pg_worker_db)
     session_service = SessionService(key_material.session_hmac_key)
     ws_id, admin_id = await _create_test_workspace_and_admin(factory)

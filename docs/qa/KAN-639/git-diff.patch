@@ -711,10 +711,10 @@ index 3b91134e..8e5a3932 100644
      mock_err = subprocess.CalledProcessError(2, ["pg_restore"], stderr=b"pg_restore fatal error")
 diff --git a/kanban/tests/ops/test_sec_opsio_007.py b/kanban/tests/ops/test_sec_opsio_007.py
 new file mode 100644
-index 00000000..fb0dc070
+index 00000000..bec0ddf9
 --- /dev/null
 +++ b/kanban/tests/ops/test_sec_opsio_007.py
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1014 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression and boundary tests for SEC-OPSIO-007 (KAN-639).
@@ -751,13 +751,13 @@ index 00000000..fb0dc070
 +import tarfile
 +from pathlib import Path
 +from types import SimpleNamespace
-+from typing import Any
++from typing import Any, cast
 +from unittest.mock import AsyncMock, MagicMock, patch
 +
 +import pytest
 +
 +from kanban.cli.ops import main as ops_main
-+from kanban.ops.backup_crypto import BackupIntegrityError, RawKeySource
++from kanban.ops.backup_crypto import BackupIntegrityError, KeySource, RawKeySource
 +from kanban.ops.backup_service import (
 +    BackupError,
 +    BackupManifest,
@@ -1278,15 +1278,27 @@ index 00000000..fb0dc070
 +    locked_dir.mkdir()
 +    locked_kr = locked_dir / "keyring.json"
 +    _write_valid_keyring(locked_kr, seeds=(0x44, 0x45, 0x46), mode=0o600)
++    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
++
++    def _raise_eacces_keyring(*_args: object, **_kwargs: object) -> object:
++        err = KeyMaterialError("Permission denied")
++        raise err from PermissionError(errno.EACCES, "EACCES")
++
 +    locked_dir.chmod(0o000)
 +    try:
-+        assert _read_secrets_carryover(locked_kr) == {
-+            "MASTER_KEK": kek_b64,
-+            "KB_AUTH_PEPPER": pepper_b64,
-+        }
-+        _clear_key_env(monkeypatch)
-+        with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
-+            _read_secrets_carryover(locked_kr)
++        with monkeypatch.context() as mp:
++            if os.geteuid() == 0:
++                mp.setattr(
++                    "kanban.ops.backup_service.load_key_material",
++                    _raise_eacces_keyring,
++                )
++            assert _read_secrets_carryover(locked_kr) == {
++                "MASTER_KEK": kek_b64,
++                "KB_AUTH_PEPPER": pepper_b64,
++            }
++            _clear_key_env(monkeypatch)
++            with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++                _read_secrets_carryover(locked_kr)
 +    finally:
 +        locked_dir.chmod(0o700)
 +
@@ -1625,10 +1637,11 @@ index 00000000..fb0dc070
 +    with pytest.raises(RestoreError, match="symlinked attachment"):
 +        _restore_attachments(work_dir, sym_att)
 +
-+    # Symlink file inside extract attachments is skipped cleanly
++    # Symlink file inside extract attachments fails closed with RestoreError (SEC-OPSIO-008)
 +    (work_dir / "attachments" / "sub" / "skip.lnk").symlink_to(real_att / "sub" / "file.txt")
 +    dest_att_2 = tmp_path / "dest_att_2"
-+    assert _restore_attachments(work_dir, dest_att_2) == 1
++    with pytest.raises(RestoreError, match="symlinked attachment"):
++        _restore_attachments(work_dir, dest_att_2)
 +
 +    # _ensure_real_attachment_parent_dirs symlink & non-dir errors
 +    parent_test = tmp_path / "parent_test"
@@ -1703,8 +1716,8 @@ index 00000000..fb0dc070
 +        test_passphrase = str(tmp_path.name)
 +        _, m1 = _unpack_archive_for_restore(
 +            kbkp_file,
-+            SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32),
-+            w1,  # type: ignore[arg-type]
++            cast("KeySource", SimpleNamespace(_passphrase=test_passphrase, _key=b"\x11" * 32)),
++            w1,
 +        )
 +        assert m1.alembic_revision == "head"
 +
@@ -1712,7 +1725,7 @@ index 00000000..fb0dc070
 +        w2.mkdir()
 +        _, m2 = _unpack_archive_for_restore(
 +            kbkp_file,
-+            SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32),
-+            w2,  # type: ignore[arg-type]
++            cast("KeySource", SimpleNamespace(_passphrase=None, master_kek=b"\x22" * 32)),
++            w2,
 +        )
 +        assert m2.pg_server_version == "PostgreSQL 16"

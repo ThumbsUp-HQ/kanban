@@ -223,16 +223,18 @@ def test_case_2_tmp_pg_bin_fallback_never_resolved_or_executed(
         resolved_dump = resolve_pg_dump_bin()
         resolved_restore = resolve_pg_restore_bin()
 
-    assert resolved_dump == CANONICAL_PG_DUMP_PATH
-    assert resolved_restore == CANONICAL_PG_RESTORE_PATH
-    assert "pg_bin" not in resolved_dump
-    assert "pg_bin" not in resolved_restore
+        assert resolved_dump == CANONICAL_PG_DUMP_PATH
+        assert resolved_restore == CANONICAL_PG_RESTORE_PATH
+        assert "pg_bin" not in resolved_dump
+        assert "pg_bin" not in resolved_restore
 
-    with pytest.raises(BackupError, match="pg_dump executable not found"):
-        _execute_pg_dump(resolved_dump, "postgresql://localhost/db", tmp_path / "out.pgdump")
+        with pytest.raises(BackupError, match="pg_dump executable not found"):
+            _execute_pg_dump(resolved_dump, "postgresql://localhost/db", tmp_path / "out.pgdump")
 
-    with pytest.raises(RestoreError, match="pg_restore executable not found"):
-        _execute_pg_restore(resolved_restore, "postgresql://localhost/db", tmp_path / "out.pgdump")
+        with pytest.raises(RestoreError, match="pg_restore executable not found"):
+            _execute_pg_restore(
+                resolved_restore, "postgresql://localhost/db", tmp_path / "out.pgdump"
+            )
 
     assert not canary_marker.exists()
 

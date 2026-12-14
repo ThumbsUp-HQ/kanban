@@ -7,7 +7,6 @@ from __future__ import annotations
 import io
 import json
 import signal
-import sys
 import zlib
 from unittest.mock import MagicMock, call, patch
 
@@ -138,7 +137,7 @@ def test_set_posix_limits_when_resource_module_is_none() -> None:
 
 
 def test_execute_subprocess_wires_default_preexec_fn() -> None:
-    """Verify _execute_subprocess supplies _set_posix_limits as preexec_fn on POSIX systems."""
+    """Verify _execute_subprocess avoids fork-unsafe preexec_fn (rlimits set in-worker)."""
     mock_proc = MagicMock()
     mock_proc.returncode = 0
     payload = json.dumps({"status": "ok", "page_count": 1, "sha256": "aabb"}).encode()
@@ -150,14 +149,11 @@ def test_execute_subprocess_wires_default_preexec_fn() -> None:
         assert result.get("status") == "ok"
         mock_run.assert_called_once()
         _, kwargs = mock_run.call_args
-        if sys.platform != "win32":
-            assert kwargs.get("preexec_fn") == _set_posix_limits
-        else:
-            assert kwargs.get("preexec_fn") is None
+        assert kwargs.get("preexec_fn") is None
 
 
 def test_execute_subprocess_accepts_custom_preexec_fn() -> None:
-    """Verify _execute_subprocess uses an explicitly provided preexec_fn callable."""
+    """Verify _execute_subprocess accepts legacy preexec_fn kwarg without forwarding it."""
     mock_proc = MagicMock()
     mock_proc.returncode = 0
     payload = json.dumps({"status": "ok", "page_count": 1, "sha256": "aabb"}).encode()
@@ -174,7 +170,8 @@ def test_execute_subprocess_accepts_custom_preexec_fn() -> None:
         result = _execute_subprocess(SAMPLE_VALID_PDF, preexec_fn=custom_preexec)
         assert result.get("status") == "ok"
         _, kwargs = mock_run.call_args
-        assert kwargs.get("preexec_fn") == custom_preexec
+        assert kwargs.get("preexec_fn") is None
+        assert not custom_called
 
 
 def test_execute_subprocess_terminated_by_sigxcpu() -> None:

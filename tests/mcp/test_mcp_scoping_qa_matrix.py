@@ -163,7 +163,7 @@ def _build_matrix_test_env(
             "token_kind": "api_key",
             "scope_tier": "global",
             "scopes": ["admin:read", "admin:write", "admin:destructive"],
-            "capability_mask": 7,
+            "capability_mask": 255,
             "aal_level": 2,
         },
         # Condition E: Admin Workspace Admin (lacks server admin capability)
