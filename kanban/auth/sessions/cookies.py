@@ -8,11 +8,26 @@ import base64
 import binascii
 import hashlib
 import hmac
+import os
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Final
 
+from starlette.datastructures import Headers
+
+from kanban.security.client_ip import (
+    _extract_direct_peer,
+    _get_raw_trusted_proxies,
+    _is_trusted,
+    _parse_trusted_networks,
+)
+from kanban.security.headers import (
+    _extract_rightmost_forwarded_proto,
+    _extract_rightmost_proto,
+)
 from kanban.security.keys import derive_subkey
+from kanban.settings import get_settings
 
 __all__ = [
     "FALLBACK_SESSION_COOKIE_NAME",
@@ -29,7 +44,9 @@ __all__ = [
     "generate_session_token",
     "hash_session_token",
     "is_plain_http",
+    "is_trusted_proxy_peer",
     "parse_session_cookie",
+    "resolve_configured_public_origin",
 ]
 
 SESSION_COOKIE_NAME: Final[str] = "__Host-kb_session"
@@ -105,13 +122,163 @@ def parse_session_cookie(cookie_val: str, session_hmac_key: bytes) -> bytes | No
     return token
 
 
-def extract_session_cookie(cookie_header: str | None) -> str | None:
+def _get_app_state(request: object | None) -> object | None:
+    """Safely retrieve request.app.state without failing on Starlette scopes lacking 'app'."""
+    if request is None:
+        return None
+    scope = getattr(request, "scope", None)
+    app = scope.get("app") if isinstance(scope, Mapping) else getattr(request, "app", None)
+    return getattr(app, "state", None) if app is not None else None
+
+
+def _extract_state_origin(request: object | None) -> tuple[bool, str | None]:
+    """Return (has_explicit_settings_scope, origin) from request.app.state."""
+    state = _get_app_state(request)
+    if state is None:
+        return False, None
+
+    state_origin = getattr(state, "public_origin", None)
+    if isinstance(state_origin, str) and state_origin.strip():
+        return True, state_origin.strip().rstrip("/")
+
+    settings_obj = getattr(state, "settings", None)
+    if settings_obj is not None:
+        settings_origin = getattr(settings_obj, "public_origin", None)
+        if isinstance(settings_origin, str):
+            return True, settings_origin.strip().rstrip("/") or None
+        if settings_origin is None:
+            return True, None
+    return False, None
+
+
+def resolve_configured_public_origin(request: object | None = None) -> str | None:
+    """Resolve explicitly configured public_origin from env, app state, or settings."""
+    env_origin = (
+        os.environ.get("KB_PUBLIC_ORIGIN", "").strip()
+        or os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
+    )
+    if env_origin:
+        return env_origin.rstrip("/")
+
+    has_scoped_settings, scoped_origin = _extract_state_origin(request)
+    if has_scoped_settings:
+        return scoped_origin
+
+    try:
+        global_origin = get_settings().public_origin
+    except (RuntimeError, ValueError):
+        return None
+    return global_origin.strip().rstrip("/") or None if isinstance(global_origin, str) else None
+
+
+def _is_https_public_origin(request: object | None = None) -> bool:
+    """Return True when configured public_origin mandates HTTPS."""
+    origin = resolve_configured_public_origin(request)
+    return bool(origin and origin.lower().startswith("https://"))
+
+
+def _coerce_headers(headers_obj: object) -> Headers | None:
+    """Convert a Starlette Headers or Mapping into Starlette Headers safely."""
+    if isinstance(headers_obj, Headers):
+        return headers_obj
+    if hasattr(headers_obj, "getlist") and hasattr(headers_obj, "get"):
+        return headers_obj  # type: ignore[return-value]
+    if isinstance(headers_obj, Mapping):
+        str_items = {
+            str(k): str(v)
+            for k, v in headers_obj.items()
+            if isinstance(k, str) and isinstance(v, str)
+        }
+        return Headers(headers=str_items)
+    return None
+
+
+def is_trusted_proxy_peer(request: object) -> bool:
+    """Return True only when request direct peer IP falls within configured trusted_proxies."""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, Mapping):
+        return False
+
+    peer = _extract_direct_peer(scope)
+    if isinstance(peer, str):
+        return False
+
+    state = _get_app_state(request)
+    settings_obj = getattr(state, "settings", None) if state is not None else None
+    if settings_obj is not None and isinstance(getattr(settings_obj, "trusted_proxies", None), str):
+        raw_trusted = _get_raw_trusted_proxies(settings_loader=lambda: settings_obj)
+    else:
+        raw_trusted = _get_raw_trusted_proxies()
+
+    trusted_nets = _parse_trusted_networks(raw_trusted)
+    return bool(trusted_nets and _is_trusted(peer, trusted_nets))
+
+
+def _extract_trusted_proxy_proto(request: object) -> str | None:
+    """Extract rightmost wire-order forwarded proto only when direct peer is a trusted proxy."""
+    if not is_trusted_proxy_peer(request):
+        return None
+
+    headers = _coerce_headers(getattr(request, "headers", None))
+    if headers is None:
+        return None
+
+    proto_candidates: list[str] = []
+    xf_proto = _extract_rightmost_proto(headers, "x-forwarded-proto")
+    if xf_proto is not None:
+        proto_candidates.append(xf_proto)
+
+    xf_scheme = _extract_rightmost_proto(headers, "x-forwarded-scheme")
+    if xf_scheme is not None:
+        proto_candidates.append(xf_scheme)
+
+    forwarded_values = [val.strip() for val in headers.getlist("forwarded") if val.strip()]
+    if forwarded_values:
+        fwd_proto = _extract_rightmost_forwarded_proto(",".join(forwarded_values))
+        if fwd_proto is not None:
+            proto_candidates.append(fwd_proto)
+
+    if not proto_candidates:
+        return None
+    if all(proto == "https" for proto in proto_candidates):
+        return "https"
+    if all(proto == "http" for proto in proto_candidates):
+        return "http"
+    return "invalid"
+
+
+def _get_direct_scheme(request: object) -> str:
+    """Return normalized ASGI scope or URL scheme when present as a string."""
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, Mapping):
+        raw_scope_scheme = scope.get("scheme")
+        if isinstance(raw_scope_scheme, str) and raw_scope_scheme.strip():
+            return raw_scope_scheme.strip().lower()
+    url = getattr(request, "url", None)
+    raw_url_scheme = getattr(url, "scheme", None)
+    if isinstance(raw_url_scheme, str) and raw_url_scheme.strip():
+        return raw_url_scheme.strip().lower()
+    return ""
+
+
+def _allow_fallback_cookie(request: object | None) -> bool:
+    """Return True only when request/config permits non-Host kb_session fallback."""
+    if request is not None:
+        return is_plain_http(request)
+    return not _is_https_public_origin(None)
+
+
+def extract_session_cookie(
+    cookie_header: str | None,
+    request: object | None = None,
+) -> str | None:
     """Extract single __Host-kb_session cookie from raw Cookie header string.
 
-    Rejects:
-    - Requests without __Host-kb_session (unless a full signed kb_session fallback is present)
-    - Requests carrying duplicate __Host-kb_session cookies (ambiguity defense)
-    - Requests carrying unsigned/short non-Host variants (kb_session, __Secure-kb_session)
+    Enforces:
+    - Rejects duplicate __Host-kb_session cookies (ambiguity defense)
+    - Rejects non-Host fallback kb_session over HTTPS (direct scheme, trusted proxy,
+      or configured public_origin=https://...) to block subdomain cookie-tossing/fixation
+    - Permits signed kb_session fallback only on verified plain-HTTP local/dev/test flows
     """
     if not cookie_header:
         return None
@@ -121,7 +288,7 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
     # Split on semicolon to get individual cookie declarations
     for item in cookie_header.split(";"):
         stripped = item.strip()
-        if not stripped or "=" not in stripped:
+        if "=" not in stripped:
             continue
         key, val = stripped.split("=", 1)
         key = key.strip()
@@ -132,15 +299,18 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
             fallback_values.append(clean_val)
 
     # Ambiguity check: duplicate __Host-kb_session cookies must fail closed
-    if len(found_values) > 1:
-        return None
     if len(found_values) == 1:
         return found_values[0]
+    if len(found_values) > 1 or len(fallback_values) != 1:
+        return None
 
-    if len(fallback_values) == 1:
-        candidate = fallback_values[0]
-        if "." in candidate and MIN_SIGNED_COOKIE_LEN <= len(candidate) <= MAX_COOKIE_LEN:
-            return candidate
+    candidate = fallback_values[0]
+    if (
+        "." in candidate
+        and MIN_SIGNED_COOKIE_LEN <= len(candidate) <= MAX_COOKIE_LEN
+        and _allow_fallback_cookie(request)
+    ):
+        return candidate
 
     return None
 
@@ -217,21 +387,26 @@ def build_set_fallback_cookie_header(
 
 
 def is_plain_http(request: object | None) -> bool:
-    """Detect whether request arrives over plain HTTP (direct or reverse proxy)."""
+    """Detect whether request is genuinely plain HTTP, gating forwarding headers on trusted proxies.
+
+    Returns False whenever configured public_origin uses https://, direct scheme is https/wss,
+    or a verified trusted proxy indicates HTTPS (or ambiguous/invalid proto). Untrusted peers'
+    X-Forwarded-Proto / Forwarded headers are unconditionally ignored.
+    """
     if request is None:
         return False
-    headers = getattr(request, "headers", None)
-    if headers:
-        fwd_proto = (headers.get("x-forwarded-proto") or "").lower().strip()
-        if fwd_proto:
-            return fwd_proto == "http"
-        fwd = (headers.get("forwarded") or "").lower()
-        if "proto=http" in fwd:
-            return True
-        if "proto=https" in fwd:
-            return False
-    url = getattr(request, "url", None)
-    return bool(url and getattr(url, "scheme", "").lower() == "http")
+    if _is_https_public_origin(request):
+        return False
+
+    direct_scheme = _get_direct_scheme(request)
+    if direct_scheme in ("https", "wss"):
+        return False
+
+    trusted_proto = _extract_trusted_proxy_proto(request)
+    if trusted_proto is not None:
+        return trusted_proto == "http"
+
+    return direct_scheme == "http"
 
 
 def attach_session_and_csrf_cookies(

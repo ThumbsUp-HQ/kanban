@@ -1,0 +1,115 @@
+# KAN-811 (SEC-AUTH-019) Unit & Integration Test Results
+CMD: uv run pytest -W error kanban/tests/api/test_sec_auth_019.py kanban/tests/api/test_sec_auth_017.py kanban/tests/auth/test_cookies.py kanban/tests/auth/test_oidc_flow.py kanban/tests/api/test_sec_auth_006.py kanban/tests/auth/test_kan27_targeted_coverage.py -k 'not test_oidc_callback_default_client_branches' --cov=kanban.auth.sessions.cookies --cov=kanban.auth.oidc.flow --cov-report=term-missing -v
+
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan811-11996e95/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan811-11996e95
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 93 items / 1 deselected / 92 selected
+
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_happy_path_https_host_cookies_and_local_http PASSED [  1%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_happy_path_oidc_redirect_uri_canonical_and_trusted_proxy PASSED [  2%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_untrusted_x_forwarded_proto_http_cannot_downgrade_cookies PASSED [  3%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_https_rejects_non_host_fallback_session_cookie PASSED [  4%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_untrusted_x_forwarded_host_cannot_poison_oidc_redirect_uri PASSED [  5%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_oidc_callback_ignores_tossed_kb_session_over_https PASSED [  6%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_environment_and_mode_compatibility_parity PASSED [  7%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_wire_order_headers_and_malformed_authority_boundaries PASSED [  8%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_cookie_and_origin_helper_edge_branches PASSED [  9%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_oidc_origin_and_email_helper_edge_branches PASSED [ 10%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_cookie_header_formatter_edge_branches PASSED [ 11%]
+kanban/tests/api/test_sec_auth_019.py::test_sec_auth_019_savepoint_rls_isolation_under_kanban_app PASSED [ 13%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_happy_path_discovery_jwks_and_workload_crud PASSED [ 14%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_happy_path_oidc_flow_pins_endpoints PASSED [ 15%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_workload_policy_blocks_ssrf_literal_and_scheme_urls PASSED [ 16%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_workload_policy_blocks_dns_ssrf_and_rebinding PASSED [ 17%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_workload_policy_dns_timeout_and_failure_return_422 PASSED [ 18%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-http://idp.example.com/jwks.json] PASSED [ 19%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-https://169.254.169.254/latest/meta-data/] PASSED [ 20%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-https://10.1.2.3/internal/jwks] PASSED [ 21%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-https://127.0.0.1/jwks] PASSED [ 22%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-https://[::ffff:169.254.169.254]/jwks] PASSED [ 23%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[jwks_uri-https://rebind.evil.com/jwks] PASSED [ 25%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[token_endpoint-https://169.254.169.254/latest/api/token] PASSED [ 26%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[token_endpoint-https://10.0.0.5/token] PASSED [ 27%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[authorization_endpoint-http://idp.example.com/auth] PASSED [ 28%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[authorization_endpoint-https://192.168.1.1/auth] PASSED [ 29%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[userinfo_endpoint-https://10.1.2.3/userinfo] PASSED [ 30%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[end_session_endpoint-https://169.254.169.254/logout] PASSED [ 31%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_discovery_rejects_malicious_discovered_endpoints[revocation_endpoint-http://127.0.0.1/revoke] PASSED [ 32%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_jwks_blocks_ssrf_and_dns_rebinding_toctou PASSED [ 33%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_admin_lan_cidr_allowlist_and_hard_blocks PASSED [ 34%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_streaming_size_bounds_and_redirect_rejection PASSED [ 35%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_savepoint_rollback_rls_isolation PASSED [ 36%]
+kanban/tests/api/test_sec_auth_017.py::test_sec_auth_017_workload_boundaries_and_pinned_transport_edge_branches PASSED [ 38%]
+kanban/tests/auth/test_cookies.py::test_token_generation_and_hashing PASSED [ 39%]
+kanban/tests/auth/test_cookies.py::test_cookie_encoding_roundtrip PASSED [ 40%]
+kanban/tests/auth/test_cookies.py::test_case_3_security_cookie_forgery_denied PASSED [ 41%]
+kanban/tests/auth/test_cookies.py::test_case_4_cookie_tossing_and_name_confusion PASSED [ 42%]
+kanban/tests/auth/test_cookies.py::test_case_11_oversize_cookie_rejected_before_db PASSED [ 43%]
+kanban/tests/auth/test_cookies.py::test_cookie_header_formatting PASSED  [ 44%]
+kanban/tests/auth/test_cookies.py::test_cookie_error_handling PASSED     [ 45%]
+kanban/tests/auth/test_oidc_flow.py::test_01_positive_oidc_flow PASSED   [ 46%]
+kanban/tests/auth/test_oidc_flow.py::test_02_positive_oauth2_flow PASSED [ 47%]
+kanban/tests/auth/test_oidc_flow.py::test_03_positive_private_key_jwt_flow PASSED [ 48%]
+kanban/tests/auth/test_oidc_flow.py::test_04_state_replay_and_expiry PASSED [ 50%]
+kanban/tests/auth/test_oidc_flow.py::test_05_browser_binding_csrf PASSED [ 51%]
+kanban/tests/auth/test_oidc_flow.py::test_11_open_redirect_defense PASSED [ 52%]
+kanban/tests/auth/test_oidc_flow.py::test_12_ssrf_config_validation PASSED [ 53%]
+kanban/tests/auth/test_oidc_flow.py::test_13_boundary_response_size_and_subject_length PASSED [ 54%]
+kanban/tests/auth/test_oidc_flow.py::test_14_secret_hygiene_logging PASSED [ 55%]
+kanban/tests/auth/test_oidc_flow.py::test_provider_error_query_param PASSED [ 56%]
+kanban/tests/auth/test_oidc_flow.py::test_reject_all_identity_resolver PASSED [ 57%]
+kanban/tests/auth/test_oidc_flow.py::test_config_validation_edge_cases PASSED [ 58%]
+kanban/tests/auth/test_oidc_flow.py::test_identity_assertion_and_resolver PASSED [ 59%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_properties_and_helpers PASSED [ 60%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_card_not_found PASSED     [ 61%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_malformed_inputs PASSED   [ 63%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_oauth2_error_responses PASSED [ 64%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_session_service_cookies PASSED [ 65%]
+kanban/tests/auth/test_oidc_flow.py::test_config_direct_helpers PASSED   [ 66%]
+kanban/tests/auth/test_oidc_flow.py::test_flow_oidc_token_exchange_failures PASSED [ 67%]
+kanban/tests/auth/test_oidc_flow.py::test_fastapi_oidc_routes PASSED     [ 68%]
+kanban/tests/auth/test_oidc_flow.py::test_oidc_callback_link_flow_preserves_session_and_redirects PASSED [ 69%]
+kanban/tests/auth/test_oidc_flow.py::test_oidc_callback_link_flow_conflict_redirects_error PASSED [ 70%]
+kanban/tests/api/test_sec_auth_006.py::test_case_1_authorized_happy_path_non_regression PASSED [ 71%]
+kanban/tests/api/test_sec_auth_006.py::test_case_2_exploit_bypass_closure_sec_auth_006 PASSED [ 72%]
+kanban/tests/api/test_sec_auth_006.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 73%]
+kanban/tests/api/test_sec_auth_006.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 75%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_auth_models_repr_and_str PASSED [ 76%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_compute_link_aal2_requirement_all_methods PASSED [ 77%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_start_identity_link_singular_cookie_header PASSED [ 78%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_evaluate_card_access_edge_cases PASSED [ 79%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_ensure_server_admin_role_fallback PASSED [ 80%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_validate_assertion_email_branches PASSED [ 81%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_bound_login_branches PASSED [ 82%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_unbound_login_branches PASSED [ 83%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_provision_user_error_branches PASSED [ 84%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_identity_link_service_link_ldap_auth_user_fn PASSED [ 85%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_sanitize_return_to_backslash_unquoted PASSED [ 86%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_public_origin_branches PASSED [ 88%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_oidc_flow_callback_error_branches PASSED [ 89%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_evaluate_card_access_missing_fields PASSED [ 90%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_ensure_server_admin_role_success PASSED [ 91%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_database_identity_resolver_open_session_branches PASSED [ 92%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_bound_login_admin_card_and_activity_error PASSED [ 93%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_unbound_login_workspace_fallback_and_admin PASSED [ 94%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_provision_user_activity_errors_and_no_nested PASSED [ 95%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_sanitize_return_to_backslash_in_query_target PASSED [ 96%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_resolve_public_origin_base_url_fallback PASSED [ 97%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_oidc_callback_link_flow_fallback_cookie PASSED [ 98%]
+kanban/tests/auth/test_kan27_targeted_coverage.py::test_oidc_callback_github_and_token_error_branches PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+kanban/auth/oidc/flow.py            542     17    194     14    96%   398->401, 425->427, 446->458, 815->830, 839-841, 866-867, 879->881, 919, 974, 989-991, 1019-1022, 1058, 1091-1092, 1094->1103, 1098-1099, 1177->1179, 1195->1197
+kanban/auth/sessions/cookies.py     251      0    114      0   100%
+-----------------------------------------------------------------------------
+TOTAL                               793     17    308     14    97%
+====================== 92 passed, 1 deselected in 18.72s =======================
+PYTEST_EXIT=0
