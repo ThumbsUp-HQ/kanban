@@ -417,6 +417,22 @@ def ensure_verified_workspace_id(
     return caller.workspace_id
 
 
+def resolve_active_workspace_id(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> uuid.UUID:
+    """Resolve active RLS workspace_id from session.info, falling back to caller.workspace_id."""
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        ws_id = info.get("workspace_id")
+        if isinstance(ws_id, uuid.UUID):
+            return ws_id
+        scoped_ws_id = info.get("scoped_workspace_id")
+        if isinstance(scoped_ws_id, uuid.UUID):
+            return scoped_ws_id
+    return caller.workspace_id
+
+
 async def get_rls_session(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
@@ -454,12 +470,14 @@ async def get_rls_session(
     async with session_factory.session(rls_ctx) as session:
         session.info["principal_context"] = principal
         session.info["scoped_workspace_id"] = target_ws_id
+        session.info["workspace_id"] = target_ws_id
         session.info["actor_channel"] = principal.actor_channel
         try:
             yield session
         finally:
             session.info.pop("principal_context", None)
             session.info.pop("scoped_workspace_id", None)
+            session.info.pop("workspace_id", None)
             session.info.pop("actor_channel", None)
 
 

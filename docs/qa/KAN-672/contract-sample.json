@@ -1,0 +1,132 @@
+{
+  "ticket": "KAN-672",
+  "rule": "SEC-CNTWEB-016",
+  "cwe": "CWE-284",
+  "authorized_happy_path": {
+    "scoped_workspace_admin_webhook": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/webhooks",
+        "headers": {
+          "X-KB-Scope-Workspace": "ws-b-016-slug"
+        },
+        "body": {
+          "target_url": "https://hooks.example.org/ws-b-ok",
+          "events": ["issue.created"],
+          "project_id": "<proj_b_id>",
+          "secret": "<redacted>"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "<sub_b_id>",
+          "workspace_id": "<ws_b_id>",
+          "project_id": "<proj_b_id>",
+          "target_url": "https://hooks.example.org/ws-b-ok",
+          "events": ["issue.created"],
+          "is_active": true
+        }
+      },
+      "postcondition": "Evaluates WorkspaceSettings.air_gap_mode from ws_b_id; stamps workspace_id = ws_b_id; seals secret with AAD kanban/webhook-sub/v1|<sub_b_id>|<ws_b_id>."
+    },
+    "scoped_workspace_repo_binding": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/projects/<proj_b_id>/repo-bindings",
+        "headers": {
+          "X-KB-Scope-Workspace": "<ws_b_id>"
+        },
+        "body": {
+          "slug": "ws-b-mirror",
+          "remote_url": "https://github.com/octocat/Hello-World.git",
+          "access_mode": "bare_git_tools"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "<binding_id>",
+          "workspace_id": "<ws_b_id>",
+          "project_id": "<proj_b_id>",
+          "slug": "ws-b-mirror"
+        }
+      },
+      "postcondition": "Evaluates WorkspaceSettings.air_gap_mode from ws_b_id; stamps ProjectRepoBinding.workspace_id = ws_b_id."
+    },
+    "scoped_workspace_attachment_upload": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/projects/<proj_b_id>/attachments",
+        "headers": {
+          "X-KB-Scope-Workspace": "ws-b-016-slug"
+        },
+        "multipart": {
+          "file": "issue_b.png",
+          "issue_id": "<issue_b_id>"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "<attachment_id>",
+          "markdown_uri": "attachment://att_<attachment_id>",
+          "content_type": "image/png"
+        }
+      },
+      "postcondition": "Stamps Attachment.workspace_id = ws_b_id and ActivityRecord.workspace_id = ws_b_id."
+    }
+  },
+  "rejected_fail_closed_cases": {
+    "foreign_or_nonexistent_project_id_webhook": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/webhooks",
+        "body": {
+          "target_url": "https://hooks.example.org/cross",
+          "events": ["issue.*"],
+          "project_id": "<foreign_or_missing_uuid>"
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "type": "urn:kanban:problem:PROJECT_NOT_FOUND",
+          "title": "Project Not Found",
+          "status": 404,
+          "code": "PROJECT_NOT_FOUND",
+          "detail": "Project was not found in the active workspace."
+        }
+      },
+      "postcondition": "Identical 404 PROJECT_NOT_FOUND for foreign workspace project_id and nonexistent UUID; zero FK error oracle; zero cross-workspace subscription persisted."
+    },
+    "scoped_workspace_air_gap_enforced": {
+      "preconditions": {
+        "ws_a.air_gap_mode": false,
+        "ws_b.air_gap_mode": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/webhooks",
+        "headers": {
+          "X-KB-Scope-Workspace": "<ws_b_id>"
+        },
+        "body": {
+          "target_url": "https://hooks.example.org/ag-b",
+          "events": ["issue.created"],
+          "project_id": "<proj_b_id>"
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "type": "urn:kanban:problem:AIR_GAP_RESTRICTION",
+          "title": "Air-Gap Restriction",
+          "status": 400,
+          "code": "AIR_GAP_RESTRICTION",
+          "detail": "Outbound webhooks are disabled under air-gap mode"
+        }
+      }
+    }
+  }
+}

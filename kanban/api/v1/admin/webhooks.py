@@ -16,9 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from database.models.projects import Project
 from database.models.webhooks import WebhookDelivery, WebhookSubscription
 from database.models.workspace_settings import WorkspaceSettings
-from kanban.api.deps import PrincipalContext, get_rls_session
+from kanban.api.deps import PrincipalContext, get_rls_session, resolve_active_workspace_id
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.kek_deps import get_kek_provider
@@ -105,6 +106,25 @@ class WebhookDeliveryResponse(BaseModel):
     delivered_at: datetime | None
 
 
+async def _verify_project_in_workspace(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Verify project_id exists in the active workspace, else fail closed with 404."""
+    stmt = select(Project.id).where(
+        Project.id == project_id,
+        Project.workspace_id == workspace_id,
+    )
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise ProblemException(
+            code="PROJECT_NOT_FOUND",
+            status=404,
+            title="Project Not Found",
+            detail="Project was not found in the active workspace.",
+        )
+
+
 async def _validate_target_url(
     target_url: str,
     workspace_id: uuid.UUID,
@@ -173,9 +193,8 @@ async def list_subscriptions(
 ) -> list[WebhookSubscriptionResponse]:
     """List webhook subscriptions in the workspace."""
     async with timing_floor(floor_ms=25.0):
-        stmt = select(WebhookSubscription).where(
-            WebhookSubscription.workspace_id == caller.workspace_id
-        )
+        active_ws_id = resolve_active_workspace_id(session, caller)
+        stmt = select(WebhookSubscription).where(WebhookSubscription.workspace_id == active_ws_id)
         if project_id is not None:
             stmt = stmt.where(WebhookSubscription.project_id == project_id)
         stmt = stmt.order_by(WebhookSubscription.created_at.desc())
@@ -211,20 +230,23 @@ async def create_subscription(
 ) -> WebhookSubscriptionResponse:
     """Create a new outbound webhook subscription with envelope-encrypted secret."""
     async with timing_floor(floor_ms=25.0):
-        await _validate_target_url(body.target_url, caller.workspace_id, session, request)
+        active_ws_id = resolve_active_workspace_id(session, caller)
+        if body.project_id is not None:
+            await _verify_project_in_workspace(session, body.project_id, active_ws_id)
+        await _validate_target_url(body.target_url, active_ws_id, session, request)
 
         sub_id = uuid.uuid4()
         secret_plaintext = body.secret or secrets.token_hex(24)
         kek = _get_kek(request)
         # CASCADING CONTRACT [CRYP-04]: Frozen AES-GCM AAD for outbound webhook signing secrets.
-        aad = f"kanban/webhook-sub/v1|{sub_id}|{caller.workspace_id}".encode()
+        aad = f"kanban/webhook-sub/v1|{sub_id}|{active_ws_id}".encode()
         sealed = seal_bound(secret_plaintext.encode("utf-8"), aad, kek)
         wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")
         secret_ct = wrapped_len + sealed.wrapped_dek + sealed.encrypted_secret_blob
 
         sub = WebhookSubscription(
             id=sub_id,
-            workspace_id=caller.workspace_id,
+            workspace_id=active_ws_id,
             project_id=body.project_id,
             target_url=body.target_url,
             events=body.events,
@@ -262,9 +284,10 @@ async def get_subscription(
 ) -> WebhookSubscriptionResponse:
     """Get single outbound webhook subscription."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         stmt = select(WebhookSubscription).where(
             WebhookSubscription.id == subscription_id,
-            WebhookSubscription.workspace_id == caller.workspace_id,
+            WebhookSubscription.workspace_id == active_ws_id,
         )
         sub = (await session.execute(stmt)).scalar_one_or_none()
         if sub is None:
@@ -297,33 +320,35 @@ async def update_subscription(
 ) -> WebhookSubscriptionResponse:
     """Update outbound webhook subscription settings."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         stmt = select(WebhookSubscription).where(
             WebhookSubscription.id == subscription_id,
-            WebhookSubscription.workspace_id == caller.workspace_id,
+            WebhookSubscription.workspace_id == active_ws_id,
         )
         sub = (await session.execute(stmt)).scalar_one_or_none()
         if sub is None:
             not_found()
 
+        if body.project_id is not None:
+            await _verify_project_in_workspace(session, body.project_id, active_ws_id)
+            sub.project_id = body.project_id
+
         if body.target_url is not None:
-            await _validate_target_url(body.target_url, caller.workspace_id, session, request)
+            await _validate_target_url(body.target_url, active_ws_id, session, request)
             sub.target_url = body.target_url
 
         if body.events is not None:
             sub.events = body.events
 
-        if body.project_id is not None:
-            sub.project_id = body.project_id
-
         if body.is_active is not None:
             if body.is_active and body.target_url is None:
-                await _validate_target_url(sub.target_url, caller.workspace_id, session, request)
+                await _validate_target_url(sub.target_url, active_ws_id, session, request)
             sub.is_active = body.is_active
 
         returned_secret: str | None = None
         if body.secret is not None:
             kek = _get_kek(request)
-            aad = f"kanban/webhook-sub/v1|{sub.id}|{caller.workspace_id}".encode()
+            aad = f"kanban/webhook-sub/v1|{sub.id}|{active_ws_id}".encode()
             sealed = seal_bound(body.secret.encode("utf-8"), aad, kek)
             wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")
             sub.secret_ciphertext = wrapped_len + sealed.wrapped_dek + sealed.encrypted_secret_blob
@@ -358,9 +383,10 @@ async def delete_subscription(
 ) -> Response:
     """Delete an outbound webhook subscription."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         stmt = select(WebhookSubscription).where(
             WebhookSubscription.id == subscription_id,
-            WebhookSubscription.workspace_id == caller.workspace_id,
+            WebhookSubscription.workspace_id == active_ws_id,
         )
         sub = (await session.execute(stmt)).scalar_one_or_none()
         if sub is None:
@@ -384,10 +410,11 @@ async def list_deliveries(
 ) -> list[WebhookDeliveryResponse]:
     """List historical delivery attempts and status for subscription."""
     async with timing_floor(floor_ms=25.0):
+        active_ws_id = resolve_active_workspace_id(session, caller)
         # Verify subscription belongs to caller workspace
         sub_stmt = select(WebhookSubscription.id).where(
             WebhookSubscription.id == subscription_id,
-            WebhookSubscription.workspace_id == caller.workspace_id,
+            WebhookSubscription.workspace_id == active_ws_id,
         )
         if (await session.execute(sub_stmt)).scalar_one_or_none() is None:
             not_found()
@@ -396,7 +423,7 @@ async def list_deliveries(
             select(WebhookDelivery)
             .where(
                 WebhookDelivery.subscription_id == subscription_id,
-                WebhookDelivery.workspace_id == caller.workspace_id,
+                WebhookDelivery.workspace_id == active_ws_id,
             )
             .order_by(WebhookDelivery.created_at.desc())
             .limit(limit)
