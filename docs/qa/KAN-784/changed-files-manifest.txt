@@ -1,0 +1,13 @@
+ea7d966c053f6d9b145fc105aeb6a6399e5a7787d89d2688756594bf81ef562a  kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+9fe4fc1f77cf281b3f1e6488f143e12362293b32a6f9ab3bf1f547a023b855a4  kanban/web/src/features/activity/__tests__/SEC_WEBUI_006.test.tsx
+5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-784/api-specialist-review.md
+6a5563b8ac90630c8007b856520adcef7e945443c444fd7634d3d0467cd5745a  docs/qa/KAN-784/build-check.txt
+cc0e3c3120d5a5f29739b3fc4d2950f7f155a9d401217f12a4f6f064321e37cf  docs/qa/KAN-784/git-diff.patch
+9fec0125c31a33d1a6c14bcb7cc8f45489a4bbac2e62bdcf061d08a9390253d2  docs/qa/KAN-784/message-to-reality-checker.md
+d4b6ddb25ea3315b52308d0a9bbdb7527c6e58298d386f8fcc0a8e33cbdd1634  docs/qa/KAN-784/unit-test-results.txt
+1d2a9626ae2fb7e4231bd23bb2b8290f0b556ea0326f2e8a90f159b4f2d50007  docs/qa/KAN-784/screenshots/01-sec-webui-006-desktop.png
+661ee120838b2e2e059b77cade702af30a833dedf3571daff510ed9191f571af  docs/qa/KAN-784/screenshots/01-sec-webui-006-mobile.png
+c9c9029dc1498914bd77b99ba961d7b99e17cfd564d4d171f48a7f79d858ca51  docs/qa/KAN-784/screenshots/01-sec-webui-006-tablet.png
+c56c9103cd02c920bc0ad5801a19561671c4717cfde9507a8cc9b4c556ea808f  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-desktop.png
+9d5f48b0d93dacfb8416941ab7fbafc12e4707bd6c20199afbb34e56e350cda1  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-mobile.png
+5885bebc3a6173b91e8594dd315334dd54fd8f8e6104e8040b54a1931b7558dc  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-tablet.png
