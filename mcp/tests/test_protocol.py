@@ -754,7 +754,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
 
     registry = ToolRegistry(Surface.ADMIN)
     admin_tool = ToolSpec(
-        name="manage_something",
+        name="manage_auth_cards",
         description="Admin tool",
         input_schema={"type": "object", "properties": {"action": {"type": "string"}}},
         surface=Surface.ADMIN,
@@ -786,7 +786,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     res_admin = await handler._dispatch_method(
         "tools/call",
         3,
-        {"name": "manage_something", "arguments": {"action": "create_item"}},
+        {"name": "manage_auth_cards", "arguments": {"action": "create"}},
         caller_scopes=frozenset({"admin:read"}),
     )
     assert res_admin.status_code == 200
@@ -796,7 +796,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     res_destr = await handler._dispatch_method(
         "tools/call",
         4,
-        {"name": "manage_something", "arguments": {"action": "delete_item"}},
+        {"name": "manage_auth_cards", "arguments": {"action": "delete"}},
         caller_scopes=frozenset({"admin:write"}),
     )
     assert res_destr.status_code == 200
@@ -806,7 +806,7 @@ async def test_protocol_initialize_and_admin_scope_branches() -> None:
     res_allowed = await handler._dispatch_method(
         "tools/call",
         5,
-        {"name": "manage_something", "arguments": {"action": "create_item"}},
+        {"name": "manage_auth_cards", "arguments": {"action": "create"}},
         caller_scopes=frozenset({"admin:write"}),
     )
     assert res_allowed.status_code == 200

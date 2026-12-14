@@ -416,8 +416,9 @@ async def manage_ai_and_agent_runners(arguments: dict[str, Any]) -> str:  # noqa
             if not any(s in ctx.caller_scopes for s in ("admin:write", "admin:destructive")):
                 msg = f"Action '{action}' requires 'admin:write' scope"
                 raise KbMcpError(McpErrorCode.INSUFFICIENT_SCOPE, msg)
-        elif action in ("delete_agent_definition", "revoke_remote_runner") and not any(
-            s in ctx.caller_scopes for s in ("admin:destructive", "admin:write")
+        elif (
+            action in ("delete_agent_definition", "revoke_remote_runner")
+            and "admin:destructive" not in ctx.caller_scopes
         ):
             msg = f"Action '{action}' requires 'admin:destructive' scope"
             raise KbMcpError(McpErrorCode.INSUFFICIENT_SCOPE, msg)

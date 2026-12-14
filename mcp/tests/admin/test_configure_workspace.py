@@ -179,7 +179,8 @@ async def test_configure_workspace_validation_boundaries(  # noqa: PLR0915
     admin_env: AdminTestEnv,
 ) -> None:
     """Invalid actions, boundary violations, and unknown setting keys return VALIDATION_FAILED."""
-    # 1. Unknown action
+    # 1. Unknown action fails closed at protocol scope check when scopes are present,
+    #    and returns VALIDATION_FAILED when unauthenticated test harness omits scopes.
     d1 = await _call_configure_workspace(
         admin_env,
         {"action": "destroy_all"},
@@ -187,7 +188,15 @@ async def test_configure_workspace_validation_boundaries(  # noqa: PLR0915
     )
     assert d1["result"]["isError"] is True
     err1 = yaml.safe_load(d1["result"]["content"][0]["text"])["error"]
-    assert err1["code"] == "VALIDATION_FAILED"
+    assert err1["code"] == "INSUFFICIENT_SCOPE"
+
+    d1_val = await _call_configure_workspace(
+        admin_env,
+        {"action": "destroy_all"},
+    )
+    assert d1_val["result"]["isError"] is True
+    err1_val = yaml.safe_load(d1_val["result"]["content"][0]["text"])["error"]
+    assert err1_val["code"] == "VALIDATION_FAILED"
 
     # 2. Unknown setting key
     d2 = await _call_configure_workspace(

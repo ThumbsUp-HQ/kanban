@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from mcp.settings import McpSettings
 
 __all__ = [
+    "ADMIN_ACTION_REQUIRED_SCOPES",
     "DEFAULT_MAX_SESSIONS_PER_PRINCIPAL",
     "KANBAN_VALIDATION_PING_SPEC",
     "MCP_INITIALIZE_RATE_LIMIT",
@@ -63,6 +64,148 @@ __all__ = [
     "format_cli_example",
     "validate_tool_arguments_schema",
 ]
+
+# Exhaustive, deny-by-default (tool_name, action) -> required scope mapping for /mcp/admin.
+ADMIN_ACTION_REQUIRED_SCOPES: Final[dict[tuple[str, str], str]] = {
+    # 1. configure_workspace
+    ("configure_workspace", "get"): "admin:read",
+    ("configure_workspace", "update"): "admin:write",
+    ("configure_workspace", "help"): "admin:read",
+    # 2. manage_auth_cards
+    ("manage_auth_cards", "list"): "admin:read",
+    ("manage_auth_cards", "get"): "admin:read",
+    ("manage_auth_cards", "test_handshake"): "admin:read",
+    ("manage_auth_cards", "help"): "admin:read",
+    ("manage_auth_cards", "create"): "admin:write",
+    ("manage_auth_cards", "update"): "admin:write",
+    ("manage_auth_cards", "enable"): "admin:write",
+    ("manage_auth_cards", "disable"): "admin:write",
+    ("manage_auth_cards", "reorder"): "admin:write",
+    ("manage_auth_cards", "delete"): "admin:destructive",
+    # 3. manage_principals_and_groups
+    ("manage_principals_and_groups", "list"): "admin:read",
+    ("manage_principals_and_groups", "get"): "admin:read",
+    ("manage_principals_and_groups", "help"): "admin:read",
+    ("manage_principals_and_groups", "provision_user"): "admin:write",
+    ("manage_principals_and_groups", "provision_group"): "admin:write",
+    ("manage_principals_and_groups", "provision_agent"): "admin:write",
+    ("manage_principals_and_groups", "deactivate"): "admin:write",
+    ("manage_principals_and_groups", "reactivate"): "admin:write",
+    ("manage_principals_and_groups", "add_member"): "admin:write",
+    ("manage_principals_and_groups", "remove_member"): "admin:write",
+    ("manage_principals_and_groups", "bind_role"): "admin:write",
+    ("manage_principals_and_groups", "unbind_role"): "admin:write",
+    # 4. manage_access_policies
+    ("manage_access_policies", "inspect"): "admin:read",
+    ("manage_access_policies", "help"): "admin:read",
+    ("manage_access_policies", "grant"): "admin:write",
+    ("manage_access_policies", "revoke"): "admin:destructive",
+    # 5. architect_project
+    ("architect_project", "get"): "admin:read",
+    ("architect_project", "help"): "admin:read",
+    ("architect_project", "plan"): "admin:write",
+    ("architect_project", "apply"): "admin:write",
+    # 6. manage_cycles_and_modules
+    ("manage_cycles_and_modules", "list_cycles"): "admin:read",
+    ("manage_cycles_and_modules", "list_modules"): "admin:read",
+    ("manage_cycles_and_modules", "list_views"): "admin:read",
+    ("manage_cycles_and_modules", "list_repo_bindings"): "admin:read",
+    ("manage_cycles_and_modules", "help"): "admin:read",
+    ("manage_cycles_and_modules", "create_cycle"): "admin:write",
+    ("manage_cycles_and_modules", "update_cycle"): "admin:write",
+    ("manage_cycles_and_modules", "start_cycle"): "admin:write",
+    ("manage_cycles_and_modules", "complete_cycle"): "admin:write",
+    ("manage_cycles_and_modules", "rollover"): "admin:write",
+    ("manage_cycles_and_modules", "create_module"): "admin:write",
+    ("manage_cycles_and_modules", "update_module"): "admin:write",
+    ("manage_cycles_and_modules", "create_view"): "admin:write",
+    ("manage_cycles_and_modules", "update_view"): "admin:write",
+    ("manage_cycles_and_modules", "bind_project_repo"): "admin:write",
+    ("manage_cycles_and_modules", "refresh_repo_binding"): "admin:write",
+    ("manage_cycles_and_modules", "unbind_project_repo"): "admin:destructive",
+    # 7. manage_custom_fields_and_scripts
+    ("manage_custom_fields_and_scripts", "list_fields"): "admin:read",
+    ("manage_custom_fields_and_scripts", "help"): "admin:read",
+    ("manage_custom_fields_and_scripts", "upsert_field"): "admin:write",
+    ("manage_custom_fields_and_scripts", "upload_wasm_module"): "admin:write",
+    ("manage_custom_fields_and_scripts", "request_escalation"): "admin:write",
+    ("manage_custom_fields_and_scripts", "approve_escalation"): "admin:write",
+    ("manage_custom_fields_and_scripts", "execute_field"): "admin:write",
+    ("manage_custom_fields_and_scripts", "delete_field"): "admin:destructive",
+    # 8. manage_workflow_interceptors
+    ("manage_workflow_interceptors", "list"): "admin:read",
+    ("manage_workflow_interceptors", "help"): "admin:read",
+    ("manage_workflow_interceptors", "attach"): "admin:write",
+    ("manage_workflow_interceptors", "update"): "admin:write",
+    ("manage_workflow_interceptors", "reorder"): "admin:write",
+    ("manage_workflow_interceptors", "enable"): "admin:write",
+    ("manage_workflow_interceptors", "disable"): "admin:write",
+    ("manage_workflow_interceptors", "dry_run"): "admin:write",
+    ("manage_workflow_interceptors", "detach"): "admin:destructive",
+    # 9. manage_ai_and_agent_runners
+    ("manage_ai_and_agent_runners", "list_providers"): "admin:read",
+    ("manage_ai_and_agent_runners", "get_budget_usage"): "admin:read",
+    ("manage_ai_and_agent_runners", "list_agent_definitions"): "admin:read",
+    ("manage_ai_and_agent_runners", "list_remote_runners"): "admin:read",
+    ("manage_ai_and_agent_runners", "help"): "admin:read",
+    ("manage_ai_and_agent_runners", "upsert_provider"): "admin:write",
+    ("manage_ai_and_agent_runners", "disable_provider"): "admin:write",
+    ("manage_ai_and_agent_runners", "set_budget"): "admin:write",
+    ("manage_ai_and_agent_runners", "upsert_agent_definition"): "admin:write",
+    ("manage_ai_and_agent_runners", "mint_runner_enrollment_token"): "admin:write",
+    ("manage_ai_and_agent_runners", "delete_agent_definition"): "admin:destructive",
+    ("manage_ai_and_agent_runners", "revoke_remote_runner"): "admin:destructive",
+    # 10. override_ticket_provenance
+    ("override_ticket_provenance", "help"): "admin:read",
+    ("override_ticket_provenance", "override_creator"): "admin:write",
+    ("override_ticket_provenance", "override_hard_wip_move"): "admin:write",
+    ("override_ticket_provenance", "unarchive_issue"): "admin:write",
+    # 11. audit_and_purge_object_links
+    ("audit_and_purge_object_links", "list_flagged"): "admin:read",
+    ("audit_and_purge_object_links", "help"): "admin:read",
+    ("audit_and_purge_object_links", "run_audit"): "admin:write",
+    ("audit_and_purge_object_links", "purge_audited"): "admin:destructive",
+    # 12. destructive_lifecycle
+    ("destructive_lifecycle", "help"): "admin:read",
+    ("destructive_lifecycle", "request_delete"): "admin:destructive",
+    ("destructive_lifecycle", "execute_delete"): "admin:destructive",
+    ("destructive_lifecycle", "restore"): "admin:destructive",
+}
+
+_ADMIN_SCOPE_SATISFIERS: Final[dict[str, frozenset[str]]] = {
+    "admin:read": frozenset({"admin:read", "admin:write", "admin:destructive"}),
+    "admin:write": frozenset({"admin:write", "admin:destructive"}),
+    "admin:destructive": frozenset({"admin:destructive"}),
+}
+
+
+def _check_admin_action_scope(
+    tool_name: str,
+    arguments: dict[str, Any],
+    caller_scopes: frozenset[str],
+) -> KbMcpError | None:
+    """Enforce deny-by-default (tool_name, action) scope policy on /mcp/admin."""
+    raw_action = arguments.get("action")
+    action = raw_action.strip() if isinstance(raw_action, str) else ""
+    required_scope = ADMIN_ACTION_REQUIRED_SCOPES.get((tool_name, action))
+    if required_scope is None:
+        return KbMcpError(
+            code=McpErrorCode.INSUFFICIENT_SCOPE,
+            message=(
+                f"Action '{action}' on admin tool '{tool_name}' is not mapped "
+                "to an authorized administrative scope"
+            ),
+        )
+    satisfiers = _ADMIN_SCOPE_SATISFIERS.get(required_scope)
+    if satisfiers is None or not satisfiers.intersection(caller_scopes):
+        return KbMcpError(
+            code=McpErrorCode.INSUFFICIENT_SCOPE,
+            message=(
+                f"Action '{action}' on admin tool '{tool_name}' requires '{required_scope}' scope"
+            ),
+        )
+    return None
+
 
 DEFAULT_MAX_SESSIONS_PER_PRINCIPAL: Final[int] = 32
 MCP_INITIALIZE_RATE_LIMIT: Final[RateLimitPolicy] = RateLimitPolicy(
@@ -1721,84 +1864,20 @@ class McpProtocolHandler:
                 }
             )
 
-        # Action-aware administrative scope checks (admin:read vs admin:write vs admin:destructive)
+        # Action-aware administrative scope checks (deny-by-default (tool_name, action) table)
         if self.surface == Surface.ADMIN and caller_scopes is not None:
-            action = str(arguments.get("action", "")).strip()
-            if action and action != "help":
-                required_admin_scope: str | None = None
-                write_prefixes = (
-                    "create_",
-                    "update_",
-                    "set_",
-                    "upsert_",
-                    "provision_",
-                    "bind_",
-                    "unbind_",
-                    "add_",
-                    "remove_",
-                    "attach",
-                    "apply",
-                    "plan",
-                    "mint_",
-                    "rotate_",
+            admin_scope_err = _check_admin_action_scope(tool_name, arguments, caller_scopes)
+            if admin_scope_err is not None:
+                return JSONResponse(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "content": [{"type": "text", "text": admin_scope_err.to_yaml()}],
+                            "isError": True,
+                        },
+                    }
                 )
-                write_actions = {
-                    "override_creator",
-                    "override_hard_wip_move",
-                    "unarchive_issue",
-                    "run_audit",
-                    "refresh_repo_binding",
-                    "request_delete",
-                    "restore",
-                    "deactivate",
-                    "reactivate",
-                }
-                if action.startswith(("delete_", "purge_", "revoke_")) or action in (
-                    "execute_delete",
-                    "detach",
-                ):
-                    required_admin_scope = "admin:destructive"
-                elif action.startswith(write_prefixes) or action in write_actions:
-                    required_admin_scope = "admin:write"
-
-                if (
-                    required_admin_scope == "admin:destructive"
-                    and "admin:destructive" not in caller_scopes
-                ):
-                    msg = (
-                        f"Action '{action}' on admin tool '{tool_name}' "
-                        f"requires 'admin:destructive' scope"
-                    )
-                    scope_err = KbMcpError(code=McpErrorCode.INSUFFICIENT_SCOPE, message=msg)
-                    return JSONResponse(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": {
-                                "content": [{"type": "text", "text": scope_err.to_yaml()}],
-                                "isError": True,
-                            },
-                        }
-                    )
-                if required_admin_scope == "admin:write" and not {
-                    "admin:write",
-                    "admin:destructive",
-                }.intersection(caller_scopes):
-                    msg = (
-                        f"Action '{action}' on admin tool '{tool_name}' "
-                        f"requires 'admin:write' scope"
-                    )
-                    scope_err = KbMcpError(code=McpErrorCode.INSUFFICIENT_SCOPE, message=msg)
-                    return JSONResponse(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": {
-                                "content": [{"type": "text", "text": scope_err.to_yaml()}],
-                                "isError": True,
-                            },
-                        }
-                    )
 
         # Progressive disclosure: JIT help
         if any(

@@ -732,7 +732,24 @@ TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
     "test_admin_destructive": Capability.DELETE,
 }
 
-_ADMIN_DESTRUCTIVE_ACTIONS: Final[frozenset[str]] = frozenset({"execute_delete", "detach"})
+_ADMIN_DESTRUCTIVE_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "delete",
+        "revoke",
+        "purge",
+        "reset",
+        "wipe",
+        "restore",
+        "execute_delete",
+        "request_delete",
+        "detach",
+        "unbind_project_repo",
+        "purge_audited",
+        "delete_field",
+        "delete_agent_definition",
+        "revoke_remote_runner",
+    }
+)
 _ADMIN_WRITE_PREFIXES: Final[tuple[str, ...]] = (
     "create_",
     "update_",
@@ -756,8 +773,6 @@ _ADMIN_WRITE_ACTIONS: Final[frozenset[str]] = frozenset(
         "unarchive_issue",
         "run_audit",
         "refresh_repo_binding",
-        "request_delete",
-        "restore",
         "deactivate",
         "reactivate",
     }
@@ -822,9 +837,6 @@ def _check_boundary_capability_mask(
 ) -> None:
     cap_mask = getattr(boundary, "capability_mask", None)
     if cap_mask is None:
-        return
-    legacy_full_mask = int(Capability.VIEW | Capability.COMMENT | Capability.EDIT)
-    if getattr(boundary, "surface", None) == "admin" and int(cap_mask) == legacy_full_mask:
         return
 
     action_arg = arguments.get("action")
