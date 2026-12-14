@@ -130,6 +130,12 @@ def _get_session_factory(request: Request) -> RLSSessionFactory:
     return sf
 
 
+def _apply_admin_share_headers(headers: dict[str, str] | Any) -> None:  # noqa: ANN401
+    """Enforce mandatory non-caching headers on all admin public-share responses."""
+    for key, val in svc.ADMIN_PUBLIC_SHARE_HEADERS.items():
+        headers[key] = val
+
+
 def _apply_public_share_headers(headers: dict[str, str] | Any) -> None:  # noqa: ANN401
     """Enforce mandatory non-caching, non-indexing, no-referrer headers on public responses."""
     for key, val in svc.PUBLIC_SHARE_HEADERS.items():
@@ -223,8 +229,12 @@ async def _public_share_analytics_rate_limit(request: Request) -> RateLimitDecis
 _PYDANTIC_URL_RE = re.compile(r"\s*\[URL:\s*https://errors\.pydantic\.dev/[^\]]+\]")
 
 
-def _validation_error_to_problem(exc: RequestValidationError) -> ProblemException:
-    """Convert a FastAPI RequestValidationError into a 422 ProblemException with share headers."""
+def _validation_error_to_problem(
+    exc: RequestValidationError,
+    *,
+    headers: dict[str, str] | None = None,
+) -> ProblemException:
+    """Convert a FastAPI RequestValidationError into a 422 ProblemException with headers."""
     field_errors: list[FieldError] = []
     for err in exc.errors():
         loc = err.get("loc", ())
@@ -239,8 +249,37 @@ def _validation_error_to_problem(exc: RequestValidationError) -> ProblemExceptio
         title="Validation Failed",
         detail="Request validation failed",
         errors=field_errors or None,
-        headers=dict(svc.PUBLIC_SHARE_HEADERS),
+        headers=dict(svc.PUBLIC_SHARE_HEADERS if headers is None else headers),
     )
+
+
+class AdminPublicShareRoute(APIRoute):
+    """Custom APIRoute guaranteeing non-caching headers on all admin public-share responses."""
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Wrap endpoint handler to stamp Cache-Control and Pragma headers on all responses."""
+        original_handler = super().get_route_handler()
+
+        async def _wrapped(request: Request) -> Response:
+            try:
+                response = await original_handler(request)
+            except RequestValidationError as exc:
+                raise _validation_error_to_problem(
+                    exc,
+                    headers=dict(svc.ADMIN_PUBLIC_SHARE_HEADERS),
+                ) from exc
+            except ProblemException as exc:
+                merged = dict(svc.ADMIN_PUBLIC_SHARE_HEADERS)
+                if exc.headers:
+                    merged.update(exc.headers)
+                exc.headers = merged
+                raise
+            _apply_admin_share_headers(response.headers)
+            return response
+
+        return _wrapped
 
 
 class PublicShareRoute(APIRoute):
@@ -273,6 +312,7 @@ class PublicShareRoute(APIRoute):
 admin_router = APIRouter(
     prefix="/projects/{project_ref}/public-shares",
     tags=["project-public-shares"],
+    route_class=AdminPublicShareRoute,
 )
 
 public_router = APIRouter(
@@ -304,7 +344,7 @@ async def list_public_shares(
         Query(description="Include permanently revoked shares"),
     ] = False,
 ) -> PublicShareAdminListResponse:
-    """List public share presets (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN at AAL1)."""
+    """List public share presets (metadata at AAL1; live token unsealing requires verified AAL2)."""
     async with timing_floor(floor_ms=25.0):
         kek = _get_kek_provider(request)
         base_url = resolve_public_base_url(request)
@@ -376,7 +416,7 @@ async def get_public_share(
     caller: CallerAal1,
     session: Session,
 ) -> PublicShareAdminResponse:
-    """Retrieve one public share preset (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN)."""
+    """Retrieve one public share preset (metadata at AAL1; live token unsealing requires AAL2)."""
     async with timing_floor(floor_ms=25.0):
         kek = _get_kek_provider(request)
         base_url = resolve_public_base_url(request)

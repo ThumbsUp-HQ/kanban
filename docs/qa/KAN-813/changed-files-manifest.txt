@@ -1,0 +1,9 @@
+ecc5e41a3c3b3aee8d3032a07d1f712f65d1b36f68a3537b99605d12d0a80fee  kanban/api/v1/public_shares.py
+2c17291bdee7b1be85bfec48e2da17548e84ab51286ef295678e577b2a73b00d  kanban/services/public_share_service.py
+81f464e73402645a6cbd4117595f30bfc53b612bb342e36046fea43a21ac7192  kanban/tests/api/test_public_shares_api.py
+61b54fd854ca82786988ad9f5c47a7b08fb21f2b84de32d95e720371603b6237  kanban/tests/api/test_sec_pubshr_005.py
+bf0c04fe561b3fc46b22ae98552961fb4c5ade7a5b8af30946a3e84bc86f137f  docs/qa/KAN-813/unit-test-results.txt
+a856400bfa0746c0df38d712b7d0b45ea9a4035ac479cba7209815c1deaffd3e  docs/qa/KAN-813/build-check.txt
+a1cd57f8ffb5c7c37a37d42c03a9e1b09c2f7e836497d74ea2a6121200c3a6f6  docs/qa/KAN-813/contract-sample.json
+6ae2ab96157aa04f62b14dde7d733f7edcd16df7df5383437749f9bd79ddd6f3  docs/qa/KAN-813/message-to-reality-checker.md
+f9b549ca2500f449173c76175a4b954960f971b109ff7f735557a9a610e84ff6  docs/qa/KAN-813/git-diff.patch

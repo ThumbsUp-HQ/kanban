@@ -1,0 +1,107 @@
+{
+  "ticket": "KAN-813",
+  "rule_id": "SEC-PUBSHR-005",
+  "admin_list_aal1_metadata_only_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/PS05/public-shares",
+      "caller_aal": 1
+    },
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "pragma": "no-cache"
+    },
+    "body": {
+      "items": [
+        {
+          "id": "01945000-0000-7000-8000-000000000001",
+          "project_id": "01945000-0000-7000-8000-000000000002",
+          "name": "Sensitive Token Share",
+          "description": "Internal governance note",
+          "shared_views": ["board", "list"],
+          "default_view": "board",
+          "metadata_policy": {
+            "show_descriptions": true,
+            "show_fields": true,
+            "show_assignees": false,
+            "show_comments": false,
+            "show_reactions": false,
+            "show_history": false,
+            "show_attachments": false
+          },
+          "share_url": null,
+          "share_path": null,
+          "is_revoked": false
+        }
+      ],
+      "active_count": 1,
+      "max_active_shares": 25
+    }
+  },
+  "admin_list_aal2_unsealed_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/PS05/public-shares",
+      "caller_aal": 2
+    },
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "pragma": "no-cache"
+    },
+    "body": {
+      "items": [
+        {
+          "id": "01945000-0000-7000-8000-000000000001",
+          "name": "External Board",
+          "share_url": "http://test/share/shr_example_redacted_token_placeholder",
+          "share_path": "/share/shr_example_redacted_token_placeholder",
+          "is_revoked": false
+        }
+      ],
+      "active_count": 1,
+      "max_active_shares": 25
+    }
+  },
+  "admin_create_aal1_rejected_403": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/projects/PS5N/public-shares",
+      "caller_aal": 1
+    },
+    "status": 403,
+    "headers": {
+      "content-type": "application/problem+json",
+      "cache-control": "no-store, max-age=0",
+      "pragma": "no-cache"
+    },
+    "body": {
+      "type": "urn:kanban:problem:AAL2_REQUIRED",
+      "title": "AAL2 Authentication Required",
+      "status": 403,
+      "code": "AAL2_REQUIRED"
+    }
+  },
+  "admin_invalid_uuid_422": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/PS5N/public-shares/not-a-uuid",
+      "caller_aal": 2
+    },
+    "status": 422,
+    "headers": {
+      "content-type": "application/problem+json",
+      "cache-control": "no-store, max-age=0",
+      "pragma": "no-cache"
+    },
+    "body": {
+      "type": "urn:kanban:problem:VALIDATION_FAILED",
+      "title": "Validation Failed",
+      "status": 422,
+      "code": "VALIDATION_FAILED"
+    }
+  }
+}

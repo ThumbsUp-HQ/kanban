@@ -200,19 +200,39 @@ async def test_admin_governance_split_lifecycle_limits_and_audit(  # noqa: PLR09
     assert r_dup.status_code == 409
     assert r_dup.json()["code"] == "SHARE_NAME_CONFLICT"
 
-    # 7. PROJECT_ADMIN at AAL1 CAN list & inspect active share (gets unsealed share_url)
-    r_pa_list = await as_principal(proj_admin, aal_level=1).get(
+    # 7. PROJECT_ADMIN at AAL1 CAN list & inspect metadata (share_url/share_path redacted);
+    #    at verified AAL2, PROJECT_ADMIN receives unsealed share_url/share_path (SEC-PUBSHR-005).
+    r_pa_list_aal1 = await as_principal(proj_admin, aal_level=1).get(
         "/api/v1/projects/PUBA/public-shares"
     )
-    assert r_pa_list.status_code == 200
-    assert r_pa_list.json()["active_count"] == 1
-    assert r_pa_list.json()["items"][0]["share_url"] == created["share_url"]
+    assert r_pa_list_aal1.status_code == 200
+    assert r_pa_list_aal1.json()["active_count"] == 1
+    assert r_pa_list_aal1.json()["items"][0]["share_url"] is None
+    assert r_pa_list_aal1.json()["items"][0]["share_path"] is None
+    assert "shr_" not in r_pa_list_aal1.text
 
-    r_pa_get = await as_principal(proj_admin, aal_level=1).get(
+    r_pa_get_aal1 = await as_principal(proj_admin, aal_level=1).get(
         f"/api/v1/projects/PUBA/public-shares/{share_id}"
     )
-    assert r_pa_get.status_code == 200
-    assert r_pa_get.json()["id"] == share_id
+    assert r_pa_get_aal1.status_code == 200
+    assert r_pa_get_aal1.json()["id"] == share_id
+    assert r_pa_get_aal1.json()["share_url"] is None
+    assert r_pa_get_aal1.json()["share_path"] is None
+
+    r_pa_list_aal2 = await as_principal(proj_admin, aal_level=2).get(
+        "/api/v1/projects/PUBA/public-shares"
+    )
+    assert r_pa_list_aal2.status_code == 200
+    assert r_pa_list_aal2.json()["active_count"] == 1
+    assert r_pa_list_aal2.json()["items"][0]["share_url"] == created["share_url"]
+    assert r_pa_list_aal2.json()["items"][0]["share_path"] == created["share_path"]
+
+    r_pa_get_aal2 = await as_principal(proj_admin, aal_level=2).get(
+        f"/api/v1/projects/PUBA/public-shares/{share_id}"
+    )
+    assert r_pa_get_aal2.status_code == 200
+    assert r_pa_get_aal2.json()["id"] == share_id
+    assert r_pa_get_aal2.json()["share_url"] == created["share_url"]
 
     # 8. PROJECT_ADMIN CANNOT PATCH or ROTATE even at AAL2 (403)
     assert (
