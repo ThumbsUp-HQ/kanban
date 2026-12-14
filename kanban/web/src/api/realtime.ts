@@ -453,9 +453,20 @@ export class RealtimeClient {
       case 'subscribe_error':
       case 'server.draining':
         return;
-      case 'resync_required':
-        this.emit({ id: `resync:${typeof obj.latest_event_id === 'string' ? obj.latest_event_id : ''}`, channel: '*', type: kind, payload: {} }, false);
+      case 'resync_required': {
+        const latestEventId = typeof obj.latest_event_id === 'string' ? obj.latest_event_id : '';
+        if (
+          /^[1-9][0-9]*$/.test(latestEventId) &&
+          latestEventId.length <= MAX_EVENT_ID_LENGTH &&
+          (this.lastEventId === undefined ||
+            !/^[1-9][0-9]*$/.test(this.lastEventId) ||
+            BigInt(latestEventId) > BigInt(this.lastEventId))
+        ) {
+          this.lastEventId = latestEventId;
+        }
+        this.emit({ id: `resync:${latestEventId}`, channel: '*', type: kind, payload: {} }, false);
         return;
+      }
       case 'channel.revoked': {
         const channel = typeof obj.channel === 'string' ? obj.channel : '';
         this.emit({ id: `revoked:${channel}`, channel, type: kind, payload: {} }, false);

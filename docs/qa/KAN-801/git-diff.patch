@@ -1,5 +1,5 @@
 diff --git a/kanban/realtime/replay.py b/kanban/realtime/replay.py
-index c089df52..3b0af2be 100644
+index c089df52..0a8b4be2 100644
 --- a/kanban/realtime/replay.py
 +++ b/kanban/realtime/replay.py
 @@ -6,7 +6,7 @@ from __future__ import annotations
@@ -11,17 +11,18 @@ index c089df52..3b0af2be 100644
  from typing import TYPE_CHECKING, Any, Final
  
  from sqlalchemy import text
-@@ -41,6 +41,9 @@ __all__ = [
+@@ -41,6 +41,10 @@ __all__ = [
  DEFAULT_MAX_REPLAY_EVENTS = 500
  DEFAULT_RETENTION_MINUTES = 15
  MAX_PG_BIGINT: Final[int] = (1 << 63) - 1
 +_MIN_SCAN_BATCH_SIZE: Final[int] = 500
 +_MAX_SCAN_BATCH_SIZE: Final[int] = 2000
 +_MAX_SCAN_BATCHES: Final[int] = 20
++_ALL_HISTORY_MINUTES: Final[int] = 52_560_000
  
  
  @dataclass(frozen=True, slots=True)
-@@ -85,6 +88,17 @@ class ReplayResult:
+@@ -85,6 +89,39 @@ class ReplayResult:
      events: list[ReplayedEvent]
  
  
@@ -36,26 +37,71 @@ index c089df52..3b0af2be 100644
 +    workspace_auth_cache: bool | None = None
 +
 +
++@dataclass(frozen=True, slots=True)
++class _ScanOptions:
++    """Parameters controlling a single bounded outbox scan pass."""
++
++    last_seq: int
++    max_events: int
++    retention_minutes: int
++    upper_seq: int | None = None
++    collect_events: bool = True
++
++
++@dataclass(frozen=True, slots=True)
++class _ScanOutcome:
++    """Result of a bounded, caller-authorized outbox scan."""
++
++    events: list[ReplayedEvent]
++    highest_authorized_seq: int
++    exceeded_limit: bool
++    scan_cap_hit: bool
++    found_authorized: bool
++
++
  class OutboxReplayer:
      """Service querying transactional outbox history with anti-harvesting RLS checks."""
  
-@@ -98,13 +112,13 @@ class OutboxReplayer:
+@@ -98,13 +135,12 @@ class OutboxReplayer:
          self._max_events = max_events
          self._retention_minutes = retention_minutes
  
 -    async def _check_retention(
-+    async def _check_retention_workspace(
++    async def _fetch_retention_stats(
          self,
          session: AsyncSession,
          workspace_id: uuid.UUID,
-         last_seq: int,
-     ) -> tuple[bool, int]:
+-        last_seq: int,
+-    ) -> tuple[bool, int]:
 -        """Check if last_seq is valid or expired. Returns (resync_required, latest_seq)."""
-+        """Fallback workspace-wide retention check when caller channel scope is absent."""
++    ) -> tuple[int, int, int]:
++        """Fetch internal workspace retention watermarks (min_seq, max_seq, overall_max)."""
          stats_stmt = text(
              "SELECT min_seq, max_seq, overall_max "
              "FROM get_outbox_retention_stats(:ws_id, :retention_minutes)"
-@@ -131,6 +145,40 @@ class OutboxReplayer:
+@@ -117,9 +153,18 @@ class OutboxReplayer:
+             },
+         )
+         row = stats_res.mappings().first()
+-        min_seq = int(row["min_seq"]) if row else 0
+-        max_seq = int(row["max_seq"]) if row else 0
+-        overall_max = int(row["overall_max"]) if row else 0
++        if not row:
++            return 0, 0, 0
++        return int(row["min_seq"]), int(row["max_seq"]), int(row["overall_max"])
++
++    async def _check_retention_workspace(
++        self,
++        session: AsyncSession,
++        workspace_id: uuid.UUID,
++        last_seq: int,
++    ) -> tuple[bool, int]:
++        """Fallback workspace-wide retention check when caller channel scope is absent."""
++        min_seq, max_seq, overall_max = await self._fetch_retention_stats(session, workspace_id)
+ 
+         if min_seq > 0 and last_seq < min_seq:
+             return True, max_seq
+@@ -131,6 +176,31 @@ class OutboxReplayer:
  
          return False, max_seq
  
@@ -75,28 +121,19 @@ index c089df52..3b0af2be 100644
 +        if not channel_set:
 +            return False, last_seq
 +
-+        (
-+            authorized_events,
-+            highest_seq,
-+            exceeded_limit,
-+            scan_cap_hit,
-+        ) = await self._scan_authorized_events(
++        needs_resync, highest_seq, _ = await self._evaluate_caller_replay(
 +            session,
-+            _ReplayScanState(
-+                workspace_id=workspace_id,
-+                principal_id=principal_id,
-+                channel_set=channel_set,
-+            ),
++            workspace_id=workspace_id,
++            principal_id=principal_id,
++            channel_set=channel_set,
 +            last_seq=last_seq,
-+            max_events=self._max_events,
 +        )
-+        needs_resync = (last_seq == 0 and bool(authorized_events)) or exceeded_limit or scan_cap_hit
 +        return needs_resync, highest_seq
 +
      @staticmethod
      def _match_notification_channel(
          channel_set: AbstractSet[str],
-@@ -186,117 +234,214 @@ class OutboxReplayer:
+@@ -186,117 +256,299 @@ class OutboxReplayer:
  
          return None
  
@@ -249,10 +286,10 @@ index c089df52..3b0af2be 100644
 +            elif not is_notif and scan_state.workspace_auth_cache is None:
 +                needs_ws_auth = True
 +            candidates.append(candidate)
++
++        return candidates, uncached_targets, needs_ws_auth
  
 -        if not candidate_events:
-+        return candidates, uncached_targets, needs_ws_auth
-+
 +    async def _authorize_batch_candidates(
 +        self,
 +        session: AsyncSession,
@@ -312,21 +349,44 @@ index c089df52..3b0af2be 100644
 +            or (not is_notif and target_id is None and ws_allowed)
          ]
  
++    async def _filter_and_authorize_rows(
++        self,
++        session: AsyncSession,
++        scan_state: _ReplayScanState,
++        rows: Sequence[RowMapping],
++        upper_seq: int | None,
++    ) -> list[ReplayedEvent]:
++        """Filter batch rows by optional seq upper bound and authorize caller scope."""
++        batch_rows = (
++            [row for row in rows if int(row["seq"]) <= upper_seq] if upper_seq is not None else rows
++        )
++        if not batch_rows:
++            return []
++        candidates, uncached_targets, needs_ws_auth = self._collect_batch_candidates(
++            batch_rows, scan_state
++        )
++        return await self._authorize_batch_candidates(
++            session,
++            scan_state,
++            candidates,
++            uncached_targets,
++            needs_ws_auth=needs_ws_auth,
++        )
++
 +    async def _scan_authorized_events(
 +        self,
 +        session: AsyncSession,
 +        scan_state: _ReplayScanState,
-+        *,
-+        last_seq: int,
-+        max_events: int,
-+    ) -> tuple[list[ReplayedEvent], int, bool, bool]:
-+        """Scan retained outbox rows in bounded batches, returning caller-authorized events."""
-+        batch_limit = min(max(max_events + 1, _MIN_SCAN_BATCH_SIZE), _MAX_SCAN_BATCH_SIZE)
-+        cursor_seq = last_seq
++        options: _ScanOptions,
++    ) -> _ScanOutcome:
++        """Scan outbox rows in bounded batches, returning caller-authorized events."""
++        batch_limit = min(max(options.max_events + 1, _MIN_SCAN_BATCH_SIZE), _MAX_SCAN_BATCH_SIZE)
++        cursor_seq = options.last_seq
 +        authorized_events: list[ReplayedEvent] = []
-+        highest_authorized_seq = last_seq
++        highest_authorized_seq = options.last_seq
 +        exceeded_limit = False
 +        scan_cap_hit = False
++        found_authorized = False
 +
 +        events_stmt = text(
 +            "SELECT id, seq, workspace_id, project_id, object_id, topic, payload, created_at "
@@ -339,7 +399,7 @@ index c089df52..3b0af2be 100644
 +                {
 +                    "ws_id": scan_state.workspace_id,
 +                    "last_seq": cursor_seq,
-+                    "retention_minutes": self._retention_minutes,
++                    "retention_minutes": options.retention_minutes,
 +                    "limit": batch_limit,
 +                },
 +            )
@@ -352,30 +412,89 @@ index c089df52..3b0af2be 100644
 +                break
 +            cursor_seq = next_cursor
 +
-+            candidates, uncached_targets, needs_ws_auth = self._collect_batch_candidates(
-+                rows, scan_state
-+            )
-+            authorized_batch = await self._authorize_batch_candidates(
-+                session,
-+                scan_state,
-+                candidates,
-+                uncached_targets,
-+                needs_ws_auth=needs_ws_auth,
++            authorized_batch = await self._filter_and_authorize_rows(
++                session, scan_state, rows, options.upper_seq
 +            )
 +            for event in authorized_batch:
 +                ev_seq = int(event.event_id)
 +                highest_authorized_seq = max(highest_authorized_seq, ev_seq)
-+                authorized_events.append(event)
-+                if len(authorized_events) > max_events:
-+                    exceeded_limit = True
-+                    break
++                found_authorized = True
++                if options.collect_events:
++                    authorized_events.append(event)
++                    if len(authorized_events) > options.max_events:
++                        exceeded_limit = True
++                        break
 +
-+            if exceeded_limit or len(rows) < batch_limit:
++            reached_upper = options.upper_seq is not None and next_cursor >= options.upper_seq
++            if exceeded_limit or len(rows) < batch_limit or reached_upper:
 +                break
 +        else:
 +            scan_cap_hit = True
 +
-+        return authorized_events, highest_authorized_seq, exceeded_limit, scan_cap_hit
++        return _ScanOutcome(
++            events=authorized_events,
++            highest_authorized_seq=highest_authorized_seq,
++            exceeded_limit=exceeded_limit,
++            scan_cap_hit=scan_cap_hit,
++            found_authorized=found_authorized,
++        )
++
++    async def _evaluate_caller_replay(
++        self,
++        session: AsyncSession,
++        *,
++        workspace_id: uuid.UUID,
++        principal_id: uuid.UUID,
++        channel_set: AbstractSet[str],
++        last_seq: int,
++    ) -> tuple[bool, int, list[ReplayedEvent]]:
++        """Evaluate caller-scoped expired gaps and retained events without foreign seq leaks."""
++        scan_state = _ReplayScanState(
++            workspace_id=workspace_id,
++            principal_id=principal_id,
++            channel_set=channel_set,
++        )
++        min_seq, _, overall_max = await self._fetch_retention_stats(session, workspace_id)
++        expired_upper_seq = (min_seq - 1) if min_seq > 0 else overall_max
++
++        expired_missed = False
++        highest_authorized_seq = last_seq
++        if last_seq < expired_upper_seq:
++            expired_outcome = await self._scan_authorized_events(
++                session,
++                scan_state,
++                _ScanOptions(
++                    last_seq=last_seq,
++                    max_events=self._max_events,
++                    retention_minutes=_ALL_HISTORY_MINUTES,
++                    upper_seq=expired_upper_seq,
++                    collect_events=False,
++                ),
++            )
++            expired_missed = expired_outcome.found_authorized or expired_outcome.scan_cap_hit
++            highest_authorized_seq = max(
++                highest_authorized_seq, expired_outcome.highest_authorized_seq
++            )
++
++        retained_outcome = await self._scan_authorized_events(
++            session,
++            scan_state,
++            _ScanOptions(
++                last_seq=last_seq,
++                max_events=self._max_events,
++                retention_minutes=self._retention_minutes,
++            ),
++        )
++        highest_authorized_seq = max(
++            highest_authorized_seq, retained_outcome.highest_authorized_seq
++        )
++        needs_resync = (
++            expired_missed
++            or (last_seq == 0 and bool(retained_outcome.events))
++            or retained_outcome.exceeded_limit
++            or retained_outcome.scan_cap_hit
++        )
++        return needs_resync, highest_authorized_seq, retained_outcome.events
 +
 +    async def _fetch_and_filter_events(
 +        self,
@@ -386,22 +505,25 @@ index c089df52..3b0af2be 100644
 +        last_seq: int,
 +    ) -> list[ReplayedEvent]:
 +        """Fetch candidate rows in bounded batches and filter each against delivery-time RLS."""
-+        events, _, _, _ = await self._scan_authorized_events(
++        outcome = await self._scan_authorized_events(
 +            session,
 +            _ReplayScanState(
 +                workspace_id=workspace_id,
 +                principal_id=principal_id,
 +                channel_set=channel_set,
 +            ),
-+            last_seq=last_seq,
-+            max_events=self._max_events,
++            _ScanOptions(
++                last_seq=last_seq,
++                max_events=self._max_events,
++                retention_minutes=self._retention_minutes,
++            ),
 +        )
-+        return events[: self._max_events]
++        return outcome.events[: self._max_events]
 +
      @staticmethod
      def _parse_cursor(last_event_id: str | int) -> int | None:
          """Parse non-negative 64-bit integer replay cursor, or return None if invalid."""
-@@ -333,30 +478,42 @@ class OutboxReplayer:
+@@ -333,30 +585,28 @@ class OutboxReplayer:
          if not channel_set:
              return ReplayResult(resync_required=False, latest_event_id=str(last_seq), events=[])
  
@@ -419,42 +541,28 @@ index c089df52..3b0af2be 100644
 -                "retention_minutes": self._retention_minutes,
 -            },
 +        (
-+            authorized_events,
++            needs_resync,
 +            highest_authorized_seq,
-+            exceeded_limit,
-+            scan_cap_hit,
-+        ) = await self._scan_authorized_events(
++            authorized_events,
++        ) = await self._evaluate_caller_replay(
 +            session,
-+            _ReplayScanState(
-+                workspace_id=workspace_id,
-+                principal_id=principal_id,
-+                channel_set=channel_set,
-+            ),
++            workspace_id=workspace_id,
++            principal_id=principal_id,
++            channel_set=channel_set,
 +            last_seq=last_seq,
-+            max_events=self._max_events,
          )
 -        if int(count_res.scalar_one()) > self._max_events:
 -            return ReplayResult(resync_required=True, latest_event_id=str(latest_seq), events=[])
++        if needs_resync:
++            return ReplayResult(
++                resync_required=True,
++                latest_event_id=str(highest_authorized_seq),
++                events=[],
++            )
  
 -        events = await self._fetch_and_filter_events(
 -            session, workspace_id, principal_id, channel_set, last_seq
 -        )
-+        # A zero cursor with >=1 authorized retained events indicates the client has no
-+        # prior anchor inside retention; require resync with caller-scoped latest_event_id.
-+        if last_seq == 0 and authorized_events:
-+            return ReplayResult(
-+                resync_required=True,
-+                latest_event_id=str(highest_authorized_seq),
-+                events=[],
-+            )
-+
-+        if exceeded_limit or scan_cap_hit:
-+            return ReplayResult(
-+                resync_required=True,
-+                latest_event_id=str(highest_authorized_seq),
-+                events=[],
-+            )
-+
          return ReplayResult(
              resync_required=False,
 -            latest_event_id=str(latest_seq or last_seq),
@@ -466,10 +574,10 @@ index c089df52..3b0af2be 100644
  
 diff --git a/kanban/tests/realtime/test_sec_rltime_011.py b/kanban/tests/realtime/test_sec_rltime_011.py
 new file mode 100644
-index 00000000..15f660a6
+index 00000000..56dbc734
 --- /dev/null
 +++ b/kanban/tests/realtime/test_sec_rltime_011.py
-@@ -0,0 +1,915 @@
+@@ -0,0 +1,1178 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Regression & security tests for SEC-RLTIME-011 (KAN-801, CWE-200).
@@ -1353,6 +1461,14 @@ index 00000000..15f660a6
 +        assert max_high >= s1
 +
 +    class _StalledCursorMappings:
++        def __init__(self, *, stats: bool) -> None:
++            self._stats = stats
++
++        def first(self) -> dict[str, Any] | None:
++            if self._stats:
++                return {"max_seq": 0, "min_seq": 0, "overall_max": 0}
++            return None
++
 +        def all(self) -> list[dict[str, Any]]:
 +            return [
 +                {
@@ -1368,12 +1484,15 @@ index 00000000..15f660a6
 +            ]
 +
 +    class _StalledCursorResult:
++        def __init__(self, *, stats: bool) -> None:
++            self._stats = stats
++
 +        def mappings(self) -> _StalledCursorMappings:
-+            return _StalledCursorMappings()
++            return _StalledCursorMappings(stats=self._stats)
 +
 +    class _StalledCursorSession:
-+        async def execute(self, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
-+            return _StalledCursorResult()
++        async def execute(self, stmt: Any, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
++            return _StalledCursorResult(stats="get_outbox_retention_stats" in str(stmt))
 +
 +    stalled_res = await replayer.replay_events(
 +        _StalledCursorSession(),  # type: ignore[arg-type]
@@ -1385,3 +1504,341 @@ index 00000000..15f660a6
 +    assert stalled_res.resync_required is False
 +    assert stalled_res.events == []
 +    assert stalled_res.latest_event_id == "10"
++
++    class _EmptyStatsSession:
++        async def execute(self, *_args: Any, **_kwargs: Any) -> _StalledCursorResult:  # noqa: ANN401
++            return _StalledCursorResult(stats=False)
++
++    assert await replayer._fetch_retention_stats(_EmptyStatsSession(), ws_id) == (0, 0, 0)  # type: ignore[arg-type]  # noqa: SLF001
++
++
++async def _setup_restricted_proj_b(
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    admin_id: uuid.UUID,
++    maya_id: uuid.UUID,
++    key: str,
++) -> _EventTarget:
++    """Create a restricted Project B where Maya has explicit VIEW DENY."""
++    proj_b, issue_b = await _provision_project_and_issue(
++        session, ws_id=ws_id, owner_id=admin_id, key=key, name=f"Restricted {key}"
++    )
++    await session.execute(
++        text(
++            "INSERT INTO effective_resource_access "
++            "(object_id, principal_id, workspace_id, allow_mask, deny_mask) "
++            "VALUES (:pid, :uid, :ws_id, 0, :deny), (:iid, :uid, :ws_id, 0, :deny) "
++            "ON CONFLICT (object_id, principal_id) "
++            "DO UPDATE SET allow_mask = 0, deny_mask = :deny"
++        ),
++        {
++            "deny": Capability.VIEW.value,
++            "iid": issue_b,
++            "pid": proj_b,
++            "uid": maya_id,
++            "ws_id": ws_id,
++        },
++    )
++    return _EventTarget(ws_id=ws_id, proj_id=proj_b, obj_id=issue_b)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_011_retention_full_expiry_zero_retained(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Round-2 (b): Authorized full expiry forces resync with 0 retained events on proj_a."""
++    factory = RLSSessionFactory(pg_worker_db)
++    now = datetime.now(UTC)
++    replayer = OutboxReplayer()
++
++    fx = await create_realtime_test_fixtures(factory)
++    ws_id = fx["ws_id"]
++    admin_id = fx["admin_id"]
++    maya_id = fx["maya_id"]
++    proj_a = fx["proj_id"]
++    target_a = _EventTarget(ws_id=ws_id, proj_id=proj_a, obj_id=fx["issue_id"])
++    admin_ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++    maya_ctx = RLSContext(
++        principal_id=maya_id, workspace_id=ws_id, token_scopes=("realtime",), aal_level=1
++    )
++
++    async with factory.session(admin_ctx) as session:
++        target_b = await _setup_restricted_proj_b(
++            session, ws_id=ws_id, admin_id=admin_id, maya_id=maya_id, key="EXPB"
++        )
++        expired_a_seq = await _insert_outbox_event(
++            session, target_a, payload={"msg": "expired-a"}, created_at=now - timedelta(minutes=16)
++        )
++        await session.commit()
++
++    async with factory.session(maya_ctx) as session:
++        for cursor in (expired_a_seq - 1, "0"):
++            res_empty_ret = await replayer.replay_events(
++                session,
++                workspace_id=ws_id,
++                principal_id=maya_id,
++                channels=[f"project:{proj_a}"],
++                last_event_id=cursor,
++            )
++            assert res_empty_ret.resync_required is True
++            assert res_empty_ret.events == []
++            assert res_empty_ret.latest_event_id == str(expired_a_seq)
++
++    async with factory.session(admin_ctx) as session:
++        recent_b_seq = await _insert_outbox_event(
++            session, target_b, payload={"msg": "recent-b"}, created_at=now - timedelta(minutes=2)
++        )
++        await session.commit()
++
++    async with factory.session(maya_ctx) as session:
++        for cursor in (expired_a_seq - 1, "0"):
++            res_full = await replayer.replay_events(
++                session,
++                workspace_id=ws_id,
++                principal_id=maya_id,
++                channels=[f"project:{proj_a}"],
++                last_event_id=cursor,
++            )
++            assert res_full.resync_required is True
++            assert res_full.events == []
++            assert res_full.latest_event_id == str(expired_a_seq)
++            assert int(res_full.latest_event_id) < recent_b_seq
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_011_retention_partial_expiry_and_foreign_only_burst(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Round-2 (a & c): Partial expiry resyncs while foreign-only expired bursts replay cleanly."""
++    factory = RLSSessionFactory(pg_worker_db)
++    now = datetime.now(UTC)
++    replayer = OutboxReplayer()
++
++    fx = await create_realtime_test_fixtures(factory)
++    ws_id = fx["ws_id"]
++    admin_id = fx["admin_id"]
++    maya_id = fx["maya_id"]
++    proj_a = fx["proj_id"]
++    target_a = _EventTarget(ws_id=ws_id, proj_id=proj_a, obj_id=fx["issue_id"])
++    ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++    maya_ctx = RLSContext(
++        principal_id=maya_id, workspace_id=ws_id, token_scopes=("realtime",), aal_level=1
++    )
++
++    async with factory.session(ctx) as session:
++        target_b = await _setup_restricted_proj_b(
++            session, ws_id=ws_id, admin_id=admin_id, maya_id=maya_id, key="EXPC"
++        )
++        expired_a_seq = await _insert_outbox_event(
++            session, target_a, payload={"msg": "expired-a"}, created_at=now - timedelta(minutes=16)
++        )
++        _, seq_b_last = await _bulk_insert_outbox_events(
++            session, target_b, count=600, created_at=now - timedelta(minutes=16)
++        )
++        retained_a_seq = await _insert_outbox_event(
++            session, target_a, payload={"msg": "retained-a"}, created_at=now - timedelta(minutes=2)
++        )
++        await session.commit()
++    assert retained_a_seq > seq_b_last
++
++    async with factory.session(maya_ctx) as session:
++        res_partial = await replayer.replay_events(
++            session,
++            workspace_id=ws_id,
++            principal_id=maya_id,
++            channels=[f"project:{proj_a}"],
++            last_event_id=expired_a_seq - 1,
++        )
++        assert res_partial.resync_required is True
++        assert res_partial.events == []
++        assert res_partial.latest_event_id == str(retained_a_seq)
++
++        ret_resync, ret_latest = await replayer._check_retention(  # noqa: SLF001
++            session,
++            ws_id,
++            expired_a_seq - 1,
++            principal_id=maya_id,
++            channel_set={f"project:{proj_a}"},
++        )
++        assert (ret_resync, ret_latest) == (True, retained_a_seq)
++
++        # (c) Foreign-Only Expired Burst: reconnect at expired_a_seq -> 0 expired proj_a events
++        # between expired_a_seq and retained_a_seq; 600 expired proj_b events ignored cleanly.
++        res_foreign_only = await replayer.replay_events(
++            session,
++            workspace_id=ws_id,
++            principal_id=maya_id,
++            channels=[f"project:{proj_a}"],
++            last_event_id=expired_a_seq,
++        )
++        assert res_foreign_only.resync_required is False
++        assert [int(ev.event_id) for ev in res_foreign_only.events] == [retained_a_seq]
++        assert res_foreign_only.latest_event_id == str(retained_a_seq)
++
++        # Scan-cap fail-safe during expired gap scan never leaks foreign seqs
++        with patch("kanban.realtime.replay._MAX_SCAN_BATCHES", 1):
++            res_expired_cap = await replayer.replay_events(
++                session,
++                workspace_id=ws_id,
++                principal_id=maya_id,
++                channels=[f"project:{proj_a}"],
++                last_event_id=expired_a_seq,
++            )
++        assert res_expired_cap.resync_required is True
++        assert res_expired_cap.events == []
++        assert res_expired_cap.latest_event_id == str(retained_a_seq)
++
++
++@pytest.mark.asyncio
++async def test_sec_rltime_011_expired_gap_without_expired_rows_in_workspace(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Seq gap before min_seq caused by another workspace does not falsely trigger resync."""
++    factory = RLSSessionFactory(pg_worker_db)
++    ws_other_fixtures = await create_realtime_test_fixtures(factory)
++    ws_main_fixtures = await create_realtime_test_fixtures(factory)
++    now = datetime.now(UTC)
++
++    other_target = _EventTarget(
++        ws_id=ws_other_fixtures["ws_id"],
++        proj_id=ws_other_fixtures["proj_id"],
++        obj_id=ws_other_fixtures["issue_id"],
++    )
++    main_target = _EventTarget(
++        ws_id=ws_main_fixtures["ws_id"],
++        proj_id=ws_main_fixtures["proj_id"],
++        obj_id=ws_main_fixtures["issue_id"],
++    )
++    other_ctx = RLSContext(
++        principal_id=ws_other_fixtures["admin_id"],
++        workspace_id=ws_other_fixtures["ws_id"],
++        aal_level=1,
++    )
++    async with factory.session(other_ctx) as session:
++        await _bulk_insert_outbox_events(
++            session, other_target, count=5, created_at=now - timedelta(minutes=20)
++        )
++        await session.commit()
++
++    main_ctx = RLSContext(
++        principal_id=ws_main_fixtures["admin_id"],
++        workspace_id=ws_main_fixtures["ws_id"],
++        aal_level=1,
++    )
++    async with factory.session(main_ctx) as session:
++        anchor = await _insert_outbox_event(
++            session, main_target, payload={"step": 1}, created_at=now - timedelta(minutes=2)
++        )
++        s2 = await _insert_outbox_event(
++            session, main_target, payload={"step": 2}, created_at=now - timedelta(minutes=1)
++        )
++        await session.commit()
++    assert anchor > 1
++
++    replayer = OutboxReplayer()
++    maya_ctx = RLSContext(
++        principal_id=ws_main_fixtures["maya_id"],
++        workspace_id=ws_main_fixtures["ws_id"],
++        token_scopes=("realtime",),
++        aal_level=1,
++    )
++    async with factory.session(maya_ctx) as session:
++        # Cursor=0 scans (0, anchor-1], sees only retained rows >= anchor (batch_rows empty),
++        # so zero-cursor resync reports s2 cleanly without expired_missed error.
++        res = await replayer.replay_events(
++            session,
++            workspace_id=ws_main_fixtures["ws_id"],
++            principal_id=ws_main_fixtures["maya_id"],
++            channels=[f"project:{ws_main_fixtures['proj_id']}"],
++            last_event_id="0",
++        )
++        assert res.resync_required is True
++        assert res.events == []
++        assert res.latest_event_id == str(s2)
+diff --git a/kanban/web/src/api/realtime.test.ts b/kanban/web/src/api/realtime.test.ts
+index 923d7fd0..5a4425a8 100644
+--- a/kanban/web/src/api/realtime.test.ts
++++ b/kanban/web/src/api/realtime.test.ts
+@@ -821,5 +821,54 @@ describe('bindQueryInvalidation', () => {
+         vi.unstubAllGlobals();
+       }
+     });
++
++    it('advances lastEventId monotonically on resync_required without regressing or accepting zero (KAN-801)', () => {
++      vi.useFakeTimers();
++      FakeWebSocket.instances = [];
++      FakeEventSource.instances = [];
++      vi.stubGlobal('WebSocket', FakeWebSocket);
++      vi.stubGlobal('EventSource', FakeEventSource);
++      try {
++        const c = new RealtimeClient({ random: () => 0.5 });
++        c.subscribe('project:p1', () => undefined);
++        c.connect();
++        ws().open();
++
++        ws().push(serverEvent('100'));
++        expect(c.lastEventId).toBe('100');
++
++        ws().push({ type: 'resync_required', latest_event_id: '601' });
++        expect(c.lastEventId).toBe('601');
++
++        ws().push({ type: 'resync_required', latest_event_id: '0' });
++        ws().push({ type: 'resync_required', latest_event_id: '007' });
++        ws().push({ type: 'resync_required', latest_event_id: 'abc' });
++        expect(c.lastEventId).toBe('601');
++
++        ws().push({ type: 'resync_required', latest_event_id: '700' });
++        expect(c.lastEventId).toBe('700');
++
++        ws().push({ type: 'resync_required', latest_event_id: '500' });
++        expect(c.lastEventId).toBe('700');
++
++        // Also advances when prior lastEventId was a non-numeric test envelope ID
++        c.lastEventId = 'z1';
++        ws().push({ type: 'resync_required', latest_event_id: '601' });
++        expect(c.lastEventId).toBe('601');
++
++        ws().fail();
++        vi.runOnlyPendingTimers();
++        ws().open();
++        expect(ws().frames()[0]).toMatchObject({
++          op: 'subscribe',
++          channels: ['project:p1'],
++          last_event_id: '601',
++        });
++        c.close();
++      } finally {
++        vi.useRealTimers();
++        vi.unstubAllGlobals();
++      }
++    });
+   });
+ });
+diff --git a/kanban/web/src/api/realtime.ts b/kanban/web/src/api/realtime.ts
+index bcc0d8f9..c1542e3f 100644
+--- a/kanban/web/src/api/realtime.ts
++++ b/kanban/web/src/api/realtime.ts
+@@ -453,9 +453,20 @@ export class RealtimeClient {
+       case 'subscribe_error':
+       case 'server.draining':
+         return;
+-      case 'resync_required':
+-        this.emit({ id: `resync:${typeof obj.latest_event_id === 'string' ? obj.latest_event_id : ''}`, channel: '*', type: kind, payload: {} }, false);
++      case 'resync_required': {
++        const latestEventId = typeof obj.latest_event_id === 'string' ? obj.latest_event_id : '';
++        if (
++          /^[1-9][0-9]*$/.test(latestEventId) &&
++          latestEventId.length <= MAX_EVENT_ID_LENGTH &&
++          (this.lastEventId === undefined ||
++            !/^[1-9][0-9]*$/.test(this.lastEventId) ||
++            BigInt(latestEventId) > BigInt(this.lastEventId))
++        ) {
++          this.lastEventId = latestEventId;
++        }
++        this.emit({ id: `resync:${latestEventId}`, channel: '*', type: kind, payload: {} }, false);
+         return;
++      }
+       case 'channel.revoked': {
+         const channel = typeof obj.channel === 'string' ? obj.channel : '';
+         this.emit({ id: `revoked:${channel}`, channel, type: kind, payload: {} }, false);

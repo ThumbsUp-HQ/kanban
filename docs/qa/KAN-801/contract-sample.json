@@ -38,9 +38,78 @@
         "latest_event_id": "601",
         "events": []
       }
+    },
+    "legitimate_retention_expiry_under_500_retained": {
+      "principal_scope": "project:proj_a (no access to proj_b)",
+      "subscribed_channels": [
+        "project:proj_a"
+      ],
+      "last_event_id": "9",
+      "outbox_state": {
+        "proj_a_expired_events": [
+          "10 (16m old)"
+        ],
+        "proj_b_expired_restricted_burst": "11..610 (16m old, 600 events)",
+        "proj_a_retained_events": [
+          "611 (2m old)"
+        ]
+      },
+      "replay_result": {
+        "resync_required": true,
+        "latest_event_id": "611",
+        "events": []
+      }
+    },
+    "legitimate_full_retention_expiry_zero_retained": {
+      "principal_scope": "project:proj_a (no access to proj_b)",
+      "subscribed_channels": [
+        "project:proj_a"
+      ],
+      "last_event_id": "9",
+      "outbox_state": {
+        "proj_a_expired_events": [
+          "10 (16m old)"
+        ],
+        "proj_b_retained_events": [
+          "11 (2m old)"
+        ],
+        "proj_a_retained_events": []
+      },
+      "replay_result": {
+        "resync_required": true,
+        "latest_event_id": "10",
+        "events": []
+      }
     }
   },
   "rejected_oracle_and_resync_dos": {
+    "foreign_only_expired_burst_with_retained_authorized_event": {
+      "principal_scope": "project:proj_a (no access to proj_b)",
+      "subscribed_channels": [
+        "project:proj_a"
+      ],
+      "last_event_id": "10",
+      "outbox_state": {
+        "proj_a_expired_events_after_cursor": [],
+        "proj_b_expired_restricted_burst": "11..610 (16m old, 600 events)",
+        "proj_a_retained_events": [
+          "611 (2m old)"
+        ]
+      },
+      "replay_result": {
+        "resync_required": false,
+        "latest_event_id": "611",
+        "events": [
+          {
+            "event_id": "611",
+            "channel": "project:proj_a",
+            "topic": "issue.updated",
+            "project_id": "proj_a",
+            "type": "event"
+          }
+        ]
+      }
+    },
     "quiet_project_during_foreign_600_event_burst": {
       "principal_scope": "project:proj_a (no access to proj_b)",
       "subscribed_channels": [
