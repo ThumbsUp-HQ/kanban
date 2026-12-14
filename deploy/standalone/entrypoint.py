@@ -14,6 +14,7 @@ import hmac
 import io
 import json
 import os
+import pwd
 import secrets
 import shutil
 import signal
@@ -418,6 +419,34 @@ _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
     {"backup_dir", "keyring_path", "attachments_dir"}
 )
 _ENV_LOCK = threading.Lock()
+RESTORE_STAGE_CHUNK_BYTES: int = 65_536
+
+
+def _stage_archive_for_postgres(archive_path: Path) -> tuple[Path, Path]:
+    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 temp dir."""
+    pg_entry = pwd.getpwnam("postgres")
+    pg_uid = pg_entry.pw_uid
+    pg_gid = pg_entry.pw_gid
+    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_"))
+    staged_file = staged_dir / "restore_archive.bin"
+    try:
+        staged_dir.chmod(0o700)
+        fd = os.open(
+            str(staged_file),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        with os.fdopen(fd, "wb") as dst_handle, archive_path.open("rb") as src_handle:
+            shutil.copyfileobj(src_handle, dst_handle, length=RESTORE_STAGE_CHUNK_BYTES)
+        staged_file.chmod(0o600)
+        os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
+        staged_dir.chmod(0o700)
+        os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
+    except Exception:
+        staged_file.unlink(missing_ok=True)
+        shutil.rmtree(staged_dir, ignore_errors=True)
+        raise
+    return staged_dir, staged_file
 
 
 def _resolve_validated_restore_params(
@@ -831,25 +860,35 @@ class OpsSocketServer:
                 secrets_env["KB_AUTH_PEPPER_B64"] = pepper_b64
         return secrets_env
 
-    def _dispatch_privileged_op(self, req_json_str: str) -> str:
-        req_obj: dict[str, Any] = json.loads(req_json_str)
+    def _dispatch_as_root(
+        self,
+        req_obj: dict[str, Any],
+        req_json_str: str,
+        secrets_env: dict[str, str],
+    ) -> str:
+        """Dispatch a privileged op from PID 1 root into an unprivileged postgres worker."""
         op_name = req_obj.get("op")
-        secrets_env = self._worker_secrets_env()
-
-        if os.geteuid() == 0:
-            python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
-            cmd = [
-                python_bin,
-                "-c",
-                (
-                    "import sys; "
-                    "from deploy.standalone.entrypoint import execute_privileged_op; "
-                    "sys.exit(execute_privileged_op())"
-                ),
-            ]
-            pg_payload = req_json_str
+        python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
+        cmd = [
+            python_bin,
+            "-c",
+            (
+                "import sys; "
+                "from deploy.standalone.entrypoint import execute_privileged_op; "
+                "sys.exit(execute_privileged_op())"
+            ),
+        ]
+        pg_payload = req_json_str
+        staged_pg_dir: Path | None = None
+        staged_pg_archive: Path | None = None
+        try:
             if op_name == "restore_backup":
+                archive_path, _keyring_path, _attachments_dir, _key_source = (
+                    _resolve_validated_restore_params(req_obj)
+                )
+                staged_pg_dir, staged_pg_archive = _stage_archive_for_postgres(archive_path)
                 pg_req = dict(req_obj)
+                pg_req["archive_path"] = str(staged_pg_archive)
                 pg_req["_db_only"] = True
                 pg_payload = json.dumps(pg_req)
 
@@ -862,36 +901,49 @@ class OpsSocketServer:
                 env=worker_env,
                 input_data=pg_payload,
             )
-            raw_stdout: str | bytes = proc.stdout or ""
-            out_text = (
-                raw_stdout.decode("utf-8", errors="replace").strip()
-                if isinstance(raw_stdout, bytes)
-                else raw_stdout.strip()
-            )
-            if not out_text:
-                raw_stderr: str | bytes = proc.stderr or ""
-                err_msg = (
-                    raw_stderr.decode("utf-8", errors="replace").strip()
-                    if isinstance(raw_stderr, bytes)
-                    else str(raw_stderr).strip()
-                ) or "Empty response from privileged op"
-                return json.dumps({"status": "error", "message": err_msg})
+        finally:
+            if staged_pg_archive is not None:
+                staged_pg_archive.unlink(missing_ok=True)
+            if staged_pg_dir is not None:
+                shutil.rmtree(staged_pg_dir, ignore_errors=True)
 
-            if op_name == "restore_backup":
-                out_obj = json.loads(out_text)
-                if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
-                    secrets_restored, att_restored = _restore_files_as_root(req_obj)
-                    report = out_obj.setdefault("report", {})
-                    if isinstance(report, dict):
-                        report["secrets_restored"] = secrets_restored
-                        report["attachments_restored"] = att_restored
-                    if secrets_restored:
-                        from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
+        raw_stdout: str | bytes = proc.stdout or ""
+        out_text = (
+            raw_stdout.decode("utf-8", errors="replace").strip()
+            if isinstance(raw_stdout, bytes)
+            else raw_stdout.strip()
+        )
+        if not out_text:
+            raw_stderr: str | bytes = proc.stderr or ""
+            err_msg = (
+                raw_stderr.decode("utf-8", errors="replace").strip()
+                if isinstance(raw_stderr, bytes)
+                else str(raw_stderr).strip()
+            ) or "Empty response from privileged op"
+            return json.dumps({"status": "error", "message": err_msg})
 
-                        with contextlib.suppress(KeyringError, OSError):
-                            self.keyring = load_or_create_keyring(resolve_keyring_path())
-                    return json.dumps(out_obj)
-            return out_text
+        if op_name == "restore_backup":
+            out_obj = json.loads(out_text)
+            if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
+                secrets_restored, att_restored = _restore_files_as_root(req_obj)
+                report = out_obj.setdefault("report", {})
+                if isinstance(report, dict):
+                    report["secrets_restored"] = secrets_restored
+                    report["attachments_restored"] = att_restored
+                if secrets_restored:
+                    from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
+
+                    with contextlib.suppress(KeyringError, OSError):
+                        self.keyring = load_or_create_keyring(resolve_keyring_path())
+                return json.dumps(out_obj)
+        return out_text
+
+    def _dispatch_privileged_op(self, req_json_str: str) -> str:
+        req_obj: dict[str, Any] = json.loads(req_json_str)
+        secrets_env = self._worker_secrets_env()
+
+        if os.geteuid() == 0:
+            return self._dispatch_as_root(req_obj, req_json_str, secrets_env)
 
         with _ENV_LOCK:
             prev_env = {k: os.environ.get(k) for k in secrets_env}
